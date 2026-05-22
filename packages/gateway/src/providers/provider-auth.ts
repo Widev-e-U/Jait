@@ -119,7 +119,11 @@ export function extractDeviceAuthDetails(output: string): { verificationUri?: st
     if (blocked.has(compact)) return undefined;
     const parts = candidate.split("-").filter(Boolean);
     if (parts.length > 1 && parts.every((part) => blocked.has(part))) return undefined;
-    if (!/[0-9-]/.test(candidate) && compact.length > 10) return undefined;
+    // Real device codes either contain a digit or are short two-part letter codes
+    // (e.g. ABCD-EFGH). Reject longer all-letter strings — they're usually prose
+    // captured from auth prompts like "from your browser" → FROM-YOUR-BROWSER.
+    const hasDigit = /[0-9]/.test(compact);
+    if (!hasDigit && (compact.length > 10 || parts.length > 2)) return undefined;
     if (!codeShape.test(candidate)) return undefined;
     return candidate;
   };
