@@ -4,6 +4,17 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.1.920](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.920) — 2026-10-10
+
+Publishes `@jait/shared@0.1.97` with the catalogue page-membership rule used by agent discovery and the visual catalogue.
+
+- test(e2e): cover editor panel, terminal cards, and subscription usage — b44da8d3
+- feat(gateway): serve project images, project-local artifacts, and subscription usage — d9b604e8
+- feat(web): add editor image viewer and fix panel restore — f25e6555
+- feat(web): ship team chat avatars and collapsible goals — ce466ba8
+
+The editor panel now renders image tabs with fit, actual-size, zoom, scroll, and fullscreen viewing, keeps open tabs mounted while the panel is hidden, and no longer rehydrates local panel saves as remote state. Screenshots and other generated artifacts default to the active project's `.jait/shots/` and `.jait/artifacts/`, `GET /api/project/read?format=image` serves authenticated image bytes for the caller's own surface, and provider usage gains Ollama settings-session and OpenCode Go quota sources.
+
 ## [v0.1.919](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.919) — 2026-10-08
 
 - fix(agents): report blockers honestly and recover failed handoffs — 779248f0
