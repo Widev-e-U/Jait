@@ -276,6 +276,35 @@ describe('in-app agent identity fallback', () => {
     vi.unstubAllGlobals()
   })
 
+  it('renders identity once for the production completion payload with plain toasts disabled', async () => {
+    const input = {
+      ...base,
+      id: 'chat-complete:identity:production-1',
+      replaceId: 'chat-complete:identity',
+      link: '/chat?sessionId=identity',
+      includeToast: false,
+      agentId: 'agent-lady-merge-a-lot',
+      agentName: 'Lady Merge-a-Lot',
+      agentRole: 'Junior Software Engineer',
+      agentAvatar: 'Pixel',
+    }
+
+    await triggerSystemNotification(input)
+    await triggerSystemNotification(input)
+
+    expect(toastSuccess).toHaveBeenCalledTimes(1)
+    expect(renderedToast()).toContain('Lady Merge-a-Lot')
+    expect(renderedToast()).toContain('data-agent-avatar="Pixel"')
+    expect(renderedToast()).toContain('Open')
+    expect(toastSuccess).not.toHaveBeenCalledWith(input.title, expect.anything())
+    expect(NotificationMock.instances).toEqual([])
+  })
+
+  it('keeps plain completion toasts suppressed without agent identity', async () => {
+    await triggerSystemNotification({ ...base, id: 'chat-complete:identity:plain-disabled', includeToast: false })
+    expect(toastSuccess).not.toHaveBeenCalled()
+  })
+
   it('draws the originating agent avatar and name in-app when the browser API is denied', async () => {
     await triggerSystemNotification({
       ...base,

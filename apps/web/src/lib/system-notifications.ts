@@ -262,7 +262,6 @@ function notificationTransportPlatform(): NotificationPlatformId | 'unknown' {
 }
 
 function emitToast(notif: SystemNotificationInput, platform: NotificationPlatformId | 'unknown'): void {
-  if (!notif.includeToast) return
   const toastFn = notif.level === 'error' ? toast.error
     : notif.level === 'warning' ? toast.warning
     : notif.level === 'success' ? toast.success
@@ -288,6 +287,10 @@ function emitToast(notif: SystemNotificationInput, platform: NotificationPlatfor
     }))
     return
   }
+
+  // Completion payloads disable the plain toast; identity still needs an
+  // in-app fallback on transports that cannot draw the originating agent.
+  if (!notif.includeToast) return
 
   toastFn(notif.title, { description: notif.body, ...(link ? { action: {
     label: 'Open', onClick: () => openNotification({ id: notif.replaceId ?? notif.id, link }),
