@@ -1,8 +1,8 @@
 import { MEETING_TRANSCRIPT_MAX_LENGTH } from '@jait/shared'
-import { AudioLines, CircleCheck, FileText, Loader2, Mic, Minus, Scissors, Square } from 'lucide-react'
+import { CircleCheck, FileText, Loader2, Mic, Minus, Scissors, Square } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { useMeetingRecording } from '@/hooks/useMeetingRecording'
 import { meetingTimestamp, type LiveMeetingLine } from '@/lib/meeting-live-transcript'
@@ -115,24 +115,12 @@ export function MeetingRecordingPanel({ state, actions, heading, startDrag }: {
     : reviewing ? 'Ready for review' : job?.stage === 'transcribing' ? 'Transcribing recording'
       : job?.stage === 'summarizing' ? 'Summarizing with Nemotron' : job?.stage === 'saving' ? 'Saving to Obsidian'
         : completed ? 'Saved to Obsidian' : failure ? 'Recording needs attention' : pending ? 'Recording ready to upload' : 'Ready to record'
-  const description = reviewing ? 'Review the transcript and speaker names before Jait creates the note.'
-    : completed ? 'Your meeting note is ready to open.'
-      : 'Edit the transcript and label speakers as the meeting happens.'
-  const StatusBar = floating ? 'header' : 'div'
   const StatusLabel = floating ? 'h1' : 'span'
   return (
     <>
-      {!floating && <header className="flex shrink-0 items-start gap-3 border-b px-4 pb-4 pr-11 pt-5 sm:px-6 sm:pr-12">
-        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-          <AudioLines className="h-5 w-5" aria-hidden="true" />
-        </div>
-        <div className="min-w-0 space-y-1">
-          <DialogTitle ref={heading} tabIndex={-1} className="text-left text-lg leading-tight outline-none">Meeting recorder</DialogTitle>
-          <DialogDescription className="text-left text-sm text-muted-foreground">{description}</DialogDescription>
-        </div>
-      </header>}
-      <StatusBar className="flex shrink-0 items-stretch border-b bg-muted/35">
-        <div className={`flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 sm:px-6 ${floating ? 'cursor-grab select-none active:cursor-grabbing' : ''}`}
+      <header className="flex shrink-0 items-stretch border-b bg-muted/35">
+        {!floating && <DialogTitle ref={heading} tabIndex={-1} className="sr-only">Meeting recorder</DialogTitle>}
+        <div className={`flex min-w-0 flex-1 items-center gap-4 px-4 py-3 sm:px-6 ${floating ? 'cursor-grab select-none active:cursor-grabbing' : ''}`}
           role="status" onMouseDown={startDrag ? event => { if (event.button === 0) startDrag() } : undefined}>
           <StatusLabel className="flex items-center gap-2 text-sm font-medium">
             {active ? <span className="h-2 w-2 rounded-full bg-red-500" /> : processing || starting || saving ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
@@ -141,21 +129,21 @@ export function MeetingRecordingPanel({ state, actions, heading, startDrag }: {
           </StatusLabel>
           {active && <>
             {/* The monospaced digits sit above the visual center of their line box. */}
-            <span className={`font-mono text-xs tabular-nums text-muted-foreground ${floating ? 'translate-y-0.5' : ''}`} aria-label="Elapsed time">
+            <span className="shrink-0 translate-y-0.5 font-mono text-xs tabular-nums text-muted-foreground" aria-label="Elapsed time">
               {meetingTimestamp(seconds)}
             </span>
             <span className="text-xs text-muted-foreground">{transcript.queued ? 'Transcribing audio…' : 'Listening'}</span>
           </>}
         </div>
-        {floating && <Tooltip>
+        <Tooltip>
           <TooltipTrigger asChild>
             <Button size="icon" variant="ghost" className="mr-2 size-9 shrink-0 self-center text-muted-foreground sm:mr-4" aria-label="Hide recorder" onClick={hide}>
               <Minus className="size-4" aria-hidden="true" />
             </Button>
           </TooltipTrigger>
           <TooltipContent side="bottom">Hide recorder</TooltipContent>
-        </Tooltip>}
-      </StatusBar>
+        </Tooltip>
+      </header>
       <div ref={scroll} role="region" aria-label={active ? "Transcript" : "Recording details"} tabIndex={0} onScroll={event => {
         const panel = event.currentTarget
         follow.current = panel.scrollHeight - panel.clientHeight - panel.scrollTop < 72
@@ -190,7 +178,6 @@ export function MeetingRecordingPanel({ state, actions, heading, startDrag }: {
           <Button variant="destructive" size="sm" onClick={() => { setConfirmDiscard(false); void discard() }}>Discard recording</Button>
         </> : <>
           {canDiscard && <Button variant="ghost" size="sm" className="mr-auto" disabled={saving} onClick={() => setConfirmDiscard(true)}>Discard</Button>}
-          {active && !floating && <Button size="sm" variant="ghost" onClick={hide}>Hide</Button>}
           {active && <Button variant="destructive" size="sm" onClick={stop}><Square className="mr-2 h-3 w-3 fill-current" aria-hidden="true" />Stop recording</Button>}
           {reviewing && <Button size="sm" disabled={saving} onClick={() => void saveTranscript(review.trim())}>Save to Obsidian</Button>}
           {completed && configured && <Button size="sm" variant="outline" onClick={() => void start()}>New recording</Button>}
@@ -208,6 +195,7 @@ export function MeetingRecordingDialog({ open, state, actions }: { open: boolean
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) actions.hide() }}>
       <DialogContent className="flex max-h-[min(86dvh,48rem)] w-[calc(100%-1rem)] max-w-[44rem] flex-col gap-0 overflow-hidden rounded-xl p-0 shadow-2xl sm:w-[calc(100%-2rem)]"
+        showCloseButton={false} aria-describedby={undefined}
         onOpenAutoFocus={event => { event.preventDefault(); heading.current?.focus() }}>
         <MeetingRecordingPanel state={state} actions={actions} heading={heading} />
       </DialogContent>

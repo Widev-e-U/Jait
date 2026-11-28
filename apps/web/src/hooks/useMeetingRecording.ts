@@ -179,10 +179,19 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
 
   useEffect(() => {
     if (phase !== 'recording') return
-    const tick = () => setSeconds(Math.max(0, Math.floor((Date.now() - started) / 1000)))
+    let timer: number
+    const tick = () => {
+      window.clearTimeout(timer)
+      const elapsed = Math.max(0, Date.now() - started)
+      setSeconds(Math.floor(elapsed / 1000))
+      timer = window.setTimeout(tick, 1000 - (elapsed % 1000))
+    }
     tick()
-    const timer = window.setInterval(tick, 1000)
-    return () => window.clearInterval(timer)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', tick)
+    }
   }, [phase, started])
 
   const stop = useCallback(async () => {

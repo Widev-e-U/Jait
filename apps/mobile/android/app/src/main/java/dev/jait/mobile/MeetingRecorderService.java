@@ -1,5 +1,6 @@
 package dev.jait.mobile;
 
+import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -55,12 +56,16 @@ public final class MeetingRecorderService extends Service {
             if (recorder != null) return START_NOT_STICKY;
             String id = intent.getStringExtra("id");
             String owner = intent.getStringExtra("owner");
-            long now = System.currentTimeMillis();
             SharedPreferences metadata = metadata(this);
             try {
-                showRecordingNotification(now);
+                NotificationManager manager = getSystemService(NotificationManager.class);
+                if (Build.VERSION.SDK_INT >= 26) {
+                    manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Meeting recording", NotificationManager.IMPORTANCE_LOW));
+                }
+                // Android requires foreground promotion before opening the microphone.
+                startForeground(NOTIFICATION_ID, recordingNotification(0));
                 metadata.edit().putString("id", id).putString("owner", owner)
-                    .putLong("startedAt", now).putString("mimeType", LIVE_MIME_TYPE).putString("phase", "recording").commit();
+                    .remove("startedAt").putString("mimeType", LIVE_MIME_TYPE).commit();
                 recorder = Build.VERSION.SDK_INT >= 31 ? new MediaRecorder(this) : new MediaRecorder();
                 recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
                 // ADTS carries a header on every AAC frame, so the app can read
@@ -80,7 +85,10 @@ public final class MeetingRecorderService extends Service {
                 });
                 recorder.prepare();
                 recorder.start();
+                long startedAt = System.currentTimeMillis();
                 activeId = id;
+                metadata.edit().putLong("startedAt", startedAt).putString("phase", "recording").commit();
+                manager.notify(NOTIFICATION_ID, recordingNotification(startedAt));
             } catch (IOException | RuntimeException failure) {
                 metadata.edit().putString("id", id).putString("owner", owner).putString("phase", "failed").commit();
                 finish(false);
@@ -89,20 +97,19 @@ public final class MeetingRecorderService extends Service {
         }
     }
 
-    private void showRecordingNotification(long now) {
-        NotificationManager manager = getSystemService(NotificationManager.class);
-        if (Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Meeting recording", NotificationManager.IMPORTANCE_LOW));
-        }
+    private Notification recordingNotification(long startedAt) {
+        boolean recording = startedAt > 0;
         PendingIntent stop = PendingIntent.getService(this, NOTIFICATION_ID,
             new Intent(this, MeetingRecorderService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent open = PendingIntent.getActivity(this, NOTIFICATION_ID,
             new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        startForeground(NOTIFICATION_ID, new NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Recording a meeting")
+        return new NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle(recording ? "Recording a meeting" : "Starting meeting recording")
             .setContentText("Jait is using your microphone").setContentIntent(open)
-            .setOngoing(true).setOnlyAlertOnce(true).setWhen(now).setUsesChronometer(true)
-            .addAction(android.R.drawable.ic_media_pause, "Stop recording", stop).build());
+            .setOngoing(true).setOnlyAlertOnce(true)
+            .setWhen(startedAt).setShowWhen(recording).setUsesChronometer(recording)
+            .addAction(android.R.drawable.ic_media_pause, "Stop recording", stop).build();
     }
 
     private void finish(boolean save) {
