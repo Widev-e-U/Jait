@@ -439,6 +439,36 @@ function ConversationPositioningSkeleton({ label }: { label: string }) {
   )
 }
 
+/** Group only consecutive persisted terminal receipts; other notices retain their own rows. */
+export function groupTerminalReceipts(messages: ConversationProps['messageEstimateInputs']): Map<number, string[]> {
+  const groups = new Map<number, string[]>()
+  let start = -1
+  for (let i = 0; i < (messages?.length ?? 0); i++) {
+    const message = messages![i]
+    const content = message?.content
+    if (message?.kind === 'system-notice' && typeof content === 'string' && content.startsWith('Background terminal result · ')) {
+      if (start < 0) start = i
+      const group = groups.get(start) ?? []
+      group.push(content)
+      groups.set(start, group)
+    } else start = -1
+  }
+  for (const [index, group] of groups) if (group.length < 2) groups.delete(index)
+  return groups
+}
+
+export function TerminalReceiptGroup({ receipts }: { receipts: string[] }) {
+  const failed = receipts.filter(receipt => /\bfailed\b|\bcancelled\b/i.test(receipt)).length
+  return (
+    <details className="ml-auto max-w-[85%] py-1 text-xs text-muted-foreground">
+      <summary className="cursor-pointer text-right">{receipts.length} background terminal results{failed > 0 ? ` · ${failed} failed or cancelled` : ''}</summary>
+      <ul className="mt-2 space-y-1 break-words text-right [overflow-wrap:anywhere]">
+        {receipts.map((receipt, index) => <li key={index}>{receipt}</li>)}
+      </ul>
+    </details>
+  )
+}
+
 export function Conversation({ variant = 'assistant', sessionId, authToken, children, className, mobile = false, loading, isStreaming, loadingLabel = 'Loading conversation', messageContents, messageEstimateInputs, hasMore, onLoadMore, onEditPreviousUserMessage, scrollToMessageId, showMinimap = false, elevatedMessageId, onLatestContentViewed }: ConversationProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   // The scroll container mounts after the loading skeleton.
@@ -449,6 +479,16 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
   }, [])
   const sizerRef = useRef<HTMLDivElement | null>(null)
   const childItems = useMemo(() => Children.toArray(children), [children])
+  const receiptGroups = useMemo(() => groupTerminalReceipts(messageEstimateInputs), [messageEstimateInputs])
+  const hiddenReceiptIndices = useMemo(() => {
+    const hidden = new Set<number>()
+    for (const [start, receipts] of receiptGroups) {
+      for (let i = 1; i < receipts.length; i++) hidden.add(start + i)
+    }
+    return hidden
+  }, [receiptGroups])
+  const hiddenReceiptIndicesRef = useRef(hiddenReceiptIndices)
+  hiddenReceiptIndicesRef.current = hiddenReceiptIndices
   const firstChildKey = useMemo(() => {
     const firstChild = childItems[0]
     if (typeof firstChild !== 'object' || firstChild === null || !('key' in firstChild)) return null
@@ -648,6 +688,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
 
   const estimateItemSize = useCallback(
     (index: number) => {
+      if (hiddenReceiptIndicesRef.current.has(index)) return 0
       const inputs = messageEstimateInputsRef.current
       const input = inputs?.[index]
       if (input && typeof input === 'object') {
@@ -684,6 +725,8 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
   // without needing the (identity-unstable) virtualizer in their deps.
   const virtualizerRef = useRef(virtualizer)
   virtualizerRef.current = virtualizer
+  const receiptGroupLayout = [...receiptGroups].map(([start, receipts]) => `${start}:${receipts.length}`).join(",")
+  useLayoutEffect(() => { virtualizerRef.current.measure() }, [receiptGroupLayout])
 
   // Index of the user prompt the jump-up button would land on, or null when
   // there is none above the fold. Measurements cover the whole transcript, not
@@ -1478,7 +1521,9 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
                       zIndex: getConversationItemZIndex(virtualItem.key, elevatedMessageId),
                     }}
                   >
-                    {childItems[virtualItem.index]}
+                    {receiptGroups.has(virtualItem.index)
+                      ? <TerminalReceiptGroup receipts={receiptGroups.get(virtualItem.index)!} />
+                      : hiddenReceiptIndices.has(virtualItem.index) ? null : childItems[virtualItem.index]}
                   </div>
                 ))}
               </div>

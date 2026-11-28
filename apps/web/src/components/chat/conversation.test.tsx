@@ -5,6 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import {
   CONVERSATION_SKELETON_TURNS,
   Conversation,
+  groupTerminalReceipts,
+  TerminalReceiptGroup,
   computeNewTurnTailPadding,
   findConversationItemIndex,
   getConversationItemZIndex,
@@ -24,6 +26,18 @@ import {
 } from './conversation'
 
 describe('Conversation', () => {
+  it('groups consecutive terminal receipts while preserving failures and other notices', () => {
+    const receipt = (content: string) => ({ role: 'user' as const, kind: 'system-notice' as const, content })
+    const messages = [receipt('Background terminal result · finished (exit 0)'), receipt('Background terminal result · failed (exit 1)'), receipt('Other notice'), receipt('Background terminal result · finished (exit 0)')]
+    const groups = groupTerminalReceipts(messages)
+    expect([...groups.keys()]).toEqual([0])
+    const markup = renderToStaticMarkup(<TerminalReceiptGroup receipts={groups.get(0)!} />)
+    expect(markup).toContain('2 background terminal results')
+    expect(markup).toContain('1 failed or cancelled')
+    expect(markup).toContain('exit 1')
+    expect(markup).toContain('<details')
+  })
+
   it('elevates the entire edited virtual row above neighboring tool rows', () => {
     expect(getConversationItemZIndex('.0:$message-2', 'message-2')).toBe(30)
     expect(getConversationItemZIndex('.0:$message-1', 'message-2')).toBeUndefined()
