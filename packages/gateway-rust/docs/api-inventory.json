@@ -2,14 +2,14 @@
   "summary": {
     "httpTotal": 466,
     "mounted-fail-closed": 121,
-    "native-tested": 267,
-    "missing": 32,
+    "native-tested": 268,
+    "missing": 31,
     "mounted-incomplete": 14,
     "native-untested": 32,
-    "nativeRouteReferencePct": 64.2,
-    "nativeTested": 302,
-    "nativeTestedDenominator": 642,
-    "nativeTestedPct": 47.04,
+    "nativeRouteReferencePct": 64.4,
+    "nativeTested": 304,
+    "nativeTestedDenominator": 643,
+    "nativeTestedPct": 47.28,
     "wsTotal": 152,
     "wsInbound": 44,
     "wsOutboundCandidates": 108,
@@ -20,12 +20,12 @@
     "clientRequestCalls": 401,
     "clientNonLiteralRequestCalls": 89,
     "clientReviewedRequestSites": 74,
-    "backgroundServices": 24,
+    "backgroundServices": 25,
     "backgroundServicesMissing": 22,
     "httpRustStatus": {
-      "native-tested": 267,
+      "native-tested": 268,
       "native-untested": 32,
-      "missing": 167
+      "missing": 166
     },
     "wsRustStatus": {
       "native-tested": 33,
@@ -33,7 +33,7 @@
       "missing": 77
     },
     "serviceRustStatus": {
-      "native-tested": 2,
+      "native-tested": 3,
       "native-untested": 0,
       "missing": 22
     }
@@ -4959,10 +4959,16 @@
       "nodeFiles": [
         "routes/plan-runs.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/plan_runs.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "plan_runs_recover_and_cancel_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -8498,6 +8504,23 @@
       "rustStatus": "native-tested"
     },
     {
+      "name": "planRunRecovery",
+      "kind": "boot-task",
+      "nodeSites": [
+        "server.ts:391 orchestration.recoverAfterRestart"
+      ],
+      "rustKeywordHint": true,
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "plan_runs_recover_and_cancel_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
       "name": "teamChatRecovery",
       "kind": "service",
       "nodeSites": [
@@ -8640,7 +8663,7 @@
       "nodeSites": [
         "routes/threads.ts:297 setInterval"
       ],
-      "rustKeywordHint": false,
+      "rustKeywordHint": true,
       "status": "missing",
       "binaryTests": [],
       "rustStatus": "missing"

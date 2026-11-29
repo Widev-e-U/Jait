@@ -29,7 +29,7 @@ export function enclosingName(node) {
 const lineOf = (sf, node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
 // startsWith is excluded by the lowercase letter after "start". Composition files are the entrypoint and the server
 // builder: a start-like call in either must be reviewed, since neither may start work the table does not know about.
-const START_CALL = /^(start|start[A-Z]\w*|watch|queue[A-Z]\w*Recovery)$/;
+const START_CALL = /^(start|start[A-Z]\w*|watch|queue[A-Z]\w*Recovery|recoverAfterRestart)$/;
 function inReadinessHook(node) {
   for (let parent = node.parent; parent; parent = parent.parent) {
     if (!ts.isArrowFunction(parent) && !ts.isFunctionExpression(parent)) continue;
@@ -105,6 +105,7 @@ const COMPOSITION_STARTS = [
   ['projectWatcher.watch', 1, 'projectWatcher'],
   ['scheduler.start', 1, 'scheduler'],
   ['jobs.start', 1, 'meetingJobs'],
+  ['orchestration.recoverAfterRestart', 1, 'planRunRecovery'],
   ['service.recover', 1, 'teamChatRecovery'],
   ['wakeLoop', 1, 'chatLoopRecovery'],
   ['threadReviewSync.start', 1, 'threadReviewSync'],
@@ -166,6 +167,7 @@ export const SERVICES = {
   projectWatcher: { kind: 'service', hint: /project_watch/i },
   scheduler: { kind: 'service', hint: /scheduler/i },
   meetingJobs: { kind: 'service', hint: /MeetingWorker/ },
+  planRunRecovery: { kind: 'boot-task', hint: /PlanRunStore\(&database\)\s*\.recover_interrupted/ },
   teamChatRecovery: { kind: 'service', hint: /team_chat.*recover/i },
   chatLoopRecovery: { kind: 'service', hint: /chat_loop.*recover/i },
   threadReviewSync: { kind: 'service', hint: /thread_review_sync|review_sync/i },

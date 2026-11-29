@@ -144,6 +144,36 @@ fn acquire_database_owner(path: &std::path::Path) -> Result<Arc<File>, Applicati
     }
 }
 
+// The Node gateway uses a separate plan-worker lease. This protects the handoff
+// before Rust migrations and recovery under the database lock. Running both
+// gateways against the same database remains unsupported.
+#[cfg(target_os = "linux")]
+fn ensure_node_orchestration_stopped(database: &std::path::Path) -> Result<(), ApplicationError> {
+    #[derive(serde::Deserialize)]
+    struct Lease {
+        pid: libc::pid_t,
+    }
+
+    let lease_path = database.with_file_name("orchestration.lease.json");
+    let record = match std::fs::read(lease_path) {
+        Ok(record) => record,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    let lease: Lease = serde_json::from_slice(&record)
+        .map_err(|_| "Cannot establish ownership of the Node plan orchestration lease")?;
+    if lease.pid <= 0 {
+        return Err("Cannot establish ownership of the Node plan orchestration lease".into());
+    }
+    // SAFETY: a positive PID targets one process and signal 0 only checks its existence.
+    if unsafe { libc::kill(lease.pid, 0) } != 0
+        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    {
+        return Ok(());
+    }
+    Err("The Node plan orchestration lease belongs to a live process".into())
+}
+
 /// Account and session routes share one bounded SQLite worker and shutdown lifecycle.
 // The lock remains held until the worker has drained and closed SQLite, even
 // when an application future is cancelled while a blocking job is running.
@@ -154,6 +184,13 @@ struct OwnedDatabase {
 impl db::worker::ConnectionOwner for OwnedDatabase {
     fn connection(&self) -> &rusqlite::Connection {
         &self.connection
+    }
+}
+
+struct DatabaseAdmission(db::worker::DatabaseWorker);
+impl Drop for DatabaseAdmission {
+    fn drop(&mut self) {
+        let _ = self.0.close();
     }
 }
 
@@ -357,6 +394,7 @@ pub struct Application {
     auth: AuthState,
     chat: Option<ChatOwner>,
     _database_owner: Arc<File>,
+    _database_admission: DatabaseAdmission,
     store_supervisor: Option<StoreOwner>,
     ws_transport: Option<crate::runtime::ws_transport::WsTransport>,
     repository_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
@@ -528,8 +566,14 @@ impl Application {
         ));
         let (mut auth, database_owner) = tokio::task::spawn_blocking(move || {
             let owner = acquire_database_owner(&database_path)?;
+            #[cfg(target_os = "linux")]
+            ensure_node_orchestration_stopped(&database_path)?;
             let database = db::open_database(&database_path)?;
             db::migrate_database(&database)?;
+            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            crate::services::plan_runs::PlanRunStore(&database)
+                .recover_interrupted(&now)
+                .map_err(|error| format!("Plan run startup recovery failed: {error}"))?;
             let worker = db::worker::DatabaseWorker::new_owned(
                 OwnedDatabase {
                     connection: database,
@@ -1112,6 +1156,7 @@ impl Application {
         match Gateway::bind_router(listener, router).await {
             Ok(gateway) => Ok(Self {
                 gateway,
+                _database_admission: DatabaseAdmission(auth.worker()),
                 auth,
                 chat: chat.map(ChatOwner),
                 _database_owner: database_owner,
@@ -2605,6 +2650,7 @@ mod ownership_tests {
         )
         .await
         .unwrap();
+        let retained_worker = app.auth.worker();
         let auth = app.auth.clone();
         let (started, ready) = tokio::sync::oneshot::channel();
         let (release, wait) = std::sync::mpsc::channel::<()>();
@@ -2625,6 +2671,10 @@ mod ownership_tests {
         let _ = job.await;
         assert!(acquire_database_owner(&path).is_err());
         release.send(()).unwrap();
+        assert!(matches!(
+            retained_worker.run(|_| Ok(())).await,
+            Err(db::worker::DatabaseError::Closed)
+        ));
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 if let Ok(owner) = acquire_database_owner(&path) {
@@ -2636,6 +2686,39 @@ mod ownership_tests {
         })
         .await
         .expect("database lock was not released after the worker drained");
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn application_does_not_recover_runs_under_a_live_node_lease() {
+        let path = fixture();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            path.with_file_name("orchestration.lease.json"),
+            serde_json::json!({"pid": std::process::id(), "token": "fixture-node-lease"})
+                .to_string(),
+        )
+        .unwrap();
+        let result = Application::bind(
+            GatewayConfig {
+                address: "127.0.0.1:0".parse().unwrap(),
+                allow_non_loopback: false,
+            },
+            ApplicationConfig {
+                database_path: path.clone(),
+                project_root: path.parent().unwrap().into(),
+                jwt_secret: "fixture-secret".into(),
+                cors_origin: String::new(),
+                web_root: None,
+                health: None,
+            },
+        )
+        .await;
+        assert_eq!(
+            result.err().unwrap().to_string(),
+            "The Node plan orchestration lease belongs to a live process"
+        );
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

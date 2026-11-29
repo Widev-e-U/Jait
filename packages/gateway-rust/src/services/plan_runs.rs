@@ -1,5 +1,5 @@
-//! Read models for durable orchestration runs and their attempt history.
-use rusqlite::{Connection, OptionalExtension, Row, params};
+//! Durable orchestration state and owner-scoped run history.
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -36,7 +36,17 @@ pub enum AttemptHistory {
     Found(Vec<Value>),
 }
 
-pub struct PlanRunReader<'a>(pub &'a Connection);
+pub enum CancelRun {
+    Found(Value),
+    Missing,
+    Final(String),
+}
+
+const CANCEL_REASON: &str = "cancelled by operator";
+const RESTART_REASON: &str =
+    "gateway restarted before the attempt finished; outcome unknown, not retried automatically";
+
+pub struct PlanRunStore<'a>(pub &'a Connection);
 
 fn stored_json(row: &Row<'_>, column: &str) -> rusqlite::Result<Value> {
     let raw: Option<String> = row.get(column)?;
@@ -46,7 +56,84 @@ fn stored_json(row: &Row<'_>, column: &str) -> rusqlite::Result<Value> {
         .unwrap_or(Value::Null))
 }
 
-impl PlanRunReader<'_> {
+impl PlanRunStore<'_> {
+    pub fn recover_interrupted(&self, now: &str) -> rusqlite::Result<()> {
+        let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
+        tx.execute(
+            "UPDATE orchestration_attempts AS a SET state = 'interrupted', error = ?1, finished_at = ?2
+             WHERE a.state IN ('running', 'verifying') AND EXISTS (
+                 SELECT 1 FROM orchestration_task_runs t
+                 WHERE t.run_id = a.run_id AND t.task_id = a.task_id
+                   AND t.current_attempt_id = a.id AND t.state IN ('running', 'verifying')
+             )",
+            params![RESTART_REASON, now],
+        )?;
+        tx.execute(
+            "UPDATE orchestration_runs AS r SET status = 'interrupted', finished_at = NULL
+             WHERE r.status <> 'cancelled' AND EXISTS (
+                 SELECT 1 FROM orchestration_task_runs t
+                 WHERE t.run_id = r.id AND t.state IN ('running', 'verifying')
+             )",
+            [],
+        )?;
+        tx.execute(
+            "UPDATE orchestration_task_runs
+             SET state = 'interrupted', current_attempt_id = NULL, last_error = ?1,
+                 finished_at = ?2, updated_at = ?2
+             WHERE state IN ('running', 'verifying')",
+            params![RESTART_REASON, now],
+        )?;
+        tx.execute(
+            "UPDATE orchestration_runs SET paused = 1, updated_at = ?1
+             WHERE status IN ('running', 'interrupted')",
+            [now],
+        )?;
+        tx.commit()
+    }
+
+    pub fn cancel(&self, owner: &str, run: &str, now: &str) -> rusqlite::Result<CancelRun> {
+        let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
+        let status: Option<String> = tx
+            .query_row(
+                "SELECT status FROM orchestration_runs WHERE user_id = ?1 AND id = ?2",
+                params![owner, run],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match status.as_deref() {
+            None => return Ok(CancelRun::Missing),
+            Some("running" | "interrupted") => {
+                tx.execute(
+                    "UPDATE orchestration_attempts AS a SET state = 'cancelled', error = ?2, finished_at = ?3
+                     WHERE a.run_id = ?1 AND a.state IN ('running', 'verifying') AND EXISTS (
+                         SELECT 1 FROM orchestration_task_runs t
+                         WHERE t.run_id = a.run_id AND t.task_id = a.task_id
+                           AND t.current_attempt_id = a.id AND t.state IN ('running', 'verifying')
+                     )",
+                    params![run, CANCEL_REASON, now],
+                )?;
+                tx.execute(
+                    "UPDATE orchestration_task_runs
+                     SET state = 'cancelled', current_attempt_id = NULL, finished_at = ?2, updated_at = ?2
+                     WHERE run_id = ?1 AND state NOT IN ('passed', 'failed', 'cancelled')",
+                    params![run, now],
+                )?;
+                tx.execute(
+                    "UPDATE orchestration_runs SET status = 'cancelled', error = ?3, finished_at = ?4, updated_at = ?4
+                     WHERE user_id = ?1 AND id = ?2",
+                    params![owner, run, CANCEL_REASON, now],
+                )?;
+            }
+            Some("cancelled") => {}
+            Some(final_state) => return Ok(CancelRun::Final(final_state.to_owned())),
+        }
+        let view = PlanRunStore(&tx)
+            .get(owner, run)?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        tx.commit()?;
+        Ok(CancelRun::Found(view))
+    }
+
     pub fn list(&self, owner: &str) -> rusqlite::Result<Vec<Value>> {
         let mut statement = self.0.prepare(&format!(
             "SELECT {RUN_COLUMNS} FROM orchestration_runs WHERE user_id = ?1 ORDER BY created_at DESC"

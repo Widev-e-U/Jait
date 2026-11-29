@@ -8,14 +8,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 {
   "httpTotal": 466,
   "mounted-fail-closed": 121,
-  "native-tested": 267,
-  "missing": 32,
+  "native-tested": 268,
+  "missing": 31,
   "mounted-incomplete": 14,
   "native-untested": 32,
-  "nativeRouteReferencePct": 64.2,
-  "nativeTested": 302,
-  "nativeTestedDenominator": 642,
-  "nativeTestedPct": 47.04,
+  "nativeRouteReferencePct": 64.4,
+  "nativeTested": 304,
+  "nativeTestedDenominator": 643,
+  "nativeTestedPct": 47.28,
   "wsTotal": 152,
   "wsInbound": 44,
   "wsOutboundCandidates": 108,
@@ -26,12 +26,12 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "clientRequestCalls": 401,
   "clientNonLiteralRequestCalls": 89,
   "clientReviewedRequestSites": 74,
-  "backgroundServices": 24,
+  "backgroundServices": 25,
   "backgroundServicesMissing": 22,
   "httpRustStatus": {
-    "native-tested": 267,
+    "native-tested": 268,
     "native-untested": 32,
-    "missing": 167
+    "missing": 166
   },
   "wsRustStatus": {
     "native-tested": 33,
@@ -39,7 +39,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 77
   },
   "serviceRustStatus": {
-    "native-tested": 2,
+    "native-tested": 3,
     "native-untested": 0,
     "missing": 22
   }
@@ -372,7 +372,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 | POST | `/api/network/ssh/enable` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/network.ts |
 | POST | `/api/network/ssh/test` | missing | missing |  | routes/network.ts |
 | POST | `/api/nodes/:id/credential` | native-tested | native-tested | `tests/binary_misc_routes.rs::node_credentials_enforce_ownership_and_revocation_through_binary` | server.ts |
-| POST | `/api/plan-runs/:runId/cancel` | missing | missing |  | routes/plan-runs.ts |
+| POST | `/api/plan-runs/:runId/cancel` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary` | routes/plan-runs.ts |
 | POST | `/api/plan-runs/:runId/resume` | missing | missing |  | routes/plan-runs.ts |
 | POST | `/api/plans/:id/generate` | missing | mounted-fail-closed |  | routes/plans.ts |
 | POST | `/api/plans/:id/runs` | missing | missing |  | routes/plan-runs.ts |
@@ -525,6 +525,7 @@ Every background site in the Node gateway source is listed in tooling/services-i
 - `projectWatcher` (service) — missing; Rust keyword hint present; Node: index.ts:379 projectWatcher.watch
 - `scheduler` (service) — native-tested; Rust keyword hint present; Node: index.ts:876 scheduler.start, scheduler/service.ts:280 setInterval; Rust: runtime/application.rs; tests: tests/binary_jobs_routes.rs::jobs_routes_through_the_binary
 - `meetingJobs` (service) — native-tested; Rust keyword hint present; Node: routes/meeting-recordings.ts:48 jobs.start; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary
+- `planRunRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: server.ts:391 orchestration.recoverAfterRestart; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary
 - `teamChatRecovery` (service) — missing; Rust keyword hint absent; Node: routes/team-chat.ts:139 service.recover
 - `chatLoopRecovery` (service) — missing; Rust keyword hint absent; Node: routes/chat.ts:2987 wakeLoop
 - `threadReviewSync` (service) — missing; Rust keyword hint present; Node: index.ts:877 threadReviewSync.start, services/thread-review-sync.ts:37 setInterval
@@ -537,7 +538,7 @@ Every background site in the Node gateway source is listed in tooling/services-i
 - `browserReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1662 setInterval
 - `cliSessionIdleReaper` (service) — missing; Rust keyword hint present; Node: providers/session-idle.ts:33 setInterval
 - `browserDevtoolsGrantCleanup` (service) — missing; Rust keyword hint present; Node: routes/browser-devtools.ts:36 setInterval
-- `threadRecoverySweep` (service) — missing; Rust keyword hint absent; Node: routes/threads.ts:297 setInterval
+- `threadRecoverySweep` (service) — missing; Rust keyword hint present; Node: routes/threads.ts:297 setInterval
 - `teamsReauthFlowPoll` (flow-poll) — missing; Rust keyword hint present; Node: services/bridge-reauth.ts:111 setInterval
 - `messengerConnection` (service) — missing; Rust keyword hint present; Node: services/messenger-service.ts:881 setTimeout
 - `messengerPresence` (service) — missing; Rust keyword hint present; Node: services/messenger-service.ts:1488 setInterval

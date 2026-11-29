@@ -1603,6 +1603,16 @@
     },
     {
       "method": "POST",
+      "path": "/api/plan-runs/:runId/cancel",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "plan_runs_recover_and_cancel_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/plans/:id/start",
       "tests": [
         {
@@ -3095,6 +3105,15 @@
         {
           "file": "tests/binary_jobs_routes.rs",
           "name": "jobs_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "planRunRecovery",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "plan_runs_recover_and_cancel_through_the_binary"
         }
       ]
     },

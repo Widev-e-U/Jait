@@ -474,6 +474,17 @@ async fn persisted_plan_runs_and_attempts_are_projected_for_the_owner() {
         .await
         .unwrap();
     assert_eq!(other_list, json!({"runs":[]}));
+    let conflict = client
+        .post(format!("{run}/cancel"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(conflict.status(), 409);
+    assert_eq!(
+        conflict.json::<Value>().await.unwrap(),
+        json!({"error":"run is failed and cannot be cancelled"})
+    );
     for endpoint in [run, attempts] {
         let denied = client
             .get(endpoint)
@@ -487,6 +498,130 @@ async fn persisted_plan_runs_and_attempts_are_projected_for_the_owner() {
             json!({"error":"run not found"})
         );
     }
+}
+
+#[tokio::test]
+async fn plan_runs_recover_and_cancel_through_the_binary() {
+    let mut gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let (owner, other) = gateway.register_users(&client).await;
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(2)).unwrap();
+    let definition = json!({"order":["active","done","queued"],"tasks":[
+        {"id":"active","title":"Active","dependsOn":[],"claims":{"reads":[],"writes":[]},"maxAttempts":2},
+        {"id":"done","title":"Done","dependsOn":[],"claims":{"reads":[],"writes":[]},"maxAttempts":1},
+        {"id":"queued","title":"Queued","dependsOn":["active"],"claims":{"reads":[],"writes":[]},"maxAttempts":1}
+    ]});
+    db.execute(
+        "INSERT INTO orchestration_runs (id, user_id, title, status, max_workers, definition, created_at, updated_at)
+         SELECT 'recover', id, 'Interrupted run', 'running', 2, ?1, '2026-01-01', '2026-01-02'
+         FROM users WHERE username = 'owner'",
+        [definition.to_string()],
+    )
+    .unwrap();
+    db.execute_batch(
+        "INSERT INTO orchestration_task_runs (run_id, task_id, state, attempt_count, current_attempt_id, updated_at)
+         VALUES ('recover', 'active', 'verifying', 1, 'attempt', '2026-01-02'),
+                ('recover', 'done', 'passed', 1, NULL, '2026-01-02'),
+                ('recover', 'queued', 'pending', 0, NULL, '2026-01-02');
+         INSERT INTO orchestration_attempts (id, run_id, task_id, attempt_no, state, started_at)
+         VALUES ('attempt', 'recover', 'active', 1, 'verifying', '2026-01-02');",
+    )
+    .unwrap();
+    drop(db);
+    gateway.restart();
+
+    let run = format!("{}/api/plan-runs/recover", gateway.base);
+    let cancel = format!("{run}/cancel");
+    assert_eq!(client.post(&cancel).send().await.unwrap().status(), 401);
+    assert_eq!(
+        client
+            .post(&cancel)
+            .bearer_auth(&other)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    let recovered: Value = client
+        .get(&run)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(recovered["run"]["status"], "interrupted");
+    assert_eq!(recovered["run"]["paused"], true);
+    assert_eq!(recovered["run"]["tasks"][0]["state"], "interrupted");
+    assert!(recovered["run"]["tasks"][0]["currentAttemptId"].is_null());
+    assert_eq!(recovered["run"]["tasks"][1]["state"], "passed");
+    assert_eq!(recovered["run"]["tasks"][2]["state"], "pending");
+    let mut cancelled = None;
+    for _ in 0..2 {
+        let response: Value = client
+            .post(&cancel)
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if let Some(first) = &cancelled {
+            assert_eq!(&response, first);
+        }
+        assert_eq!(response["run"]["status"], "cancelled");
+        assert_eq!(response["run"]["error"], "cancelled by operator");
+        assert_eq!(response["run"]["tasks"][0]["state"], "cancelled");
+        assert_eq!(response["run"]["tasks"][1]["state"], "passed");
+        assert_eq!(response["run"]["tasks"][2]["state"], "cancelled");
+        cancelled = Some(response);
+    }
+    gateway.restart();
+    let run = format!("{}/api/plan-runs/recover", gateway.base);
+    let persisted: Value = client
+        .get(&run)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(Some(persisted), cancelled);
+    let history: Value = client
+        .get(format!("{run}/tasks/active/attempts"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let attempt = &history["attempts"][0];
+    assert_eq!(attempt["id"], "attempt");
+    assert_eq!(attempt["state"], "interrupted");
+    assert!(
+        attempt["error"]
+            .as_str()
+            .unwrap()
+            .contains("outcome unknown")
+    );
+    assert!(attempt["finishedAt"].is_string());
 }
 
 #[tokio::test]

@@ -4,9 +4,24 @@
 
 The production router reads saved plan runs, their task summaries, and ordered
 attempt history from the existing orchestration tables. Run and task lookups
-are scoped to the signed-in owner. Run creation, execution, resume, and cancel
-still require a native workflow runtime. The history views return an empty
-`pendingApprovals` array until that runtime can supply owner-bound approvals.
+are scoped to the signed-in owner. Owners can cancel a saved running or
+interrupted run. Cancellation preserves completed tasks and attempt history.
+On startup, Rust marks unfinished attempts interrupted and pauses their runs
+before accepting requests. Unknown attempt outcomes require operator review.
+On Linux, the gateway refuses to start if the Node plan-orchestration lease
+records a live PID or its owner cannot be established. This check runs before
+migration and plan recovery. The two runtimes use separate locks, so stop one
+gateway before starting the other against the same database.
+
+`plan_runs_recover_and_cancel_through_the_binary` verifies restart recovery,
+owner-only cancellation, repeat cancellation, and persistence across a second
+restart. It uses a saved attempt with an unknown outcome. Two ownership tests
+also check startup refusal under a live Node lease and verify that Rust retains
+its database lock until admitted SQL finishes after cancellation.
+
+Run creation, worker dispatch, and resume still require a native workflow
+runtime. The history views return an empty `pendingApprovals` array until
+that runtime can supply owner-bound approvals.
 
 The gateway owner can read and update meeting settings, check the configured
 Parakeet, Nemotron, and Obsidian endpoints, and request live audio previews.

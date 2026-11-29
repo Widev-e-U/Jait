@@ -156,14 +156,20 @@ impl DatabaseWorker {
         sender.max_capacity() - sender.capacity()
     }
 
-    /// Stop admission, drain accepted jobs, close SQLite, and join the worker.
-    /// Concurrent shutdown callers all observe the same completed database close.
-    pub async fn shutdown(&self) -> Result<(), DatabaseError> {
+    /// Stop admitting jobs. The worker drains jobs already in the mailbox.
+    pub(crate) fn close(&self) -> Result<(), DatabaseError> {
         self.inner
             .sender
             .lock()
             .map_err(|_| DatabaseError::WorkerUnavailable)?
             .take();
+        Ok(())
+    }
+
+    /// Stop admission, drain accepted jobs, close SQLite, and join the worker.
+    /// Concurrent shutdown callers all observe the same completed database close.
+    pub async fn shutdown(&self) -> Result<(), DatabaseError> {
+        self.close()?;
         // Transfer the join to an independent task before yielding. The task owns
         // the completion sender even if the initiating shutdown future is dropped.
         {

@@ -474,7 +474,11 @@ const rustAll = walk(rustSrc, ['.rs']).map((file) => readFileSync(file, 'utf8'))
 const background = backgroundInventory(nodeSources);
 const reviewedTimers = background.excluded;
 // Reviewed composition points for native background behavior. A test reference alone cannot make a service native.
-const composedServices = new Map([['scheduler', 'runtime/application.rs'], ['meetingJobs', 'runtime/application.rs']]);
+const composedServices = new Map([
+  ['scheduler', 'runtime/application.rs'],
+  ['meetingJobs', 'runtime/application.rs'],
+  ['planRunRecovery', 'runtime/application.rs'],
+]);
 const services = background.services.map((service) => {
   const rustFile = composedServices.get(service.name);
   return {
