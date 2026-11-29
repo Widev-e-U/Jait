@@ -1,0 +1,206 @@
+//! One supervised worker resumes meeting jobs from their last durable checkpoint.
+use super::{
+    meeting_jobs::{MeetingJobStore, Recording},
+    meeting_recordings::{self, MeetingConfiguration},
+    user_secrets::UserSecretService,
+};
+use crate::{
+    db::worker::{DatabaseError, DatabaseWorker},
+    execution::process_runner::ProcessCancellation,
+    text::js_trim,
+};
+use std::{sync::Arc, time::Duration};
+use tokio::{sync::Notify, task::JoinHandle};
+
+#[derive(Clone)]
+pub struct MeetingWorker {
+    db: DatabaseWorker,
+    secrets: UserSecretService,
+    client: reqwest::Client,
+    ready: Arc<Notify>,
+    stop: ProcessCancellation,
+}
+
+impl MeetingWorker {
+    pub fn new(db: DatabaseWorker, secrets: UserSecretService, client: reqwest::Client) -> Self {
+        Self {
+            db,
+            secrets,
+            client,
+            ready: Arc::new(Notify::new()),
+            stop: ProcessCancellation::default(),
+        }
+    }
+
+    pub fn wake(&self) {
+        self.ready.notify_one();
+    }
+
+    pub fn close(&self) {
+        self.stop.cancel();
+    }
+
+    pub fn start(self) -> MeetingWorkerTask {
+        let worker = self.clone();
+        let task = tokio::spawn(async move {
+            loop {
+                let result = tokio::select! {
+                    biased;
+                    _ = worker.stop.wait_cancelled() => break,
+                    result = worker.advance() => result,
+                };
+                match result {
+                    Ok(true) => continue,
+                    Ok(false) => tokio::select! {
+                        _ = worker.stop.wait_cancelled() => break,
+                        _ = worker.ready.notified() => {},
+                    },
+                    Err(error) => {
+                        eprintln!(
+                            "Meeting worker could not advance a database checkpoint: {error}"
+                        );
+                        tokio::select! {
+                            _ = worker.stop.wait_cancelled() => break,
+                            _ = tokio::time::sleep(Duration::from_secs(1)) => {},
+                        }
+                    }
+                }
+            }
+        });
+        MeetingWorkerTask { worker: self, task }
+    }
+
+    async fn advance(&self) -> Result<bool, DatabaseError> {
+        let Some(row) = self.db.run(|db| Ok(MeetingJobStore(db).next()?)).await? else {
+            return Ok(false);
+        };
+        let owner = row.user_id.clone();
+        let secrets = self.secrets.clone();
+        let configuration = self
+            .db
+            .run(move |db| MeetingConfiguration::load(db, &secrets, &owner))
+            .await;
+        let result = match configuration {
+            Ok(configuration) => self.process(&row, &configuration).await?,
+            Err(DatabaseError::Operation(_)) => None,
+            Err(error) => return Err(error),
+        };
+        let stage = match row.stage.as_str() {
+            "transcribing" => "Parakeet could not transcribe this recording.",
+            "summarizing" => "Nemotron could not summarize this transcript.",
+            _ => "Obsidian could not save the note.",
+        };
+        self.db
+            .run(move |db| {
+                let store = MeetingJobStore(db);
+                match result {
+                    Some(Checkpoint::Transcript(transcript)) => {
+                        store.checkpoint_transcript(
+                            &row,
+                            &transcript,
+                            row.live_edits.is_none() || row.auto_save,
+                        )?;
+                    }
+                    Some(Checkpoint::Summary(summary)) => {
+                        store.checkpoint_summary(&row, &summary)?
+                    }
+                    Some(Checkpoint::Note(path, url)) => store.complete(&row, &path, &url)?,
+                    None => store.fail(&row, stage)?,
+                }
+                Ok(())
+            })
+            .await?;
+        Ok(true)
+    }
+
+    async fn process(
+        &self,
+        row: &Recording,
+        configuration: &MeetingConfiguration,
+    ) -> Result<Option<Checkpoint>, DatabaseError> {
+        if row.stage == "transcribing" {
+            let id = row.id.clone();
+            let owner = row.user_id.clone();
+            let audio = self
+                .db
+                .run(move |db| Ok(MeetingJobStore(db).audio(&owner, &id)?))
+                .await?;
+            let Some(audio) = audio else { return Ok(None) };
+            let Some(mut transcript) = meeting_recordings::transcribe(
+                &self.client,
+                configuration,
+                audio,
+                &row.mime_type,
+                row.live_edits.is_some(),
+            )
+            .await
+            else {
+                return Ok(None);
+            };
+            if let Some(edits) = row.live_edits.as_ref().filter(|edits| !edits.is_empty()) {
+                transcript = js_trim(&format!(
+                    "{transcript}\n\nLive edits and speaker assignments\n{edits}"
+                ))
+                .to_owned();
+            }
+            return Ok(Some(Checkpoint::Transcript(transcript)));
+        }
+        let Some(transcript) = row.transcript.as_deref() else {
+            return Ok(None);
+        };
+        if row.stage == "summarizing" {
+            return Ok(
+                meeting_recordings::summarize(&self.client, configuration, transcript)
+                    .await
+                    .map(Checkpoint::Summary),
+            );
+        }
+        let (Some(summary), Some(date)) = (row.summary.as_deref(), row.started_at.get(..10)) else {
+            return Ok(None);
+        };
+        if uuid::Uuid::parse_str(&row.id).is_err()
+            || chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err()
+        {
+            return Ok(None);
+        }
+        let file = format!("{date} Meeting {}.md", row.id);
+        let transcript = transcript
+            .split('\n')
+            .map(|line| format!("    {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let markdown = format!(
+            "# Meeting {date}\n\nRecorded at {}\n\n{summary}\n\n## Transcript\n\n{transcript}\n",
+            row.started_at
+        );
+        Ok(
+            meeting_recordings::save_note(&self.client, configuration, &file, markdown)
+                .await
+                .map(|(path, url)| Checkpoint::Note(path, url)),
+        )
+    }
+}
+
+enum Checkpoint {
+    Transcript(String),
+    Summary(String),
+    Note(String, String),
+}
+
+pub struct MeetingWorkerTask {
+    worker: MeetingWorker,
+    task: JoinHandle<()>,
+}
+
+impl MeetingWorkerTask {
+    pub async fn shutdown(mut self) -> Result<(), tokio::task::JoinError> {
+        self.worker.close();
+        (&mut self.task).await
+    }
+}
+
+impl Drop for MeetingWorkerTask {
+    fn drop(&mut self) {
+        self.worker.close();
+    }
+}

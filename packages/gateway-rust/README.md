@@ -1,6 +1,6 @@
 # Native Rust gateway
 
-## Saved plan runs and meeting setup — 2026-11-29
+## Saved plan runs and meeting recording — 2026-11-29
 
 The production router reads saved plan runs, their task summaries, and ordered
 attempt history from the existing orchestration tables. Run and task lookups
@@ -13,8 +13,24 @@ Parakeet, Nemotron, and Obsidian endpoints, and request live audio previews.
 Settings use the existing encrypted user-secret row. Responses disclose only
 whether an Obsidian token is present. Requests validate private endpoint
 addresses at use, refuse redirects and proxies, and bound response size,
-duration, and concurrency. Recorded-audio upload, offline jobs, and saving
-notes still need a native job store and worker.
+duration, and concurrency.
+
+The production gateway accepts resumable recording uploads and runs one meeting
+job at a time. A native worker resumes persisted jobs at startup, transcribes
+with Parakeet, applies optional live edits and review, summarizes with Nemotron,
+and writes the note through the configured Obsidian API. The worker commits the
+transcript and summary before progressing, so a failed or interrupted vault
+write can resume using the same note path and saved summary. Rust uses the Node
+schema through migration 85, including existing audio chunks and review state.
+No new configuration is required for an existing meeting setup.
+
+The composed-binary fixture covers owner access, duplicate chunks, incomplete
+uploads, both live draft paths, discard, and a failed vault write followed by a
+restart during the retry. The fixture observes one transcription, one summary,
+and the same Obsidian note path across retries. The migration fixture upgrades a
+version 82 recording with its audio intact. The API inventory includes seven job
+routes and the worker. Its startup scan also records chat loop and team chat
+recovery as outstanding entries.
 
 ## Automatic scheduled jobs — 2026-11-26
 

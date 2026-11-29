@@ -1,0 +1,355 @@
+//! Durable meeting recording jobs shared by the owner routes and the gateway worker.
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+
+pub const MAX_BYTES: u32 = 96 * 1024 * 1024;
+pub const LIVE_DRAFT_LIMIT: usize = 256_000;
+pub const TRANSCRIPT_LIMIT: usize = 2 * 1024 * 1024 + LIVE_DRAFT_LIMIT + 1024;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateRecording {
+    pub id: String,
+    pub started_at: String,
+    pub total_bytes: u32,
+    pub mime_type: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptReview {
+    #[serde(default)]
+    pub auto_save: bool,
+    pub complete: bool,
+    pub transcript: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingJob {
+    id: String,
+    stage: String,
+    started_at: String,
+    uploaded_bytes: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transcript: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+pub(super) struct Recording {
+    pub id: String,
+    pub user_id: String,
+    pub stage: String,
+    pub started_at: String,
+    pub mime_type: String,
+    pub total_bytes: u32,
+    uploaded_bytes: u32,
+    pub transcript: Option<String>,
+    pub live_edits: Option<String>,
+    pub auto_save: bool,
+    pub summary: Option<String>,
+    note_path: Option<String>,
+    note_url: Option<String>,
+    error: Option<String>,
+}
+
+impl Recording {
+    fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            user_id: row.get("user_id")?,
+            stage: row.get("stage")?,
+            started_at: row.get("started_at")?,
+            mime_type: row.get("mime_type")?,
+            total_bytes: row.get("total_bytes")?,
+            uploaded_bytes: row.get("uploaded_bytes")?,
+            transcript: row.get("transcript")?,
+            live_edits: row.get("live_edits")?,
+            auto_save: row.get("auto_save")?,
+            summary: row.get("summary")?,
+            note_path: row.get("note_path")?,
+            note_url: row.get("note_url")?,
+            error: row.get("error")?,
+        })
+    }
+
+    fn public(self) -> MeetingJob {
+        MeetingJob {
+            transcript: (self.stage == "reviewing").then(|| self.transcript.unwrap_or_default()),
+            id: self.id,
+            stage: self.stage,
+            started_at: self.started_at,
+            uploaded_bytes: self.uploaded_bytes,
+            note_path: self.note_path,
+            note_url: self.note_url,
+            error: self.error,
+        }
+    }
+}
+
+pub struct MeetingJobStore<'a>(pub &'a Connection);
+
+impl MeetingJobStore<'_> {
+    fn find(&self, owner: &str, id: &str) -> rusqlite::Result<Option<Recording>> {
+        self.0
+            .query_row(
+                "SELECT * FROM meeting_recordings WHERE user_id = ? AND id = ?",
+                params![owner, id],
+                Recording::read,
+            )
+            .optional()
+    }
+
+    pub fn latest(&self, owner: &str) -> rusqlite::Result<Option<MeetingJob>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT * FROM meeting_recordings WHERE user_id = ?
+            ORDER BY (stage <> 'complete') DESC, created_at DESC LIMIT 1",
+                [owner],
+                Recording::read,
+            )
+            .optional()?
+            .map(Recording::public))
+    }
+
+    pub fn create(
+        &self,
+        owner: &str,
+        input: CreateRecording,
+    ) -> rusqlite::Result<Option<MeetingJob>> {
+        self.0.execute(
+            "INSERT OR IGNORE INTO meeting_recordings
+            (id, user_id, started_at, stage, mime_type, total_bytes, created_at)
+            VALUES (?, ?, ?, 'uploading', ?, ?, ?)",
+            params![
+                input.id,
+                owner,
+                input.started_at,
+                input.mime_type,
+                input.total_bytes,
+                chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+            ],
+        )?;
+        Ok(self
+            .find(owner, &input.id)?
+            .filter(|row| row.total_bytes == input.total_bytes && row.mime_type == input.mime_type)
+            .map(Recording::public))
+    }
+
+    pub fn append(
+        &self,
+        owner: &str,
+        id: &str,
+        offset: u32,
+        bytes: &[u8],
+    ) -> rusqlite::Result<Option<MeetingJob>> {
+        let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
+        let store = MeetingJobStore(&tx);
+        let Some(mut row) = store.find(owner, id)? else {
+            return Ok(None);
+        };
+        let Ok(length) = u32::try_from(bytes.len()) else {
+            return Ok(None);
+        };
+        let Some(end) = offset.checked_add(length) else {
+            return Ok(None);
+        };
+        if offset < row.uploaded_bytes && end <= row.uploaded_bytes {
+            return Ok(Some(row.public()));
+        }
+        if row.stage != "uploading"
+            || offset != row.uploaded_bytes
+            || offset >= row.total_bytes
+            || bytes.len()
+                != super::meeting_recordings::UPLOAD_CHUNK.min((row.total_bytes - offset) as usize)
+        {
+            return Ok(None);
+        }
+        tx.execute(
+            "INSERT INTO meeting_recording_chunks VALUES (?, ?, ?)",
+            params![id, offset, bytes],
+        )?;
+        tx.execute(
+            "UPDATE meeting_recordings SET uploaded_bytes = ? WHERE user_id = ? AND id = ?",
+            params![end, owner, id],
+        )?;
+        tx.commit()?;
+        row.uploaded_bytes = end;
+        Ok(Some(row.public()))
+    }
+
+    pub fn submit(
+        &self,
+        owner: &str,
+        id: &str,
+        retry: bool,
+        review: Option<TranscriptReview>,
+    ) -> rusqlite::Result<Option<MeetingJob>> {
+        let Some(row) = self.find(owner, id)? else {
+            return Ok(None);
+        };
+        if row.total_bytes != row.uploaded_bytes {
+            return Ok(None);
+        }
+        if row.stage != if retry { "failed" } else { "uploading" } {
+            return Ok(Some(row.public()));
+        }
+        match review {
+            Some(review) if review.complete && !retry => {
+                self.checkpoint_transcript(&row, &review.transcript, review.auto_save)?;
+            }
+            review => {
+                let stage = if row.summary.as_ref().is_some_and(|s| !s.is_empty()) {
+                    "saving"
+                } else if row.transcript.is_some() {
+                    "summarizing"
+                } else {
+                    "transcribing"
+                };
+                let (edits, auto_save) = review.map_or((row.live_edits, row.auto_save), |review| {
+                    (Some(review.transcript), review.auto_save)
+                });
+                self.0.execute("UPDATE meeting_recordings SET stage = ?, live_edits = ?, auto_save = ?, error = NULL
+                    WHERE user_id = ? AND id = ?", params![stage, edits, auto_save, owner, id])?;
+            }
+        }
+        Ok(self.find(owner, id)?.map(Recording::public))
+    }
+
+    pub fn save(
+        &self,
+        owner: &str,
+        id: &str,
+        transcript: &str,
+    ) -> rusqlite::Result<Option<MeetingJob>> {
+        let Some(row) = self.find(owner, id)? else {
+            return Ok(None);
+        };
+        match row.stage.as_str() {
+            "reviewing" => {
+                self.0.execute(
+                    "UPDATE meeting_recordings SET transcript = ?, stage = 'summarizing'
+                    WHERE user_id = ? AND id = ?",
+                    params![transcript, owner, id],
+                )?;
+                Ok(self.find(owner, id)?.map(Recording::public))
+            }
+            "summarizing" | "saving" | "complete" => Ok(Some(row.public())),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn discard(&self, owner: &str, id: &str) -> rusqlite::Result<bool> {
+        let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
+            "DELETE FROM meeting_recordings WHERE user_id = ? AND id = ?
+            AND stage IN ('uploading', 'failed', 'reviewing')",
+            params![owner, id],
+        )?;
+        if changed != 0 {
+            tx.execute(
+                "DELETE FROM meeting_recording_chunks WHERE recording_id = ?",
+                [id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(changed != 0)
+    }
+
+    pub(super) fn next(&self) -> rusqlite::Result<Option<Recording>> {
+        self.0.query_row("SELECT * FROM meeting_recordings WHERE stage IN ('transcribing', 'summarizing', 'saving')
+            ORDER BY created_at LIMIT 1", [], Recording::read).optional()
+    }
+
+    pub(super) fn audio(&self, owner: &str, id: &str) -> rusqlite::Result<Option<Vec<u8>>> {
+        let Some(row) = self.find(owner, id)? else {
+            return Ok(None);
+        };
+        if !(1..=MAX_BYTES).contains(&row.total_bytes) || row.uploaded_bytes != row.total_bytes {
+            return Ok(None);
+        }
+        let mut statement = self.0.prepare(
+            "SELECT byte_offset, length(audio), audio FROM meeting_recording_chunks
+            WHERE recording_id = ? ORDER BY byte_offset",
+        )?;
+        let mut chunks = statement.query([&row.id])?;
+        let total = row.total_bytes as usize;
+        let mut audio = Vec::with_capacity(total);
+        while let Some(chunk) = chunks.next()? {
+            let offset = chunk.get::<_, u32>(0)? as usize;
+            let len = chunk.get::<_, u32>(1)? as usize;
+            if offset != audio.len() || len == 0 || len > total - audio.len() {
+                return Ok(None);
+            }
+            audio.extend_from_slice(
+                chunk
+                    .get_ref(2)?
+                    .as_blob()
+                    .map_err(|_| rusqlite::Error::InvalidQuery)?,
+            );
+        }
+        Ok((audio.len() == total).then_some(audio))
+    }
+
+    pub(super) fn checkpoint_transcript(
+        &self,
+        row: &Recording,
+        transcript: &str,
+        auto_save: bool,
+    ) -> rusqlite::Result<()> {
+        let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
+        let stage = if auto_save {
+            "summarizing"
+        } else {
+            "reviewing"
+        };
+        tx.execute(
+            "UPDATE meeting_recordings SET transcript = ?, live_edits = NULL, stage = ?
+            WHERE user_id = ? AND id = ?",
+            params![transcript, stage, row.user_id, row.id],
+        )?;
+        tx.execute(
+            "DELETE FROM meeting_recording_chunks WHERE recording_id = ?",
+            [&row.id],
+        )?;
+        tx.commit()
+    }
+
+    pub(super) fn checkpoint_summary(
+        &self,
+        row: &Recording,
+        summary: &str,
+    ) -> rusqlite::Result<()> {
+        self.0.execute(
+            "UPDATE meeting_recordings SET summary = ?, stage = 'saving'
+            WHERE user_id = ? AND id = ?",
+            params![summary, row.user_id, row.id],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn complete(&self, row: &Recording, path: &str, url: &str) -> rusqlite::Result<()> {
+        let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
+        tx.execute("UPDATE meeting_recordings SET stage = 'complete', note_path = ?, note_url = ?, transcript = NULL, summary = NULL
+            WHERE user_id = ? AND id = ?", params![path, url, row.user_id, row.id])?;
+        tx.execute("DELETE FROM meeting_recordings WHERE user_id = ? AND stage = 'complete' AND id NOT IN
+            (SELECT id FROM meeting_recordings WHERE user_id = ? AND stage = 'complete' ORDER BY created_at DESC LIMIT 20)",
+            params![row.user_id, row.user_id])?;
+        tx.commit()
+    }
+
+    pub(super) fn fail(&self, row: &Recording, reason: &str) -> rusqlite::Result<()> {
+        self.0.execute(
+            "UPDATE meeting_recordings SET stage = 'failed', error = ?
+            WHERE user_id = ? AND id = ?",
+            params![reason, row.user_id, row.id],
+        )?;
+        Ok(())
+    }
+}

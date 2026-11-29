@@ -2664,6 +2664,76 @@
           "name": "skill_toggle_updates_the_discovered_registry_through_the_binary"
         }
       ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/meeting-recordings/jobs/:id",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/jobs",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/meeting-recordings/jobs",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/meeting-recordings/jobs/:id/retry",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/meeting-recordings/jobs/:id/save",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/meeting-recordings/jobs/:id/submit",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/meeting-recordings/jobs/:id/audio",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
     }
   ],
   "ws": [
@@ -3025,6 +3095,15 @@
         {
           "file": "tests/binary_jobs_routes.rs",
           "name": "jobs_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "meetingJobs",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
         }
       ]
     }

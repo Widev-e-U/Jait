@@ -474,7 +474,7 @@ const rustAll = walk(rustSrc, ['.rs']).map((file) => readFileSync(file, 'utf8'))
 const background = backgroundInventory(nodeSources);
 const reviewedTimers = background.excluded;
 // Reviewed composition points for native background behavior. A test reference alone cannot make a service native.
-const composedServices = new Map([['scheduler', 'runtime/application.rs']]);
+const composedServices = new Map([['scheduler', 'runtime/application.rs'], ['meetingJobs', 'runtime/application.rs']]);
 const services = background.services.map((service) => {
   const rustFile = composedServices.get(service.name);
   return {
@@ -560,7 +560,7 @@ if (process.argv.includes('--write')) {
     '',
     '## Background services (reviewed)',
     '',
-    'Every background site in the Node gateway source is listed in tooling/services-inventory.mjs: the composition-root starts in index.ts and server.ts, each setInterval, each self re-arming timer and each literal loop. A site that is per request or per tool call is listed under reviewed timers, not as a service. Reviewed Rust composition points establish that a service runs. A mapped test must observe the service in the production binary. Keyword hints carry no coverage credit.',
+    'Every background site in the Node gateway source is listed in tooling/services-inventory.mjs: the composition-root starts in index.ts and server.ts, the Fastify readiness hooks that start or recover services, each setInterval, each self re-arming timer and each literal loop. A site that is per request or per tool call is listed under reviewed timers, not as a service. Reviewed Rust composition points establish that a service runs. A mapped test must observe the service in the production binary. Keyword hints carry no coverage credit.',
     '',
     ...services.map((s) => `- \`${s.name}\` (${s.kind}) — ${s.rustStatus}; Rust keyword hint ${s.rustKeywordHint ? 'present' : 'absent'}; Node: ${s.nodeSites.join(', ')}${s.rustFile ? `; Rust: ${s.rustFile}` : ''}${s.binaryTests.length ? `; tests: ${s.binaryTests.map((t) => `${t.file}::${t.name}`).join(', ')}` : ''}`),
     '',

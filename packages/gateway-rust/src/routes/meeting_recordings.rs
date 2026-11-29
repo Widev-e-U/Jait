@@ -1,21 +1,24 @@
 //! Owner-only meeting configuration and bounded live service requests.
 use super::auth::{self, AuthState, response};
 use crate::services::{
+    meeting_jobs::{self, CreateRecording, MeetingJob, MeetingJobStore, TranscriptReview},
     meeting_recordings::{
         self, MeetingConfiguration, PreviewAudio, SettingsUpdate, SettingsValidation,
     },
+    meeting_worker::MeetingWorker,
     user_secrets::UserSecretService,
     users::UserService,
 };
 use axum::{
     Router,
-    extract::{Request, State},
+    extract::{Path, Request, State},
     http::{HeaderMap, Method},
     response::Response,
-    routing::{get, post},
+    routing::{delete, get, post, put},
 };
+use serde::Deserialize;
 use serde_json::json;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use tokio::sync::Semaphore;
 
 #[derive(Clone)]
@@ -25,17 +28,25 @@ pub struct MeetingRecordingRoutes {
     client: reqwest::Client,
     checks: Arc<Semaphore>,
     previews: Arc<Semaphore>,
+    worker: MeetingWorker,
 }
 
 impl MeetingRecordingRoutes {
     pub fn new(auth: AuthState, secrets: UserSecretService) -> Result<Self, reqwest::Error> {
+        let client = meeting_recordings::local_client()?;
+        let worker = MeetingWorker::new(auth.worker(), secrets.clone(), client.clone());
         Ok(Self {
             auth,
             secrets,
-            client: meeting_recordings::local_client()?,
+            client,
+            worker,
             checks: Arc::new(Semaphore::new(1)),
             previews: Arc::new(Semaphore::new(1)),
         })
+    }
+
+    pub fn worker(&self) -> MeetingWorker {
+        self.worker.clone()
     }
 
     pub fn router(self) -> Router {
@@ -46,6 +57,12 @@ impl MeetingRecordingRoutes {
             )
             .route("/api/meeting-recordings/test", post(check))
             .route("/api/meeting-recordings/preview", post(preview))
+            .route("/api/meeting-recordings/jobs", get(latest).post(create))
+            .route("/api/meeting-recordings/jobs/{id}/audio", put(append))
+            .route("/api/meeting-recordings/jobs/{id}/submit", post(submit))
+            .route("/api/meeting-recordings/jobs/{id}/retry", post(retry))
+            .route("/api/meeting-recordings/jobs/{id}/save", post(save))
+            .route("/api/meeting-recordings/jobs/{id}", delete(discard))
             .with_state(self)
     }
 
@@ -74,6 +91,40 @@ impl MeetingRecordingRoutes {
             .run(move |db| MeetingConfiguration::load(db, &secrets, &owner))
             .await
             .map_err(|_| Box::new(internal_error()))
+    }
+    async fn ensure_configured(&self, owner: &str) -> Result<(), Box<Response>> {
+        if self.load(owner.to_owned()).await?.configured() {
+            return Ok(());
+        }
+        Err(Box::new(job_error(409, "Complete meeting settings first.")))
+    }
+
+    async fn job_change(
+        &self,
+        operation: impl FnOnce(MeetingJobStore<'_>) -> rusqlite::Result<Option<MeetingJob>>
+        + Send
+        + 'static,
+        conflict: &str,
+        wake: bool,
+    ) -> Response {
+        let worker = self.worker.clone();
+        match self
+            .auth
+            .worker()
+            .run(move |db| {
+                let result = operation(MeetingJobStore(db))?;
+                // Wake after the durable change, even if the HTTP caller has disconnected.
+                if wake && result.is_some() {
+                    worker.wake();
+                }
+                Ok(result)
+            })
+            .await
+        {
+            Ok(Some(job)) => response(200, json!(job)),
+            Ok(None) => job_error(409, conflict),
+            Err(_) => internal_error(),
+        }
     }
 }
 
@@ -191,5 +242,250 @@ async fn preview(State(state): State<MeetingRecordingRoutes>, request: Request) 
             502,
             json!({"error":"Parakeet could not transcribe this preview."}),
         ),
+    }
+}
+
+fn job_error(status: u16, message: &str) -> Response {
+    response(status, json!({"error":message}))
+}
+
+fn valid_id(id: &str) -> bool {
+    use uuid::{Uuid, Variant};
+    id.len() == 36
+        && Uuid::parse_str(id).is_ok_and(|id| {
+            id.is_nil()
+                || id == Uuid::max()
+                || (id.get_variant() == Variant::RFC4122 && (1..=8).contains(&id.get_version_num()))
+        })
+}
+
+fn valid_recording(input: &CreateRecording) -> bool {
+    static MIME: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i-u)^audio/(webm|ogg|mp4|wav|aac|mpeg)(;codecs=[a-z0-9., -]+)?$")
+            .unwrap()
+    });
+    static UTC: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$")
+            .unwrap()
+    });
+    valid_id(&input.id)
+        && (1..=meeting_jobs::MAX_BYTES).contains(&input.total_bytes)
+        && input.mime_type.len() <= 100
+        && MIME.is_match(&input.mime_type)
+        && UTC.is_match(&input.started_at)
+        && chrono::DateTime::parse_from_rfc3339(&input.started_at).is_ok_and(|date| {
+            use chrono::Timelike;
+            date.nanosecond() < 1_000_000_000
+        })
+}
+
+async fn latest(State(state): State<MeetingRecordingRoutes>, headers: HeaderMap) -> Response {
+    let owner = match state.owner(&headers).await {
+        Ok(owner) => owner,
+        Err(error) => return *error,
+    };
+    match state
+        .auth
+        .worker()
+        .run(move |db| Ok(MeetingJobStore(db).latest(&owner)?))
+        .await
+    {
+        Ok(job) => response(200, json!(job)),
+        Err(_) => internal_error(),
+    }
+}
+
+async fn create(State(state): State<MeetingRecordingRoutes>, request: Request) -> Response {
+    let owner = match state.owner(request.headers()).await {
+        Ok(owner) => owner,
+        Err(error) => return *error,
+    };
+    let (parts, body) = request.into_parts();
+    let body = match auth::parse_body_with_limit(body, &parts.headers, 4096).await {
+        Ok(body) => body,
+        Err(error) => return *error,
+    };
+    let Ok(input) = serde_json::from_value::<CreateRecording>(body) else {
+        return job_error(400, "Invalid recording.");
+    };
+    if !valid_recording(&input) {
+        return job_error(400, "Invalid recording.");
+    }
+    if let Err(error) = state.ensure_configured(&owner).await {
+        return *error;
+    }
+    state
+        .job_change(
+            move |store| store.create(&owner, input),
+            "A recording is already pending.",
+            false,
+        )
+        .await
+}
+
+#[derive(Deserialize)]
+struct AudioChunk {
+    offset: u32,
+    audio: String,
+}
+
+async fn append(
+    State(state): State<MeetingRecordingRoutes>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let owner = match state.owner(request.headers()).await {
+        Ok(owner) => owner,
+        Err(error) => return *error,
+    };
+    let (parts, body) = request.into_parts();
+    let body = match auth::parse_body_with_limit(body, &parts.headers, 710_000).await {
+        Ok(body) => body,
+        Err(error) => return *error,
+    };
+    let chunk = serde_json::from_value::<AudioChunk>(body)
+        .ok()
+        .and_then(|chunk| {
+            (valid_id(&id) && chunk.offset <= meeting_jobs::MAX_BYTES)
+                .then(|| meeting_recordings::decode_chunk(&chunk.audio))
+                .flatten()
+                .map(|audio| (chunk.offset, audio))
+        });
+    let Some((offset, bytes)) = chunk else {
+        return job_error(400, "Invalid audio chunk.");
+    };
+    state
+        .job_change(
+            move |store| store.append(&owner, &id, offset, &bytes),
+            "The recording cannot accept audio at this offset.",
+            false,
+        )
+        .await
+}
+
+async fn submit(
+    State(state): State<MeetingRecordingRoutes>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    submit_or_retry(state, id, request, false).await
+}
+
+async fn retry(
+    State(state): State<MeetingRecordingRoutes>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    submit_or_retry(state, id, request, true).await
+}
+
+async fn submit_or_retry(
+    state: MeetingRecordingRoutes,
+    id: String,
+    request: Request,
+    retry: bool,
+) -> Response {
+    let owner = match state.owner(request.headers()).await {
+        Ok(owner) => owner,
+        Err(error) => return *error,
+    };
+    let (parts, body) = request.into_parts();
+    let body = match auth::parse_body_with_limit(
+        body,
+        &parts.headers,
+        meeting_jobs::LIVE_DRAFT_LIMIT * 6 + 4096,
+    )
+    .await
+    {
+        Ok(body) => body,
+        Err(error) => return *error,
+    };
+    if let Err(error) = state.ensure_configured(&owner).await {
+        return *error;
+    }
+    let review = if retry
+        || (body.is_null() && !parts.headers.contains_key(axum::http::header::CONTENT_TYPE))
+    {
+        None
+    } else {
+        match serde_json::from_value::<TranscriptReview>(body) {
+            Ok(review)
+                if review.transcript.encode_utf16().count() <= meeting_jobs::LIVE_DRAFT_LIMIT =>
+            {
+                Some(review)
+            }
+            _ => return job_error(400, "Invalid meeting transcript draft."),
+        }
+    };
+    state
+        .job_change(
+            move |store| store.submit(&owner, &id, retry, review),
+            "The recording upload is incomplete or missing.",
+            true,
+        )
+        .await
+}
+
+#[derive(Deserialize)]
+struct SaveTranscript {
+    transcript: String,
+}
+
+async fn save(
+    State(state): State<MeetingRecordingRoutes>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let owner = match state.owner(request.headers()).await {
+        Ok(owner) => owner,
+        Err(error) => return *error,
+    };
+    let (parts, body) = request.into_parts();
+    let body = match auth::parse_body_with_limit(
+        body,
+        &parts.headers,
+        meeting_jobs::TRANSCRIPT_LIMIT * 6 + 4096,
+    )
+    .await
+    {
+        Ok(body) => body,
+        Err(error) => return *error,
+    };
+    if let Err(error) = state.ensure_configured(&owner).await {
+        return *error;
+    }
+    let transcript = match serde_json::from_value::<SaveTranscript>(body) {
+        Ok(body) if body.transcript.encode_utf16().count() <= meeting_jobs::TRANSCRIPT_LIMIT => {
+            body.transcript
+        }
+        _ => return job_error(400, "Invalid meeting transcript."),
+    };
+    state
+        .job_change(
+            move |store| store.save(&owner, &id, &transcript),
+            "The recording is not ready for review.",
+            true,
+        )
+        .await
+}
+
+async fn discard(
+    State(state): State<MeetingRecordingRoutes>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let owner = match state.owner(&headers).await {
+        Ok(owner) => owner,
+        Err(error) => return *error,
+    };
+    match state
+        .auth
+        .worker()
+        .run(move |db| Ok(MeetingJobStore(db).discard(&owner, &id)?))
+        .await
+    {
+        Ok(true) => response(200, json!({"ok":true})),
+        Ok(false) => job_error(409, "This recording cannot be discarded."),
+        Err(_) => internal_error(),
     }
 }

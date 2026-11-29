@@ -8,14 +8,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 {
   "httpTotal": 466,
   "mounted-fail-closed": 121,
-  "native-tested": 260,
-  "missing": 39,
+  "native-tested": 267,
+  "missing": 32,
   "mounted-incomplete": 14,
   "native-untested": 32,
-  "nativeRouteReferencePct": 62.7,
-  "nativeTested": 294,
-  "nativeTestedDenominator": 639,
-  "nativeTestedPct": 46.01,
+  "nativeRouteReferencePct": 64.2,
+  "nativeTested": 302,
+  "nativeTestedDenominator": 642,
+  "nativeTestedPct": 47.04,
   "wsTotal": 152,
   "wsInbound": 44,
   "wsOutboundCandidates": 108,
@@ -26,12 +26,12 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "clientRequestCalls": 401,
   "clientNonLiteralRequestCalls": 89,
   "clientReviewedRequestSites": 74,
-  "backgroundServices": 21,
-  "backgroundServicesMissing": 20,
+  "backgroundServices": 24,
+  "backgroundServicesMissing": 22,
   "httpRustStatus": {
-    "native-tested": 260,
+    "native-tested": 267,
     "native-untested": 32,
-    "missing": 174
+    "missing": 167
   },
   "wsRustStatus": {
     "native-tested": 33,
@@ -39,9 +39,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 77
   },
   "serviceRustStatus": {
-    "native-tested": 1,
+    "native-tested": 2,
     "native-untested": 0,
-    "missing": 20
+    "missing": 22
   }
 }
 ```
@@ -60,7 +60,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 | DELETE | `/api/email/accounts/:id` | missing | mounted-fail-closed |  | routes/email.ts |
 | DELETE | `/api/jait-todos/:id` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary` | routes/repo-proposals.ts |
 | DELETE | `/api/jobs/:id` | native-tested | native-tested | `tests/binary_jobs_routes.rs::jobs_routes_through_the_binary` | routes/jobs.ts |
-| DELETE | `/api/meeting-recordings/jobs/:id` | missing | missing |  | routes/meeting-recordings.ts |
+| DELETE | `/api/meeting-recordings/jobs/:id` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary` | routes/meeting-recordings.ts |
 | DELETE | `/api/messenger` | missing | missing |  | routes/messenger.ts |
 | DELETE | `/api/messenger/bridge-accounts/teams` | missing | missing |  | routes/messenger.ts |
 | DELETE | `/api/messenger/bridge-reauth/teams` | missing | missing |  | routes/messenger.ts |
@@ -136,7 +136,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 | GET | `/api/live-view/:port/focus` | missing | mounted-fail-closed |  | server.ts |
 | GET | `/api/maintenance/runs` | native-tested | native-tested | `tests/binary_misc_routes.rs::maintenance_reads_persisted_runs_with_node_filter_and_limit` | routes/maintenance.ts |
 | GET | `/api/maintenance/runs/:id` | native-tested | native-tested | `tests/binary_misc_routes.rs::maintenance_reads_persisted_runs_with_node_filter_and_limit` | routes/maintenance.ts |
-| GET | `/api/meeting-recordings/jobs` | missing | missing |  | routes/meeting-recordings.ts |
+| GET | `/api/meeting-recordings/jobs` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary` | routes/meeting-recordings.ts |
 | GET | `/api/meeting-recordings/settings` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_settings_and_live_preview_through_the_binary` | routes/meeting-recordings.ts |
 | GET | `/api/messenger` | missing | missing |  | routes/messenger.ts |
 | GET | `/api/messenger/bridge-reauth/teams` | missing | missing |  | routes/messenger.ts |
@@ -347,10 +347,10 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 | POST | `/api/jobs` | native-tested | native-tested | `tests/binary_jobs_routes.rs::jobs_routes_through_the_binary` | routes/jobs.ts |
 | POST | `/api/jobs/:id/trigger` | native-tested | native-tested | `tests/binary_jobs_routes.rs::jobs_routes_through_the_binary` | routes/jobs.ts |
 | POST | `/api/maintenance/run` | missing | mounted-fail-closed |  | routes/maintenance.ts |
-| POST | `/api/meeting-recordings/jobs` | missing | missing |  | routes/meeting-recordings.ts |
-| POST | `/api/meeting-recordings/jobs/:id/retry` | missing | missing |  | routes/meeting-recordings.ts |
-| POST | `/api/meeting-recordings/jobs/:id/save` | missing | missing |  | routes/meeting-recordings.ts |
-| POST | `/api/meeting-recordings/jobs/:id/submit` | missing | missing |  | routes/meeting-recordings.ts |
+| POST | `/api/meeting-recordings/jobs` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary` | routes/meeting-recordings.ts |
+| POST | `/api/meeting-recordings/jobs/:id/retry` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary` | routes/meeting-recordings.ts |
+| POST | `/api/meeting-recordings/jobs/:id/save` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary` | routes/meeting-recordings.ts |
+| POST | `/api/meeting-recordings/jobs/:id/submit` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary` | routes/meeting-recordings.ts |
 | POST | `/api/meeting-recordings/preview` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_settings_and_live_preview_through_the_binary` | routes/meeting-recordings.ts |
 | POST | `/api/meeting-recordings/test` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_settings_and_live_preview_through_the_binary` | routes/meeting-recordings.ts |
 | POST | `/api/messenger` | missing | missing |  | routes/messenger.ts |
@@ -502,7 +502,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 | POST | `/mcp/sse` | missing | mounted-fail-closed |  | routes/mcp-server.ts |
 | PUT | `/api/agents/:agentId/github-app/intake` | missing | mounted-fail-closed |  | routes/agent-github-apps.ts |
 | PUT | `/api/architecture` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary`, `tests/binary_architecture.rs::architecture_refuses_linked_storage_outside_project` | routes/architecture.ts |
-| PUT | `/api/meeting-recordings/jobs/:id/audio` | missing | missing |  | routes/meeting-recordings.ts |
+| PUT | `/api/meeting-recordings/jobs/:id/audio` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary` | routes/meeting-recordings.ts |
 | PUT | `/api/meeting-recordings/settings` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_settings_and_live_preview_through_the_binary` | routes/meeting-recordings.ts |
 | PUT | `/api/messenger/presence` | missing | missing |  | routes/messenger.ts |
 | PUT | `/api/mobile/routines/:kind` | missing | mounted-fail-closed |  | routes/mobile.ts |
@@ -517,21 +517,24 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 
 ## Background services (reviewed)
 
-Every background site in the Node gateway source is listed in tooling/services-inventory.mjs: the composition-root starts in index.ts and server.ts, each setInterval, each self re-arming timer and each literal loop. A site that is per request or per tool call is listed under reviewed timers, not as a service. Reviewed Rust composition points establish that a service runs. A mapped test must observe the service in the production binary. Keyword hints carry no coverage credit.
+Every background site in the Node gateway source is listed in tooling/services-inventory.mjs: the composition-root starts in index.ts and server.ts, the Fastify readiness hooks that start or recover services, each setInterval, each self re-arming timer and each literal loop. A site that is per request or per tool call is listed under reviewed timers, not as a service. Reviewed Rust composition points establish that a service runs. A mapped test must observe the service in the production binary. Keyword hints carry no coverage credit.
 
-- `primaryLink` (service) — missing; Rust keyword hint present; Node: index.ts:177 primaryLink.start, index.ts:1593 primaryLink.start
+- `primaryLink` (service) — missing; Rust keyword hint present; Node: index.ts:177 primaryLink.start, index.ts:1592 primaryLink.start
 - `threadRestartRecovery` (boot-task) — missing; Rust keyword hint present; Node: index.ts:211 threadService.queueRestartRecovery
 - `emailInboxRefresh` (service) — missing; Rust keyword hint present; Node: index.ts:230 emailService.startInboxRefresh, services/email/service.ts:73 setInterval
 - `projectWatcher` (service) — missing; Rust keyword hint present; Node: index.ts:379 projectWatcher.watch
-- `scheduler` (service) — native-tested; Rust keyword hint present; Node: index.ts:877 scheduler.start, scheduler/service.ts:280 setInterval; Rust: runtime/application.rs; tests: tests/binary_jobs_routes.rs::jobs_routes_through_the_binary
-- `threadReviewSync` (service) — missing; Rust keyword hint present; Node: index.ts:878 threadReviewSync.start, services/thread-review-sync.ts:37 setInterval
-- `wsHub` (service) — missing; Rust keyword hint present; Node: index.ts:1544 ws.start, ws.ts:273 setInterval
-- `databaseRetention` (service) — missing; Rust keyword hint present; Node: index.ts:1566 databaseRetention.start, services/database-retention.ts:623 setTimeout
-- `diskJanitor` (service) — missing; Rust keyword hint present; Node: index.ts:1567 diskJanitor.start, services/disk-janitor.ts:291 setTimeout
-- `sandboxMaintenance` (service) — missing; Rust keyword hint absent; Node: index.ts:1571 jaitProvider.startSandboxMaintenance, providers/jait-provider.ts:194 setInterval
-- `channelAutoStart` (service) — missing; Rust keyword hint present; Node: index.ts:1581 channelManager.startEnabled
-- `terminalReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1598 setInterval
-- `browserReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1663 setInterval
+- `scheduler` (service) — native-tested; Rust keyword hint present; Node: index.ts:876 scheduler.start, scheduler/service.ts:280 setInterval; Rust: runtime/application.rs; tests: tests/binary_jobs_routes.rs::jobs_routes_through_the_binary
+- `meetingJobs` (service) — native-tested; Rust keyword hint present; Node: routes/meeting-recordings.ts:48 jobs.start; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary
+- `teamChatRecovery` (service) — missing; Rust keyword hint absent; Node: routes/team-chat.ts:139 service.recover
+- `chatLoopRecovery` (service) — missing; Rust keyword hint absent; Node: routes/chat.ts:2987 wakeLoop
+- `threadReviewSync` (service) — missing; Rust keyword hint present; Node: index.ts:877 threadReviewSync.start, services/thread-review-sync.ts:37 setInterval
+- `wsHub` (service) — missing; Rust keyword hint present; Node: index.ts:1543 ws.start, ws.ts:273 setInterval
+- `databaseRetention` (service) — missing; Rust keyword hint present; Node: index.ts:1565 databaseRetention.start, services/database-retention.ts:623 setTimeout
+- `diskJanitor` (service) — missing; Rust keyword hint present; Node: index.ts:1566 diskJanitor.start, services/disk-janitor.ts:291 setTimeout
+- `sandboxMaintenance` (service) — missing; Rust keyword hint absent; Node: index.ts:1570 jaitProvider.startSandboxMaintenance, providers/jait-provider.ts:194 setInterval
+- `channelAutoStart` (service) — missing; Rust keyword hint present; Node: index.ts:1580 channelManager.startEnabled
+- `terminalReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1597 setInterval
+- `browserReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1662 setInterval
 - `cliSessionIdleReaper` (service) — missing; Rust keyword hint present; Node: providers/session-idle.ts:33 setInterval
 - `browserDevtoolsGrantCleanup` (service) — missing; Rust keyword hint present; Node: routes/browser-devtools.ts:36 setInterval
 - `threadRecoverySweep` (service) — missing; Rust keyword hint absent; Node: routes/threads.ts:297 setInterval
@@ -547,8 +550,8 @@ Every background site in the Node gateway source is listed in tooling/services-i
 - `routes/plan-runs-crash.fixture.ts|(top level)` — routes/plan-runs-crash.fixture.ts:40 setInterval — test-only child process stays alive until the restart regression kills it
 - `channels/telegram/connector.ts|TelegramConnector.startTyping` — channels/telegram/connector.ts:578 setInterval — typing indicator while one chat reply is pending
 - `routes/browser-devtools.ts|registerBrowserDevToolsRoutes.upgrade` — routes/browser-devtools.ts:133 setInterval — validity check on one devtools transport, cleared with that transport
-- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:4592 setInterval, routes/chat.ts:6606 setInterval, routes/chat.ts:6720 setInterval, routes/chat.ts:6728 setInterval, routes/chat.ts:6816 setInterval, routes/chat.ts:6850 setInterval, routes/chat.ts:6913 setInterval, routes/chat.ts:6940 setInterval — per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close
-- `routes/mcp-server.ts|registerMcpRoutes` — routes/mcp-server.ts:509 setInterval, routes/mcp-server.ts:630 setInterval — keepalive on one MCP connection
+- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:4602 setInterval, routes/chat.ts:6615 setInterval, routes/chat.ts:6729 setInterval, routes/chat.ts:6737 setInterval, routes/chat.ts:6825 setInterval, routes/chat.ts:6859 setInterval, routes/chat.ts:6922 setInterval, routes/chat.ts:6949 setInterval — per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close
+- `routes/mcp-server.ts|registerMcpRoutes` — routes/mcp-server.ts:501 setInterval, routes/mcp-server.ts:622 setInterval — keepalive on one MCP connection
 - `tools/browser-handoff.ts|createBrowserHandoffTool.wait` — tools/browser-handoff.ts:25 setInterval — poll inside one browser handoff tool call
 - `tools/terminal-tools.ts|executeInTerminal` — tools/terminal-tools.ts:1029 setInterval — poll inside one terminal tool execution
 - `index.ts|listenWithRetryOnConflict` — index.ts:153 for (;;) — startup bind retry, bounded by maxWaitMs

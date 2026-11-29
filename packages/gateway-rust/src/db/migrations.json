@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "source_sha256": "77ca401c7d6f98aeecd3f0d17ba28139f1c38aeaeecf1da793ba2190fdccdc98",
+  "source_sha256": "1ab44ef4505094f3cf241d4464e30a337a7a9dc385a11416640a673659f9d446",
   "repair_source_sha256": "f5f227422e0d9e23f05afcced86f15581b6fc8611b021d007540b3f0b5563ea5",
   "repairs": {
     "agent_threads": {
@@ -1735,6 +1735,60 @@
         {
           "kind": "sql",
           "sql": "ALTER TABLE messages ADD COLUMN author_user_id TEXT",
+          "ignore_errors": false
+        }
+      ]
+    },
+    {
+      "id": 82,
+      "name": "meeting_recordings",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "CREATE TABLE meeting_recordings (\n        id TEXT PRIMARY KEY, user_id TEXT NOT NULL, started_at TEXT NOT NULL,\n        stage TEXT NOT NULL, mime_type TEXT NOT NULL, total_bytes INTEGER NOT NULL,\n        uploaded_bytes INTEGER NOT NULL DEFAULT 0, transcript TEXT, summary TEXT,\n        note_path TEXT, note_url TEXT, error TEXT, created_at TEXT NOT NULL\n      )",
+          "ignore_errors": false
+        },
+        {
+          "kind": "sql",
+          "sql": "CREATE UNIQUE INDEX meeting_owner_pending ON meeting_recordings(user_id) WHERE stage <> 'complete'",
+          "ignore_errors": false
+        },
+        {
+          "kind": "sql",
+          "sql": "CREATE TABLE meeting_recording_chunks (\n        recording_id TEXT NOT NULL REFERENCES meeting_recordings(id) ON DELETE CASCADE,\n        byte_offset INTEGER NOT NULL, audio BLOB NOT NULL, PRIMARY KEY (recording_id, byte_offset)\n      )",
+          "ignore_errors": false
+        }
+      ]
+    },
+    {
+      "id": 83,
+      "name": "archive_completed_terminal_forks",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "UPDATE sessions AS watcher SET status = 'archived'\n        WHERE watcher.status = 'active'\n          AND json_valid(watcher.metadata)\n          AND json_extract(watcher.metadata, '$.branch.kind') = 'background-command'\n          AND EXISTS (\n            SELECT 1 FROM messages AS receipt\n            WHERE receipt.session_id = json_extract(watcher.metadata, '$.branch.parentSessionId')\n              AND receipt.role = 'system'\n              AND receipt.content LIKE 'Background terminal result · %'\n              AND substr(receipt.content, -length(' · chat ' || watcher.id || '.')) = ' · chat ' || watcher.id || '.'\n          )",
+          "ignore_errors": false
+        }
+      ]
+    },
+    {
+      "id": 84,
+      "name": "meeting_transcript_review",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "ALTER TABLE meeting_recordings ADD COLUMN live_edits TEXT",
+          "ignore_errors": false
+        }
+      ]
+    },
+    {
+      "id": 85,
+      "name": "meeting_auto_save",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "ALTER TABLE meeting_recordings ADD COLUMN auto_save INTEGER NOT NULL DEFAULT 0",
           "ignore_errors": false
         }
       ]

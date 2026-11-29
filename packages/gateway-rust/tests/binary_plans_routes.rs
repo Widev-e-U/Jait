@@ -22,12 +22,27 @@ impl Gateway {
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
+        let (child, base) = Self::spawn(&directory);
+        Self {
+            child,
+            directory,
+            base,
+        }
+    }
+
+    fn restart(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+        (self.child, self.base) = Self::spawn(&self.directory);
+    }
+
+    fn spawn(directory: &std::path::Path) -> (Child, String) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
             .env_clear()
-            .env("HOME", &directory)
+            .env("HOME", directory)
             .env("JAIT_RUST_APPLICATION", "1")
             .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", &directory)
+            .env("JAIT_RUST_PROJECT_ROOT", directory)
             .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
             .env("JWT_SECRET", "isolated-repos-secret")
             .stdout(Stdio::piped())
@@ -55,11 +70,7 @@ impl Gateway {
             }
         };
         assert!(address.starts_with("127.0.0.1:"));
-        Self {
-            child,
-            directory,
-            base: format!("http://{address}"),
-        }
+        (child, format!("http://{address}"))
     }
 
     async fn register_users(&self, client: &reqwest::Client) -> (String, String) {
@@ -660,4 +671,304 @@ async fn meeting_settings_and_live_preview_through_the_binary() {
     assert_eq!(cleared["configured"], false);
     assert_eq!(cleared["hasObsidianToken"], false);
     mock.abort();
+}
+
+#[tokio::test]
+async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
+    use axum::{
+        Json, Router,
+        body::Bytes,
+        extract::Path,
+        http::{HeaderMap, StatusCode},
+        routing::{post, put},
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::SeqCst},
+    };
+
+    let id = "80ac90de-7ade-4e4f-8af9-febfc9d6e241";
+    let another = "e6e2e0b3-9c15-44d7-b8d6-f0e2e00c065f";
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let transcribed = Arc::new(AtomicUsize::new(0));
+    let summarized = Arc::new(AtomicUsize::new(0));
+    let writes = Arc::new(AtomicUsize::new(0));
+    let (save_started, started) = tokio::sync::oneshot::channel();
+    let save_started = Arc::new(std::sync::Mutex::new(Some(save_started)));
+    let mock = Router::new()
+        .route("/transcribe", post({
+            let count = transcribed.clone();
+            move |headers: HeaderMap, bytes: Bytes| async move {
+                assert_eq!(headers["content-type"], "audio/wav");
+                assert_eq!(bytes.as_ref(), b"abc");
+                count.fetch_add(1, SeqCst);
+                Json(json!({"segments":[{"start":3661.9,"text":"  Some\t speech  "}]}))
+            }
+        }))
+        .route("/chat/completions", post({
+            let count = summarized.clone();
+            move |Json(request): Json<Value>| async move {
+                assert_eq!(request["model"], "meeting-fixture");
+                let user: Value = serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
+                assert_eq!(user["transcriptExcerpt"], "Reviewed content");
+                count.fetch_add(1, SeqCst);
+                Json(json!({"choices":[{"message":{"content":"# Summary\nReviewed meeting."},"finish_reason":"stop"}]}))
+            }
+        }))
+        .route("/vault/Meetings/{file}", put({
+            let writes = writes.clone();
+            move |Path(file): Path<String>, headers: HeaderMap, body: String| async move {
+                assert_eq!(file, format!("2026-11-29 Meeting {id}.md"));
+                assert_eq!(headers["authorization"], "Bearer meeting-token");
+                assert_eq!(headers["content-type"], "text/markdown; charset=utf-8");
+                assert!(body.contains("## Summary\nReviewed meeting."));
+                assert!(body.ends_with("## Transcript\n\n    Reviewed content\n"));
+                match writes.fetch_add(1, SeqCst) {
+                    0 => StatusCode::SERVICE_UNAVAILABLE,
+                    1 => {
+                        save_started.lock().unwrap().take().unwrap().send(()).unwrap();
+                        std::future::pending().await
+                    }
+                    _ => StatusCode::NO_CONTENT,
+                }
+            }
+        }));
+    let fixture = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+
+    let mut gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let (owner, guest) = gateway.register_users(&client).await;
+    let url = |base: &str, path: &str| format!("{base}/api/meeting-recordings/{path}");
+    let jobs = url(&gateway.base, "jobs");
+    let get = |base: &str| client.get(url(base, "jobs")).bearer_auth(&owner).send();
+    assert_eq!(client.get(&jobs).send().await.unwrap().status(), 401);
+    assert_eq!(
+        client
+            .get(&jobs)
+            .bearer_auth(guest)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        get(&gateway.base)
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap(),
+        Value::Null
+    );
+    let input = |id: &str| json!({"id":id,"startedAt":"2026-11-29T02:00:00.000Z","totalBytes":3,"mimeType":"audio/wav"});
+    let create = |id: &str| {
+        client
+            .post(&jobs)
+            .bearer_auth(&owner)
+            .json(&input(id))
+            .send()
+    };
+    assert_eq!(create(id).await.unwrap().status(), 409);
+    let settings = json!({"parakeetUrl":endpoint,"nemotronUrl":endpoint,"nemotronModel":"meeting-fixture",
+        "obsidianUrl":endpoint,"obsidianVault":"Test Vault","obsidianToken":"meeting-token"});
+    client
+        .put(url(&gateway.base, "settings"))
+        .bearer_auth(&owner)
+        .json(&settings)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(create("invalid").await.unwrap().status(), 400);
+    for _ in 0..2 {
+        let created: Value = create(id)
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(created["stage"], "uploading");
+        assert_eq!(created["uploadedBytes"], 0);
+    }
+    assert_eq!(create(another).await.unwrap().status(), 409);
+    let submit = client
+        .post(format!("{jobs}/{id}/submit"))
+        .bearer_auth(&owner);
+    assert_eq!(
+        submit.try_clone().unwrap().send().await.unwrap().status(),
+        409
+    );
+    let audio = |offset, encoded| {
+        client
+            .put(format!("{jobs}/{id}/audio"))
+            .bearer_auth(&owner)
+            .json(&json!({"offset":offset,"audio":encoded}))
+            .send()
+    };
+    assert_eq!(audio(1, "YWJj").await.unwrap().status(), 409);
+    assert_eq!(audio(0, "!!!!").await.unwrap().status(), 400);
+    for _ in 0..2 {
+        let appended: Value = audio(0, "YWJj")
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(appended["uploadedBytes"], 3);
+    }
+    assert_eq!(
+        submit
+            .try_clone()
+            .unwrap()
+            .json(&Value::Null)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    submit
+        .json(&json!({"complete":false,"transcript":"A live edit"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let wait_for = |base: &str, stage: &str| {
+        let stage = stage.to_owned();
+        let base = base.to_owned();
+        async {
+            tokio::time::timeout(Duration::from_secs(10), async move {
+                loop {
+                    let value: Value = get(&base)
+                        .await
+                        .unwrap()
+                        .error_for_status()
+                        .unwrap()
+                        .json()
+                        .await
+                        .unwrap();
+                    if value["stage"] == stage {
+                        break value;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await
+            .unwrap()
+        }
+    };
+    let review = wait_for(&gateway.base, "reviewing").await;
+    assert_eq!(
+        review["transcript"],
+        "[01:01:01] Some speech\n\nLive edits and speaker assignments\nA live edit"
+    );
+    client
+        .post(format!("{jobs}/{id}/save"))
+        .bearer_auth(&owner)
+        .json(&json!({"transcript":"Reviewed content"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let failed = wait_for(&gateway.base, "failed").await;
+    assert_eq!(failed["error"], "Obsidian could not save the note.");
+    assert!(failed.get("transcript").is_none());
+    client
+        .post(format!("{jobs}/{id}/retry"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), started)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(wait_for(&gateway.base, "saving").await["id"], id);
+    gateway.restart();
+    let complete = wait_for(&gateway.base, "complete").await;
+    assert_eq!(
+        complete["notePath"],
+        format!("Meetings/2026-11-29 Meeting {id}.md")
+    );
+    assert_eq!(
+        complete["noteUrl"],
+        format!(
+            "obsidian://open?vault=Test%20Vault&file=Meetings%2F2026-11-29%20Meeting%20{id}.md"
+        )
+    );
+    assert!(complete.get("transcript").is_none() && complete.get("error").is_none());
+    assert_eq!(transcribed.load(SeqCst), 1);
+    assert_eq!(summarized.load(SeqCst), 1);
+    assert_eq!(writes.load(SeqCst), 3);
+
+    let jobs = url(&gateway.base, "jobs");
+    client
+        .post(&jobs)
+        .bearer_auth(&owner)
+        .json(&input(another))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    client
+        .put(format!("{jobs}/{another}/audio"))
+        .bearer_auth(&owner)
+        .json(&json!({"offset":0,"audio":"YWJj"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let review: Value = client
+        .post(format!("{jobs}/{another}/submit"))
+        .bearer_auth(&owner)
+        .json(&json!({"complete":true,"transcript":"Live transcript"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(review["stage"], "reviewing");
+    assert_eq!(review["transcript"], "Live transcript");
+    for (target, expected) in [(id, 409), (another, 200)] {
+        assert_eq!(
+            client
+                .delete(format!("{jobs}/{target}"))
+                .bearer_auth(&owner)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            expected
+        );
+    }
+    assert_eq!(
+        get(&gateway.base)
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()["id"],
+        id
+    );
+    assert_eq!(transcribed.load(SeqCst), 1);
+    fixture.abort();
 }

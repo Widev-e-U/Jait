@@ -371,6 +371,7 @@ pub struct Application {
     preview_ports: crate::routes::preview_proxy::PreviewPortRegistry,
     live_view_ports: crate::routes::preview_proxy::PreviewPortRegistry,
     terminals: TerminalRoutes,
+    meetings: crate::services::meeting_worker::MeetingWorker,
     scheduler: crate::scheduler::service::SchedulerService,
     scheduler_stop: crate::execution::process_runner::ProcessCancellation,
 }
@@ -773,6 +774,12 @@ impl Application {
             auth.shutdown().await?;
             return Err(error.into());
         }
+        let meeting_routes = crate::routes::meeting_recordings::MeetingRecordingRoutes::new(
+            auth.clone(),
+            crate::services::user_secrets::UserSecretService::new(&secrets_key),
+        )
+        .map_err(|error| ApplicationError::from(error.to_string()))?;
+        let meetings = meeting_routes.worker();
         let mut router = Router::new()
             .route("/health", get(application_health))
             .with_state((auth.clone(), health))
@@ -815,9 +822,7 @@ impl Application {
                 plans.router()
             })
             .merge(crate::routes::plan_runs::PlanRunRoutes { auth: auth.clone() }.router())
-            .merge(crate::routes::meeting_recordings::MeetingRecordingRoutes::new(
-                auth.clone(), crate::services::user_secrets::UserSecretService::new(&secrets_key),
-            ).map_err(|error| ApplicationError::from(error.to_string()))?.router())
+            .merge(meeting_routes.router())
             .merge(super::team_chat_mount::TeamChatRoutes { auth: auth.clone() }.router())
             .merge(
                 composed_code_graph_routes(auth.clone(), &config.project_root, &state_dir)?
@@ -1121,6 +1126,7 @@ impl Application {
                 preview_ports,
                 live_view_ports,
                 terminals: terminal_routes,
+                meetings,
                 scheduler,
                 scheduler_stop,
             }),
@@ -1242,6 +1248,8 @@ impl Application {
             stopped: scheduler_stop.clone(),
             task: tokio::spawn(async move { poller.run_until_stopped(stopped, 30_000).await }),
         };
+        let meetings = self.meetings.clone();
+        let meeting_task = self.meetings.start();
         let shutdown_error = Arc::new(Mutex::new(None));
         let error_slot = shutdown_error.clone();
         let chat = self.chat;
@@ -1251,6 +1259,7 @@ impl Application {
         let shutdown = async move {
             shutdown.await;
             scheduler_stop.cancel();
+            meetings.close();
             // Refuse new upgrades and wait out live sockets first: their handlers issue
             // bounded reads through the chat and database workers closed below.
             if let Some(transport) = &ws {
@@ -1279,11 +1288,14 @@ impl Application {
                 Err("Scheduler owner task failed".to_owned())
             }
         };
+        let meeting_result = meeting_task.shutdown().await;
         drop(chat);
         let recovered = scheduler.reconcile_interrupted_runs().await;
         let cleanup = self.auth.shutdown().await;
         result?;
         scheduler_result?;
+        meeting_result
+            .map_err(|_| ApplicationError::from("Meeting worker task failed".to_owned()))?;
         recovered?;
         cleanup?;
         if let Some(error) = shutdown_error.lock().unwrap().take() {

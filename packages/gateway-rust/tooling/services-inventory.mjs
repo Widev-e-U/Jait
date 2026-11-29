@@ -1,5 +1,5 @@
 // Background services of the Node gateway, read with the TypeScript compiler API. A background site is a call the
-// composition root (index.ts and server.ts) makes that starts work, a setInterval anywhere in the gateway source, a setTimeout that
+// composition root (index.ts and server.ts) or a Fastify readiness hook makes that starts work, a setInterval, a setTimeout that
 // re-arms its own enclosing method, or a literal infinite loop. Each site must appear in a reviewed table below: as a
 // service, or with the reason it is not one. An unlisted site, or a count that differs from the table, throws, so a
 // new background loop cannot drop out of the inventory. Loops with a non-literal condition are not scanned.
@@ -30,6 +30,18 @@ const lineOf = (sf, node) => sf.getLineAndCharacterOfPosition(node.getStart(sf))
 // startsWith is excluded by the lowercase letter after "start". Composition files are the entrypoint and the server
 // builder: a start-like call in either must be reviewed, since neither may start work the table does not know about.
 const START_CALL = /^(start|start[A-Z]\w*|watch|queue[A-Z]\w*Recovery)$/;
+function inReadinessHook(node) {
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (!ts.isArrowFunction(parent) && !ts.isFunctionExpression(parent)) continue;
+    const hook = parent.parent;
+    return ts.isCallExpression(hook) && ts.isPropertyAccessExpression(hook.expression)
+      && hook.expression.name.text === 'addHook' && hook.arguments[1] === parent
+      && ts.isStringLiteral(hook.arguments[0]) && hook.arguments[0].text === 'onReady';
+  }
+  return false;
+}
+
+const READY_CALL = /^(?:recover|wakeLoop)$/;
 const COMPOSITION_FILES = new Set(['index.ts', 'server.ts']);
 
 // A setTimeout whose callback calls the method that contains it re-arms itself, so it is a loop.
@@ -58,6 +70,7 @@ export function backgroundSitesIn(path, text) {
       const callee = node.expression.getText(sf);
       const method = ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : callee;
       if (COMPOSITION_FILES.has(path) && START_CALL.test(method)) add('composition-start', callee, node);
+      if ((START_CALL.test(method) || READY_CALL.test(method)) && inReadinessHook(node)) add('ready-start', callee, node);
       if (callee === 'setInterval') add('setInterval', callee, node);
       if (callee === 'setTimeout' && rearms(node, sf)) add('rearming-timeout', callee, node);
     }
@@ -84,13 +97,16 @@ export function walkGatewaySource(root) {
   return out;
 }
 
-// Composition-root starts in index.ts: callee text, the number of sites expected, and the service it starts.
+// Composition-root and readiness-hook starts: callee text, expected sites, and the service started.
 const COMPOSITION_STARTS = [
   ['primaryLink.start', 2, 'primaryLink'],
   ['threadService.queueRestartRecovery', 1, 'threadRestartRecovery'],
   ['emailService.startInboxRefresh', 1, 'emailInboxRefresh'],
   ['projectWatcher.watch', 1, 'projectWatcher'],
   ['scheduler.start', 1, 'scheduler'],
+  ['jobs.start', 1, 'meetingJobs'],
+  ['service.recover', 1, 'teamChatRecovery'],
+  ['wakeLoop', 1, 'chatLoopRecovery'],
   ['threadReviewSync.start', 1, 'threadReviewSync'],
   ['ws.start', 1, 'wsHub'],
   ['databaseRetention.start', 1, 'databaseRetention'],
@@ -149,6 +165,9 @@ export const SERVICES = {
   emailInboxRefresh: { kind: 'service', hint: /inbox_refresh|email.*refresh/i },
   projectWatcher: { kind: 'service', hint: /project_watch/i },
   scheduler: { kind: 'service', hint: /scheduler/i },
+  meetingJobs: { kind: 'service', hint: /MeetingWorker/ },
+  teamChatRecovery: { kind: 'service', hint: /team_chat.*recover/i },
+  chatLoopRecovery: { kind: 'service', hint: /chat_loop.*recover/i },
   threadReviewSync: { kind: 'service', hint: /thread_review_sync|review_sync/i },
   wsHub: { kind: 'service', hint: /ws_hub|WsHub/ },
   databaseRetention: { kind: 'service', hint: /retention/i },
@@ -178,7 +197,7 @@ export function backgroundInventory(files) {
   const byKey = new Map();
   for (const file of files) {
     for (const site of backgroundSitesIn(file.path, file.text)) {
-      if (site.kind === 'composition-start') push(byCallee, site.callee, site);
+      if (site.kind === 'composition-start' || site.kind === 'ready-start') push(byCallee, site.callee, site);
       else push(byKey, site.key, site);
     }
   }
@@ -190,7 +209,7 @@ export function backgroundInventory(files) {
   };
   for (const [callee, expected, name] of COMPOSITION_STARTS) {
     const found = byCallee.get(callee) ?? [];
-    if (found.length !== expected) throw new Error(`index.ts start ${callee}: expected ${expected} site(s), found ${found.length}`);
+    if (found.length !== expected) throw new Error(`startup ${callee}: expected ${expected} site(s), found ${found.length}`);
     byCallee.delete(callee);
     for (const site of found) addSite(name, site);
   }

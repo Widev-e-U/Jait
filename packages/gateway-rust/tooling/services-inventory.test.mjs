@@ -36,7 +36,10 @@ test('finds setInterval, self re-arming timers, literal loops and index.ts start
 
 test('the reviewed inventory covers every background site in the real gateway source', () => {
   const { services, excluded } = backgroundInventory(walkGatewaySource(gatewaySrc));
-  assert.equal(services.length, 21);
+  assert.equal(services.length, 24);
+  assert.match(services.find((s) => s.name === 'meetingJobs').nodeSites[0], /^routes\/meeting-recordings\.ts:\d+ jobs\.start$/);
+  assert.match(services.find((s) => s.name === 'teamChatRecovery').nodeSites[0], /^routes\/team-chat\.ts:\d+ service\.recover$/);
+  assert.match(services.find((s) => s.name === 'chatLoopRecovery').nodeSites[0], /^routes\/chat\.ts:\d+ wakeLoop$/);
   // The composition root's start call and the setInterval inside the service.
   assert.equal(services.find((s) => s.name === 'scheduler').nodeSites.length, 2);
   assert.equal(services.find((s) => s.name === 'primaryLink').nodeSites.length, 2);
@@ -51,4 +54,6 @@ test('an unreviewed background site in the real gateway source makes the invento
     f.path === 'index.ts' ? { ...f, text: `${f.text}\nasync function extra() { mystery.start(); }` } : f,
   );
   assert.throws(() => backgroundInventory(withStart), /unreviewed composition start: mystery\.start/);
+  const withHook = [...files, { path: 'routes/new-ready.ts', text: 'app.addHook("onReady", async () => boot.start())' }];
+  assert.throws(() => backgroundInventory(withHook), /unreviewed composition start: boot\.start/);
 });

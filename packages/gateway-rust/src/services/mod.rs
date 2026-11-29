@@ -9,7 +9,9 @@ pub mod disk_space_watchdog;
 
 pub mod projects;
 
+pub mod meeting_jobs;
 pub mod meeting_recordings;
+pub mod meeting_worker;
 pub mod plan_runs;
 pub mod plans;
 pub mod repo_proposals;
