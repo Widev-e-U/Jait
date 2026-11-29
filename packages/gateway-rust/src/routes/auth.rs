@@ -696,8 +696,16 @@ pub(crate) async fn parse_body(
     body: axum::body::Body,
     headers: &HeaderMap,
 ) -> Result<Value, Box<Response>> {
+    parse_body_with_limit(body, headers, BODY_LIMIT).await
+}
+
+pub(crate) async fn parse_body_with_limit(
+    body: axum::body::Body,
+    headers: &HeaderMap,
+    limit: usize,
+) -> Result<Value, Box<Response>> {
     let error = |status, body| Box::new(response(status, body));
-    let bytes = to_bytes(body, BODY_LIMIT).await.map_err(|_| error(413, json!({"statusCode":413,"code":"FST_ERR_CTP_BODY_TOO_LARGE","error":"Payload Too Large","message":"Request body is too large"})))?;
+    let bytes = to_bytes(body, limit).await.map_err(|_| error(413, json!({"statusCode":413,"code":"FST_ERR_CTP_BODY_TOO_LARGE","error":"Payload Too Large","message":"Request body is too large"})))?;
     let content_type = headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())

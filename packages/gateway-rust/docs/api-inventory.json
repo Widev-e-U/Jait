@@ -2,14 +2,14 @@
   "summary": {
     "httpTotal": 466,
     "mounted-fail-closed": 121,
-    "native-tested": 255,
-    "missing": 46,
-    "mounted-incomplete": 12,
+    "native-tested": 260,
+    "missing": 39,
+    "mounted-incomplete": 14,
     "native-untested": 32,
-    "nativeRouteReferencePct": 61.6,
-    "nativeTested": 289,
+    "nativeRouteReferencePct": 62.7,
+    "nativeTested": 294,
     "nativeTestedDenominator": 639,
-    "nativeTestedPct": 45.23,
+    "nativeTestedPct": 46.01,
     "wsTotal": 152,
     "wsInbound": 44,
     "wsOutboundCandidates": 108,
@@ -23,9 +23,9 @@
     "backgroundServices": 21,
     "backgroundServicesMissing": 20,
     "httpRustStatus": {
-      "native-tested": 255,
+      "native-tested": 260,
       "native-untested": 32,
-      "missing": 179
+      "missing": 174
     },
     "wsRustStatus": {
       "native-tested": 33,
@@ -1384,10 +1384,16 @@
       "nodeFiles": [
         "routes/meeting-recordings.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/meeting_recordings.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_settings_and_live_preview_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -1651,8 +1657,9 @@
       "nodeFiles": [
         "routes/plan-runs.ts"
       ],
-      "status": "missing",
+      "status": "mounted-incomplete",
       "testPathReference": true,
+      "rustFile": "routes/plan_runs.rs",
       "binaryTests": [],
       "rustStatus": "missing"
     },
@@ -1662,8 +1669,9 @@
       "nodeFiles": [
         "routes/plan-runs.ts"
       ],
-      "status": "missing",
+      "status": "mounted-incomplete",
       "testPathReference": true,
+      "rustFile": "routes/plan_runs.rs",
       "binaryTests": [],
       "rustStatus": "missing"
     },
@@ -1673,10 +1681,16 @@
       "nodeFiles": [
         "routes/plan-runs.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/plan_runs.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "persisted_plan_runs_and_attempts_are_projected_for_the_owner"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -4627,10 +4641,16 @@
       "nodeFiles": [
         "routes/meeting-recordings.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/meeting_recordings.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_settings_and_live_preview_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4638,10 +4658,16 @@
       "nodeFiles": [
         "routes/meeting-recordings.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/meeting_recordings.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_settings_and_live_preview_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6795,10 +6821,16 @@
       "nodeFiles": [
         "routes/meeting-recordings.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/meeting_recordings.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_settings_and_live_preview_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "PUT",
@@ -6906,7 +6938,7 @@
         "packages/api-client/src/meeting-recordings.ts"
       ],
       "status": "missing",
-      "testPathReference": false,
+      "testPathReference": true,
       "binaryTests": [],
       "rustStatus": "missing"
     },
@@ -8347,7 +8379,7 @@
       "kind": "service",
       "nodeSites": [
         "index.ts:177 primaryLink.start",
-        "index.ts:1592 primaryLink.start"
+        "index.ts:1593 primaryLink.start"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -8392,7 +8424,7 @@
       "name": "scheduler",
       "kind": "service",
       "nodeSites": [
-        "index.ts:876 scheduler.start",
+        "index.ts:877 scheduler.start",
         "scheduler/service.ts:280 setInterval"
       ],
       "rustKeywordHint": true,
@@ -8410,7 +8442,7 @@
       "name": "threadReviewSync",
       "kind": "service",
       "nodeSites": [
-        "index.ts:877 threadReviewSync.start",
+        "index.ts:878 threadReviewSync.start",
         "services/thread-review-sync.ts:37 setInterval"
       ],
       "rustKeywordHint": true,
@@ -8422,7 +8454,7 @@
       "name": "wsHub",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1543 ws.start",
+        "index.ts:1544 ws.start",
         "ws.ts:273 setInterval"
       ],
       "rustKeywordHint": true,
@@ -8434,7 +8466,7 @@
       "name": "databaseRetention",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1565 databaseRetention.start",
+        "index.ts:1566 databaseRetention.start",
         "services/database-retention.ts:623 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -8446,7 +8478,7 @@
       "name": "diskJanitor",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1566 diskJanitor.start",
+        "index.ts:1567 diskJanitor.start",
         "services/disk-janitor.ts:291 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -8458,7 +8490,7 @@
       "name": "sandboxMaintenance",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1570 jaitProvider.startSandboxMaintenance",
+        "index.ts:1571 jaitProvider.startSandboxMaintenance",
         "providers/jait-provider.ts:194 setInterval"
       ],
       "rustKeywordHint": false,
@@ -8470,7 +8502,7 @@
       "name": "channelAutoStart",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1580 channelManager.startEnabled"
+        "index.ts:1581 channelManager.startEnabled"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -8481,7 +8513,7 @@
       "name": "terminalReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1597 setInterval"
+        "index.ts:1598 setInterval"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -8492,7 +8524,7 @@
       "name": "browserReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1662 setInterval"
+        "index.ts:1663 setInterval"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -8620,22 +8652,22 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:4602 setInterval",
-        "routes/chat.ts:6615 setInterval",
-        "routes/chat.ts:6729 setInterval",
-        "routes/chat.ts:6737 setInterval",
-        "routes/chat.ts:6825 setInterval",
-        "routes/chat.ts:6859 setInterval",
-        "routes/chat.ts:6922 setInterval",
-        "routes/chat.ts:6949 setInterval"
+        "routes/chat.ts:4592 setInterval",
+        "routes/chat.ts:6606 setInterval",
+        "routes/chat.ts:6720 setInterval",
+        "routes/chat.ts:6728 setInterval",
+        "routes/chat.ts:6816 setInterval",
+        "routes/chat.ts:6850 setInterval",
+        "routes/chat.ts:6913 setInterval",
+        "routes/chat.ts:6940 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
     {
       "key": "routes/mcp-server.ts|registerMcpRoutes",
       "sites": [
-        "routes/mcp-server.ts:501 setInterval",
-        "routes/mcp-server.ts:622 setInterval"
+        "routes/mcp-server.ts:509 setInterval",
+        "routes/mcp-server.ts:630 setInterval"
       ],
       "reason": "keepalive on one MCP connection"
     },

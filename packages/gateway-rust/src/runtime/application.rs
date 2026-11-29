@@ -814,6 +814,10 @@ impl Application {
                 plans.events = Some(repository_events.clone());
                 plans.router()
             })
+            .merge(crate::routes::plan_runs::PlanRunRoutes { auth: auth.clone() }.router())
+            .merge(crate::routes::meeting_recordings::MeetingRecordingRoutes::new(
+                auth.clone(), crate::services::user_secrets::UserSecretService::new(&secrets_key),
+            ).map_err(|error| ApplicationError::from(error.to_string()))?.router())
             .merge(super::team_chat_mount::TeamChatRoutes { auth: auth.clone() }.router())
             .merge(
                 composed_code_graph_routes(auth.clone(), &config.project_root, &state_dir)?

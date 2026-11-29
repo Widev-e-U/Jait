@@ -61,6 +61,38 @@ impl Gateway {
             base: format!("http://{address}"),
         }
     }
+
+    async fn register_users(&self, client: &reqwest::Client) -> (String, String) {
+        let register = |name: &'static str, invitation: Option<Value>| {
+            let client = client.clone();
+            let target = format!("{}/api/auth/register", self.base);
+            async move {
+                let mut body = json!({"username":name, "password":"owner-pass-123"});
+                if let Some(invitation) = invitation {
+                    body["invitation"] = invitation;
+                }
+                let response = client.post(target).json(&body).send().await.unwrap();
+                assert_eq!(response.status(), 200);
+                response.json::<Value>().await.unwrap()["access_token"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            }
+        };
+        let owner = register("owner", None).await;
+        let invite = client
+            .post(format!("{}/api/auth/invitations", self.base))
+            .bearer_auth(&owner)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let other = register("other", Some(invite["invitation"].clone())).await;
+        (owner, other)
+    }
 }
 
 impl Drop for Gateway {
@@ -133,34 +165,7 @@ async fn plan_routes_through_the_binary() {
         .build()
         .unwrap();
     let url = |path: &str| format!("{}{path}", gateway.base);
-    let register = |name: &'static str, invitation: Option<Value>| {
-        let client = client.clone();
-        let target = url("/api/auth/register");
-        async move {
-            let mut body = json!({"username":name, "password":"owner-pass-123"});
-            if let Some(invitation) = invitation {
-                body["invitation"] = invitation;
-            }
-            let response = client.post(target).json(&body).send().await.unwrap();
-            assert_eq!(response.status(), 200);
-            response.json::<Value>().await.unwrap()["access_token"]
-                .as_str()
-                .unwrap()
-                .to_owned()
-        }
-    };
-    let owner = register("owner", None).await;
-    let invite = client
-        .post(url("/api/auth/invitations"))
-        .bearer_auth(&owner)
-        .json(&json!({}))
-        .send()
-        .await
-        .unwrap()
-        .json::<Value>()
-        .await
-        .unwrap();
-    let other = register("other", Some(invite["invitation"].clone())).await;
+    let (owner, other) = gateway.register_users(&client).await;
     let call = |method: reqwest::Method, path: String, token: String, body: Option<Value>| {
         let client = client.clone();
         let target = url(&path);
@@ -348,4 +353,311 @@ async fn plan_routes_through_the_binary() {
     );
     let (st, _) = call(M::GET, plan_path, owner.clone(), None).await;
     assert_eq!(st, 404);
+}
+
+#[tokio::test]
+async fn persisted_plan_runs_and_attempts_are_projected_for_the_owner() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let (owner, other) = gateway.register_users(&client).await;
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(2)).unwrap();
+    let owner_id: String = db
+        .query_row("SELECT id FROM users WHERE username = 'owner'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let definition = json!({"order":["second","first"],"tasks":[
+        {"id":"first","title":"First","dependsOn":["second"],"claims":{"reads":["notes.txt"],"writes":[],"protects":["notes.txt"]},"maxAttempts":2},
+        {"id":"second","title":"Second","dependsOn":[],"claims":{"reads":[],"writes":["src"]},"maxAttempts":1}
+    ]});
+    db.execute("INSERT INTO orchestration_runs (id, plan_id, user_id, title, status, paused, max_workers, definition, created_at, updated_at) VALUES ('run', 'source-plan', ?1, 'Saved run', 'failed', 1, 3, ?2, '2026-01-01', '2026-01-02')", rusqlite::params![owner_id, definition.to_string()]).unwrap();
+    db.execute("INSERT INTO orchestration_task_runs (run_id, task_id, state, attempt_count, result, updated_at) VALUES ('run', 'first', 'failed', 2, 'invalid json', '2026-01-02'), ('run', 'second', 'passed', 1, NULL, '2026-01-02')", []).unwrap();
+    db.execute("INSERT INTO orchestration_attempts (id, run_id, task_id, attempt_no, state, outcome, started_at) VALUES ('try-two', 'run', 'first', 2, 'failed', ?1, '2026-01-02'), ('try-one', 'run', 'first', 1, 'interrupted', NULL, '2026-01-01')", [r#"{"report":{"summary":"Attempt report"},"verification":[{"passed":false}]}"#]).unwrap();
+    drop(db);
+
+    let list = format!("{}/api/plan-runs", gateway.base);
+    let run = format!("{list}/run");
+    let attempts = format!("{run}/tasks/first/attempts");
+    assert_eq!(client.get(&list).send().await.unwrap().status(), 401);
+    let list_payload: Value = client
+        .get(&list)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let payload: Value = client
+        .get(&run)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let view = &payload["run"];
+    assert_eq!(list_payload["runs"], json!([view]));
+    assert_eq!(view["id"], "run");
+    assert_eq!(view["planId"], "source-plan");
+    assert_eq!(view["paused"], true);
+    assert_eq!(view["workerSessionId"], "workflow:run");
+    assert_eq!(view["pendingApprovals"], json!([]));
+    assert_eq!(view["tasks"][0]["taskId"], "second");
+    assert_eq!(view["tasks"][0]["resources"]["protects"], json!([]));
+    assert_eq!(
+        view["tasks"][1]["resources"]["protects"],
+        json!(["notes.txt"])
+    );
+    assert!(view["tasks"][1]["result"].is_null());
+    let history: Value = client
+        .get(&attempts)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(history["attempts"][0]["id"], "try-one");
+    assert_eq!(history["attempts"][1]["attemptNo"], 2);
+    assert_eq!(
+        history["attempts"][1]["result"],
+        json!({"summary":"Attempt report"})
+    );
+    assert_eq!(
+        history["attempts"][1]["verification"],
+        json!([{"passed":false}])
+    );
+    let missing = client
+        .get(format!("{run}/tasks/missing/attempts"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), 404);
+    assert_eq!(
+        missing.json::<Value>().await.unwrap(),
+        json!({"error":"task not found"})
+    );
+    let other_list: Value = client
+        .get(&list)
+        .bearer_auth(&other)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(other_list, json!({"runs":[]}));
+    for endpoint in [run, attempts] {
+        let denied = client
+            .get(endpoint)
+            .bearer_auth(&other)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), 404);
+        assert_eq!(
+            denied.json::<Value>().await.unwrap(),
+            json!({"error":"run not found"})
+        );
+    }
+}
+
+#[tokio::test]
+async fn meeting_settings_and_live_preview_through_the_binary() {
+    use axum::{
+        Json, Router,
+        body::Bytes,
+        http::HeaderMap,
+        response::Redirect,
+        routing::{get, post},
+    };
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let local = format!("http://localhost:{}", addr.port());
+    let mock = Router::new()
+        .route("/health", get(|| async { Json(json!({"ready":true})) }))
+        .route("/models", get(|| async { Json(json!({"data":[{"id":"configured-model"}]})) }))
+        .route("/vault/Meetings/", get(|headers: HeaderMap| async move {
+            assert_eq!(headers["authorization"], "Bearer fixture-token");
+            axum::http::StatusCode::OK
+        }))
+        .route("/transcribe", post(|headers: HeaderMap, body: Bytes| async move {
+            assert_eq!(headers["content-type"], "audio/wav");
+            assert_eq!(body.as_ref(), b"abc");
+            Json(json!({"segments":[{"start":0.5,"text":"  one\n two  "},{"start":1,"text":"  "}]}))
+        }))
+        .route("/redirect/health", get(|| async { Redirect::temporary("/health") }));
+    let mock = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let (owner, other) = gateway.register_users(&client).await;
+    let base = format!("{}/api/meeting-recordings", gateway.base);
+    let settings = format!("{base}/settings");
+    let save = |input: Value| {
+        client
+            .put(&settings)
+            .bearer_auth(&owner)
+            .json(&input)
+            .send()
+    };
+    let check = || {
+        client
+            .post(format!("{base}/test"))
+            .bearer_auth(&owner)
+            .send()
+    };
+    let preview = |input: Value| {
+        client
+            .post(format!("{base}/preview"))
+            .bearer_auth(&owner)
+            .json(&input)
+            .send()
+    };
+    assert_eq!(client.get(&settings).send().await.unwrap().status(), 401);
+    assert_eq!(
+        client
+            .get(&settings)
+            .bearer_auth(&other)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        client
+            .post(format!("{base}/preview"))
+            .bearer_auth(&other)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let defaults: Value = client
+        .get(&settings)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(defaults["nemotronModel"], "nemotron");
+    assert_eq!(defaults["configured"], false);
+    assert_eq!(check().await.unwrap().status(), 409);
+    let mut input = json!({"parakeetUrl":local,"nemotronUrl":local,"nemotronModel":"configured-model","obsidianUrl":local,"obsidianVault":"fixture-vault","obsidianToken":"fixture-token"});
+    for unsafe_url in [
+        "https://example.com:449",
+        "http://127.0.0.1",
+        "http://[::ffff:8.8.8.8]:9000",
+        "http://127.0.0.1:9000/?x=1",
+        "http://name:pass@127.0.0.1:9000",
+    ] {
+        let mut invalid = input.clone();
+        invalid["parakeetUrl"] = json!(unsafe_url);
+        assert_eq!(save(invalid).await.unwrap().status(), 400);
+    }
+    let mut mapped = input.clone();
+    mapped["parakeetUrl"] = json!("http://[::ffff:127.0.0.1]:9000");
+    assert_eq!(save(mapped).await.unwrap().status(), 200);
+    let configured: Value = save(input.clone())
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(configured["configured"], true);
+    assert_eq!(configured["hasObsidianToken"], true);
+    assert!(configured.get("obsidianToken").is_none());
+    input.as_object_mut().unwrap().remove("obsidianToken");
+    assert_eq!(save(input.clone()).await.unwrap().status(), 200);
+    let persisted: Value = client
+        .get(&settings)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(configured, persisted);
+    let checks: Value = check()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        checks,
+        json!([{"service":"Parakeet","ok":true},{"service":"Nemotron","ok":true},{"service":"Obsidian","ok":true}])
+    );
+    assert_eq!(
+        preview(json!({"audio":"!!!!","mimeType":"audio/wav"}))
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    let segments: Value = preview(json!({"audio":"YWJj","mimeType":"audio/wav"}))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(segments, json!([{"start":0.5,"text":"one two"}]));
+    input["parakeetUrl"] = json!(format!("{local}/redirect"));
+    assert_eq!(save(input.clone()).await.unwrap().status(), 200);
+    let checks: Value = check()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(checks[0], json!({"service":"Parakeet","ok":false}));
+    input["obsidianToken"] = json!("");
+    let cleared: Value = save(input)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(cleared["configured"], false);
+    assert_eq!(cleared["hasObsidianToken"], false);
+    mock.abort();
 }

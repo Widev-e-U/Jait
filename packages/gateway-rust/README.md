@@ -1,5 +1,21 @@
 # Native Rust gateway
 
+## Saved plan runs and meeting setup — 2026-11-29
+
+The production router reads saved plan runs, their task summaries, and ordered
+attempt history from the existing orchestration tables. Run and task lookups
+are scoped to the signed-in owner. Run creation, execution, resume, and cancel
+still require a native workflow runtime. The history views return an empty
+`pendingApprovals` array until that runtime can supply owner-bound approvals.
+
+The gateway owner can read and update meeting settings, check the configured
+Parakeet, Nemotron, and Obsidian endpoints, and request live audio previews.
+Settings use the existing encrypted user-secret row. Responses disclose only
+whether an Obsidian token is present. Requests validate private endpoint
+addresses at use, refuse redirects and proxies, and bound response size,
+duration, and concurrency. Recorded-audio upload, offline jobs, and saving
+notes still need a native job store and worker.
+
 ## Automatic scheduled jobs — 2026-11-26
 
 The composed application now starts an owned scheduler poller when it begins

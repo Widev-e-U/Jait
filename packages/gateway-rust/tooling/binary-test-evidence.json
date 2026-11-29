@@ -66,6 +66,26 @@
       ]
     },
     {
+      "method": "GET",
+      "path": "/api/meeting-recordings/settings",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_settings_and_live_preview_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/plan-runs/:runId/tasks/:taskId/attempts",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "persisted_plan_runs_and_attempts_are_projected_for_the_owner"
+        }
+      ]
+    },
+    {
       "method": "PATCH",
       "path": "/api/assistants/profiles/:id",
       "tests": [
@@ -170,6 +190,26 @@
         {
           "file": "tests/binary_auth.rs",
           "name": "binary_authentication_and_invitation_enforce_ownership"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/meeting-recordings/preview",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_settings_and_live_preview_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/meeting-recordings/test",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_settings_and_live_preview_through_the_binary"
         }
       ]
     },
@@ -564,6 +604,16 @@
         {
           "file": "tests/binary_architecture.rs",
           "name": "architecture_refuses_linked_storage_outside_project"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/meeting-recordings/settings",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_settings_and_live_preview_through_the_binary"
         }
       ]
     },

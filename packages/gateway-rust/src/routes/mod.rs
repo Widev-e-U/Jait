@@ -66,6 +66,8 @@ pub mod git;
 
 pub mod repositories;
 
+pub mod meeting_recordings;
+pub mod plan_runs;
 pub mod plans;
 
 pub mod repo_proposals;
