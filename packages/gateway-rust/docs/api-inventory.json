@@ -3,10 +3,10 @@
     "httpTotal": 466,
     "mounted-fail-closed": 121,
     "native-tested": 268,
-    "missing": 29,
+    "missing": 28,
     "mounted-incomplete": 16,
-    "native-untested": 32,
-    "nativeRouteReferencePct": 64.4,
+    "native-untested": 33,
+    "nativeRouteReferencePct": 64.6,
     "nativeTested": 304,
     "nativeTestedDenominator": 643,
     "nativeTestedPct": 47.28,
@@ -24,8 +24,8 @@
     "backgroundServicesMissing": 22,
     "httpRustStatus": {
       "native-tested": 268,
-      "native-untested": 32,
-      "missing": 166
+      "native-untested": 33,
+      "missing": 165
     },
     "wsRustStatus": {
       "native-tested": 33,
@@ -3110,10 +3110,11 @@
       "nodeFiles": [
         "routes/update.ts"
       ],
-      "status": "missing",
+      "status": "native-untested",
       "testPathReference": true,
+      "rustFile": "routes/update.rs",
       "binaryTests": [],
-      "rustStatus": "missing"
+      "rustStatus": "native-untested"
     },
     {
       "method": "GET",

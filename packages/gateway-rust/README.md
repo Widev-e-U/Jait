@@ -289,8 +289,9 @@ Open parity questions, not changed in this batch:
 - A `start` or `send` that reads the thread before a stop and admits its turn after it can still start a running turn.
   `mark_interrupted` documents that starts must be serialized with stops, and the Rust path does not do that yet.
 - `stop` on a thread with a provider session still answers 409, because this gateway has no provider session control.
-- Queued chat sends are native (see the queue section above). Still open: the inbound WebSocket `ui.state-sync` write in
-  `packages/gateway/src/index.ts`, which Rust does not read. A drain that finds the session held by a thread turn or a
+- Queued chat sends are native (see the queue section above). The inbound WebSocket `ui.state` write remains open.
+  The web client sends `ui.state`; the Node gateway persists its payload and broadcasts `ui.state-sync` to other clients
+  subscribed to the session. A drain that finds the session held by a thread turn or a
   device change registers as a waiter, and releasing that hold drains the queue (`try_admit_inner`,
   `wake_queue_waiters`). No test exercises that path yet.
 - Web-UI choices (the section at the top of this file covers the ones served). `attachments` and

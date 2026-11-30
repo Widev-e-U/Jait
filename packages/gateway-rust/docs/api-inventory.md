@@ -9,10 +9,10 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "httpTotal": 466,
   "mounted-fail-closed": 121,
   "native-tested": 268,
-  "missing": 29,
+  "missing": 28,
   "mounted-incomplete": 16,
-  "native-untested": 32,
-  "nativeRouteReferencePct": 64.4,
+  "native-untested": 33,
+  "nativeRouteReferencePct": 64.6,
   "nativeTested": 304,
   "nativeTestedDenominator": 643,
   "nativeTestedPct": 47.28,
@@ -30,8 +30,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServicesMissing": 22,
   "httpRustStatus": {
     "native-tested": 268,
-    "native-untested": 32,
-    "missing": 166
+    "native-untested": 33,
+    "missing": 165
   },
   "wsRustStatus": {
     "native-tested": 33,
@@ -249,7 +249,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 | GET | `/api/trust/levels/:actionType` | native-tested | native-tested | `tests/binary_move_trust.rs::session_move_trust_and_project_search_through_the_binary` | routes/trust.ts |
 | GET | `/api/update/changelog` | native-untested | native-untested |  | routes/update.ts |
 | GET | `/api/update/check` | native-tested | native-tested | `tests/binary_misc_routes.rs::update_check_reads_registry_version_through_the_binary` | routes/update.ts |
-| GET | `/api/update/nodes` | missing | missing |  | routes/update.ts |
+| GET | `/api/update/nodes` | native-untested | native-untested |  | routes/update.ts |
 | GET | `/api/user-questions/requests` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary` | routes/user-questions.ts |
 | GET | `/api/voice-assistant/status` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | server.ts |
 | GET | `/api/voice/state/:sessionId` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | routes/voice.ts |
