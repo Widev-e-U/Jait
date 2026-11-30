@@ -292,8 +292,11 @@ Open parity questions, not changed in this batch:
 - Browser `ui.state` writes require an owned, subscribed session. The gateway mirrors panel and layout changes to
   projects the caller owns, syncs other sockets bound to the session, and wakes the existing `queued_messages`
   drain after persistence. A drain that finds the session held by a thread turn or a device change waits for that
-  hold to release (`try_admit_inner`, `wake_queue_waiters`). `queued_thread_messages` wakeup and `ui.full-state`
-  hydration on subscribe remain open.
+  hold to release (`try_admit_inner`, `wake_queue_waiters`). A successful subscribe sends `ui.full-state` after
+  `session.created` to the subscribing socket, including saved session state and the linked project's `_project`
+  envelope when the subscriber owns it. The snapshot is omitted if it exceeds the WebSocket size limit. The composed
+  binary regression covers empty state, owned and foreign projects, forbidden sessions, direct delivery, and the size
+  limit. Active preview replay on subscribe and `queued_thread_messages` wakeup remain open.
 - Web-UI choices (the section at the top of this file covers the ones served). `attachments` and
   `personaAgentId` are refused with 400 `UNSUPPORTED_CHAT_OPTION`. `runtimeMode: "full-access"` is refused with
   `RUNTIME_MODE_UNSUPPORTED`. The web client sends its

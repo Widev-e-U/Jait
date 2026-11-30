@@ -2355,6 +2355,9 @@ mod ownership_tests {
         )
         .await;
         assert_eq!(next(&mut stream).await["payload"]["subscribed"], true);
+        let ui_state = next(&mut stream).await;
+        assert_eq!(ui_state["type"], "ui.full-state");
+        assert_eq!(ui_state["sessionId"], session_id);
 
         let handle = consent
             .request_consent(RequestConsent {

@@ -40,6 +40,25 @@ impl WsUserAuthority {
             .await
     }
 
+    pub(crate) async fn ui_state_snapshot(
+        &self,
+        owner: String,
+        session: String,
+        budget: usize,
+    ) -> Option<serde_json::Value> {
+        tokio::time::timeout(
+            self.timeout,
+            self.database.run(move |db| {
+                Ok(crate::services::json_state::browser_state_snapshot(
+                    db, &owner, &session, budget,
+                )?)
+            }),
+        )
+        .await
+        .ok()?
+        .ok()?
+    }
+
     /// Resolve a paired-node credential against current ownership and user existence.
     pub async fn resolve_node(
         &self,

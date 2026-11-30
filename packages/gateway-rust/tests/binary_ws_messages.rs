@@ -867,6 +867,110 @@ async fn browser_state_persists_and_only_syncs_other_bound_sockets() {
 }
 
 #[tokio::test]
+async fn subscribe_hydrates_only_owned_session_and_project_state() {
+    let gateway = Gateway::start();
+    let client = http_client();
+    let base = &gateway.base;
+    let owner = register(&client, base, "owner", None).await;
+    let other = register_invited(&client, base, &owner).await;
+    let session = owned_session(&client, base, &owner, &gateway.directory).await;
+    let foreign_session = owned_session(&client, base, &other, &gateway.directory).await;
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.busy_timeout(WAIT).unwrap();
+    let project_of = |session: &str| -> String {
+        db.query_row(
+            "SELECT project_id FROM sessions WHERE id = ?",
+            [session],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    let project = project_of(&session);
+    let foreign_project = project_of(&foreign_session);
+    db.execute(
+        "UPDATE sessions SET project_id = NULL WHERE id = ?",
+        [&session],
+    )
+    .unwrap();
+    let mut socket = WsClient::connect(base, &owner).await;
+    let mut peer = WsClient::connect(base, &owner).await;
+
+    async fn subscribe(socket: &mut WsClient, session: &str) -> Value {
+        socket
+            .send(json!({"type":"subscribe", "sessionId":session}))
+            .await;
+        let message = socket
+            .until_where(WAIT, |message| message["sessionId"] == session)
+            .await
+            .expect("subscription acknowledgement");
+        assert_eq!(message["type"], "session.created");
+        assert_eq!(message["payload"]["subscribed"], true);
+        let snapshot = socket
+            .until("ui.full-state", WAIT)
+            .await
+            .expect("subscription state");
+        assert_eq!(snapshot["sessionId"], session);
+        snapshot["payload"].clone()
+    }
+
+    assert_eq!(subscribe(&mut socket, &session).await, json!({}));
+    db.execute(
+        "UPDATE sessions SET project_id = ? WHERE id = ?",
+        [&project, &session],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO session_state (session_id,key,value,updated_at) VALUES (?, 'editor', ?, 'now')",
+        [&session, &json!({"path":"notes.txt"}).to_string()],
+    ).unwrap();
+    for (id, value) in [(&project, "owned"), (&foreign_project, "private")] {
+        db.execute(
+            "INSERT INTO project_state (project_id,key,value,updated_at) VALUES (?, 'project.ui', ?, 'now')",
+            [id, &json!({"panel": value}).to_string()],
+        ).unwrap();
+    }
+    let owned = json!({"editor":{"path":"notes.txt"}, "_project":{
+        "id":project, "state":{"project.ui":{"panel":"owned"}}
+    }});
+    assert_eq!(subscribe(&mut peer, &session).await, owned);
+    assert!(socket.until("ui.full-state", QUIET).await.is_none());
+
+    db.execute(
+        "UPDATE sessions SET project_id = ? WHERE id = ?",
+        [&foreign_project, &session],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO session_state (session_id,key,value,updated_at) VALUES (?, '_project', '{}', 'now')",
+        [&session],
+    ).unwrap();
+    assert_eq!(
+        subscribe(&mut socket, &session).await,
+        json!({"editor":{"path":"notes.txt"}})
+    );
+
+    let mut intruder = WsClient::connect(base, &other).await;
+    intruder
+        .send(json!({"type":"subscribe", "sessionId":session}))
+        .await;
+    let denied = intruder.until("error", WAIT).await.unwrap();
+    assert_eq!(denied["payload"]["code"], "SESSION_FORBIDDEN");
+    assert!(intruder.until("ui.full-state", QUIET).await.is_none());
+
+    let snapshot_limit = i64::try_from(jait_gateway::ws::DEFAULT_MAX_MESSAGE_BYTES).unwrap();
+    db.execute(
+        "UPDATE session_state SET value = zeroblob(?) WHERE session_id = ? AND key = 'editor'",
+        rusqlite::params![snapshot_limit, session],
+    )
+    .unwrap();
+    socket
+        .send(json!({"type":"subscribe", "sessionId":session}))
+        .await;
+    assert!(socket.until("session.created", WAIT).await.is_some());
+    assert!(socket.until("ui.full-state", QUIET).await.is_none());
+}
+
+#[tokio::test]
 async fn subscribe_and_resource_messages_are_scoped_through_the_binary() {
     let gateway = Gateway::start();
     let client = http_client();

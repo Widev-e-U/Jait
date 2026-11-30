@@ -153,6 +153,64 @@ impl StateStore<'_> {
         Ok(())
     }
 }
+/// Read one subscription snapshot, bounding the stored rows before decoding them.
+pub(crate) fn browser_state_snapshot(
+    db: &Connection,
+    owner: &str,
+    session_id: &str,
+    budget: usize,
+) -> rusqlite::Result<Option<Value>> {
+    if owner.is_empty() {
+        return Ok(None);
+    }
+    let tx = db.unchecked_transaction()?;
+    let Some(session) = super::sessions::SessionService::new(&tx).get(session_id, Some(owner))?
+    else {
+        return Ok(None);
+    };
+    let project = match session.project_id {
+        Some(id)
+            if super::projects::ProjectService::new(&tx)
+                .get(&id, Some(owner))?
+                .is_some() =>
+        {
+            Some(id)
+        }
+        _ => None,
+    };
+    let budget = i64::try_from(budget).unwrap_or(i64::MAX);
+    let stored_bytes = |scope: Scope, id: &str| -> rusqlite::Result<i64> {
+        tx.query_row(
+            &format!(
+                "SELECT COALESCE(SUM(length(CAST(key AS BLOB)) +
+                    COALESCE(length(CAST(value AS BLOB)), 0) + 32), 0)
+                 FROM {} WHERE {} = ?",
+                scope.table(),
+                scope.column()
+            ),
+            [id],
+            |row| row.get(0),
+        )
+    };
+    let session_bytes = stored_bytes(Scope::Session, session_id)?;
+    let project_bytes = match project.as_deref() {
+        Some(id) => stored_bytes(Scope::Project, id)?,
+        None => 0,
+    };
+    if session_bytes.saturating_add(project_bytes) > budget {
+        return Ok(None);
+    }
+
+    let mut snapshot = SessionStateService::new(&tx).get(session_id, None)?;
+    snapshot.remove("_project");
+    if let Some(id) = project {
+        let state = ProjectStateService::new(&tx).get(&id, None)?;
+        snapshot.insert("_project".into(), json!({"id": id, "state": state}));
+    }
+    tx.commit()?;
+    Ok(Some(Value::Object(snapshot)))
+}
+
 /// Apply one browser update within the session owner's scope. A project mirror
 /// uses the same ownership rule as the project-state HTTP endpoint.
 pub(crate) fn set_browser_state(

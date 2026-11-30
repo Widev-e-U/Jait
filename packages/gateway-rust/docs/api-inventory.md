@@ -19,7 +19,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "wsTotal": 152,
   "wsInbound": 44,
   "wsOutboundCandidates": 108,
-  "wsWithoutDirectionalRustReference": 69,
+  "wsWithoutDirectionalRustReference": 68,
   "clientPathCandidates": 264,
   "clientOnlyRoutes": 6,
   "rustOnlyRoutes": 18,
@@ -35,8 +35,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   },
   "wsRustStatus": {
     "native-tested": 33,
-    "native-untested": 50,
-    "missing": 69
+    "native-untested": 51,
+    "missing": 68
   },
   "serviceRustStatus": {
     "native-tested": 3,
@@ -1065,7 +1065,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `turn.completed` — native-untested — no binary test
 - server-to-client-candidate: `turn.started` — native-untested — no binary test
 - server-to-client-candidate: `ui.command` — missing — no binary test
-- server-to-client-candidate: `ui.full-state` — missing — no binary test
+- server-to-client-candidate: `ui.full-state` — native-untested — no binary test
 - server-to-client-candidate: `ui.state-sync` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
 - server-to-client-candidate: `user-question.pending-snapshot` — native-untested — no binary test
 - server-to-client-candidate: `user-question.requested` — native-untested — no binary test

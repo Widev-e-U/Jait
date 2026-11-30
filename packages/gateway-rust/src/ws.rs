@@ -1313,6 +1313,49 @@ impl WsHub {
         Self::enqueue_client(&mut inner, client_id, envelope, scope)
     }
 
+    async fn send_ui_state_snapshot(&self, client_id: &str, session_id: &str) {
+        let Some(authority) = &self.config.session_authority else {
+            return;
+        };
+        let (scope, user_id) = {
+            let inner = self.inner.lock().expect("hub state");
+            let Some(client) = inner.clients.get(client_id) else {
+                return;
+            };
+            let Some(user_id) = client.user_id.clone() else {
+                return;
+            };
+            let scope = DeliveryScope::Session {
+                user_id: user_id.clone(),
+                session_id: session_id.into(),
+                generation: client.generation,
+            };
+            if !Self::matches_scope(client, &scope) {
+                return;
+            }
+            (scope, user_id)
+        };
+        let limit = self.config.max_message_bytes;
+        let Some(snapshot) = authority
+            .ui_state_snapshot(user_id, session_id.into(), limit)
+            .await
+        else {
+            return;
+        };
+        let message = envelope("ui.full-state", Some(session_id), snapshot);
+        if serde_json::to_vec(&message).map_or(true, |encoded| encoded.len() > limit) {
+            return;
+        }
+        let mut inner = self.inner.lock().expect("hub state");
+        if inner
+            .clients
+            .get(client_id)
+            .is_some_and(|client| Self::matches_scope(client, &scope))
+        {
+            Self::enqueue_client(&mut inner, client_id, message, scope);
+        }
+    }
+
     fn enqueue_client(
         inner: &mut HubInner,
         client_id: &str,
@@ -2914,6 +2957,9 @@ async fn handle_message(
                         json!({"subscribed": true}),
                     ),
                 );
+                if let Some(session_id) = session.as_deref() {
+                    hub.send_ui_state_snapshot(client_id, session_id).await;
+                }
             } else {
                 let _ = hub.send_to_client(
                     client_id,
