@@ -519,7 +519,7 @@ async fn update_check_reads_registry_version_through_the_binary() {
 if [ "$#" -ne 3 ] || [ "$1" != view ] || [ "$2" != @jait/gateway ] || [ "$3" != version ]; then
     exit 1
 fi
-printf '9999.1.2\n'
+printf '\357\273\2779999.1.2\n'
 "#,
         )
         .unwrap();

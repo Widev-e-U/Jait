@@ -3,7 +3,7 @@
 //! cancellation, and transfer activation to a controller outside the service.
 use super::auth::{self, AuthState, response};
 use super::update_failure::describe_update_failure;
-use crate::{contracts::bounded_json::Utf16Text, update::safe_update::web_version};
+use crate::{contracts::bounded_json::Utf16Text, text::js_trim, update::safe_update::web_version};
 use axum::{
     Router,
     extract::{Request, State},
@@ -75,10 +75,11 @@ impl UpdateRoutes {
 }
 fn compare_versions(a: &str, b: &str) -> f64 {
     let parse = |s: &str| {
-        if s.trim().is_empty() {
+        let value = js_trim(s);
+        if value.is_empty() {
             0.0
         } else {
-            s.trim().parse::<f64>().unwrap_or(f64::NAN)
+            value.parse::<f64>().unwrap_or(f64::NAN)
         }
     };
     let a: Vec<_> = a.split('.').map(parse).collect();
@@ -146,7 +147,7 @@ async fn handle(State(state): State<UpdateRoutes>, request: Request) -> Response
     if path == "/api/update/check" {
         return match state.backend.latest().await {
             Ok(latest) => {
-                let latest = latest.trim();
+                let latest = js_trim(&latest);
                 response(
                     200,
                     json!({"currentVersion":state.current_version,"latestVersion":latest,
@@ -299,7 +300,6 @@ impl ReadOnlyUpdateBackend {
     }
 
     async fn github_json(&self, path: &str) -> Result<Value, UpdateError> {
-        use futures_util::StreamExt;
         let response = self
             .client
             .get(format!(
@@ -308,9 +308,18 @@ impl ReadOnlyUpdateBackend {
             .header(reqwest::header::ACCEPT, "application/vnd.github+json")
             .send()
             .await
-            .map_err(update_error)?
-            .error_for_status()
             .map_err(update_error)?;
+        Self::read_github_json(response).await
+    }
+
+    async fn read_github_json(response: reqwest::Response) -> Result<Value, UpdateError> {
+        use futures_util::StreamExt;
+        if !response.status().is_success() {
+            return Err(update_error(format_args!(
+                "GitHub responded {}",
+                response.status().as_u16()
+            )));
+        }
         let mut stream = response.bytes_stream();
         let mut bytes = Vec::new();
         while let Some(chunk) = stream.next().await {
@@ -375,7 +384,7 @@ async fn npm_latest() -> Result<String, UpdateError> {
         if !status.success() {
             return Err(update_error(String::from_utf8_lossy(&err)));
         }
-        Ok(String::from_utf8_lossy(&out).trim().to_owned())
+        Ok(js_trim(&String::from_utf8_lossy(&out)).to_owned())
     })
     .await;
     match result {
@@ -533,6 +542,26 @@ mod native_update_backend_focused_tests {
         assert_eq!(CALLS.load(Ordering::SeqCst), 2);
     }
 
+    #[tokio::test]
+    async fn github_release_json_rejects_non_success_responses() {
+        for status in [200, 302, 429] {
+            let response = axum::http::Response::builder()
+                .status(status)
+                .body(r#"{"tag_name":"v1.4.0"}"#)
+                .unwrap()
+                .into();
+            let result = ReadOnlyUpdateBackend::read_github_json(response).await;
+            if status == 200 {
+                assert_eq!(result.unwrap()["tag_name"], "v1.4.0");
+            } else {
+                assert_eq!(
+                    result.unwrap_err().detail,
+                    format!("GitHub responded {status}")
+                );
+            }
+        }
+    }
+
     #[test]
     fn mobile_payload_prefers_android_apk_and_skips_unsigned_builds() {
         let release = Release {
@@ -596,6 +625,8 @@ mod native_update_backend_focused_tests {
         let whitespace = mobile_update_payload("  ", &same);
         assert_eq!(whitespace["currentVersion"], "  ");
         assert_eq!(whitespace["hasUpdate"], true);
+        assert_eq!(mobile_update_payload("\u{feff}", &same)["hasUpdate"], true);
+        assert_eq!(mobile_update_payload("\u{85}", &same)["hasUpdate"], false);
 
         let tag_with_spaces = Release {
             tag_name: Some(" v1.4.0 ".into()),
