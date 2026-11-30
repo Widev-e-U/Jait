@@ -78,7 +78,11 @@ impl ChatFactory for TestFactory {
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.selections.lock().unwrap().push(selection.clone());
         // Like the settings factory, a choice this fixture cannot honor is refused, not replaced.
-        if selection.provider.is_some() {
+        if selection
+            .provider
+            .as_deref()
+            .is_some_and(|provider| provider != "configured-provider")
+        {
             return Box::pin(async {
                 Err(super::PrepareError::refused(400, "PROVIDER_NOT_CONFIGURED"))
             });
@@ -2128,7 +2132,7 @@ async fn thread_start_rolls_back_status_when_the_activity_insert_fails() {
         .with_database(|db| {
             db.execute_batch(
                 "INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,status,created_at,updated_at)
-                 VALUES ('thread','owner','session','test','test','idle','now','now');
+                 VALUES ('thread','owner','session','test','configured-provider','idle','now','now');
                  CREATE TRIGGER reject_thread_activity BEFORE INSERT ON agent_thread_activities
                  BEGIN SELECT RAISE(ABORT, 'activity insert failed'); END;",
             )?;
@@ -2167,7 +2171,7 @@ async fn thread_start_rolls_back_status_when_the_activity_insert_fails() {
 async fn halt_interrupts_running_thread_and_resume_allows_another_turn() {
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
     fixture.auth.with_database(|db| {
-        db.execute("INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,status,created_at,updated_at) VALUES ('thread','owner','session','test','test','idle','now','now')", [])?;
+        db.execute("INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,status,created_at,updated_at) VALUES ('thread','owner','session','test','configured-provider','idle','now','now')", [])?;
         Ok(())
     }).await.unwrap();
     assert_eq!(
@@ -2304,7 +2308,7 @@ async fn resume_during_halt_teardown_does_not_cancel_new_thread() {
     };
     let fixture = Fixture::with_stop_hook(true, 1, ChatLimits::default(), Some(stop)).await;
     fixture.auth.with_database(|db| {
-        db.execute("INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,status,created_at,updated_at) VALUES ('thread','owner','session','test','test','idle','now','now')", [])?;
+        db.execute("INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,status,created_at,updated_at) VALUES ('thread','owner','session','test','configured-provider','idle','now','now')", [])?;
         Ok(())
     }).await.unwrap();
     let old = fixture.routes.admit("owner", "old-session", true).unwrap();

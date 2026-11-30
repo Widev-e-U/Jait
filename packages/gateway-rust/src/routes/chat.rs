@@ -1756,16 +1756,73 @@ async fn thread_turn(
     {
         return *error;
     }
-    let message = if action == ThreadAction::Resume {
-        RESUME_PROMPT.to_owned()
+    let body = if action == ThreadAction::Resume {
+        json!({"message":RESUME_PROMPT,"displayContent":"Continue from where you left off."})
     } else {
-        let value = match body(&state, request).await {
+        match body(&state, request).await {
             Ok(value) => value,
             Err(error) => return *error,
-        };
-        value["message"].as_str().unwrap_or_default().to_owned()
+        }
     };
-    admit_thread_turn(state, user, id, action, message).await
+    admit_thread_turn(state, user, id, action, body).await
+}
+
+/// Normalize the display segments accepted by the manager thread routes. These values
+/// describe the displayed message and never grant access to the referenced resources.
+fn thread_display_segment(entry: &Value) -> Option<Value> {
+    let text = |key| entry[key].as_str();
+    let kind = text("type")?;
+    Some(match kind {
+        "text" => json!({"type":kind,"text":text("text")?}),
+        "file" => {
+            let path = text("path")?;
+            let name = text("name").unwrap_or_else(|| path.rsplit('/').next().unwrap_or(path));
+            json!({"type":kind,"path":path,"name":name})
+        }
+        "chat" => {
+            let session_id = text("sessionId").filter(|id| !id.trim().is_empty())?;
+            let name = text("name")
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or(session_id);
+            json!({"type":kind,"sessionId":session_id,"name":name})
+        }
+        "skill" => {
+            let id = text("id")?;
+            json!({"type":kind,"id":id,"name":text("name").unwrap_or(id)})
+        }
+        "image" | "attachment" => {
+            let mime = text("mimeType")?;
+            if mime.starts_with("image/") != (kind == "image") {
+                return None;
+            }
+            json!({"type":kind,"mimeType":mime,"name":text("name")?,"data":text("data")?})
+        }
+        _ => return None,
+    })
+}
+
+fn thread_message_activity(body: &Value, message: &str) -> (&'static str, String, Value) {
+    let shown = body["displayContent"].as_str().unwrap_or(message);
+    let mut payload = json!({"role":"user","content":shown,"fullContent":message});
+    if let Some(files) = body["referencedFiles"].as_array() {
+        payload["referencedFiles"] = Value::Array(
+            files
+                .iter()
+                .filter_map(|file| {
+                    let path = file["path"].as_str().filter(|path| !path.is_empty())?;
+                    let name = file["name"].as_str().filter(|name| !name.is_empty())?;
+                    Some(json!({"path":path,"name":name}))
+                })
+                .collect(),
+        );
+    }
+    if let Some(segments) = body["displaySegments"].as_array() {
+        let parsed: Vec<_> = segments.iter().filter_map(thread_display_segment).collect();
+        if !parsed.is_empty() {
+            payload["displaySegments"] = Value::Array(parsed);
+        }
+    }
+    ("message", shown.to_owned(), payload)
 }
 
 /// Admits one turn on the owned thread's session through the same provider, tool and consent
@@ -1776,8 +1833,9 @@ async fn admit_thread_turn(
     user: AuthUser,
     id: String,
     action: ThreadAction,
-    message: String,
+    body: Value,
 ) -> Response {
+    let message = body["message"].as_str().unwrap_or_default().to_owned();
     if message.trim().is_empty() || message.len() > 32 * 1024 {
         return response(
             400,
@@ -1791,13 +1849,22 @@ async fn admit_thread_turn(
             use rusqlite::OptionalExtension;
             Ok::<_, DbError>(
                 db.query_row(
-                    "SELECT session_id, status, pr_state FROM agent_threads WHERE id = ?1 AND user_id = ?2",
+                    "SELECT session_id, status, pr_state, provider_id, model, reasoning_effort \
+                     FROM agent_threads WHERE id = ?1 AND user_id = ?2",
                     rusqlite::params![lookup, owner],
                     |row| {
                         Ok((
                             row.get::<_, Option<String>>(0)?,
                             row.get::<_, Option<String>>(1)?,
                             row.get::<_, Option<String>>(2)?,
+                            TurnSelection {
+                                provider: row
+                                    .get::<_, Option<String>>(3)?
+                                    .filter(|id| id != "jait"),
+                                model: row.get(4)?,
+                                reasoning_effort: row.get(5)?,
+                                response_style: None,
+                            },
                         ))
                     },
                 )
@@ -1805,7 +1872,7 @@ async fn admit_thread_turn(
             )
         })
         .await;
-    let (session_id, status, pr_state) = match row {
+    let (session_id, status, pr_state, selection) = match row {
         Ok(Some(row)) => row,
         Ok(None) => return response(404, json!({"error":"Thread not found"})),
         Err(_) => return auth::internal_error(),
@@ -1895,7 +1962,7 @@ async fn admit_thread_turn(
     let cancellation = lease.cancellation.clone();
     let prepared = tokio::select! {biased;
         _=cancellation.wait_cancelled()=>return response(409,json!({"error":"CHAT_CANCELLED"})),
-        result=tokio::time::timeout(Duration::from_secs(10),state.factory.prepare(user.clone(),session,TurnSelection::default()))=>match result{
+        result=tokio::time::timeout(Duration::from_secs(10),state.factory.prepare(user.clone(),session,selection))=>match result{
             Ok(Ok(prepared))=>prepared,
             Ok(Err(PrepareError::Refused{status,code}))=>return response(status,json!({"error":code})),
             _=>return response(503,json!({"error":"CHAT_CONFIGURATION_UNAVAILABLE"})),
@@ -1915,16 +1982,7 @@ async fn admit_thread_turn(
         return response(503, json!({"error":"CHAT_STREAM_CAPACITY_UNAVAILABLE"}));
     }
     state.events.clear_failure(&session_id);
-    let shown = if action == ThreadAction::Resume {
-        "Continue from where you left off."
-    } else {
-        message.as_str()
-    };
-    let activity = (
-        "message",
-        shown.to_owned(),
-        json!({"role":"user","content":shown,"fullContent":message}),
-    );
+    let activity = thread_message_activity(&body, &message);
     if write_thread_status(
         &state.auth,
         state.thread_events.clone(),

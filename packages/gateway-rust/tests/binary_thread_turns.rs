@@ -296,19 +296,6 @@ async fn new_thread(
     token: &str,
     root: &std::path::Path,
 ) -> (String, String) {
-    let (_, providers) = send_json(
-        client
-            .get(format!("{base}/api/providers"))
-            .bearer_auth(token),
-    )
-    .await;
-    let provider = providers["providers"]
-        .as_array()
-        .or(providers.as_array())
-        .unwrap()[0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
     let (status, project) = send_json(
         client
             .post(format!("{base}/api/projects"))
@@ -329,7 +316,7 @@ async fn new_thread(
         client
             .post(format!("{base}/api/threads"))
             .bearer_auth(token)
-            .json(&json!({"title":"thread turn","providerId":provider,"sessionId":session_id})),
+            .json(&json!({"title":"thread turn","providerId":"jait","sessionId":session_id})),
     )
     .await;
     assert_eq!(status, 201, "{thread}");
@@ -543,6 +530,73 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
         activities.to_string().contains("follow up please"),
         "{activities}"
     );
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn thread_turns_keep_saved_model_and_display_metadata_through_the_binary() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = gateway.base.clone();
+    let token = register(&client, &base).await;
+    configure_model(&client, &base, &token, &model_base).await;
+    let (thread, _) = new_thread(&client, &base, &token, &gateway.directory).await;
+    let (status, body) = send_json(
+        client.patch(format!("{base}/api/threads/{thread}"))
+            .bearer_auth(&token)
+            .json(&json!({"providerId":"jait","model":"thread-model","reasoningEffort":"high","runtimeMode":"supervised"})),
+    ).await;
+    assert_eq!(status, 200, "{body}");
+
+    for action in ["start", "send"] {
+        let prompt = format!("follow up please ({action})");
+        let shown = format!("Read notes ({action})");
+        let (status, body) = post_json(
+            &client, &base, &token, &format!("/api/threads/{thread}/{action}"),
+            json!({
+                "message": prompt,
+                "displayContent": shown,
+                "referencedFiles": [{"path":"docs/notes.md","name":"notes.md","ignored":true}, {"path":"unfinished"}],
+                "displaySegments": [{"type":"text","text":shown},{"type":"file","path":"docs/notes.md"},{"type":"unknown"}],
+            }),
+        ).await;
+        assert_eq!(status, 200, "{body}");
+        wait_for_status(&client, &base, &token, &thread, "completed").await;
+        let (status, body) = send_json(
+            client
+                .get(format!("{base}/api/threads/{thread}/activities"))
+                .bearer_auth(&token),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let activity = body["activities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|activity| activity["payload"]["fullContent"] == prompt)
+            .expect("the thread records the user activity");
+        assert_eq!(activity["summary"], shown);
+        assert_eq!(
+            activity["payload"],
+            json!({
+                "role":"user", "content": shown, "fullContent": prompt,
+                "referencedFiles": [{"path":"docs/notes.md","name":"notes.md"}],
+                "displaySegments": [{"type":"text","text":shown},{"type":"file","path":"docs/notes.md","name":"notes.md"}],
+            })
+        );
+    }
+
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    for (request, action) in requests.iter().zip(["start", "send"]) {
+        assert_eq!(request["model"], "thread-model");
+        assert_eq!(request["reasoning_effort"], "high");
+        let user = request["messages"].as_array().unwrap().last().unwrap();
+        assert_eq!(user["role"], "user");
+        assert_eq!(user["content"], format!("follow up please ({action})"));
+    }
     model_task.abort();
 }
 
@@ -1762,6 +1816,44 @@ async fn acp_turn(
 /// A chat turn on an ACP provider the operator defined runs through the binary. The provider is
 /// chosen by its id, and the model and effort the user picked reach the agent before the prompt, in
 /// that order. A turn with no choice sends no option, and a replayed message id is refused.
+#[tokio::test]
+async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
+    let gateway = Gateway::start_with(&[(
+        "JAIT_ACP_PROVIDERS",
+        fake_acp_providers("advertised").to_string(),
+    )]);
+    let client = client();
+    let base = gateway.base.clone();
+    let owner = register(&client, &base).await;
+    let session = new_chat_session(&client, &base, &owner, &gateway.directory).await;
+    let (status, thread) = post_json(
+        &client,
+        &base,
+        &owner,
+        "/api/threads",
+        json!({"title":"ACP thread","providerId":"fake-acp","sessionId":session,
+            "model":"agent-model","reasoningEffort":"high","runtimeMode":"supervised"}),
+    )
+    .await;
+    assert_eq!(status, 201, "{thread}");
+    let id = thread["id"].as_str().unwrap();
+    let (status, body) = post_json(
+        &client,
+        &base,
+        &owner,
+        &format!("/api/threads/{id}/start"),
+        json!({"message":"hello agent"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    wait_for_status(&client, &base, &owner, id, "completed").await;
+    let requests = acp_requests(&gateway.directory);
+    assert_eq!(acp_choices(&requests), ["model=agent-model", "effort=high"]);
+    assert_eq!(acp_methods(&requests).last(), Some(&"session/prompt"));
+    let messages = session_messages(&client, &base, &owner, &session).await;
+    assert!(messages.contains("ACP answered."), "{messages}");
+}
+
 #[tokio::test]
 async fn web_shaped_acp_turn_runs_the_registered_provider_through_the_binary() {
     let gateway = Gateway::start_with(&[(

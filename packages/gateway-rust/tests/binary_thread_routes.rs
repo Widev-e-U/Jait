@@ -580,21 +580,6 @@ read keep"#;
             .status(),
         200
     );
-    let providers: Value = client
-        .get(url("/api/providers"))
-        .bearer_auth(token)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let provider = providers["providers"]
-        .as_array()
-        .or(providers.as_array())
-        .unwrap()[0]["id"]
-        .as_str()
-        .unwrap();
     let session: Value = client
         .post(url("/api/sessions"))
         .bearer_auth(token)
@@ -608,7 +593,7 @@ read keep"#;
     let response = client
         .post(url("/api/threads"))
         .bearer_auth(token)
-        .json(&json!({"title":"halt test","providerId":provider,"sessionId":session["id"]}))
+        .json(&json!({"title":"halt test","providerId":"jait","sessionId":session["id"]}))
         .send()
         .await
         .unwrap();
