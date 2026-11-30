@@ -7,12 +7,13 @@
 //! owner (the first account); any other node can only be managed by the owner of its credential. A failed
 //! lookup denies.
 use crate::{
-    db::worker::{DatabaseWorker, OperationError},
+    db::worker::{DatabaseError, DatabaseWorker, OperationError},
+    routes::update::{NodeUpdateDirectory, UpdateNode},
     services::{
         node_credentials::NodeCredentialsService,
         node_permissions::{
-            NodeHello, NodePermissionRecord, NodePermissions, NodePermissionsService,
-            PairedNodeReservation,
+            NodeCapability, NodeHello, NodePermissionRecord, NodePermissions,
+            NodePermissionsService, PairedNodeReservation,
         },
         node_state_manager::{
             CapabilityUpdate, NODE_PROTOCOL_VERSION, NodeLifecycle, NodePlatform, NodeRole,
@@ -22,6 +23,7 @@ use crate::{
     },
     ws::{NodeForget, WsNodeControl},
 };
+use futures_util::future::BoxFuture;
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, Mutex};
@@ -86,6 +88,44 @@ impl ComposedNodes {
             .lock()
             .map(|registry| registry.list_nodes())
             .map_err(|_| "node registry lock poisoned".to_owned())
+    }
+}
+
+impl NodeUpdateDirectory for ComposedNodes {
+    fn list_update_nodes(
+        &self,
+        user_id: String,
+    ) -> BoxFuture<'_, Result<Vec<UpdateNode>, DatabaseError>> {
+        Box::pin(async move {
+            let registry = self.registry.clone();
+            self.worker
+                .run(move |db| {
+                    let nodes = registry
+                        .lock()
+                        .map_err(|_| "node registry lock poisoned")?
+                        .list_nodes();
+                    let credentials = NodeCredentialsService::new(Some(db));
+                    let permissions = NodePermissionsService::new(Some(db));
+                    let mut eligible = Vec::new();
+                    for node in nodes
+                        .into_iter()
+                        .filter(|node| node.capabilities.gateway_update)
+                    {
+                        if credentials.owner(&node.id)?.as_deref() != Some(user_id.as_str()) {
+                            continue;
+                        }
+                        eligible.push(UpdateNode {
+                            granted: permissions.is_granted(&node.id, NodeCapability::Update),
+                            online: node.lifecycle == NodeLifecycle::Ready,
+                            id: node.id,
+                            name: node.name,
+                            app_version: node.app_version,
+                        });
+                    }
+                    Ok(eligible)
+                })
+                .await
+        })
     }
 }
 

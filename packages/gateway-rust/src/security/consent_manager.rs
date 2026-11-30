@@ -315,21 +315,7 @@ pub(crate) struct Pending {
 /// Keeps snapshots fail-closed even if a deferred finalizer is dropped.
 pub(crate) struct CancellationClaim {
     entry: Option<Pending>,
-    inner: Arc<Inner>,
-    finalized: bool,
-}
-impl Drop for CancellationClaim {
-    fn drop(&mut self) {
-        let mut state = self.inner.state.lock().unwrap();
-        state.transitions_in_flight -= 1;
-        if !self.finalized {
-            state.unrecoverable_transition = true;
-        }
-        // Wake subscribers also when finalization failed or was abandoned.
-        let _ = state
-            .pending_changes
-            .send(ConsentQueueEvent::SnapshotRequired);
-    }
+    finalization: DecisionFinalization,
 }
 // Holds recovery closed while a regular decision is being finalized. If a
 // callback unwinds or fails, no pending-only snapshot can repair the transition.
@@ -1065,14 +1051,15 @@ impl ConsentManager {
         let index = state.pending.seq(id)?;
         let entry = state.pending.remove(index);
         entry.timer.abort();
+        // Snapshots stay closed until finalization. Live subscribers can receive the
+        // resulting rejection, so an ordinary cancellation does not force a reconnect.
         state.transitions_in_flight += 1;
-        let _ = state
-            .pending_changes
-            .send(ConsentQueueEvent::SnapshotRequired);
         Some(CancellationClaim {
             entry: Some(entry),
-            inner: self.inner.clone(),
-            finalized: false,
+            finalization: DecisionFinalization {
+                inner: self.inner.clone(),
+                finalized: false,
+            },
         })
     }
 
@@ -1125,7 +1112,7 @@ impl ConsentManager {
         if let Some(send) = entry.send {
             let _ = send.send(Answer::Settled(Ok(decision)));
         }
-        claim.finalized = true;
+        claim.finalization.finalized = true;
         Ok(())
     }
     fn timeout(&self, id: &str) -> Result<bool, String> {
@@ -1293,8 +1280,10 @@ impl ConsentManager {
             entry.timer.abort();
             let claim = CancellationClaim {
                 entry: Some(entry),
-                inner: self.inner.clone(),
-                finalized: false,
+                finalization: DecisionFinalization {
+                    inner: self.inner.clone(),
+                    finalized: false,
+                },
             };
             // Keep a sender for settling the waiter even if a callback panics or
             // fails after the claim has taken ownership of its entry.
@@ -2488,18 +2477,26 @@ mod clock_failure_tests {
             Ok(ConsentQueueEvent::FinalizationComplete)
         ));
         let claim = manager.claim_cancelled(&second.id).unwrap();
-        assert!(changes.try_recv().is_ok());
+        assert!(matches!(
+            changes.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
         assert!(manager.try_subscribe_pending_changes().is_err());
         assert!(manager.pending_snapshot().is_err());
         manager.finalize_cancelled(claim).unwrap();
         assert!(manager.pending_snapshot().unwrap().is_empty());
         assert!(matches!(
             changes.try_recv(),
-            Ok(ConsentQueueEvent::Resolved { .. })
+            Ok(ConsentQueueEvent::Resolved { decision, .. })
+                if decision.request_id == second.id && !decision.approved
         ));
         assert!(matches!(
             changes.try_recv(),
-            Ok(ConsentQueueEvent::SnapshotRequired)
+            Ok(ConsentQueueEvent::FinalizationComplete)
+        ));
+        assert!(matches!(
+            changes.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
         ));
     }
 
@@ -2632,6 +2629,7 @@ mod clock_failure_tests {
         let _ = changes.try_recv();
         let claim = manager.claim_cancelled(&handle.id).unwrap();
         assert!(manager.pending_snapshot().is_err());
+        assert!(changes.try_recv().is_err());
         drop(claim);
         assert!(manager.pending_snapshot().is_err());
         assert!(manager.try_subscribe_pending_changes().is_err());
@@ -2639,10 +2637,7 @@ mod clock_failure_tests {
             changes.try_recv(),
             Ok(ConsentQueueEvent::SnapshotRequired)
         ));
-        assert!(matches!(
-            changes.try_recv(),
-            Ok(ConsentQueueEvent::SnapshotRequired)
-        ));
+        assert!(changes.try_recv().is_err());
     }
 
     #[tokio::test]

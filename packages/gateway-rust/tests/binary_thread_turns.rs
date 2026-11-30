@@ -191,32 +191,43 @@ impl WsClient {
     }
 
     /// Next text message, or None if nothing arrives within `wait`.
-    async fn next(&mut self, wait: Duration) -> Option<Value> {
+    async fn next(&mut self, wait: Duration, expected: &str) -> Option<Value> {
         tokio::time::timeout(wait, async {
             loop {
-                let frame = read_frame(&mut self.0, 1 << 20).await.unwrap()?;
+                let frame = read_frame(&mut self.0, 1 << 20)
+                    .await
+                    .unwrap_or_else(|error| panic!("waiting for {expected}: {error}"))
+                    .unwrap_or_else(|| panic!("socket reached EOF while waiting for {expected}"));
                 match frame.opcode {
-                    OpCode::Text => return serde_json::from_str(frame.text()?).ok(),
+                    OpCode::Text => {
+                        let text = frame.text().expect("text frame must be UTF-8");
+                        return serde_json::from_str(text).unwrap_or_else(|error| {
+                            panic!("invalid JSON while waiting for {expected}: {error}")
+                        });
+                    }
                     OpCode::Ping => {
                         write_client_frame(&mut self.0, OpCode::Pong, &frame.payload, [1, 2, 3, 4])
                             .await
                             .unwrap()
                     }
                     OpCode::Pong => {}
-                    _ => return None,
+                    OpCode::Close => panic!(
+                        "socket closed while waiting for {expected} (code {:?})",
+                        frame.close_code()
+                    ),
+                    opcode => panic!("unexpected {opcode:?} frame while waiting for {expected}"),
                 }
             }
         })
         .await
         .ok()
-        .flatten()
     }
 
     /// Waits for the next message of `kind`, skipping other traffic.
     async fn until(&mut self, kind: &str, wait: Duration) -> Option<Value> {
         let deadline = tokio::time::Instant::now() + wait;
         while let Some(left) = deadline.checked_duration_since(tokio::time::Instant::now()) {
-            let message = self.next(left).await?;
+            let message = self.next(left, kind).await?;
             if message["type"] == kind {
                 return Some(message);
             }
@@ -694,10 +705,28 @@ async fn thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_
     .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["ok"], true, "{body}");
-    let interrupted = ws
-        .until("thread.status", WAIT)
-        .await
-        .expect("the owner's socket hears the stop");
+    // Cancellation finalizes off the turn's worker. The same socket must deliver
+    // both events regardless of which producer wins the race.
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let mut interrupted = None;
+    let mut resolved = None;
+    while interrupted.is_none() || resolved.is_none() {
+        let Some(message) = ws
+            .next(
+                deadline.saturating_duration_since(tokio::time::Instant::now()),
+                "thread.status and consent.resolved after stop",
+            )
+            .await
+        else {
+            break;
+        };
+        match message["type"].as_str() {
+            Some("thread.status") => interrupted = Some(message),
+            Some("consent.resolved") => resolved = Some(message),
+            _ => {}
+        }
+    }
+    let interrupted = interrupted.expect("the owner's socket hears the stop");
     assert_eq!(interrupted["payload"]["threadId"], thread.as_str());
     assert_eq!(
         interrupted["payload"]["status"], "interrupted",
@@ -707,6 +736,9 @@ async fn thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_
         interrupted["payload"]["thread"]["status"], "interrupted",
         "{interrupted}"
     );
+    let resolved = resolved.expect("the same socket receives the cancelled consent decision");
+    assert_eq!(resolved["payload"]["requestId"], consent_id.as_str());
+    assert_eq!(resolved["payload"]["approved"], false);
     wait_for_status(&client, &base, &token, &thread, "interrupted").await;
 
     // Approving the stale request cannot run its write.

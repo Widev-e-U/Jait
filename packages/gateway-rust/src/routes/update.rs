@@ -3,7 +3,10 @@
 //! cancellation, and transfer activation to a controller outside the service.
 use super::auth::{self, AuthState, response};
 use super::update_failure::describe_update_failure;
-use crate::{contracts::bounded_json::Utf16Text, text::js_trim, update::safe_update::web_version};
+use crate::{
+    contracts::bounded_json::Utf16Text, db::worker::DatabaseError, text::js_trim,
+    update::safe_update::web_version,
+};
 use axum::{
     Router,
     extract::{Request, State},
@@ -56,10 +59,29 @@ pub trait UpdateBackend: Send + Sync {
     ) -> BoxFuture<'_, Result<Vec<Commit>, UpdateError>>;
     fn apply(&self, version: String) -> BoxFuture<'_, Result<String, UpdateError>>;
 }
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateNode {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_version: Option<String>,
+    pub online: bool,
+    pub granted: bool,
+}
+
+pub trait NodeUpdateDirectory: Send + Sync {
+    fn list_update_nodes(
+        &self,
+        user_id: String,
+    ) -> BoxFuture<'_, Result<Vec<UpdateNode>, DatabaseError>>;
+}
+
 #[derive(Clone)]
 pub struct UpdateRoutes {
     pub auth: AuthState,
     pub backend: Arc<dyn UpdateBackend>,
+    pub nodes: Option<Arc<dyn NodeUpdateDirectory>>,
     pub current_version: String,
     pub systemd_managed: bool,
 }
@@ -67,6 +89,7 @@ impl UpdateRoutes {
     pub fn router(self) -> Router {
         Router::new()
             .route("/api/update/check", get(handle))
+            .route("/api/update/nodes", get(list_update_nodes))
             .route("/api/update/changelog", get(handle))
             .route("/api/update/apply", post(handle))
             .route("/api/mobile-update/check", get(handle))
@@ -138,6 +161,23 @@ fn query_value(query: &str, key: &str) -> String {
         value.into_owned()
     }
 }
+async fn list_update_nodes(State(state): State<UpdateRoutes>, request: Request) -> Response {
+    let user = match auth::require_user(&state.auth, request.headers()).await {
+        Ok(user) => user,
+        Err(reply) => return *reply,
+    };
+    let Some(directory) = &state.nodes else {
+        return response(200, json!({"nodes": []}));
+    };
+    match directory.list_update_nodes(user.id).await {
+        Ok(nodes) => response(200, json!({"nodes": nodes})),
+        Err(error) => {
+            let error: auth::Error = Box::new(error);
+            auth::database_failure(&error)
+        }
+    }
+}
+
 async fn handle(State(state): State<UpdateRoutes>, request: Request) -> Response {
     let headers = request.headers().clone();
     if let Err(r) = auth::require_user(&state.auth, &headers).await {
@@ -724,6 +764,7 @@ mod native_update_backend_focused_tests {
         let routes = UpdateRoutes {
             auth: AuthState::new(db, SECRET.to_string()).expect("auth state"),
             backend: Arc::new(FakeReleaseBackend { release }),
+            nodes: None,
             current_version: "0.9.0".into(),
             systemd_managed: false,
         };

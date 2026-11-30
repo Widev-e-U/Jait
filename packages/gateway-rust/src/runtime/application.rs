@@ -882,6 +882,7 @@ impl Application {
                         crate::routes::update::ReadOnlyUpdateBackend::new()
                             .map_err(|error| ApplicationError::from(error.detail))?,
                     ),
+                    nodes: Some(nodes.clone()),
                     current_version: env!("CARGO_PKG_VERSION").to_owned(),
                     systemd_managed: false,
                 }

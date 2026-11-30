@@ -426,6 +426,97 @@ async fn paired_node_hello_reserves_names_and_fences_replacement_teardown() {
 }
 
 #[tokio::test]
+async fn node_update_directory_requires_ownership_and_reports_the_live_grant() {
+    let gateway = Gateway::start();
+    let client = http_client();
+    let owner = register(&client, &gateway.base, "owner", None).await;
+    let other = register_invited(&client, &gateway.base, &owner).await;
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.execute(
+        "INSERT INTO nodes(node_id,first_seen_at,last_seen_at,created_at,updated_at,user_id)
+         SELECT 'paired', 'first', 'old', 'old', 'old', id FROM users WHERE username='owner'",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let credential_path = "/api/nodes/paired/credential";
+    let credential = post_json(&client, &gateway.base, credential_path, &owner, json!({})).await;
+    let token = credential["credential"].as_str().unwrap();
+    let mut monitor = WsClient::connect(&gateway.base, &owner).await;
+    assert!(monitor.until("session.created", WAIT).await.is_some());
+    let mut paired = WsClient::connect(&gateway.base, token).await;
+    assert!(paired.until("session.created", WAIT).await.is_some());
+
+    let url = format!("{}/api/update/nodes", gateway.base);
+    let list = async |token: &str| {
+        let response = client.get(&url).bearer_auth(token).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        response.json::<Value>().await.unwrap()
+    };
+    assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
+    assert_eq!(
+        client
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let empty = json!({"nodes": []});
+    assert_eq!(list(&owner).await, empty);
+    for gateway_update in [false, true] {
+        paired
+            .send(json!({"type":"node.hello","payload":{
+                "id":"paired", "name":"Test Device", "platform":"linux", "role":"remote",
+                "appVersion":"1.2.3", "capabilities":{"gatewayUpdate":gateway_update}
+            }}))
+            .await;
+        assert!(monitor.until("node.updated", WAIT).await.is_some());
+        let expected = if gateway_update {
+            json!({"nodes":[{"id":"paired","name":"Test Device","appVersion":"1.2.3","online":true,"granted":false}]})
+        } else {
+            empty.clone()
+        };
+        assert_eq!(list(&owner).await, expected);
+    }
+    assert_eq!(list(&other).await, empty);
+    monitor
+        .send(json!({"type":"nodes.update-permissions","payload":{
+            "nodeId":"paired", "grants":{"update":true}
+        }}))
+        .await;
+    assert!(
+        monitor
+            .until_where(WAIT, |event| {
+                event["type"] == "nodes.permissions"
+                    && event["payload"]["nodes"].as_array().is_some_and(|nodes| {
+                        nodes.iter().any(|node| {
+                            node["id"] == "paired" && node["permissions"]["update"] == true
+                        })
+                    })
+            })
+            .await
+            .is_some()
+    );
+    assert_eq!(list(&owner).await["nodes"][0]["granted"], true);
+    assert_eq!(list(&other).await, empty);
+    assert_eq!(
+        client
+            .delete(format!("{}{credential_path}", gateway.base))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert!(monitor.until("node.disconnected", WAIT).await.is_some());
+    assert_eq!(list(&owner).await, empty);
+}
+
+#[tokio::test]
 async fn revoking_node_credentials_disconnects_only_that_nodes_sockets() {
     use jait_gateway::ws::{OpCode, read_frame};
 

@@ -1,5 +1,17 @@
 # Gateway migration to Rust
 
+## Thread stop and consent cancellation — 2026-11-30
+
+Stopping a native thread claims and rejects its pending consent request. On
+success, the same WebSocket carries both `thread.status` (`interrupted`) and
+`consent.resolved`. A stale approval cannot execute the cancelled tool. The
+consent claim still blocks snapshots while finalization is pending. A failed or
+abandoned finalization and a gap in the consent stream still require recovery.
+
+This preserves the Node thread-stop broadcast on connected clients. The
+composed-binary regression waits for both events on the original socket, then
+tries approving the stale request and checks that the file remains untouched.
+
 ## Messenger thread projection compatibility — 2026-11-27
 
 Native message snapshots now retain `m.thread` replies in event order and expose
@@ -69,6 +81,11 @@ The binary WebSocket tests cover that restriction, name collisions, replacement
 socket teardown and revocation. The binary credential test exercises registration
 through both upgrade-token and message authentication. Pairing from a user socket,
 remote filesystem registration and node update dispatch remain open.
+
+`GET /api/update/nodes` lists the caller's connected nodes that advertise
+`gatewayUpdate`. The response includes the live app version when supplied and
+reads the persisted update grant. The composed-binary test checks owner
+isolation, capability filtering, grant changes and removal after revocation.
 
 ## Connected-node state compatibility — 2026-11-27
 
