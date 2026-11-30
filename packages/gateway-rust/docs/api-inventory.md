@@ -19,7 +19,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "wsTotal": 152,
   "wsInbound": 44,
   "wsOutboundCandidates": 108,
-  "wsWithoutDirectionalRustReference": 77,
+  "wsWithoutDirectionalRustReference": 72,
   "clientPathCandidates": 264,
   "clientOnlyRoutes": 6,
   "rustOnlyRoutes": 18,
@@ -35,8 +35,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   },
   "wsRustStatus": {
     "native-tested": 33,
-    "native-untested": 42,
-    "missing": 77
+    "native-untested": 47,
+    "missing": 72
   },
   "serviceRustStatus": {
     "native-tested": 3,
@@ -921,7 +921,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - client-to-server-candidate: `announce` — missing — no binary test
 - client-to-server-candidate: `architecture.render-result` — missing — no binary test
 - client-to-server-candidate: `audio` — missing — no binary test
-- client-to-server-candidate: `authenticate` — missing — no binary test
+- client-to-server-candidate: `authenticate` — native-untested — no binary test
 - client-to-server-candidate: `commit` — missing — no binary test
 - client-to-server-candidate: `consent.approve` — native-tested — `tests/binary_ws_messages.rs::consent_decisions_over_ws_are_owner_scoped_through_the_binary`
 - client-to-server-candidate: `consent.reject` — native-tested — `tests/binary_ws_messages.rs::consent_decisions_over_ws_are_owner_scoped_through_the_binary`
@@ -933,7 +933,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - client-to-server-candidate: `interrupt` — missing — no binary test
 - client-to-server-candidate: `messenger.register` — missing — no binary test
 - client-to-server-candidate: `messenger.result` — missing — no binary test
-- client-to-server-candidate: `node.hello` — missing — no binary test
+- client-to-server-candidate: `node.hello` — native-untested — no binary test
 - client-to-server-candidate: `node.update-response` — missing — no binary test
 - client-to-server-candidate: `nodes.forget` — native-tested — `tests/binary_ws_messages.rs::node_grants_over_ws_are_owner_scoped_through_the_binary`
 - client-to-server-candidate: `nodes.get` — native-tested — `tests/binary_ws_messages.rs::node_grants_over_ws_are_owner_scoped_through_the_binary`
@@ -996,13 +996,13 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `message.started` — missing — no binary test
 - server-to-client-candidate: `messenger.request` — native-untested — no binary test
 - server-to-client-candidate: `node.credential` — missing — no binary test
-- server-to-client-candidate: `node.disconnected` — missing — no binary test
+- server-to-client-candidate: `node.disconnected` — native-untested — no binary test
 - server-to-client-candidate: `node.hello` — missing — no binary test
-- server-to-client-candidate: `node.registration` — missing — no binary test
+- server-to-client-candidate: `node.registration` — native-untested — no binary test
 - server-to-client-candidate: `node.registry` — missing — no binary test
 - server-to-client-candidate: `node.update-request` — missing — no binary test
 - server-to-client-candidate: `node.update-response` — missing — no binary test
-- server-to-client-candidate: `node.updated` — missing — no binary test
+- server-to-client-candidate: `node.updated` — native-untested — no binary test
 - server-to-client-candidate: `nodes.permissions` — native-tested — `tests/binary_ws_messages.rs::node_grants_over_ws_are_owner_scoped_through_the_binary`
 - server-to-client-candidate: `notification` — native-untested — no binary test
 - server-to-client-candidate: `notification.cleared` — missing — no binary test

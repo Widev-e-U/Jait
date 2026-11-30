@@ -13,7 +13,7 @@
     "wsTotal": 152,
     "wsInbound": 44,
     "wsOutboundCandidates": 108,
-    "wsWithoutDirectionalRustReference": 77,
+    "wsWithoutDirectionalRustReference": 72,
     "clientPathCandidates": 264,
     "clientOnlyRoutes": 6,
     "rustOnlyRoutes": 18,
@@ -29,8 +29,8 @@
     },
     "wsRustStatus": {
       "native-tested": 33,
-      "native-untested": 42,
-      "missing": 77
+      "native-untested": 47,
+      "missing": 72
     },
     "serviceRustStatus": {
       "native-tested": 3,
@@ -7048,10 +7048,10 @@
     {
       "type": "authenticate",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
-      "status": "missing",
+      "rustReference": true,
+      "status": "native-untested",
       "binaryTests": [],
-      "rustStatus": "missing"
+      "rustStatus": "native-untested"
     },
     {
       "type": "commit",
@@ -7154,10 +7154,10 @@
     {
       "type": "node.hello",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
-      "status": "missing",
+      "rustReference": true,
+      "status": "native-untested",
       "binaryTests": [],
-      "rustStatus": "missing"
+      "rustStatus": "native-untested"
     },
     {
       "type": "node.update-response",
@@ -7760,10 +7760,10 @@
     {
       "type": "node.disconnected",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
+      "rustReference": true,
+      "status": "native-untested",
       "binaryTests": [],
-      "rustStatus": "missing"
+      "rustStatus": "native-untested"
     },
     {
       "type": "node.hello",
@@ -7776,10 +7776,10 @@
     {
       "type": "node.registration",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
+      "rustReference": true,
+      "status": "native-untested",
       "binaryTests": [],
-      "rustStatus": "missing"
+      "rustStatus": "native-untested"
     },
     {
       "type": "node.registry",
@@ -7808,10 +7808,10 @@
     {
       "type": "node.updated",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
+      "rustReference": true,
+      "status": "native-untested",
       "binaryTests": [],
-      "rustStatus": "missing"
+      "rustStatus": "native-untested"
     },
     {
       "type": "nodes.permissions",

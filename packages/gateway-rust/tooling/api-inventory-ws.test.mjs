@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { clientOnlyWsEntries, nodeWsOutboundTypes, relayedWsTypes, voiceSocketFrames } from './api-inventory.mjs';
+import { clientOnlyWsEntries, nodeWsOutboundTypes, relayedWsTypes, voiceSocketFrames, websocketInventory } from './api-inventory.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -120,4 +120,20 @@ test('the generated inventory lists the voice, relay and client frames, and no D
   for (const type of ['keydown', 'dir', 'directory', 'done', 'token', 'terminal.exit-from-child']) {
     assert.equal(inventory.ws.some((entry) => entry.type === type), false, type);
   }
+});
+
+
+test('a direct Rust dispatch guard establishes inbound evidence only', () => {
+  const nodeHub = 'switch (msg.type) { case "node.hello": break; }';
+  const nodeFiles = [{ path: 'services/primary-link.ts', text: 'send({ type: "node.hello" });' }];
+  const guard = 'if current && kind == Some("node.hello") { handle_hello(); }';
+  const rust = { ws: guard, all: guard };
+  const lookup = (entries, direction) => entries.find((entry) => entry.type === 'node.hello' && entry.direction === `${direction}-candidate`);
+  const entries = websocketInventory(nodeHub, nodeFiles, rust);
+  assert.equal(lookup(entries, 'client-to-server').rustReference, true);
+  assert.equal(lookup(entries, 'server-to-client').rustReference, false);
+
+  const withSender = { ...rust, all: `${guard}
+let frame = envelope("node.hello", None, payload);` };
+  assert.equal(lookup(websocketInventory(nodeHub, nodeFiles, withSender), 'server-to-client').rustReference, true);
 });

@@ -78,8 +78,8 @@ export function nodeWsOutboundTypes(allFiles, wsSource = '') {
 
 // Client-to-server types are the ws.ts switch cases plus the voice-assistant socket's switch arms. Server-to-client
 // types are the Node emitters, the voice-assistant frames and the screen-share relays, and each client-only literal
-// (see clientOnlyWsEntries) is added in its direction. Rust evidence for a client-to-server type is a handler arm in
-// the Rust hub; for a server-to-client type it is the quoted name anywhere in the Rust sources (a lexical hint).
+// (see clientOnlyWsEntries) is added in its direction. Rust inbound evidence comes from hub dispatch. Outbound
+// evidence is a quoted Rust name outside the direct dispatch guards, which is still a lexical hint.
 export function websocketInventory(wsSource, nodeFiles, rust, clientFiles = []) {
   const voice = nodeFiles.find((file) => file.path === VOICE_SOURCE);
   const frames = voice ? voiceSocketFrames(voice.text) : { emitted: [], handled: [] };
@@ -89,6 +89,7 @@ export function websocketInventory(wsSource, nodeFiles, rust, clientFiles = []) 
   ]);
   const outbound = new Set([...nodeWsOutboundTypes(nodeFiles, wsSource), ...frames.emitted, ...relayedWsTypes(wsSource)]);
   const armed = rustInboundArms(rust.ws);
+  const outboundSource = rust.all.replaceAll(RUST_INBOUND_GUARD, '');
   return [
     ...[...inbound].map((type) => ({ type, direction: 'client-to-server-candidate' })),
     ...[...outbound].map((type) => ({ type, direction: 'server-to-client-candidate' })),
@@ -97,15 +98,18 @@ export function websocketInventory(wsSource, nodeFiles, rust, clientFiles = []) 
     .map(({ type, direction, ...rest }) => ({
       type,
       direction,
-      rustReference: direction === 'client-to-server-candidate' ? armed.has(type) : rust.all.includes(`"${type}"`),
+      rustReference: direction === 'client-to-server-candidate' ? armed.has(type) : outboundSource.includes(`"${type}"`),
       ...rest,
     }))
     .sort((a, b) => a.direction.localeCompare(b.direction) || a.type.localeCompare(b.type));
 }
 
+// The hub handles authentication and paired-node messages in guards before the user match.
+const RUST_INBOUND_GUARD = /\bkind\s*==\s*Some\(\s*"([a-z][\w.:-]*)"\s*\)/g;
+
 // Rust handler arms named by a client-to-server type: `"type" =>` or `"a" | "b" =>` in the Rust hub.
 function rustInboundArms(rustSource) {
-  const arms = new Set();
+  const arms = new Set([...rustSource.matchAll(RUST_INBOUND_GUARD)].map((match) => match[1]));
   for (const match of rustSource.matchAll(/("(?:[a-z][\w.:-]*)"(?:\s*\|\s*"(?:[a-z][\w.:-]*)")*)\s*=>/g)) {
     for (const name of match[1].matchAll(/"([a-z][\w.:-]*)"/g)) arms.add(name[1]);
   }
