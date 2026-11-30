@@ -190,6 +190,13 @@ impl WsClient {
         Self(stream)
     }
 
+    async fn send(&mut self, value: Value) {
+        let text = value.to_string();
+        write_client_frame(&mut self.0, OpCode::Text, text.as_bytes(), [1, 2, 3, 4])
+            .await
+            .unwrap();
+    }
+
     /// Next text message, or None if nothing arrives within `wait`.
     async fn next(&mut self, wait: Duration, expected: &str) -> Option<Value> {
         tokio::time::timeout(wait, async {
@@ -1230,6 +1237,42 @@ async fn patched_queue_starts_when_idle_and_a_stale_snapshot_never_sends_it_twic
         runs,
         "a stale snapshot must not send the entry again"
     );
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn websocket_queue_write_wakes_the_idle_chat_session() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    configure_model(&client, base, &owner, &model_base).await;
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let mut ws = WsClient::connect(base, &owner).await;
+    ws.send(json!({"type": "subscribe", "sessionId": session}))
+        .await;
+    let snapshot = json!({"type":"ui.state", "payload": {
+        "sessionId": session, "key":"queued_messages", "value":[
+            {"id":"q-ws-1", "content":"follow up please", "queuedAt":1}
+        ]
+    }});
+    ws.send(snapshot.clone()).await;
+    wait_for_message(&client, base, &owner, &session, "Follow-up answered.").await;
+    let cleared = ws
+        .until("ui.state-sync", WAIT)
+        .await
+        .expect("drain clears the queue");
+    assert_eq!(
+        cleared["payload"],
+        json!({"key":"queued_messages", "value":null})
+    );
+    ws.send(snapshot).await;
+    ws.send(json!({"type":"test.barrier"})).await;
+    assert!(ws.until("error", WAIT).await.is_some());
+    wait_for_empty_queue(&client, base, &owner, &session).await;
+    assert_eq!(model.requests.lock().unwrap().len(), 1);
     model_task.abort();
 }
 

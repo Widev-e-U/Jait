@@ -935,6 +935,7 @@ pub struct WsHubConfig {
     /// Pending consent snapshots; decisions remain separately controlled.
     pub pending_consents: Option<crate::security::consent_manager::ConsentManager>,
     pub session_authority: Option<Arc<crate::ws_user_authority::WsUserAuthority>>,
+    pub queued_chat: Option<std::sync::Weak<crate::routes::chat::ChatRoutes>>,
     /// Decides pending consent requests for `consent.approve` / `consent.reject`.
     /// When unset the messages are ignored, like the reference without a callback.
     pub consent: Option<Arc<dyn WsConsentControl>>,
@@ -1089,6 +1090,7 @@ impl Default for WsHubConfig {
             questions: None,
             pending_consents: None,
             session_authority: None,
+            queued_chat: None,
             consent: None,
             terminals: None,
             nodes: None,
@@ -1519,9 +1521,21 @@ impl WsHub {
 
     /// Queue a session event only for currently authorized bound clients.
     pub fn broadcast_to_session(&self, session_id: &str, kind: &str, payload: Value) -> usize {
+        self.broadcast_to_session_excluding(session_id, kind, payload, None)
+    }
+
+    fn broadcast_to_session_excluding(
+        &self,
+        session_id: &str,
+        kind: &str,
+        payload: Value,
+        excluded: Option<&str>,
+    ) -> usize {
         self.fan_out_scoped(envelope(kind, Some(session_id), payload), |client| {
             let user_id = client.user_id.as_ref()?;
-            if client.session_id.as_deref() != Some(session_id) {
+            if client.session_id.as_deref() != Some(session_id)
+                || excluded == Some(client.id.as_str())
+            {
                 return None;
             }
             Some(DeliveryScope::Session {
@@ -2634,6 +2648,71 @@ fn error_message(session_id: Option<&str>, message: &str) -> Value {
     )
 }
 
+async fn update_ui_state(hub: &WsHub, client_id: &str, payload: Value) {
+    let binding = {
+        let inner = hub.inner.lock().expect("hub state");
+        inner.clients.get(client_id).and_then(|client| {
+            if !WsHub::credential_current(client) {
+                return None;
+            }
+            Some((client.user_id.clone()?, client.session_id.clone()?))
+        })
+    };
+    let Some((owner, session_id)) = binding else {
+        return;
+    };
+    if payload["sessionId"]
+        .as_str()
+        .is_some_and(|target| !target.is_empty() && target != session_id)
+    {
+        let _ = hub.send_to_client(
+            client_id,
+            error_envelope(
+                Some(&session_id),
+                "SESSION_SCOPE_MISMATCH",
+                "UI state target does not match the subscribed session",
+            ),
+        );
+        return;
+    }
+    let Some(key) = payload["key"].as_str().filter(|key| !key.is_empty()) else {
+        return;
+    };
+    let Some(authority) = &hub.config.session_authority else {
+        return;
+    };
+    let value = payload["value"].clone();
+    match authority
+        .write_ui_state(
+            owner.clone(),
+            session_id.clone(),
+            key.to_owned(),
+            value.clone(),
+        )
+        .await
+    {
+        Ok(true) => {
+            hub.broadcast_to_session_excluding(
+                &session_id,
+                "ui.state-sync",
+                json!({"key": key, "value": value}),
+                Some(client_id),
+            );
+            if key == "queued_messages"
+                && let Some(chat) = hub
+                    .config
+                    .queued_chat
+                    .as_ref()
+                    .and_then(std::sync::Weak::upgrade)
+            {
+                chat.drain_queued_soon(&owner, &session_id);
+            }
+        }
+        Ok(false) => {}
+        Err(_) => eprintln!("[ws] failed to persist UI state"),
+    }
+}
+
 /// Single denial text emitted by the reference `denyControl` helper for every
 /// machine code (`UNAUTHORIZED`, `TERMINAL_FORBIDDEN`, ...).
 const ACCESS_REQUIRED: &str = "Authentication or access required";
@@ -2846,6 +2925,7 @@ async fn handle_message(
                 );
             }
         }
+        "ui.state" => update_ui_state(hub, client_id, payload).await,
         "resource.subscribe" => {
             // Pending questions and consents use the application's shared services.
             // Other root registry snapshots are not yet wired.

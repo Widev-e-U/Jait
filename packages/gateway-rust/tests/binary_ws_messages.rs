@@ -756,6 +756,117 @@ async fn revoking_node_credentials_disconnects_only_that_nodes_sockets() {
 }
 
 #[tokio::test]
+async fn browser_state_persists_and_only_syncs_other_bound_sockets() {
+    let gateway = Gateway::start();
+    let client = http_client();
+    let base = &gateway.base;
+    let owner = register(&client, base, "owner", None).await;
+    let session = owned_session(&client, base, &owner, &gateway.directory).await;
+    let session_url = format!("{base}/api/sessions/{session}");
+    let session_record: Value = client
+        .get(&session_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let project = session_record["projectId"]
+        .as_str()
+        .expect("attached project");
+    let project_url = format!("{base}/api/projects/{project}/state");
+    client
+        .patch(&project_url)
+        .bearer_auth(&owner)
+        .json(&json!({"project.ui": {
+            "layout": {"tree": true, "panelSize": 200}, "tabs": ["notes.txt"]
+        }}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let mut origin = WsClient::connect(base, &owner).await;
+    let mut peer = WsClient::connect(base, &owner).await;
+    let mut unbound = WsClient::connect(base, &owner).await;
+    for socket in [&mut origin, &mut peer] {
+        socket
+            .send(json!({"type":"subscribe", "sessionId":session}))
+            .await;
+        assert!(
+            socket
+                .until_where(WAIT, |message| {
+                    message["type"] == "session.created" && message["sessionId"] == session
+                })
+                .await
+                .is_some()
+        );
+    }
+    let update = json!({"key":"project.layout", "value":{"panelSize":320}});
+    unbound
+        .send(json!({"type":"ui.state", "payload": {
+            "sessionId":session, "key":"project.panel", "value":{"open":true}
+        }}))
+        .await;
+    // An unsupported frame confirms the unbound update was already dispatched.
+    unbound.send(json!({"type":"test.barrier"})).await;
+    assert!(unbound.until("error", WAIT).await.is_some());
+    origin
+        .send(json!({"type":"ui.state", "payload": {
+            "sessionId":"different-session", "key":"project.panel", "value":{"open":true}
+        }}))
+        .await;
+    let error = origin.until("error", WAIT).await.unwrap();
+    assert_eq!(error["payload"]["code"], "SESSION_SCOPE_MISMATCH");
+    origin
+        .send(json!({"type":"ui.state", "payload":update}))
+        .await;
+    let sync = peer
+        .until("ui.state-sync", WAIT)
+        .await
+        .expect("bound peer sees the update");
+    assert_eq!(sync["sessionId"], session);
+    assert_eq!(sync["payload"], update);
+    assert!(origin.until("ui.state-sync", QUIET).await.is_none());
+    assert!(unbound.until("ui.state-sync", QUIET).await.is_none());
+
+    let project_state: Value = client
+        .get(&project_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        project_state["project.ui"],
+        json!({
+            "panel": null, "tabs": ["notes.txt"], "layout": {"tree": true, "panelSize": 320},
+            "terminal": null, "preview": null,
+        })
+    );
+    let session_state: Value = client
+        .get(format!("{session_url}/state"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(session_state, json!({"project.layout": {"panelSize": 320}}));
+}
+
+#[tokio::test]
 async fn subscribe_and_resource_messages_are_scoped_through_the_binary() {
     let gateway = Gateway::start();
     let client = http_client();

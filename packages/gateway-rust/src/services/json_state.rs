@@ -153,6 +153,62 @@ impl StateStore<'_> {
         Ok(())
     }
 }
+/// Apply one browser update within the session owner's scope. A project mirror
+/// uses the same ownership rule as the project-state HTTP endpoint.
+pub(crate) fn set_browser_state(
+    db: &Connection,
+    owner: &str,
+    session_id: &str,
+    key: String,
+    value: Value,
+) -> rusqlite::Result<bool> {
+    if owner.is_empty() {
+        return Ok(false);
+    }
+    let tx = db.unchecked_transaction()?;
+    let Some(session) = super::sessions::SessionService::new(&tx).get(session_id, Some(owner))?
+    else {
+        return Ok(false);
+    };
+    if let Some(project_id) = session.project_id
+        && matches!(key.as_str(), "project.layout" | "project.panel")
+        && super::projects::ProjectService::new(&tx)
+            .get(&project_id, Some(owner))?
+            .is_some()
+    {
+        let state = ProjectStateService::new(&tx);
+        let existing = state.get(&project_id, Some(&["project.ui".to_owned()]))?;
+        let prior = &existing["project.ui"];
+        let mut layout = prior["layout"].clone();
+        let mut panel = prior["panel"].clone();
+        if key == "project.panel" {
+            panel = value.clone();
+        } else if value.is_null() {
+            layout = Value::Null;
+        } else if let Some(update) = value.as_object() {
+            let mut merged = layout.as_object().cloned().unwrap_or_default();
+            merged.extend(update.clone());
+            layout = Value::Object(merged);
+        }
+        state.set(
+            &project_id,
+            &Map::from_iter([(
+                "project.ui".into(),
+                json!({
+                    "panel": panel,
+                    "layout": layout,
+                    "tabs": prior["tabs"],
+                    "terminal": prior["terminal"],
+                    "preview": prior["preview"],
+                }),
+            )]),
+        )?;
+    }
+    SessionStateService::new(&tx).set(session_id, &Map::from_iter([(key, value)]))?;
+    tx.commit()?;
+    Ok(true)
+}
+
 pub struct SessionStateService<'a>(StateStore<'a>);
 impl<'a> SessionStateService<'a> {
     pub fn new(db: &'a Connection) -> Self {

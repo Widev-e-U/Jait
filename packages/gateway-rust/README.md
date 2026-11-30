@@ -289,11 +289,11 @@ Open parity questions, not changed in this batch:
 - A `start` or `send` that reads the thread before a stop and admits its turn after it can still start a running turn.
   `mark_interrupted` documents that starts must be serialized with stops, and the Rust path does not do that yet.
 - `stop` on a thread with a provider session still answers 409, because this gateway has no provider session control.
-- Queued chat sends are native (see the queue section above). The inbound WebSocket `ui.state` write remains open.
-  The web client sends `ui.state`; the Node gateway persists its payload and broadcasts `ui.state-sync` to other clients
-  subscribed to the session. A drain that finds the session held by a thread turn or a
-  device change registers as a waiter, and releasing that hold drains the queue (`try_admit_inner`,
-  `wake_queue_waiters`). No test exercises that path yet.
+- Browser `ui.state` writes require an owned, subscribed session. The gateway mirrors panel and layout changes to
+  projects the caller owns, syncs other sockets bound to the session, and wakes the existing `queued_messages`
+  drain after persistence. A drain that finds the session held by a thread turn or a device change waits for that
+  hold to release (`try_admit_inner`, `wake_queue_waiters`). `queued_thread_messages` wakeup and `ui.full-state`
+  hydration on subscribe remain open.
 - Web-UI choices (the section at the top of this file covers the ones served). `attachments` and
   `personaAgentId` are refused with 400 `UNSUPPORTED_CHAT_OPTION`. `runtimeMode: "full-access"` is refused with
   `RUNTIME_MODE_UNSUPPORTED`. The web client sends its

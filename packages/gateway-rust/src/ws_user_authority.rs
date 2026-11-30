@@ -24,6 +24,22 @@ impl WsUserAuthority {
         Self { database, timeout }
     }
 
+    pub(crate) async fn write_ui_state(
+        &self,
+        owner: String,
+        session: String,
+        key: String,
+        value: serde_json::Value,
+    ) -> Result<bool, crate::db::worker::DatabaseError> {
+        self.database
+            .run(move |db| {
+                Ok(crate::services::json_state::set_browser_state(
+                    db, &owner, &session, key, value,
+                )?)
+            })
+            .await
+    }
+
     /// Resolve a paired-node credential against current ownership and user existence.
     pub async fn resolve_node(
         &self,

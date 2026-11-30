@@ -19,7 +19,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "wsTotal": 152,
   "wsInbound": 44,
   "wsOutboundCandidates": 108,
-  "wsWithoutDirectionalRustReference": 70,
+  "wsWithoutDirectionalRustReference": 69,
   "clientPathCandidates": 264,
   "clientOnlyRoutes": 6,
   "rustOnlyRoutes": 18,
@@ -35,8 +35,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   },
   "wsRustStatus": {
     "native-tested": 33,
-    "native-untested": 49,
-    "missing": 70
+    "native-untested": 50,
+    "missing": 69
   },
   "serviceRustStatus": {
     "native-tested": 3,
@@ -961,7 +961,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - client-to-server-candidate: `tool.background-complete` — missing — no binary test
 - client-to-server-candidate: `tool.op-output` — missing — no binary test
 - client-to-server-candidate: `tool.op-response` — missing — no binary test
-- client-to-server-candidate: `ui.state` — missing — no binary test
+- client-to-server-candidate: `ui.state` — native-untested — no binary test
 - server-to-client-candidate: `agent.halted` — native-tested — `tests/binary_misc_routes.rs::agent_control_reports_unavailable_stop_and_isolates_owners`
 - server-to-client-candidate: `alarm.schedule` — native-untested — no binary test
 - server-to-client-candidate: `attention.cleared` — native-untested — no binary test

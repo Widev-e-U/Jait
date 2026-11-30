@@ -204,7 +204,7 @@ impl Drop for StoreOwner {
 }
 
 // Retain synchronous cancellation even if serve is dropped before or during shutdown.
-struct ChatOwner(ChatRoutes);
+struct ChatOwner(Arc<ChatRoutes>);
 impl Drop for ChatOwner {
     fn drop(&mut self) {
         self.0.close();
@@ -1169,7 +1169,7 @@ impl Application {
                 gateway,
                 _database_admission: DatabaseAdmission(auth.worker()),
                 auth,
-                chat: chat.map(ChatOwner),
+                chat: chat.map(|routes| ChatOwner(Arc::new(routes))),
                 _database_owner: database_owner,
                 store_supervisor: None,
                 ws_transport: None,
@@ -1248,6 +1248,7 @@ impl Application {
             return Err("websocket hub already mounted".into());
         }
         config.questions = Some(self.questions.clone());
+        config.queued_chat = self.chat.as_ref().map(|owner| Arc::downgrade(&owner.0));
         config.pending_consents = self.consent.clone();
         config.session_authority = Some(Arc::new(crate::ws_user_authority::WsUserAuthority::new(
             self.auth.worker(),
@@ -1619,7 +1620,7 @@ mod ownership_tests {
             .unwrap();
             let chat = app.chat.as_ref().unwrap().0.clone();
             let runtime = SessionRuntimeAdapter {
-                chat: Some(chat.clone()),
+                chat: Some(chat.as_ref().clone()),
                 hub: Arc::new(Mutex::new(None)),
             };
             use crate::routes::sessions::SessionRuntime;
