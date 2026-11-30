@@ -1,6 +1,10 @@
 //! Durable orchestration state and owner-scoped run history.
+use super::{
+    agent_control::{AgentControlService, DEFAULT_HALTED_MESSAGE},
+    plans::PlanService,
+};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -30,6 +34,159 @@ struct Claims {
     protects: Option<Vec<String>>,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TextTask {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub timeout_seconds: u64,
+    pub max_attempts: u32,
+}
+
+pub enum CreateRun {
+    Created(Value),
+    Missing,
+    Halted,
+    Full,
+    Invalid(Vec<Value>),
+    Unsupported,
+}
+
+pub(super) struct TextAttempt {
+    pub run: String,
+    pub owner: String,
+    pub id: String,
+    pub task: TextTask,
+    pub number: u32,
+}
+
+pub(super) enum TextOutcome {
+    Passed(Value),
+    Failed {
+        error: String,
+        report: Option<Value>,
+        retryable: bool,
+    },
+    Interrupted(&'static str),
+}
+
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+// An explicit marker distinguishes this worker's durable queue from Node runs.
+const TEXT_QUEUE: &str = "text-only-v1";
+
+fn issue(code: &str, id: Option<&str>, message: impl Into<String>) -> Value {
+    json!({"code":code,"taskId":id,"message":message.into()})
+}
+
+fn empty_list(value: Option<&Value>) -> bool {
+    value.is_none_or(|value| value.as_array().is_some_and(Vec::is_empty))
+}
+
+fn integer(value: Option<&Value>, default: u64, maximum: u64) -> Option<u64> {
+    let number = match value {
+        None => default,
+        Some(value) => value.as_u64()?,
+    };
+    (1..=maximum).contains(&number).then_some(number)
+}
+
+fn text_task(raw: &Value) -> Result<TextTask, CreateRun> {
+    let invalid = |code, id, message| CreateRun::Invalid(vec![issue(code, id, message)]);
+    let Some(task) = raw.as_object() else {
+        return Err(invalid("invalid_shape", None, "task #1 must be an object"));
+    };
+    let id = task.get("id").and_then(Value::as_str).unwrap_or_default();
+    if id.len() > 64
+        || !id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+    {
+        return Err(invalid(
+            "invalid_task_id",
+            None,
+            "task #1 needs an id of letters, digits, \".\", \"_\" or \"-\" (max 64)",
+        ));
+    }
+    let title = task
+        .get("title")
+        .and_then(Value::as_str)
+        .map(crate::text::js_trim)
+        .unwrap_or_default();
+    if title.is_empty() || title.encode_utf16().count() > 200 {
+        return Err(invalid(
+            "invalid_title",
+            Some(id),
+            "title must be 1-200 characters",
+        ));
+    }
+    let description = match task.get("description") {
+        None => "",
+        Some(Value::String(value)) => crate::text::js_trim(value),
+        _ => {
+            return Err(invalid(
+                "invalid_shape",
+                Some(id),
+                "description must be a string",
+            ));
+        }
+    };
+    if description.encode_utf16().count() > 4000 {
+        return Err(invalid(
+            "invalid_description",
+            Some(id),
+            "description must be at most 4000 characters",
+        ));
+    }
+    let Some(max_attempts) = integer(task.get("maxAttempts"), 2, 5) else {
+        return Err(invalid(
+            "invalid_attempts",
+            Some(id),
+            "maxAttempts must be an integer from 1 to 5",
+        ));
+    };
+    let Some(timeout_seconds) = integer(task.get("timeoutSeconds"), 1800, 86_400) else {
+        return Err(invalid(
+            "invalid_timeout",
+            Some(id),
+            "timeoutSeconds must be an integer from 1 to 86400",
+        ));
+    };
+    // Omitted resources imply write access to the project. Admit only explicit
+    // empty claims, no verification commands and the in-process Jait worker.
+    if !task
+        .get("resources")
+        .and_then(Value::as_object)
+        .is_some_and(|claims| {
+            claims
+                .keys()
+                .all(|key| ["reads", "writes", "protects"].contains(&key.as_str()))
+                && claims.values().all(|claim| empty_list(Some(claim)))
+        })
+        || !empty_list(task.get("dependsOn"))
+        || !empty_list(task.get("verification"))
+        || !task
+            .get("worker")
+            .is_none_or(|worker| worker["kind"] == "jait")
+        || !task
+            .get("priority")
+            .is_none_or(|p| p.as_i64().is_some_and(|p| (-10..=10).contains(&p)))
+    {
+        return Err(CreateRun::Unsupported);
+    }
+    Ok(TextTask {
+        id: id.into(),
+        title: title.into(),
+        description: description.into(),
+        timeout_seconds,
+        max_attempts: max_attempts as u32,
+    })
+}
+
 pub enum AttemptHistory {
     RunMissing,
     TaskMissing,
@@ -57,6 +214,213 @@ fn stored_json(row: &Row<'_>, column: &str) -> rusqlite::Result<Value> {
 }
 
 impl PlanRunStore<'_> {
+    pub fn create_text_run(
+        &self,
+        owner: &str,
+        plan: &str,
+        max_workers: u8,
+    ) -> rusqlite::Result<CreateRun> {
+        let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
+        let now = now();
+        if AgentControlService::new(&tx, &|| now.clone()).is_halted(owner)? {
+            return Ok(CreateRun::Halted);
+        }
+        let Some(plan) = PlanService::new(&tx)
+            .get(plan)?
+            .filter(|plan| plan.user_id.as_deref() == Some(owner))
+        else {
+            return Ok(CreateRun::Missing);
+        };
+        let unapproved: Vec<_> = plan
+            .tasks
+            .iter()
+            .filter(|task| task.is_object() && task["status"] != "approved")
+            .map(|task| {
+                let id = task["id"].as_str();
+                let label = id
+                    .map(|id| format!("\"{id}\""))
+                    .unwrap_or_else(|| "(unnamed)".into());
+                let status = task["status"].as_str().unwrap_or("not approved");
+                issue(
+                    "task_not_approved",
+                    id,
+                    format!("task {label} is {status}; approve it before running the plan"),
+                )
+            })
+            .collect();
+        if !unapproved.is_empty() {
+            return Ok(CreateRun::Invalid(unapproved));
+        }
+        let task = match plan.tasks.as_slice() {
+            [] => {
+                return Ok(CreateRun::Invalid(vec![issue(
+                    "empty_plan",
+                    None,
+                    "a plan needs at least one task",
+                )]));
+            }
+            [single] => match text_task(single) {
+                Ok(task) => task,
+                Err(result) => return Ok(result),
+            },
+            _ => return Ok(CreateRun::Unsupported),
+        };
+        let (total, owned): (i64, i64) = tx.query_row(
+            "SELECT count(*), coalesce(sum(user_id = ?1), 0) FROM orchestration_runs
+             WHERE status = 'running' AND paused = 0 AND json_valid(definition)
+               AND json_extract(definition, '$.rustQueue') = ?2",
+            params![owner, TEXT_QUEUE],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        if total >= 64 || owned >= 8 {
+            return Ok(CreateRun::Full);
+        }
+        let run = crate::db::identifiers::uuidv7().to_string();
+        let mut definition = json!(task);
+        definition["dependsOn"] = json!([]);
+        definition["claims"] = json!({"reads":[],"writes":[]});
+        definition["worker"] = json!({"kind":"jait"});
+        definition["priority"] = plan.tasks[0].get("priority").cloned().unwrap_or(json!(0));
+        definition["verification"] = json!([]);
+        let definition =
+            json!({"order":[task.id], "tasks":[definition], "rustQueue":TEXT_QUEUE}).to_string();
+        tx.execute(
+            "INSERT INTO orchestration_runs (id, plan_id, user_id, repo_id, title, status, max_workers, definition, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7, ?8, ?8)",
+            params![run, plan.id, owner, plan.repo_id, plan.title, max_workers, definition, now],
+        )?;
+        tx.execute(
+            "INSERT INTO orchestration_task_runs (run_id, task_id, state, updated_at) VALUES (?1, ?2, 'ready', ?3)",
+            params![run, task.id, now],
+        )?;
+        let view = PlanRunStore(&tx)
+            .get(owner, &run)?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        tx.commit()?;
+        Ok(CreateRun::Created(view))
+    }
+
+    pub(super) fn claim_text_attempt(&self) -> rusqlite::Result<Option<TextAttempt>> {
+        let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
+        let next = tx.query_row(
+            "SELECT r.id, r.user_id, r.definition, t.attempt_count, t.task_id
+             FROM orchestration_runs r JOIN orchestration_task_runs t ON t.run_id = r.id
+             WHERE r.status = 'running' AND r.paused = 0 AND t.state = 'ready'
+               AND json_valid(r.definition) AND json_extract(r.definition, '$.rustQueue') = ?1
+               AND NOT EXISTS (SELECT 1 FROM agent_control a WHERE a.user_id = r.user_id AND a.halted = 1)
+             ORDER BY t.updated_at, r.id LIMIT 1",
+            [TEXT_QUEUE], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?, row.get::<_, u32>(3)?, row.get::<_, String>(4)?)),
+        ).optional()?;
+        let Some((run, owner, definition, previous, task_id)) = next else {
+            return Ok(None);
+        };
+        let definition: Value = serde_json::from_str(&definition)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        let task: TextTask = serde_json::from_value(definition["tasks"][0].clone())
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        if task.id != task_id || previous >= task.max_attempts {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let id = crate::db::identifiers::uuidv7().to_string();
+        let number = previous + 1;
+        let now = now();
+        tx.execute("INSERT INTO orchestration_attempts (id, run_id, task_id, attempt_no, state, started_at)
+                    VALUES (?1, ?2, ?3, ?4, 'running', ?5)", params![id, run, task.id, number, now])?;
+        tx.execute(
+            "UPDATE orchestration_task_runs SET state = 'running', attempt_count = ?3,
+                    current_attempt_id = ?4, started_at = coalesce(started_at, ?5), updated_at = ?5
+                    WHERE run_id = ?1 AND task_id = ?2",
+            params![run, task.id, number, id, now],
+        )?;
+        tx.execute(
+            "UPDATE orchestration_runs SET updated_at = ?2 WHERE id = ?1",
+            params![run, now],
+        )?;
+        tx.commit()?;
+        Ok(Some(TextAttempt {
+            run,
+            owner,
+            id,
+            task,
+            number,
+        }))
+    }
+
+    pub(super) fn text_attempt_admitted(&self, attempt: &TextAttempt) -> rusqlite::Result<bool> {
+        self.0.query_row(
+            "SELECT EXISTS (SELECT 1 FROM orchestration_runs r JOIN orchestration_task_runs t ON t.run_id = r.id
+             WHERE r.id = ?1 AND r.user_id = ?2 AND r.status = 'running' AND r.paused = 0
+               AND t.task_id = ?3 AND t.current_attempt_id = ?4 AND t.state = 'running'
+               AND NOT EXISTS (SELECT 1 FROM agent_control a WHERE a.user_id = r.user_id AND a.halted = 1))",
+            params![attempt.run, attempt.owner, attempt.task.id, attempt.id], |row| row.get(0),
+        )
+    }
+
+    pub(super) fn finish_text_attempt(
+        &self,
+        attempt: &TextAttempt,
+        mut outcome: TextOutcome,
+    ) -> rusqlite::Result<()> {
+        let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
+        if !PlanRunStore(&tx).text_attempt_admitted(attempt)? {
+            outcome = TextOutcome::Interrupted(DEFAULT_HALTED_MESSAGE);
+        }
+        let (state, next, error, report, verification) = match outcome {
+            TextOutcome::Passed(report) => {
+                ("passed", "passed", None, Some(report), Some(json!([])))
+            }
+            TextOutcome::Failed {
+                error,
+                report,
+                retryable,
+            } => {
+                let next = if retryable && attempt.number < attempt.task.max_attempts {
+                    "ready"
+                } else {
+                    "failed"
+                };
+                ("failed", next, Some(error), report, None)
+            }
+            TextOutcome::Interrupted(reason) => (
+                "interrupted",
+                "interrupted",
+                Some(reason.into()),
+                None,
+                None,
+            ),
+        };
+        let now = now();
+        let finished = (next != "ready").then_some(&now);
+        if tx.execute(
+            "UPDATE orchestration_task_runs SET state = ?4, current_attempt_id = NULL, last_error = ?5,
+             result = ?6, verification = ?7, updated_at = ?8, finished_at = ?9
+             WHERE run_id = ?1 AND task_id = ?2 AND current_attempt_id = ?3 AND state = 'running'",
+            params![attempt.run, attempt.task.id, attempt.id, next, error,
+                report.as_ref().map(ToString::to_string), verification.as_ref().map(ToString::to_string), now, finished],
+        )? == 0 { return Ok(()) }
+        let saved =
+            report.map(|report| json!({"report":report,"verification":verification}).to_string());
+        tx.execute("UPDATE orchestration_attempts SET state = ?2, outcome = ?3, error = ?4, finished_at = ?5
+                    WHERE id = ?1 AND state = 'running'", params![attempt.id, state, saved, error, now])?;
+        let run_state = if next == "ready" { "running" } else { next };
+        let run_finished = (next == "passed" || next == "failed").then_some(&now);
+        tx.execute("UPDATE orchestration_runs SET status = ?2, paused = ?3, updated_at = ?4, finished_at = ?5
+                    WHERE id = ?1 AND status = 'running'",
+            params![attempt.run, run_state, next == "interrupted", now, run_finished],
+        )?;
+        tx.commit()
+    }
+
+    pub(crate) fn pause_text_runs(&self, owner: &str) -> rusqlite::Result<()> {
+        self.0.execute(
+            "UPDATE orchestration_runs SET paused = 1, updated_at = ?3 WHERE user_id = ?1
+               AND status = 'running' AND json_valid(definition) AND json_extract(definition, '$.rustQueue') = ?2",
+            params![owner, TEXT_QUEUE, now()],
+        )?;
+        Ok(())
+    }
+
     pub fn recover_interrupted(&self, now: &str) -> rusqlite::Result<()> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
         tx.execute(

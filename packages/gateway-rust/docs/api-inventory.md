@@ -9,8 +9,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "httpTotal": 466,
   "mounted-fail-closed": 121,
   "native-tested": 268,
-  "missing": 31,
-  "mounted-incomplete": 14,
+  "missing": 30,
+  "mounted-incomplete": 15,
   "native-untested": 32,
   "nativeRouteReferencePct": 64.4,
   "nativeTested": 304,
@@ -375,7 +375,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 | POST | `/api/plan-runs/:runId/cancel` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary` | routes/plan-runs.ts |
 | POST | `/api/plan-runs/:runId/resume` | missing | missing |  | routes/plan-runs.ts |
 | POST | `/api/plans/:id/generate` | missing | mounted-fail-closed |  | routes/plans.ts |
-| POST | `/api/plans/:id/runs` | missing | missing |  | routes/plan-runs.ts |
+| POST | `/api/plans/:id/runs` | missing | mounted-incomplete |  | routes/plan-runs.ts |
 | POST | `/api/plans/:id/start` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
 | POST | `/api/plans/:id/tasks/:taskId/start` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
 | POST | `/api/plugins/:id/disable` | missing | mounted-fail-closed |  | routes/plugins.ts |

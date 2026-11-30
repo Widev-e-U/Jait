@@ -1,23 +1,30 @@
 //! Authenticated inspection and cancellation of plan runs persisted in the gateway database.
 use super::auth::{self, AuthState, response};
-use crate::services::plan_runs::{AttemptHistory, CancelRun, PlanRunStore};
+use crate::services::{
+    agent_control::DEFAULT_HALTED_MESSAGE,
+    plan_runs::{AttemptHistory, CancelRun, CreateRun, PlanRunStore},
+    plan_worker::PlanWorker,
+};
 use axum::{
-    Router,
-    extract::{Path, State},
+    Json, Router,
+    extract::{Path, State, rejection::JsonRejection},
     http::HeaderMap,
     response::Response,
     routing::{get, post},
 };
+use serde::Deserialize;
 use serde_json::json;
 
 #[derive(Clone)]
 pub struct PlanRunRoutes {
     pub auth: AuthState,
+    pub worker: Option<PlanWorker>,
 }
 
 impl PlanRunRoutes {
     pub fn router(self) -> Router {
         Router::new()
+            .route("/api/plans/{id}/runs", post(create))
             .route("/api/plan-runs", get(list))
             .route("/api/plan-runs/{runId}", get(get_run))
             .route(
@@ -31,6 +38,75 @@ impl PlanRunRoutes {
 
 fn internal_error() -> Response {
     response(500, json!({"error":"Internal Server Error"}))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateBody {
+    #[serde(default = "default_workers")]
+    max_workers: u8,
+}
+
+fn default_workers() -> u8 {
+    2
+}
+
+async fn create(
+    State(state): State<PlanRunRoutes>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Result<Json<CreateBody>, JsonRejection>,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(response) => return *response,
+    };
+    let Ok(Json(body)) = body else {
+        return response(400, json!({"error":"Invalid run request"}));
+    };
+    if !(1..=8).contains(&body.max_workers) {
+        return response(
+            400,
+            json!({"error":"maxWorkers must be an integer from 1 to 8"}),
+        );
+    }
+    let Some(worker) = state.worker else {
+        return response(501, json!({"error":"Native plan workers are unavailable"}));
+    };
+    let result = state
+        .auth
+        .with_database(move |db| {
+            if !worker.accepting() {
+                return Ok(None);
+            }
+            let result = PlanRunStore(db).create_text_run(&user.id, &id, body.max_workers)?;
+            // Notify on the committing job even if the client disconnected.
+            if matches!(result, CreateRun::Created(_)) {
+                worker.wake();
+            }
+            Ok(Some(result))
+        })
+        .await;
+    match result {
+        Ok(Some(CreateRun::Created(run))) => response(201, json!({"run":run})),
+        Ok(Some(CreateRun::Missing)) => response(404, json!({"error":"plan not found"})),
+        Ok(Some(CreateRun::Halted)) => response(409, json!({"error":DEFAULT_HALTED_MESSAGE})),
+        Ok(Some(CreateRun::Invalid(issues))) => {
+            let message = issues
+                .iter()
+                .filter_map(|issue| issue["message"].as_str())
+                .collect::<Vec<_>>()
+                .join("; ");
+            response(400, json!({"error":message,"issues":issues}))
+        }
+        Ok(Some(CreateRun::Unsupported)) => response(
+            501,
+            json!({"error":"Native execution supports an approved single Jait task with explicit empty resources, no dependencies and no verification gates"}),
+        ),
+        Ok(Some(CreateRun::Full)) => response(503, json!({"error":"The plan run queue is full"})),
+        Ok(None) => response(409, json!({"error":"orchestration is shutting down"})),
+        Err(_) => internal_error(),
+    }
 }
 
 async fn list(State(state): State<PlanRunRoutes>, headers: HeaderMap) -> Response {
@@ -102,9 +178,18 @@ async fn cancel(
         Err(response) => return *response,
     };
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let worker = state.worker;
     match state
         .auth
-        .with_database(move |db| Ok(PlanRunStore(db).cancel(&user.id, &id, &now)?))
+        .with_database(move |db| {
+            let result = PlanRunStore(db).cancel(&user.id, &id, &now)?;
+            if matches!(result, CancelRun::Found(_))
+                && let Some(worker) = worker
+            {
+                worker.cancel_run(&user.id, &id);
+            }
+            Ok(result)
+        })
         .await
     {
         Ok(CancelRun::Found(run)) => response(200, json!({"run":run})),

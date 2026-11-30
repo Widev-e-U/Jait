@@ -169,7 +169,10 @@ impl Fixture {
         let (tx, rx) = oneshot::channel();
         let mut control = crate::routes::agent_control::AgentControlRoutes::new(auth.clone());
         let halt_chat = routes.clone();
-        control.on_halt_persisted = Arc::new(move |owner| halt_chat.cancel_owner_threads(owner));
+        control.on_halt_persisted = Arc::new(move |_, owner| {
+            halt_chat.cancel_owner_threads(owner);
+            Ok(())
+        });
         if let Some(stop) = stop {
             control.stop_running = stop;
         }

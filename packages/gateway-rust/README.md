@@ -19,9 +19,20 @@ restart. It uses a saved attempt with an unknown outcome. Two ownership tests
 also check startup refusal under a live Node lease and verify that Rust retains
 its database lock until admitted SQL finishes after cancellation.
 
-Run creation, worker dispatch, and resume still require a native workflow
-runtime. The history views return an empty `pendingApprovals` array until
-that runtime can supply owner-bound approvals.
+The settings-backed composition can start a saved plan with one approved Jait
+task and explicit empty resource claims. One supervised worker uses the
+owner's saved in-process provider and selected model, with no workspace or
+available tools. Run and attempt state are durable. Cancellation and owner
+halt stop the active request. An interrupted attempt is held for operator
+inspection, and the worker redacts credentials in stored reports.
+`approved_text_plan_dispatch_and_cancel_through_the_binary` checks owner
+isolation, approval and workspace admission, dispatch against a configured
+local fixture, durable cancellation, redacted completion, and owner halt.
+
+Dependency graphs, workspace tasks, ACP workers, verification gates, and
+resume decisions still need native execution paths. The start endpoint is
+recorded as mounted-incomplete in the API inventory. History returns an empty
+`pendingApprovals` array while workflow tool approvals are unavailable.
 
 The gateway owner can read and update meeting settings, check the configured
 Parakeet, Nemotron, and Obsidian endpoints, and request live audio previews.

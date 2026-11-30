@@ -1,0 +1,326 @@
+//! Supervised dispatch for saved Jait tasks that have no workspace or tools.
+use super::{
+    jait_llm::{JaitLlmConfig, ResolveJaitLlmOptions, resolve_jait_llm_config},
+    jait_models::JaitBackend,
+    plan_runs::{PlanRunStore, TextAttempt, TextOutcome},
+    users::UserService,
+};
+use crate::{
+    db::worker::{DatabaseError, DatabaseWorker},
+    execution::process_runner::ProcessCancellation,
+    providers::openai_stream::{EventSink, OpenAiHttp},
+    routes::providers::redact_text,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    sync::{Arc, LazyLock, Mutex},
+    time::Duration,
+};
+use tokio::{sync::Notify, task::JoinHandle};
+
+const WORKER_FAILED: &str =
+    "executor failed: the configured Jait model did not complete the task; outcome unknown";
+const WORKER_STOPPED: &str = "attempt halted; outcome unknown";
+const WORKER_TIMED_OUT: &str = "attempt timed out; outcome unknown";
+
+struct ActiveAttempt {
+    owner: String,
+    run: String,
+    stopped: ProcessCancellation,
+}
+
+#[derive(Clone)]
+pub struct PlanWorker {
+    database: DatabaseWorker,
+    ready: Arc<Notify>,
+    active: Arc<Mutex<Option<ActiveAttempt>>>,
+    stop: ProcessCancellation,
+}
+
+impl PlanWorker {
+    pub fn new(database: DatabaseWorker) -> Self {
+        Self {
+            database,
+            ready: Arc::new(Notify::new()),
+            active: Arc::new(Mutex::new(None)),
+            stop: ProcessCancellation::default(),
+        }
+    }
+
+    pub fn accepting(&self) -> bool {
+        !self.stop.is_cancelled()
+    }
+
+    pub fn wake(&self) {
+        self.ready.notify_one();
+    }
+
+    pub fn cancel_run(&self, owner: &str, run: &str) {
+        self.cancel_active(|active| active.owner == owner && active.run == run);
+    }
+
+    pub fn cancel_owner(&self, owner: &str) {
+        self.cancel_active(|active| active.owner == owner);
+    }
+
+    fn cancel_active(&self, matches: impl FnOnce(&ActiveAttempt) -> bool) {
+        let active = self
+            .active
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(active) = active.as_ref().filter(|active| matches(active)) {
+            active.stopped.cancel();
+        }
+    }
+
+    pub fn close(&self) {
+        self.stop.cancel();
+        self.cancel_active(|_| true);
+    }
+
+    pub fn start(self) -> PlanWorkerTask {
+        let worker = self.clone();
+        let task = tokio::spawn(async move {
+            while worker.accepting() {
+                match worker.advance().await {
+                    Ok(true) => continue,
+                    Ok(false) => tokio::select! {
+                        _ = worker.stop.wait_cancelled() => break,
+                        _ = worker.ready.notified() => {},
+                    },
+                    Err(_) => {
+                        eprintln!("Plan worker could not advance a database checkpoint");
+                        tokio::select! {
+                            _ = worker.stop.wait_cancelled() => break,
+                            _ = tokio::time::sleep(Duration::from_secs(1)) => {},
+                        }
+                    }
+                }
+            }
+        });
+        PlanWorkerTask { worker: self, task }
+    }
+
+    async fn advance(&self) -> Result<bool, DatabaseError> {
+        let worker = self.clone();
+        let Some(attempt) = self
+            .database
+            .run(move |db| {
+                if worker.accepting() {
+                    Ok(PlanRunStore(db).claim_text_attempt()?)
+                } else {
+                    Ok(None)
+                }
+            })
+            .await?
+        else {
+            return Ok(false);
+        };
+        let attempt = Arc::new(attempt);
+        let cancelled = ProcessCancellation::default();
+        {
+            let mut active = self
+                .active
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            *active = Some(ActiveAttempt {
+                owner: attempt.owner.clone(),
+                run: attempt.run.clone(),
+                stopped: cancelled.clone(),
+            });
+            if !self.accepting() {
+                cancelled.cancel();
+            }
+        }
+        let outcome = self.execute(attempt.clone(), &cancelled).await;
+        let saved = self
+            .database
+            .run(move |db| {
+                let outcome = if cancelled.is_cancelled() {
+                    TextOutcome::Interrupted(WORKER_STOPPED)
+                } else {
+                    outcome
+                };
+                Ok(PlanRunStore(db).finish_text_attempt(&attempt, outcome)?)
+            })
+            .await;
+        self.active
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        saved?;
+        Ok(true)
+    }
+
+    async fn execute(
+        &self,
+        attempt: Arc<TextAttempt>,
+        cancelled: &ProcessCancellation,
+    ) -> TextOutcome {
+        // Recheck durable control after publishing the active cancellation handle.
+        // This covers a cancel or halt between claiming and publishing that handle.
+        let owned = attempt.clone();
+        let configured = self
+            .database
+            .run(move |db| {
+                if !PlanRunStore(db).text_attempt_admitted(&owned)? {
+                    return Ok(None);
+                }
+                Ok(Some(UserService::new(db).get_settings(&owned.owner)?))
+            })
+            .await;
+        let settings = match configured {
+            Ok(Some(settings)) if !cancelled.is_cancelled() => settings,
+            Ok(_) => return TextOutcome::Interrupted(WORKER_STOPPED),
+            Err(_) => return TextOutcome::Interrupted(WORKER_FAILED),
+        };
+        if settings.chat_provider != "jait"
+            || settings
+                .api_keys
+                .get("JAIT_CHAT_PROVIDER")
+                .is_some_and(|provider| provider == "acp")
+        {
+            return TextOutcome::Interrupted(WORKER_FAILED);
+        }
+        let api_keys = settings.api_keys.into_iter().collect();
+        let Ok(model) = resolve_jait_llm_config(ResolveJaitLlmOptions {
+            config: &JaitLlmConfig::default(),
+            api_keys: &api_keys,
+            requested_model: settings.selected_model.as_deref(),
+            jait_backend: JaitBackend::parse(&settings.jait_backend),
+            strict_model: true,
+        }) else {
+            return TextOutcome::Interrupted(WORKER_FAILED);
+        };
+        let session = format!("workflow:{}", attempt.run);
+        let Ok(http) =
+            OpenAiHttp::configured(&model.openai_base_url, &model.openai_api_key, &session)
+        else {
+            return TextOutcome::Interrupted(WORKER_FAILED);
+        };
+        let sink: EventSink = Arc::new(|_| Box::pin(async { Ok(()) }));
+        let body = json!({
+            "model":model.openai_model, "stream":true, "max_tokens":4096,
+            "messages":[
+                {"role":"system", "content":"Complete the approved text-only workflow task. You have no workspace or tools. Return one JSON object with taskId, attemptId, status (completed, failed, or blocked), summary, empty changedFiles and artifacts arrays, optional followUps, and an error only when failed or blocked."},
+                {"role":"user", "content":json!({"taskId":attempt.task.id,"attemptId":attempt.id,"title":attempt.task.title,"description":attempt.task.description}).to_string()},
+            ],
+        });
+        let response = tokio::time::timeout(
+            Duration::from_secs(attempt.task.timeout_seconds),
+            http.stream(body, cancelled, sink),
+        )
+        .await;
+        match response {
+            Ok(Ok(result))
+                if !result.interrupted
+                    && result.tool_calls.is_empty()
+                    && result.finish_reason.as_deref() == Some("stop") =>
+            {
+                report(&attempt, &result.content_text, &model.openai_api_key)
+            }
+            Ok(_) => TextOutcome::Interrupted(WORKER_FAILED),
+            Err(_) => TextOutcome::Interrupted(WORKER_TIMED_OUT),
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ModelReport {
+    task_id: String,
+    attempt_id: String,
+    status: String,
+    summary: String,
+    #[serde(default)]
+    changed_files: [Value; 0],
+    #[serde(default)]
+    artifacts: [Value; 0],
+    #[serde(default)]
+    follow_ups: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+fn clean(value: &str, maximum: usize, key: &str) -> String {
+    let value = if key.is_empty() {
+        value.to_owned()
+    } else {
+        value.replace(key, "[redacted]")
+    };
+    static SECRETS: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?s:-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----)",
+            r"|\b(?:github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b",
+            r"|(?i:\b(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+)",
+        ))
+        .expect("static report redaction rules")
+    });
+    let redacted = SECRETS.replace_all(value.trim(), "[redacted]");
+    redact_text(&redacted).chars().take(maximum).collect()
+}
+
+fn report(attempt: &TextAttempt, text: &str, key: &str) -> TextOutcome {
+    let rejected = || TextOutcome::Failed {
+        error: "invalid agent report: expected a text-only report for this attempt".into(),
+        report: None,
+        retryable: true,
+    };
+    if text.len() > 64 * 1024 {
+        return rejected();
+    }
+    let text = text.trim();
+    let parsed = serde_json::from_str::<ModelReport>(text).or_else(|_| {
+        let start = text.find('{').unwrap_or_default();
+        let end = text.rfind('}').map_or(text.len(), |end| end + 1);
+        serde_json::from_str(text.get(start..end).unwrap_or_default())
+    });
+    let Ok(mut report) = parsed else {
+        return rejected();
+    };
+    if report.task_id != attempt.task.id
+        || report.attempt_id != attempt.id
+        || report.follow_ups.len() > 20
+    {
+        return rejected();
+    }
+    report.summary = clean(&report.summary, 4000, key);
+    if report.summary.is_empty() {
+        return rejected();
+    }
+    report.follow_ups = report
+        .follow_ups
+        .iter()
+        .map(|value| clean(value, 500, key))
+        .filter(|value| !value.is_empty())
+        .collect();
+    report.error = report.error.map(|error| clean(&error, 2000, key));
+    match (report.status.as_str(), report.error.as_ref()) {
+        ("completed", None) => TextOutcome::Passed(json!(report)),
+        ("failed" | "blocked", Some(error)) if !error.is_empty() => TextOutcome::Failed {
+            error: error.clone(),
+            retryable: report.status == "failed",
+            report: Some(json!(report)),
+        },
+        _ => rejected(),
+    }
+}
+
+pub struct PlanWorkerTask {
+    worker: PlanWorker,
+    task: JoinHandle<()>,
+}
+
+impl PlanWorkerTask {
+    pub async fn shutdown(mut self) -> Result<(), tokio::task::JoinError> {
+        self.worker.close();
+        (&mut self.task).await
+    }
+}
+
+impl Drop for PlanWorkerTask {
+    fn drop(&mut self) {
+        self.worker.close();
+    }
+}

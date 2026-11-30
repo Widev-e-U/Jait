@@ -23,6 +23,7 @@ use std::{future::Future, pin::Pin, sync::Arc};
 
 pub type StopFuture = Pin<Box<dyn Future<Output = Result<AgentStopResult, String>> + Send>>;
 pub type StopAgents = Arc<dyn Fn(String) -> StopFuture + Send + Sync>;
+pub type HaltPersisted = Arc<dyn Fn(&Connection, &str) -> rusqlite::Result<()> + Send + Sync>;
 pub type StateChanged = Arc<dyn Fn(&str, &AgentControlState) -> Result<(), String> + Send + Sync>;
 /// Called on the bounded database worker. Errors are best effort after state commits.
 pub type ControlAudit = Arc<dyn Fn(&Connection, AuditEntry) -> Result<(), String> + Send + Sync>;
@@ -39,7 +40,7 @@ pub struct AgentControlRoutes {
     pub clock: Clock,
     pub stop_running: StopAgents,
     /// Invoked immediately after persisting halt on the database worker.
-    pub on_halt_persisted: Arc<dyn Fn(&str) + Send + Sync>,
+    pub on_halt_persisted: HaltPersisted,
     pub on_change: StateChanged,
     pub audit: Option<ControlAudit>,
 }
@@ -49,7 +50,7 @@ impl AgentControlRoutes {
             auth,
             clock: default_clock(),
             stop_running: Arc::new(|_| Box::pin(async { Ok(AgentStopResult::Count(0.0)) })),
-            on_halt_persisted: Arc::new(|_| {}),
+            on_halt_persisted: Arc::new(|_, _| Ok(())),
             on_change: Arc::new(|_, _| Ok(())),
             audit: None,
         }
@@ -136,7 +137,7 @@ async fn handle(State(state): State<AgentControlRoutes>, request: Request) -> Re
                 let now = iso(clock()).map_err(std::io::Error::other)?;
                 AgentControlService::new(db, &|| now.clone())
                     .persist_halt(&owner, reason.as_deref())?;
-                on_halt_persisted(&owner);
+                on_halt_persisted(db, &owner)?;
                 Ok(())
             })
             .await

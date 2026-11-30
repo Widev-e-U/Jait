@@ -410,6 +410,7 @@ pub struct Application {
     live_view_ports: crate::routes::preview_proxy::PreviewPortRegistry,
     terminals: TerminalRoutes,
     meetings: crate::services::meeting_worker::MeetingWorker,
+    plan_worker: Option<crate::services::plan_worker::PlanWorker>,
     scheduler: crate::scheduler::service::SchedulerService,
     scheduler_stop: crate::execution::process_runner::ProcessCancellation,
 }
@@ -824,6 +825,8 @@ impl Application {
         )
         .map_err(|error| ApplicationError::from(error.to_string()))?;
         let meetings = meeting_routes.worker();
+        let plan_worker =
+            settings_chat.then(|| crate::services::plan_worker::PlanWorker::new(auth.worker()));
         let mut router = Router::new()
             .route("/health", get(application_health))
             .with_state((auth.clone(), health))
@@ -865,7 +868,7 @@ impl Application {
                 plans.events = Some(repository_events.clone());
                 plans.router()
             })
-            .merge(crate::routes::plan_runs::PlanRunRoutes { auth: auth.clone() }.router())
+            .merge(crate::routes::plan_runs::PlanRunRoutes { auth: auth.clone(), worker: plan_worker.clone() }.router())
             .merge(meeting_routes.router())
             .merge(super::team_chat_mount::TeamChatRoutes { auth: auth.clone() }.router())
             .merge(
@@ -939,10 +942,16 @@ impl Application {
                 // Other agent runtimes remain unavailable, so halt still reports a partial stop.
                 let mut routes = crate::routes::agent_control::AgentControlRoutes::new(auth.clone());
                 let halt_chat = chat.clone();
-                routes.on_halt_persisted = Arc::new(move |owner| {
+                let halt_plans = plan_worker.clone();
+                routes.on_halt_persisted = Arc::new(move |db, owner| {
                     if let Some(chat) = &halt_chat {
                         chat.cancel_owner_threads(owner);
                     }
+                    if let Some(worker) = &halt_plans {
+                        worker.cancel_owner(owner);
+                        crate::services::plan_runs::PlanRunStore(db).pause_text_runs(owner)?;
+                    }
+                    Ok(())
                 });
                 let hub = repository_hub.clone();
                 routes.on_change = Arc::new(move |owner, state| {
@@ -1172,6 +1181,7 @@ impl Application {
                 live_view_ports,
                 terminals: terminal_routes,
                 meetings,
+                plan_worker,
                 scheduler,
                 scheduler_stop,
             }),
@@ -1295,6 +1305,10 @@ impl Application {
         };
         let meetings = self.meetings.clone();
         let meeting_task = self.meetings.start();
+        let plan_worker = self.plan_worker.clone();
+        let plan_task = self
+            .plan_worker
+            .map(crate::services::plan_worker::PlanWorker::start);
         let shutdown_error = Arc::new(Mutex::new(None));
         let error_slot = shutdown_error.clone();
         let chat = self.chat;
@@ -1305,6 +1319,9 @@ impl Application {
             shutdown.await;
             scheduler_stop.cancel();
             meetings.close();
+            if let Some(worker) = plan_worker {
+                worker.close();
+            }
             // Refuse new upgrades and wait out live sockets first: their handlers issue
             // bounded reads through the chat and database workers closed below.
             if let Some(transport) = &ws {
@@ -1334,6 +1351,10 @@ impl Application {
             }
         };
         let meeting_result = meeting_task.shutdown().await;
+        let plan_result = match plan_task {
+            Some(task) => task.shutdown().await,
+            None => Ok(()),
+        };
         drop(chat);
         let recovered = scheduler.reconcile_interrupted_runs().await;
         let cleanup = self.auth.shutdown().await;
@@ -1341,6 +1362,7 @@ impl Application {
         scheduler_result?;
         meeting_result
             .map_err(|_| ApplicationError::from("Meeting worker task failed".to_owned()))?;
+        plan_result.map_err(|_| ApplicationError::from("Plan worker task failed".to_owned()))?;
         recovered?;
         cleanup?;
         if let Some(error) = shutdown_error.lock().unwrap().take() {
