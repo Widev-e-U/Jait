@@ -29,10 +29,17 @@ inspection, and the worker redacts credentials in stored reports.
 isolation, approval and workspace admission, dispatch against a configured
 local fixture, durable cancellation, redacted completion, and owner halt.
 
-Dependency graphs, workspace tasks, ACP workers, verification gates, and
-resume decisions still need native execution paths. The start endpoint is
-recorded as mounted-incomplete in the API inventory. History returns an empty
-`pendingApprovals` array while workflow tool approvals are unavailable.
+Owners can resume an interrupted native text-only run by recording a retry or
+fail decision with an inspection note. A retry creates a new attempt and can use
+one additional attempt beyond the configured maximum. Failing after inspection
+closes the run and preserves its attempt history. The gateway enforces the owner
+halt and queue limits before allowing work to resume.
+
+Dependency graphs, workspace tasks, ACP workers, verification gates, and resume
+for runs created by the Node orchestrator still need native execution paths.
+The start and resume endpoints are recorded as mounted-incomplete in the API
+inventory. History returns an empty `pendingApprovals` array while workflow
+tool approvals are unavailable.
 
 The gateway owner can read and update meeting settings, check the configured
 Parakeet, Nemotron, and Obsidian endpoints, and request live audio previews.

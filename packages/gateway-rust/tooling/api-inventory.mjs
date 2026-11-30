@@ -264,7 +264,7 @@ const INCOMPLETE_ROUTES = new Set([
   // The environment mount has no node control plane for nodes and repositories.
   'GET /api/environment/snapshot',
   // Plan dispatch handles one tool-free task. Dependency graphs, workspaces and verification remain missing.
-  'POST /api/plans/{}/runs', 'GET /api/plan-runs', 'GET /api/plan-runs/{}',
+  'POST /api/plans/{}/runs', 'POST /api/plan-runs/{}/resume', 'GET /api/plan-runs', 'GET /api/plan-runs/{}',
   // The composed reminder router lacks memory and thread integrations.
   'GET /api/reminders', 'DELETE /api/reminders/{}',
   // Plan mode and the executed-call log are not native: a session never holds a pending plan or a retryable

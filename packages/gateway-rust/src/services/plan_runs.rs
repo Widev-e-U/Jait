@@ -53,6 +53,36 @@ pub enum CreateRun {
     Unsupported,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InspectionDecision {
+    task_id: String,
+    decision: InspectionAction,
+    note: String,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum InspectionAction {
+    Retry,
+    Fail,
+}
+
+impl InspectionDecision {
+    pub fn valid(&self) -> bool {
+        !self.task_id.is_empty() && (1..=500).contains(&self.note.chars().count())
+    }
+}
+
+pub enum ResumeRun {
+    Resumed(Value),
+    Missing,
+    Halted,
+    Unsupported,
+    Full,
+    Conflict(String),
+}
+
 pub(super) struct TextAttempt {
     pub run: String,
     pub owner: String,
@@ -77,6 +107,7 @@ fn now() -> String {
 
 // An explicit marker distinguishes this worker's durable queue from Node runs.
 const TEXT_QUEUE: &str = "text-only-v1";
+const MANUAL_RETRY_BUDGET: u32 = 1;
 
 fn issue(code: &str, id: Option<&str>, message: impl Into<String>) -> Value {
     json!({"code":code,"taskId":id,"message":message.into()})
@@ -213,6 +244,17 @@ fn stored_json(row: &Row<'_>, column: &str) -> rusqlite::Result<Value> {
         .unwrap_or(Value::Null))
 }
 
+fn text_queue_full(db: &Connection, owner: &str) -> rusqlite::Result<bool> {
+    let (total, owned): (i64, i64) = db.query_row(
+        "SELECT count(*), coalesce(sum(user_id = ?1), 0) FROM orchestration_runs
+         WHERE status = 'running' AND paused = 0 AND json_valid(definition)
+           AND json_extract(definition, '$.rustQueue') = ?2",
+        params![owner, TEXT_QUEUE],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok(total >= 64 || owned >= 8)
+}
+
 impl PlanRunStore<'_> {
     pub fn create_text_run(
         &self,
@@ -265,14 +307,7 @@ impl PlanRunStore<'_> {
             },
             _ => return Ok(CreateRun::Unsupported),
         };
-        let (total, owned): (i64, i64) = tx.query_row(
-            "SELECT count(*), coalesce(sum(user_id = ?1), 0) FROM orchestration_runs
-             WHERE status = 'running' AND paused = 0 AND json_valid(definition)
-               AND json_extract(definition, '$.rustQueue') = ?2",
-            params![owner, TEXT_QUEUE],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        if total >= 64 || owned >= 8 {
+        if text_queue_full(&tx, owner)? {
             return Ok(CreateRun::Full);
         }
         let run = crate::db::identifiers::uuidv7().to_string();
@@ -300,6 +335,109 @@ impl PlanRunStore<'_> {
         Ok(CreateRun::Created(view))
     }
 
+    pub fn resume_text_run(
+        &self,
+        owner: &str,
+        run: &str,
+        decisions: &[InspectionDecision],
+    ) -> rusqlite::Result<ResumeRun> {
+        let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
+        let saved = tx.query_row(
+            "SELECT status, paused, definition FROM orchestration_runs WHERE id = ?1 AND user_id = ?2",
+            params![run, owner],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?, row.get::<_, String>(2)?)),
+        ).optional()?;
+        let Some((status, paused, definition)) = saved else {
+            return Ok(ResumeRun::Missing);
+        };
+        let now = now();
+        if AgentControlService::new(&tx, &|| now.clone()).is_halted(owner)? {
+            return Ok(ResumeRun::Halted);
+        }
+        let conflict = |message| Ok(ResumeRun::Conflict(message));
+        if !matches!(status.as_str(), "running" | "interrupted") {
+            return conflict(format!("run is {status}; there is nothing to resume"));
+        }
+        let definition: Value = serde_json::from_str(&definition)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+        if definition["rustQueue"] != TEXT_QUEUE {
+            return Ok(ResumeRun::Unsupported);
+        }
+        let task: TextTask = serde_json::from_value(definition["tasks"][0].clone())
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+        let (state, attempt_count): (String, u32) = tx.query_row(
+            "SELECT state, attempt_count FROM orchestration_task_runs WHERE run_id = ?1 AND task_id = ?2",
+            params![run, task.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let mut inspection = None;
+        for decision in decisions {
+            if decision.task_id != task.id || state != "interrupted" {
+                return conflict(format!(r#"task "{}" is not interrupted"#, decision.task_id));
+            }
+            if inspection.is_some() {
+                return conflict(format!(r#"duplicate decision for task "{}""#, task.id));
+            }
+            let note = crate::text::js_trim(&decision.note);
+            if !(1..=500).contains(&note.encode_utf16().count()) {
+                return conflict(format!(
+                    r#"inspection note for "{}" must be 1-500 characters"#,
+                    task.id
+                ));
+            }
+            let retry = decision.decision == InspectionAction::Retry;
+            if retry && attempt_count >= task.max_attempts.saturating_add(MANUAL_RETRY_BUDGET) {
+                return conflict(format!(
+                    r#"task "{}" has no attempts left; decide fail instead"#,
+                    task.id
+                ));
+            }
+            inspection = Some((retry, note));
+        }
+        if state == "interrupted" && inspection.is_none() {
+            return conflict(format!(
+                r#"task "{}" was interrupted; inspect it and record a retry or fail decision"#,
+                task.id
+            ));
+        }
+        if state == "running" && paused {
+            return conflict(format!(
+                r#"task "{}" is still shutting down its previous attempt"#,
+                task.id
+            ));
+        }
+        let failed = inspection.is_some_and(|(retry, _)| !retry);
+        if paused && !failed && text_queue_full(&tx, owner)? {
+            return Ok(ResumeRun::Full);
+        }
+        let finished = failed.then_some(&now);
+        if let Some((retry, note)) = inspection {
+            let (next, action) = if retry {
+                ("ready", "resumed")
+            } else {
+                ("failed", "failed")
+            };
+            tx.execute(
+                "UPDATE orchestration_task_runs SET state = ?3, last_error = ?4, finished_at = ?5, updated_at = ?6
+                 WHERE run_id = ?1 AND task_id = ?2 AND state = 'interrupted'",
+                params![run, task.id, next, format!("{action} after inspection: {note}"), finished, now],
+            )?;
+        }
+        if paused || inspection.is_some() {
+            let next = if failed { "failed" } else { "running" };
+            tx.execute(
+                "UPDATE orchestration_runs SET status = ?3, paused = 0, error = NULL, finished_at = ?4, updated_at = ?5
+                 WHERE id = ?1 AND user_id = ?2",
+                params![run, owner, next, finished, now],
+            )?;
+        }
+        let view = PlanRunStore(&tx)
+            .get(owner, run)?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        tx.commit()?;
+        Ok(ResumeRun::Resumed(view))
+    }
+
     pub(super) fn claim_text_attempt(&self) -> rusqlite::Result<Option<TextAttempt>> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
         let next = tx.query_row(
@@ -319,7 +457,7 @@ impl PlanRunStore<'_> {
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
         let task: TextTask = serde_json::from_value(definition["tasks"][0].clone())
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-        if task.id != task_id || previous >= task.max_attempts {
+        if task.id != task_id || previous >= task.max_attempts.saturating_add(MANUAL_RETRY_BUDGET) {
             return Err(rusqlite::Error::InvalidQuery);
         }
         let id = crate::db::identifiers::uuidv7().to_string();

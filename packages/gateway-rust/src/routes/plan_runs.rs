@@ -1,8 +1,10 @@
-//! Authenticated inspection and cancellation of plan runs persisted in the gateway database.
+//! Authenticated lifecycle and inspection routes for persisted plan runs.
 use super::auth::{self, AuthState, response};
 use crate::services::{
     agent_control::DEFAULT_HALTED_MESSAGE,
-    plan_runs::{AttemptHistory, CancelRun, CreateRun, PlanRunStore},
+    plan_runs::{
+        AttemptHistory, CancelRun, CreateRun, InspectionDecision, PlanRunStore, ResumeRun,
+    },
     plan_worker::PlanWorker,
 };
 use axum::{
@@ -32,6 +34,7 @@ impl PlanRunRoutes {
                 get(attempts),
             )
             .route("/api/plan-runs/{runId}/cancel", post(cancel))
+            .route("/api/plan-runs/{runId}/resume", post(resume))
             .with_state(self)
     }
 }
@@ -49,6 +52,60 @@ struct CreateBody {
 
 fn default_workers() -> u8 {
     2
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResumeBody {
+    #[serde(default)]
+    decisions: Vec<InspectionDecision>,
+}
+
+async fn resume(
+    State(state): State<PlanRunRoutes>,
+    headers: HeaderMap,
+    Path(run): Path<String>,
+    body: Result<Json<ResumeBody>, JsonRejection>,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(response) => return *response,
+    };
+    let Ok(Json(body)) = body else {
+        return response(400, json!({"error":"Invalid inspection decisions"}));
+    };
+    if body.decisions.len() > 200 || !body.decisions.iter().all(InspectionDecision::valid) {
+        return response(400, json!({"error":"Invalid inspection decisions"}));
+    }
+    let Some(worker) = state.worker else {
+        return response(501, json!({"error":"Native plan workers are unavailable"}));
+    };
+    let result = state
+        .auth
+        .with_database(move |db| {
+            if !worker.accepting() {
+                return Ok(None);
+            }
+            let result = PlanRunStore(db).resume_text_run(&user.id, &run, &body.decisions)?;
+            if matches!(result, ResumeRun::Resumed(_)) {
+                worker.wake();
+            }
+            Ok(Some(result))
+        })
+        .await;
+    match result {
+        Ok(Some(ResumeRun::Resumed(run))) => response(200, json!({"run":run})),
+        Ok(Some(ResumeRun::Missing)) => response(404, json!({"error":"run not found"})),
+        Ok(Some(ResumeRun::Halted)) => response(409, json!({"error":DEFAULT_HALTED_MESSAGE})),
+        Ok(Some(ResumeRun::Conflict(error))) => response(409, json!({"error":error})),
+        Ok(Some(ResumeRun::Unsupported)) => response(
+            501,
+            json!({"error":"Native resume supports runs created by the text-only worker"}),
+        ),
+        Ok(Some(ResumeRun::Full)) => response(503, json!({"error":"The plan run queue is full"})),
+        Ok(None) => response(503, json!({"error":"Native plan worker is shutting down"})),
+        Err(_) => internal_error(),
+    }
 }
 
 async fn create(

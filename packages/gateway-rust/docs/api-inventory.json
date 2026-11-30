@@ -3,8 +3,8 @@
     "httpTotal": 466,
     "mounted-fail-closed": 121,
     "native-tested": 268,
-    "missing": 30,
-    "mounted-incomplete": 15,
+    "missing": 29,
+    "mounted-incomplete": 16,
     "native-untested": 32,
     "nativeRouteReferencePct": 64.4,
     "nativeTested": 304,
@@ -4976,8 +4976,9 @@
       "nodeFiles": [
         "routes/plan-runs.ts"
       ],
-      "status": "missing",
+      "status": "mounted-incomplete",
       "testPathReference": true,
+      "rustFile": "routes/plan_runs.rs",
       "binaryTests": [],
       "rustStatus": "missing"
     },

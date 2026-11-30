@@ -1210,8 +1210,10 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     let scoped = create_plan(json!({"id":"scoped","title":"Write","status":"approved","resources":{"writes":["out.txt"]}})).await;
     assert_eq!(call(M::POST, scoped, &owner, Some(json!({}))).await.0, 501);
 
-    let held =
-        create_plan(json!({"id":"held","title":"Hold","status":"approved","resources":{}})).await;
+    let held = create_plan(
+        json!({"id":"held","title":"Hold","status":"approved","resources":{},"maxAttempts":1}),
+    )
+    .await;
     assert_eq!(
         call(M::POST, held.clone(), &other, Some(json!({}))).await.0,
         404
@@ -1296,19 +1298,134 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     .await;
     assert_eq!(status, 200, "{outcome}");
     assert_eq!(call(M::POST, finish, &owner, Some(json!({}))).await.0, 409);
-    let halted = tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let (_, value) = call(M::GET, halted_run.clone(), &owner, None).await;
-            if value["run"]["status"] != "running" {
-                break value;
+    let interrupted = || async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let (_, value) = call(M::GET, halted_run.clone(), &owner, None).await;
+                if value["run"]["status"] != "running" {
+                    assert_eq!(value["run"]["status"], "interrupted", "{value}");
+                    assert_eq!(value["run"]["paused"], true);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
             }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .unwrap();
-    assert_eq!(halted["run"]["status"], "interrupted", "{halted}");
-    assert_eq!(halted["run"]["paused"], true);
+        })
+        .await
+        .unwrap();
+    };
+    interrupted().await;
+    let resume = format!("{halted_run}/resume");
+    let decide =
+        |decision, note| json!({"decisions":[{"taskId":"held","decision":decision,"note":note}]});
+    let retry = decide("retry", "Inspected the interrupted text request");
+    assert_eq!(
+        call(M::POST, resume.clone(), &other, Some(retry.clone()))
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        call(M::POST, resume.clone(), &owner, Some(retry.clone()))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        call(
+            M::POST,
+            "/api/agent-control/resume".into(),
+            &owner,
+            Some(json!({}))
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        call(M::POST, resume.clone(), &owner, Some(json!({})))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        call(
+            M::POST,
+            resume.clone(),
+            &owner,
+            Some(decide("retry", "   "))
+        )
+        .await
+        .0,
+        409
+    );
+    let (status, resumed) = call(M::POST, resume.clone(), &owner, Some(retry.clone())).await;
+    assert_eq!(status, 200, "{resumed}");
+    assert_eq!(resumed["run"]["status"], "running");
+    assert_eq!(resumed["run"]["paused"], false);
+    let fourth = tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(fourth["taskId"], "held");
+    assert_ne!(fourth["attemptId"], third["attemptId"]);
+    assert_eq!(
+        call(
+            M::POST,
+            "/api/agent-control/halt".into(),
+            &owner,
+            Some(json!({}))
+        )
+        .await
+        .0,
+        200
+    );
+    interrupted().await;
+    assert_eq!(
+        call(
+            M::POST,
+            "/api/agent-control/resume".into(),
+            &owner,
+            Some(json!({}))
+        )
+        .await
+        .0,
+        200
+    );
+    let (status, refused) = call(M::POST, resume.clone(), &owner, Some(retry)).await;
+    assert_eq!(status, 409, "{refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("no attempts left")
+    );
+    let (status, closed) = call(
+        M::POST,
+        resume,
+        &owner,
+        Some(decide("fail", "Inspected both attempts")),
+    )
+    .await;
+    assert_eq!(status, 200, "{closed}");
+    assert_eq!(closed["run"]["status"], "failed");
+    assert_eq!(closed["run"]["paused"], false);
+    assert_eq!(
+        closed["run"]["tasks"][0]["lastError"],
+        "failed after inspection: Inspected both attempts"
+    );
+    let (status, history) = call(
+        M::GET,
+        format!("{halted_run}/tasks/held/attempts"),
+        &owner,
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{history}");
+    assert_eq!(history["attempts"].as_array().unwrap().len(), 2);
+    for (index, attempt) in [third, fourth].into_iter().enumerate() {
+        assert_eq!(history["attempts"][index]["id"], attempt["attemptId"]);
+        assert_eq!(history["attempts"][index]["state"], "interrupted");
+    }
 
     assert!(received.try_recv().is_err());
     model.abort();
