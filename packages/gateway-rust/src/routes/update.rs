@@ -93,15 +93,8 @@ fn compare_versions(a: &str, b: &str) -> f64 {
     0.0
 }
 fn mobile_update_payload(current_version: &str, release: &Release) -> Value {
-    let current = current_version.trim();
-    let latest = release
-        .tag_name
-        .as_deref()
-        .unwrap_or("")
-        .trim()
-        .strip_prefix('v')
-        .unwrap_or_else(|| release.tag_name.as_deref().unwrap_or("").trim())
-        .to_owned();
+    let tag = release.tag_name.as_deref().unwrap_or("");
+    let latest = tag.strip_prefix('v').unwrap_or(tag);
     let apks: Vec<&ReleaseAsset> = release
         .assets
         .iter()
@@ -119,12 +112,12 @@ fn mobile_update_payload(current_version: &str, release: &Release) -> Value {
         .iter()
         .copied()
         .find(|asset| asset.name.to_lowercase().contains("wear"));
-    let has_update = !current.is_empty()
+    let has_update = !current_version.is_empty()
         && !latest.is_empty()
         && preferred.is_some()
-        && compare_versions(&latest, current) > 0.0;
+        && compare_versions(latest, current_version) > 0.0;
     json!({
-        "currentVersion": current,
+        "currentVersion": current_version,
         "latestVersion": latest,
         "hasUpdate": has_update,
         "downloadUrl": preferred.map(|asset| asset.browser_download_url.clone()),
@@ -184,7 +177,8 @@ async fn handle(State(state): State<UpdateRoutes>, request: Request) -> Response
         let to = query_value(query, "to");
         let raw_limit = query_value(query, "limit");
         let limit = if !raw_limit.is_empty() && raw_limit.bytes().all(|b| b.is_ascii_digit()) {
-            raw_limit.parse::<usize>().ok()
+            // Every positive decimal limit exceeds the release count on overflow.
+            Some(raw_limit.parse::<usize>().unwrap_or(usize::MAX))
         } else {
             None
         };
@@ -542,7 +536,7 @@ mod native_update_backend_focused_tests {
     #[test]
     fn mobile_payload_prefers_android_apk_and_skips_unsigned_builds() {
         let release = Release {
-            tag_name: Some(" v1.4.0 ".into()),
+            tag_name: Some("v1.4.0".into()),
             name: None,
             published_at: None,
             html_url: Some("https://example.invalid/release".into()),
@@ -598,8 +592,18 @@ mod native_update_backend_focused_tests {
         assert_eq!(payload["hasUpdate"], false);
         assert_eq!(payload["downloadUrl"], serde_json::Value::Null);
 
-        let no_current = mobile_update_payload("  ", &same);
-        assert_eq!(no_current["hasUpdate"], false);
+        assert_eq!(mobile_update_payload("", &same)["hasUpdate"], false);
+        let whitespace = mobile_update_payload("  ", &same);
+        assert_eq!(whitespace["currentVersion"], "  ");
+        assert_eq!(whitespace["hasUpdate"], true);
+
+        let tag_with_spaces = Release {
+            tag_name: Some(" v1.4.0 ".into()),
+            ..same
+        };
+        let payload = mobile_update_payload("1.3.0", &tag_with_spaces);
+        assert_eq!(payload["latestVersion"], " v1.4.0 ");
+        assert_eq!(payload["hasUpdate"], false);
     }
 
     #[tokio::test]
@@ -624,7 +628,7 @@ mod native_update_backend_focused_tests {
             Box::pin(async { Ok("0.9.0".into()) })
         }
         fn releases(&self) -> BoxFuture<'_, Result<Vec<Release>, UpdateError>> {
-            Box::pin(async { Ok(Vec::new()) })
+            Box::pin(async { Ok(vec![self.release.clone()]) })
         }
         fn latest_release(&self) -> BoxFuture<'_, Result<Release, UpdateError>> {
             Box::pin(async { Ok(self.release.clone()) })
@@ -646,11 +650,8 @@ mod native_update_backend_focused_tests {
         }
     }
 
-    /// The route table must actually serve the mobile endpoint, apply the same
-    /// authentication as the TypeScript handler, and project the backend release
-    /// through the shared selection helper.
     #[tokio::test]
-    async fn router_serves_authenticated_mobile_update_check() {
+    async fn router_serves_authenticated_mobile_checks_and_release_notes() {
         use crate::security::http_auth::{AuthUser, sign_auth_token};
         use axum::body::{Body, to_bytes};
         use tower::ServiceExt;
@@ -739,6 +740,7 @@ mod native_update_backend_focused_tests {
         assert_eq!(check["latestVersion"], "0.9.0");
 
         let authorized = routes
+            .clone()
             .router()
             .oneshot(
                 axum::http::Request::builder()
@@ -768,5 +770,37 @@ mod native_update_backend_focused_tests {
             payload["wearDownloadUrl"],
             "https://example.invalid/wear.apk"
         );
+
+        for (query, expected) in [
+            ("from=1.0.0", 0),
+            ("from=1.0.0&limit=0", 0),
+            ("from=1.0.0&limit=1", 1),
+            ("from=1.0.0&limit=18446744073709551616", 1),
+            ("from=1.0.0&limit=1&to=0.9.0", 0),
+        ] {
+            let response = routes
+                .clone()
+                .router()
+                .oneshot(
+                    axum::http::Request::builder()
+                        .uri(format!("/api/update/changelog?{query}"))
+                        .header("authorization", format!("Bearer {token}"))
+                        .body(Body::empty())
+                        .expect("request"),
+                )
+                .await
+                .expect("response");
+            assert_eq!(response.status().as_u16(), 200, "{query}");
+            let bytes = to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("body");
+            let payload: Value = serde_json::from_slice(&bytes).expect("json");
+            let releases = payload["releases"].as_array().expect("release notes");
+            assert_eq!(releases.len(), expected, "{query}");
+            if let Some(release) = releases.first() {
+                assert_eq!(release["version"], "1.0.0");
+                assert_eq!(release["commits"], json!([]));
+            }
+        }
     }
 }
