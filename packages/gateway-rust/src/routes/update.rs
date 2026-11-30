@@ -9,14 +9,14 @@ use crate::{
 };
 use axum::{
     Router,
-    extract::{Request, State},
+    extract::{FromRequest, Path, Request, State},
     response::Response,
     routing::{get, post},
 };
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug)]
 pub struct UpdateError {
@@ -82,6 +82,7 @@ pub struct UpdateRoutes {
     pub auth: AuthState,
     pub backend: Arc<dyn UpdateBackend>,
     pub nodes: Option<Arc<dyn NodeUpdateDirectory>>,
+    pub node_dispatch: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
     pub current_version: String,
     pub systemd_managed: bool,
 }
@@ -90,13 +91,14 @@ impl UpdateRoutes {
         Router::new()
             .route("/api/update/check", get(handle))
             .route("/api/update/nodes", get(list_update_nodes))
+            .route("/api/update/nodes/{node_id}/apply", post(apply_node_update))
             .route("/api/update/changelog", get(handle))
             .route("/api/update/apply", post(handle))
             .route("/api/mobile-update/check", get(handle))
             .with_state(self)
     }
 }
-fn compare_versions(a: &str, b: &str) -> f64 {
+pub(crate) fn compare_versions(a: &str, b: &str) -> f64 {
     let parse = |s: &str| {
         let value = js_trim(s);
         if value.is_empty() {
@@ -175,6 +177,65 @@ async fn list_update_nodes(State(state): State<UpdateRoutes>, request: Request) 
             let error: auth::Error = Box::new(error);
             auth::database_failure(&error)
         }
+    }
+}
+
+fn valid_release_version(version: &str) -> bool {
+    let mut parts = version.split('.');
+    (0..3).all(|_| {
+        parts
+            .next()
+            .is_some_and(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+    }) && parts.next().is_none()
+}
+
+#[derive(Deserialize)]
+struct NodeUpdateRequest {
+    version: String,
+}
+
+async fn apply_node_update(
+    State(state): State<UpdateRoutes>,
+    Path(node_id): Path<String>,
+    request: Request,
+) -> Response {
+    use crate::ws::NodeUpdateError;
+
+    let user = match auth::require_user(&state.auth, request.headers()).await {
+        Ok(user) => user,
+        Err(reply) => return *reply,
+    };
+    let version = match axum::Json::<NodeUpdateRequest>::from_request(request, &state).await {
+        Ok(axum::Json(body)) if valid_release_version(&body.version) => body.version,
+        _ => return response(400, json!({"error": "A valid release version is required"})),
+    };
+    let Some(hub) = state
+        .node_dispatch
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+    else {
+        return response(503, json!({"error": "Node control is unavailable"}));
+    };
+    let result = async {
+        let current = hub.node_update_version(&user.id, &node_id).await?;
+        let latest = state
+            .backend
+            .latest()
+            .await
+            .map_err(|error| NodeUpdateError::Remote(error.detail))?;
+        if version != latest || compare_versions(&version, &current) <= 0.0 {
+            return Err(NodeUpdateError::StaleRelease);
+        }
+        hub.request_node_update(&user.id, &node_id, &version).await
+    }
+    .await;
+    match result {
+        Ok(()) => response(
+            200,
+            json!({"ok": true, "newVersion": version, "status": "started"}),
+        ),
+        Err(error) => response(error.status(), json!({"error": error.message()})),
     }
 }
 
@@ -488,12 +549,7 @@ impl UpdateBackend for ReadOnlyUpdateBackend {
         head: String,
     ) -> BoxFuture<'_, Result<Vec<Commit>, UpdateError>> {
         Box::pin(async move {
-            let valid = |s: &str| {
-                regex::Regex::new(r"^[0-9]+\.[0-9]+\.[0-9]+$")
-                    .expect("constant regex")
-                    .is_match(s)
-            };
-            if !valid(&base) || !valid(&head) {
+            if !valid_release_version(&base) || !valid_release_version(&head) {
                 return Err(update_error("Invalid release version"));
             }
             let mut cache = self.compare_cache.lock().await;
@@ -765,6 +821,7 @@ mod native_update_backend_focused_tests {
             auth: AuthState::new(db, SECRET.to_string()).expect("auth state"),
             backend: Arc::new(FakeReleaseBackend { release }),
             nodes: None,
+            node_dispatch: Default::default(),
             current_version: "0.9.0".into(),
             systemd_managed: false,
         };

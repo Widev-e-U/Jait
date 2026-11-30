@@ -21,7 +21,7 @@ use crate::{
         },
         users::UserService,
     },
-    ws::{NodeForget, WsNodeControl},
+    ws::{NodeForget, NodeUpdateError, NodeUpdateTarget, WsNodeControl},
 };
 use futures_util::future::BoxFuture;
 use rusqlite::Connection;
@@ -171,6 +171,56 @@ impl WsNodeControl for ComposedNodes {
             .unwrap_or_default()
     }
 
+    fn update_target(
+        &self,
+        user_id: String,
+        node_id: String,
+    ) -> BoxFuture<'_, Result<NodeUpdateTarget, NodeUpdateError>> {
+        Box::pin(async move {
+            let registry = self.registry.clone();
+            self.worker
+                .run(move |db| {
+                    if NodeCredentialsService::new(Some(db))
+                        .owner(&node_id)?
+                        .as_deref()
+                        != Some(user_id.as_str())
+                    {
+                        return Ok(Err(NodeUpdateError::Unavailable));
+                    }
+                    let registry = registry.lock().map_err(|_| "node registry lock poisoned")?;
+                    let target = registry
+                        .get_node(&node_id)
+                        .filter(|node| {
+                            node.capabilities.gateway_update
+                                && node.lifecycle == NodeLifecycle::Ready
+                        })
+                        .and_then(|node| node.app_version.as_ref())
+                        .filter(|version| !version.is_empty())
+                        .zip(registry.get_client_id(&node_id));
+                    let Some((version, client_id)) = target else {
+                        return Ok(Err(NodeUpdateError::Unavailable));
+                    };
+                    if !NodePermissionsService::new(Some(db))
+                        .is_granted(&node_id, NodeCapability::Update)
+                    {
+                        return Ok(Err(NodeUpdateError::Permission));
+                    }
+                    Ok(Ok(NodeUpdateTarget {
+                        client_id: client_id.to_owned(),
+                        version: version.clone(),
+                    }))
+                })
+                .await
+                .unwrap_or(Err(NodeUpdateError::Unavailable))
+        })
+    }
+
+    fn is_update_socket(&self, node_id: &str, client_id: &str) -> bool {
+        self.registry
+            .lock()
+            .is_ok_and(|registry| registry.get_client_id(node_id) == Some(client_id))
+    }
+
     fn can_access(&self, user: &str, node_id: &str) -> bool {
         let (user, node_id) = (user.to_owned(), node_id.to_owned());
         self.database(move |db| {
@@ -201,10 +251,21 @@ impl WsNodeControl for ComposedNodes {
         Ok(merge_snapshot(stored, &live, &live_permissions))
     }
 
-    fn update_permissions(&self, node_id: &str, grants: &Map<String, Value>) -> Result<(), String> {
+    fn update_permissions(
+        &self,
+        node_id: &str,
+        grants: &Map<String, Value>,
+        on_update_revoked: Box<dyn FnOnce() + Send>,
+    ) -> Result<(), String> {
         let (node_id, grants) = (node_id.to_owned(), grants.clone());
         self.database(move |db| {
-            NodePermissionsService::new(Some(db)).update_permissions(&node_id, &grants, None);
+            let service = NodePermissionsService::new(Some(db));
+            service.update_permissions(&node_id, &grants, None);
+            if grants.contains_key("update")
+                && !service.is_granted(&node_id, NodeCapability::Update)
+            {
+                on_update_revoked();
+            }
             Ok(())
         })
     }
@@ -376,7 +437,8 @@ mod tests {
         let grants = json!({"filesystem": true, "terminal": 0});
         let grants = grants.as_object().unwrap().clone();
         blocking(nodes.clone(), move |n| {
-            n.update_permissions("gateway", &grants).unwrap()
+            n.update_permissions("gateway", &grants, Box::new(|| {}))
+                .unwrap()
         })
         .await;
         let snapshot = blocking(nodes.clone(), |n| n.snapshot().unwrap()).await;

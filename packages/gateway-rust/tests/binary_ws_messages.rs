@@ -20,13 +20,18 @@ struct Gateway {
 
 impl Gateway {
     fn start() -> Self {
+        Self::start_with_setup(|_| false)
+    }
+
+    fn start_with_setup(use_test_path: impl FnOnce(&Path) -> bool) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/binary-ws-messages-tests")
             .join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_jait-gateway"));
+        command
             .env_clear()
             .env("HOME", &directory)
             .env("JAIT_RUST_APPLICATION", "1")
@@ -36,9 +41,11 @@ impl Gateway {
             .env("JWT_SECRET", "isolated-ws-messages-secret")
             .env("HOOK_SECRET", "isolated-hook-secret")
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::inherit());
+        if use_test_path(&directory) {
+            command.env("PATH", &directory);
+        }
+        let mut child = command.spawn().unwrap();
         let stdout = child.stdout.take().unwrap();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -514,6 +521,149 @@ async fn node_update_directory_requires_ownership_and_reports_the_live_grant() {
     );
     assert!(monitor.until("node.disconnected", WAIT).await.is_some());
     assert_eq!(list(&owner).await, empty);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn node_update_apply_checks_authority_and_correlates_replies_through_the_binary() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let gateway = Gateway::start_with_setup(|directory| {
+        let npm = directory.join("npm");
+        std::fs::write(
+            &npm,
+            r#"#!/bin/sh
+[ "$*" = 'view @jait/gateway version' ] || exit 1
+printf '2.0.0\n'
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(npm, std::fs::Permissions::from_mode(0o700)).unwrap();
+        true
+    });
+    let client = http_client();
+    let owner = register(&client, &gateway.base, "owner", None).await;
+    let other = register_invited(&client, &gateway.base, &owner).await;
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.execute(
+        "INSERT INTO nodes(node_id,first_seen_at,last_seen_at,created_at,updated_at,user_id)
+         SELECT 'paired', 'first', 'old', 'old', 'old', id FROM users WHERE username='owner'",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let credential = post_json(
+        &client,
+        &gateway.base,
+        "/api/nodes/paired/credential",
+        &owner,
+        json!({}),
+    )
+    .await;
+    let token = credential["credential"].as_str().unwrap();
+    let mut monitor = WsClient::connect(&gateway.base, &owner).await;
+    let mut paired = WsClient::connect(&gateway.base, token).await;
+    let mut unregistered = WsClient::connect(&gateway.base, token).await;
+    let url = format!("{}/api/update/nodes/paired/apply", gateway.base);
+    let request = |token: &str, version: &str| {
+        client
+            .post(&url)
+            .bearer_auth(token)
+            .json(&json!({"version":version}))
+    };
+    assert_eq!(client.post(&url).send().await.unwrap().status(), 401);
+    assert_eq!(request(token, "2.0.0").send().await.unwrap().status(), 401);
+    assert_eq!(
+        request(&owner, "2.0.0\nx").send().await.unwrap().status(),
+        400
+    );
+    assert_eq!(request(&owner, "2.0.0").send().await.unwrap().status(), 409);
+
+    paired
+        .send(json!({"type":"node.hello","payload":{
+            "id":"paired", "name":"Test Device", "platform":"linux", "role":"remote",
+            "appVersion":"1.0.0", "capabilities":{"gatewayUpdate":true}
+        }}))
+        .await;
+    assert!(monitor.until("node.updated", WAIT).await.is_some());
+    assert_eq!(request(&other, "2.0.0").send().await.unwrap().status(), 409);
+    assert_eq!(request(&owner, "2.0.0").send().await.unwrap().status(), 403);
+    monitor
+        .send(json!({"type":"nodes.update-permissions","payload":{
+            "nodeId":"paired", "grants":{"update":true}
+        }}))
+        .await;
+    monitor
+        .until_where(WAIT, |event| {
+            event["type"] == "nodes.permissions"
+                && event["payload"]["nodes"].as_array().is_some_and(|nodes| {
+                    nodes
+                        .iter()
+                        .any(|node| node["id"] == "paired" && node["permissions"]["update"] == true)
+                })
+        })
+        .await
+        .expect("update grant");
+    assert_eq!(request(&owner, "1.5.0").send().await.unwrap().status(), 409);
+
+    let mut pending = tokio::spawn(request(&owner, "2.0.0").send());
+    let command = paired
+        .until("node.update-request", WAIT)
+        .await
+        .expect("targeted dispatch");
+    assert_eq!(command["sessionId"], "");
+    assert_eq!(command["payload"]["version"], "2.0.0");
+    let request_id = command["payload"]["requestId"].as_str().unwrap();
+    assert_eq!(request(&owner, "2.0.0").send().await.unwrap().status(), 409);
+    unregistered
+        .send(json!({"type":"node.update-response","payload":{
+            "requestId":request_id, "error":"wrong socket"
+        }}))
+        .await;
+    paired
+        .send(json!({"type":"node.update-response","payload":{
+            "requestId":uuid::Uuid::new_v4().to_string(), "error":"wrong request"
+        }}))
+        .await;
+    assert!(tokio::time::timeout(QUIET, &mut pending).await.is_err());
+    paired
+        .send(json!({"type":"node.update-response","payload":{
+            "requestId":request_id, "result":{"ok":true,"newVersion":"2.0.0"}
+        }}))
+        .await;
+    let response = pending.await.unwrap().unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"ok":true,"newVersion":"2.0.0","status":"started"})
+    );
+
+    let pending = tokio::spawn(request(&owner, "2.0.0").send());
+    let command = paired.until("node.update-request", WAIT).await.unwrap();
+    paired
+        .send(json!({"type":"node.update-response","payload":{
+            "requestId":command["payload"]["requestId"], "result":{"ok":true,"newVersion":"1.0.0"}
+        }}))
+        .await;
+    assert_eq!(pending.await.unwrap().unwrap().status(), 502);
+
+    let pending = tokio::spawn(request(&owner, "2.0.0").send());
+    paired
+        .until("node.update-request", WAIT)
+        .await
+        .expect("dispatch before revocation");
+    monitor
+        .send(json!({"type":"nodes.update-permissions","payload":{
+            "nodeId":"paired", "grants":{"update":false}
+        }}))
+        .await;
+    let reply = tokio::time::timeout(WAIT, pending)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(reply.status(), 502);
+    assert_eq!(request(&owner, "2.0.0").send().await.unwrap().status(), 403);
 }
 
 #[tokio::test]

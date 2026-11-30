@@ -883,6 +883,7 @@ impl Application {
                             .map_err(|error| ApplicationError::from(error.detail))?,
                     ),
                     nodes: Some(nodes.clone()),
+                    node_dispatch: ws_hub.clone(),
                     current_version: env!("CARGO_PKG_VERSION").to_owned(),
                     systemd_managed: false,
                 }

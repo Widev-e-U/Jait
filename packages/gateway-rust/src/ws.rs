@@ -15,6 +15,7 @@ use crate::{
     },
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -51,6 +52,8 @@ pub const DEFAULT_TERMINAL_OP_TIMEOUT: Duration = Duration::from_secs(15);
 pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Maximum time to attempt a close frame before dropping the transport.
 const CLOSE_WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+const NODE_UPDATE_TIMEOUT: Duration = Duration::from_secs(120);
+const MAX_PENDING_NODE_UPDATES: usize = 128;
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -796,6 +799,10 @@ pub trait WsAuthorizer: Send + Sync + 'static {
 
 #[derive(Clone)]
 enum DeliveryScope {
+    NodeUpdate {
+        request_id: uuid::Uuid,
+        generation: u64,
+    },
     Unscoped {
         generation: u64,
         requires_auth: bool,
@@ -970,6 +977,53 @@ pub enum NodeForget {
     NotFound,
 }
 
+pub struct NodeUpdateTarget {
+    pub client_id: String,
+    pub version: String,
+}
+
+pub enum NodeUpdateError {
+    Unavailable,
+    Permission,
+    StaleRelease,
+    Busy,
+    Disconnected,
+    Timeout,
+    InvalidResponse,
+    Remote(String),
+}
+
+impl NodeUpdateError {
+    pub(crate) fn status(&self) -> u16 {
+        match self {
+            Self::Unavailable | Self::StaleRelease | Self::Busy => 409,
+            Self::Permission => 403,
+            Self::Remote(message) if message.starts_with("permission_denied") => 403,
+            Self::Remote(message) if message.contains("unavailable") => 409,
+            _ => 502,
+        }
+    }
+
+    pub(crate) fn message(&self) -> &str {
+        match self {
+            Self::Unavailable => "Node is unavailable or does not support updates",
+            Self::Permission => "permission_denied: update permission is not granted",
+            Self::StaleRelease => "Update is no longer the latest newer release; check again",
+            Self::Busy => "Another node update is pending or the gateway is busy",
+            Self::Disconnected => {
+                "Update status is unknown: node disconnected. Check the node version before retrying."
+            }
+            Self::Timeout => {
+                "Update status is unknown: request timed out. Check the node version before retrying."
+            }
+            Self::InvalidResponse => {
+                "Update status is unknown: invalid node response. Check the node version before retrying."
+            }
+            Self::Remote(message) => message,
+        }
+    }
+}
+
 /// Node registration and capability grants over the socket. Run methods that consult the database
 /// off the runtime.
 pub trait WsNodeControl: Send + Sync {
@@ -984,13 +1038,25 @@ pub trait WsNodeControl: Send + Sync {
     /// In-memory registry operations. They must never wait on the database lane.
     fn publish_paired(&self, node: UpsertNodeInput) -> Option<NodeState>;
     fn disconnect_client(&self, client_id: &str) -> Vec<NodeState>;
+    fn update_target(
+        &self,
+        user_id: String,
+        node_id: String,
+    ) -> BoxFuture<'_, Result<NodeUpdateTarget, NodeUpdateError>>;
+    /// Registry-only lookup that can run under the hub mutex.
+    fn is_update_socket(&self, node_id: &str, client_id: &str) -> bool;
     /// Mirrors the reference `canAccessNode`: the gateway belongs to its owner, any other node to
     /// the owner of its credential. A failed lookup denies.
     fn can_access(&self, user: &str, node_id: &str) -> bool;
     /// Persisted nodes with their grants, overlaid with the live registry, in the reference order.
     fn snapshot(&self) -> Result<Vec<Value>, String>;
     /// Persists grants. The caller has already rejected unknown capabilities.
-    fn update_permissions(&self, node_id: &str, grants: &Map<String, Value>) -> Result<(), String>;
+    fn update_permissions(
+        &self,
+        node_id: &str,
+        grants: &Map<String, Value>,
+        on_update_revoked: Box<dyn FnOnce() + Send>,
+    ) -> Result<(), String>;
     fn forget(&self, node_id: &str) -> Result<NodeForget, String>;
 }
 
@@ -1058,9 +1124,35 @@ pub struct WsClientSnapshot {
     pub dropped: u64,
 }
 
+#[derive(Clone)]
+struct NodeUpdateSocket {
+    node_id: String,
+    user_id: String,
+    client_id: String,
+    generation: u64,
+}
+
+struct PendingNodeUpdate {
+    socket: NodeUpdateSocket,
+    reply: oneshot::Sender<Result<Value, NodeUpdateError>>,
+}
+
+struct NodeUpdateGuard<'a> {
+    hub: &'a WsHub,
+    request_id: uuid::Uuid,
+}
+
+impl Drop for NodeUpdateGuard<'_> {
+    fn drop(&mut self) {
+        let mut inner = self.hub.inner.lock().expect("hub state");
+        inner.node_updates.remove(&self.request_id);
+    }
+}
+
 #[derive(Default)]
 struct HubInner {
     clients: HashMap<String, ClientEntry>,
+    node_updates: HashMap<uuid::Uuid, PendingNodeUpdate>,
     stopped: bool,
 }
 
@@ -1212,13 +1304,23 @@ impl WsHub {
         let Some(client) = inner.clients.get_mut(client_id) else {
             return false;
         };
-        match client.outbound.try_send(OutboundMessage {
-            value: envelope,
-            scope: DeliveryScope::Unscoped {
-                generation: client.generation,
-                requires_auth: client.authenticated,
-            },
-        }) {
+        let scope = DeliveryScope::Unscoped {
+            generation: client.generation,
+            requires_auth: client.authenticated,
+        };
+        Self::enqueue_client(&mut inner, client_id, envelope, scope)
+    }
+
+    fn enqueue_client(
+        inner: &mut HubInner,
+        client_id: &str,
+        value: Value,
+        scope: DeliveryScope,
+    ) -> bool {
+        let Some(client) = inner.clients.get_mut(client_id) else {
+            return false;
+        };
+        match client.outbound.try_send(OutboundMessage { value, scope }) {
             Ok(()) => true,
             Err(mpsc::error::TrySendError::Full(_)) => {
                 client.dropped = client.dropped.saturating_add(1);
@@ -1230,6 +1332,189 @@ impl WsHub {
                 false
             }
         }
+    }
+
+    async fn node_update_target(
+        &self,
+        user: &str,
+        node: &str,
+    ) -> Result<NodeUpdateTarget, NodeUpdateError> {
+        let nodes = self
+            .config
+            .nodes
+            .as_ref()
+            .ok_or(NodeUpdateError::Unavailable)?;
+        nodes.update_target(user.to_owned(), node.to_owned()).await
+    }
+
+    pub(crate) async fn node_update_version(
+        &self,
+        user: &str,
+        node: &str,
+    ) -> Result<String, NodeUpdateError> {
+        Ok(self.node_update_target(user, node).await?.version)
+    }
+
+    fn update_socket_current(&self, inner: &HubInner, socket: &NodeUpdateSocket) -> bool {
+        !inner.stopped
+            && inner.clients.get(&socket.client_id).is_some_and(|client| {
+                Self::credential_current(client)
+                    && client.generation == socket.generation
+                    && client.node.as_ref().is_some_and(|(_, identity)| {
+                        identity.user_id == socket.user_id && identity.node_id == socket.node_id
+                    })
+            })
+            && self
+                .config
+                .nodes
+                .as_ref()
+                .is_some_and(|nodes| nodes.is_update_socket(&socket.node_id, &socket.client_id))
+    }
+
+    pub(crate) async fn request_node_update(
+        &self,
+        user: &str,
+        node: &str,
+        version: &str,
+    ) -> Result<(), NodeUpdateError> {
+        let target = self.node_update_target(user, node).await?;
+        if crate::routes::update::compare_versions(version, &target.version) <= 0.0 {
+            return Err(NodeUpdateError::StaleRelease);
+        }
+        let client_id = target.client_id;
+        let request_id = uuid::Uuid::new_v4();
+        let (reply, result) = oneshot::channel();
+        let _guard = {
+            let mut inner = self.inner.lock().expect("hub state");
+            let generation = inner
+                .clients
+                .get(&client_id)
+                .ok_or(NodeUpdateError::Unavailable)?
+                .generation;
+            let socket = NodeUpdateSocket {
+                node_id: node.to_owned(),
+                user_id: user.to_owned(),
+                client_id: client_id.clone(),
+                generation,
+            };
+            if !self.update_socket_current(&inner, &socket) {
+                return Err(NodeUpdateError::Unavailable);
+            }
+            if inner.node_updates.len() >= MAX_PENDING_NODE_UPDATES
+                || inner
+                    .node_updates
+                    .values()
+                    .any(|entry| entry.socket.node_id == node)
+            {
+                return Err(NodeUpdateError::Busy);
+            }
+            if !Self::enqueue_client(
+                &mut inner,
+                &client_id,
+                envelope(
+                    "node.update-request",
+                    Some(""),
+                    json!({"requestId": request_id.to_string(), "version": version}),
+                ),
+                DeliveryScope::NodeUpdate {
+                    request_id,
+                    generation,
+                },
+            ) {
+                return Err(NodeUpdateError::Unavailable);
+            }
+            inner
+                .node_updates
+                .insert(request_id, PendingNodeUpdate { socket, reply });
+            NodeUpdateGuard {
+                hub: self,
+                request_id,
+            }
+        };
+        let result = tokio::time::timeout(NODE_UPDATE_TIMEOUT, result)
+            .await
+            .map_err(|_| NodeUpdateError::Timeout)?
+            .map_err(|_| NodeUpdateError::Disconnected)??;
+        if result.get("ok").and_then(Value::as_bool) != Some(true)
+            || result.get("newVersion").and_then(Value::as_str) != Some(version)
+        {
+            return Err(NodeUpdateError::InvalidResponse);
+        }
+        Ok(())
+    }
+
+    fn finish_node_update(
+        &self,
+        client_id: &str,
+        request_id: uuid::Uuid,
+        reply: Result<Value, NodeUpdateError>,
+    ) {
+        let mut inner = self.inner.lock().expect("hub state");
+        let Some(pending) = inner.node_updates.get(&request_id) else {
+            return;
+        };
+        if pending.socket.client_id != client_id {
+            return;
+        }
+        let reply = if self.update_socket_current(&inner, &pending.socket) {
+            reply
+        } else {
+            Err(NodeUpdateError::Disconnected)
+        };
+        if let Some(pending) = inner.node_updates.remove(&request_id) {
+            let _ = pending.reply.send(reply);
+        }
+    }
+
+    async fn check_node_update_socket(&self, client_id: &str, request_id: uuid::Uuid) -> bool {
+        let socket = {
+            let inner = self.inner.lock().expect("hub state");
+            match inner.node_updates.get(&request_id) {
+                Some(pending) if pending.socket.client_id == client_id => pending.socket.clone(),
+                _ => return false,
+            }
+        };
+        let authority = self
+            .node_update_target(&socket.user_id, &socket.node_id)
+            .await;
+        let error = match authority {
+            Ok(target)
+                if target.client_id == client_id
+                    && self.current_node(client_id).await == Some(true) =>
+            {
+                None
+            }
+            Err(NodeUpdateError::Permission) => Some(NodeUpdateError::Permission),
+            _ => Some(NodeUpdateError::Disconnected),
+        };
+        if let Some(error) = error {
+            self.finish_node_update(client_id, request_id, Err(error));
+            return false;
+        }
+        let inner = self.inner.lock().expect("hub state");
+        inner.node_updates.contains_key(&request_id) && self.update_socket_current(&inner, &socket)
+    }
+
+    async fn receive_node_update(&self, client_id: &str, payload: &Value) {
+        let Some(request_id) = payload
+            .get("requestId")
+            .and_then(Value::as_str)
+            .and_then(|id| uuid::Uuid::parse_str(id).ok())
+        else {
+            return;
+        };
+        if !self.check_node_update_socket(client_id, request_id).await {
+            return;
+        }
+        let result = match payload
+            .get("error")
+            .and_then(Value::as_str)
+            .filter(|error| !error.is_empty())
+        {
+            Some(error) => Err(NodeUpdateError::Remote(error.to_owned())),
+            None => Ok(payload.get("result").cloned().unwrap_or_default()),
+        };
+        self.finish_node_update(client_id, request_id, result);
     }
 
     /// Queue a session event only for currently authorized bound clients.
@@ -1355,6 +1640,11 @@ impl WsHub {
 
     fn matches_scope(client: &ClientEntry, scope: &DeliveryScope) -> bool {
         match scope {
+            DeliveryScope::NodeUpdate { generation, .. } => {
+                Self::credential_current(client)
+                    && client.generation == *generation
+                    && client.node.is_some()
+            }
             DeliveryScope::Unscoped {
                 generation,
                 requires_auth,
@@ -1423,7 +1713,7 @@ impl WsHub {
             );
         };
         match scope {
-            DeliveryScope::Unscoped { .. } => true,
+            DeliveryScope::NodeUpdate { .. } | DeliveryScope::Unscoped { .. } => true,
             DeliveryScope::OwnerSessions {
                 user_id,
                 session_ids,
@@ -1520,6 +1810,9 @@ impl WsHub {
         client_id: &str,
         scope: &DeliveryScope,
     ) -> bool {
+        if let DeliveryScope::NodeUpdate { request_id, .. } = scope {
+            return self.check_node_update_socket(client_id, *request_id).await;
+        }
         if !self.may_deliver(client_id, scope) {
             return false;
         }
@@ -1899,6 +2192,7 @@ impl WsHub {
                 return;
             }
             inner.stopped = true;
+            inner.node_updates.clear();
         }
         let _ = self.shutdown.send("gateway shutting down".into());
     }
@@ -1968,6 +2262,9 @@ impl WsHub {
     }
 
     fn disconnect_registered_nodes(&self, inner: &mut HubInner, id: &str) {
+        inner
+            .node_updates
+            .retain(|_, pending| pending.socket.client_id != id);
         if let Some(nodes) = &self.config.nodes {
             for node in nodes.disconnect_client(id) {
                 Self::enqueue_node_event(
@@ -2506,6 +2803,10 @@ async fn handle_message(
                 parsed.get("payload").cloned().unwrap_or_default(),
             )
             .await;
+        } else if current && kind == Some("node.update-response") {
+            if let Some(payload) = parsed.get("payload") {
+                hub.receive_node_update(client_id, payload).await;
+            }
         } else {
             let _ = hub.send_to_client(
                 client_id,
@@ -2979,9 +3280,13 @@ async fn handle_paired_node_hello(hub: &Arc<WsHub>, client_id: &str, payload: Va
                 {
                     return false;
                 }
+                let client_id = node.client_id.clone();
                 let Some(node) = publication_nodes.publish_paired(node) else {
                     return false;
                 };
+                inner.node_updates.retain(|_, pending| {
+                    pending.socket.node_id != node.id || pending.socket.client_id == client_id
+                });
                 WsHub::enqueue_node_event(
                     &mut inner,
                     envelope("node.updated", Some(""), json!(node)),
@@ -3128,7 +3433,21 @@ async fn handle_node_message(
             }
             let updated = {
                 let nodes = nodes.clone();
-                tokio::task::spawn_blocking(move || nodes.update_permissions(&id, &grants)).await
+                let hub = hub.clone();
+                tokio::task::spawn_blocking(move || {
+                    let node_id = id.clone();
+                    nodes.update_permissions(
+                        &id,
+                        &grants,
+                        Box::new(move || {
+                            let mut inner = hub.inner.lock().expect("hub state");
+                            inner
+                                .node_updates
+                                .retain(|_, pending| pending.socket.node_id != node_id);
+                        }),
+                    )
+                })
+                .await
             };
             if !matches!(updated, Ok(Ok(()))) {
                 fail("NODES_UNAVAILABLE", "Node registry unavailable");

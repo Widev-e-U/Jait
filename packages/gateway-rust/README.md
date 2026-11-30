@@ -504,6 +504,12 @@ message with code `NODE_FORBIDDEN`. Unknown capabilities are rejected with `BAD_
 A connected node cannot be forgotten (`NODE_ONLINE`). A successful update or forget is broadcast as
 `nodes.permissions` to every authenticated socket, except paired-node sockets.
 
+The gateway also lists update-capable paired nodes and can send a latest-release
+update request to a node owned by the caller when its update grant is enabled.
+The Unix binary test exercises the HTTP and WebSocket round trip with a simulated
+paired node. Native execution of that request on a Rust remote node and local
+self-update remain open.
+
 Evidence on the final snapshot: `node_grants_over_ws_are_owner_scoped_through_the_binary` and the other three tests
 in `tests/binary_ws_messages.rs` passed 4 of 4. `runtime::node_ws` passed 3 of 3. `cargo fmt --check` and
 `cargo clippy --all-targets -- -D warnings` were clean. The full `cargo test --no-fail-fast` passed every target:

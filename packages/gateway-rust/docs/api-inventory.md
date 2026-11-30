@@ -9,17 +9,17 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "httpTotal": 466,
   "mounted-fail-closed": 121,
   "native-tested": 268,
-  "missing": 28,
+  "missing": 27,
   "mounted-incomplete": 16,
-  "native-untested": 33,
-  "nativeRouteReferencePct": 64.6,
+  "native-untested": 34,
+  "nativeRouteReferencePct": 64.8,
   "nativeTested": 304,
   "nativeTestedDenominator": 643,
   "nativeTestedPct": 47.28,
   "wsTotal": 152,
   "wsInbound": 44,
   "wsOutboundCandidates": 108,
-  "wsWithoutDirectionalRustReference": 72,
+  "wsWithoutDirectionalRustReference": 70,
   "clientPathCandidates": 264,
   "clientOnlyRoutes": 6,
   "rustOnlyRoutes": 18,
@@ -30,13 +30,13 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServicesMissing": 22,
   "httpRustStatus": {
     "native-tested": 268,
-    "native-untested": 33,
-    "missing": 165
+    "native-untested": 34,
+    "missing": 164
   },
   "wsRustStatus": {
     "native-tested": 33,
-    "native-untested": 47,
-    "missing": 72
+    "native-untested": 49,
+    "missing": 70
   },
   "serviceRustStatus": {
     "native-tested": 3,
@@ -488,7 +488,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 | POST | `/api/tools/execute` | native-tested | native-tested | `tests/binary_tool_policy.rs::direct_execution_tracks_live_disabled_tool_settings` | routes/terminals.ts |
 | POST | `/api/trust/levels/:actionType/reset` | native-tested | native-tested | `tests/binary_move_trust.rs::session_move_trust_and_project_search_through_the_binary` | routes/trust.ts |
 | POST | `/api/update/apply` | native-untested | native-untested |  | routes/update.ts |
-| POST | `/api/update/nodes/:nodeId/apply` | missing | missing |  | routes/update.ts |
+| POST | `/api/update/nodes/:nodeId/apply` | native-untested | native-untested |  | routes/update.ts |
 | POST | `/api/user-questions/requests/:id/cancel` | native-tested | native-tested | `tests/user_question_requests.rs::pending_questions_are_answered_and_cancelled_by_their_owner_only` | routes/user-questions.ts |
 | POST | `/api/user-questions/requests/:id/submit` | native-tested | native-tested | `tests/user_question_requests.rs::pending_questions_are_answered_and_cancelled_by_their_owner_only` | routes/user-questions.ts |
 | POST | `/api/voice/speak` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | routes/voice.ts |
@@ -934,7 +934,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - client-to-server-candidate: `messenger.register` — missing — no binary test
 - client-to-server-candidate: `messenger.result` — missing — no binary test
 - client-to-server-candidate: `node.hello` — native-untested — no binary test
-- client-to-server-candidate: `node.update-response` — missing — no binary test
+- client-to-server-candidate: `node.update-response` — native-untested — no binary test
 - client-to-server-candidate: `nodes.forget` — native-tested — `tests/binary_ws_messages.rs::node_grants_over_ws_are_owner_scoped_through_the_binary`
 - client-to-server-candidate: `nodes.get` — native-tested — `tests/binary_ws_messages.rs::node_grants_over_ws_are_owner_scoped_through_the_binary`
 - client-to-server-candidate: `nodes.list` — native-tested — `tests/binary_ws_messages.rs::node_grants_over_ws_are_owner_scoped_through_the_binary`
@@ -1000,7 +1000,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `node.hello` — missing — no binary test
 - server-to-client-candidate: `node.registration` — native-untested — no binary test
 - server-to-client-candidate: `node.registry` — missing — no binary test
-- server-to-client-candidate: `node.update-request` — missing — no binary test
+- server-to-client-candidate: `node.update-request` — native-untested — no binary test
 - server-to-client-candidate: `node.update-response` — missing — no binary test
 - server-to-client-candidate: `node.updated` — native-untested — no binary test
 - server-to-client-candidate: `nodes.permissions` — native-tested — `tests/binary_ws_messages.rs::node_grants_over_ws_are_owner_scoped_through_the_binary`

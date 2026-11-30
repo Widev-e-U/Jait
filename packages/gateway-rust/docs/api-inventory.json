@@ -3,17 +3,17 @@
     "httpTotal": 466,
     "mounted-fail-closed": 121,
     "native-tested": 268,
-    "missing": 28,
+    "missing": 27,
     "mounted-incomplete": 16,
-    "native-untested": 33,
-    "nativeRouteReferencePct": 64.6,
+    "native-untested": 34,
+    "nativeRouteReferencePct": 64.8,
     "nativeTested": 304,
     "nativeTestedDenominator": 643,
     "nativeTestedPct": 47.28,
     "wsTotal": 152,
     "wsInbound": 44,
     "wsOutboundCandidates": 108,
-    "wsWithoutDirectionalRustReference": 72,
+    "wsWithoutDirectionalRustReference": 70,
     "clientPathCandidates": 264,
     "clientOnlyRoutes": 6,
     "rustOnlyRoutes": 18,
@@ -24,13 +24,13 @@
     "backgroundServicesMissing": 22,
     "httpRustStatus": {
       "native-tested": 268,
-      "native-untested": 33,
-      "missing": 165
+      "native-untested": 34,
+      "missing": 164
     },
     "wsRustStatus": {
       "native-tested": 33,
-      "native-untested": 47,
-      "missing": 72
+      "native-untested": 49,
+      "missing": 70
     },
     "serviceRustStatus": {
       "native-tested": 3,
@@ -6649,10 +6649,11 @@
       "nodeFiles": [
         "routes/update.ts"
       ],
-      "status": "missing",
+      "status": "native-untested",
       "testPathReference": true,
+      "rustFile": "routes/update.rs",
       "binaryTests": [],
-      "rustStatus": "missing"
+      "rustStatus": "native-untested"
     },
     {
       "method": "POST",
@@ -7163,10 +7164,10 @@
     {
       "type": "node.update-response",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
-      "status": "missing",
+      "rustReference": true,
+      "status": "native-untested",
       "binaryTests": [],
-      "rustStatus": "missing"
+      "rustStatus": "native-untested"
     },
     {
       "type": "nodes.forget",
@@ -7793,10 +7794,10 @@
     {
       "type": "node.update-request",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
+      "rustReference": true,
+      "status": "native-untested",
       "binaryTests": [],
-      "rustStatus": "missing"
+      "rustStatus": "native-untested"
     },
     {
       "type": "node.update-response",
