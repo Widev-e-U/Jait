@@ -3,13 +3,15 @@
 //! stale client snapshot from bringing back an entry that already ran. The reference is the
 //! queue code in `packages/gateway/src/routes/chat.ts` (`parseQueuedChatMessages`, consumed ids).
 use super::chat::TurnSelection;
-use crate::{services::json_state::SessionStateService, text::js_trim};
+use crate::{
+    services::json_state::{CONSUMED_QUEUE_IDS_KEY, SessionStateService},
+    text::js_trim,
+};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
 /// Session-state key of the queue. Clients read and write it through the session state routes.
 pub(crate) const QUEUE_KEY: &str = "queued_messages";
-const CONSUMED_KEY: &str = "chat.consumedQueueIds";
 /// Node keeps this many consumed ids per session.
 const MAX_CONSUMED_IDS: usize = 100;
 
@@ -138,8 +140,9 @@ pub(crate) fn new_entry(
 
 /// The consumed ids of a session, read on the database worker.
 pub(crate) fn consumed(db: &rusqlite::Connection, session: &str) -> rusqlite::Result<Vec<String>> {
-    let state = SessionStateService::new(db).get(session, Some(&[CONSUMED_KEY.to_owned()]))?;
-    Ok(consumed_ids(state.get(CONSUMED_KEY)))
+    let state =
+        SessionStateService::new(db).get(session, Some(&[CONSUMED_QUEUE_IDS_KEY.to_owned()]))?;
+    Ok(consumed_ids(state.get(CONSUMED_QUEUE_IDS_KEY)))
 }
 
 /// The validated queue and the consumed ids of a session, read on the database worker.
@@ -149,11 +152,11 @@ pub(crate) fn read(
 ) -> rusqlite::Result<(Vec<Value>, Vec<String>)> {
     let state = SessionStateService::new(db).get(
         session,
-        Some(&[QUEUE_KEY.to_owned(), CONSUMED_KEY.to_owned()]),
+        Some(&[QUEUE_KEY.to_owned(), CONSUMED_QUEUE_IDS_KEY.to_owned()]),
     )?;
     Ok((
         parse(state.get(QUEUE_KEY)),
-        consumed_ids(state.get(CONSUMED_KEY)),
+        consumed_ids(state.get(CONSUMED_QUEUE_IDS_KEY)),
     ))
 }
 
@@ -173,8 +176,10 @@ pub(crate) fn store(
             Value::Array(queue.to_vec())
         },
     );
-    entries.insert(CONSUMED_KEY.to_owned(), json!(consumed));
-    SessionStateService::new(db).set(session, &entries)
+    entries.insert(CONSUMED_QUEUE_IDS_KEY.to_owned(), json!(consumed));
+    let tx = db.unchecked_transaction()?;
+    SessionStateService::new(&tx).set(session, &entries)?;
+    tx.commit()
 }
 
 #[cfg(test)]

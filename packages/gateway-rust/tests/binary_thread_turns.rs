@@ -1203,7 +1203,7 @@ async fn patched_queue_starts_when_idle_and_a_stale_snapshot_never_sends_it_twic
     let owner = register(&client, &base).await;
     configure_model(&client, &base, &owner, &model_base).await;
     let session = new_chat_session(&client, &base, &owner, &gateway.directory).await;
-    let snapshot = json!({"queued_messages": [
+    let mut snapshot = json!({"queued_messages": [
         {"id": "q-patch-1", "content": "follow up please", "queuedAt": 1}
     ]});
 
@@ -1219,10 +1219,19 @@ async fn patched_queue_starts_when_idle_and_a_stale_snapshot_never_sends_it_twic
     wait_for_message(&client, &base, &owner, &session, "Follow-up answered.").await;
     let state = wait_for_empty_queue(&client, &base, &owner, &session).await;
     assert!(state["queued_messages"].is_null(), "{state}");
+    let (status, state) = send_json(
+        client
+            .get(format!("{base}/api/sessions/{session}/state"))
+            .bearer_auth(&owner),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(state.get("chat.consumedQueueIds").is_none(), "{state}");
     let runs = model.requests.lock().unwrap().len();
     assert_eq!(runs, 1, "only the queued message should reach the model");
 
-    // A client that still holds the entry writes it back. The entry already ran, so it is dropped.
+    // The durable marker belongs to the gateway. A stale snapshot cannot clear it.
+    snapshot["chat.consumedQueueIds"] = Value::Null;
     let (status, body) = send_json(
         client
             .patch(format!("{base}/api/sessions/{session}/state"))
@@ -1268,6 +1277,10 @@ async fn websocket_queue_write_wakes_the_idle_chat_session() {
         cleared["payload"],
         json!({"key":"queued_messages", "value":null})
     );
+    ws.send(json!({"type":"ui.state", "payload": {
+        "sessionId": session, "key":"chat.consumedQueueIds", "value":null
+    }}))
+    .await;
     ws.send(snapshot).await;
     ws.send(json!({"type":"test.barrier"})).await;
     assert!(ws.until("error", WAIT).await.is_some());

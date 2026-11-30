@@ -5,6 +5,9 @@ use super::storage::{Storage, json_text};
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value as SqlValue};
 use serde_json::{Map, Value, json};
 
+/// Server-owned queue history stored alongside session state for durable deduplication.
+pub(crate) const CONSUMED_QUEUE_IDS_KEY: &str = "chat.consumedQueueIds";
+
 #[derive(Clone, Copy)]
 enum Scope {
     Session,
@@ -203,6 +206,7 @@ pub(crate) fn browser_state_snapshot(
 
     let mut snapshot = SessionStateService::new(&tx).get(session_id, None)?;
     snapshot.remove("_project");
+    snapshot.remove(CONSUMED_QUEUE_IDS_KEY);
     if let Some(id) = project {
         let state = ProjectStateService::new(&tx).get(&id, None)?;
         snapshot.insert("_project".into(), json!({"id": id, "state": state}));
@@ -220,7 +224,7 @@ pub(crate) fn set_browser_state(
     key: String,
     value: Value,
 ) -> rusqlite::Result<bool> {
-    if owner.is_empty() {
+    if owner.is_empty() || key == CONSUMED_QUEUE_IDS_KEY {
         return Ok(false);
     }
     let tx = db.unchecked_transaction()?;

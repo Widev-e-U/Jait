@@ -5,7 +5,7 @@ use crate::{
     security::http_auth::AuthUser,
     services::{
         audit::{AuditEntry, AuditWriter},
-        json_state::SessionStateService,
+        json_state::{CONSUMED_QUEUE_IDS_KEY, SessionStateService},
         projects::{CreateProject, ProjectService},
         sessions::{CreateSession, SessionFilter, SessionRecord, SessionService},
         thread_title::normalize_generated_thread_title,
@@ -582,25 +582,23 @@ fn dispatch(
                     .map(String::from)
                     .collect::<Vec<_>>()
             });
-            response(
-                200,
-                json!(SessionStateService::with_time(db, &now).get(&id, keys.as_deref())?),
-            )
+            let mut entries = SessionStateService::with_time(db, &now).get(&id, keys.as_deref())?;
+            entries.remove(CONSUMED_QUEUE_IDS_KEY);
+            response(200, json!(entries))
         }
         ("PATCH", "state") => {
-            let empty = Map::new();
-            let entries = if body.is_null() {
-                &empty
-            } else {
-                let Some(entries) = body.as_object() else {
+            let mut entries = match body {
+                Value::Null => Map::new(),
+                Value::Object(entries) => entries,
+                _ => {
                     return Ok(response(
                         400,
                         json!({"error":"VALIDATION_ERROR","details":"Body must be a JSON object of key→value pairs"}),
                     ));
-                };
-                entries
+                }
             };
-            SessionStateService::with_time(db, &now).set(&id, entries)?;
+            entries.remove(CONSUMED_QUEUE_IDS_KEY);
+            SessionStateService::with_time(db, &now).set(&id, &entries)?;
             response(200, json!({"ok":true}))
         }
         _ => response(404, json!({"error":"Not Found"})),
