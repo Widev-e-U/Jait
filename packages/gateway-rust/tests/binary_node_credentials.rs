@@ -202,16 +202,32 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         node_ws_send(socket, json!({"type":"subscribe", "sessionId":"other"})).await;
         assert_eq!(node_ws_read(socket).await["payload"]["code"], "FORBIDDEN");
     }
-    // A paired node cannot claim another node ID while registration is unavailable.
+    // Neither authentication path authorizes a paired node to claim another ID.
     for socket in [&mut upgrade, &mut message] {
         node_ws_send(socket, json!({"type":"node.hello", "payload":{"id":"spoofed-node", "name":"Spoof", "platform":"linux"}})).await;
-        assert_eq!(node_ws_read(socket).await["payload"]["code"], "FORBIDDEN");
+        assert_eq!(
+            node_ws_read(socket).await["payload"]["code"],
+            "NODE_FORBIDDEN"
+        );
     }
-    // Even the credential's own ID must fail closed until registration can
-    // revalidate ownership and connection generation atomically.
-    for socket in [&mut upgrade, &mut message] {
-        node_ws_send(socket, json!({"type":"node.hello", "payload":{"id":"test-node", "name":"Node", "platform":"linux"}})).await;
-        assert_eq!(node_ws_read(socket).await["payload"]["code"], "FORBIDDEN");
+    let mut observer = node_ws_connect(&gateway.base, Some(token)).await;
+    assert_eq!(
+        node_ws_read(&mut observer).await["payload"]["authenticated"],
+        true
+    );
+    for (socket, name) in [
+        (&mut upgrade, "Upgrade Node"),
+        (&mut message, "Message Node"),
+    ] {
+        node_ws_send(socket, json!({"type":"node.hello", "payload":{"id":"test-node", "name":name, "platform":"linux"}})).await;
+        let update = node_ws_read(&mut observer).await;
+        assert_eq!(update["type"], "node.updated");
+        assert_eq!(update["payload"]["id"], "test-node");
+        assert_eq!(update["payload"]["name"], name);
+        assert_eq!(
+            node_ws_read(&mut observer).await["type"],
+            "nodes.permissions"
+        );
     }
     let spoofed: i64 = db
         .query_row(

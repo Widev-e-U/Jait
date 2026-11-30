@@ -1,16 +1,19 @@
 //! Node capability grants over the WebSocket (`nodes.list`, `nodes.get`, `nodes.update-permissions`,
 //! `nodes.forget`).
 //!
-//! The persisted nodes and their deny-by-default grants are overlaid with the live registry. Until the
-//! WebSocket node transport exists the registry holds one node, the gateway itself, advertised with the
-//! reference `Gateway (<hostname>)` identity. The gateway's grants can only be changed by the gateway's
+//! The persisted nodes and their deny-by-default grants are overlaid with the live registry. Paired nodes
+//! can register through `node.hello`. The gateway advertises the reference `Gateway (<hostname>)`
+//! identity. The gateway's grants can only be changed by the gateway's
 //! owner (the first account); any other node can only be managed by the owner of its credential. A failed
 //! lookup denies.
 use crate::{
     db::worker::{DatabaseWorker, OperationError},
     services::{
         node_credentials::NodeCredentialsService,
-        node_permissions::{NodePermissionRecord, NodePermissions, NodePermissionsService},
+        node_permissions::{
+            NodeHello, NodePermissionRecord, NodePermissions, NodePermissionsService,
+            PairedNodeReservation,
+        },
         node_state_manager::{
             CapabilityUpdate, NODE_PROTOCOL_VERSION, NodeLifecycle, NodePlatform, NodeRole,
             NodeState, NodeStateManager, NodeSurfaceType, UpsertNodeInput,
@@ -21,7 +24,7 @@ use crate::{
 };
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tokio::runtime::Handle;
 
 pub const GATEWAY_NODE_ID: &str = "gateway";
@@ -34,7 +37,7 @@ fn empty_capabilities() -> Value {
 pub struct ComposedNodes {
     worker: DatabaseWorker,
     runtime: Handle,
-    registry: Mutex<NodeStateManager>,
+    registry: Arc<Mutex<NodeStateManager>>,
 }
 
 impl ComposedNodes {
@@ -64,7 +67,7 @@ impl ComposedNodes {
         Self {
             worker,
             runtime,
-            registry: Mutex::new(registry),
+            registry: Arc::new(Mutex::new(registry)),
         }
     }
 
@@ -87,6 +90,47 @@ impl ComposedNodes {
 }
 
 impl WsNodeControl for ComposedNodes {
+    fn register_paired(
+        &self,
+        token: String,
+        user_id: String,
+        node: UpsertNodeInput,
+        publish: Box<dyn FnOnce(UpsertNodeInput) -> bool + Send>,
+    ) -> Result<bool, &'static str> {
+        self.database(move |db| {
+            let hello = NodeHello {
+                id: node.id.clone(),
+                name: Some(node.name.clone()),
+                platform: serde_json::to_value(&node.platform)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned)),
+                role: serde_json::to_value(&node.role)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned)),
+            };
+            let reservation = NodePermissionsService::new(Some(db))
+                .reserve_paired_node(&hello, &token, &user_id)?;
+            // Publish before this worker accepts another credential or registry mutation.
+            Ok(match reservation {
+                PairedNodeReservation::Registered => Ok(publish(node)),
+                PairedNodeReservation::Forbidden => Err("NODE_FORBIDDEN"),
+                PairedNodeReservation::NameTaken => Err("DEVICE_NAME_TAKEN"),
+            })
+        })
+        .unwrap_or(Err("DEVICE_REGISTRATION_FAILED"))
+    }
+
+    fn publish_paired(&self, node: UpsertNodeInput) -> Option<NodeState> {
+        Some(self.registry.lock().ok()?.upsert_node(node))
+    }
+
+    fn disconnect_client(&self, client_id: &str) -> Vec<NodeState> {
+        self.registry
+            .lock()
+            .map(|mut registry| registry.remove_nodes_by_client_id(client_id))
+            .unwrap_or_default()
+    }
+
     fn can_access(&self, user: &str, node_id: &str) -> bool {
         let (user, node_id) = (user.to_owned(), node_id.to_owned());
         self.database(move |db| {
@@ -126,22 +170,23 @@ impl WsNodeControl for ComposedNodes {
     }
 
     fn forget(&self, node_id: &str) -> Result<NodeForget, String> {
-        if self
-            .registry
-            .lock()
-            .map_err(|_| "node registry lock poisoned".to_owned())?
-            .get_node(node_id)
-            .is_some()
-        {
-            return Ok(NodeForget::Online);
-        }
         let node_id = node_id.to_owned();
-        let forgotten = self
-            .database(move |db| Ok(NodePermissionsService::new(Some(db)).forget_node(&node_id)?))?;
-        Ok(if forgotten {
-            NodeForget::Forgotten
-        } else {
-            NodeForget::NotFound
+        let registry = self.registry.clone();
+        self.database(move |db| {
+            if registry
+                .lock()
+                .expect("node registry")
+                .get_node(&node_id)
+                .is_some()
+            {
+                return Ok(NodeForget::Online);
+            }
+            let forgotten = NodePermissionsService::new(Some(db)).forget_node(&node_id)?;
+            Ok(if forgotten {
+                NodeForget::Forgotten
+            } else {
+                NodeForget::NotFound
+            })
         })
     }
 }

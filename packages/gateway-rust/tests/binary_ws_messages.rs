@@ -290,6 +290,142 @@ impl WsClient {
 }
 
 #[tokio::test]
+async fn paired_node_hello_reserves_names_and_fences_replacement_teardown() {
+    use jait_gateway::ws::{OpCode, read_frame, write_client_frame};
+
+    let gateway = Gateway::start();
+    let client = http_client();
+    let owner = register(&client, &gateway.base, "owner", None).await;
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.execute_batch(
+        "INSERT INTO nodes(node_id,name,first_seen_at,last_seen_at,created_at,updated_at,user_id)
+         SELECT 'paired', 'Before', 'first', 'old', 'old', 'old', id FROM users;
+         INSERT INTO nodes(node_id,name,first_seen_at,last_seen_at,created_at,updated_at,user_id)
+         SELECT 'other', 'Ｔａｋｅｎ  Name', 'first', 'old', 'old', 'old', id FROM users;
+         INSERT INTO node_permissions(node_id,capability,granted,updated_at)
+         VALUES ('paired','terminal',1,'old');",
+    )
+    .unwrap();
+    drop(db);
+    let path = "/api/nodes/paired/credential";
+    let credential = post_json(&client, &gateway.base, path, &owner, json!({})).await;
+    let token = credential["credential"].as_str().unwrap();
+    let mut monitor = WsClient::connect(&gateway.base, &owner).await;
+    assert_eq!(
+        monitor.until("session.created", WAIT).await.unwrap()["payload"]["authenticated"],
+        true
+    );
+    let mut first = WsClient::connect(&gateway.base, token).await;
+    assert_eq!(
+        first.until("session.created", WAIT).await.unwrap()["payload"]["authenticated"],
+        true
+    );
+
+    let hello = |id: &str, name: &str, role: &str| {
+        json!({"type":"node.hello","payload":{
+            "id":id, "name":name, "platform":"linux", "role":role,
+            "appVersion":"1.2.3", "capabilities":{"gatewayUpdate":true,"surfaces":["filesystem"]}
+        }})
+    };
+    for (id, role) in [
+        ("gateway", "remote"),
+        ("other", "remote"),
+        ("paired", "gateway"),
+    ] {
+        first.send(hello(id, "Spare", role)).await;
+        assert_eq!(
+            first.until("error", WAIT).await.unwrap()["payload"]["code"],
+            "NODE_FORBIDDEN"
+        );
+    }
+    for (name, code) in [
+        ("Ｍｏｂｉｌｅ", "INVALID_DEVICE_NAME"),
+        ("taken name", "DEVICE_NAME_TAKEN"),
+    ] {
+        first.send(hello("paired", name, "remote")).await;
+        let rejected = first.until("node.registration", WAIT).await.unwrap();
+        assert_eq!(rejected["payload"]["ok"], false);
+        assert_eq!(rejected["payload"]["code"], code);
+    }
+    first
+        .send(hello("paired", "  Ｗｏｒｋ　 Laptop  ", "desktop"))
+        .await;
+    let updated = monitor.until("node.updated", WAIT).await.unwrap();
+    assert_eq!(updated["payload"]["name"], "Work Laptop");
+    assert_eq!(updated["payload"]["appVersion"], "1.2.3");
+    assert_eq!(updated["payload"]["capabilities"]["gatewayUpdate"], true);
+    let event = monitor.until("nodes.permissions", WAIT).await.unwrap();
+    let node = event["payload"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["id"] == "paired")
+        .unwrap();
+    assert_eq!(node["lifecycle"], "ready");
+    assert_eq!(node["firstSeenAt"], "first");
+    assert_eq!(node["permissions"]["terminal"], true);
+    assert_eq!(node["permissions"]["update"], false);
+
+    let mut replacement = WsClient::connect(&gateway.base, token).await;
+    assert!(replacement.until("session.created", WAIT).await.is_some());
+    replacement
+        .send(hello("paired", "Replacement", "remote"))
+        .await;
+    let updated = monitor.until("node.updated", WAIT).await.unwrap();
+    assert_eq!(updated["payload"]["name"], "Replacement");
+    assert!(monitor.until("nodes.permissions", WAIT).await.is_some());
+    write_client_frame(
+        &mut first.0,
+        OpCode::Close,
+        &1000_u16.to_be_bytes(),
+        [1, 2, 3, 4],
+    )
+    .await
+    .unwrap();
+    let close = tokio::time::timeout(WAIT, read_frame(&mut first.0, 1 << 20))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(close.opcode, OpCode::Close);
+    assert!(monitor.until("node.disconnected", QUIET).await.is_none());
+    monitor.send(json!({"type":"nodes.list"})).await;
+    let event = monitor.until("nodes.permissions", WAIT).await.unwrap();
+    let node = event["payload"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["id"] == "paired")
+        .unwrap();
+    assert_eq!(node["lifecycle"], "ready");
+    assert_eq!(node["name"], "Replacement");
+
+    assert_eq!(
+        client
+            .delete(format!("{}{path}", gateway.base))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let disconnected = monitor.until("node.disconnected", WAIT).await.unwrap();
+    assert_eq!(disconnected["payload"]["nodeId"], "paired");
+    assert_eq!(disconnected["payload"]["node"]["name"], "Replacement");
+    monitor.send(json!({"type":"nodes.list"})).await;
+    let event = monitor.until("nodes.permissions", WAIT).await.unwrap();
+    let node = event["payload"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["id"] == "paired")
+        .unwrap();
+    assert_eq!(node["lifecycle"], "disconnected");
+    assert_eq!(node["name"], "Replacement");
+}
+
+#[tokio::test]
 async fn revoking_node_credentials_disconnects_only_that_nodes_sockets() {
     use jait_gateway::ws::{OpCode, read_frame};
 

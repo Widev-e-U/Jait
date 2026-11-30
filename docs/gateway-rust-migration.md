@@ -55,6 +55,21 @@ probe lifecycle/recovery guarantees remain separate. Provider catalogue, shared
 runtime wiring, dependencies and coverage manifests are unchanged; production
 remains TypeScript.
 
+## Paired-node registration compatibility — 2026-11-30
+
+Rust accepts `node.hello` from an active paired credential for its own node ID.
+It applies the Node gateway's device-name normalization and owner-local name
+reservation. Registration refreshes persisted metadata and preserves capability
+grants. Connected user sockets receive `node.updated` and `nodes.permissions`.
+Disconnect and revocation remove the live entry only when the closing socket
+still owns it.
+
+The gateway ID and gateway role are reserved for the locally composed gateway.
+The binary WebSocket tests cover that restriction, name collisions, replacement
+socket teardown and revocation. The binary credential test exercises registration
+through both upgrade-token and message authentication. Pairing from a user socket,
+remote filesystem registration and node update dispatch remain open.
+
 ## Connected-node state compatibility — 2026-11-27
 
 The native registry now carries `appVersion` and the advertised `gatewayUpdate`

@@ -1,9 +1,11 @@
 //! Deny-by-default capability persistence. No node transport or consent bypass is exposed.
-use super::storage::Storage;
+use super::{node_credentials::NodeCredentialsService, storage::Storage};
+use icu_normalizer::ComposingNormalizer;
+use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::LazyLock};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NodeCapability {
@@ -74,6 +76,34 @@ pub struct NodePermissionRecord {
     pub last_seen_at: String,
     pub permissions: NodePermissions,
 }
+pub(crate) enum PairedNodeReservation {
+    Registered,
+    Forbidden,
+    NameTaken,
+}
+
+pub(crate) fn normalize_device_name(value: &str) -> String {
+    // ECMAScript whitespace: Unicode space separators, line terminators and BOM.
+    static WHITESPACE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[\p{Zs}\t-\r\x{2028}\x{2029}\x{FEFF}]+").expect("device name whitespace")
+    });
+    let normalized = ComposingNormalizer::new_nfkc().normalize(value);
+    WHITESPACE
+        .replace_all(&normalized, " ")
+        .trim_matches(' ')
+        .to_owned()
+}
+
+pub(crate) fn is_allowed_device_name(name: &str) -> bool {
+    static DISALLOWED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\p{C}|^(?:gateway|mobile|desktop \((?:win32|win64|windows|macintel|macppc|mac68k|macos|darwin|linux(?: [^)]+)?|x11)?\))$")
+            .expect("reserved device names")
+    });
+    !name.is_empty()
+        && name.encode_utf16().count() <= 64
+        && !DISALLOWED.is_match(&name.to_lowercase())
+}
+
 pub struct NodePermissionsService<'a> {
     storage: Option<Storage<'a>>,
 }
@@ -128,6 +158,47 @@ impl<'a> NodePermissionsService<'a> {
         }
         transaction.commit()
     }
+    /// Refreshes only an existing paired node. Authorization, name reservation
+    /// and the metadata write share an immediate transaction. Grants are independent.
+    pub(crate) fn reserve_paired_node(
+        &self,
+        hello: &NodeHello,
+        token: &str,
+        user_id: &str,
+    ) -> rusqlite::Result<PairedNodeReservation> {
+        let storage = self.storage.as_ref().ok_or(rusqlite::Error::InvalidQuery)?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            storage.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let resolved = NodeCredentialsService::new(Some(&transaction)).resolve_active(token)?;
+        if !resolved
+            .is_some_and(|identity| identity.node_id == hello.id && identity.user_id == user_id)
+        {
+            return Ok(PairedNodeReservation::Forbidden);
+        }
+        if let Some(name) = &hello.name {
+            let key = name.to_lowercase();
+            let mut query = transaction.prepare(
+                "SELECT name FROM nodes WHERE user_id=? AND node_id<>? AND name IS NOT NULL",
+            )?;
+            for name in
+                query.query_map(params![user_id, hello.id], |row| row.get::<_, String>(0))?
+            {
+                if normalize_device_name(&name?).to_lowercase() == key {
+                    return Ok(PairedNodeReservation::NameTaken);
+                }
+            }
+        }
+        let now = storage.now()?;
+        transaction.execute(
+            "UPDATE nodes SET name=?,platform=?,role=?,last_seen_at=?,updated_at=? WHERE node_id=? AND user_id=?",
+            params![hello.name, hello.platform, hello.role, now, now, hello.id, user_id],
+        )?;
+        transaction.commit()?;
+        Ok(PairedNodeReservation::Registered)
+    }
+
     pub fn is_granted(&self, node: &str, capability: NodeCapability) -> bool {
         self.storage.as_ref().and_then(|s| {
             s.db.query_row(

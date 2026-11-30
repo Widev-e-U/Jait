@@ -4,6 +4,16 @@
 //! contract complete: resource subscriptions fail closed unless authorization is
 //! integrated, and transport, node lifecycle and client parity remain open.
 //! Dispatcher cancellation depends on the injected implementation honoring drop.
+use crate::{
+    runtime::node_ws::GATEWAY_NODE_ID,
+    services::{
+        node_permissions::{is_allowed_device_name, normalize_device_name},
+        node_state_manager::{
+            CapabilityUpdate, NODE_PROTOCOL_VERSION, NodePlatform, NodeRole, NodeState,
+            UpsertNodeInput,
+        },
+    },
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{Map, Value, json};
 use std::{
@@ -960,9 +970,20 @@ pub enum NodeForget {
     NotFound,
 }
 
-/// Node capability grants over the socket: `nodes.list`, `nodes.get`, `nodes.update-permissions`
-/// and `nodes.forget`. Every method blocks; call off the runtime.
+/// Node registration and capability grants over the socket. Run methods that consult the database
+/// off the runtime.
 pub trait WsNodeControl: Send + Sync {
+    /// Validate and persist on the database lane, then publish before the next mutation on that lane.
+    fn register_paired(
+        &self,
+        token: String,
+        user_id: String,
+        node: UpsertNodeInput,
+        publish: Box<dyn FnOnce(UpsertNodeInput) -> bool + Send>,
+    ) -> Result<bool, &'static str>;
+    /// In-memory registry operations. They must never wait on the database lane.
+    fn publish_paired(&self, node: UpsertNodeInput) -> Option<NodeState>;
+    fn disconnect_client(&self, client_id: &str) -> Vec<NodeState>;
     /// Mirrors the reference `canAccessNode`: the gateway belongs to its owner, any other node to
     /// the owner of its credential. A failed lookup denies.
     fn can_access(&self, user: &str, node_id: &str) -> bool;
@@ -1848,6 +1869,13 @@ impl WsHub {
 
     fn clear_authentication(&self, client_id: &str, force_generation: bool) {
         let mut inner = self.inner.lock().expect("hub state");
+        if inner
+            .clients
+            .get(client_id)
+            .is_some_and(|client| client.node.is_some())
+        {
+            self.disconnect_registered_nodes(&mut inner, client_id);
+        }
         if let Some(client) = inner.clients.get_mut(client_id) {
             if force_generation || client.authenticated {
                 client.generation = client.generation.wrapping_add(1);
@@ -1907,6 +1935,7 @@ impl WsHub {
     /// Disconnect active sockets for credentials just revoked by the owner.
     pub(crate) fn revoke_node_connections(&self, node_id: &str) {
         let mut inner = self.inner.lock().expect("hub state");
+        let mut revoked = Vec::new();
         for client in inner.clients.values_mut() {
             if let Some((_, node)) = &client.node
                 && node.node_id == node_id
@@ -1915,7 +1944,11 @@ impl WsHub {
                 client.authenticated = false;
                 client.generation = client.generation.wrapping_add(1);
                 let _ = disconnect.send(());
+                revoked.push(client.id.clone());
             }
+        }
+        for id in revoked {
+            self.disconnect_registered_nodes(&mut inner, &id);
         }
     }
 
@@ -1929,7 +1962,43 @@ impl WsHub {
     }
 
     fn unregister(&self, id: &str) {
-        self.inner.lock().expect("hub state").clients.remove(id);
+        let mut inner = self.inner.lock().expect("hub state");
+        inner.clients.remove(id);
+        self.disconnect_registered_nodes(&mut inner, id);
+    }
+
+    fn disconnect_registered_nodes(&self, inner: &mut HubInner, id: &str) {
+        if let Some(nodes) = &self.config.nodes {
+            for node in nodes.disconnect_client(id) {
+                Self::enqueue_node_event(
+                    inner,
+                    envelope(
+                        "node.disconnected",
+                        Some(""),
+                        json!({"nodeId": node.id, "node": node}),
+                    ),
+                );
+            }
+        }
+    }
+
+    /// Queue node lifecycle changes in registry order. Delivery still checks each user's generation.
+    fn enqueue_node_event(inner: &mut HubInner, value: Value) {
+        inner.clients.retain(|_, client| {
+            if client.node.is_some() || !Self::credential_current(client) {
+                return true;
+            }
+            client
+                .outbound
+                .try_send(OutboundMessage {
+                    value: value.clone(),
+                    scope: DeliveryScope::Unscoped {
+                        generation: client.generation,
+                        requires_auth: true,
+                    },
+                })
+                .is_ok()
+        });
     }
 
     fn next_id(&self) -> String {
@@ -2312,6 +2381,16 @@ async fn handle_message(
             .get("token")
             .and_then(Value::as_str)
             .unwrap_or_default();
+        if !token.is_empty() {
+            let mut inner = hub.inner.lock().expect("hub state");
+            if inner
+                .clients
+                .get(client_id)
+                .is_some_and(|client| client.node.is_some())
+            {
+                hub.disconnect_registered_nodes(&mut inner, client_id);
+            }
+        }
         let verified = hub
             .config
             .token_verifier
@@ -2418,13 +2497,21 @@ async fn handle_message(
         return Ok(Disposition::Continue);
     }
 
-    // A paired node is not a user socket. Until node transport is wired,
-    // deny all control messages; it must never enter user dispatch.
-    if hub.current_node(client_id).await.is_some() {
-        let _ = hub.send_to_client(
-            client_id,
-            error_envelope(None, "FORBIDDEN", "Node message not supported"),
-        );
+    // Paired sockets can identify their node. They never enter user dispatch.
+    if let Some(current) = hub.current_node(client_id).await {
+        if current && kind == Some("node.hello") {
+            handle_paired_node_hello(
+                hub,
+                client_id,
+                parsed.get("payload").cloned().unwrap_or_default(),
+            )
+            .await;
+        } else {
+            let _ = hub.send_to_client(
+                client_id,
+                error_envelope(None, "FORBIDDEN", "Node message not supported"),
+            );
+        }
         return Ok(Disposition::Continue);
     }
 
@@ -2767,6 +2854,153 @@ async fn handle_message(
         }
     }
     Ok(Disposition::Continue)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PairedNodeHello {
+    id: String,
+    name: Option<Value>,
+    platform: NodePlatform,
+    role: Option<NodeRole>,
+    protocol_version: Option<f64>,
+    app_version: Option<Value>,
+    capabilities: Option<CapabilityUpdate>,
+}
+
+async fn handle_paired_node_hello(hub: &Arc<WsHub>, client_id: &str, payload: Value) {
+    let Some(nodes) = hub.config.nodes.clone() else {
+        return;
+    };
+    let (token, identity, generation) = {
+        let inner = hub.inner.lock().expect("hub state");
+        let Some(client) = inner
+            .clients
+            .get(client_id)
+            .filter(|c| WsHub::credential_current(c))
+        else {
+            return;
+        };
+        let Some((token, identity)) = client.node.clone() else {
+            return;
+        };
+        (token, identity, client.generation)
+    };
+    let forbidden = || {
+        let _ = hub.send_to_client(
+            client_id,
+            error_envelope(Some(""), "NODE_FORBIDDEN", ACCESS_REQUIRED),
+        );
+    };
+    let id = payload
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if id != identity.node_id || id == GATEWAY_NODE_ID {
+        forbidden();
+        return;
+    }
+    let hello: PairedNodeHello = match serde_json::from_value(payload) {
+        Ok(hello) => hello,
+        Err(_) => {
+            let _ = hub.send_to_client(
+                client_id,
+                error_message(Some(""), "Invalid node.hello payload"),
+            );
+            return;
+        }
+    };
+    let registration_error = |id: &str, name: &str, code: &str| {
+        let _ = hub.send_to_client(
+            client_id,
+            envelope(
+                "node.registration",
+                Some(""),
+                json!({"id": id, "name": name, "ok": false, "code": code}),
+            ),
+        );
+    };
+    let name = normalize_device_name(
+        hello
+            .name
+            .as_ref()
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    );
+    if !is_allowed_device_name(&name) {
+        registration_error(&hello.id, &name, "INVALID_DEVICE_NAME");
+        return;
+    }
+    let role = hello.role.unwrap_or(NodeRole::Remote);
+    if role == NodeRole::Gateway {
+        forbidden();
+        return;
+    }
+    static APP_VERSION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^[0-9]+\.[0-9]+\.[0-9]+$").expect("node app version")
+    });
+    let app_version = hello
+        .app_version
+        .as_ref()
+        .and_then(Value::as_str)
+        .filter(|version| APP_VERSION.is_match(version))
+        .map(str::to_owned);
+    let node = UpsertNodeInput {
+        id: hello.id.clone(),
+        name: name.clone(),
+        platform: hello.platform,
+        role,
+        client_id: client_id.to_owned(),
+        is_gateway: Some(false),
+        protocol_version: Some(
+            hello
+                .protocol_version
+                .unwrap_or(f64::from(NODE_PROTOCOL_VERSION)),
+        ),
+        app_version,
+        capabilities: hello.capabilities,
+    };
+    let publication_hub = hub.clone();
+    let publication_nodes = nodes.clone();
+    let reservation_nodes = nodes.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        reservation_nodes.register_paired(
+            token,
+            identity.user_id,
+            node,
+            Box::new(move |node| {
+                let mut inner = publication_hub.inner.lock().expect("hub state");
+                if inner.stopped
+                    || !inner.clients.get(&node.client_id).is_some_and(|client| {
+                        WsHub::credential_current(client)
+                            && client.generation == generation
+                            && client.node.is_some()
+                    })
+                {
+                    return false;
+                }
+                let Some(node) = publication_nodes.publish_paired(node) else {
+                    return false;
+                };
+                WsHub::enqueue_node_event(
+                    &mut inner,
+                    envelope("node.updated", Some(""), json!(node)),
+                );
+                true
+            }),
+        )
+    })
+    .await;
+    match result {
+        Ok(Ok(true)) => broadcast_node_permissions(
+            hub,
+            tokio::task::spawn_blocking(move || nodes.snapshot()).await,
+        ),
+        Ok(Ok(false)) => {}
+        Ok(Err("NODE_FORBIDDEN")) => forbidden(),
+        Ok(Err(code)) => registration_error(&hello.id, &name, code),
+        Err(_) => registration_error(&hello.id, &name, "DEVICE_REGISTRATION_FAILED"),
+    }
 }
 
 /// `nodes.list`, `nodes.get`, `nodes.update-permissions` and `nodes.forget`, mirroring the reference
