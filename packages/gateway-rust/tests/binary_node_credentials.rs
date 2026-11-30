@@ -375,11 +375,10 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         200
     );
     for socket in [&mut revoked_upgrade, &mut revoked_message] {
-        node_ws_send(socket, json!({"type":"subscribe", "sessionId":"other"})).await;
-        assert_eq!(
-            node_ws_read(socket).await["payload"]["code"],
-            "UNAUTHORIZED"
-        );
+        let close = node_ws_read_frame(socket).await;
+        assert_eq!(close.opcode, jait_gateway::ws::OpCode::Close);
+        assert_eq!(close.close_code(), Some(4001));
+        assert_eq!(&close.payload[2..], b"Node credential revoked");
     }
     assert!(service.resolve(credential).unwrap().is_none());
     assert!(service.resolve(second).unwrap().is_none());
@@ -567,15 +566,18 @@ async fn node_ws_connect(base: &str, token: Option<&str>) -> tokio::net::TcpStre
     stream
 }
 async fn node_ws_read(socket: &mut tokio::net::TcpStream) -> Value {
-    let frame = tokio::time::timeout(
+    let frame = node_ws_read_frame(socket).await;
+    serde_json::from_str(frame.text().unwrap()).unwrap()
+}
+async fn node_ws_read_frame(socket: &mut tokio::net::TcpStream) -> jait_gateway::ws::Frame {
+    tokio::time::timeout(
         Duration::from_secs(5),
         jait_gateway::ws::read_frame(socket, 1 << 20),
     )
     .await
     .unwrap()
     .unwrap()
-    .unwrap();
-    serde_json::from_str(frame.text().unwrap()).unwrap()
+    .unwrap()
 }
 async fn node_ws_send(socket: &mut tokio::net::TcpStream, value: Value) {
     jait_gateway::ws::write_client_frame(

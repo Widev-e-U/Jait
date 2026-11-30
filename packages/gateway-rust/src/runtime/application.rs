@@ -397,7 +397,7 @@ pub struct Application {
     _database_admission: DatabaseAdmission,
     store_supervisor: Option<StoreOwner>,
     ws_transport: Option<crate::runtime::ws_transport::WsTransport>,
-    repository_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
+    ws_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
     nodes: Arc<crate::runtime::node_ws::ComposedNodes>,
     consent: Option<crate::security::consent_manager::ConsentManager>,
     /// WebSocket `consent.approve` / `consent.reject` handler: the composed HTTP consent
@@ -629,9 +629,9 @@ impl Application {
             gateway_node_platform(),
         ));
         let filesystem_nodes = Arc::new(GatewayFilesystemNodes::default());
-        let repository_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>> = Arc::new(Mutex::new(None));
+        let ws_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>> = Arc::new(Mutex::new(None));
         let question_observer = |kind: &'static str| {
-            let hub = repository_hub.clone();
+            let hub = ws_hub.clone();
             Arc::new(
                 move |request: crate::services::input_requests::InputRequest| {
                     if let Some(owner) =
@@ -671,7 +671,7 @@ impl Application {
             (None, false) => None,
         };
         let repository_events: crate::routes::repositories::RepositoryEventSink = {
-            let hub = repository_hub.clone();
+            let hub = ws_hub.clone();
             Arc::new(move |owner, kind, payload| {
                 if let Ok(slot) = hub.lock()
                     && let Some(hub) = slot.as_ref()
@@ -681,7 +681,7 @@ impl Application {
             })
         };
         let thread_events: crate::routes::threads::ThreadEventSink = {
-            let hub = repository_hub.clone();
+            let hub = ws_hub.clone();
             Arc::new(move |kind: &str, payload: serde_json::Value| {
                 if let Ok(slot) = hub.lock()
                     && let Some(hub) = slot.as_ref()
@@ -691,7 +691,7 @@ impl Application {
             })
         };
         let session_events: crate::routes::chat::SessionEventSink = {
-            let hub = repository_hub.clone();
+            let hub = ws_hub.clone();
             Arc::new(
                 move |owner: &str, session: &str, kind: &str, payload: serde_json::Value| {
                     if let Ok(slot) = hub.lock()
@@ -731,7 +731,7 @@ impl Application {
         );
         sessions.runtime = Arc::new(SessionRuntimeAdapter {
             chat: chat.clone(),
-            hub: repository_hub.clone(),
+            hub: ws_hub.clone(),
         });
         let health = HealthState::new(config.health, HealthSnapshot::default());
         let terminals = composed_terminal_routes(auth.clone(), &config.project_root);
@@ -758,7 +758,7 @@ impl Application {
             crate::routes::projects::ProjectCollectionRoutes::new(auth.clone());
         project_collection.events = Some(repository_events.clone());
         project_collection.project_events = Some({
-            let hub = repository_hub.clone();
+            let hub = ws_hub.clone();
             Arc::new(move |owner, kind, payload| {
                 if let Ok(slot) = hub.lock()
                     && let Some(hub) = slot.as_ref()
@@ -840,7 +840,7 @@ impl Application {
             ))
             .merge(projects.router())
             .merge(project_collection.router())
-            .merge(crate::routes::node_credentials::NodeCredentialRoutes { auth: auth.clone() }.router())
+            .merge(crate::routes::node_credentials::NodeCredentialRoutes { auth: auth.clone(), hub: ws_hub.clone() }.router())
             .merge(
                 ThreadRoutes::with_provider_check(auth.clone(), {
                     let registry = provider_registry.clone();
@@ -953,7 +953,7 @@ impl Application {
                     }
                     Ok(())
                 });
-                let hub = repository_hub.clone();
+                let hub = ws_hub.clone();
                 routes.on_change = Arc::new(move |owner, state| {
                     if let Ok(slot) = hub.lock()
                         && let Some(hub) = slot.as_ref()
@@ -1171,7 +1171,7 @@ impl Application {
                 _database_owner: database_owner,
                 store_supervisor: None,
                 ws_transport: None,
-                repository_hub,
+                ws_hub,
                 nodes,
                 consent: settings_chat.then_some(consent),
                 consent_decisions,
@@ -1283,7 +1283,7 @@ impl Application {
             crate::runtime::consent_ws::spawn(consent.clone(), transport.hub())?;
         }
         *self
-            .repository_hub
+            .ws_hub
             .lock()
             .map_err(|_| "repository hub lock poisoned")? = Some(transport.hub());
         self.gateway.mount_websocket(transport.clone());

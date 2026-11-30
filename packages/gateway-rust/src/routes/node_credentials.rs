@@ -11,15 +11,18 @@ use axum::{
     routing::post,
 };
 use serde_json::json;
+use std::sync::{Arc, Mutex};
 
 use crate::{
     routes::auth::{self, AuthState},
     services::node_credentials::NodeCredentialsService,
+    ws::WsHub,
 };
 
 #[derive(Clone)]
 pub struct NodeCredentialRoutes {
     pub auth: AuthState,
+    pub hub: Arc<Mutex<Option<Arc<WsHub>>>>,
 }
 
 impl NodeCredentialRoutes {
@@ -89,12 +92,17 @@ async fn revoke(
         Ok(user) => user,
         Err(response) => return *response,
     };
+    let hub = state.hub;
     let result = state
         .auth
         .with_database(move |db| {
-            NodeCredentialsService::new(Some(db))
-                .revoke(&id, &user.id)
-                .map_err(Into::into)
+            let revoked = NodeCredentialsService::new(Some(db)).revoke(&id, &user.id)?;
+            // Notify on the same database worker after commit so credential issue and
+            // resolution cannot overtake the live invalidation.
+            if revoked && let Some(hub) = hub.lock().expect("websocket hub slot").as_ref() {
+                hub.revoke_node_connections(&id);
+            }
+            Ok(revoked)
         })
         .await;
     match result {

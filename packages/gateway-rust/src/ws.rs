@@ -1020,7 +1020,7 @@ struct ClientEntry {
     terminals: HashSet<String>,
     generation: u64,
     outbound: mpsc::Sender<OutboundMessage>,
-    _disconnect: oneshot::Sender<()>,
+    disconnect: Option<oneshot::Sender<()>>,
     dropped: u64,
     #[allow(dead_code, reason = "Staged migration code has no runtime caller yet")]
     connected_at: Instant,
@@ -1786,16 +1786,20 @@ impl WsHub {
             (client.generation, client.outbound.clone())
         };
         let identity = authority.resolve_node(token).await?;
-        let mut inner = self.inner.lock().expect("hub state");
-        let client = inner.clients.get_mut(client_id)?;
-        if client.generation != generation || !client.outbound.same_channel(&sender) {
-            return None;
-        }
         let user_id = identity.user_id.clone();
-        client.node = Some((token.to_owned(), identity));
-        client.authenticated = true;
-        client.expires_at = u64::MAX;
-        Some(user_id)
+        {
+            let mut inner = self.inner.lock().expect("hub state");
+            let client = inner.clients.get_mut(client_id)?;
+            if client.generation != generation || !client.outbound.same_channel(&sender) {
+                return None;
+            }
+            client.node = Some((token.to_owned(), identity));
+            client.authenticated = true;
+            client.expires_at = u64::MAX;
+        }
+        // A revoke can commit after resolution and before the socket records its
+        // identity. Recheck after publishing so it cannot miss the close signal.
+        (self.current_node(client_id).await == Some(true)).then_some(user_id)
     }
 
     async fn current_node(&self, client_id: &str) -> Option<bool> {
@@ -1811,7 +1815,8 @@ impl WsHub {
         };
         let inner = self.inner.lock().expect("hub state");
         Some(inner.clients.get(client_id).is_some_and(|client| {
-            client.generation == generation
+            client.authenticated
+                && client.generation == generation
                 && client.outbound.same_channel(&sender)
                 && client.node.as_ref() == Some(&(token, identity.clone()))
                 && resolved.as_ref() == Some(&identity)
@@ -1891,12 +1896,36 @@ impl WsHub {
                 terminals: HashSet::new(),
                 generation: 0,
                 outbound,
-                _disconnect: disconnect,
+                disconnect: Some(disconnect),
                 dropped: 0,
                 connected_at: Instant::now(),
             },
         );
         receiver
+    }
+
+    /// Disconnect active sockets for credentials just revoked by the owner.
+    pub(crate) fn revoke_node_connections(&self, node_id: &str) {
+        let mut inner = self.inner.lock().expect("hub state");
+        for client in inner.clients.values_mut() {
+            if let Some((_, node)) = &client.node
+                && node.node_id == node_id
+                && let Some(disconnect) = client.disconnect.take()
+            {
+                client.authenticated = false;
+                client.generation = client.generation.wrapping_add(1);
+                let _ = disconnect.send(());
+            }
+        }
+    }
+
+    fn node_connection_revoked(&self, id: &str) -> bool {
+        self.inner
+            .lock()
+            .expect("hub state")
+            .clients
+            .get(id)
+            .is_some_and(|client| client.disconnect.is_none())
     }
 
     fn unregister(&self, id: &str) {
@@ -2166,6 +2195,13 @@ impl WsHub {
             }
         }
 
+        if self.node_connection_revoked(&client_id) {
+            let _ = tokio::time::timeout(
+                CLOSE_WRITE_TIMEOUT,
+                write_close(&mut writer, CLOSE_UNAUTHORIZED, "Node credential revoked"),
+            )
+            .await;
+        }
         drop(guard);
         let _ = tokio::time::timeout(Duration::from_secs(5), writer.shutdown()).await;
         Ok(())

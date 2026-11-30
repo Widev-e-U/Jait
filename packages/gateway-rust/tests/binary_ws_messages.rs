@@ -290,6 +290,95 @@ impl WsClient {
 }
 
 #[tokio::test]
+async fn revoking_node_credentials_disconnects_only_that_nodes_sockets() {
+    use jait_gateway::ws::{OpCode, read_frame};
+
+    let gateway = Gateway::start();
+    let client = http_client();
+    let owner = register(&client, &gateway.base, "owner", None).await;
+    let other = register_invited(&client, &gateway.base, &owner).await;
+    // Pairing is separate from credential issuance. Seed two registered and owned nodes.
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.execute_batch(
+        "INSERT INTO nodes(node_id,first_seen_at,last_seen_at,created_at,updated_at,user_id)
+         SELECT 'paired-' || username,'now','now','now','now',id FROM users",
+    )
+    .unwrap();
+    drop(db);
+
+    let owner_path = "/api/nodes/paired-owner/credential";
+    let owner_credential = post_json(&client, &gateway.base, owner_path, &owner, json!({})).await;
+    let other_credential = post_json(
+        &client,
+        &gateway.base,
+        "/api/nodes/paired-other/credential",
+        &other,
+        json!({}),
+    )
+    .await;
+    let owner_token = owner_credential["credential"].as_str().unwrap();
+    let mut paired = WsClient::connect(&gateway.base, owner_token).await;
+    let mut other_paired = WsClient::connect(
+        &gateway.base,
+        other_credential["credential"].as_str().unwrap(),
+    )
+    .await;
+    let mut owner_socket = WsClient::connect(&gateway.base, &owner).await;
+    for socket in [&mut paired, &mut other_paired, &mut owner_socket] {
+        let welcome = socket.until("session.created", WAIT).await.unwrap();
+        assert_eq!(welcome["payload"]["authenticated"], true);
+    }
+
+    let url = format!("{}{owner_path}", gateway.base);
+    assert_eq!(
+        client
+            .delete(&url)
+            .bearer_auth(&other)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    paired.send(json!({"type":"nodes.list"})).await;
+    let denied = paired.until("error", WAIT).await.unwrap();
+    assert_eq!(denied["payload"]["code"], "FORBIDDEN");
+
+    assert_eq!(
+        client
+            .delete(&url)
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let close = tokio::time::timeout(WAIT, read_frame(&mut paired.0, 1 << 20))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(close.opcode, OpCode::Close);
+    assert_eq!(close.close_code(), Some(4001));
+    assert_eq!(&close.payload[2..], b"Node credential revoked");
+
+    let mut rejected = WsClient::connect(&gateway.base, owner_token).await;
+    let error = rejected.until("error", WAIT).await.unwrap();
+    assert_eq!(error["payload"]["code"], "UNAUTHORIZED");
+    other_paired.send(json!({"type":"nodes.list"})).await;
+    let denied = other_paired.until("error", WAIT).await.unwrap();
+    assert_eq!(denied["payload"]["code"], "FORBIDDEN");
+    owner_socket.send(json!({"type":"nodes.list"})).await;
+    assert!(
+        owner_socket
+            .until("nodes.permissions", WAIT)
+            .await
+            .is_some()
+    );
+}
+
+#[tokio::test]
 async fn subscribe_and_resource_messages_are_scoped_through_the_binary() {
     let gateway = Gateway::start();
     let client = http_client();
