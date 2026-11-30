@@ -2121,6 +2121,49 @@ async fn halt_cancels_only_the_owners_thread_leases() {
 }
 
 #[tokio::test]
+async fn thread_start_rolls_back_status_when_the_activity_insert_fails() {
+    let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
+    fixture
+        .auth
+        .with_database(|db| {
+            db.execute_batch(
+                "INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,status,created_at,updated_at)
+                 VALUES ('thread','owner','session','test','test','idle','now','now');
+                 CREATE TRIGGER reject_thread_activity BEFORE INSERT ON agent_thread_activities
+                 BEGIN SELECT RAISE(ABORT, 'activity insert failed'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let start = || {
+        fixture
+            .post("/api/threads/thread/start")
+            .json(&json!({"message":"start"}))
+    };
+    assert_eq!(
+        start().send().await.unwrap().status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert!(!fixture.factory.provider.started.load(Ordering::SeqCst));
+    let status: String = fixture
+        .auth
+        .with_database(|db| {
+            db.execute_batch("DROP TRIGGER reject_thread_activity")?;
+            Ok(db.query_row(
+                "SELECT status FROM agent_threads WHERE id = 'thread'",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(status, "idle");
+    assert_eq!(start().send().await.unwrap().status(), StatusCode::OK);
+    fixture.finish().await;
+}
+
+#[tokio::test]
 async fn halt_interrupts_running_thread_and_resume_allows_another_turn() {
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
     fixture.auth.with_database(|db| {

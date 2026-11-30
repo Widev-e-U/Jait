@@ -1695,13 +1695,14 @@ async fn write_thread_status(
 ) -> Result<(), ()> {
     let (id, error) = (id.to_owned(), error.map(str::to_owned));
     let payload = auth.with_database(move |db| {
+        let transaction = db.unchecked_transaction()?;
         let now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
         let guard = if guarded {
             " AND status IS NOT 'interrupted'"
         } else {
             ""
         };
-        let changed = db.execute(
+        let changed = transaction.execute(
             &format!(
                 "UPDATE agent_threads SET status = ?2, error = ?3, \
                  completed_at = CASE WHEN ?2 IN ('completed','error','interrupted') THEN {now} ELSE NULL END, \
@@ -1713,7 +1714,7 @@ async fn write_thread_status(
             return Ok::<_, DbError>(None);
         }
         if let Some((kind, summary, payload)) = activity {
-            db.execute(
+            transaction.execute(
                 &format!(
                     "INSERT INTO agent_thread_activities (id, thread_id, kind, summary, payload, created_at) \
                      VALUES (?1, ?2, ?3, ?4, ?5, {now})"
@@ -1727,12 +1728,9 @@ async fn write_thread_status(
                 ],
             )?;
         }
-        Ok::<_, DbError>(Some(thread_status_event(
-            db,
-            &id,
-            status,
-            error.as_deref(),
-        )?))
+        let payload = thread_status_event(&transaction, &id, status, error.as_deref())?;
+        transaction.commit()?;
+        Ok::<_, DbError>(Some(payload))
     })
     .await
     .map_err(|_| ())?;
@@ -1742,9 +1740,7 @@ async fn write_thread_status(
     Ok(())
 }
 
-/// Runs one agent turn for a thread on its session, through the same provider, tool and consent
-/// path as `/api/chat`. The response returns once the turn is admitted; progress and the outcome
-/// reach clients through the thread status, its activities and the session event stream.
+/// Authenticates the thread turn request and decodes its message.
 async fn thread_turn(
     state: ChatRoutes,
     id: String,
@@ -1769,6 +1765,19 @@ async fn thread_turn(
         };
         value["message"].as_str().unwrap_or_default().to_owned()
     };
+    admit_thread_turn(state, user, id, action, message).await
+}
+
+/// Admits one turn on the owned thread's session through the same provider, tool and consent
+/// path as `/api/chat`. The result acknowledges admission. Progress and the outcome reach
+/// clients through the thread status, its activities and the session event stream.
+async fn admit_thread_turn(
+    state: ChatRoutes,
+    user: AuthUser,
+    id: String,
+    action: ThreadAction,
+    message: String,
+) -> Response {
     if message.trim().is_empty() || message.len() > 32 * 1024 {
         return response(
             400,
