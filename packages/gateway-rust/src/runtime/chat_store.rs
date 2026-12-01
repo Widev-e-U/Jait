@@ -162,8 +162,15 @@ impl ThreadActivity {
             return Err("Provider event does not match the thread session".into());
         }
         if event_type == "activity" {
-            let kind = "usage_update";
-            let activity = append_committed_activity(db, &self.id, kind, kind, &event["payload"])?;
+            let kind = event["kind"]
+                .as_str()
+                .ok_or("Missing provider activity kind")?;
+            let summary = event["summary"]
+                .as_str()
+                .ok_or("Missing provider activity summary")?;
+            let activity =
+                append_committed_activity(db, &self.id, kind, summary, &event["payload"])?;
+            event["summary"] = activity["summary"].clone();
             event["payload"] = activity["payload"].clone();
             return Ok((
                 json!({"threadId":self.id,"event":event,"activity":activity}),
@@ -389,7 +396,9 @@ impl SqliteTurnStore {
             Some("tool_start" | "tool.start") => Some("tool.start"),
             Some("tool_result" | "tool.result") => Some("tool.result"),
             Some("tool.approval-required") => Some("tool.approval-required"),
-            Some("activity") if event["kind"] == "usage_update" => Some("activity"),
+            Some("activity") if matches!(event["kind"].as_str(), Some("plan" | "usage_update")) => {
+                Some("activity")
+            }
             _ => None,
         };
         let thread_activity = self.thread_activity.clone().zip(thread_event_type);

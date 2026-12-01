@@ -2098,6 +2098,8 @@ while IFS= read -r line; do
         continue
       fi
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"usage_update","used":123,"size":456}}}'
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"plan","entries":[{"content":"Inspect fixture","priority":"high","status":"in_progress"},{"content":"Record findings","priority":"low","status":"pending"}]}}}'
+      printf '%s%08100d%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"plan","entries":[{"content":"' 0 '","priority":"low","status":"pending"}]}}}'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"inspect-1","kind":"other","title":"Inspect fixture","status":"in_progress","rawInput":{"fixture":"sample"}}}}\n'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"inspect-1","status":"completed","rawOutput":{"found":true,"items":[{"id":1,"title":"Inspect fixture","status":"completed","extra":"ignored"}]}}}}\n'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"inspect-2","kind":"other","title":"Inspect missing fixture","status":"in_progress"}}}\n'
@@ -2235,7 +2237,7 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
         .iter()
         .position(|activity| activity["event"]["type"] == "tool.start")
         .expect("Tool start activity missing");
-    assert!(usage_index < first_tool_index);
+    assert_eq!(first_tool_index, usage_index + 3);
     let usage = &activities[usage_index];
     let usage_payload = json!({"sessionUpdate":"usage_update","used":123,"size":456});
     assert_eq!(
@@ -2245,6 +2247,36 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
     );
     assert_eq!(usage["activity"]["kind"], "usage_update");
     assert_eq!(usage["activity"]["payload"], usage_payload);
+    let plan = &activities[usage_index + 1];
+    let long_plan = &activities[usage_index + 2];
+    let truncated = "… [truncated by Jait]";
+    for (activity, summary, payload) in [
+        (
+            plan,
+            "[in_progress] Inspect fixture\n[pending] Record findings".into(),
+            json!([
+                {"content":"Inspect fixture","priority":"high","status":"in_progress"},
+                {"content":"Record findings","priority":"low","status":"pending"},
+            ]),
+        ),
+        (
+            long_plan,
+            format!(
+                "[pending] {}{truncated}",
+                "0".repeat(7_990 - truncated.len())
+            ),
+            json!([{"content":"0".repeat(8_100),"priority":"low","status":"pending"}]),
+        ),
+    ] {
+        assert_eq!(
+            activity["event"],
+            json!({"type":"activity","sessionId":session,"kind":"plan",
+                "summary":summary,"payload":payload})
+        );
+        assert_eq!(activity["activity"]["kind"], "plan");
+        assert_eq!(activity["activity"]["summary"], summary);
+        assert_eq!(activity["activity"]["payload"], payload);
+    }
     let completion = activities.last().unwrap();
     assert_eq!(
         completion["event"],
@@ -2309,7 +2341,12 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
     assert_eq!(status, 200, "{saved}");
     let saved = saved["activities"].as_array().unwrap();
     assert_eq!(saved.first(), Some(&completion["activity"]));
-    assert!(saved.contains(&usage["activity"]));
+    assert!(saved.windows(4).any(|entries| {
+        entries[0] == activities[first_tool_index]["activity"]
+            && entries[1] == long_plan["activity"]
+            && entries[2] == plan["activity"]
+            && entries[3] == usage["activity"]
+    }));
     assert!(
         saved
             .windows(2)
