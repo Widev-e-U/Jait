@@ -519,30 +519,30 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 
 Every background site in the Node gateway source is listed in tooling/services-inventory.mjs: the composition-root starts in index.ts and server.ts, the Fastify readiness hooks that start or recover services, each setInterval, each self re-arming timer and each literal loop. A site that is per request or per tool call is listed under reviewed timers, not as a service. Reviewed Rust composition points establish that a service runs. A mapped test must observe the service in the production binary. Keyword hints carry no coverage credit.
 
-- `primaryLink` (service) — missing; Rust keyword hint present; Node: index.ts:177 primaryLink.start, index.ts:1592 primaryLink.start
+- `primaryLink` (service) — missing; Rust keyword hint present; Node: index.ts:177 primaryLink.start, index.ts:1594 primaryLink.start
 - `threadRestartRecovery` (boot-task) — missing; Rust keyword hint present; Node: index.ts:211 threadService.queueRestartRecovery
 - `emailInboxRefresh` (service) — missing; Rust keyword hint present; Node: index.ts:230 emailService.startInboxRefresh, services/email/service.ts:73 setInterval
 - `projectWatcher` (service) — missing; Rust keyword hint present; Node: index.ts:379 projectWatcher.watch
 - `scheduler` (service) — native-tested; Rust keyword hint present; Node: index.ts:876 scheduler.start, scheduler/service.ts:280 setInterval; Rust: runtime/application.rs; tests: tests/binary_jobs_routes.rs::jobs_routes_through_the_binary
 - `meetingJobs` (service) — native-tested; Rust keyword hint present; Node: routes/meeting-recordings.ts:48 jobs.start; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary
-- `planRunRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: server.ts:391 orchestration.recoverAfterRestart; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary
+- `planRunRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: server.ts:397 orchestration.recoverAfterRestart; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary
 - `teamChatRecovery` (service) — missing; Rust keyword hint absent; Node: routes/team-chat.ts:139 service.recover
 - `chatLoopRecovery` (service) — missing; Rust keyword hint absent; Node: routes/chat.ts:2987 wakeLoop
 - `threadReviewSync` (service) — missing; Rust keyword hint present; Node: index.ts:877 threadReviewSync.start, services/thread-review-sync.ts:37 setInterval
-- `wsHub` (service) — missing; Rust keyword hint present; Node: index.ts:1543 ws.start, ws.ts:273 setInterval
-- `databaseRetention` (service) — missing; Rust keyword hint present; Node: index.ts:1565 databaseRetention.start, services/database-retention.ts:623 setTimeout
-- `diskJanitor` (service) — missing; Rust keyword hint present; Node: index.ts:1566 diskJanitor.start, services/disk-janitor.ts:291 setTimeout
-- `sandboxMaintenance` (service) — missing; Rust keyword hint absent; Node: index.ts:1570 jaitProvider.startSandboxMaintenance, providers/jait-provider.ts:194 setInterval
-- `channelAutoStart` (service) — missing; Rust keyword hint present; Node: index.ts:1580 channelManager.startEnabled
-- `terminalReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1597 setInterval
-- `browserReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1662 setInterval
+- `wsHub` (service) — missing; Rust keyword hint present; Node: index.ts:1545 ws.start, ws.ts:273 setInterval
+- `databaseRetention` (service) — missing; Rust keyword hint present; Node: index.ts:1567 databaseRetention.start, services/database-retention.ts:623 setTimeout
+- `diskJanitor` (service) — missing; Rust keyword hint present; Node: index.ts:1568 diskJanitor.start, services/disk-janitor.ts:291 setTimeout
+- `sandboxMaintenance` (service) — missing; Rust keyword hint absent; Node: index.ts:1572 jaitProvider.startSandboxMaintenance, providers/jait-provider.ts:194 setInterval
+- `channelAutoStart` (service) — missing; Rust keyword hint present; Node: index.ts:1582 channelManager.startEnabled
+- `terminalReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1599 setInterval
+- `browserReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1664 setInterval
 - `cliSessionIdleReaper` (service) — missing; Rust keyword hint present; Node: providers/session-idle.ts:33 setInterval
 - `browserDevtoolsGrantCleanup` (service) — missing; Rust keyword hint present; Node: routes/browser-devtools.ts:36 setInterval
 - `threadRecoverySweep` (service) — missing; Rust keyword hint present; Node: routes/threads.ts:297 setInterval
 - `teamsReauthFlowPoll` (flow-poll) — missing; Rust keyword hint present; Node: services/bridge-reauth.ts:111 setInterval
 - `messengerConnection` (service) — missing; Rust keyword hint present; Node: services/messenger-service.ts:881 setTimeout
 - `messengerPresence` (service) — missing; Rust keyword hint present; Node: services/messenger-service.ts:1488 setInterval
-- `orchestratorStandby` (service) — missing; Rust keyword hint absent; Node: services/orchestration/orchestrator.ts:624 setInterval
+- `orchestratorStandby` (service) — missing; Rust keyword hint absent; Node: services/orchestration/orchestrator.ts:626 setInterval
 - `providerUpdateChecks` (service) — missing; Rust keyword hint present; Node: services/provider-updates.ts:93 setInterval
 
 ## Reviewed timers and loops (not services)

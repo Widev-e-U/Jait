@@ -8431,7 +8431,7 @@
       "kind": "service",
       "nodeSites": [
         "index.ts:177 primaryLink.start",
-        "index.ts:1592 primaryLink.start"
+        "index.ts:1594 primaryLink.start"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -8511,7 +8511,7 @@
       "name": "planRunRecovery",
       "kind": "boot-task",
       "nodeSites": [
-        "server.ts:391 orchestration.recoverAfterRestart"
+        "server.ts:397 orchestration.recoverAfterRestart"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -8562,7 +8562,7 @@
       "name": "wsHub",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1543 ws.start",
+        "index.ts:1545 ws.start",
         "ws.ts:273 setInterval"
       ],
       "rustKeywordHint": true,
@@ -8574,7 +8574,7 @@
       "name": "databaseRetention",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1565 databaseRetention.start",
+        "index.ts:1567 databaseRetention.start",
         "services/database-retention.ts:623 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -8586,7 +8586,7 @@
       "name": "diskJanitor",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1566 diskJanitor.start",
+        "index.ts:1568 diskJanitor.start",
         "services/disk-janitor.ts:291 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -8598,7 +8598,7 @@
       "name": "sandboxMaintenance",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1570 jaitProvider.startSandboxMaintenance",
+        "index.ts:1572 jaitProvider.startSandboxMaintenance",
         "providers/jait-provider.ts:194 setInterval"
       ],
       "rustKeywordHint": false,
@@ -8610,7 +8610,7 @@
       "name": "channelAutoStart",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1580 channelManager.startEnabled"
+        "index.ts:1582 channelManager.startEnabled"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -8621,7 +8621,7 @@
       "name": "terminalReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1597 setInterval"
+        "index.ts:1599 setInterval"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -8632,7 +8632,7 @@
       "name": "browserReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1662 setInterval"
+        "index.ts:1664 setInterval"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -8709,7 +8709,7 @@
       "name": "orchestratorStandby",
       "kind": "service",
       "nodeSites": [
-        "services/orchestration/orchestrator.ts:624 setInterval"
+        "services/orchestration/orchestrator.ts:626 setInterval"
       ],
       "rustKeywordHint": false,
       "status": "missing",
