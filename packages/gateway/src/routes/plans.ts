@@ -15,7 +15,7 @@ import type { FastifyInstance } from "fastify";
 import { randomUUID } from "node:crypto";
 import type { AppConfig } from "../config.js";
 import type { PlanService, PlanTask } from "../services/plans.js";
-import { newTaskId } from "../services/plans.js";
+import { newTaskId, unmetDependencies } from "../services/plans.js";
 import type { OrchestrationService } from "../services/orchestration/orchestrator.js";
 import { registerPlanRunRoutes } from "./plan-runs.js";
 import type { RepositoryService } from "../services/repositories.js";
@@ -423,6 +423,13 @@ export function registerPlanRoutes(
         return reply.status(409).send({ error: "Task already has a thread" });
       }
 
+      const blockedBy = unmetDependencies(task, plan.tasks);
+      if (blockedBy.length > 0) {
+        return reply.status(409).send({
+          error: `Task depends on ${blockedBy.join(", ")}, which has not completed. Run the plan to respect its order.`,
+        });
+      }
+
       const repo = getOwnedRepo(plan.repoId, user.id);
       if (!assertOwnership(reply, repo, user.id, "Repository not found")) return;
 
@@ -462,7 +469,10 @@ export function registerPlanRoutes(
     const plan = getOwnedPlan(request.params.id, user.id);
     if (!assertOwnership(reply, plan, user.id, "Plan not found")) return;
 
-    const approved = plan.tasks.filter((t) => t.status === "approved" && !t.threadId);
+    // Standalone threads ignore plan order, so dependent tasks wait for a plan run.
+    const approved = plan.tasks.filter(
+      (t) => t.status === "approved" && !t.threadId && unmetDependencies(t, plan.tasks).length === 0,
+    );
     if (approved.length === 0) {
       return reply.status(400).send({ error: "No approved tasks to start" });
     }

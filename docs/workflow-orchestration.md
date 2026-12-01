@@ -252,6 +252,7 @@ A task with `"worker": { "kind": "acp", "providerId": "claude-code" }` runs its 
 - `POST /api/plan-runs/:runId/resume` takes `decisions` for interrupted tasks: `taskId`, `decision` (`retry` or `fail`) and an inspection `note`.
 - The run view also carries `workerSessionId` (`workflow:<runId>`, where the workers' consent prompts appear) and `pendingApprovals` (the prompts the workers wait on now).
 - **Web panel.** The plan dialog (`PlanModal`) has a Runs section for the open plan. It starts a run with a worker count, lists the plan's runs, and shows each task's state, dependencies, worker, attempts and last error, along with the pending approvals, which the owner can approve or refuse. A running run refreshes itself. Cancel is offered while a run is not final. Resume needs a retry or fail choice and a note for each interrupted task, and nothing restarts on a default.
+- **Standalone task threads respect dependencies.** The plan dialog's ▶ button and `POST /api/plans/:id/tasks/:taskId/start` start a single task as an ordinary thread, which knows nothing about plan order. A task whose dependencies have not all completed is refused (HTTP 409) and the dialog shows `after <ids>` instead of ▶. `POST /api/plans/:id/start` skips such tasks, and the dialog hides "Start all" for a plan with dependencies, so that plan runs through **Run workflow**.
 
 ## Chat tools
 

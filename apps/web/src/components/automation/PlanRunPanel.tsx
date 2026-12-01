@@ -342,21 +342,21 @@ export function PlanRunPanel({ planId }: { planId: string }) {
   }
 
   return (
-    <section aria-label="Plan runs" className="max-h-96 shrink-0 space-y-3 overflow-y-auto border-t px-4 py-3">
+    <section aria-label="Plan runs" className="space-y-3 border-t px-4 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-xs font-semibold">Runs</h3>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <label htmlFor={`plan-run-workers-${planId}`} className="text-xs text-muted-foreground">Workers</label>
           <Input
             id={`plan-run-workers-${planId}`}
             type="number"
             min={MIN_WORKERS}
             max={MAX_WORKERS}
-            className="h-7 w-16 text-xs"
+            className="h-9 w-14 text-xs"
             value={maxWorkers}
             onChange={(event) => setMaxWorkers(clampWorkers(Number(event.target.value)))}
           />
-          <Button size="sm" className="h-7 text-xs" disabled={busy} onClick={() => void startRun()}>Start run</Button>
+          <Button size="sm" className="h-9 text-xs" disabled={busy} onClick={() => void startRun()}>Run workflow</Button>
         </div>
       </div>
 

@@ -49,6 +49,15 @@ function hydrate(row: PlanRow): PlanWithTasks {
   return { ...row, tasks: parseTasks(row.tasks) };
 }
 
+/**
+ * Ids of `task`'s dependencies that have not completed yet. A standalone
+ * per-task thread ignores plan ordering, so it may start only when this is empty.
+ */
+export function unmetDependencies(task: PlanTask, tasks: readonly PlanTask[]): string[] {
+  const statusById = new Map(tasks.map((t) => [t.id, t.status]));
+  return (task.dependsOn ?? []).filter((id) => statusById.get(id) !== "completed");
+}
+
 export function newTaskId(): string {
   return uuidv7().slice(-8);
 }
