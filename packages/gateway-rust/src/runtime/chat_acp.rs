@@ -15,6 +15,7 @@ use crate::{
             STRIPPED_ENV_VARS, TransportError, build_child_env, find_reasoning_effort_config,
         },
         codex_event_mapper::ProviderEvent as MappedEvent,
+        contracts::ProviderEvent,
         openai_stream::{EventSink, ParsedStream, StreamFailure},
     },
     security::{
@@ -286,14 +287,30 @@ impl TurnProvider for AcpModel {
                                     result = sink(update.to_value()) => result.map_err(failure)?,
                                 }
                             }
-                            AcpOwnerEvent::Approval(crate::providers::contracts::ProviderEvent::ToolApprovalRequired {
-                                tool, args, request_id, ..
-                            }) => {
+                            AcpOwnerEvent::Approval(approval) => {
+                                let ProviderEvent::ToolApprovalRequired {
+                                    ref tool, ref args, ref request_id, ref session_id,
+                                } = approval else {
+                                    continue;
+                                };
                                 if interrupted {
                                     continue;
                                 }
+                                if session_id != &self.session_id {
+                                    return Err(failure("ACP approval does not match the chat session"));
+                                }
+                                // Commit thread activity before notifying the user through consent.
+                                let event = serde_json::to_value(&approval).map_err(failure)?;
+                                tokio::select! {
+                                    biased;
+                                    _ = cancellation.wait_cancelled() => continue,
+                                    result = sink(event) => result.map_err(failure)?,
+                                }
+                                if cancellation.is_cancelled() {
+                                    continue;
+                                }
                                 let mut preview = Map::new();
-                                preview.insert("args".into(), args);
+                                preview.insert("args".into(), args.clone());
                                 let handle = self.consent.request_consent(RequestConsent {
                                     action_id: request_id.clone(),
                                     tool_name: tool.clone(),
@@ -310,10 +327,9 @@ impl TurnProvider for AcpModel {
                                     timeout_ms: None,
                                 }).map_err(failure)?;
                                 waiting.push(wait_for_acp_consent(
-                                    self.consent.clone(), handle, request_id,
+                                    self.consent.clone(), handle, request_id.clone(),
                                 ));
                             }
-                            AcpOwnerEvent::Approval(_) => {}
                         }
                     }
                 }
@@ -417,7 +433,10 @@ mod tests {
         };
         let entered = Arc::new(tokio::sync::Semaphore::new(0));
         let signal = entered.clone();
-        let sink: EventSink = Arc::new(move |_| {
+        let sink: EventSink = Arc::new(move |event| {
+            if event["type"] == "tool.approval-required" {
+                return Box::pin(async { Ok(()) });
+            }
             signal.add_permits(1);
             Box::pin(std::future::pending())
         });

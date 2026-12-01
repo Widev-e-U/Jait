@@ -463,7 +463,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 Some("tool_start" | "tool_result") => {
                     calls_changed |= apply_tool_frame(&mut calls, &frame)?;
                 }
-                Some("request" | "done") => {}
+                Some("request" | "done" | "tool.approval-required") => {}
                 _ => return Err("Unprojected stream frame".into()),
             }
         }
@@ -593,7 +593,7 @@ fn stream_tail(db: &Connection, session: &str) -> Result<StreamTail, Error> {
                     segments.push(segment);
                 }
             }
-            Some("request" | "done") => {}
+            Some("request" | "done" | "tool.approval-required") => {}
             // Never advance past a frame whose UI effects we cannot reconstruct.
             _ => return Err("Unprojected stream frame".into()),
         }

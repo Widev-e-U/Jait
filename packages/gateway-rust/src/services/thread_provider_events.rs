@@ -200,6 +200,11 @@ pub(crate) fn tool_activity(event: &Value) -> Option<(&'static str, String, Valu
             format!("Using {tool}"),
             payload(event, &["tool", "args", "callId", "parentCallId"]),
         )),
+        "tool.approval-required" => Some((
+            "tool.approval",
+            format!("Approval required: {tool}"),
+            payload(event, &["tool", "args", "requestId"]),
+        )),
         "tool.result" => {
             let ok = event.get("ok").and_then(Value::as_bool).unwrap_or(false);
             Some((
@@ -260,7 +265,6 @@ impl ThreadProviderEvents {
         event: &Value,
     ) -> rusqlite::Result<Option<Value>> {
         let typ = field(event, "type");
-        let tool = field(event, "tool");
         let record = |kind: &str, summary: &str, data: Option<&Value>| {
             append_activity(db, thread_id, kind, summary, data.filter(|v| !v.is_null())).map(Some)
         };
@@ -276,11 +280,6 @@ impl ThreadProviderEvents {
                 self.forget_thread(thread_id);
                 record("session", "Session started", None)
             }
-            "tool.approval-required" => record(
-                "tool.approval",
-                &format!("Approval required: {tool}"),
-                Some(&payload(event, &["tool", "args", "requestId"])),
-            ),
             "message" if field(event, "role") != "user" => record(
                 "message",
                 &js_slice_500(field(event, "content")),

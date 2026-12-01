@@ -2017,11 +2017,19 @@ while IFS= read -r line; do
         *) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id" ;;
       esac ;;
     *'"method":"session/prompt"'*)
+      if [ "$2" = approval ]; then
+        prompt_id=$id
+        printf '%s\n' '{"jsonrpc":"2.0","id":"permission","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{"toolCallId":"inspect-1","title":"Inspect fixture","rawInput":{"fixture":"sample"}},"options":[{"optionId":"yes","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}'
+        continue
+      fi
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"inspect-1","kind":"other","title":"Inspect fixture","status":"in_progress","rawInput":{"fixture":"sample"}}}}\n'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"inspect-1","status":"completed","rawOutput":{"found":true}}}}\n'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"inspect-2","kind":"other","title":"Inspect missing fixture","status":"failed"}}}\n'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ACP answered."}}}}\n'
       printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
+    *'"id":"permission"'*'"optionId":"yes"'*)
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ACP approved."}}}}'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$prompt_id" ;;
   esac
 done
 "#;
@@ -2198,6 +2206,154 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
     assert_eq!(acp_methods(&requests).last(), Some(&"session/prompt"));
     let messages = session_messages(&client, &base, &owner, &session).await;
     assert!(messages.contains("ACP answered."), "{messages}");
+}
+
+#[tokio::test]
+async fn acp_thread_saves_approval_before_consent_and_fences_stopped_requests() {
+    for approve in [true, false] {
+        let gateway = Gateway::start_with(&[(
+            "JAIT_ACP_PROVIDERS",
+            fake_acp_providers("approval").to_string(),
+        )]);
+        let client = client();
+        let base = &gateway.base;
+        let owner = register(&client, base).await;
+        let stranger = register_stranger(&client, base, &owner).await;
+        let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+        let (status, thread) = post_json(
+            &client,
+            base,
+            &owner,
+            "/api/threads",
+            json!({"title":"ACP approvals","providerId":"fake-acp","sessionId":session,
+                "runtimeMode":"supervised"}),
+        )
+        .await;
+        assert_eq!(status, 201, "{thread}");
+        let id = thread["id"].as_str().unwrap();
+        let mut ws = WsClient::connect(base, &owner).await;
+        let mut stranger_socket = WsClient::connect(base, &stranger).await;
+        let (status, body) = post_json(
+            &client,
+            base,
+            &owner,
+            &format!("/api/threads/{id}/start"),
+            json!({"message":"inspect fixture"}),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+
+        let mut approval = None;
+        let deadline = tokio::time::Instant::now() + WAIT;
+        let request = loop {
+            let event = ws
+                .next(
+                    deadline.saturating_duration_since(tokio::time::Instant::now()),
+                    "ACP activity and consent request",
+                )
+                .await
+                .expect("ACP request must appear while the provider waits");
+            let payload = event["payload"].clone();
+            match event["type"].as_str() {
+                Some("thread.activity") if payload["activity"]["kind"] == "tool.approval" => {
+                    assert!(approval.replace(payload).is_none());
+                }
+                Some("consent.required") => break payload,
+                _ => {}
+            }
+        };
+        let approval = approval.expect("thread activity is delivered before consent");
+        assert_eq!(approval["threadId"], id);
+        assert_eq!(approval["event"]["type"], "tool.approval-required");
+        assert_eq!(approval["event"]["sessionId"], session);
+        assert_eq!(
+            approval["activity"]["summary"],
+            "Approval required: Inspect fixture"
+        );
+        assert_eq!(
+            approval["activity"]["payload"],
+            json!({
+                "tool":"Inspect fixture", "args":{"fixture":"sample"},
+                "requestId":request["actionId"],
+            })
+        );
+        let (status, saved) = send_json(
+            client
+                .get(format!("{base}/api/threads/{id}/activities"))
+                .bearer_auth(&owner),
+        )
+        .await;
+        assert_eq!(status, 200, "{saved}");
+        assert!(
+            saved["activities"]
+                .as_array()
+                .unwrap()
+                .contains(&approval["activity"])
+        );
+        assert!(
+            stranger_socket
+                .until("thread.activity", Duration::from_millis(250))
+                .await
+                .is_none()
+        );
+
+        assert!(
+            !session_messages(&client, base, &owner, &session)
+                .await
+                .contains("ACP approved.")
+        );
+        let consent_id = request["id"].as_str().unwrap();
+        let approve_path = format!("/api/consent/{consent_id}/approve");
+        let (status, body) = post_json(&client, base, &stranger, &approve_path, json!({})).await;
+        assert_eq!(status, 404, "{body}");
+        assert!(
+            acp_requests(&gateway.directory)
+                .iter()
+                .all(|event| event["id"] != "permission")
+        );
+        if approve {
+            let (status, body) = post_json(&client, base, &owner, &approve_path, json!({})).await;
+            assert_eq!(status, 200, "{body}");
+            wait_for_status(&client, base, &owner, id, "completed").await;
+            assert!(
+                session_messages(&client, base, &owner, &session)
+                    .await
+                    .contains("ACP approved.")
+            );
+        } else {
+            let (status, body) = post_json(
+                &client,
+                base,
+                &owner,
+                &format!("/api/threads/{id}/stop"),
+                json!({}),
+            )
+            .await;
+            assert_eq!(status, 200, "{body}");
+            let resolved = ws
+                .until("consent.resolved", WAIT)
+                .await
+                .expect("stop cancels consent");
+            assert_eq!(resolved["payload"]["requestId"], consent_id);
+            assert_eq!(resolved["payload"]["approved"], false);
+            wait_for_status(&client, base, &owner, id, "interrupted").await;
+            let (status, body) = post_json(&client, base, &owner, &approve_path, json!({})).await;
+            assert_ne!(status, 200, "{body}");
+            assert!(
+                !session_messages(&client, base, &owner, &session)
+                    .await
+                    .contains("ACP approved.")
+            );
+        }
+        let requests = acp_requests(&gateway.directory);
+        assert_eq!(
+            requests.iter().any(|event| {
+                event["id"] == "permission" && event["result"]["outcome"]["optionId"] == "yes"
+            }),
+            approve,
+            "{requests:?}"
+        );
+    }
 }
 
 #[tokio::test]

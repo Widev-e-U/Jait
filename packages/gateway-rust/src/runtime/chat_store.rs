@@ -360,6 +360,7 @@ impl SqliteTurnStore {
         let thread_event_type = match kind {
             Some("tool_start" | "tool.start") => Some("tool.start"),
             Some("tool_result" | "tool.result") => Some("tool.result"),
+            Some("tool.approval-required") => Some("tool.approval-required"),
             _ => None,
         };
         let thread_activity = self.thread_tool_activity.clone().zip(thread_event_type);
