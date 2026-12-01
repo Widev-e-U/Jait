@@ -4,6 +4,7 @@
 use super::chat_events::EventBus;
 use super::chat_turn::{TurnEvent, TurnPersistence};
 use crate::execution::process_runner::ProcessCancellation;
+use crate::providers::todo_result::extract_todo_result_items;
 use crate::routes::{auth::AuthState, repositories::RepositoryEventSink};
 use crate::services::{
     thread_activity::append_committed_activity, thread_provider_events::tool_activity,
@@ -155,7 +156,7 @@ impl ThreadActivity {
         session: &str,
         mut event: Value,
         event_type: &str,
-    ) -> Result<Value, crate::routes::auth::Error> {
+    ) -> Result<(Value, Option<Value>), crate::routes::auth::Error> {
         self.require_running(db, owner, session)?;
         if event["type"] == event_type && event["sessionId"].as_str() != Some(session) {
             return Err("Provider event does not match the thread session".into());
@@ -164,7 +165,10 @@ impl ThreadActivity {
             let kind = "usage_update";
             let activity = append_committed_activity(db, &self.id, kind, kind, &event["payload"])?;
             event["payload"] = activity["payload"].clone();
-            return Ok(json!({"threadId":self.id,"event":event,"activity":activity}));
+            return Ok((
+                json!({"threadId":self.id,"event":event,"activity":activity}),
+                None,
+            ));
         }
         event["type"] = json!(event_type);
         if let Some(call_id) = event
@@ -175,10 +179,28 @@ impl ThreadActivity {
         }
         let (kind, summary, payload) = tool_activity(&event).ok_or("Invalid thread tool event")?;
         let activity = append_committed_activity(db, &self.id, kind, &summary, &payload)?;
+        let todo = if kind == "tool.result"
+            && let Some(items) =
+                extract_todo_result_items(event["tool"].as_str(), &event["data"], &Value::Null)?
+        {
+            let saved = append_committed_activity(
+                db,
+                &self.id,
+                "todo",
+                "Todo list updated",
+                &json!({"items":items}),
+            )?;
+            Some(json!({"threadId":self.id,"activity":saved}))
+        } else {
+            None
+        };
         let mut event = activity["payload"].as_object().cloned().unwrap_or_default();
         event.insert("type".into(), json!(event_type));
         event.insert("sessionId".into(), json!(session));
-        Ok(json!({"threadId":self.id,"event":event,"activity":activity}))
+        Ok((
+            json!({"threadId":self.id,"event":event,"activity":activity}),
+            todo,
+        ))
     }
 }
 
@@ -411,15 +433,18 @@ impl SqliteTurnStore {
             // A provider frame and its manager-thread activity become visible together.
             let activity = match thread_activity {
                 Some((thread, event_type)) => {
-                    let activity = thread.append(&tx, &owner, &session, event, event_type)?;
-                    thread.events.map(|publish| (publish, activity))
+                    let (activity, todo) = thread.append(&tx, &owner, &session, event, event_type)?;
+                    thread.events.map(|publish| (publish, activity, todo))
                 }
                 None => None,
             };
             tx.commit()?;
             let _ = events.publish_serialized(&session, next, data);
-            if let Some((publish, activity)) = activity {
+            if let Some((publish, activity, todo)) = activity {
                 publish(&owner, "thread.activity", activity);
+                if let Some(todo) = todo {
+                    publish(&owner, "thread.activity", todo);
+                }
             }
             Ok(())
         }).await.map_err(|_| "Stream event could not be persisted".into())
@@ -756,14 +781,31 @@ mod tests {
         assert_eq!(event["activity"]["kind"], "tool.start");
         assert_eq!(counts().await.unwrap(), (2, 1));
 
+        let result = json!({"type":"tool.result","sessionId":"session","callId":"a",
+            "tool":"Read","ok":true,"message":"read","data":{"items":[]}});
         auth.with_database(|db| {
-            db.execute_batch("UPDATE agent_threads SET status='interrupted' WHERE id='t'")?;
+            db.execute_batch(
+                "CREATE TRIGGER reject_thread_todo BEFORE INSERT ON agent_thread_activities
+                WHEN NEW.kind = 'todo' BEGIN SELECT RAISE(ABORT, 'fixture todo failure'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(adapter.append_stream_event(result.clone()).await.is_err());
+        assert_eq!(counts().await.unwrap(), (2, 1));
+        assert!(received.try_recv().is_err());
+
+        auth.with_database(|db| {
+            db.execute_batch(
+                "DROP TRIGGER reject_thread_todo;
+                UPDATE agent_threads SET status='interrupted' WHERE id='t'",
+            )?;
             Ok(())
         })
         .await
         .unwrap();
         assert!(adapter.check_authority().await.is_err());
-        let result = json!({"type":"tool.result","sessionId":"session","callId":"a","tool":"Read","ok":true,"message":"read"});
         assert!(adapter.append_stream_event(result).await.is_err());
         assert_eq!(counts().await.unwrap(), (2, 1));
         assert!(received.try_recv().is_err());

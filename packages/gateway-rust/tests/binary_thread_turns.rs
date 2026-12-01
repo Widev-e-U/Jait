@@ -2099,8 +2099,9 @@ while IFS= read -r line; do
       fi
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"usage_update","used":123,"size":456}}}'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"inspect-1","kind":"other","title":"Inspect fixture","status":"in_progress","rawInput":{"fixture":"sample"}}}}\n'
-      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"inspect-1","status":"completed","rawOutput":{"found":true}}}}\n'
-      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"inspect-2","kind":"other","title":"Inspect missing fixture","status":"failed"}}}\n'
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"inspect-1","status":"completed","rawOutput":{"found":true,"items":[{"id":1,"title":"Inspect fixture","status":"completed","extra":"ignored"}]}}}}\n'
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"inspect-2","kind":"other","title":"Inspect missing fixture","status":"in_progress"}}}\n'
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"inspect-2","status":"failed","rawOutput":{"items":[]}}}}\n'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ACP answered."}}}}\n'
       printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
     *'"id":"permission"'*'"optionId":"yes"'*)
@@ -2280,8 +2281,25 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
     );
     assert_eq!(tool_events[0]["event"]["args"]["fixture"], "sample");
     assert_eq!(tool_events[1]["event"]["ok"], true);
-    assert_eq!(tool_events[1]["event"]["data"], json!({"found":true}));
+    let items = json!([{"id":1,"title":"Inspect fixture","status":"completed"}]);
+    assert_eq!(tool_events[1]["event"]["data"]["found"], true);
+    assert_eq!(
+        tool_events[1]["event"]["data"]["items"][0]["extra"],
+        "ignored"
+    );
     assert_eq!(tool_events[3]["event"]["ok"], false);
+    assert_eq!(tool_events[3]["event"]["data"]["items"], json!([]));
+    let todos: Vec<_> = activities
+        .iter()
+        .enumerate()
+        .filter(|(_, activity)| activity["activity"]["kind"] == "todo")
+        .collect();
+    assert_eq!(todos.len(), 1, "{activities:?}");
+    let (todo_index, todo) = todos[0];
+    assert_eq!(&activities[todo_index - 1], tool_events[1]);
+    assert_eq!(todo["activity"]["summary"], "Todo list updated");
+    assert_eq!(todo["activity"]["payload"], json!({"items":items}));
+    assert_eq!(*todo, json!({"threadId":id,"activity":todo["activity"]}));
     let (status, saved) = send_json(
         client
             .get(format!("{base}/api/threads/{id}/activities"))
@@ -2292,6 +2310,11 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
     let saved = saved["activities"].as_array().unwrap();
     assert_eq!(saved.first(), Some(&completion["activity"]));
     assert!(saved.contains(&usage["activity"]));
+    assert!(
+        saved
+            .windows(2)
+            .any(|pair| { pair[0] == todo["activity"] && pair[1] == tool_events[1]["activity"] })
+    );
     assert!(
         tool_events
             .iter()
