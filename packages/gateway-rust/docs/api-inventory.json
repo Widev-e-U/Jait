@@ -14,7 +14,7 @@
     "wsUpgrades": 6,
     "wsInbound": 44,
     "wsOutboundCandidates": 114,
-    "wsWithoutDirectionalRustReference": 76,
+    "wsWithoutDirectionalRustReference": 74,
     "clientPathCandidates": 264,
     "clientOnlyRoutes": 6,
     "rustOnlyRoutes": 18,
@@ -30,8 +30,8 @@
     },
     "wsRustStatus": {
       "native-tested": 36,
-      "native-untested": 52,
-      "missing": 76
+      "native-untested": 54,
+      "missing": 74
     },
     "serviceRustStatus": {
       "native-tested": 3,
@@ -7141,10 +7141,10 @@
     {
       "type": "fs.register-node",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
-      "status": "missing",
+      "rustReference": true,
+      "status": "native-untested",
       "binaryTests": [],
-      "rustStatus": "missing"
+      "rustStatus": "native-untested"
     },
     {
       "type": "fs.roots-response",
@@ -7739,10 +7739,10 @@
     {
       "type": "fs.node-registered",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
+      "rustReference": true,
+      "status": "native-untested",
       "binaryTests": [],
-      "rustStatus": "missing"
+      "rustStatus": "native-untested"
     },
     {
       "type": "fs.op-request",

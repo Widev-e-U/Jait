@@ -106,11 +106,14 @@ export function websocketInventory(wsSource, nodeFiles, rust, clientFiles = []) 
 }
 
 // The hub handles authentication and paired-node messages in guards before the user match.
-const RUST_INBOUND_GUARD = /\bkind\s*==\s*Some\(\s*"([a-z][\w.:-]*)"\s*\)/g;
+const RUST_INBOUND_GUARD = /\b(?:kind\s*==\s*Some\(\s*"[a-z][\w.:-]*"\s*\)|matches!\(\s*kind\s*,\s*Some\(\s*"[a-z][\w.:-]*"(?:\s*\|\s*"[a-z][\w.:-]*")*\s*\)\s*\))/g;
 
 // Rust handler arms named by a client-to-server type: `"type" =>` or `"a" | "b" =>` in the Rust hub.
 function rustInboundArms(rustSource) {
-  const arms = new Set([...rustSource.matchAll(RUST_INBOUND_GUARD)].map((match) => match[1]));
+  const arms = new Set();
+  for (const [guard] of rustSource.matchAll(RUST_INBOUND_GUARD)) {
+    for (const name of guard.matchAll(/"([a-z][\w.:-]*)"/g)) arms.add(name[1]);
+  }
   for (const match of rustSource.matchAll(/("(?:[a-z][\w.:-]*)"(?:\s*\|\s*"(?:[a-z][\w.:-]*)")*)\s*=>/g)) {
     for (const name of match[1].matchAll(/"([a-z][\w.:-]*)"/g)) arms.add(name[1]);
   }

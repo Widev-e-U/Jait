@@ -10,7 +10,7 @@ use crate::{
         node_permissions::{is_allowed_device_name, normalize_device_name},
         node_state_manager::{
             CapabilityUpdate, NODE_PROTOCOL_VERSION, NodePlatform, NodeRole, NodeState,
-            UpsertNodeInput,
+            NodeSurfaceType, UpsertNodeInput,
         },
     },
 };
@@ -1039,10 +1039,12 @@ pub trait WsNodeControl: Send + Sync {
         token: String,
         user_id: String,
         node: UpsertNodeInput,
+        require_registered_socket: bool,
         publish: Box<dyn FnOnce(UpsertNodeInput) -> bool + Send>,
     ) -> Result<bool, &'static str>;
     /// In-memory registry operations. They must never wait on the database lane.
     fn publish_paired(&self, node: UpsertNodeInput) -> Option<NodeState>;
+    fn paired_node(&self, node_id: &str, client_id: &str) -> Option<NodeState>;
     fn disconnect_client(&self, client_id: &str) -> Vec<NodeState>;
     fn update_target(
         &self,
@@ -1050,7 +1052,7 @@ pub trait WsNodeControl: Send + Sync {
         node_id: String,
     ) -> BoxFuture<'_, Result<NodeUpdateTarget, NodeUpdateError>>;
     /// Registry-only lookup that can run under the hub mutex.
-    fn is_update_socket(&self, node_id: &str, client_id: &str) -> bool;
+    fn is_registered_socket(&self, node_id: &str, client_id: &str) -> bool;
     /// Mirrors the reference `canAccessNode`: the gateway belongs to its owner, any other node to
     /// the owner of its credential. A failed lookup denies.
     fn can_access(&self, user: &str, node_id: &str) -> bool;
@@ -1418,7 +1420,7 @@ impl WsHub {
                 .config
                 .nodes
                 .as_ref()
-                .is_some_and(|nodes| nodes.is_update_socket(&socket.node_id, &socket.client_id))
+                .is_some_and(|nodes| nodes.is_registered_socket(&socket.node_id, &socket.client_id))
     }
 
     pub(crate) async fn request_node_update(
@@ -2386,15 +2388,19 @@ impl WsHub {
                         Some(""),
                         json!({"nodeId": node.id, "node": node}),
                     ),
+                    None,
                 );
             }
         }
     }
 
     /// Queue node lifecycle changes in registry order. Delivery still checks each user's generation.
-    fn enqueue_node_event(inner: &mut HubInner, value: Value) {
+    fn enqueue_node_event(inner: &mut HubInner, value: Value, owner: Option<&str>) {
         inner.clients.retain(|_, client| {
-            if client.node.is_some() || !Self::credential_current(client) {
+            if client.node.is_some()
+                || !Self::credential_current(client)
+                || owner.is_some_and(|id| client.user_id.as_deref() != Some(id))
+            {
                 return true;
             }
             client
@@ -2973,10 +2979,11 @@ async fn handle_message(
 
     // Paired sockets can identify their node. They never enter user dispatch.
     if let Some(current) = hub.current_node(client_id).await {
-        if current && kind == Some("node.hello") {
-            handle_paired_node_hello(
+        if current && matches!(kind, Some("node.hello" | "fs.register-node")) {
+            handle_paired_node_registration(
                 hub,
                 client_id,
+                kind == Some("fs.register-node"),
                 parsed.get("payload").cloned().unwrap_or_default(),
             )
             .await;
@@ -3350,7 +3357,20 @@ struct PairedNodeHello {
     capabilities: Option<CapabilityUpdate>,
 }
 
-async fn handle_paired_node_hello(hub: &Arc<WsHub>, client_id: &str, payload: Value) {
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FilesystemRegistration {
+    providers: Option<Vec<String>>,
+    provider_statuses: Option<Vec<Value>>,
+    confirm_registration: Option<bool>,
+}
+
+async fn handle_paired_node_registration(
+    hub: &Arc<WsHub>,
+    client_id: &str,
+    filesystem: bool,
+    payload: Value,
+) {
     let Some(nodes) = hub.config.nodes.clone() else {
         return;
     };
@@ -3382,12 +3402,19 @@ async fn handle_paired_node_hello(hub: &Arc<WsHub>, client_id: &str, payload: Va
         forbidden();
         return;
     }
-    let hello: PairedNodeHello = match serde_json::from_value(payload) {
+    let hello: PairedNodeHello = match serde::Deserialize::deserialize(&payload) {
         Ok(hello) => hello,
         Err(_) => {
             let _ = hub.send_to_client(
                 client_id,
-                error_message(Some(""), "Invalid node.hello payload"),
+                error_message(
+                    Some(""),
+                    if filesystem {
+                        "Invalid fs.register-node payload"
+                    } else {
+                        "Invalid node.hello payload"
+                    },
+                ),
             );
             return;
         }
@@ -3427,7 +3454,7 @@ async fn handle_paired_node_hello(hub: &Arc<WsHub>, client_id: &str, payload: Va
         .and_then(Value::as_str)
         .filter(|version| APP_VERSION.is_match(version))
         .map(str::to_owned);
-    let node = UpsertNodeInput {
+    let mut node = UpsertNodeInput {
         id: hello.id.clone(),
         name: name.clone(),
         platform: hello.platform,
@@ -3442,6 +3469,42 @@ async fn handle_paired_node_hello(hub: &Arc<WsHub>, client_id: &str, payload: Va
         app_version,
         capabilities: hello.capabilities,
     };
+    let filesystem_registration: Option<FilesystemRegistration> = if filesystem {
+        let Ok(registration) = serde_json::from_value::<FilesystemRegistration>(payload) else {
+            registration_error(&hello.id, &name, "DEVICE_REGISTRATION_FAILED");
+            return;
+        };
+        let Some(existing) = nodes.paired_node(&hello.id, client_id) else {
+            forbidden();
+            return;
+        };
+        // Both clients send hello first. Keep its reserved identity and merge only filesystem
+        // capabilities, so a filesystem registration cannot downgrade the desktop role.
+        if node.name != existing.name || node.platform != existing.platform {
+            registration_error(&hello.id, &name, "DEVICE_REGISTRATION_FAILED");
+            return;
+        }
+        node.role = existing.role;
+        node.protocol_version = Some(existing.protocol_version);
+        node.app_version = existing.app_version;
+        let mut surfaces = existing.capabilities.surfaces;
+        if !surfaces.contains(&NodeSurfaceType::Filesystem) {
+            surfaces.push(NodeSurfaceType::Filesystem);
+        }
+        node.capabilities = Some(CapabilityUpdate {
+            providers: registration.providers.clone(),
+            surfaces: Some(surfaces),
+            ..Default::default()
+        });
+        Some(registration)
+    } else {
+        None
+    };
+    let confirm = filesystem_registration
+        .as_ref()
+        .and_then(|registration| registration.confirm_registration)
+        .unwrap_or(false);
+    let owner = identity.user_id.clone();
     let publication_hub = hub.clone();
     let publication_nodes = nodes.clone();
     let reservation_nodes = nodes.clone();
@@ -3450,6 +3513,7 @@ async fn handle_paired_node_hello(hub: &Arc<WsHub>, client_id: &str, payload: Va
             token,
             identity.user_id,
             node,
+            filesystem,
             Box::new(move |node| {
                 let mut inner = publication_hub.inner.lock().expect("hub state");
                 if inner.stopped
@@ -3458,6 +3522,7 @@ async fn handle_paired_node_hello(hub: &Arc<WsHub>, client_id: &str, payload: Va
                             && client.generation == generation
                             && client.node.is_some()
                     })
+                    || (filesystem && !publication_nodes.is_registered_socket(&node.id, &node.client_id))
                 {
                     return false;
                 }
@@ -3468,9 +3533,23 @@ async fn handle_paired_node_hello(hub: &Arc<WsHub>, client_id: &str, payload: Va
                 inner.node_updates.retain(|_, pending| {
                     pending.socket.node_id != node.id || pending.socket.client_id == client_id
                 });
+                if let Some(registration) = filesystem_registration {
+                    WsHub::enqueue_node_event(
+                        &mut inner,
+                        envelope("fs.node-registered", Some(""), json!({
+                            "nodeId": node.id,
+                            "name": node.name,
+                            "platform": node.platform,
+                            "providers": node.capabilities.providers,
+                            "providerStatuses": registration.provider_statuses.unwrap_or_default(),
+                        })),
+                        Some(&owner),
+                    );
+                }
                 WsHub::enqueue_node_event(
                     &mut inner,
                     envelope("node.updated", Some(""), json!(node)),
+                    filesystem.then_some(owner.as_str()),
                 );
                 true
             }),
@@ -3478,10 +3557,22 @@ async fn handle_paired_node_hello(hub: &Arc<WsHub>, client_id: &str, payload: Va
     })
     .await;
     match result {
-        Ok(Ok(true)) => broadcast_node_permissions(
-            hub,
-            tokio::task::spawn_blocking(move || nodes.snapshot()).await,
-        ),
+        Ok(Ok(true)) => {
+            if confirm {
+                let _ = hub.send_to_client(
+                    client_id,
+                    envelope(
+                        "node.registration",
+                        Some(""),
+                        json!({"id": hello.id, "name": name, "ok": true}),
+                    ),
+                );
+            }
+            broadcast_node_permissions(
+                hub,
+                tokio::task::spawn_blocking(move || nodes.snapshot()).await,
+            );
+        }
         Ok(Ok(false)) => {}
         Ok(Err("NODE_FORBIDDEN")) => forbidden(),
         Ok(Err(code)) => registration_error(&hello.id, &name, code),

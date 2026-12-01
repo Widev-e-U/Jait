@@ -133,9 +133,12 @@ test('a direct Rust dispatch guard establishes inbound evidence only', () => {
   const guard = 'if current && kind == Some("node.hello") { handle_hello(); }';
   const rust = { ws: guard, all: guard };
   const lookup = (entries, direction) => entries.find((entry) => entry.type === 'node.hello' && entry.direction === `${direction}-candidate`);
-  const entries = websocketInventory(nodeHub, nodeFiles, rust);
-  assert.equal(lookup(entries, 'client-to-server').rustReference, true);
-  assert.equal(lookup(entries, 'server-to-client').rustReference, false);
+  const groupedGuard = 'if current && matches!(kind, Some("node.hello" | "fs.register-node")) { register(); }';
+  for (const source of [guard, groupedGuard]) {
+    const entries = websocketInventory(nodeHub, nodeFiles, { ws: source, all: source });
+    assert.equal(lookup(entries, 'client-to-server').rustReference, true);
+    assert.equal(lookup(entries, 'server-to-client').rustReference, false);
+  }
 
   const withSender = { ...rust, all: `${guard}
 let frame = envelope("node.hello", None, payload);` };

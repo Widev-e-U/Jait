@@ -79,8 +79,13 @@ still owns it.
 The gateway ID and gateway role are reserved for the locally composed gateway.
 The binary WebSocket tests cover that restriction, name collisions, replacement
 socket teardown and revocation. The binary credential test exercises registration
-through both upgrade-token and message authentication. Pairing from a user socket
-and remote filesystem registration remain open.
+through both upgrade-token and message authentication. A paired socket that
+currently owns the `node.hello` registration can follow it with `fs.register-node`
+using the same name and platform. This adds the filesystem capability while
+preserving the node role and other surfaces, acknowledges registration on request,
+and sends the filesystem event to that node's owner. Binary coverage exercises
+both a replaced socket and a mismatched node ID. Pairing from a user socket,
+listing remote filesystems, and remote filesystem requests remain open.
 
 `GET /api/update/nodes` lists the caller's connected nodes that advertise
 `gatewayUpdate`. The response includes the live app version when supplied and

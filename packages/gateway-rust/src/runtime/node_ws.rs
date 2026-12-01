@@ -135,9 +135,20 @@ impl WsNodeControl for ComposedNodes {
         token: String,
         user_id: String,
         node: UpsertNodeInput,
+        require_registered_socket: bool,
         publish: Box<dyn FnOnce(UpsertNodeInput) -> bool + Send>,
     ) -> Result<bool, &'static str> {
+        let registry = self.registry.clone();
         self.database(move |db| {
+            if require_registered_socket
+                && registry
+                    .lock()
+                    .map_err(|_| "node registry lock poisoned")?
+                    .get_client_id(&node.id)
+                    != Some(node.client_id.as_str())
+            {
+                return Ok(Err("NODE_FORBIDDEN"));
+            }
             let hello = NodeHello {
                 id: node.id.clone(),
                 name: Some(node.name.clone()),
@@ -162,6 +173,14 @@ impl WsNodeControl for ComposedNodes {
 
     fn publish_paired(&self, node: UpsertNodeInput) -> Option<NodeState> {
         Some(self.registry.lock().ok()?.upsert_node(node))
+    }
+
+    fn paired_node(&self, node_id: &str, client_id: &str) -> Option<NodeState> {
+        let registry = self.registry.lock().ok()?;
+        if registry.get_client_id(node_id) != Some(client_id) {
+            return None;
+        }
+        registry.get_node(node_id).cloned()
     }
 
     fn disconnect_client(&self, client_id: &str) -> Vec<NodeState> {
@@ -215,7 +234,7 @@ impl WsNodeControl for ComposedNodes {
         })
     }
 
-    fn is_update_socket(&self, node_id: &str, client_id: &str) -> bool {
+    fn is_registered_socket(&self, node_id: &str, client_id: &str) -> bool {
         self.registry
             .lock()
             .is_ok_and(|registry| registry.get_client_id(node_id) == Some(client_id))

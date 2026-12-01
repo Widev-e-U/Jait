@@ -20,7 +20,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "wsUpgrades": 6,
   "wsInbound": 44,
   "wsOutboundCandidates": 114,
-  "wsWithoutDirectionalRustReference": 76,
+  "wsWithoutDirectionalRustReference": 74,
   "clientPathCandidates": 264,
   "clientOnlyRoutes": 6,
   "rustOnlyRoutes": 18,
@@ -36,8 +36,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   },
   "wsRustStatus": {
     "native-tested": 36,
-    "native-untested": 52,
-    "missing": 76
+    "native-untested": 54,
+    "missing": 74
   },
   "serviceRustStatus": {
     "native-tested": 3,
@@ -957,7 +957,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - client-to-server-candidate: `consent.reject` — native-tested — `tests/binary_ws_messages.rs::consent_decisions_over_ws_are_owner_scoped_through_the_binary`
 - client-to-server-candidate: `fs.browse-response` — missing — no binary test
 - client-to-server-candidate: `fs.op-response` — missing — no binary test
-- client-to-server-candidate: `fs.register-node` — missing — no binary test
+- client-to-server-candidate: `fs.register-node` — native-untested — no binary test
 - client-to-server-candidate: `fs.roots-response` — missing — no binary test
 - client-to-server-candidate: `initial_text` — missing — no binary test
 - client-to-server-candidate: `interrupt` — missing — no binary test
@@ -1018,7 +1018,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `fs.browse-response` — native-untested — no binary test
 - server-to-client-candidate: `fs.changes` — missing — no binary test
 - server-to-client-candidate: `fs.node-disconnected` — missing — no binary test
-- server-to-client-candidate: `fs.node-registered` — missing — no binary test
+- server-to-client-candidate: `fs.node-registered` — native-untested — no binary test
 - server-to-client-candidate: `fs.op-request` — native-untested — no binary test
 - server-to-client-candidate: `fs.op-response` — native-untested — no binary test
 - server-to-client-candidate: `fs.register-node` — missing — no binary test

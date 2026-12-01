@@ -219,7 +219,7 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         (&mut upgrade, "Upgrade Node"),
         (&mut message, "Message Node"),
     ] {
-        node_ws_send(socket, json!({"type":"node.hello", "payload":{"id":"test-node", "name":name, "platform":"linux"}})).await;
+        node_ws_send(socket, json!({"type":"node.hello", "payload":{"id":"test-node", "name":name, "platform":"linux", "role":"desktop", "appVersion":"1.2.3", "capabilities":{"surfaces":["terminal"], "interactiveTerminal":true}}})).await;
         let update = node_ws_read(&mut observer).await;
         assert_eq!(update["type"], "node.updated");
         assert_eq!(update["payload"]["id"], "test-node");
@@ -229,6 +229,66 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
             "nodes.permissions"
         );
     }
+    let mut foreign_observer = node_ws_connect(&gateway.base, Some(other_token)).await;
+    assert_eq!(
+        node_ws_read(&mut foreign_observer).await["payload"]["authenticated"],
+        true
+    );
+    let filesystem_registration = json!({
+        "type": "fs.register-node",
+        "payload": {
+            "id": "test-node", "name": "Message Node", "platform": "linux",
+            "providers": ["codex"], "providerStatuses": [], "confirmRegistration": true,
+        },
+    });
+    // The superseded socket still possesses the credential, but cannot publish its filesystem.
+    node_ws_send(&mut upgrade, filesystem_registration.clone()).await;
+    assert_eq!(
+        node_ws_read(&mut upgrade).await["payload"]["code"],
+        "NODE_FORBIDDEN"
+    );
+    node_ws_send(
+        &mut message,
+        json!({
+            "type": "fs.register-node",
+            "payload": {"id": "spoofed-node", "name": "Spoof", "platform": "linux"},
+        }),
+    )
+    .await;
+    assert_eq!(
+        node_ws_read(&mut message).await["payload"]["code"],
+        "NODE_FORBIDDEN"
+    );
+    node_ws_send(&mut message, filesystem_registration).await;
+    let acknowledgement = node_ws_read(&mut message).await;
+    assert_eq!(acknowledgement["type"], "node.registration");
+    assert_eq!(
+        acknowledgement["payload"],
+        json!({"id":"test-node", "name":"Message Node", "ok":true})
+    );
+    let filesystem = node_ws_read(&mut observer).await;
+    assert_eq!(filesystem["type"], "fs.node-registered");
+    assert_eq!(filesystem["payload"]["providers"], json!(["codex"]));
+    let update = node_ws_read(&mut observer).await;
+    assert_eq!(update["type"], "node.updated");
+    assert_eq!(update["payload"]["role"], "desktop");
+    assert_eq!(update["payload"]["appVersion"], "1.2.3");
+    assert_eq!(
+        update["payload"]["capabilities"]["surfaces"],
+        json!(["terminal", "filesystem"])
+    );
+    assert_eq!(
+        update["payload"]["capabilities"]["interactiveTerminal"],
+        true
+    );
+    assert_eq!(
+        node_ws_read(&mut observer).await["type"],
+        "nodes.permissions"
+    );
+    assert_eq!(
+        node_ws_read(&mut foreign_observer).await["type"],
+        "nodes.permissions"
+    );
     let spoofed: i64 = db
         .query_row(
             "SELECT COUNT(*) FROM nodes WHERE node_id='spoofed-node'",
