@@ -117,6 +117,9 @@ impl Model {
         } else {
             match last["content"].as_str().unwrap_or_default() {
                 content if content.contains("start the note") => tool_call_event(),
+                "trigger provider failure" => {
+                    json!({"error":{"message":"private upstream diagnostic"}})
+                }
                 content if content.contains("steer please") => text_event("Steered answer."),
                 content if content.contains("follow up please") => {
                     text_event("Follow-up answered.")
@@ -230,22 +233,22 @@ impl WsClient {
         .ok()
     }
 
-    async fn activities_before_completion(&mut self, thread: &str) -> Vec<Value> {
+    async fn activities_before_status(&mut self, thread: &str, status: &str) -> Vec<Value> {
         let deadline = tokio::time::Instant::now() + WAIT;
         let mut activities = Vec::new();
         loop {
             let event = self
                 .next(
                     deadline.saturating_duration_since(tokio::time::Instant::now()),
-                    "activities through thread completion",
+                    "activities through terminal thread status",
                 )
                 .await
-                .expect("thread must complete");
+                .unwrap_or_else(|| panic!("thread must reach {status}"));
             let payload = &event["payload"];
             if payload["threadId"] != thread {
                 continue;
             }
-            if event["type"] == "thread.status" && payload["status"] == "completed" {
+            if event["type"] == "thread.status" && payload["status"] == status {
                 return activities;
             }
             if event["type"] == "thread.activity" {
@@ -568,7 +571,7 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
         .expect("the owner's socket receives the decision");
     assert_eq!(resolved["payload"]["requestId"], consent_id.as_str());
     assert_eq!(resolved["payload"]["approved"], true, "{resolved}");
-    let completed = ws.activities_before_completion(&thread).await;
+    let completed = ws.activities_before_status(&thread, "completed").await;
     assert_eq!(completed.len(), 3, "{completed:?}");
     assert_eq!(completed[2]["event"]["type"], "turn.completed");
     let result = &completed[0];
@@ -586,7 +589,7 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
     );
     assert!(
         stranger_socket
-            .activities_before_completion(&thread)
+            .activities_before_status(&thread, "completed")
             .await
             .is_empty()
     );
@@ -848,6 +851,65 @@ async fn thread_activity_reaches_only_the_owner_in_the_route_order() {
             );
         }
     }
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn failed_thread_turn_persists_public_error_before_broadcasting_status() {
+    let (model_base, model_task) = serve_model(Model::default()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let token = register(&client, base).await;
+    let stranger = register_stranger(&client, base, &token).await;
+    configure_model(&client, base, &token, &model_base).await;
+    let (thread, session) = new_thread(&client, base, &token, &gateway.directory).await;
+    let mut owner_socket = WsClient::connect(base, &token).await;
+    let mut stranger_socket = WsClient::connect(base, &stranger).await;
+
+    let (status, body) = post_json(
+        &client,
+        base,
+        &token,
+        &format!("/api/threads/{thread}/start"),
+        json!({"message":"trigger provider failure"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let (owner_activity, stranger_activity) = tokio::join!(
+        owner_socket.activities_before_status(&thread, "error"),
+        stranger_socket.activities_before_status(&thread, "error"),
+    );
+    assert!(stranger_activity.is_empty(), "{stranger_activity:?}");
+    assert_eq!(owner_activity.len(), 2, "{owner_activity:?}");
+    assert_eq!(owner_activity[0]["activity"]["payload"]["role"], "user");
+    let error = "Chat turn could not complete";
+    let failure = &owner_activity[1];
+    assert_eq!(
+        failure["event"],
+        json!({"type":"session.error","sessionId":session,"error":error})
+    );
+    assert_eq!(failure["activity"]["kind"], "error");
+    assert_eq!(failure["activity"]["summary"], error);
+    assert_eq!(
+        thread_json(&client, base, &token, &thread).await["error"],
+        error
+    );
+
+    let (status, body) = send_json(
+        client
+            .get(format!("{base}/api/threads/{thread}/activities"))
+            .bearer_auth(&token),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body["activities"]
+            .as_array()
+            .unwrap()
+            .contains(&failure["activity"])
+    );
+    assert!(!body.to_string().contains("private upstream diagnostic"));
     model_task.abort();
 }
 
@@ -1182,7 +1244,7 @@ async fn thread_file_tools_create_files_and_refuse_secret_paths_through_the_bina
         model.tool_results()
     );
 
-    ws.activities_before_completion(&thread).await;
+    ws.activities_before_status(&thread, "completed").await;
     // file.read needs no consent, so this turn completes without a prompt. The denial must reach
     // the model, and the key's contents must not.
     let (status, body) = post_json(
@@ -1195,7 +1257,7 @@ async fn thread_file_tools_create_files_and_refuse_secret_paths_through_the_bina
     .await;
     assert_eq!(status, 200, "{body}");
     wait_for_status(&client, &base, &token, &thread, "completed").await;
-    let activities = ws.activities_before_completion(&thread).await;
+    let activities = ws.activities_before_status(&thread, "completed").await;
     assert_eq!(activities.len(), 5, "{activities:?}");
     assert_eq!(activities[4]["event"]["type"], "turn.completed");
     assert_eq!(activities[0]["activity"]["payload"]["role"], "user");
@@ -2162,7 +2224,7 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
     )
     .await;
     assert_eq!(status, 200, "{body}");
-    let activities = owner_socket.activities_before_completion(id).await;
+    let activities = owner_socket.activities_before_status(id, "completed").await;
     let completion = activities.last().unwrap();
     assert_eq!(
         completion["event"],

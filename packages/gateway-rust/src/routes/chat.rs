@@ -1681,12 +1681,12 @@ async fn thread_resume(
     thread_turn(state, id, request, ThreadAction::Resume).await
 }
 
-/// Commits status, message activity and turn completion activity together.
+/// Commits status, message activity and the terminal activity together.
 /// A guarded write never replaces `interrupted` after a stop.
 struct ThreadStatusUpdate {
     status: Value,
     message: Option<Value>,
-    completion: Option<Value>,
+    terminal_activity: Option<Value>,
 }
 
 async fn write_thread_status(
@@ -1737,20 +1737,21 @@ async fn write_thread_status(
         } else {
             None
         };
-        let completion = if status == "completed" {
-            Some(crate::services::thread_activity::append_activity(
-                &transaction,
-                &id,
+        let terminal_activity = match (status, error.as_deref()) {
+            ("completed", _) => Some((
                 "session",
                 crate::services::thread_provider_events::TURN_COMPLETED_SUMMARY,
-                None,
-            )?)
-        } else {
-            None
-        };
+            )),
+            ("error", Some(error)) => Some(("error", error)),
+            _ => None,
+        }
+        .map(|(kind, summary)| {
+            crate::services::thread_activity::append_activity(&transaction, &id, kind, summary, None)
+        })
+        .transpose()?;
         let status = thread_status_event(&transaction, &id, status, error.as_deref())?;
         transaction.commit()?;
-        Ok::<_, DbError>(Some(ThreadStatusUpdate { status, message: activity, completion }))
+        Ok::<_, DbError>(Some(ThreadStatusUpdate { status, message: activity, terminal_activity }))
     })
     .await
     .map_err(|_| ())
@@ -2141,13 +2142,19 @@ async fn admit_thread_turn(
                     }),
                 );
             }
-            if let (Some(events), Some(activity)) = (&user_events, update.completion) {
+            if let (Some(events), Some(activity)) = (&user_events, update.terminal_activity) {
+                let event = match error {
+                    Some(error) => {
+                        json!({"type":"session.error", "sessionId":session_id, "error":error})
+                    }
+                    None => json!({"type":"turn.completed", "sessionId":session_id}),
+                };
                 events(
                     &context.user_id,
                     "thread.activity",
                     json!({
                         "threadId": thread_id,
-                        "event": {"type":"turn.completed", "sessionId":session_id},
+                        "event": event,
                         "activity": activity,
                     }),
                 );
