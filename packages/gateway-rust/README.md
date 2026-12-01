@@ -246,8 +246,11 @@ and `POST /api/sessions/:sessionId/cancel` cite these binary tests in `tooling/b
 
 On startup the binary marks persisted running threads as interrupted, records the
 interruption in their activity history and retains stale provider session IDs in
-the recovery table. Owners can resume supported threads through the existing
-resume route. Node's automatic provider recovery remains a separate parity gap.
+the recovery table. The running gateway sweeps that queue for owned gateway-local
+sessions, then uses their saved provider configuration and the regular chat turn
+admission. It persists each automatic attempt before starting the turn and sets an
+error after three attempts. Owners can also resume through the existing route.
+Paired-node work stays queued pending native remote provider session control.
 
 `tests/binary_thread_turns.rs` drives the thread turn routes through the composed binary. The owner's OpenAI-compatible
 model asks for a consent-gated `file_write`, so each turn waits for a decision before it changes anything. Three tests

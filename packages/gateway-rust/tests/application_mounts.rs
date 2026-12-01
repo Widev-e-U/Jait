@@ -7461,9 +7461,18 @@ async fn project_repository_rejects_non_file_git_metadata() {
     let (base, stop, task, dir) = start().await;
     let client = reqwest::Client::new();
     let owner = token(&client, &base).await;
-    // Unix-domain socket paths are limited to roughly 108 bytes on Linux.
     let root = dir.join("s");
     std::fs::create_dir_all(&root).unwrap();
+    #[cfg(target_os = "linux")]
+    let _socket = {
+        use std::os::fd::AsRawFd;
+
+        // Bind in the fixture directory even when the checkout path exceeds sun_path.
+        let root_fd = std::fs::File::open(&root).unwrap();
+        let socket_path = format!("/proc/self/fd/{}/.git", root_fd.as_raw_fd());
+        std::os::unix::net::UnixListener::bind(socket_path).unwrap()
+    };
+    #[cfg(not(target_os = "linux"))]
     let _socket = std::os::unix::net::UnixListener::bind(root.join(".git")).unwrap();
     let project: serde_json::Value = client
         .post(format!("{base}/api/projects"))

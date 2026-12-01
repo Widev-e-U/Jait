@@ -36,6 +36,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 /// Status while boot recovery records interrupted work for manual continuation.
 pub const RESTART_ERROR: &str = "Gateway restarted. Resume this thread to continue saved work.";
+pub(crate) const MAX_RESTART_ATTEMPTS: i64 = 3;
+pub(crate) const RESTART_ATTEMPTS_EXHAUSTED: &str =
+    "Automatic recovery stopped after repeated gateway failures. Resume this thread manually.";
 /// Activity summary recorded alongside the interrupted status.
 pub const RESTART_ACTIVITY_SUMMARY: &str = "Gateway restarted. Thread interrupted.";
 /// Activity `kind` used when the restart queue records itself on a thread.
@@ -127,6 +130,64 @@ pub fn list_pending_recovery(connection: &Connection) -> Result<Vec<RecoveryEntr
     ))?;
     let rows = statement.query_map([], row_to_entry)?;
     rows.collect()
+}
+
+pub(crate) struct RestartCandidate {
+    pub thread_id: String,
+    pub session_id: String,
+    pub owner: crate::security::http_auth::AuthUser,
+    pub attempts: i64,
+}
+
+// A paired node may outlive the gateway. Its lease must stay queued until remote
+// provider control can confirm that the previous session has ended.
+const LOCAL_PENDING: &str = "r.pending = 1 AND t.status = 'interrupted' \
+    AND t.provider_session_id IS NULL AND (t.execution_node_id IS NULL OR t.execution_node_id = 'gateway') \
+    AND (t.pr_state IS NULL OR t.pr_state NOT IN ('merged', 'closed'))";
+
+pub(crate) fn list_local_restart_candidates(
+    db: &Connection,
+    after: Option<&str>,
+) -> Result<Vec<RestartCandidate>> {
+    let mut statement = db.prepare(&format!(
+        "SELECT t.id, t.session_id, u.id, u.username, r.attempts \
+           FROM thread_recovery r JOIN agent_threads t ON t.id = r.thread_id \
+           JOIN users u ON u.id = t.user_id \
+          WHERE {LOCAL_PENDING} AND t.session_id IS NOT NULL AND (?1 IS NULL OR t.id > ?1) \
+          ORDER BY t.id LIMIT 32"
+    ))?;
+    statement
+        .query_map([after], |row| {
+            Ok(RestartCandidate {
+                thread_id: row.get(0)?,
+                session_id: row.get(1)?,
+                owner: crate::security::http_auth::AuthUser {
+                    id: row.get(2)?,
+                    username: row.get(3)?,
+                },
+                attempts: row.get(4)?,
+            })
+        })?
+        .collect()
+}
+
+pub(crate) fn pending_owned_local_recovery(
+    db: &Connection,
+    thread_id: &str,
+    owner: &str,
+    session_id: &str,
+) -> Result<Option<RecoveryEntry>> {
+    db.query_row(
+        &format!(
+            "SELECT r.thread_id, r.pending, r.attempts, r.stale_provider_session_id \
+           FROM thread_recovery r JOIN agent_threads t ON t.id = r.thread_id \
+           JOIN users u ON u.id = t.user_id \
+          WHERE {LOCAL_PENDING} AND t.id = ?1 AND u.id = ?2 AND t.session_id = ?3"
+        ),
+        params![thread_id, owner, session_id],
+        row_to_entry,
+    )
+    .optional()
 }
 
 /// `queueRestartRecovery()` — flag resumable work for the supervisor.

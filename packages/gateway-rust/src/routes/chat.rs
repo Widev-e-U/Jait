@@ -19,6 +19,7 @@ use crate::{
     services::{
         projects::local_execution_allowed,
         sessions::{SessionFilter, SessionRecord, SessionService},
+        thread_recovery,
         users::UserService,
     },
 };
@@ -31,7 +32,7 @@ use axum::{
     routing::{get, post},
 };
 use futures_util::{
-    Stream,
+    Stream, StreamExt,
     future::{BoxFuture, join_all},
 };
 use serde::Deserialize;
@@ -1689,6 +1690,21 @@ struct ThreadStatusUpdate {
     terminal_activity: Option<Value>,
 }
 
+enum ThreadStatusGuard {
+    Start,
+    Finish,
+    Recovery {
+        session_id: String,
+        stopped: ProcessCancellation,
+        turn: Option<ProcessCancellation>,
+    },
+}
+
+struct RestartAdmission<'a> {
+    session_id: &'a str,
+    stopped: &'a ProcessCancellation,
+}
+
 async fn write_thread_status(
     auth: &AuthState,
     owner: &str,
@@ -1696,13 +1712,42 @@ async fn write_thread_status(
     status: &'static str,
     error: Option<&str>,
     activity: Option<(&'static str, String, Value)>,
-    guarded: bool,
+    guard: ThreadStatusGuard,
 ) -> Result<Option<ThreadStatusUpdate>, ()> {
     let (id, owner, error) = (id.to_owned(), owner.to_owned(), error.map(str::to_owned));
     auth.with_database(move |db| {
-        let transaction = db.unchecked_transaction()?;
+        let transaction = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
         let now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
-        let guard = if guarded {
+        let recovering = if let ThreadStatusGuard::Recovery { session_id, stopped, turn } = &guard {
+            let stopped = || stopped.is_cancelled() || turn.as_ref().is_some_and(ProcessCancellation::is_cancelled);
+            if stopped() {
+                return Ok::<_, DbError>(None);
+            }
+            let Some(entry) = thread_recovery::pending_owned_local_recovery(&transaction, &id, &owner, session_id)? else {
+                return Ok(None);
+            };
+            if status == "running" {
+                let session = SessionService::new(&transaction).get(session_id, Some(&owner))?;
+                let Some(session) = session.filter(|session| session.status.as_deref() == Some("active")) else {
+                    return Ok(None);
+                };
+                if entry.attempts >= thread_recovery::MAX_RESTART_ATTEMPTS
+                    || !local_execution_allowed(&transaction, &owner, session.project_id.as_deref())?
+                    || crate::services::agent_control::AgentControlService::new(&transaction, &String::new)
+                        .get_state(&owner)?.halted
+                    || stopped()
+                    || !thread_recovery::claim_recovery(&transaction, &id)?
+                {
+                    return Ok(None);
+                }
+            } else if entry.attempts < thread_recovery::MAX_RESTART_ATTEMPTS {
+                return Ok(None);
+            }
+            true
+        } else {
+            false
+        };
+        let predicate = if matches!(guard, ThreadStatusGuard::Finish) {
             " AND status IS NOT 'interrupted'"
         } else {
             ""
@@ -1711,15 +1756,15 @@ async fn write_thread_status(
             &format!(
                 "UPDATE agent_threads SET status = ?2, error = ?3, \
                  completed_at = CASE WHEN ?2 IN ('completed','error','interrupted') THEN {now} ELSE NULL END, \
-                 updated_at = {now} WHERE id = ?1 AND user_id = ?4{guard}"
+                 updated_at = {now} WHERE id = ?1 AND user_id = ?4{predicate}"
             ),
             rusqlite::params![id, status, error, owner],
         )?;
         if changed == 0 {
-            return Ok::<_, DbError>(None);
+            return Ok(None);
         }
-        if status == "running" {
-            crate::services::thread_recovery::clear_recovery(&transaction, &id)?;
+        if !(status == "running" && recovering) {
+            thread_recovery::clear_recovery(&transaction, &id)?;
         }
         let activity = if let Some((kind, summary, payload)) = activity {
             Some(transaction.query_row(
@@ -1760,6 +1805,93 @@ async fn write_thread_status(
     .map_err(|_| ())
 }
 
+const RECOVERY_PROMPT: &str = "The gateway process terminated during the previous turn. Continue the unfinished task from the saved thread conversation, activity log, and current workspace state. Treat partial output and completed tool calls as progress; verify side effects before repeating actions. Check ongoing commands and existing helper threads before launching replacements. Finish the original task with a user-visible response.";
+
+impl ChatRoutes {
+    pub(crate) async fn run_thread_restart_recovery(&self, stopped: ProcessCancellation) {
+        while !stopped.is_cancelled() {
+            self.recover_interrupted_threads(&stopped).await;
+            tokio::select! {
+                _ = stopped.wait_cancelled() => break,
+                _ = tokio::time::sleep(Duration::from_secs(15)) => {},
+            }
+        }
+    }
+
+    async fn recover_interrupted_threads(&self, stopped: &ProcessCancellation) {
+        let mut after = None;
+        while !stopped.is_cancelled() {
+            let batch = self
+                .auth
+                .with_database(move |db| {
+                    Ok(thread_recovery::list_local_restart_candidates(
+                        db,
+                        after.as_deref(),
+                    )?)
+                })
+                .await;
+            let candidates = match batch {
+                Ok(batch) if batch.is_empty() => return,
+                Ok(batch) => batch,
+                Err(error) => {
+                    eprintln!("Thread restart recovery could not read its queue: {error}");
+                    return;
+                }
+            };
+            after = candidates
+                .last()
+                .map(|candidate| candidate.thread_id.clone());
+            futures_util::stream::iter(candidates)
+                .for_each_concurrent(4, |candidate| {
+                    self.recover_thread_candidate(candidate, stopped)
+                })
+                .await;
+        }
+    }
+
+    async fn recover_thread_candidate(
+        &self,
+        candidate: thread_recovery::RestartCandidate,
+        stopped: &ProcessCancellation,
+    ) {
+        if stopped.is_cancelled() {
+            return;
+        }
+        if candidate.attempts >= thread_recovery::MAX_RESTART_ATTEMPTS {
+            let updated = write_thread_status(
+                &self.auth,
+                &candidate.owner.id,
+                &candidate.thread_id,
+                "error",
+                Some(thread_recovery::RESTART_ATTEMPTS_EXHAUSTED),
+                None,
+                ThreadStatusGuard::Recovery {
+                    session_id: candidate.session_id,
+                    stopped: stopped.clone(),
+                    turn: None,
+                },
+            )
+            .await;
+            if let (Ok(Some(update)), Some(events)) = (updated, &self.thread_events) {
+                events("thread.status", update.status);
+            }
+        } else {
+            let _ = admit_thread_turn(
+                self.clone(),
+                candidate.owner,
+                candidate.thread_id,
+                ThreadAction::Resume,
+                json!({"message":RECOVERY_PROMPT}),
+                Some(RestartAdmission {
+                    session_id: &candidate.session_id,
+                    stopped,
+                }),
+            )
+            .await;
+        }
+    }
+}
+
 /// Authenticates the thread turn request and decodes its message.
 async fn thread_turn(
     state: ChatRoutes,
@@ -1784,7 +1916,7 @@ async fn thread_turn(
             Err(error) => return *error,
         }
     };
-    admit_thread_turn(state, user, id, action, body).await
+    admit_thread_turn(state, user, id, action, body, None).await
 }
 
 /// Normalize the display segments accepted by the manager thread routes. These values
@@ -1854,6 +1986,7 @@ async fn admit_thread_turn(
     id: String,
     action: ThreadAction,
     body: Value,
+    restart: Option<RestartAdmission<'_>>,
 ) -> Response {
     let message = body["message"].as_str().unwrap_or_default().to_owned();
     if message.trim().is_empty() || message.len() > 32 * 1024 {
@@ -1930,6 +2063,12 @@ async fn admit_thread_turn(
     let Some(session_id) = session_id.filter(|s| valid_session(s)) else {
         return response(409, json!({"error":"Thread has no chat session"}));
     };
+    if restart
+        .as_ref()
+        .is_some_and(|restart| restart.session_id != session_id || restart.stopped.is_cancelled())
+    {
+        return response(409, json!({"error":"THREAD_RECOVERY_CANCELLED"}));
+    }
     if let Err(error) = owned_session(&state, &user.id, &session_id).await {
         return *error;
     }
@@ -1987,7 +2126,14 @@ async fn admit_thread_turn(
         return response(409, json!({"error":"SESSION_PROJECT_ROOT_INVALID"}));
     }
     let cancellation = lease.cancellation.clone();
+    let restart_stopped = async {
+        match &restart {
+            Some(restart) => restart.stopped.wait_cancelled().await,
+            None => std::future::pending().await,
+        }
+    };
     let prepared = tokio::select! {biased;
+        _=restart_stopped=>return response(409,json!({"error":"THREAD_RECOVERY_CANCELLED"})),
         _=cancellation.wait_cancelled()=>return response(409,json!({"error":"CHAT_CANCELLED"})),
         result=tokio::time::timeout(Duration::from_secs(10),state.factory.prepare(user.clone(),session,selection))=>match result{
             Ok(Ok(prepared))=>prepared,
@@ -2008,7 +2154,6 @@ async fn admit_thread_turn(
     if store.check_stream_capacity().await.is_err() {
         return response(503, json!({"error":"CHAT_STREAM_CAPACITY_UNAVAILABLE"}));
     }
-    state.events.clear_failure(&session_id);
     let activity = thread_message_activity(&body, &message);
     let update = match write_thread_status(
         &state.auth,
@@ -2017,7 +2162,13 @@ async fn admit_thread_turn(
         "running",
         None,
         Some(activity),
-        false,
+        restart.map_or(ThreadStatusGuard::Start, |restart| {
+            ThreadStatusGuard::Recovery {
+                session_id: session_id.clone(),
+                stopped: restart.stopped.clone(),
+                turn: Some(cancellation.clone()),
+            }
+        }),
     )
     .await
     {
@@ -2025,6 +2176,7 @@ async fn admit_thread_turn(
         Ok(None) => return response(404, json!({"error":"Thread not found"})),
         Err(()) => return auth::internal_error(),
     };
+    state.events.clear_failure(&session_id);
     let emit_status = || {
         if let Some(events) = &state.thread_events {
             events("thread.status", update.status);
@@ -2132,7 +2284,7 @@ async fn admit_thread_turn(
             status,
             error,
             assistant_activity,
-            true,
+            ThreadStatusGuard::Finish,
         )
         .await
         {

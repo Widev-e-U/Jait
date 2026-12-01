@@ -1318,6 +1318,11 @@ impl Application {
         let error_slot = shutdown_error.clone();
         let chat = self.chat;
         let shutdown_chat = chat.as_ref().map(|owner| owner.0.clone());
+        let thread_recovery = shutdown_chat.as_ref().map(|worker| {
+            let worker = worker.clone();
+            let stopped = scheduler_stop.clone();
+            tokio::spawn(async move { worker.run_thread_restart_recovery(stopped).await })
+        });
         let store_close = self.store_supervisor.as_ref().map(|owner| owner.0.clone());
         let ws = self.ws_transport.clone();
         let shutdown = async move {
@@ -1361,6 +1366,10 @@ impl Application {
             None => Ok(()),
         };
         drop(chat);
+        let thread_recovery_result = match thread_recovery {
+            Some(task) => task.await,
+            None => Ok(()),
+        };
         let recovered = scheduler.reconcile_interrupted_runs().await;
         let cleanup = self.auth.shutdown().await;
         result?;
@@ -1368,6 +1377,9 @@ impl Application {
         meeting_result
             .map_err(|_| ApplicationError::from("Meeting worker task failed".to_owned()))?;
         plan_result.map_err(|_| ApplicationError::from("Plan worker task failed".to_owned()))?;
+        thread_recovery_result.map_err(|_| {
+            ApplicationError::from("Thread restart recovery task failed".to_owned())
+        })?;
         recovered?;
         cleanup?;
         if let Some(error) = shutdown_error.lock().unwrap().take() {

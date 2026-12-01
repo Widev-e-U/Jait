@@ -677,6 +677,156 @@ async fn thread_creation_rechecks_halt_after_body_wait() {
 }
 
 #[tokio::test]
+async fn gateway_restart_claims_and_runs_the_saved_local_thread() {
+    let script = r#"read initialize; printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read session; printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"recovery-fixture"}}'
+read prompt
+printf '%s\n' "$prompt" > "$HOME/recovery-prompt"
+read keep"#;
+    let mut gateway = Gateway::start_with_acp(Some(script));
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let registered: Value = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = registered["access_token"].as_str().unwrap();
+    client
+        .patch(format!("{}/api/auth/settings", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({"api_keys":{"JAIT_CHAT_PROVIDER":"acp"}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let session: Value = client
+        .post(format!("{}/api/sessions", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mut thread_ids = Vec::new();
+    for title in ["Local", "Paired", "Exhausted"] {
+        let thread: Value = client
+            .post(format!("{}/api/threads", gateway.base))
+            .bearer_auth(token)
+            .json(&json!({"title":title,"providerId":"jait","sessionId":session["id"]}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        thread_ids.push(thread["id"].as_str().unwrap().to_owned());
+    }
+    let [local, paired, exhausted] = thread_ids.as_slice() else {
+        unreachable!()
+    };
+    gateway.child.kill().unwrap();
+    gateway.child.wait().unwrap();
+    let db_path = gateway.directory.join("gateway.sqlite");
+    {
+        let db = rusqlite::Connection::open(&db_path).unwrap();
+        db.execute(
+            "UPDATE agent_threads SET status = 'running', provider_session_id = 'stale'",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE agent_threads SET execution_node_id = 'paired-node' WHERE id = ?1",
+            [paired],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO thread_recovery (thread_id, attempts, pending) VALUES (?1, 3, 0)",
+            [exhausted],
+        )
+        .unwrap();
+    }
+    (gateway.child, gateway.base) = Gateway::spawn(&gateway.directory, Some(script));
+    let prompt_path = gateway.directory.join("recovery-prompt");
+    let wait_for_prompt = || async {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                if let Ok(prompt) = std::fs::read_to_string(&prompt_path)
+                    && !prompt.is_empty()
+                {
+                    break prompt;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("gateway-local recovery should reach the configured provider")
+    };
+    let prompt = wait_for_prompt().await;
+    assert!(prompt.contains("verify side effects before repeating actions"));
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let recover = |id: &str| {
+        db.query_row(
+        "SELECT pending, attempts, stale_provider_session_id FROM thread_recovery WHERE thread_id = ?1",
+        [id], |row| Ok((row.get::<_, bool>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?)),
+    )
+    };
+    assert_eq!(recover(local).unwrap(), (false, 1, "stale".to_owned()));
+    assert_eq!(recover(paired).unwrap(), (true, 0, "stale".to_owned()));
+    let exhausted_url = format!("{}/api/threads/{exhausted}", gateway.base);
+    tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let thread: Value = client.get(&exhausted_url).bearer_auth(token)
+                .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+            if thread["status"] == "error" {
+                assert_eq!(thread["error"], "Automatic recovery stopped after repeated gateway failures. Resume this thread manually.");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }).await.expect("recovery attempt limit should be exposed through the thread API");
+    assert!(matches!(
+        recover(exhausted),
+        Err(rusqlite::Error::QueryReturnedNoRows)
+    ));
+
+    gateway.child.kill().unwrap();
+    gateway.child.wait().unwrap();
+    std::fs::remove_file(&prompt_path).unwrap();
+    (gateway.child, gateway.base) = Gateway::spawn(&gateway.directory, Some(script));
+    wait_for_prompt().await;
+    assert_eq!(recover(local).unwrap(), (false, 2, "stale".to_owned()));
+
+    client
+        .post(format!("{}/api/threads/{local}/stop", gateway.base))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert!(matches!(
+        recover(local),
+        Err(rusqlite::Error::QueryReturnedNoRows)
+    ));
+}
+
+#[tokio::test]
 async fn halt_interrupts_running_acp_thread_through_binary() {
     let script = r#"read a; printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
 read b; printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"agent"}}'
