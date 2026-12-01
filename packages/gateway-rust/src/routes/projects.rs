@@ -413,6 +413,7 @@ pub struct ProjectCollectionRoutes {
     pub auth: AuthState,
     pub events: Option<crate::routes::repositories::RepositoryEventSink>,
     pub project_events: Option<crate::routes::repositories::RepositoryEventSink>,
+    pub(crate) project_activity: Option<crate::services::projects::ProjectActivitySink>,
 }
 
 impl ProjectCollectionRoutes {
@@ -421,6 +422,7 @@ impl ProjectCollectionRoutes {
             auth,
             events: None,
             project_events: None,
+            project_activity: None,
         }
     }
 
@@ -932,6 +934,7 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
             };
             let user_id = uid.clone();
             let project_events = state.project_events.clone();
+            let project_activity = state.project_activity.clone();
             return run(&state.auth, move |db| {
                 let tx = rusqlite::Transaction::new_unchecked(
                     db,
@@ -955,9 +958,14 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
                         metadata,
                     })
                     .map_err(db_err)?;
-                projects.touch(&id).map_err(db_err)?;
+                let timestamp = projects.touch(&id).map_err(db_err)?;
                 let session = json!(record);
                 tx.commit().map_err(db_err)?;
+                ProjectService::new(db).publish_activity(
+                    &id,
+                    &timestamp,
+                    project_activity.as_ref(),
+                );
                 if let Some(events) = project_events {
                     events(
                         &user_id,

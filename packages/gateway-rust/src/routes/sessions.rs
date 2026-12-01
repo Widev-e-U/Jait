@@ -64,6 +64,7 @@ impl SessionRuntime for NoRuntime {}
 pub struct SessionRoutes {
     pub auth: AuthState,
     pub runtime: Arc<dyn SessionRuntime>,
+    pub(crate) project_activity: Option<crate::services::projects::ProjectActivitySink>,
     pub projects: bool,
     pub session_state: bool,
     pub user_settings: bool,
@@ -76,6 +77,7 @@ impl SessionRoutes {
         Self {
             auth,
             runtime: Arc::new(NoRuntime),
+            project_activity: None,
             projects: true,
             session_state: true,
             user_settings: true,
@@ -343,7 +345,7 @@ fn dispatch(
         new_audit(db, &now, &s.id, "create")?;
         state.runtime.hook("session.start",json!({"sessionId":s.id,"projectRoot":s.project_path.as_deref().unwrap_or(&state.project_root)}));
         if let Some(id) = truthy_id(s.project_id.as_deref()).filter(|_| state.projects) {
-            projects.touch(id)?;
+            projects.touch_and_publish(id, state.project_activity.as_ref())?;
         }
         state.event(
             &user.id,
@@ -565,7 +567,7 @@ fn dispatch(
                 owner,
             )?;
             if let Some(target) = target {
-                projects.touch(target)?;
+                projects.touch_and_publish(target, state.project_activity.as_ref())?;
             }
             new_audit(db, &now, &id, "move")?;
             state.event(&user.id,"moved",json!({"fromProjectId":from,"toProjectId":target,"projectId":target,"sessionId":id,"session":updated}),&now);

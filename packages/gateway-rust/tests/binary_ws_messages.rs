@@ -1352,3 +1352,117 @@ async fn node_grants_over_ws_are_owner_scoped_through_the_binary() {
         "{forbidden}"
     );
 }
+
+#[tokio::test]
+async fn project_activity_reaches_only_current_members_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = http_client();
+    let base = &gateway.base;
+    let owner = register(&client, base, "owner", None).await;
+    let member = register_invited(&client, base, &owner).await;
+    let invite = post_json(&client, base, "/api/auth/invitations", &owner, json!({})).await;
+    let outsider = register(
+        &client,
+        base,
+        "outsider",
+        Some(invite["invitation"].clone()),
+    )
+    .await;
+    let project = post_json(
+        &client,
+        base,
+        "/api/projects",
+        &owner,
+        json!({"title":"Activity project","rootPath":gateway.directory,"nodeId":"gateway"}),
+    )
+    .await;
+    let project_id = project["id"].as_str().unwrap();
+    let members = format!("/api/projects/{project_id}/members");
+    let list = post_json(&client, base, &members, &owner, json!({"username":"other"})).await;
+    let member_id = list["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["username"] == "other")
+        .unwrap()["userId"]
+        .as_str()
+        .unwrap();
+    let mut owner_socket = WsClient::connect(base, &owner).await;
+    let mut member_socket = WsClient::connect(base, &member).await;
+    let mut outsider_socket = WsClient::connect(base, &outsider).await;
+    for socket in [&mut owner_socket, &mut member_socket, &mut outsider_socket] {
+        assert!(socket.until("session.created", WAIT).await.is_some());
+    }
+
+    let create = format!("/api/projects/{project_id}/sessions");
+    post_json(&client, base, &create, &owner, json!({"name":"scoped"})).await;
+    let event = owner_socket.until("project.activity", WAIT).await.unwrap();
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let timestamp: String = db
+        .query_row(
+            "SELECT last_active_at FROM projects WHERE id=?1",
+            [project_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        event,
+        json!({
+            "type":"project.activity",
+            "sessionId":"",
+            "timestamp":timestamp,
+            "payload":{"projectId":project_id,"lastActiveAt":timestamp},
+        })
+    );
+    assert_eq!(
+        member_socket.until("project.activity", WAIT).await,
+        Some(event)
+    );
+    assert!(
+        outsider_socket
+            .until("project.activity", QUIET)
+            .await
+            .is_none()
+    );
+
+    let revoked = client
+        .delete(format!("{base}{members}/{member_id}"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(revoked.status(), 204);
+    post_json(
+        &client,
+        base,
+        "/api/sessions",
+        &owner,
+        json!({"projectId":project_id,"name":"normal"}),
+    )
+    .await;
+    assert_eq!(
+        owner_socket.until("project.activity", WAIT).await.unwrap()["payload"]["projectId"],
+        project_id
+    );
+    assert!(
+        member_socket
+            .until("project.activity", QUIET)
+            .await
+            .is_none()
+    );
+
+    let archived = client
+        .delete(format!("{base}/api/projects/{project_id}"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(archived.status(), 204);
+    post_json(&client, base, &create, &owner, json!({"name":"archived"})).await;
+    assert!(
+        owner_socket
+            .until("project.activity", QUIET)
+            .await
+            .is_none()
+    );
+}

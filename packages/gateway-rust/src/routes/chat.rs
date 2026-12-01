@@ -223,6 +223,7 @@ pub struct ChatRoutes {
     pub(crate) thread_events: Option<ThreadEventSink>,
     /// Carries `ui.state-sync` for the queue to the owner's sockets; absent when no hub is mounted.
     pub(crate) session_events: Option<SessionEventSink>,
+    pub(crate) project_activity: Option<crate::services::projects::ProjectActivitySink>,
 }
 impl ChatRoutes {
     /// Resolve access before joining the event bus; the projection and delivery
@@ -284,6 +285,7 @@ impl ChatRoutes {
             user_events: None,
             thread_events: None,
             session_events: None,
+            project_activity: None,
         })
     }
     pub(crate) fn device_change_lease(&self, session: &str) -> Option<Box<dyn Send>> {
@@ -990,6 +992,7 @@ async fn start_turn(
             .with_database_owner(state.active.database_owner.clone())
             .with_client_message_id(client_id)
             .with_display_segments(display_segments)
+            .with_project_activity(state.project_activity.clone())
             .with_turn()
     }) {
         Ok(store) => store,
@@ -3000,12 +3003,14 @@ async fn session_fork(
         return response(400, json!({"error":"INVALID_SESSION"}));
     }
     let owner = user.id.clone();
+    let activity = state.project_activity.clone();
     let forked = state
         .auth
         .with_database(move |db| {
             let branch = SessionService::new(db).fork(&session, &owner, None)?;
             if let Some(project) = branch.as_ref().and_then(|b| b.project_id.as_deref()) {
-                let _ = crate::services::projects::ProjectService::new(db).touch(project);
+                let _ = crate::services::projects::ProjectService::new(db)
+                    .touch_and_publish(project, activity.as_ref());
             }
             Ok(branch)
         })

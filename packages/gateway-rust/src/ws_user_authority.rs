@@ -103,6 +103,22 @@ impl WsUserAuthority {
         )
     }
 
+    pub(crate) async fn can_receive_project_activity(&self, user: &str, project: &str) -> bool {
+        let user = user.to_owned();
+        let project = project.to_owned();
+        matches!(
+            tokio::time::timeout(
+                self.timeout,
+                self.database.run(move |db| {
+                    Ok(crate::services::projects::ProjectService::new(db)
+                        .can_receive_activity(&project, &user)?)
+                })
+            )
+            .await,
+            Ok(Ok(true))
+        )
+    }
+
     /// Returns true only when the exact ID is present and the check completes
     /// successfully before the deadline. Invalid IDs, overload and errors deny.
     pub async fn user_exists(&self, user_id: &str) -> bool {

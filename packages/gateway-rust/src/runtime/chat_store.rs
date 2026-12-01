@@ -223,6 +223,7 @@ pub struct SqliteTurnStore {
     client_message_id: Option<String>,
     display_segments: Option<String>,
     thread_activity: Option<ThreadActivity>,
+    project_activity: Option<crate::services::projects::ProjectActivitySink>,
 }
 impl SqliteTurnStore {
     pub fn new(auth: AuthState, owner: String, session: String) -> Result<Self, String> {
@@ -239,6 +240,7 @@ impl SqliteTurnStore {
             client_message_id: None,
             display_segments: None,
             thread_activity: None,
+            project_activity: None,
         })
     }
 
@@ -258,6 +260,14 @@ impl SqliteTurnStore {
     /// Defaults to a private bus so store construction in tests stays unchanged.
     pub(crate) fn with_events(mut self, events: Arc<EventBus>) -> Self {
         self.events = events;
+        self
+    }
+
+    pub(crate) fn with_project_activity(
+        mut self,
+        sink: Option<crate::services::projects::ProjectActivitySink>,
+    ) -> Self {
+        self.project_activity = sink;
         self
     }
 
@@ -415,9 +425,15 @@ impl SqliteTurnStore {
             _ => None,
         };
         let thread_activity = self.thread_activity.clone().zip(thread_event_type);
+        let project_activity = if terminal {
+            self.project_activity.clone()
+        } else {
+            None
+        };
         self.with_database(move |db| {
             let tx = db.unchecked_transaction()?;
             require_owner(&tx, &owner, &session)?;
+            let mut turn_started = false;
             if let Some(ref turn_id) = turn_id {
                 ensure_lifecycle_schema(&tx)?;
                 let recorded: Option<(String, String, String)> = tx.query_row(
@@ -426,6 +442,7 @@ impl SqliteTurnStore {
                 ).optional()?;
                 // An early failure may occur before a turn record is created.
                 // Once recorded, closed or mismatched turns must never emit frames.
+                turn_started = recorded.is_some();
                 match recorded {
                     Some((recorded_session, recorded_owner, state))
                         if recorded_session != session || recorded_owner != owner || state != "started" =>
@@ -461,6 +478,9 @@ impl SqliteTurnStore {
                 None => None,
             };
             tx.commit()?;
+            if turn_started && let Some(sink) = project_activity.as_ref() {
+                record_project_activity(db, &owner, &session, sink);
+            }
             let _ = events.publish_serialized(&session, next, data);
             if let Some((publish, activity, todo)) = activity {
                 publish(&owner, "thread.activity", activity);
@@ -495,6 +515,11 @@ impl SqliteTurnStore {
         let session = self.session.clone();
         let events = self.events.clone();
         let turn_id = self.turn_id.clone();
+        let project_activity = if start.is_some() {
+            self.project_activity.clone()
+        } else {
+            None
+        };
         let client_id = if start.is_some() {
             self.client_message_id.clone()
         } else {
@@ -553,11 +578,41 @@ impl SqliteTurnStore {
             tx.execute("UPDATE sessions SET last_active_at=? WHERE id=? AND user_id=?", params![now.to_rfc3339_opts(chrono::SecondsFormat::Millis,true),session,owner])?;
             super::chat_projection::project_log(&tx,&session)?;
             tx.commit()?;
+            if let Some(sink) = project_activity.as_ref() {
+                record_project_activity(db, &owner, &session, sink);
+            }
             if let Some(data) = start { let _ = events.publish_serialized(&session, next + 1, data); }
             Ok(())
         }).await.map_err(|_| "Turn event could not be persisted".into())
     }
 }
+// Chat activity is best effort. A failed sidebar update cannot hide a committed
+// user message or prevent delivery of a committed terminal frame.
+fn record_project_activity(
+    db: &rusqlite::Connection,
+    owner: &str,
+    session: &str,
+    sink: &crate::services::projects::ProjectActivitySink,
+) {
+    let project = db
+        .query_row(
+            "SELECT project_id FROM sessions WHERE id=?1 AND user_id=?2 AND project_id IS NOT NULL",
+            params![session, owner],
+            |row| row.get::<_, String>(0),
+        )
+        .optional();
+    let result = project.and_then(|project| {
+        if let Some(project) = project {
+            crate::services::projects::ProjectService::new(db)
+                .touch_and_publish(&project, Some(sink))?;
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        eprintln!("Could not record chat project activity: {error}");
+    }
+}
+
 impl TurnPersistence for SqliteTurnStore {
     /// The application session lease spans this preflight and all subsequent appends.
     /// This is admission under that exclusive lease, not a cross-process reservation.

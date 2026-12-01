@@ -822,6 +822,11 @@ enum DeliveryScope {
         terminal_id: String,
         generation: u64,
     },
+    ProjectActivity {
+        user_id: String,
+        project_id: String,
+        generation: u64,
+    },
     Resource {
         user_id: String,
         key: String,
@@ -1634,6 +1639,34 @@ impl WsHub {
         })
     }
 
+    pub(crate) fn broadcast_project_activity(
+        &self,
+        project_id: &str,
+        timestamp: &str,
+        audience: &[String],
+    ) -> usize {
+        if self.config.session_authority.is_none() {
+            return 0;
+        }
+        let event = serde_json::json!({
+            "type": "project.activity",
+            "sessionId": "",
+            "timestamp": timestamp,
+            "payload": {"projectId": project_id, "lastActiveAt": timestamp},
+        });
+        let audience: HashSet<&str> = audience.iter().map(String::as_str).collect();
+        self.fan_out_scoped(event, |client| {
+            let user_id = client.user_id.as_ref()?;
+            (client.node.is_none() && audience.contains(user_id.as_str())).then(|| {
+                DeliveryScope::ProjectActivity {
+                    user_id: user_id.clone(),
+                    project_id: project_id.to_owned(),
+                    generation: client.generation,
+                }
+            })
+        })
+    }
+
     /// Send a session-labelled event to the owning user, including clients not bound to that session.
     pub fn broadcast_to_user_session(
         &self,
@@ -1718,6 +1751,16 @@ impl WsHub {
                     && client.generation == *generation
                     && client.user_id.as_ref() == Some(user_id)
             }
+            DeliveryScope::ProjectActivity {
+                user_id,
+                generation,
+                ..
+            } => {
+                Self::credential_current(client)
+                    && client.generation == *generation
+                    && client.user_id.as_ref() == Some(user_id)
+                    && client.node.is_none()
+            }
             DeliveryScope::Session {
                 user_id,
                 session_id,
@@ -1767,10 +1810,12 @@ impl WsHub {
                 DeliveryScope::Unscoped { .. }
                     | DeliveryScope::Session { .. }
                     | DeliveryScope::OwnerSessions { .. }
-            );
+            ) || matches!(scope, DeliveryScope::ProjectActivity { .. })
+                && self.config.session_authority.is_some();
         };
         match scope {
             DeliveryScope::NodeUpdate { .. } | DeliveryScope::Unscoped { .. } => true,
+            DeliveryScope::ProjectActivity { .. } => self.config.session_authority.is_some(),
             DeliveryScope::OwnerSessions {
                 user_id,
                 session_ids,
@@ -1875,6 +1920,16 @@ impl WsHub {
         }
         if let Some(authority) = &self.config.session_authority {
             match scope {
+                DeliveryScope::ProjectActivity {
+                    user_id,
+                    project_id,
+                    ..
+                } if !authority
+                    .can_receive_project_activity(user_id, project_id)
+                    .await =>
+                {
+                    return false;
+                }
                 DeliveryScope::OwnerSessions {
                     user_id,
                     session_ids,
@@ -4140,6 +4195,65 @@ mod tests {
         assert_eq!(
             hub.broadcast_to_user_session("alice", "allowed", "user-question.resolved", json!({})),
             0
+        );
+    }
+
+    #[tokio::test]
+    async fn queued_project_activity_rechecks_membership_before_delivery() {
+        use crate::db::worker::DatabaseWorker;
+        use crate::ws_user_authority::WsUserAuthority;
+        use std::num::NonZeroU16;
+
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE users (id TEXT PRIMARY KEY);
+             CREATE TABLE projects (id TEXT PRIMARY KEY, user_id TEXT, status TEXT);
+             CREATE TABLE project_members (project_id TEXT, user_id TEXT);
+             INSERT INTO users VALUES ('owner'), ('member');
+             INSERT INTO projects VALUES ('project', 'owner', 'active');
+             INSERT INTO project_members VALUES ('project', 'member');",
+            )
+            .unwrap();
+        let db = DatabaseWorker::new(connection, NonZeroU16::new(8).unwrap()).unwrap();
+        let hub = WsHub::new(WsHubConfig {
+            session_authority: Some(Arc::new(WsUserAuthority::new(
+                db.clone(),
+                Duration::from_secs(2),
+            ))),
+            ..Default::default()
+        });
+        let (sender, mut receiver) = mpsc::channel(8);
+        hub.register("member-client", sender);
+        hub.authenticate_client(
+            "member-client",
+            WsIdentity {
+                user_id: "member".into(),
+                session_id: None,
+                expires_at: u64::MAX,
+            },
+        );
+        assert_eq!(
+            hub.broadcast_project_activity("project", "timestamp", &["member".to_owned()]),
+            1
+        );
+        let queued = receiver.try_recv().unwrap();
+        assert!(
+            hub.may_deliver_with_session_authority("member-client", &queued.scope)
+                .await
+        );
+        db.run(|db| {
+            db.execute(
+                "DELETE FROM project_members WHERE project_id='project' AND user_id='member'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(
+            !hub.may_deliver_with_session_authority("member-client", &queued.scope)
+                .await
         );
     }
 

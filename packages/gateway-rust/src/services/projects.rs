@@ -5,6 +5,9 @@ use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::sync::Arc;
+
+pub(crate) type ProjectActivitySink = Arc<dyn Fn(&str, &str, &[String]) + Send + Sync>;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectRecord {
@@ -476,12 +479,61 @@ impl<'a> ProjectService<'a> {
         }
         self.create(data)
     }
-    pub fn touch(&self, id: &str) -> rusqlite::Result<()> {
+    pub fn touch(&self, id: &str) -> rusqlite::Result<String> {
+        let timestamp = self.now()?;
         self.db.execute(
             "UPDATE projects SET last_active_at=?1 WHERE id=?2",
-            params![self.now()?, id],
+            params![timestamp, id],
         )?;
+        Ok(timestamp)
+    }
+
+    pub(crate) fn touch_and_publish(
+        &self,
+        id: &str,
+        sink: Option<&ProjectActivitySink>,
+    ) -> rusqlite::Result<()> {
+        let timestamp = self.touch(id)?;
+        self.publish_activity(id, &timestamp, sink);
         Ok(())
+    }
+
+    /// Call after the activity update commits. Failure to resolve the audience
+    /// suppresses the event without changing the result of the committed write.
+    pub(crate) fn publish_activity(
+        &self,
+        id: &str,
+        timestamp: &str,
+        sink: Option<&ProjectActivitySink>,
+    ) {
+        let Some(sink) = sink else { return };
+        match self.activity_audience(id) {
+            Ok(users) if !users.is_empty() => sink(id, timestamp, &users),
+            Ok(_) => {}
+            Err(error) => eprintln!("Could not resolve project activity audience: {error}"),
+        }
+    }
+
+    fn activity_audience(&self, id: &str) -> rusqlite::Result<Vec<String>> {
+        let mut query = self.db.prepare(
+            "SELECT p.user_id FROM projects p
+             WHERE p.id=?1 AND p.status='active' AND p.user_id IS NOT NULL AND p.user_id<>''
+             UNION
+             SELECT m.user_id FROM project_members m JOIN projects p ON p.id=m.project_id
+             WHERE p.id=?1 AND p.status='active'",
+        )?;
+        query.query_map([id], |row| row.get(0))?.collect()
+    }
+
+    pub(crate) fn can_receive_activity(&self, id: &str, user: &str) -> rusqlite::Result<bool> {
+        self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM projects p JOIN users u ON u.id=?2
+             WHERE p.id=?1 AND p.status='active' AND (p.user_id=u.id OR EXISTS(
+                 SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=u.id
+             )))",
+            params![id, user],
+            |row| row.get(0),
+        )
     }
     pub fn update(
         &self,

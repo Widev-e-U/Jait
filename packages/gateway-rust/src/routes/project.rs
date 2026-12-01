@@ -134,6 +134,7 @@ pub struct ProjectRoutes {
     /// Original content (None = file did not exist) captured before the first write.
     backups: Backups,
     open_locks: OpenLocks,
+    pub(crate) project_activity: Option<crate::services::projects::ProjectActivitySink>,
 }
 
 // Weak entries avoid retaining a mutex for every historical session. The map
@@ -191,6 +192,7 @@ impl ProjectRoutes {
             filesystem,
             backups: Backups::default(),
             open_locks: OpenLocks::default(),
+            project_activity: None,
         }
     }
 
@@ -948,6 +950,7 @@ async fn open_session_path(
     let (lookup_id, owner_id) = (session_id.to_owned(), uid.to_owned());
     let (update_path, project_for_db) = (project_path.to_owned(), project_id.clone());
     let panel_for_db = panel_state;
+    let activity = state.project_activity.clone();
     let persisted = state
         .auth
         .with_database(move |db| {
@@ -956,7 +959,7 @@ async fn open_session_path(
                 let patch =
                     Map::from_iter([("projectPath".to_owned(), Value::String(update_path))]);
                 let _ = SessionService::new(db).update(&lookup_id, &patch, Some(&owner_id));
-                let _ = ProjectService::new(db).touch(project);
+                let _ = ProjectService::new(db).touch_and_publish(project, activity.as_ref());
             }
             SessionStateService::new(db).set(
                 &lookup_id,

@@ -704,6 +704,16 @@ impl Application {
                 },
             )
         };
+        let project_activity: crate::services::projects::ProjectActivitySink = {
+            let hub = ws_hub.clone();
+            Arc::new(move |project, timestamp, audience| {
+                if let Ok(slot) = hub.lock()
+                    && let Some(hub) = slot.as_ref()
+                {
+                    hub.broadcast_project_activity(project, timestamp, audience);
+                }
+            })
+        };
         let chat = factory
             .map(|factory| {
                 ChatRoutes::new(
@@ -712,7 +722,8 @@ impl Application {
                     super::chat_sessions::SessionTurnManager::new(NonZeroU16::new(8).unwrap()),
                     config.project_root.clone(),
                 )
-                .map(|chat| {
+                .map(|mut chat| {
+                    chat.project_activity = Some(project_activity.clone());
                     chat.with_database_owner(database_owner.clone())
                         .with_user_events(repository_events.clone())
                         .with_thread_events(thread_events.clone())
@@ -731,6 +742,7 @@ impl Application {
             auth.clone(),
             config.project_root.to_string_lossy().into_owned(),
         );
+        sessions.project_activity = Some(project_activity.clone());
         sessions.runtime = Arc::new(SessionRuntimeAdapter {
             chat: chat.clone(),
             hub: ws_hub.clone(),
@@ -740,7 +752,9 @@ impl Application {
         let terminal_routes = terminals.clone();
         // Project roots come from the project records the same store confirms, so the
         // router needs no separately configured root and cannot be pointed elsewhere.
-        let projects = ProjectRoutes::new(auth.clone()).with_surfaces(terminals.registry().clone());
+        let mut projects =
+            ProjectRoutes::new(auth.clone()).with_surfaces(terminals.registry().clone());
+        projects.project_activity = Some(project_activity.clone());
         let voice_config = VoiceRouteConfig::from_env();
         let mut voice = VoiceRoutes::new(auth.clone(), voice_config.clone())
             .with_settings(Arc::new(crate::routes::voice::DbVoiceSettings::new(&auth)));
@@ -759,6 +773,7 @@ impl Application {
         let mut project_collection =
             crate::routes::projects::ProjectCollectionRoutes::new(auth.clone());
         project_collection.events = Some(repository_events.clone());
+        project_collection.project_activity = Some(project_activity);
         project_collection.project_events = Some({
             let hub = ws_hub.clone();
             Arc::new(move |owner, kind, payload| {
