@@ -1681,7 +1681,7 @@ async fn thread_resume(
     thread_turn(state, id, request, ThreadAction::Resume).await
 }
 
-/// Returns the committed status and any user activity together. A guarded write (a turn's own
+/// Returns the committed status and any activity together. A guarded write (a turn's own
 /// outcome) never replaces `interrupted`, so completion after a stop cannot undo it.
 async fn write_thread_status(
     auth: &AuthState,
@@ -2048,6 +2048,7 @@ async fn admit_thread_turn(
     let manager = state.manager.clone();
     let auth_state = state.auth.clone();
     let thread_events = state.thread_events.clone();
+    let user_events = state.user_events.clone();
     let thread_id = id.clone();
     tokio::spawn(async move {
         let _lease = lease;
@@ -2087,20 +2088,45 @@ async fn admit_thread_turn(
             ),
         };
         let _ = store.append_stream_terminal(event).await;
-        // A turn's own outcome is guarded: once a stop has interrupted the thread, it is not overwritten.
-        if let Ok(Some((payload, _))) = write_thread_status(
+        let assistant_activity = match &result {
+            Ok(outcome) if status == "completed" && !outcome.content.trim().is_empty() => Some((
+                "message",
+                crate::services::thread_provider_events::js_slice_500(outcome.content.trim()),
+                json!({"role":"assistant","content":outcome.content}),
+            )),
+            _ => None,
+        };
+        // A stop fences both the turn's final status and its assistant activity.
+        if let Ok(Some((payload, activity))) = write_thread_status(
             &auth_state,
             &context.user_id,
             &thread_id,
             status,
             error,
-            None,
+            assistant_activity,
             true,
         )
         .await
-            && let Some(events) = thread_events
         {
-            events("thread.status", payload);
+            if let (Some(events), Some(activity)) = (user_events, activity) {
+                events(
+                    &context.user_id,
+                    "thread.activity",
+                    json!({
+                        "threadId": thread_id,
+                        "event": {
+                            "type": "message",
+                            "sessionId": session_id,
+                            "role": "assistant",
+                            "content": activity["payload"]["content"],
+                        },
+                        "activity": activity,
+                    }),
+                );
+            }
+            if let Some(events) = thread_events {
+                events("thread.status", payload);
+            }
         }
         drop(sender);
     });

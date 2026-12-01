@@ -557,6 +557,15 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
         activities.to_string().contains("follow up please"),
         "{activities}"
     );
+    let assistant_replies: Vec<_> = activities["activities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .filter(|activity| activity["payload"]["role"] == "assistant")
+        .map(|activity| &activity["payload"]["content"])
+        .collect();
+    assert_eq!(assistant_replies, ["Note written.", "Follow-up answered."]);
     model_task.abort();
 }
 
@@ -636,7 +645,7 @@ async fn thread_activity_reaches_only_the_owner_in_the_route_order() {
     let token = register(&client, base).await;
     let stranger = register_stranger(&client, base, &token).await;
     configure_model(&client, base, &token, &model_base).await;
-    let (thread, _) = new_thread(&client, base, &token, &gateway.directory).await;
+    let (thread, session) = new_thread(&client, base, &token, &gateway.directory).await;
     let mut owner_socket = WsClient::connect(base, &token).await;
     let mut stranger_socket = WsClient::connect(base, &stranger).await;
 
@@ -665,7 +674,12 @@ async fn thread_activity_reaches_only_the_owner_in_the_route_order() {
         .await;
         assert_eq!(status, 200, "{body}");
 
-        let mut activity = None;
+        let expected_reply = if action == "resume" {
+            "Unexpected request."
+        } else {
+            "Follow-up answered."
+        };
+        let mut activities = Vec::new();
         for (socket, is_owner) in [(&mut owner_socket, true), (&mut stranger_socket, false)] {
             let deadline = tokio::time::Instant::now() + WAIT;
             let mut observed = Vec::new();
@@ -683,12 +697,25 @@ async fn thread_activity_reaches_only_the_owner_in_the_route_order() {
                 match event["type"].as_str() {
                     Some("thread.activity") => {
                         assert!(is_owner, "thread activity leaked to a different user");
-                        assert!(
-                            activity
-                                .replace(event["payload"]["activity"].clone())
-                                .is_none()
-                        );
-                        observed.push("activity");
+                        let activity = &event["payload"]["activity"];
+                        assert_eq!(activity["kind"], "message");
+                        match activity["payload"]["role"].as_str() {
+                            Some("user") => {
+                                assert_eq!(activity["payload"]["content"], display);
+                                observed.push("user");
+                            }
+                            Some("assistant") => {
+                                assert_eq!(activity["summary"], expected_reply);
+                                assert_eq!(activity["payload"]["content"], expected_reply);
+                                assert_eq!(
+                                    event["payload"]["event"],
+                                    json!({"type":"message","sessionId":session,"role":"assistant","content":expected_reply})
+                                );
+                                observed.push("assistant");
+                            }
+                            _ => panic!("Unexpected activity: {activity}"),
+                        }
+                        activities.push(activity.clone());
                     }
                     Some("thread.status") if event["payload"]["status"] == "running" => {
                         observed.push("running");
@@ -700,15 +727,12 @@ async fn thread_activity_reaches_only_the_owner_in_the_route_order() {
             if !is_owner {
                 assert_eq!(observed, ["running"]);
             } else if action == "send" {
-                assert_eq!(observed, ["activity", "running"]);
+                assert_eq!(observed, ["user", "running", "assistant"]);
             } else {
-                assert_eq!(observed, ["running", "activity"]);
+                assert_eq!(observed, ["running", "user", "assistant"]);
             }
         }
 
-        let activity = activity.expect("the owner's activity event");
-        assert_eq!(activity["payload"]["content"], display);
-        assert_eq!(activity["payload"]["role"], "user");
         let (status, body) = send_json(
             client
                 .get(format!("{base}/api/threads/{thread}/activities"))
@@ -716,7 +740,13 @@ async fn thread_activity_reaches_only_the_owner_in_the_route_order() {
         )
         .await;
         assert_eq!(status, 200, "{body}");
-        assert!(body["activities"].as_array().unwrap().contains(&activity));
+        let persisted = body["activities"].as_array().unwrap();
+        for activity in activities {
+            assert!(
+                persisted.contains(&activity),
+                "Activity missing from {body}"
+            );
+        }
     }
     model_task.abort();
 }
@@ -905,6 +935,12 @@ async fn thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_
         match message["type"].as_str() {
             Some("thread.status") => interrupted = Some(message),
             Some("consent.resolved") => resolved = Some(message),
+            Some("thread.activity") => {
+                assert_ne!(
+                    message["payload"]["activity"]["payload"]["role"],
+                    "assistant"
+                );
+            }
             _ => {}
         }
     }
@@ -940,16 +976,43 @@ async fn thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_
         "a stopped turn's write must never run"
     );
 
-    // No completed or error status follows the stop.
-    while let Some(later) = ws.until("thread.status", Duration::from_millis(800)).await {
-        assert!(
-            !matches!(
-                later["payload"]["status"].as_str(),
-                Some("completed" | "error")
-            ),
-            "{later}"
-        );
+    // The stopped turn must not publish a completed outcome or an assistant message.
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(800);
+    while let Some(later) = ws
+        .next(
+            deadline.saturating_duration_since(tokio::time::Instant::now()),
+            "events following the stop",
+        )
+        .await
+    {
+        if later["type"] == "thread.status" {
+            assert!(
+                !matches!(
+                    later["payload"]["status"].as_str(),
+                    Some("completed" | "error")
+                ),
+                "{later}"
+            );
+        }
+        if later["type"] == "thread.activity" {
+            assert_ne!(later["payload"]["activity"]["payload"]["role"], "assistant");
+        }
     }
+    let (status, activities) = send_json(
+        client
+            .get(format!("{base}/api/threads/{thread}/activities"))
+            .bearer_auth(&token),
+    )
+    .await;
+    assert_eq!(status, 200, "{activities}");
+    assert!(
+        activities["activities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|activity| activity["payload"]["role"] != "assistant"),
+        "{activities}"
+    );
     assert_eq!(
         thread_json(&client, &base, &token, &thread).await["status"],
         "interrupted"

@@ -203,7 +203,7 @@ fn transient(thread_id: &str, kind: &str, summary: &str, payload: Option<&Value>
 
 // Rust strings cannot represent the lone surrogate produced when JS slice cuts
 // a surrogate pair. Use the replacement character in that exceptional case.
-fn js_slice_500(content: &str) -> String {
+pub(crate) fn js_slice_500(content: &str) -> String {
     char::decode_utf16(content.encode_utf16().take(500))
         .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect()
