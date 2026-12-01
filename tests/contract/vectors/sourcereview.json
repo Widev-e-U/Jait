@@ -18403,7 +18403,7 @@
           {
             "result": {
               "ok": true,
-              "message": "Sandbox command is running. Output is partial, not completion. Continue independent work; completion will resume you automatically. Use terminal.execution to inspect progress or cancel. Do not rerun the command.",
+              "message": "Sandbox command is running. Output is partial, not completion. Check for independent work and keep going if any remains. If every next step depends on this result, yield for automatic completion. Use terminal.execution to inspect progress or cancel. Do not rerun the command.",
               "data": {
                 "sandbox": true,
                 "containerName": "fixture-container",
@@ -18461,7 +18461,7 @@
           {
             "result": {
               "ok": true,
-              "message": "Sandbox command is running. Output is partial, not completion. Continue independent work; completion will resume you automatically. Use terminal.execution to inspect progress or cancel. Do not rerun the command.",
+              "message": "Sandbox command is running. Output is partial, not completion. Check for independent work and keep going if any remains. If every next step depends on this result, yield for automatic completion. Use terminal.execution to inspect progress or cancel. Do not rerun the command.",
               "data": {
                 "sandbox": true,
                 "containerName": "fixture-container",
@@ -18748,7 +18748,7 @@
           {
             "result": {
               "ok": true,
-              "message": "Sandbox command is running. Output is partial, not completion. Continue independent work; completion will resume you automatically. Use terminal.execution to inspect progress or cancel. Do not rerun the command.",
+              "message": "Sandbox command is running. Output is partial, not completion. Check for independent work and keep going if any remains. If every next step depends on this result, yield for automatic completion. Use terminal.execution to inspect progress or cancel. Do not rerun the command.",
               "data": {
                 "sandbox": true,
                 "containerName": "fixture-container",
@@ -18809,7 +18809,7 @@
           {
             "result": {
               "ok": true,
-              "message": "Sandbox command is running. Output is partial, not completion. Continue independent work; completion will resume you automatically. Use terminal.execution to inspect progress or cancel. Do not rerun the command.",
+              "message": "Sandbox command is running. Output is partial, not completion. Check for independent work and keep going if any remains. If every next step depends on this result, yield for automatic completion. Use terminal.execution to inspect progress or cancel. Do not rerun the command.",
               "data": {
                 "sandbox": true,
                 "containerName": "fixture-container",

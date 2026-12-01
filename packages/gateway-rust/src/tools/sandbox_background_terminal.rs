@@ -345,6 +345,6 @@ impl SandboxBackgroundTerminal {
         data.timed_out = Some(false);
         data.is_background = Some(true);
         data.watched = Some(true);
-        Ok(ToolResult{ok:true,message:"Sandbox command is running. Output is partial, not completion. Continue independent work; completion will resume you automatically. Use terminal.execution to inspect progress or cancel. Do not rerun the command.".into(),data:Some(data)})
+        Ok(ToolResult{ok:true,message:"Sandbox command is running. Output is partial, not completion. Check for independent work and keep going if any remains. If every next step depends on this result, yield for automatic completion. Use terminal.execution to inspect progress or cancel. Do not rerun the command.".into(),data:Some(data)})
     }
 }
