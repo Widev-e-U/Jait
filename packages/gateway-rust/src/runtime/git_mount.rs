@@ -183,6 +183,36 @@ fn gh_permitted(arguments: &[String]) -> Option<bool> {
         ] if gh_target(target) && !head.starts_with('-') => Some(true),
         [
             "pr",
+            "list",
+            "--repo",
+            target,
+            "--state",
+            "open" | "closed" | "merged" | "all",
+            "--limit",
+            limit,
+            "--json",
+            crate::services::github_pull_requests::LIST_FIELDS,
+        ] if gh_target(target) && limit.parse::<u16>().is_ok_and(|n| (1..=100).contains(&n)) => {
+            Some(true)
+        }
+        [
+            "pr",
+            "view",
+            number,
+            "--repo",
+            target,
+            "--json",
+            crate::services::github_pull_requests::DETAIL_FIELDS,
+        ]
+        | ["pr", "diff", number, "--repo", target, "--patch"]
+            if gh_target(target)
+                && !number.is_empty()
+                && number.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            Some(true)
+        }
+        [
+            "pr",
             "view",
             number,
             "--repo",

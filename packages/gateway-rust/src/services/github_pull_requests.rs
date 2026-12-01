@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 pub const GITHUB_TOKEN_SECRET_TYPE: &str = "forge-token";
 pub const GITHUB_TOKEN_SECRET_KEY: &str = "github.com";
-const LIST_FIELDS: &str = "number,title,state,url,author,baseRefName,headRefName,isDraft,reviewDecision,mergeStateStatus,additions,deletions,changedFiles,createdAt,updatedAt,labels,statusCheckRollup";
-const DETAIL_FIELDS: &str = "number,title,state,url,author,baseRefName,headRefName,isDraft,reviewDecision,mergeStateStatus,additions,deletions,changedFiles,createdAt,updatedAt,labels,statusCheckRollup,body,mergeable,maintainerCanModify,comments,reviews,commits,files";
+pub(crate) const LIST_FIELDS: &str = "number,title,state,url,author,baseRefName,headRefName,isDraft,reviewDecision,mergeStateStatus,additions,deletions,changedFiles,createdAt,updatedAt,labels,statusCheckRollup";
+pub(crate) const DETAIL_FIELDS: &str = "number,title,state,url,author,baseRefName,headRefName,isDraft,reviewDecision,mergeStateStatus,additions,deletions,changedFiles,createdAt,updatedAt,labels,statusCheckRollup,body,mergeable,maintainerCanModify,comments,reviews,commits,files";
 #[derive(Clone, Copy, Debug)]
 pub enum ListState {
     Open,

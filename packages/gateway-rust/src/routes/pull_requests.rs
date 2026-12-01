@@ -92,12 +92,14 @@ pub type PullRequestPort = Arc<
 pub struct PullRequestRoutes {
     pub auth: AuthState,
     pub operations: Option<PullRequestPort>,
+    pub(crate) reads: Option<PullRequestPort>,
 }
 impl PullRequestRoutes {
     pub fn new(auth: AuthState) -> Self {
         Self {
             auth,
             operations: None,
+            reads: None,
         }
     }
     pub fn router(self) -> Router {
@@ -144,7 +146,12 @@ async fn dispatch(s: PullRequestRoutes, req: Request) -> ApiResult<Response> {
     let query = req.uri().query().unwrap_or("").to_owned();
     let owner = auth::require_user(&s.auth, &h).await?.id;
     let repo = owned(&s.auth, parts[2].clone(), owner.clone()).await?;
-    let Some(port) = s.operations else {
+    let port = if method == Method::GET {
+        s.reads.or(s.operations)
+    } else {
+        s.operations
+    };
+    let Some(port) = port else {
         return Err(error(503, "GitHub pull request service is unavailable"));
     };
     let body = auth::parse_body(req.into_body(), &h).await?;

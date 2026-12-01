@@ -7,10 +7,10 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 468,
-  "mounted-fail-closed": 134,
+  "mounted-fail-closed": 131,
   "native-tested": 270,
   "missing": 29,
-  "mounted-incomplete": 16,
+  "mounted-incomplete": 19,
   "native-untested": 19,
   "nativeRouteReferencePct": 61.8,
   "nativeTested": 309,
@@ -197,9 +197,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/repos` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/repositories.ts |
 | GET | `/api/repos/:repoId/plans` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
 | GET | `/api/repos/:repoId/proposals` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` | routes/repo-proposals.ts |
-| GET | `/api/repos/:id/pull-requests` | missing | mounted-fail-closed |  | routes/pull-requests.ts |
-| GET | `/api/repos/:id/pull-requests/:number` | missing | mounted-fail-closed |  | routes/pull-requests.ts |
-| GET | `/api/repos/:id/pull-requests/:number/diff` | missing | mounted-fail-closed |  | routes/pull-requests.ts |
+| GET | `/api/repos/:id/pull-requests` | missing | mounted-incomplete |  | routes/pull-requests.ts |
+| GET | `/api/repos/:id/pull-requests/:number` | missing | mounted-incomplete |  | routes/pull-requests.ts |
+| GET | `/api/repos/:id/pull-requests/:number/diff` | missing | mounted-incomplete |  | routes/pull-requests.ts |
 | GET | `/api/repos/:id/strategy` | native-tested | native-tested | `tests/binary_repos.rs::repository_crud_and_strategy_are_owned_through_the_binary` | routes/repositories.ts |
 | GET | `/api/repos/:repoId/todos` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` | routes/repo-proposals.ts |
 | GET | `/api/screen-share/chat/:chatId` | missing | mounted-fail-closed |  | routes/screen-share.ts |

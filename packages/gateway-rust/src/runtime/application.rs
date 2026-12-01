@@ -844,6 +844,17 @@ impl Application {
         let meetings = meeting_routes.worker();
         let plan_worker =
             settings_chat.then(|| crate::services::plan_worker::PlanWorker::new(auth.worker()));
+        let git_routes = GitRoutes::new(auth.clone())
+            .with_authority(super::git_mount::git_authority(
+                &auth,
+                Some(git_network.clone()),
+            ))
+            .with_network(super::git_network::gate(git_network))
+            .with_user_secrets(Some(crate::services::user_secrets::UserSecretService::new(
+                &secrets_key,
+            )));
+        let mut pull_requests = crate::routes::pull_requests::PullRequestRoutes::new(auth.clone());
+        pull_requests.reads = Some(crate::routes::git::pull_request_reads(git_routes.clone()));
         let mut router = Router::new()
             .route("/health", get(application_health))
             .with_state((auth.clone(), health))
@@ -954,7 +965,7 @@ impl Application {
                 }
                 .router(),
             )
-            .merge(crate::routes::pull_requests::PullRequestRoutes::new(auth.clone()).router())
+            .merge(pull_requests.router())
             .merge(super::channels_mount::screen_share_routes(&auth).router())
             .merge(super::channels_mount::github_app_routes(&auth).router())
             .merge({
@@ -1135,18 +1146,7 @@ impl Application {
                 }
                 .router(),
             )
-            .merge(
-                GitRoutes::new(auth.clone())
-                    .with_authority(super::git_mount::git_authority(
-                        &auth,
-                        Some(git_network.clone()),
-                    ))
-                    .with_network(super::git_network::gate(git_network))
-                    .with_user_secrets(Some(crate::services::user_secrets::UserSecretService::new(
-                        &secrets_key,
-                    )))
-                    .router(),
-            )
+            .merge(git_routes.router())
             .merge(
                 SecretRoutes {
                     auth: auth.clone(),

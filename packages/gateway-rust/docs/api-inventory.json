@@ -1,10 +1,10 @@
 {
   "summary": {
     "httpTotal": 468,
-    "mounted-fail-closed": 134,
+    "mounted-fail-closed": 131,
     "native-tested": 270,
     "missing": 29,
-    "mounted-incomplete": 16,
+    "mounted-incomplete": 19,
     "native-untested": 19,
     "nativeRouteReferencePct": 61.8,
     "nativeTested": 309,
@@ -2261,7 +2261,7 @@
       "nodeFiles": [
         "routes/pull-requests.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "mounted-incomplete",
       "testPathReference": true,
       "rustFile": "routes/pull_requests.rs",
       "binaryTests": [],
@@ -2273,7 +2273,7 @@
       "nodeFiles": [
         "routes/pull-requests.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "mounted-incomplete",
       "testPathReference": true,
       "rustFile": "routes/pull_requests.rs",
       "binaryTests": [],
@@ -2285,7 +2285,7 @@
       "nodeFiles": [
         "routes/pull-requests.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "mounted-incomplete",
       "testPathReference": true,
       "rustFile": "routes/pull_requests.rs",
       "binaryTests": [],

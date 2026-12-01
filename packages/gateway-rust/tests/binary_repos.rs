@@ -16,16 +16,34 @@ struct Gateway {
 
 impl Gateway {
     fn start() -> Self {
+        Self::start_with_gh(None)
+    }
+
+    fn start_with_gh(gh: Option<&str>) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/binary-repos-tests")
             .join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
+        let mut search_path = std::env::var_os("PATH").unwrap_or_default();
+        if let Some(script) = gh {
+            let stub = directory.join("gh");
+            std::fs::write(&stub, script).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            search_path = std::env::join_paths(
+                std::iter::once(directory.clone()).chain(std::env::split_paths(&search_path)),
+            )
+            .unwrap();
+        }
         let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
             .env_clear()
             .env("HOME", &directory)
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("PATH", search_path)
             .env("JAIT_RUST_APPLICATION", "1")
             .env("JAIT_RUST_PORT", "0")
             .env("JAIT_RUST_PROJECT_ROOT", &directory)
@@ -160,7 +178,8 @@ async fn repository_crud_and_strategy_are_owned_through_the_binary() {
         (M::POST, "/1/resolve-conflicts"),
     ] {
         let path = format!("/api/repos/{id}/pull-requests{suffix}");
-        for (token, expected) in [("", 401), (&other, 404), (&owner, 503)] {
+        let owned_status = if method == M::GET { 502 } else { 503 };
+        for (token, expected) in [("", 401), (&other, 404), (&owner, owned_status)] {
             let (status, body) = call(method.clone(), path.clone(), token.to_owned(), None).await;
             assert_eq!(status, expected, "{method} {path}: {body}");
             if expected == 503 {
@@ -335,4 +354,184 @@ async fn stage_option_like_filename_does_not_stage_other_files() {
         .unwrap();
     assert!(output.status.success());
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "-A\nother.txt\n");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn pull_request_reads_need_owner_credentials_and_consent_through_the_binary() {
+    use jait_gateway::services::user_secrets::{SaveSecretParams, UserSecretService};
+
+    let gateway = Gateway::start_with_gh(Some(
+        r#"#!/bin/sh
+set -eu
+[ "$GH_HOST" = github.com ] && [ "$GH_TOKEN" = test-owner-token ] || exit 1
+printf '%s\n' "$2" >> "$HOME/forge-calls.txt"
+case "$2" in
+list)
+    [ "$3" = --repo ] && [ "$4" = github.com/octo/repo ] && [ "$6" = closed ] && [ "$8" = 100 ] || exit 1
+    printf '%s' '[{"number":7,"url":"https://github.com/octo/repo/pull/7","title":"Stub PR"}]'
+    ;;
+view)
+    [ "$3" = 7 ] && [ "$5" = github.com/octo/repo ] || exit 1
+    printf '%s' '{"number":7,"url":"https://github.com/octo/repo/pull/7","body":"Stub detail"}'
+    ;;
+diff)
+    [ "$3" = 7 ] && [ "$5" = github.com/octo/repo ] && [ "$6" = --patch ] || exit 1
+    printf '%s' 'stub patch'
+    ;;
+*) exit 1 ;;
+esac
+"#,
+    ));
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let registered = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = registered["access_token"].as_str().unwrap();
+    let project_root = gateway.directory.join("repo");
+    std::fs::create_dir(&project_root).unwrap();
+    let project = client
+        .post(format!("{}/api/projects", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({"title":"Forge project", "rootPath":project_root}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(project.status(), 201, "{}", project.text().await.unwrap());
+    let repo = client.post(format!("{}/api/repos", gateway.base)).bearer_auth(token)
+        .json(&json!({"name":"Forge repo", "localPath":project_root, "githubUrl":"https://github.com/octo/repo"}))
+        .send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+    let endpoint = format!(
+        "{}/api/repos/{}/pull-requests",
+        gateway.base,
+        repo["repo"]["id"].as_str().unwrap()
+    );
+    let list = || {
+        client
+            .get(format!("{endpoint}?state=closed&limit=1000"))
+            .bearer_auth(token)
+    };
+    let missing = list().send().await.unwrap();
+    assert_eq!(missing.status(), 502);
+    assert_eq!(
+        missing.json::<Value>().await.unwrap()["error"],
+        "Connect GitHub before reading pull requests"
+    );
+
+    // Seed through the native encrypted store so this request obtains its own network grant.
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let owner: String = db
+        .query_row("SELECT id FROM users WHERE username = 'owner'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let secrets = UserSecretService::new("isolated-repos-secret");
+    secrets
+        .save(
+            &db,
+            SaveSecretParams {
+                user_id: Some(owner),
+                r#type: "forge-token".into(),
+                key: "github.com".into(),
+                label: "Fixture".into(),
+                value: "test-owner-token".into(),
+            },
+        )
+        .unwrap();
+    drop(db);
+    let marker = gateway.directory.join("forge-calls.txt");
+    for (action, status) in [("reject", 502), ("approve", 200)] {
+        let request = list();
+        let pending = tokio::spawn(async move { request.send().await.unwrap() });
+        let consent_id = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let queue = client
+                    .get(format!("{}/api/consent/pending", gateway.base))
+                    .bearer_auth(token)
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json::<Value>()
+                    .await
+                    .unwrap();
+                if let Some(entry) = queue["requests"].as_array().unwrap().first() {
+                    assert_eq!(entry["toolName"], "git.forge");
+                    break entry["id"].as_str().unwrap().to_owned();
+                }
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        })
+        .await
+        .expect("pull request read must wait for consent");
+        assert!(!marker.exists());
+        client
+            .post(format!(
+                "{}/api/consent/{consent_id}/{action}",
+                gateway.base
+            ))
+            .bearer_auth(token)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let response = pending.await.unwrap();
+        assert_eq!(response.status(), status);
+        if status == 200 {
+            assert_eq!(
+                response.json::<Value>().await.unwrap()["pullRequests"][0]["title"],
+                "Stub PR"
+            );
+        }
+    }
+    let detail = client
+        .get(format!("{endpoint}/7"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(detail["pullRequest"]["body"], "Stub detail");
+    let diff = client
+        .get(format!("{endpoint}/7/diff"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(diff, json!({"patch":"stub patch", "truncated":false}));
+    let refused = client
+        .post(format!("{endpoint}/7/comments"))
+        .bearer_auth(token)
+        .json(&json!({"body":"do not send"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), 503);
+    assert_eq!(
+        std::fs::read_to_string(marker).unwrap(),
+        "list\nview\ndiff\n"
+    );
 }

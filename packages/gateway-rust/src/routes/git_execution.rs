@@ -250,18 +250,7 @@ pub(super) async fn authorize(
         Ok(Ok(_)) => return error_response(403, "Git root is outside the authorized request"),
         _ => return error_response(403, "Git root is unavailable"),
     }
-    let context = Context {
-        owner: user.id,
-        operation,
-        grant,
-        pool: state.processes.clone(),
-        lane: state.blocking.clone(),
-        cancel,
-        deadline: Instant::now() + Duration::from_secs(120),
-        commands: Arc::new(AtomicUsize::new(0)),
-        output_bytes: Arc::new(AtomicUsize::new(0)),
-        capture_active: Arc::new(AtomicBool::new(false)),
-    };
+    let context = request_context(&state, operation, grant, cancel);
     let bytes = match serde_json::to_vec(&body) {
         Ok(b) => b,
         Err(_) => return error_response(400, "Invalid JSON body"),
@@ -276,6 +265,75 @@ pub(super) async fn authorize(
         Ok(response) => response,
         Err(_) => error_response(504, "Git request timed out"),
     }
+}
+
+fn request_context(
+    state: &GitRoutes,
+    operation: String,
+    grant: GitGrant,
+    cancel: ProcessCancellation,
+) -> Context {
+    Context {
+        owner: grant.owner.clone(),
+        operation,
+        grant,
+        pool: state.processes.clone(),
+        lane: state.blocking.clone(),
+        cancel,
+        deadline: Instant::now() + Duration::from_secs(120),
+        commands: Arc::new(AtomicUsize::new(0)),
+        output_bytes: Arc::new(AtomicUsize::new(0)),
+        capture_active: Arc::new(AtomicBool::new(false)),
+    }
+}
+
+/// Start a Git request scope from a server-selected, owner-authorized repository root.
+pub(super) async fn pull_request_scope<T>(
+    state: &GitRoutes,
+    owner: &str,
+    cwd: String,
+    cancel: ProcessCancellation,
+    work: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let authority = state
+        .authority
+        .as_ref()
+        .ok_or("Git execution authority is unavailable")?;
+    let _permit = state
+        .admission
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| "Git request capacity exhausted")?;
+    if !Path::new(&cwd).is_absolute() {
+        return Err("Repository root is unavailable".into());
+    }
+    let grant = tokio::time::timeout(
+        Duration::from_secs(5),
+        authority(
+            GitAuthorizationRequest {
+                owner: owner.to_owned(),
+                operation: "pull-request-read".into(),
+                body: Map::from_iter([("cwd".into(), Value::String(cwd.clone()))]),
+            },
+            cancel.clone(),
+        ),
+    )
+    .await
+    .map_err(|_| "Git authorization timed out")??;
+    let root = grant.root.clone();
+    let valid_root = state
+        .blocking
+        .run(move || {
+            Path::new(&cwd).canonicalize().ok().as_ref() == Some(&root)
+                && root.canonicalize().ok().as_ref() == Some(&root)
+        })
+        .await
+        .unwrap_or(false);
+    if grant.owner != owner || !valid_root || cancel.is_cancelled() {
+        return Err("Git authority owner/root mismatch".into());
+    }
+    let context = request_context(state, "pull-request-read".into(), grant, cancel);
+    REQUEST_CONTEXT.scope(context, work).await
 }
 
 pub(super) fn request_cancellation() -> Option<ProcessCancellation> {
@@ -566,13 +624,14 @@ impl Command {
     }
 }
 /// Routes that may open a forge session; the session is built from the request scope only.
-const FORGE_OPERATIONS: [&str; 6] = [
+const FORGE_OPERATIONS: [&str; 7] = [
     "forge-auth",
     "gh-auth",
     "forge-status",
     "gh-status",
     "forge-pr-checks",
     "pr-checks",
+    "pull-request-read",
 ];
 
 /// Return the authenticated owner only for a matching forge-auth grant.

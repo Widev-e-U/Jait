@@ -431,6 +431,67 @@ async fn stored_github_token(state: &GitRoutes, owner: &str) -> HandlerResult<Op
         .map_err(|_| Box::new(error_response(500, "Secret storage failed")))
 }
 
+pub(crate) fn pull_request_reads(state: GitRoutes) -> super::pull_requests::PullRequestPort {
+    use super::pull_requests::{PullRequestOperation, PullRequestRequest};
+    use crate::services::github_pull_requests::{GitHubPullRequestService, ListState};
+    use std::sync::Arc;
+
+    Arc::new(move |request: PullRequestRequest, cancel| {
+        let state = state.clone();
+        Box::pin(async move {
+            let PullRequestRequest {
+                owner,
+                repository,
+                operation,
+            } = request;
+            if repository.user_id.as_deref() != Some(&owner) || repository.device_id.is_some() {
+                return Err("Pull requests require a local repository".into());
+            }
+            let target = repository
+                .github_url
+                .as_deref()
+                .and_then(github_auth_repository)
+                .ok_or("A github.com repository URL is required")?;
+            execution::pull_request_scope(
+                &state,
+                &owner,
+                repository.local_path,
+                cancel.clone(),
+                async {
+                    let token = stored_github_token(&state, &owner)
+                        .await
+                        .map_err(|_| "Secret storage failed")?
+                        .ok_or("Connect GitHub before reading pull requests")?;
+                    let service = GitHubPullRequestService::new(
+                        execution::forge_auth_session(target, token)
+                            .map_err(|error| error.to_string())?,
+                    );
+                    state
+                        .authorize_network(crate::runtime::git_network::FORGE_OPERATION, vec![])
+                        .await
+                        .map_err(|_| "GitHub network access was not approved")?;
+                    let result = match operation {
+                        PullRequestOperation::List { state, limit } => {
+                            let state = match state.as_str() {
+                                "closed" => ListState::Closed,
+                                "merged" => ListState::Merged,
+                                "all" => ListState::All,
+                                _ => ListState::Open,
+                            };
+                            service.list(state, limit as u16, cancel).await
+                        }
+                        PullRequestOperation::Get { number } => service.get(number, cancel).await,
+                        PullRequestOperation::Diff { number } => service.diff(number, cancel).await,
+                        _ => return Err("Pull request operation is unavailable".into()),
+                    };
+                    result.map_err(|error| error.to_string())
+                },
+            )
+            .await
+        })
+    })
+}
+
 struct GithubStatus {
     installed: bool,
     authenticated: bool,

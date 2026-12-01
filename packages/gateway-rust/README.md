@@ -602,8 +602,12 @@ This is a deliberate difference from the Node gateway, which scopes network git 
 - At execution the authority re-resolves the remote, requires a live grant for that destination and
   pins `GIT_ALLOW_PROTOCOL=https` plus a fixed config. Denial returns 403.
 - Forge calls use destination `github.com:443` and operation `forge`. `gh` runs only a fixed read-only
-  argv allowlist (`--version`, `api user`, `repo view`, `pr list`, `pr view`); `pr create`, other
+  argv allowlist (`--version`, `api user`, `repo view`, `pr list`, `pr view`, `pr diff`); `pr create`, other
   hosts and free-form API paths are refused.
+- The repository pull-request list, detail and patch endpoints use the caller's stored GitHub token
+  and the same project-scoped network consent. They require a local repository registered at an
+  owned active project root. Node also serves other owned repository records. Pull-request writes
+  and conflict resolution stay fail-closed pending effect and workspace authority.
 - Tested through the composed binary: `git_network_*` and
   `git_forge_routes_are_authenticated_and_github_calls_need_consent` in `tests/application_mounts.rs`.
 

@@ -263,11 +263,14 @@ const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/termina
 // Mounted, but the production host behind them refuses the effect (no connector, loader, device or backend
 // yet). They are served and are NOT counted native.
 // main.rs denies all store operations at the host consent authority.
-// application.rs mounts pull requests without an operations port.
 // preview_proxy.rs: production passes empty port registries, so every proxied request is refused.
-const FAIL_CLOSED = new Set(['routes/store.rs', 'routes/pull_requests.rs', 'routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/hooks.rs', 'routes/email.rs', 'routes/agent_github_apps.rs', 'routes/agent_control.rs', 'routes/preview.rs', 'routes/security_workbench.rs', 'routes/mcp_server.rs', 'routes/browser_devtools.rs', 'routes/preview_proxy.rs']);
+const FAIL_CLOSED = new Set(['routes/store.rs', 'routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/hooks.rs', 'routes/email.rs', 'routes/agent_github_apps.rs', 'routes/agent_control.rs', 'routes/preview.rs', 'routes/security_workbench.rs', 'routes/mcp_server.rs', 'routes/browser_devtools.rs', 'routes/preview_proxy.rs']);
 // Individual routes inside an otherwise native file whose effect the production authority refuses.
 const FAIL_CLOSED_ROUTES = new Set([
+  // The composed PR port permits reads only. Conflict workspaces and outward writes lack effect authority.
+  'PATCH /api/repos/{}/pull-requests/{}', 'POST /api/repos/{}/pull-requests/{}/comments',
+  'POST /api/repos/{}/pull-requests/{}/reviews', 'POST /api/repos/{}/pull-requests/{}/merge',
+  'POST /api/repos/{}/pull-requests/{}/resolve-conflicts',
   'POST /api/git/fetch', 'POST /api/git/pull', 'POST /api/git/create-worktree', 'POST /api/git/remove-worktree',
   // The composed mobile router has no push or scheduler adapter.
   'DELETE /api/mobile/push-devices/{}', 'POST /api/mobile/push-devices/test', 'PUT /api/mobile/routines/{}',
@@ -289,6 +292,8 @@ const FAIL_CLOSED_ROUTES = new Set([
 // Mounted endpoints with a working subset and missing production collaborators. An empty
 // success is not evidence that the omitted backend has no data. Keys use normalized paths.
 const INCOMPLETE_ROUTES = new Set([
+  // Reads require a local active project root. Node also reads PRs for other owned repository records.
+  'GET /api/repos/{}/pull-requests', 'GET /api/repos/{}/pull-requests/{}', 'GET /api/repos/{}/pull-requests/{}/diff',
   // Push registration is silently omitted; these list endpoints have no backing adapter.
   'POST /api/mobile/devices/register', 'GET /api/mobile/push-devices',
   'GET /api/mobile/routines', 'GET /api/mobile/os-tool/sessions',
