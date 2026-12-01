@@ -130,7 +130,9 @@ test('a plugin that registers itself with a prefix is a cycle and throws', () =>
 
 test('the reviewed tables cover every route and registration in the real gateway source', () => {
   const routes = gatewayRoutes(walkGatewaySource(gatewaySrc));
-  assert.equal(routes.length, 461);
+  assert.equal(routes.length, 462);
+  const teams = routes.find((route) => route.method === 'POST' && route.path === '/api/messages');
+  assert.deepEqual(teams?.files, ['channels/msteams/connector.ts']);
   const loopChecks = routes.find((route) => route.method === 'PUT' && route.path === '/api/sessions/:sessionId/loop/checks');
   assert.deepEqual(loopChecks?.files, ['routes/chat.ts']);
   for (const action of ['submit', 'retry']) {
@@ -144,4 +146,12 @@ test('the reviewed tables cover every route and registration in the real gateway
   assert.deepEqual(webhook.files, ['routes/agent-github-apps.ts'], 'a route on a scoped child of register is read');
   assert.deepEqual(routes.find((route) => route.method === 'GET' && route.path === '/').files, ['server.ts'], 'the web UI is a reviewed static registration');
   assert.ok(routes.some((route) => route.method === 'ALL' && route.path === '/api/dev-proxy/:port'));
+});
+
+
+test('requires review for a changed Teams listener dispatch', () => {
+  const files = walkGatewaySource(gatewaySrc).map((file) => file.path === 'channels/msteams/connector.ts'
+    ? { ...file, text: file.text.replace('req.method !== "POST"', 'req.method !== "PUT"') }
+    : file);
+  assert.throws(() => gatewayRoutes(files), /stale direct HTTP listener review/);
 });

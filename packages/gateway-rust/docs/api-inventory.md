@@ -6,16 +6,16 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 
 ```json
 {
-  "httpTotal": 467,
+  "httpTotal": 468,
   "mounted-fail-closed": 121,
   "native-tested": 268,
-  "missing": 28,
+  "missing": 29,
   "mounted-incomplete": 16,
   "native-untested": 34,
-  "nativeRouteReferencePct": 64.7,
+  "nativeRouteReferencePct": 64.5,
   "nativeTested": 306,
-  "nativeTestedDenominator": 663,
-  "nativeTestedPct": 46.15,
+  "nativeTestedDenominator": 664,
+  "nativeTestedPct": 46.08,
   "wsTotal": 164,
   "wsUpgrades": 6,
   "wsInbound": 44,
@@ -32,7 +32,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "httpRustStatus": {
     "native-tested": 268,
     "native-untested": 34,
-    "missing": 165
+    "missing": 166
   },
   "wsRustStatus": {
     "native-tested": 35,
@@ -46,6 +46,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   }
 }
 ```
+
+Microsoft Teams exposes POST /api/messages on its own listener. The path shown is the default and MSTEAMS_WEBHOOK_PATH can override it.
 
 | Method | Path | Rust status | Detail | Binary tests | Node source |
 |---|---|---|---|---|---|
@@ -354,6 +356,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 | POST | `/api/meeting-recordings/jobs/:id/submit` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary` | routes/meeting-recordings.ts |
 | POST | `/api/meeting-recordings/preview` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_settings_and_live_preview_through_the_binary` | routes/meeting-recordings.ts |
 | POST | `/api/meeting-recordings/test` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_settings_and_live_preview_through_the_binary` | routes/meeting-recordings.ts |
+| POST | `/api/messages` | missing | missing |  | channels/msteams/connector.ts |
 | POST | `/api/messenger` | missing | missing |  | routes/messenger.ts |
 | POST | `/api/messenger/bridge-reauth/teams` | missing | missing |  | routes/messenger.ts |
 | POST | `/api/messenger/bridge-status` | missing | missing |  | routes/messenger.ts |
@@ -519,7 +522,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 
 ## Background services (reviewed)
 
-Every background site in the Node gateway source is listed in tooling/services-inventory.mjs: the composition-root starts in index.ts and server.ts, the Fastify readiness hooks that start or recover services, each setInterval, each self re-arming timer and each literal loop. A site that is per request or per tool call is listed under reviewed timers, not as a service. Reviewed Rust composition points establish that a service runs. A mapped test must observe the service in the production binary. Keyword hints carry no coverage credit.
+The background scan in tooling/services-inventory.mjs reviews composition and readiness starts, delegated listeners and connectors, intervals, self re-arming timers, and loops that are infinite or check for cancellation or closure. Per-request and per-tool sites appear under reviewed timers and loops. Reviewed Rust composition points establish that a service runs. A mapped test must observe the service in the production binary. Keyword hints carry no coverage credit.
 
 - `primaryLink` (service) — missing; Rust keyword hint present; Node: index.ts:177 primaryLink.start, index.ts:1595 primaryLink.start
 - `threadRestartRecovery` (boot-task) — missing; Rust keyword hint present; Node: index.ts:211 threadService.queueRestartRecovery

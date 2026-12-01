@@ -515,6 +515,19 @@ function review(sites, table, label) {
   }
 }
 
+// The Teams connector owns a separate Node HTTP listener. Read its default path
+// from the connector and require review if its method or path dispatch changes.
+function connectorRoutes(files) {
+  const file = 'channels/msteams/connector.ts';
+  const text = files.find((source) => source.path === file)?.text ?? '';
+  const path = text.match(/^const DEFAULT_PATH = "(\/[^"\n]+)";$/m)?.[1];
+  if (!path || !text.includes('process.env.MSTEAMS_WEBHOOK_PATH')
+    || !text.includes('if (req.method !== "POST" || requestUrl.pathname !== this.path)')) {
+    throw new Error(`stale direct HTTP listener review: ${file}`);
+  }
+  return [{ method: 'POST', path, file }];
+}
+
 // The reviewed Node HTTP route inventory: { method, path, files } per distinct route, with paths keeping their :param form.
 export function gatewayRoutes(files) {
   const scan = scanGateway(files);
@@ -525,7 +538,7 @@ export function gatewayRoutes(files) {
     return { method, path, file: entry.key.split('|')[0] };
   }));
   const merged = new Map();
-  for (const { method, path, file } of [...scan.routes, ...served]) {
+  for (const { method, path, file } of [...scan.routes, ...served, ...connectorRoutes(files)]) {
     const key = `${method} ${path}`;
     if (!merged.has(key)) merged.set(key, { method, path, files: new Set() });
     merged.get(key).files.add(file);
