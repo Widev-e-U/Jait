@@ -180,7 +180,7 @@ async fn get_patch_runtime_activities_and_delete() {
     );
     let (status, runtime) = request(&s, "GET", "/api/threads/owned/runtime", auth, None).await;
     assert_eq!(status, 200);
-    assert_eq!(runtime["startedAt"], "2026-01-02T00:00:00.000Z");
+    assert_eq!(runtime, json!({"running":false,"startedAt":null}));
     let (status, activities) =
         request(&s, "GET", "/api/threads/owned/activities", auth, None).await;
     assert_eq!(status, 200);

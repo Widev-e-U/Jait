@@ -490,6 +490,16 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
         thread_json(&client, &base, &token, &thread).await["status"],
         "running"
     );
+    let (status, runtime) = send_json(
+        client
+            .get(format!("{base}/api/threads/{thread}/runtime"))
+            .bearer_auth(&token),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let started_at = &user_activity["payload"]["activity"]["createdAt"];
+    assert!(started_at.is_string());
+    assert_eq!(runtime, json!({"running":true,"startedAt":started_at}));
 
     let (status, activities) = send_json(
         client
@@ -614,6 +624,17 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
                 .is_some_and(|last| last["role"] == "tool")
         }),
         "the approved write's result must reach the model"
+    );
+
+    let (status, runtime) = send_json(
+        client
+            .get(format!("{base}/api/threads/{thread}/runtime"))
+            .bearer_auth(&token),
+    )
+    .await;
+    assert_eq!(
+        (status, runtime),
+        (200, json!({"running":false,"startedAt":null}))
     );
 
     // A completed thread accepts a follow-up turn on the same session.

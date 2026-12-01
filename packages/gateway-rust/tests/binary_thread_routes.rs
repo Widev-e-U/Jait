@@ -306,7 +306,7 @@ async fn thread_routes_through_the_binary() {
         None,
     )
     .await;
-    assert!(st == 200 && b["startedAt"].is_null(), "{b}");
+    assert_eq!((st, b), (200, json!({"running":false,"startedAt":null})));
     let (st, b) = call(
         M::GET,
         format!("/api/threads/{tid}/activities"),

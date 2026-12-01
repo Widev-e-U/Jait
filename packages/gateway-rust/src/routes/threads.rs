@@ -1372,19 +1372,23 @@ async fn thread_runtime(
     let user_id = user.id.clone();
 
     let result = run(&state, move |conn| {
-        if select_owned_thread(conn, &id, &user_id)?.is_none() {
+        let Some(thread) = select_owned_thread(conn, &id, &user_id)? else {
             return Ok(None);
-        }
-        let started_at = run_started_at(conn, &id)?;
-        Ok(Some(started_at))
+        };
+        let running = thread["status"] == "running";
+        let started_at = if running {
+            run_started_at(conn, &id)?
+        } else {
+            None
+        };
+        Ok(Some((running, started_at)))
     })
     .await;
 
     match result {
-        Ok(Some(started_at)) => json_response(
-            200,
-            json!({ "startedAt": started_at, "liveState": Value::Null }),
-        ),
+        Ok(Some((running, started_at))) => {
+            json_response(200, json!({ "running": running, "startedAt": started_at }))
+        }
         Ok(None) => error_response(404, "Thread not found"),
         Err(response) => *response,
     }
