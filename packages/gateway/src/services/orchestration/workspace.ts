@@ -17,7 +17,7 @@ import { isAbsolute, join } from "node:path";
 import { getStateDirectory } from "../../state-directory.js";
 import { GitService, gitExecArgs } from "../git.js";
 import type { RepositoryService } from "../repositories.js";
-import { isNamedResourceKey, pathIsProtected, PROJECT_ROOT_KEY } from "./resources.js";
+import { isNamedResourceKey, normalizeResourceKey, pathIsProtected, PROJECT_ROOT_KEY } from "./resources.js";
 
 /** Deterministic failure before any agent work or integration (bad repo, dirty scope, ...). */
 export class WorkspaceError extends Error {
@@ -146,7 +146,17 @@ export interface WorkspaceProvider {
   prepareRead(ref: WorkspaceRef): Promise<WorkspaceLocation>;
   /** `protects` are paths inside `writes` the task must leave untouched. */
   prepareWrite(ref: WorkspaceRef, writes: readonly string[], protects?: readonly string[]): Promise<WorkspaceLocation>;
-  checkScope(ref: WorkspaceRef, path: string, writes: readonly string[], protects?: readonly string[]): Promise<ScopeResult>;
+  /**
+   * With `reported` (the worker's claimed changed files), the scope also fails on
+   * declared writes or reported files that git ignores, since they cannot be integrated.
+   */
+  checkScope(
+    ref: WorkspaceRef,
+    path: string,
+    writes: readonly string[],
+    protects?: readonly string[],
+    reported?: readonly string[],
+  ): Promise<ScopeResult>;
   integrate(
     ref: WorkspaceRef,
     writes: readonly string[],
@@ -164,6 +174,8 @@ export interface ScopeResult {
   protectedPaths?: string[];
   /** Tracked files the task deleted, so a deletion is always visible in the evidence. */
   deleted?: string[];
+  /** Files in scope that git ignores: a declared write path or a reported change that integration cannot carry. */
+  ignored?: string[];
 }
 
 export interface IntegrationResult {
@@ -251,7 +263,13 @@ export class WorkflowWorkspaces implements WorkspaceProvider {
    * Include committed task-branch changes, staged changes and the worktree. A
    * worker may commit on its branch, so HEAD alone is not an authority boundary.
    */
-  async checkScope(ref: WorkspaceRef, path: string, writes: readonly string[], protects: readonly string[] = []): Promise<ScopeResult> {
+  async checkScope(
+    ref: WorkspaceRef,
+    path: string,
+    writes: readonly string[],
+    protects: readonly string[] = [],
+    reported?: readonly string[],
+  ): Promise<ScopeResult> {
     this.repoPath(ref.userId, ref.repoId);
     if (path !== this.taskPath(ref.runId, ref.taskId)) throw new WorkspaceError("scope check requires the task workspace");
     const branch = (await git(path, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
@@ -261,7 +279,15 @@ export class WorkflowWorkspaces implements WorkspaceProvider {
     const { changed, deleted } = await this.changedPaths(path, base);
     const outside = changed.filter((file) => !pathCoveredByWrites(file, writes));
     const protectedPaths = changed.filter((file) => pathCoveredByWrites(file, writes) && pathIsProtected(file, protects));
-    return { ok: outside.length === 0 && protectedPaths.length === 0, outside, changed, protectedPaths, deleted };
+    const ignored = reported === undefined ? [] : await ignoredInScope(path, writes, reported);
+    return {
+      ok: outside.length === 0 && protectedPaths.length === 0 && ignored.length === 0,
+      outside,
+      changed,
+      protectedPaths,
+      deleted,
+      ignored,
+    };
   }
 
   /**
@@ -355,6 +381,27 @@ export class WorkflowWorkspaces implements WorkspaceProvider {
     }
     return { head: await headCommit(cwd) };
   }
+}
+
+/**
+ * Untracked files git ignores that the task is accountable for: an exact declared
+ * write path, or a file the worker reported changing inside its writes. git status
+ * never lists them, so without this a worker's output could pass scope and gates
+ * in its worktree yet never reach the integration branch. Other ignored output
+ * (build directories under a broad write claim) is left alone.
+ */
+async function ignoredInScope(path: string, writes: readonly string[], reported: readonly string[]): Promise<string[]> {
+  const exact = writes.filter((write) => !isNamedResourceKey(write) && write !== PROJECT_ROOT_KEY);
+  const claimed = new Set<string>(exact);
+  for (const raw of reported) {
+    const file = normalizeResourceKey(raw);
+    if (file && file !== PROJECT_ROOT_KEY && !isNamedResourceKey(file) && pathCoveredByWrites(file, writes)) claimed.add(file);
+  }
+  if (claimed.size === 0) return [];
+  const listed = splitNul(
+    await git(path, ["--literal-pathspecs", "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", ...claimed]),
+  );
+  return [...new Set(listed.filter((file) => claimed.has(file)))].sort().slice(0, MAX_PATHS);
 }
 
 async function isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean> {

@@ -153,6 +153,28 @@ describe("workflow workspaces (real git)", () => {
     expect(scope.changed).toEqual(["docs/new.md", "docs/old.md"]);
   });
 
+  it("fails the scope when a declared write or reported change is ignored by git and so cannot be integrated", async () => {
+    await seed({ ".gitignore": "out/*\nbuild/\n" });
+    const location = await workspaces.prepareWrite(ref("A"), ["out/a.md", "pkg"]);
+    await writeIn(location.path, "out/a.md", "# A\n");
+    await writeIn(location.path, "pkg/build/bundle.js", "built\n");
+    await writeIn(location.path, "pkg/build/report.md", "reported\n");
+    await writeIn(location.path, "pkg/src.ts", "export {};\n");
+
+    // git status never sees the ignored files, so without the worker's report only the declared file path is caught.
+    const unreported = await workspaces.checkScope(ref("A"), location.path, ["out/a.md", "pkg"], [], []);
+    expect(unreported.changed).toEqual(["pkg/src.ts"]);
+    expect(unreported).toMatchObject({ ok: false, outside: [], ignored: ["out/a.md"] });
+
+    // Reported ignored files count; unreported build output under a broad claim does not.
+    const reported = await workspaces.checkScope(ref("A"), location.path, ["out/a.md", "pkg"], [], ["./out/a.md", "pkg/build/report.md", "pkg/src.ts", "elsewhere/x.md"]);
+    expect(reported).toMatchObject({ ok: false, ignored: ["out/a.md", "pkg/build/report.md"] });
+
+    // Integration's own scope check keeps its earlier behaviour, and a clean claim passes the gate.
+    expect((await workspaces.checkScope(ref("A"), location.path, ["out/a.md", "pkg"])).ok).toBe(true);
+    expect(await workspaces.checkScope(ref("A"), location.path, ["pkg"], [], ["pkg/src.ts"])).toMatchObject({ ok: true, ignored: [] });
+  });
+
   it("refuses to integrate protected changes and leaves the integration branch as it was", async () => {
     await seed({ "tests/keep.test.ts": "it('works', () => {});\n" });
     const location = await workspaces.prepareWrite(ref("A"), ["."], ["tests"]);

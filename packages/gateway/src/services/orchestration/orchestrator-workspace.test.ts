@@ -517,6 +517,35 @@ describe("plan runs over real worktrees", () => {
     expect(existsSync(join(integration, "src/impl.ts"))).toBe(false);
   });
 
+  it("fails a writer whose output is ignored by git instead of passing work that never reaches integration", async () => {
+    await seedProject({ ".gitignore": ".jait/*\n" });
+    const planId = createPlan([
+      approvedTask({ id: "A", writes: [".jait/smoke/a.md"], maxAttempts: 1, verification: [artifactGate("a", ".jait/smoke/a.md")] }),
+      approvedTask({ id: "B", dependsOn: ["A"], writes: ["docs/b.md"], verification: [artifactGate("b", "docs/b.md")] }),
+    ]);
+    const executor: TaskExecutor = {
+      async execute(input) {
+        await writeIn(input.workspace!.path, ".jait/smoke/a.md", "# A\n");
+        return reportFor(input, [".jait/smoke/a.md"]);
+      },
+    };
+    const { service, workspaces } = makeService(executor);
+    const run = service.createRun(OWNER, { planId });
+    await service.settle();
+
+    const final = service.getRun(OWNER, run.id);
+    expect(final.status).toBe("failed");
+    const a = final.tasks.find((task) => task.taskId === "A");
+    expect(a?.state).toBe("failed");
+    expect(a?.verification?.[0]).toMatchObject({
+      gateId: "system:scope",
+      passed: false,
+      detail: "ignored by git, so they cannot be integrated: .jait/smoke/a.md",
+    });
+    expect(final.tasks.find((task) => task.taskId === "B")?.state).toBe("blocked");
+    expect(existsSync(join(workspaces.integrationPath(run.id), ".jait/smoke/a.md"))).toBe(false);
+  });
+
   it("lets a writer add tests and delete a file it does not protect, and records the deletion", async () => {
     await seedProject({
       "tests/keep.test.ts": "it('works', () => {});\n",

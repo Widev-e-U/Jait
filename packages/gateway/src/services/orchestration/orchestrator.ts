@@ -238,6 +238,8 @@ function describeScopeFailure(scope: ScopeResult): string {
   if (scope.outside.length > 0) parts.push(`outside scope: ${listPaths(scope.outside)}`);
   const protectedPaths = scope.protectedPaths ?? [];
   if (protectedPaths.length > 0) parts.push(`protected paths changed: ${listPaths(protectedPaths)}`);
+  const ignored = scope.ignored ?? [];
+  if (ignored.length > 0) parts.push(`ignored by git, so they cannot be integrated: ${listPaths(ignored)}`);
   return parts.join("; ");
 }
 
@@ -874,7 +876,7 @@ export class OrchestrationService {
   ): Promise<"done" | "stale"> {
     if (workspace?.mode === "write") {
       // Deterministic scope gate: a writer may only change what its claims declare, and nothing it must leave untouched.
-      const scope = await this.checkScopeGate(this.workspaceRef(attempt), workspace.path, def.claims);
+      const scope = await this.checkScopeGate(this.workspaceRef(attempt), workspace.path, def.claims, report.changedFiles);
       if (attempt.controller.signal.aborted) return "done";
       outcomes.push(scope);
       if (!scope.passed) {
@@ -961,14 +963,19 @@ export class OrchestrationService {
    * and so does any change to a protected path. Deleted files are always listed, so
    * a removed file is visible in the evidence even when the gate passes.
    */
-  private async checkScopeGate(ref: WorkspaceRef, path: string, claims: ResourceClaims): Promise<VerificationOutcome> {
+  private async checkScopeGate(
+    ref: WorkspaceRef,
+    path: string,
+    claims: ResourceClaims,
+    reported: readonly string[],
+  ): Promise<VerificationOutcome> {
     const protects = claims.protects ?? [];
     const label =
       protects.length > 0
         ? "changes stay inside the declared writes and leave protected paths untouched"
         : "changes stay inside the declared writes";
     try {
-      const scope = await this.workspaces.checkScope(ref, path, claims.writes, protects);
+      const scope = await this.workspaces.checkScope(ref, path, claims.writes, protects, reported);
       const detail = scope.ok
         ? `${scope.changed.length} changed file(s) inside scope${scope.changed.length > 0 ? `; changed: ${listPaths(scope.changed)}` : ""}${listDeleted(scope.deleted)}`
         : describeScopeFailure(scope);
