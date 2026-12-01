@@ -396,7 +396,20 @@ impl SqliteTurnStore {
             Some("tool_start" | "tool.start") => Some("tool.start"),
             Some("tool_result" | "tool.result") => Some("tool.result"),
             Some("tool.approval-required") => Some("tool.approval-required"),
-            Some("activity") if matches!(event["kind"].as_str(), Some("plan" | "usage_update")) => {
+            Some("activity")
+                if matches!(
+                    event["kind"].as_str(),
+                    Some(
+                        "plan"
+                            | "usage_update"
+                            | "available_commands_update"
+                            | "session_info_update"
+                            | "current_mode_update"
+                            | "config_option_update"
+                            | "user_message_chunk"
+                    )
+                ) =>
+            {
                 Some("activity")
             }
             _ => None,
@@ -753,6 +766,9 @@ mod tests {
         let start =
             json!({"type":"tool_start","call_id":"a","tool":"file.read","args":{"path":"a"}});
         assert!(adapter.append_stream_event(start.clone()).await.is_err());
+        let metadata = json!({"type":"activity","sessionId":"session","kind":"session_info_update",
+            "summary":"session_info_update","payload":{"sessionUpdate":"session_info_update","title":"Fixture"}});
+        assert!(adapter.append_stream_event(metadata.clone()).await.is_err());
         let counts = || {
             auth.with_database(|db| {
                 Ok::<_, crate::routes::auth::Error>((
@@ -816,6 +832,7 @@ mod tests {
         .unwrap();
         assert!(adapter.check_authority().await.is_err());
         assert!(adapter.append_stream_event(result).await.is_err());
+        assert!(adapter.append_stream_event(metadata).await.is_err());
         assert_eq!(counts().await.unwrap(), (2, 1));
         assert!(received.try_recv().is_err());
         auth.shutdown().await.unwrap();

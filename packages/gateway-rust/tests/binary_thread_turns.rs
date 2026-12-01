@@ -2097,6 +2097,11 @@ while IFS= read -r line; do
         printf '%s\n' '{"jsonrpc":"2.0","id":"permission","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{"toolCallId":"inspect-1","title":"Inspect fixture","rawInput":{"fixture":"sample"}},"options":[{"optionId":"yes","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}'
         continue
       fi
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"inspect","description":"Inspect fixture"}]}}}'
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"session_info_update","title":"Fixture conversation","updatedAt":"2026-12-01T10:00:00Z"}}}'
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"current_mode_update","currentModeId":"review"}}}'
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"config_option_update","configOptions":[]}}}'
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Echoed request"}}}}'
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"usage_update","used":123,"size":456}}}'
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"plan","entries":[{"content":"Inspect fixture","priority":"high","status":"in_progress"},{"content":"Record findings","priority":"low","status":"pending"}]}}}'
       printf '%s%08100d%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"plan","entries":[{"content":"' 0 '","priority":"low","status":"pending"}]}}}'
@@ -2238,6 +2243,28 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
         .position(|activity| activity["event"]["type"] == "tool.start")
         .expect("Tool start activity missing");
     assert_eq!(first_tool_index, usage_index + 3);
+    let metadata_payloads = [
+        json!({"sessionUpdate":"available_commands_update","availableCommands":[{"name":"inspect","description":"Inspect fixture"}]}),
+        json!({"sessionUpdate":"session_info_update","title":"Fixture conversation","updatedAt":"2026-12-01T10:00:00Z"}),
+        json!({"sessionUpdate":"current_mode_update","currentModeId":"review"}),
+        json!({"sessionUpdate":"config_option_update","configOptions":[]}),
+        json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Echoed request"}}),
+    ];
+    let metadata_start = usage_index
+        .checked_sub(metadata_payloads.len())
+        .expect("Missing ACP metadata activities before usage");
+    let metadata = &activities[metadata_start..usage_index];
+    for (activity, payload) in metadata.iter().zip(metadata_payloads) {
+        let kind = payload["sessionUpdate"].as_str().unwrap();
+        assert_eq!(activity["activity"]["kind"], kind);
+        assert_eq!(activity["activity"]["summary"], kind);
+        assert_eq!(activity["activity"]["payload"], payload);
+        assert_eq!(
+            activity["event"],
+            json!({"type":"activity","sessionId":session,"kind":kind,
+                "summary":kind,"payload":payload})
+        );
+    }
     let usage = &activities[usage_index];
     let usage_payload = json!({"sessionUpdate":"usage_update","used":123,"size":456});
     assert_eq!(
@@ -2341,11 +2368,12 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
     assert_eq!(status, 200, "{saved}");
     let saved = saved["activities"].as_array().unwrap();
     assert_eq!(saved.first(), Some(&completion["activity"]));
-    assert!(saved.windows(4).any(|entries| {
-        entries[0] == activities[first_tool_index]["activity"]
-            && entries[1] == long_plan["activity"]
-            && entries[2] == plan["activity"]
-            && entries[3] == usage["activity"]
+    let ordered_activities = &activities[metadata_start..=first_tool_index];
+    assert!(saved.windows(ordered_activities.len()).any(|entries| {
+        entries
+            .iter()
+            .zip(ordered_activities.iter().rev())
+            .all(|(stored, broadcast)| stored == &broadcast["activity"])
     }));
     assert!(
         saved
