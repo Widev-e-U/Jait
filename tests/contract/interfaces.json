@@ -7505,7 +7505,7 @@
     },
     {
       "path": "packages/gateway/src/index.ts",
-      "fingerprint": "f8f9ee2816e9e002",
+      "fingerprint": "b1079431956e6ac0",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -7529,16 +7529,16 @@
         "packages/gateway/src/index.ts#config:50101",
         "packages/gateway/src/index.ts#config:50521",
         "packages/gateway/src/index.ts#config:7253",
-        "packages/gateway/src/index.ts#config:72583",
-        "packages/gateway/src/index.ts#config:73206",
-        "packages/gateway/src/index.ts#config:74778",
+        "packages/gateway/src/index.ts#config:72751",
+        "packages/gateway/src/index.ts#config:73374",
+        "packages/gateway/src/index.ts#config:75682",
         "packages/gateway/src/index.ts#dependency:1182",
         "packages/gateway/src/index.ts#dependency:1921",
         "packages/gateway/src/index.ts#dependency:1964",
         "packages/gateway/src/index.ts#dependency:2006",
         "packages/gateway/src/index.ts#dependency:3195"
       ],
-      "claims_fingerprint": "5f8ba2df86ac8121",
+      "claims_fingerprint": "ea6c61d5d410a556",
       "claims": [
         {
           "id": "packages/gateway/src/index.ts#bridge:11369",
@@ -7793,11 +7793,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/index.ts#config:72583",
+          "id": "packages/gateway/src/index.ts#config:72751",
           "kind": "config",
           "name": "JAIT_SHUTDOWN_TIMEOUT_MS",
-          "start": 72583,
-          "end": 72622,
+          "start": 72751,
+          "end": 72790,
           "fingerprint": "e7c30b70f39d9907",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -7807,11 +7807,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/index.ts#config:73206",
+          "id": "packages/gateway/src/index.ts#config:73374",
           "kind": "config",
           "name": "JAIT_DESKTOP_HOST",
-          "start": 73206,
-          "end": 73238,
+          "start": 73374,
+          "end": 73406,
           "fingerprint": "c02dbd1f52916f21",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -7821,11 +7821,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/index.ts#config:74778",
+          "id": "packages/gateway/src/index.ts#config:75682",
           "kind": "config",
           "name": "__JAIT_CLI",
-          "start": 74778,
-          "end": 74803,
+          "start": 75682,
+          "end": 75707,
           "fingerprint": "81ba3594106d8270",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -18741,35 +18741,35 @@
     },
     {
       "path": "packages/gateway/src/routes/plans.ts",
-      "fingerprint": "9f7fdc77376676e7",
+      "fingerprint": "97be1cf81f997b77",
       "migration_owner": "R04-http",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
-        "packages/gateway/src/routes/plans.ts#bridge:2209",
-        "packages/gateway/src/routes/plans.ts#dependency:1586",
-        "packages/gateway/src/routes/plans.ts#dependency:1635",
-        "packages/gateway/src/routes/plans.ts#dependency:1710",
+        "packages/gateway/src/routes/plans.ts#bridge:2228",
+        "packages/gateway/src/routes/plans.ts#dependency:1605",
+        "packages/gateway/src/routes/plans.ts#dependency:1654",
+        "packages/gateway/src/routes/plans.ts#dependency:1729",
         "packages/gateway/src/routes/plans.ts#dependency:602",
         "packages/gateway/src/routes/plans.ts#dependency:650",
-        "packages/gateway/src/routes/plans.ts#route:16688",
-        "packages/gateway/src/routes/plans.ts#route:18530",
-        "packages/gateway/src/routes/plans.ts#route:5518",
-        "packages/gateway/src/routes/plans.ts#route:6122",
-        "packages/gateway/src/routes/plans.ts#route:6982",
-        "packages/gateway/src/routes/plans.ts#route:7497",
-        "packages/gateway/src/routes/plans.ts#route:8557",
-        "packages/gateway/src/routes/plans.ts#route:9175"
+        "packages/gateway/src/routes/plans.ts#route:16707",
+        "packages/gateway/src/routes/plans.ts#route:18826",
+        "packages/gateway/src/routes/plans.ts#route:5537",
+        "packages/gateway/src/routes/plans.ts#route:6141",
+        "packages/gateway/src/routes/plans.ts#route:7001",
+        "packages/gateway/src/routes/plans.ts#route:7516",
+        "packages/gateway/src/routes/plans.ts#route:8576",
+        "packages/gateway/src/routes/plans.ts#route:9194"
       ],
-      "claims_fingerprint": "b0351beee334e5a9",
+      "claims_fingerprint": "3c4aa1707ee8ff45",
       "claims": [
         {
-          "id": "packages/gateway/src/routes/plans.ts#bridge:2209",
+          "id": "packages/gateway/src/routes/plans.ts#bridge:2228",
           "kind": "bridge",
           "name": "registerPlanRunRoutes",
-          "start": 2209,
-          "end": 2263,
+          "start": 2228,
+          "end": 2282,
           "fingerprint": "5b3e90e233d379b1",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -18779,11 +18779,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/routes/plans.ts#dependency:1586",
+          "id": "packages/gateway/src/routes/plans.ts#dependency:1605",
           "kind": "dependency",
           "name": "@jait/shared",
-          "start": 1586,
-          "end": 1634,
+          "start": 1605,
+          "end": 1653,
           "fingerprint": "43c489557b7a823d",
           "details": {
             "resolution": "static import; runtime/optional/type-only classification pending"
@@ -18793,11 +18793,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/routes/plans.ts#dependency:1635",
+          "id": "packages/gateway/src/routes/plans.ts#dependency:1654",
           "kind": "dependency",
           "name": "node:fs",
-          "start": 1635,
-          "end": 1709,
+          "start": 1654,
+          "end": 1728,
           "fingerprint": "e7dc3eefae5be375",
           "details": {
             "resolution": "static import; runtime/optional/type-only classification pending"
@@ -18807,11 +18807,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/routes/plans.ts#dependency:1710",
+          "id": "packages/gateway/src/routes/plans.ts#dependency:1729",
           "kind": "dependency",
           "name": "node:path",
-          "start": 1710,
-          "end": 1743,
+          "start": 1729,
+          "end": 1762,
           "fingerprint": "296f415c83a34b04",
           "details": {
             "resolution": "static import; runtime/optional/type-only classification pending"
@@ -18849,12 +18849,12 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/routes/plans.ts#route:16688",
+          "id": "packages/gateway/src/routes/plans.ts#route:16707",
           "kind": "route",
           "name": "/api/plans/:id/tasks/:taskId/start",
-          "start": 16688,
-          "end": 18375,
-          "fingerprint": "c3d69c62ccf996ec",
+          "start": 16707,
+          "end": 18671,
+          "fingerprint": "ec6abe5ee462bb50",
           "details": {
             "methods": "POST",
             "receiver": "app",
@@ -18867,12 +18867,12 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/routes/plans.ts#route:18530",
+          "id": "packages/gateway/src/routes/plans.ts#route:18826",
           "kind": "route",
           "name": "/api/plans/:id/start",
-          "start": 18530,
-          "end": 19762,
-          "fingerprint": "8c5cd9fe51f6d7e2",
+          "start": 18826,
+          "end": 20205,
+          "fingerprint": "484966c6d19d3516",
           "details": {
             "methods": "POST",
             "receiver": "app",
@@ -18885,11 +18885,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/routes/plans.ts#route:5518",
+          "id": "packages/gateway/src/routes/plans.ts#route:5537",
           "kind": "route",
           "name": "/api/repos/:repoId/plans",
-          "start": 5518,
-          "end": 5941,
+          "start": 5537,
+          "end": 5960,
           "fingerprint": "45c9462dfbf4cda1",
           "details": {
             "methods": "GET",
@@ -18903,11 +18903,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/routes/plans.ts#route:6122",
+          "id": "packages/gateway/src/routes/plans.ts#route:6141",
           "kind": "route",
           "name": "/api/repos/:repoId/plans",
-          "start": 6122,
-          "end": 6795,
+          "start": 6141,
+          "end": 6814,
           "fingerprint": "9a3f5e54c90703de",
           "details": {
             "methods": "POST",
@@ -18921,11 +18921,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/routes/plans.ts#route:6982",
+          "id": "packages/gateway/src/routes/plans.ts#route:7001",
           "kind": "route",
           "name": "/api/plans/:id",
-          "start": 6982,
-          "end": 7316,
+          "start": 7001,
+          "end": 7335,
           "fingerprint": "4096dba9763acd7f",
           "details": {
             "methods": "GET",
@@ -18939,11 +18939,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/routes/plans.ts#route:7497",
+          "id": "packages/gateway/src/routes/plans.ts#route:7516",
           "kind": "route",
           "name": "/api/plans/:id",
-          "start": 7497,
-          "end": 8376,
+          "start": 7516,
+          "end": 8395,
           "fingerprint": "20d66dd79b7ff79b",
           "details": {
             "methods": "PATCH",
@@ -18957,11 +18957,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/routes/plans.ts#route:8557",
+          "id": "packages/gateway/src/routes/plans.ts#route:8576",
           "kind": "route",
           "name": "/api/plans/:id",
-          "start": 8557,
-          "end": 9016,
+          "start": 8576,
+          "end": 9035,
           "fingerprint": "6a0a6331eb7b8343",
           "details": {
             "methods": "DELETE",
@@ -18975,11 +18975,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/routes/plans.ts#route:9175",
+          "id": "packages/gateway/src/routes/plans.ts#route:9194",
           "kind": "route",
           "name": "/api/plans/:id/generate",
-          "start": 9175,
-          "end": 16523,
+          "start": 9194,
+          "end": 16542,
           "fingerprint": "a713bef3888efbd1",
           "details": {
             "methods": "POST",
@@ -25604,73 +25604,73 @@
     },
     {
       "path": "packages/gateway/src/server.ts",
-      "fingerprint": "dfb2ab96dee908d6",
+      "fingerprint": "2ef52e6117b1573c",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
-        "packages/gateway/src/server.ts#bridge:11877",
-        "packages/gateway/src/server.ts#bridge:11915",
-        "packages/gateway/src/server.ts#bridge:15353",
-        "packages/gateway/src/server.ts#bridge:16490",
-        "packages/gateway/src/server.ts#bridge:16908",
-        "packages/gateway/src/server.ts#bridge:17053",
-        "packages/gateway/src/server.ts#bridge:21880",
-        "packages/gateway/src/server.ts#bridge:22033",
-        "packages/gateway/src/server.ts#bridge:22647",
-        "packages/gateway/src/server.ts#bridge:22760",
-        "packages/gateway/src/server.ts#bridge:22846",
-        "packages/gateway/src/server.ts#bridge:23632",
-        "packages/gateway/src/server.ts#bridge:23840",
-        "packages/gateway/src/server.ts#bridge:24126",
-        "packages/gateway/src/server.ts#bridge:24207",
-        "packages/gateway/src/server.ts#bridge:24546",
-        "packages/gateway/src/server.ts#bridge:24728",
-        "packages/gateway/src/server.ts#bridge:24955",
-        "packages/gateway/src/server.ts#bridge:25074",
-        "packages/gateway/src/server.ts#bridge:25165",
-        "packages/gateway/src/server.ts#bridge:25266",
-        "packages/gateway/src/server.ts#bridge:25391",
-        "packages/gateway/src/server.ts#bridge:25518",
-        "packages/gateway/src/server.ts#bridge:25648",
-        "packages/gateway/src/server.ts#bridge:25842",
-        "packages/gateway/src/server.ts#bridge:26103",
-        "packages/gateway/src/server.ts#bridge:26420",
-        "packages/gateway/src/server.ts#bridge:26482",
-        "packages/gateway/src/server.ts#bridge:26546",
-        "packages/gateway/src/server.ts#bridge:26708",
-        "packages/gateway/src/server.ts#bridge:26845",
-        "packages/gateway/src/server.ts#bridge:26887",
-        "packages/gateway/src/server.ts#bridge:29207",
-        "packages/gateway/src/server.ts#bridge:29266",
-        "packages/gateway/src/server.ts#bridge:29319",
-        "packages/gateway/src/server.ts#bridge:29408",
-        "packages/gateway/src/server.ts#bridge:29534",
-        "packages/gateway/src/server.ts#bridge:29714",
-        "packages/gateway/src/server.ts#bridge:29850",
-        "packages/gateway/src/server.ts#bridge:29971",
-        "packages/gateway/src/server.ts#bridge:30145",
-        "packages/gateway/src/server.ts#bridge:30423",
-        "packages/gateway/src/server.ts#bridge:31053",
-        "packages/gateway/src/server.ts#bridge:31412",
-        "packages/gateway/src/server.ts#bridge:31629",
-        "packages/gateway/src/server.ts#bridge:32134",
-        "packages/gateway/src/server.ts#bridge:32650",
-        "packages/gateway/src/server.ts#bridge:33430",
-        "packages/gateway/src/server.ts#bridge:33528",
-        "packages/gateway/src/server.ts#bridge:33810",
-        "packages/gateway/src/server.ts#bridge:34167",
-        "packages/gateway/src/server.ts#bridge:34406",
-        "packages/gateway/src/server.ts#bridge:34527",
-        "packages/gateway/src/server.ts#bridge:34689",
-        "packages/gateway/src/server.ts#bridge:34894",
-        "packages/gateway/src/server.ts#bridge:35031",
-        "packages/gateway/src/server.ts#bridge:35444",
-        "packages/gateway/src/server.ts#bridge:36454",
-        "packages/gateway/src/server.ts#config:60076",
-        "packages/gateway/src/server.ts#config:60118",
-        "packages/gateway/src/server.ts#config:60161",
+        "packages/gateway/src/server.ts#bridge:12169",
+        "packages/gateway/src/server.ts#bridge:12207",
+        "packages/gateway/src/server.ts#bridge:15645",
+        "packages/gateway/src/server.ts#bridge:16782",
+        "packages/gateway/src/server.ts#bridge:17200",
+        "packages/gateway/src/server.ts#bridge:17345",
+        "packages/gateway/src/server.ts#bridge:22223",
+        "packages/gateway/src/server.ts#bridge:22376",
+        "packages/gateway/src/server.ts#bridge:22990",
+        "packages/gateway/src/server.ts#bridge:23103",
+        "packages/gateway/src/server.ts#bridge:23189",
+        "packages/gateway/src/server.ts#bridge:23975",
+        "packages/gateway/src/server.ts#bridge:24183",
+        "packages/gateway/src/server.ts#bridge:24469",
+        "packages/gateway/src/server.ts#bridge:24550",
+        "packages/gateway/src/server.ts#bridge:24889",
+        "packages/gateway/src/server.ts#bridge:25071",
+        "packages/gateway/src/server.ts#bridge:25298",
+        "packages/gateway/src/server.ts#bridge:25417",
+        "packages/gateway/src/server.ts#bridge:25508",
+        "packages/gateway/src/server.ts#bridge:25609",
+        "packages/gateway/src/server.ts#bridge:25734",
+        "packages/gateway/src/server.ts#bridge:25861",
+        "packages/gateway/src/server.ts#bridge:25991",
+        "packages/gateway/src/server.ts#bridge:26185",
+        "packages/gateway/src/server.ts#bridge:26446",
+        "packages/gateway/src/server.ts#bridge:26763",
+        "packages/gateway/src/server.ts#bridge:26825",
+        "packages/gateway/src/server.ts#bridge:26889",
+        "packages/gateway/src/server.ts#bridge:27051",
+        "packages/gateway/src/server.ts#bridge:27188",
+        "packages/gateway/src/server.ts#bridge:27230",
+        "packages/gateway/src/server.ts#bridge:29550",
+        "packages/gateway/src/server.ts#bridge:29609",
+        "packages/gateway/src/server.ts#bridge:29662",
+        "packages/gateway/src/server.ts#bridge:29751",
+        "packages/gateway/src/server.ts#bridge:29877",
+        "packages/gateway/src/server.ts#bridge:30057",
+        "packages/gateway/src/server.ts#bridge:30193",
+        "packages/gateway/src/server.ts#bridge:30314",
+        "packages/gateway/src/server.ts#bridge:30488",
+        "packages/gateway/src/server.ts#bridge:30766",
+        "packages/gateway/src/server.ts#bridge:31396",
+        "packages/gateway/src/server.ts#bridge:31755",
+        "packages/gateway/src/server.ts#bridge:31972",
+        "packages/gateway/src/server.ts#bridge:32477",
+        "packages/gateway/src/server.ts#bridge:32993",
+        "packages/gateway/src/server.ts#bridge:33773",
+        "packages/gateway/src/server.ts#bridge:33871",
+        "packages/gateway/src/server.ts#bridge:34153",
+        "packages/gateway/src/server.ts#bridge:34510",
+        "packages/gateway/src/server.ts#bridge:34749",
+        "packages/gateway/src/server.ts#bridge:34870",
+        "packages/gateway/src/server.ts#bridge:35032",
+        "packages/gateway/src/server.ts#bridge:35237",
+        "packages/gateway/src/server.ts#bridge:35374",
+        "packages/gateway/src/server.ts#bridge:35787",
+        "packages/gateway/src/server.ts#bridge:36797",
+        "packages/gateway/src/server.ts#config:60419",
+        "packages/gateway/src/server.ts#config:60461",
+        "packages/gateway/src/server.ts#config:60504",
         "packages/gateway/src/server.ts#dependency:448",
         "packages/gateway/src/server.ts#dependency:505",
         "packages/gateway/src/server.ts#dependency:539",
@@ -25682,31 +25682,31 @@
         "packages/gateway/src/server.ts#dependency:869",
         "packages/gateway/src/server.ts#dependency:930",
         "packages/gateway/src/server.ts#dependency:972",
-        "packages/gateway/src/server.ts#route:14414",
-        "packages/gateway/src/server.ts#route:14826",
-        "packages/gateway/src/server.ts#route:26944",
-        "packages/gateway/src/server.ts#route:35733",
-        "packages/gateway/src/server.ts#route:37148",
-        "packages/gateway/src/server.ts#route:37411",
-        "packages/gateway/src/server.ts#route:44812",
-        "packages/gateway/src/server.ts#route:44862",
-        "packages/gateway/src/server.ts#route:44914",
-        "packages/gateway/src/server.ts#route:44978",
-        "packages/gateway/src/server.ts#route:46416",
-        "packages/gateway/src/server.ts#route:46460",
-        "packages/gateway/src/server.ts#route:46506",
-        "packages/gateway/src/server.ts#route:46564",
-        "packages/gateway/src/server.ts#route:51329",
-        "packages/gateway/src/server.ts#route:51384"
+        "packages/gateway/src/server.ts#route:14706",
+        "packages/gateway/src/server.ts#route:15118",
+        "packages/gateway/src/server.ts#route:27287",
+        "packages/gateway/src/server.ts#route:36076",
+        "packages/gateway/src/server.ts#route:37491",
+        "packages/gateway/src/server.ts#route:37754",
+        "packages/gateway/src/server.ts#route:45155",
+        "packages/gateway/src/server.ts#route:45205",
+        "packages/gateway/src/server.ts#route:45257",
+        "packages/gateway/src/server.ts#route:45321",
+        "packages/gateway/src/server.ts#route:46759",
+        "packages/gateway/src/server.ts#route:46803",
+        "packages/gateway/src/server.ts#route:46849",
+        "packages/gateway/src/server.ts#route:46907",
+        "packages/gateway/src/server.ts#route:51672",
+        "packages/gateway/src/server.ts#route:51727"
       ],
-      "claims_fingerprint": "caf5de4719595ca9",
+      "claims_fingerprint": "b585cd5eb6d813c9",
       "claims": [
         {
-          "id": "packages/gateway/src/server.ts#bridge:11877",
+          "id": "packages/gateway/src/server.ts#bridge:12169",
           "kind": "bridge",
           "name": "app.register",
-          "start": 11877,
-          "end": 11904,
+          "start": 12169,
+          "end": 12196,
           "fingerprint": "2b4c163e8df66dc8",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25716,11 +25716,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:11915",
+          "id": "packages/gateway/src/server.ts#bridge:12207",
           "kind": "bridge",
           "name": "app.register",
-          "start": 11915,
-          "end": 12151,
+          "start": 12207,
+          "end": 12443,
           "fingerprint": "6ff88714f00d86a1",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25730,11 +25730,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:15353",
+          "id": "packages/gateway/src/server.ts#bridge:15645",
           "kind": "bridge",
           "name": "registerMessengerRoutes",
-          "start": 15353,
-          "end": 16486,
+          "start": 15645,
+          "end": 16778,
           "fingerprint": "5c306b6203b2009e",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25744,11 +25744,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:16490",
+          "id": "packages/gateway/src/server.ts#bridge:16782",
           "kind": "bridge",
           "name": "registerHealthRoutes",
-          "start": 16490,
-          "end": 16876,
+          "start": 16782,
+          "end": 17168,
           "fingerprint": "cf833e2bd450ffff",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25758,11 +25758,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:16908",
+          "id": "packages/gateway/src/server.ts#bridge:17200",
           "kind": "bridge",
           "name": "registerAuthRoutes",
-          "start": 16908,
-          "end": 16976,
+          "start": 17200,
+          "end": 17268,
           "fingerprint": "a2916a3c87dd5847",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25772,11 +25772,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:17053",
+          "id": "packages/gateway/src/server.ts#bridge:17345",
           "kind": "bridge",
           "name": "registerMeetingRecordingRoutes",
-          "start": 17053,
-          "end": 17161,
+          "start": 17345,
+          "end": 17453,
           "fingerprint": "b37cac24365bff93",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25786,11 +25786,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:21880",
+          "id": "packages/gateway/src/server.ts#bridge:22223",
           "kind": "bridge",
           "name": "deps.toolRegistry.register",
-          "start": 21880,
-          "end": 21912,
+          "start": 22223,
+          "end": 22255,
           "fingerprint": "3d4441369c485d24",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25800,11 +25800,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:22033",
+          "id": "packages/gateway/src/server.ts#bridge:22376",
           "kind": "bridge",
           "name": "registerAgentControlRoutes",
-          "start": 22033,
-          "end": 22109,
+          "start": 22376,
+          "end": 22452,
           "fingerprint": "71260e1d81d1d4cc",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25814,11 +25814,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:22647",
+          "id": "packages/gateway/src/server.ts#bridge:22990",
           "kind": "bridge",
           "name": "registerTeamChatRoutes",
-          "start": 22647,
-          "end": 22754,
+          "start": 22990,
+          "end": 23097,
           "fingerprint": "af6c75b48a7cd8ca",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25828,11 +25828,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:22760",
+          "id": "packages/gateway/src/server.ts#bridge:23103",
           "kind": "bridge",
           "name": "deps.toolRegistry?.register",
-          "start": 22760,
-          "end": 22838,
+          "start": 23103,
+          "end": 23181,
           "fingerprint": "2a5aebf04679b877",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25842,11 +25842,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:22846",
+          "id": "packages/gateway/src/server.ts#bridge:23189",
           "kind": "bridge",
           "name": "registerChatRoutes",
-          "start": 22846,
-          "end": 23582,
+          "start": 23189,
+          "end": 23925,
           "fingerprint": "27582d1389191a1f",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25856,11 +25856,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:23632",
+          "id": "packages/gateway/src/server.ts#bridge:23975",
           "kind": "bridge",
           "name": "registerSessionRoutes",
-          "start": 23632,
-          "end": 23778,
+          "start": 23975,
+          "end": 24121,
           "fingerprint": "4ea4bc00598b2495",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25870,11 +25870,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:23840",
+          "id": "packages/gateway/src/server.ts#bridge:24183",
           "kind": "bridge",
           "name": "registerProjectEntityRoutes",
-          "start": 23840,
-          "end": 24078,
+          "start": 24183,
+          "end": 24421,
           "fingerprint": "dee9e3589be5af29",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25884,11 +25884,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:24126",
+          "id": "packages/gateway/src/server.ts#bridge:24469",
           "kind": "bridge",
           "name": "registerAssistantProfileRoutes",
-          "start": 24126,
-          "end": 24199,
+          "start": 24469,
+          "end": 24542,
           "fingerprint": "177503d7b1980ad1",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25898,11 +25898,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:24207",
+          "id": "packages/gateway/src/server.ts#bridge:24550",
           "kind": "bridge",
           "name": "registerEnvironmentRoutes",
-          "start": 24207,
-          "end": 24474,
+          "start": 24550,
+          "end": 24817,
           "fingerprint": "00fa178315cb81e5",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25912,11 +25912,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:24546",
+          "id": "packages/gateway/src/server.ts#bridge:24889",
           "kind": "bridge",
           "name": "registerTerminalRoutes",
-          "start": 24546,
-          "end": 24674,
+          "start": 24889,
+          "end": 25017,
           "fingerprint": "9e6b3e8179238e59",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25926,11 +25926,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:24728",
+          "id": "packages/gateway/src/server.ts#bridge:25071",
           "kind": "bridge",
           "name": "registerConsentRoutes",
-          "start": 24728,
-          "end": 24912,
+          "start": 25071,
+          "end": 25255,
           "fingerprint": "d8e0e350b3753b3a",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25940,11 +25940,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:24955",
+          "id": "packages/gateway/src/server.ts#bridge:25298",
           "kind": "bridge",
           "name": "registerSecretRoutes",
-          "start": 24955,
-          "end": 25037,
+          "start": 25298,
+          "end": 25380,
           "fingerprint": "ae59a9911d37db73",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25954,11 +25954,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:25074",
+          "id": "packages/gateway/src/server.ts#bridge:25417",
           "kind": "bridge",
           "name": "registerEmailRoutes",
-          "start": 25074,
-          "end": 25125,
+          "start": 25417,
+          "end": 25468,
           "fingerprint": "ac5283e77ffd2655",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25968,11 +25968,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:25165",
+          "id": "packages/gateway/src/server.ts#bridge:25508",
           "kind": "bridge",
           "name": "registerCalendarRoutes",
-          "start": 25165,
-          "end": 25222,
+          "start": 25508,
+          "end": 25565,
           "fingerprint": "352a17dd83ef538b",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25982,11 +25982,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:25266",
+          "id": "packages/gateway/src/server.ts#bridge:25609",
           "kind": "bridge",
           "name": "registerUserQuestionRoutes",
-          "start": 25266,
-          "end": 25331,
+          "start": 25609,
+          "end": 25674,
           "fingerprint": "53168ec868582d1d",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -25996,11 +25996,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:25391",
+          "id": "packages/gateway/src/server.ts#bridge:25734",
           "kind": "bridge",
           "name": "registerVoiceRoutes",
-          "start": 25391,
-          "end": 25481,
+          "start": 25734,
+          "end": 25824,
           "fingerprint": "61ecd13e5a275fe0",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26010,11 +26010,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:25518",
+          "id": "packages/gateway/src/server.ts#bridge:25861",
           "kind": "bridge",
           "name": "registerTrustRoutes",
-          "start": 25518,
-          "end": 25560,
+          "start": 25861,
+          "end": 25903,
           "fingerprint": "455bcd0a38154402",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26024,11 +26024,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:25648",
+          "id": "packages/gateway/src/server.ts#bridge:25991",
           "kind": "bridge",
           "name": "registerHookRoutes",
-          "start": 25648,
-          "end": 25808,
+          "start": 25991,
+          "end": 26151,
           "fingerprint": "4ac43ffa90c7f5d4",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26038,11 +26038,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:25842",
+          "id": "packages/gateway/src/server.ts#bridge:26185",
           "kind": "bridge",
           "name": "registerJobRoutes",
-          "start": 25842,
-          "end": 26040,
+          "start": 26185,
+          "end": 26383,
           "fingerprint": "0dbc15a209e67dd0",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26052,11 +26052,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:26103",
+          "id": "packages/gateway/src/server.ts#bridge:26446",
           "kind": "bridge",
           "name": "registerMobileRoutes",
-          "start": 26103,
-          "end": 26411,
+          "start": 26446,
+          "end": 26754,
           "fingerprint": "c31e84847f57022d",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26066,11 +26066,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:26420",
+          "id": "packages/gateway/src/server.ts#bridge:26763",
           "kind": "bridge",
           "name": "registerSecurityAssessmentRoutes",
-          "start": 26420,
-          "end": 26478,
+          "start": 26763,
+          "end": 26821,
           "fingerprint": "8ecc524a2a1f4ef4",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26080,11 +26080,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:26482",
+          "id": "packages/gateway/src/server.ts#bridge:26825",
           "kind": "bridge",
           "name": "registerSecurityWorkbenchRoutes",
-          "start": 26482,
-          "end": 26542,
+          "start": 26825,
+          "end": 26885,
           "fingerprint": "568e67e5dff0fd10",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26094,11 +26094,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:26546",
+          "id": "packages/gateway/src/server.ts#bridge:26889",
           "kind": "bridge",
           "name": "registerNetworkRoutes",
-          "start": 26546,
-          "end": 26664,
+          "start": 26889,
+          "end": 27007,
           "fingerprint": "9e2561afab716bcf",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26108,11 +26108,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:26708",
+          "id": "packages/gateway/src/server.ts#bridge:27051",
           "kind": "bridge",
           "name": "registerScreenShareRoutes",
-          "start": 26708,
-          "end": 26836,
+          "start": 27051,
+          "end": 27179,
           "fingerprint": "6f19f68816656df6",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26122,11 +26122,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:26845",
+          "id": "packages/gateway/src/server.ts#bridge:27188",
           "kind": "bridge",
           "name": "registerFilesystemRoutes",
-          "start": 26845,
-          "end": 26883,
+          "start": 27188,
+          "end": 27226,
           "fingerprint": "eb45bdab705eb7d7",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26136,11 +26136,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:26887",
+          "id": "packages/gateway/src/server.ts#bridge:27230",
           "kind": "bridge",
           "name": "registerBrowserAssetRoutes",
-          "start": 26887,
-          "end": 26940,
+          "start": 27230,
+          "end": 27283,
           "fingerprint": "466b4dda5f164e6a",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26150,11 +26150,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:29207",
+          "id": "packages/gateway/src/server.ts#bridge:29550",
           "kind": "bridge",
           "name": "registerProjectPreviewRoutes",
-          "start": 29207,
-          "end": 29262,
+          "start": 29550,
+          "end": 29605,
           "fingerprint": "be073edbb7c9ec73",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26164,11 +26164,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:29266",
+          "id": "packages/gateway/src/server.ts#bridge:29609",
           "kind": "bridge",
           "name": "registerDevProxyRoutes",
-          "start": 29266,
-          "end": 29315,
+          "start": 29609,
+          "end": 29658,
           "fingerprint": "dc93363be51bc3c5",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26178,11 +26178,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:29319",
+          "id": "packages/gateway/src/server.ts#bridge:29662",
           "kind": "bridge",
           "name": "registerLiveViewProxyRoutes",
-          "start": 29319,
-          "end": 29373,
+          "start": 29662,
+          "end": 29716,
           "fingerprint": "2d23062a00d94211",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26192,11 +26192,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:29408",
+          "id": "packages/gateway/src/server.ts#bridge:29751",
           "kind": "bridge",
           "name": "registerBrowserDevToolsRoutes",
-          "start": 29408,
-          "end": 29528,
+          "start": 29751,
+          "end": 29871,
           "fingerprint": "58f171452c9fe0c0",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26206,11 +26206,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:29534",
+          "id": "packages/gateway/src/server.ts#bridge:29877",
           "kind": "bridge",
           "name": "registerPreviewRoutes",
-          "start": 29534,
-          "end": 29663,
+          "start": 29877,
+          "end": 30006,
           "fingerprint": "ca97840f80687ed0",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26220,11 +26220,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:29714",
+          "id": "packages/gateway/src/server.ts#bridge:30057",
           "kind": "bridge",
           "name": "registerArchitectureRoutes",
-          "start": 29714,
-          "end": 29786,
+          "start": 30057,
+          "end": 30129,
           "fingerprint": "24ef36b83431d3ce",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26234,11 +26234,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:29850",
+          "id": "packages/gateway/src/server.ts#bridge:30193",
           "kind": "bridge",
           "name": "registerCodeGraphRoutes",
-          "start": 29850,
-          "end": 29930,
+          "start": 30193,
+          "end": 30273,
           "fingerprint": "684ce062c10e1939",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26248,11 +26248,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:29971",
+          "id": "packages/gateway/src/server.ts#bridge:30314",
           "kind": "bridge",
           "name": "registerProjectRoutes",
-          "start": 29971,
-          "end": 30116,
+          "start": 30314,
+          "end": 30459,
           "fingerprint": "3b3a75330c84ecf9",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26262,11 +26262,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:30145",
+          "id": "packages/gateway/src/server.ts#bridge:30488",
           "kind": "bridge",
           "name": "registerGitRoutes",
-          "start": 30145,
-          "end": 30326,
+          "start": 30488,
+          "end": 30669,
           "fingerprint": "69369ef2229e2eac",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26276,11 +26276,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:30423",
+          "id": "packages/gateway/src/server.ts#bridge:30766",
           "kind": "bridge",
           "name": "registerThreadRoutes",
-          "start": 30423,
-          "end": 30960,
+          "start": 30766,
+          "end": 31303,
           "fingerprint": "31b43c73df38dba9",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26290,11 +26290,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:31053",
+          "id": "packages/gateway/src/server.ts#bridge:31396",
           "kind": "bridge",
           "name": "registerProviderRoutes",
-          "start": 31053,
-          "end": 31341,
+          "start": 31396,
+          "end": 31684,
           "fingerprint": "bb6b1a127f1b01dd",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26304,11 +26304,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:31412",
+          "id": "packages/gateway/src/server.ts#bridge:31755",
           "kind": "bridge",
           "name": "registerRepoRoutes",
-          "start": 31412,
-          "end": 31623,
+          "start": 31755,
+          "end": 31966,
           "fingerprint": "210ce13b4e3ab72a",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26318,11 +26318,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:31629",
+          "id": "packages/gateway/src/server.ts#bridge:31972",
           "kind": "bridge",
           "name": "registerPullRequestRoutes",
-          "start": 31629,
-          "end": 31985,
+          "start": 31972,
+          "end": 32328,
           "fingerprint": "eaeeaa24c03ab655",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26332,11 +26332,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:32134",
+          "id": "packages/gateway/src/server.ts#bridge:32477",
           "kind": "bridge",
           "name": "registerAgentGithubAppRoutes",
-          "start": 32134,
-          "end": 32566,
+          "start": 32477,
+          "end": 32909,
           "fingerprint": "3eb07c5e7557218e",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26346,11 +26346,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:32650",
+          "id": "packages/gateway/src/server.ts#bridge:32993",
           "kind": "bridge",
           "name": "registerPlanRoutes",
-          "start": 32650,
-          "end": 32982,
+          "start": 32993,
+          "end": 33325,
           "fingerprint": "6a6dc99b8f1930e8",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26360,11 +26360,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:33430",
+          "id": "packages/gateway/src/server.ts#bridge:33773",
           "kind": "bridge",
           "name": "deps.toolRegistry?.register",
-          "start": 33430,
-          "end": 33463,
+          "start": 33773,
+          "end": 33806,
           "fingerprint": "aceaebbbe1007213",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26374,11 +26374,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:33528",
+          "id": "packages/gateway/src/server.ts#bridge:33871",
           "kind": "bridge",
           "name": "registerRepoProposalRoutes",
-          "start": 33528,
-          "end": 33769,
+          "start": 33871,
+          "end": 34112,
           "fingerprint": "3b734a2eae2b92a2",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26388,11 +26388,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:33810",
+          "id": "packages/gateway/src/server.ts#bridge:34153",
           "kind": "bridge",
           "name": "registerReminderRoutes",
-          "start": 33810,
-          "end": 34067,
+          "start": 34153,
+          "end": 34410,
           "fingerprint": "6d013f0940911fe4",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26402,11 +26402,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:34167",
+          "id": "packages/gateway/src/server.ts#bridge:34510",
           "kind": "bridge",
           "name": "registerMaintenanceRoutes",
-          "start": 34167,
-          "end": 34325,
+          "start": 34510,
+          "end": 34668,
           "fingerprint": "9ea6c31ff6ec62a9",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26416,11 +26416,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:34406",
+          "id": "packages/gateway/src/server.ts#bridge:34749",
           "kind": "bridge",
           "name": "registerPluginRoutes",
-          "start": 34406,
-          "end": 34459,
+          "start": 34749,
+          "end": 34802,
           "fingerprint": "0c120c33bbcec471",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26430,11 +26430,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:34527",
+          "id": "packages/gateway/src/server.ts#bridge:34870",
           "kind": "bridge",
           "name": "registerSkillRoutes",
-          "start": 34527,
-          "end": 34571,
+          "start": 34870,
+          "end": 34914,
           "fingerprint": "2692d1cae9c84ea5",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26444,11 +26444,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:34689",
+          "id": "packages/gateway/src/server.ts#bridge:35032",
           "kind": "bridge",
           "name": "registerStoreRoutes",
-          "start": 34689,
-          "end": 34798,
+          "start": 35032,
+          "end": 35141,
           "fingerprint": "caf52d18b3517eca",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26458,11 +26458,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:34894",
+          "id": "packages/gateway/src/server.ts#bridge:35237",
           "kind": "bridge",
           "name": "registerChannelRoutes",
-          "start": 34894,
-          "end": 34949,
+          "start": 35237,
+          "end": 35292,
           "fingerprint": "26681e73499962c1",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26472,11 +26472,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:35031",
+          "id": "packages/gateway/src/server.ts#bridge:35374",
           "kind": "bridge",
           "name": "registerMcpRoutes",
-          "start": 35031,
-          "end": 35386,
+          "start": 35374,
+          "end": 35729,
           "fingerprint": "3e1d2d405efaa046",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26486,11 +26486,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:35444",
+          "id": "packages/gateway/src/server.ts#bridge:35787",
           "kind": "bridge",
           "name": "registerUpdateRoutes",
-          "start": 35444,
-          "end": 35538,
+          "start": 35787,
+          "end": 35881,
           "fingerprint": "a32c8f5260ca64bb",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26500,11 +26500,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#bridge:36454",
+          "id": "packages/gateway/src/server.ts#bridge:36797",
           "kind": "bridge",
           "name": "app.register",
-          "start": 36454,
-          "end": 36604,
+          "start": 36797,
+          "end": 36947,
           "fingerprint": "f3d876ad015dcac3",
           "details": {
             "registration": "dynamic activation/registration graph unresolved"
@@ -26514,11 +26514,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#config:60076",
+          "id": "packages/gateway/src/server.ts#config:60419",
           "kind": "config",
           "name": "JAIT_WEB_DIR",
-          "start": 60076,
-          "end": 60103,
+          "start": 60419,
+          "end": 60446,
           "fingerprint": "616954d2e93bff3e",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -26528,11 +26528,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#config:60118",
+          "id": "packages/gateway/src/server.ts#config:60461",
           "kind": "config",
           "name": "JAIT_WEB_DIR",
-          "start": 60118,
-          "end": 60145,
+          "start": 60461,
+          "end": 60488,
           "fingerprint": "616954d2e93bff3e",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -26542,11 +26542,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#config:60161",
+          "id": "packages/gateway/src/server.ts#config:60504",
           "kind": "config",
           "name": "JAIT_WEB_DIR",
-          "start": 60161,
-          "end": 60188,
+          "start": 60504,
+          "end": 60531,
           "fingerprint": "616954d2e93bff3e",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -26710,11 +26710,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#route:14414",
+          "id": "packages/gateway/src/server.ts#route:14706",
           "kind": "route",
           "name": "/api/nodes/:id/credential",
-          "start": 14414,
-          "end": 14820,
+          "start": 14706,
+          "end": 15112,
           "fingerprint": "15d8b928d36c4c8d",
           "details": {
             "methods": "POST",
@@ -26728,11 +26728,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#route:14826",
+          "id": "packages/gateway/src/server.ts#route:15118",
           "kind": "route",
           "name": "/api/nodes/:id/credential",
-          "start": 14826,
-          "end": 15195,
+          "start": 15118,
+          "end": 15487,
           "fingerprint": "43d8a8524f36e1ab",
           "details": {
             "methods": "DELETE",
@@ -26746,11 +26746,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#route:26944",
+          "id": "packages/gateway/src/server.ts#route:27287",
           "kind": "route",
           "name": "/api/preview/access",
-          "start": 26944,
-          "end": 29203,
+          "start": 27287,
+          "end": 29546,
           "fingerprint": "53c2f780745c124a",
           "details": {
             "methods": "POST",
@@ -26764,11 +26764,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#route:35733",
+          "id": "packages/gateway/src/server.ts#route:36076",
           "kind": "route",
           "name": "/api/voice-assistant/status",
-          "start": 35733,
-          "end": 35896,
+          "start": 36076,
+          "end": 36239,
           "fingerprint": "76553a1d10b332f8",
           "details": {
             "methods": "GET",
@@ -26782,11 +26782,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#route:37148",
+          "id": "packages/gateway/src/server.ts#route:37491",
           "kind": "route",
           "name": "/",
-          "start": 37148,
-          "end": 37259,
+          "start": 37491,
+          "end": 37602,
           "fingerprint": "5c327276209d2b90",
           "details": {
             "methods": "GET",
@@ -26800,11 +26800,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#route:37411",
+          "id": "packages/gateway/src/server.ts#route:37754",
           "kind": "route",
           "name": "/api/browser/screenshot",
-          "start": 37411,
-          "end": 40299,
+          "start": 37754,
+          "end": 40642,
           "fingerprint": "f8d21f4ea79c73da",
           "details": {
             "methods": "GET",
@@ -26818,11 +26818,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#route:44812",
+          "id": "packages/gateway/src/server.ts#route:45155",
           "kind": "route",
           "name": "/api/dev-file/:encodedPath",
-          "start": 44812,
-          "end": 44858,
+          "start": 45155,
+          "end": 45201,
           "fingerprint": "41eeb46c314e1e3f",
           "details": {
             "methods": "GET",
@@ -26836,11 +26836,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#route:44862",
+          "id": "packages/gateway/src/server.ts#route:45205",
           "kind": "route",
           "name": "/api/dev-file/:encodedPath/*",
-          "start": 44862,
-          "end": 44910,
+          "start": 45205,
+          "end": 45253,
           "fingerprint": "059f2d1d51d740a8",
           "details": {
             "methods": "GET",
@@ -26854,11 +26854,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#route:44914",
+          "id": "packages/gateway/src/server.ts#route:45257",
           "kind": "route",
           "name": "/preview/:previewToken/file/:encodedPath",
-          "start": 44914,
-          "end": 44974,
+          "start": 45257,
+          "end": 45317,
           "fingerprint": "f6ca0f69ea6e1375",
           "details": {
             "methods": "GET",
@@ -26872,11 +26872,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#route:44978",
+          "id": "packages/gateway/src/server.ts#route:45321",
           "kind": "route",
           "name": "/preview/:previewToken/file/:encodedPath/*",
-          "start": 44978,
-          "end": 45040,
+          "start": 45321,
+          "end": 45383,
           "fingerprint": "c47e97e30ce646a6",
           "details": {
             "methods": "GET",
@@ -26890,11 +26890,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#route:46416",
+          "id": "packages/gateway/src/server.ts#route:46759",
           "kind": "route",
           "name": "/api/dev-proxy/:port",
-          "start": 46416,
-          "end": 46456,
+          "start": 46759,
+          "end": 46799,
           "fingerprint": "29138680a5d0f42c",
           "details": {
             "methods": "ALL",
@@ -26908,11 +26908,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#route:46460",
+          "id": "packages/gateway/src/server.ts#route:46803",
           "kind": "route",
           "name": "/api/dev-proxy/:port/*",
-          "start": 46460,
-          "end": 46502,
+          "start": 46803,
+          "end": 46845,
           "fingerprint": "2d5dda324dbe766f",
           "details": {
             "methods": "ALL",
@@ -26926,11 +26926,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#route:46506",
+          "id": "packages/gateway/src/server.ts#route:46849",
           "kind": "route",
           "name": "/preview/:previewToken/proxy/:port",
-          "start": 46506,
-          "end": 46560,
+          "start": 46849,
+          "end": 46903,
           "fingerprint": "79685a109ef86512",
           "details": {
             "methods": "ALL",
@@ -26944,11 +26944,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#route:46564",
+          "id": "packages/gateway/src/server.ts#route:46907",
           "kind": "route",
           "name": "/preview/:previewToken/proxy/:port/*",
-          "start": 46564,
-          "end": 46620,
+          "start": 46907,
+          "end": 46963,
           "fingerprint": "81864bc6e5e98865",
           "details": {
             "methods": "ALL",
@@ -26962,11 +26962,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#route:51329",
+          "id": "packages/gateway/src/server.ts#route:51672",
           "kind": "route",
           "name": "/api/live-view/:port/focus",
-          "start": 51329,
-          "end": 51380,
+          "start": 51672,
+          "end": 51723,
           "fingerprint": "7c4cd574d4e6d9cc",
           "details": {
             "methods": "GET",
@@ -26980,11 +26980,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/server.ts#route:51384",
+          "id": "packages/gateway/src/server.ts#route:51727",
           "kind": "route",
           "name": "/preview/:previewToken/live/:port/focus",
-          "start": 51384,
-          "end": 51448,
+          "start": 51727,
+          "end": 51791,
           "fingerprint": "2147dd9caa0710c6",
           "details": {
             "methods": "GET",
@@ -31139,24 +31139,24 @@
     },
     {
       "path": "packages/gateway/src/services/orchestration/dag.ts",
-      "fingerprint": "1d993994c7a05eb3",
+      "fingerprint": "ab2cf93bdcfec8f2",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
         "packages/gateway/src/services/orchestration/dag.ts#dependency:171",
-        "packages/gateway/src/services/orchestration/dag.ts#dependency:224"
+        "packages/gateway/src/services/orchestration/dag.ts#dependency:254"
       ],
-      "claims_fingerprint": "e0cbbd4b3be73e15",
+      "claims_fingerprint": "7dabb7a758532a94",
       "claims": [
         {
           "id": "packages/gateway/src/services/orchestration/dag.ts#dependency:171",
           "kind": "dependency",
           "name": "@jait/shared",
           "start": 171,
-          "end": 223,
-          "fingerprint": "d69cb770d9d95ea7",
+          "end": 253,
+          "fingerprint": "8b8a88bcdc3cf2bb",
           "details": {
             "resolution": "static import; runtime/optional/type-only classification pending"
           },
@@ -31165,11 +31165,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/orchestration/dag.ts#dependency:224",
+          "id": "packages/gateway/src/services/orchestration/dag.ts#dependency:254",
           "kind": "dependency",
           "name": "@jait/shared/types",
-          "start": 224,
-          "end": 314,
+          "start": 254,
+          "end": 344,
           "fingerprint": "c64dbb53f12c5ee9",
           "details": {
             "resolution": "static import; runtime/optional/type-only classification pending"
@@ -31210,7 +31210,7 @@
     },
     {
       "path": "packages/gateway/src/services/orchestration/in-process-worker.ts",
-      "fingerprint": "27acfe84ed48478c",
+      "fingerprint": "2856ead16b41d8b0",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -31232,7 +31232,7 @@
     },
     {
       "path": "packages/gateway/src/services/orchestration/orchestrator.ts",
-      "fingerprint": "e92fe035c8268d80",
+      "fingerprint": "983d7e2d4a574e9c",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -31512,7 +31512,7 @@
     },
     {
       "path": "packages/gateway/src/services/orchestration/workspace.ts",
-      "fingerprint": "fb9833bb92b53514",
+      "fingerprint": "a4a22dad0ff585b2",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -31585,7 +31585,7 @@
     },
     {
       "path": "packages/gateway/src/services/plans.ts",
-      "fingerprint": "967a3105b41bf5c9",
+      "fingerprint": "33846168a8c24985",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -35072,7 +35072,7 @@
     },
     {
       "path": "packages/gateway/src/surfaces/terminal.ts",
-      "fingerprint": "4b9d867860abc9bf",
+      "fingerprint": "4c2ca1c18fe0a447",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -43755,7 +43755,7 @@
     },
     {
       "path": "packages/gateway/src/tools/plan-tools.ts",
-      "fingerprint": "35a5ee3dd47da6de",
+      "fingerprint": "4745ee9690e17135",
       "migration_owner": "R06-execution",
       "status": "pending",
       "required_test_ids": [],
@@ -43764,7 +43764,7 @@
         "packages/gateway/src/tools/plan-tools.ts#dependency:0",
         "packages/gateway/src/tools/plan-tools.ts#tool:1720"
       ],
-      "claims_fingerprint": "3a6e7ca40b1ef47f",
+      "claims_fingerprint": "cb783ecec1a3d5c6",
       "claims": [
         {
           "id": "packages/gateway/src/tools/plan-tools.ts#dependency:0",
@@ -43785,11 +43785,11 @@
           "kind": "tool",
           "name": "plan.create",
           "start": 1720,
-          "end": 5651,
-          "fingerprint": "b012d0e0f7b24893",
+          "end": 5765,
+          "fingerprint": "9ff9e11dce90edd4",
           "details": {
             "name_expression": "\"plan.create\"",
-            "schema": "{\n        type: \"object\",\n        properties: {\n          title: { type: \"string\", description: \"Plan title, 1-200 characters\" },\n          repoId: { type: \"string\", description: \"Repository ID. Omit to use the repository at the current project root.\" },\n          tasks: {\n            type: \"array\",\n            description: \"Tasks in definition order. Status is not accepted; every task is saved as proposed.\",\n            items: {\n              type: \"object\",\n              properties: {\n                id: { type: \"string\", description: \"Task id: letters, digits, '.', '_' or '-' (max 64)\" },\n                title: { type: \"string\" },\n                description: { type: \"string\", description: \"What the worker must do, up to 4000 characters\" },\n                dependsOn: { type: \"array\", items: { type: \"string\" }, description: \"Ids of tasks that must pass first\" },\n                resources: {\n                  type: \"object\",\n                  description: \"Project-relative claims: { reads?: string[], writes?: string[], protects?: string[] }. Omit to claim the whole project, which runs the task alone.\",\n                },\n                worker: { type: \"object\", description: \"{ kind: \\\"jait\\\" } (default) or { kind: \\\"acp\\\", providerId } (needs writes)\" },\n                maxAttempts: { type: \"number\", description: \"1-5, default 2\" },\n                timeoutSeconds: { type: \"number\", description: \"1-86400, default 1800\" },\n                priority: { type: \"number\", description: \"-10..10, default 0\" },\n                verification: {\n                  type: \"array\",\n                  description: \"At least one gate: { id, label, required?, check: { kind: \\\"command\\\", command, timeoutSeconds? } | { kind: \\\"artifact\\\", path } }\",\n                  items: { type: \"object\" },\n                },\n              },\n              required: [\"id\", \"title\", \"verification\"],\n            },\n          },\n        },\n        required: [\"title\", \"tasks\"],\n      }"
+            "schema": "{\n        type: \"object\",\n        properties: {\n          title: { type: \"string\", description: \"Plan title, 1-200 characters\" },\n          repoId: { type: \"string\", description: \"Repository ID. Omit to use the repository at the current project root.\" },\n          tasks: {\n            type: \"array\",\n            description: \"Tasks in definition order. Status is not accepted; every task is saved as proposed.\",\n            items: {\n              type: \"object\",\n              properties: {\n                id: { type: \"string\", description: \"Task id: letters, digits, '.', '_' or '-' (max 64)\" },\n                title: { type: \"string\" },\n                description: { type: \"string\", description: \"What the worker must do, up to 4000 characters\" },\n                dependsOn: { type: \"array\", items: { type: \"string\" }, description: \"Ids of tasks that must pass first\" },\n                resources: {\n                  type: \"object\",\n                  description: \"Project-relative claims: { reads?: string[], writes?: string[], protects?: string[] }. Omit to claim the whole project, which runs the task alone.\",\n                },\n                worker: { type: \"object\", description: \"{ kind: \\\"jait\\\", backend?, model? } (default; without model it uses the owner's selected Jait model, which needs Jait as their chat provider) or { kind: \\\"acp\\\", providerId } (needs writes)\" },\n                maxAttempts: { type: \"number\", description: \"1-5, default 2\" },\n                timeoutSeconds: { type: \"number\", description: \"1-86400, default 1800\" },\n                priority: { type: \"number\", description: \"-10..10, default 0\" },\n                verification: {\n                  type: \"array\",\n                  description: \"At least one gate: { id, label, required?, check: { kind: \\\"command\\\", command, timeoutSeconds? } | { kind: \\\"artifact\\\", path } }\",\n                  items: { type: \"object\" },\n                },\n              },\n              required: [\"id\", \"title\", \"verification\"],\n            },\n          },\n        },\n        required: [\"title\", \"tasks\"],\n      }"
           },
           "status": "pending",
           "required_test_ids": [],
@@ -46435,7 +46435,7 @@
     },
     {
       "path": "packages/gateway/src/tools/terminal-tools.ts",
-      "fingerprint": "6271e0794a399970",
+      "fingerprint": "1e29c204c96c46eb",
       "migration_owner": "R06-execution",
       "status": "pending",
       "required_test_ids": [],
@@ -46445,11 +46445,11 @@
         "packages/gateway/src/tools/terminal-tools.ts#dependency:1839",
         "packages/gateway/src/tools/terminal-tools.ts#dependency:1926",
         "packages/gateway/src/tools/terminal-tools.ts#dependency:1960",
-        "packages/gateway/src/tools/terminal-tools.ts#platform:61638",
-        "packages/gateway/src/tools/terminal-tools.ts#tool:56910",
-        "packages/gateway/src/tools/terminal-tools.ts#tool:85444"
+        "packages/gateway/src/tools/terminal-tools.ts#platform:61925",
+        "packages/gateway/src/tools/terminal-tools.ts#tool:57197",
+        "packages/gateway/src/tools/terminal-tools.ts#tool:85731"
       ],
-      "claims_fingerprint": "4afcbd229ca46c53",
+      "claims_fingerprint": "4c04a9fc81dab98e",
       "claims": [
         {
           "id": "packages/gateway/src/tools/terminal-tools.ts#dependency:1142",
@@ -46508,11 +46508,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/tools/terminal-tools.ts#platform:61638",
+          "id": "packages/gateway/src/tools/terminal-tools.ts#platform:61925",
           "kind": "platform",
           "name": "win32",
-          "start": 61638,
-          "end": 61645,
+          "start": 61925,
+          "end": 61932,
           "fingerprint": "2ff1776a53ead0f2",
           "details": {
             "resolution": "source branch candidate; support and CI evidence pending"
@@ -46522,11 +46522,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/tools/terminal-tools.ts#tool:56910",
+          "id": "packages/gateway/src/tools/terminal-tools.ts#tool:57197",
           "kind": "tool",
           "name": "terminal.run",
-          "start": 56910,
-          "end": 83155,
+          "start": 57197,
+          "end": 83442,
           "fingerprint": "af36fce9e49a9cf9",
           "details": {
             "name_expression": "\"terminal.run\"",
@@ -46537,11 +46537,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/tools/terminal-tools.ts#tool:85444",
+          "id": "packages/gateway/src/tools/terminal-tools.ts#tool:85731",
           "kind": "tool",
           "name": "terminal.stream",
-          "start": 85444,
-          "end": 86699,
+          "start": 85731,
+          "end": 86986,
           "fingerprint": "6e26facc9178c6d2",
           "details": {
             "name_expression": "\"terminal.stream\"",
@@ -53807,35 +53807,35 @@
     },
     {
       "path": "packages/shared/src/types/orchestration.ts",
-      "fingerprint": "af84fe7bc8bdcfa7",
+      "fingerprint": "ec82c348f291ee7f",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
-        "packages/shared/src/types/orchestration.ts#schema:1079",
-        "packages/shared/src/types/orchestration.ts#schema:1690",
-        "packages/shared/src/types/orchestration.ts#schema:2271",
-        "packages/shared/src/types/orchestration.ts#schema:2493",
-        "packages/shared/src/types/orchestration.ts#schema:3000",
-        "packages/shared/src/types/orchestration.ts#schema:3144",
-        "packages/shared/src/types/orchestration.ts#schema:3636",
-        "packages/shared/src/types/orchestration.ts#schema:3839",
-        "packages/shared/src/types/orchestration.ts#schema:4084",
-        "packages/shared/src/types/orchestration.ts#schema:4219",
-        "packages/shared/src/types/orchestration.ts#schema:4955",
-        "packages/shared/src/types/orchestration.ts#schema:5478",
-        "packages/shared/src/types/orchestration.ts#schema:5603",
-        "packages/shared/src/types/orchestration.ts#schema:887"
+        "packages/shared/src/types/orchestration.ts#schema:1127",
+        "packages/shared/src/types/orchestration.ts#schema:1738",
+        "packages/shared/src/types/orchestration.ts#schema:2319",
+        "packages/shared/src/types/orchestration.ts#schema:2541",
+        "packages/shared/src/types/orchestration.ts#schema:3344",
+        "packages/shared/src/types/orchestration.ts#schema:3533",
+        "packages/shared/src/types/orchestration.ts#schema:4025",
+        "packages/shared/src/types/orchestration.ts#schema:4228",
+        "packages/shared/src/types/orchestration.ts#schema:4473",
+        "packages/shared/src/types/orchestration.ts#schema:4608",
+        "packages/shared/src/types/orchestration.ts#schema:5344",
+        "packages/shared/src/types/orchestration.ts#schema:5867",
+        "packages/shared/src/types/orchestration.ts#schema:5992",
+        "packages/shared/src/types/orchestration.ts#schema:935"
       ],
-      "claims_fingerprint": "cc08667cb17a83d9",
+      "claims_fingerprint": "6bcfd9f9c586f70b",
       "claims": [
         {
-          "id": "packages/shared/src/types/orchestration.ts#schema:1079",
+          "id": "packages/shared/src/types/orchestration.ts#schema:1127",
           "kind": "schema",
           "name": "OrchestrationRunState",
-          "start": 1079,
-          "end": 1157,
+          "start": 1127,
+          "end": 1205,
           "fingerprint": "20ee281e59c7f15f",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -53846,11 +53846,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/orchestration.ts#schema:1690",
+          "id": "packages/shared/src/types/orchestration.ts#schema:1738",
           "kind": "schema",
           "name": "TaskResources",
-          "start": 1690,
-          "end": 2269,
+          "start": 1738,
+          "end": 2317,
           "fingerprint": "d97b1ca4e587d78c",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -53861,11 +53861,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/orchestration.ts#schema:2271",
+          "id": "packages/shared/src/types/orchestration.ts#schema:2319",
           "kind": "schema",
           "name": "VerificationCheck",
-          "start": 2271,
-          "end": 2408,
+          "start": 2319,
+          "end": 2456,
           "fingerprint": "e7aa1be0f57906d6",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -53876,11 +53876,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/orchestration.ts#schema:2493",
+          "id": "packages/shared/src/types/orchestration.ts#schema:2541",
           "kind": "schema",
           "name": "VerificationGate",
-          "start": 2493,
-          "end": 2681,
+          "start": 2541,
+          "end": 2729,
           "fingerprint": "ecc07f93e7b1b79c",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -53891,26 +53891,26 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/orchestration.ts#schema:3000",
+          "id": "packages/shared/src/types/orchestration.ts#schema:3344",
           "kind": "schema",
           "name": "TaskWorker",
-          "start": 3000,
-          "end": 3080,
-          "fingerprint": "c5f22206ba8b6184",
+          "start": 3344,
+          "end": 3469,
+          "fingerprint": "07021be48ac0a9ee",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
-            "definition": "export type TaskWorker = { kind: \"jait\" } | { kind: \"acp\"; providerId: string };"
+            "definition": "export type TaskWorker =\n  | { kind: \"jait\"; backend?: JaitBackend; model?: string }\n  | { kind: \"acp\"; providerId: string };"
           },
           "status": "pending",
           "required_test_ids": [],
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/orchestration.ts#schema:3144",
+          "id": "packages/shared/src/types/orchestration.ts#schema:3533",
           "kind": "schema",
           "name": "OrchestrationTaskSpec",
-          "start": 3144,
-          "end": 3634,
+          "start": 3533,
+          "end": 4023,
           "fingerprint": "5464cbdedd0f4b35",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -53921,11 +53921,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/orchestration.ts#schema:3636",
+          "id": "packages/shared/src/types/orchestration.ts#schema:4025",
           "kind": "schema",
           "name": "AgentReportStatus",
-          "start": 3636,
-          "end": 3703,
+          "start": 4025,
+          "end": 4092,
           "fingerprint": "511cc95f5e3159ec",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -53936,11 +53936,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/orchestration.ts#schema:3839",
+          "id": "packages/shared/src/types/orchestration.ts#schema:4228",
           "kind": "schema",
           "name": "AgentTaskReport",
-          "start": 3839,
-          "end": 4082,
+          "start": 4228,
+          "end": 4471,
           "fingerprint": "90eee30e3ed51fb1",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -53951,11 +53951,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/orchestration.ts#schema:4084",
+          "id": "packages/shared/src/types/orchestration.ts#schema:4473",
           "kind": "schema",
           "name": "VerificationOutcome",
-          "start": 4084,
-          "end": 4217,
+          "start": 4473,
+          "end": 4606,
           "fingerprint": "0130f87ba81a81b9",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -53966,11 +53966,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/orchestration.ts#schema:4219",
+          "id": "packages/shared/src/types/orchestration.ts#schema:4608",
           "kind": "schema",
           "name": "OrchestrationTaskView",
-          "start": 4219,
-          "end": 4953,
+          "start": 4608,
+          "end": 5342,
           "fingerprint": "4864620e5f1b515b",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -53981,11 +53981,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/orchestration.ts#schema:4955",
+          "id": "packages/shared/src/types/orchestration.ts#schema:5344",
           "kind": "schema",
           "name": "OrchestrationAttemptView",
-          "start": 4955,
-          "end": 5365,
+          "start": 5344,
+          "end": 5754,
           "fingerprint": "6534e6d86dfef648",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -53996,11 +53996,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/orchestration.ts#schema:5478",
+          "id": "packages/shared/src/types/orchestration.ts#schema:5867",
           "kind": "schema",
           "name": "OrchestrationPendingApproval",
-          "start": 5478,
-          "end": 5601,
+          "start": 5867,
+          "end": 5990,
           "fingerprint": "15719f4499b0c024",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -54011,11 +54011,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/orchestration.ts#schema:5603",
+          "id": "packages/shared/src/types/orchestration.ts#schema:5992",
           "kind": "schema",
           "name": "OrchestrationRunView",
-          "start": 5603,
-          "end": 6283,
+          "start": 5992,
+          "end": 6672,
           "fingerprint": "66d23ff915de7c20",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -54026,11 +54026,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/types/orchestration.ts#schema:887",
+          "id": "packages/shared/src/types/orchestration.ts#schema:935",
           "kind": "schema",
           "name": "OrchestrationTaskState",
-          "start": 887,
-          "end": 967,
+          "start": 935,
+          "end": 1015,
           "fingerprint": "6c2ce466eefc566b",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",

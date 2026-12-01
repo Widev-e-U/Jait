@@ -3410,11 +3410,11 @@
         "internal.sourcereview.reusedConsentRoutes-packages_gateway_src_routes_consent_notification_test_ts_52_3",
         "internal.sourcereview.reusedConsentRoutes-packages_gateway_src_routes_consent_notification_test_ts_73_3"
       ],
-      "review": "Reviewed consent-route authentication/ownership preHandler, pending/policy/count/detail endpoints, approve/reject auditing, notification-scoped bulk approval and session-wide bypass lifecycle. Two selected original Rust-owned Fastify injection fixtures execute authenticated same-chat bulk approval, preserve unrelated and future prompts, audit each approval, reject stale/missing/unauthenticated/foreign requests and verify no unauthorized side effects. In-memory SQLite only; no live consent decision or external request runs. Single approval/rejection, session-wide bypass toggles, policy/count/detail shape, malformed bodies, audit failures and other thread/mobile paths remain separate gaps.",
+      "review": "Reviewed consent-route authentication/ownership preHandler, pending/policy/count/detail endpoints, approve/reject auditing, notification-scoped bulk approval and session-wide bypass lifecycle. Two selected original Rust-owned Fastify injection fixtures execute authenticated same-chat bulk approval, preserve unrelated and future prompts, audit each approval, reject stale/missing/unauthenticated/foreign requests and verify no unauthorized side effects. In-memory SQLite only; no live consent decision or external request runs. Single approval/rejection, session-wide bypass toggles, policy/count/detail shape, malformed bodies, audit failures and other thread/mobile paths remain separate gaps. Since 90a6a8a4 the approve-all handler repeats the pending-request session ownership check after the preHandler, so disabling either ownership check alone is masked by the other; the mutation control therefore widens bulk approval from the originating chat to every pending request, which the same-chat case must reject.",
       "mutation": {
-        "find": "if ((id && !access.consentRequest(id, user.id)) || (sessionId && !access.session(sessionId, user.id))) {",
-        "replace": "if (false) {",
-        "case_id": "internal.sourcereview.reusedConsentRoutes-packages_gateway_src_routes_consent_notification_test_ts_73_3"
+        "find": "for (const entry of consentManager.listPending(sessionId)) {",
+        "replace": "for (const entry of consentManager.listPending()) {",
+        "case_id": "internal.sourcereview.reusedConsentRoutes-packages_gateway_src_routes_consent_notification_test_ts_52_3"
       },
       "evidence_files": [
         "packages/gateway/src/routes/consent-notification.test.ts",

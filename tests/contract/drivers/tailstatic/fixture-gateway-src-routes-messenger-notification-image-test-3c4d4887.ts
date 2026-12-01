@@ -77,6 +77,11 @@ await (async()=>{
       __jait_capture(9, (avatarResponse.statusCode));
       __jait_capture(10, (avatarResponse.headers['cache-control']));
       __jait_capture(11, (avatar.mock.calls));
+      const roomAvatar = await app.inject({
+        method: 'POST', url: '/api/messenger/notification-avatar', headers, payload: { ...payload, kind: 'room' },
+      });
+      __jait_capture(12, (roomAvatar.statusCode));
+      __jait_capture(13, (avatar.mock.calls));
     } finally {
       await app.close();
       restore.mockRestore();

@@ -578,53 +578,6 @@
       ]
     },
     {
-      "path": "packages/gateway/src/services/projects.ts",
-      "sha256": "809a2c185560f1614b225e3f5a0538174b87d316eaac727953bb70543a5cc11a",
-      "review": "Disposable SQLite comparison of create/read/update, null patches, root-derived kind, colors, optional ownership, limits, ancestor-preserving pagination with owned sessions, search and counts, directory adoption, move cycle/depth rejection, instruction inheritance and exact UTF-16 truncation, repository metadata, subtree archive/restore/delete and SQLite trigger partial failures. Legacy nullable columns and cycle guards are covered. Library caller authorization remains required; project/session HTTP adapters and streaming are not credited.",
-      "cases": [
-        {
-          "id": "projects_crud_nullable_patches_kind_color_and_directory_titles_match_reference",
-          "source": "tests/contract/tests/gateway_rust_projects.rs",
-          "target": "gateway_rust_projects"
-        },
-        {
-          "id": "projects_tree_paging_search_counts_and_personal_sessions_match_reference",
-          "source": "tests/contract/tests/gateway_rust_projects.rs",
-          "target": "gateway_rust_projects"
-        },
-        {
-          "id": "project_moves_reject_foreign_targets_cycles_and_excessive_subtree_depth",
-          "source": "tests/contract/tests/gateway_rust_projects.rs",
-          "target": "gateway_rust_projects"
-        },
-        {
-          "id": "projects_effective_roots_instruction_order_truncation_and_scope_match_reference",
-          "source": "tests/contract/tests/gateway_rust_projects.rs",
-          "target": "gateway_rust_projects"
-        },
-        {
-          "id": "projects_root_adoption_normalizes_remote_windows_paths_without_cross_user_claims",
-          "source": "tests/contract/tests/gateway_rust_projects.rs",
-          "target": "gateway_rust_projects"
-        },
-        {
-          "id": "projects_repository_metadata_fallback_assignment_and_clear_match_reference",
-          "source": "tests/contract/tests/gateway_rust_projects.rs",
-          "target": "gateway_rust_projects"
-        },
-        {
-          "id": "projects_subtree_archive_restore_delete_and_sql_partial_failure_match_reference",
-          "source": "tests/contract/tests/gateway_rust_projects.rs",
-          "target": "gateway_rust_projects"
-        },
-        {
-          "id": "project_cycles_and_nullable_legacy_rows_do_not_loop_or_escape_owner_filters",
-          "source": "tests/contract/tests/gateway_rust_projects.rs",
-          "target": "gateway_rust_projects"
-        }
-      ]
-    },
-    {
       "path": "packages/gateway/src/services/repositories.ts",
       "sha256": "717a8cf70b1bbfcab4443b35c4c9dc1eec6feea843a8701f1c217c3bd50dd061",
       "review": "Production SQLite comparison of repository create/get/list/find/update/delete, owner/path uniqueness recovery, literal path identity, optional-owner filters, forge/legacy URL precedence, null patches, constraint errors and trigger-induced failures. Storage methods require caller ownership checks; no repository HTTP, Git or node execution is exposed.",
@@ -680,58 +633,6 @@
       "path": "packages/gateway/src/services/repo-proposals.ts",
       "sha256": "e7293eafeab6b280032ef0ae27cc0402f766ffe721d472ce2fe8391199a7af60",
       "review": "Production SQLite comparison of todo/proposal CRUD, ECMAScript message trimming, nullable due dates, tags/source provenance, completion/reopen/recompletion transitions, malformed history filtering, extra-field retention, 100-entry history ceiling and atomic failed writes. Caller must authorize the repository; native DTOs accept Unicode scalar strings.",
-      "cases": [
-        {
-          "id": "repository_registration_uses_owner_path_uniqueness_without_normalization",
-          "source": "tests/contract/tests/gateway_rust_automation.rs",
-          "target": "gateway_rust_automation"
-        },
-        {
-          "id": "repository_patches_preserve_nulls_url_precedence_and_constraint_errors",
-          "source": "tests/contract/tests/gateway_rust_automation.rs",
-          "target": "gateway_rust_automation"
-        },
-        {
-          "id": "repository_failed_insert_recovers_only_if_a_path_record_exists",
-          "source": "tests/contract/tests/gateway_rust_automation.rs",
-          "target": "gateway_rust_automation"
-        },
-        {
-          "id": "proposal_completion_reopen_and_recompletion_retain_history_and_source",
-          "source": "tests/contract/tests/gateway_rust_automation.rs",
-          "target": "gateway_rust_automation"
-        },
-        {
-          "id": "proposal_history_filters_invalid_entries_but_retains_valid_extra_fields",
-          "source": "tests/contract/tests/gateway_rust_automation.rs",
-          "target": "gateway_rust_automation"
-        },
-        {
-          "id": "proposal_history_has_a_100_entry_ceiling_and_failed_writes_are_atomic",
-          "source": "tests/contract/tests/gateway_rust_automation.rs",
-          "target": "gateway_rust_automation"
-        },
-        {
-          "id": "plans_persist_tasks_and_patch_every_matching_task_without_replacing_other_fields",
-          "source": "tests/contract/tests/gateway_rust_automation.rs",
-          "target": "gateway_rust_automation"
-        },
-        {
-          "id": "plans_hydrate_malformed_legacy_json_and_preserve_null_task_failure",
-          "source": "tests/contract/tests/gateway_rust_automation.rs",
-          "target": "gateway_rust_automation"
-        },
-        {
-          "id": "generated_task_ids_are_eight_lowercase_hex_digits",
-          "source": "tests/contract/tests/gateway_rust_automation.rs",
-          "target": "gateway_rust_automation"
-        }
-      ]
-    },
-    {
-      "path": "packages/gateway/src/services/plans.ts",
-      "sha256": "28734c36a02a490537ba6f5462c811ff7701615c29f2a87c36b8f16d6d38b1cd",
-      "review": "Production SQLite comparison of plan CRUD, repository/user lists, draft defaults, exact task JSON persistence, malformed task JSON hydration, duplicate task IDs, per-task merge and legacy null-task failures; generated task ID shape checked. Caller must authorize the repository; native DTOs accept Unicode scalar strings.",
       "cases": [
         {
           "id": "repository_registration_uses_owner_path_uniqueness_without_normalization",
@@ -2204,53 +2105,6 @@
     {
       "path": "packages/gateway/src/tools/prompts/ollama-prompt.ts",
       "sha256": "cab1cb63e49995ef95062248b54602f75468675bee12436a70cdc1994c29fab4",
-      "review": "Native model/mode selection and context assembly; exact embedded immutable prose, metadata, reminders and shared sections; custom registration order, real file precedence, UTF-8 recovery and UTF-16 truncation. See native-prompts review.",
-      "cases": [
-        {
-          "id": "every_model_resolver_and_branch_has_exact_prompt_and_reminder_text",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "model_selection_preserves_matcher_prefix_and_registration_precedence",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "full_context_building_preserves_global_folder_skill_style_and_environment_order",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "local_backend_context_and_missing_or_empty_optional_fields_match",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "utf16_graph_and_global_limits_preserve_a_split_surrogate",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "custom_registry_resolution_and_nullish_identity_reminder_rules_match",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "shared_sections_modes_and_styles_are_exact",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        },
-        {
-          "id": "global_instruction_file_precedence_tilde_errors_and_utf8_match",
-          "source": "tests/contract/tests/gateway_rust_prompts.rs",
-          "target": "gateway_rust_prompts"
-        }
-      ]
-    },
-    {
-      "path": "packages/gateway/src/tools/prompts/prompt-registry.ts",
-      "sha256": "0745337c75b43d138cf0dd944ac3b8f3fda14667999e67bf5dbc1ec0de2a528a",
       "review": "Native model/mode selection and context assembly; exact embedded immutable prose, metadata, reminders and shared sections; custom registration order, real file precedence, UTF-8 recovery and UTF-16 truncation. See native-prompts review.",
       "cases": [
         {
@@ -4199,6 +4053,152 @@
           "id": "production_terminal_tool_yields_inspects_cancels_and_notifies_without_rerunning",
           "source": "tests/contract/tests/gateway_rust_terminal_execution.rs",
           "target": "gateway_rust_terminal_execution"
+        }
+      ]
+    },
+    {
+      "path": "packages/gateway/src/services/projects.ts",
+      "sha256": "809a2c185560f1614b225e3f5a0538174b87d316eaac727953bb70543a5cc11a",
+      "review": "Disposable SQLite comparison of create/read/update, null patches, root-derived kind, colors, optional ownership, limits, ancestor-preserving pagination with owned sessions, search and counts, directory adoption, move cycle/depth rejection, instruction inheritance and exact UTF-16 truncation, repository metadata, subtree archive/restore/delete and SQLite trigger partial failures. Legacy nullable columns and cycle guards are covered. Library caller authorization remains required; project/session HTTP adapters and streaming are not credited.",
+      "cases": [
+        {
+          "id": "projects_crud_nullable_patches_kind_color_and_directory_titles_match_reference",
+          "source": "tests/contract/tests/gateway_rust_projects.rs",
+          "target": "gateway_rust_projects"
+        },
+        {
+          "id": "projects_tree_paging_search_counts_and_personal_sessions_match_reference",
+          "source": "tests/contract/tests/gateway_rust_projects.rs",
+          "target": "gateway_rust_projects"
+        },
+        {
+          "id": "project_moves_reject_foreign_targets_cycles_and_excessive_subtree_depth",
+          "source": "tests/contract/tests/gateway_rust_projects.rs",
+          "target": "gateway_rust_projects"
+        },
+        {
+          "id": "projects_effective_roots_instruction_order_truncation_and_scope_match_reference",
+          "source": "tests/contract/tests/gateway_rust_projects.rs",
+          "target": "gateway_rust_projects"
+        },
+        {
+          "id": "projects_root_adoption_normalizes_remote_windows_paths_without_cross_user_claims",
+          "source": "tests/contract/tests/gateway_rust_projects.rs",
+          "target": "gateway_rust_projects"
+        },
+        {
+          "id": "projects_repository_metadata_fallback_assignment_and_clear_match_reference",
+          "source": "tests/contract/tests/gateway_rust_projects.rs",
+          "target": "gateway_rust_projects"
+        },
+        {
+          "id": "projects_subtree_archive_restore_delete_and_sql_partial_failure_match_reference",
+          "source": "tests/contract/tests/gateway_rust_projects.rs",
+          "target": "gateway_rust_projects"
+        },
+        {
+          "id": "project_cycles_and_nullable_legacy_rows_do_not_loop_or_escape_owner_filters",
+          "source": "tests/contract/tests/gateway_rust_projects.rs",
+          "target": "gateway_rust_projects"
+        }
+      ]
+    },
+    {
+      "path": "packages/gateway/src/services/plans.ts",
+      "sha256": "28734c36a02a490537ba6f5462c811ff7701615c29f2a87c36b8f16d6d38b1cd",
+      "review": "Production SQLite comparison of plan CRUD, repository/user lists, draft defaults, exact task JSON persistence, malformed task JSON hydration, duplicate task IDs, per-task merge and legacy null-task failures; generated task ID shape checked. Caller must authorize the repository; native DTOs accept Unicode scalar strings.",
+      "cases": [
+        {
+          "id": "repository_registration_uses_owner_path_uniqueness_without_normalization",
+          "source": "tests/contract/tests/gateway_rust_automation.rs",
+          "target": "gateway_rust_automation"
+        },
+        {
+          "id": "repository_patches_preserve_nulls_url_precedence_and_constraint_errors",
+          "source": "tests/contract/tests/gateway_rust_automation.rs",
+          "target": "gateway_rust_automation"
+        },
+        {
+          "id": "repository_failed_insert_recovers_only_if_a_path_record_exists",
+          "source": "tests/contract/tests/gateway_rust_automation.rs",
+          "target": "gateway_rust_automation"
+        },
+        {
+          "id": "proposal_completion_reopen_and_recompletion_retain_history_and_source",
+          "source": "tests/contract/tests/gateway_rust_automation.rs",
+          "target": "gateway_rust_automation"
+        },
+        {
+          "id": "proposal_history_filters_invalid_entries_but_retains_valid_extra_fields",
+          "source": "tests/contract/tests/gateway_rust_automation.rs",
+          "target": "gateway_rust_automation"
+        },
+        {
+          "id": "proposal_history_has_a_100_entry_ceiling_and_failed_writes_are_atomic",
+          "source": "tests/contract/tests/gateway_rust_automation.rs",
+          "target": "gateway_rust_automation"
+        },
+        {
+          "id": "plans_persist_tasks_and_patch_every_matching_task_without_replacing_other_fields",
+          "source": "tests/contract/tests/gateway_rust_automation.rs",
+          "target": "gateway_rust_automation"
+        },
+        {
+          "id": "plans_hydrate_malformed_legacy_json_and_preserve_null_task_failure",
+          "source": "tests/contract/tests/gateway_rust_automation.rs",
+          "target": "gateway_rust_automation"
+        },
+        {
+          "id": "generated_task_ids_are_eight_lowercase_hex_digits",
+          "source": "tests/contract/tests/gateway_rust_automation.rs",
+          "target": "gateway_rust_automation"
+        }
+      ]
+    },
+    {
+      "path": "packages/gateway/src/tools/prompts/prompt-registry.ts",
+      "sha256": "0745337c75b43d138cf0dd944ac3b8f3fda14667999e67bf5dbc1ec0de2a528a",
+      "review": "Native model/mode selection and context assembly; exact embedded immutable prose, metadata, reminders and shared sections; custom registration order, real file precedence, UTF-8 recovery and UTF-16 truncation. See native-prompts review.",
+      "cases": [
+        {
+          "id": "every_model_resolver_and_branch_has_exact_prompt_and_reminder_text",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "model_selection_preserves_matcher_prefix_and_registration_precedence",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "full_context_building_preserves_global_folder_skill_style_and_environment_order",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "local_backend_context_and_missing_or_empty_optional_fields_match",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "utf16_graph_and_global_limits_preserve_a_split_surrogate",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "custom_registry_resolution_and_nullish_identity_reminder_rules_match",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "shared_sections_modes_and_styles_are_exact",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
+        },
+        {
+          "id": "global_instruction_file_precedence_tilde_errors_and_utf8_match",
+          "source": "tests/contract/tests/gateway_rust_prompts.rs",
+          "target": "gateway_rust_prompts"
         }
       ]
     }

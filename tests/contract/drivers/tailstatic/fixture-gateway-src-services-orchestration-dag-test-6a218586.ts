@@ -127,7 +127,8 @@ try {
 await (async()=>{
 
     __jait_capture(0, (codesOf([])));
-    __jait_capture(1, (codesOf(Array.from({ length: 101 }, (_, index) => task(`T${index}`)))));
+    __jait_capture(1, (codesOf(Array.from({ length: 200 }, (_, index) => task(`T${index}`)))));
+    __jait_capture(2, (codesOf(Array.from({ length: 201 }, (_, index) => task(`T${index}`)))));
   
 })();
 

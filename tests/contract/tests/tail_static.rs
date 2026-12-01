@@ -8956,7 +8956,7 @@ fn tailstatic_packages_gateway_src_routes_messenger_notification_image_test_ts_9
     tail_assertions::check(
         r#"gateway-src-routes-messenger-notification-image-test-3c4d4887"#,
         r#"tailstatic_packages_gateway_src_routes_messenger_notification_image_test_ts_9_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":401},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"image/jpeg"},{"matcher":"toBe","negate":false,"expected":"no-store"},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["owner","!room:test","$photo"]},{"matcher":"toBe","negate":false,"expected":401},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"no-store"},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["owner","!room:test","$photo"]}]"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":401},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"image/jpeg"},{"matcher":"toBe","negate":false,"expected":"no-store"},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["owner","!room:test","$photo"]},{"matcher":"toBe","negate":false,"expected":401},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"no-store"},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["owner","!room:test","$photo",{"__jait_type":"undefined"}]},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenLastCalledWith","negate":false,"expected":["owner","!room:test","$photo","room"]}]"#,
     );
 }
 
@@ -18774,7 +18774,7 @@ fn tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_45_3() {
     tail_assertions::check(
         r#"gateway-src-services-orchestration-dag-test-6a218586"#,
         r#"tailstatic_packages_gateway_src_services_orchestration_dag_test_ts_45_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"expected":["empty_plan"]},{"matcher":"toEqual","negate":false,"expected":["too_many_tasks"]}]"#,
+        r#"[{"matcher":"toEqual","negate":false,"expected":["empty_plan"]},{"matcher":"toEqual","negate":false,"expected":[]},{"matcher":"toEqual","negate":false,"expected":["too_many_tasks"]}]"#,
     );
 }
 
@@ -19084,7 +19084,7 @@ fn tailstatic_packages_gateway_src_services_orchestration_in_process_worker_test
     tail_assertions::check(
         r#"gateway-src-services-orchestration-in-process-worker-test-acd96bb7"#,
         r#"tailstatic_packages_gateway_src_services_orchestration_in_process_worker_test_ts_64_3"#,
-        r#"[{"matcher":"toThrow","negate":false,"expected":"scoped workspace"},{"matcher":"toThrow","negate":false,"expected":"in-process Jait provider"},{"matcher":"toThrow","negate":false,"expected":"No model is selected"},{"matcher":"toHaveBeenCalled","negate":true}]"#,
+        r#"[{"matcher":"toThrow","negate":false,"expected":"scoped workspace"},{"matcher":"toThrow","negate":false,"expected":"chat provider is not Jait"},{"matcher":"toThrow","negate":false,"expected":"No model is selected"},{"matcher":"toHaveBeenCalled","negate":true}]"#,
     );
 }
 
