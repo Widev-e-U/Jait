@@ -435,6 +435,14 @@ if (/application\.mount_websocket\(\s*WsHubConfig::default\(\)/.test(rustMain)
   && rustHub.includes('path: "/ws".into(),')
   && rustTransport.includes('.route(&self.0.hub.config().path, any(upgrade))')) {
   wsUpgradeMounts.set('/ws', 'main.rs, ws.rs, runtime/ws_transport.rs');
+  const application = readFileSync(join(rustSrc, 'runtime/application.rs'), 'utf8');
+  const server = readFileSync(join(rustSrc, 'runtime/server.rs'), 'utf8');
+  if (application.includes('self.gateway.mount_websocket(transport.clone())')
+    && server.includes('transport.mount_root_upgrade(router)')
+    && rustTransport.includes('from_fn_with_state(self.clone(), upgrade_root)')
+    && rustTransport.includes('upgrade_on_path(transport, request, "/")')) {
+    wsUpgradeMounts.set('/', 'main.rs, runtime/application.rs, runtime/server.rs, runtime/ws_transport.rs');
+  }
 }
 const wsUpgrades = websocketUpgrades(nodeSources, wsUpgradeMounts);
 wsEntries.push(...wsUpgrades);

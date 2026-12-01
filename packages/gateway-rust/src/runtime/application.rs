@@ -1298,7 +1298,11 @@ impl Application {
         config.nodes = Some(self.nodes.clone());
         let hub = Arc::new(crate::ws::WsHub::new(config));
         crate::runtime::terminal_ws::spawn_output_pump(self.terminals.clone(), &hub);
-        let transport = crate::runtime::ws_transport::WsTransport::new(hub, max_connections);
+        let transport = crate::runtime::ws_transport::WsTransport::with_origin_policy(
+            hub,
+            max_connections,
+            self.auth.cors_origin.clone(),
+        );
         if let Some(consent) = &self.consent {
             crate::runtime::consent_ws::spawn(consent.clone(), transport.hub())?;
         }

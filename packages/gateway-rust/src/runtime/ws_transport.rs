@@ -1,4 +1,4 @@
-//! Opt-in transport infrastructure. This module is not mounted by Application.
+//! WebSocket transport for the composed gateway and opt-in embedders.
 //! The caller must supply trusted hub dependencies and close/drain it before the
 //! shared database worker shuts down.
 use crate::ws::{HandshakeOutcome, HandshakeRequest, WsHub, negotiate_handshake};
@@ -7,6 +7,7 @@ use axum::{
     body::Body,
     extract::{Request, State},
     http::{Response, StatusCode, header},
+    middleware::{Next, from_fn_with_state},
     routing::any,
 };
 use hyper_util::rt::TokioIo;
@@ -22,6 +23,7 @@ struct StateData {
 }
 struct Inner {
     hub: Arc<WsHub>,
+    cors_origin: String,
     limit: usize,
     state: Mutex<StateData>,
     changed: watch::Sender<usize>,
@@ -41,10 +43,19 @@ impl Drop for Permit {
 }
 impl WsTransport {
     pub fn new(hub: Arc<WsHub>, max_connections: NonZeroUsize) -> Self {
+        Self::with_origin_policy(hub, max_connections, String::new())
+    }
+
+    pub(crate) fn with_origin_policy(
+        hub: Arc<WsHub>,
+        max_connections: NonZeroUsize,
+        cors_origin: String,
+    ) -> Self {
         let (changed, _) = watch::channel(0);
         let (stop, _) = watch::channel(false);
         Self(Arc::new(Inner {
             hub,
+            cors_origin,
             limit: max_connections.get(),
             state: Mutex::new(StateData {
                 closed: false,
@@ -63,6 +74,11 @@ impl WsTransport {
             .route(&self.0.hub.config().path, any(upgrade))
             .with_state(self.clone())
     }
+    /// Keep the HTTP root (including its fallback) available to ordinary requests.
+    pub(crate) fn mount_root_upgrade(&self, router: Router) -> Router {
+        router.layer(from_fn_with_state(self.clone(), upgrade_root))
+    }
+
     fn reserve(&self) -> Option<Permit> {
         let mut state = self.0.state.lock().expect("websocket transport state");
         if state.closed || state.active >= self.0.limit {
@@ -93,7 +109,32 @@ impl WsTransport {
     }
 }
 
-async fn upgrade(State(transport): State<WsTransport>, mut request: Request) -> Response<Body> {
+async fn upgrade_root(
+    State(transport): State<WsTransport>,
+    request: Request,
+    next: Next,
+) -> Response<Body> {
+    if request.uri().path() == "/"
+        && request
+            .headers()
+            .get(header::UPGRADE)
+            .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"websocket"))
+    {
+        return upgrade_on_path(transport, request, "/").await;
+    }
+    next.run(request).await
+}
+
+async fn upgrade(State(transport): State<WsTransport>, request: Request) -> Response<Body> {
+    let hub = transport.hub();
+    upgrade_on_path(transport, request, &hub.config().path).await
+}
+
+async fn upgrade_on_path(
+    transport: WsTransport,
+    mut request: Request,
+    path: &str,
+) -> Response<Body> {
     let headers = request
         .headers()
         .iter()
@@ -107,7 +148,14 @@ async fn upgrade(State(transport): State<WsTransport>, mut request: Request) -> 
         target: request.uri().to_string(),
         headers,
     };
-    let accept = match negotiate_handshake(&handshake, &transport.0.hub.config().path) {
+    if !crate::security::request_origin::is_allowed_request_origin(
+        handshake.header("origin"),
+        handshake.header("host"),
+        &transport.0.cors_origin,
+    ) {
+        return response(StatusCode::FORBIDDEN, "forbidden request origin");
+    }
+    let accept = match negotiate_handshake(&handshake, path) {
         HandshakeOutcome::Accepted { accept_key } => accept_key,
         HandshakeOutcome::Rejected { status, body, .. } => {
             return response(

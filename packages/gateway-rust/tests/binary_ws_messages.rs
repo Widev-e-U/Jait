@@ -20,10 +20,10 @@ struct Gateway {
 
 impl Gateway {
     fn start() -> Self {
-        Self::start_with_setup(|_| false)
+        Self::start_with_setup(false, |_| false)
     }
 
-    fn start_with_setup(use_test_path: impl FnOnce(&Path) -> bool) -> Self {
+    fn start_with_setup(with_web: bool, use_test_path: impl FnOnce(&Path) -> bool) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/binary-ws-messages-tests")
             .join(uuid::Uuid::new_v4().to_string());
@@ -42,6 +42,13 @@ impl Gateway {
             .env("HOOK_SECRET", "isolated-hook-secret")
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
+        if with_web {
+            let web_dir = directory.join("web");
+            std::fs::create_dir(&web_dir).unwrap();
+            std::fs::write(web_dir.join("index.html"), "<html>root web app</html>").unwrap();
+            command.env("JAIT_WEB_DIR", web_dir);
+            command.env("CORS_ORIGIN", "https://jait.example.test");
+        }
         if use_test_path(&directory) {
             command.env("PATH", &directory);
         }
@@ -208,19 +215,34 @@ struct WsClient(tokio::net::TcpStream);
 
 impl WsClient {
     async fn connect(base: &str, token: &str) -> Self {
+        let (stream, head) = Self::request_upgrade(base, &format!("/ws?token={token}"), "").await;
+        assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+        Self(stream)
+    }
+
+    async fn request_upgrade(
+        base: &str,
+        target: &str,
+        headers: &str,
+    ) -> (tokio::net::TcpStream, String) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let host = base.trim_start_matches("http://");
         let mut stream = tokio::net::TcpStream::connect(host).await.unwrap();
         let request = format!(
-            "GET /ws?token={token} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            "GET {target} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{headers}\r\n"
         );
         stream.write_all(request.as_bytes()).await.unwrap();
-        let mut head = Vec::new();
-        while !head.ends_with(b"\r\n\r\n") {
-            head.push(stream.read_u8().await.unwrap());
-        }
-        assert!(String::from_utf8_lossy(&head).starts_with("HTTP/1.1 101"));
-        Self(stream)
+        let head = tokio::time::timeout(WAIT, async {
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                assert!(head.len() < 8192, "unexpectedly large upgrade response");
+                head.push(stream.read_u8().await.unwrap());
+            }
+            String::from_utf8(head).unwrap()
+        })
+        .await
+        .expect("gateway upgrade response timed out");
+        (stream, head)
     }
 
     async fn send(&mut self, value: Value) {
@@ -293,6 +315,36 @@ impl WsClient {
             }
         }
         seen
+    }
+}
+
+#[tokio::test]
+async fn root_websocket_shares_the_web_port_and_enforces_request_origin() {
+    let gateway = Gateway::start_with_setup(true, |_| false);
+    let client = http_client();
+    let index = client.get(&gateway.base).send().await.unwrap();
+    assert_eq!(index.status(), reqwest::StatusCode::OK);
+    assert_eq!(index.text().await.unwrap(), "<html>root web app</html>");
+
+    let token = register(&client, &gateway.base, "owner", None).await;
+    for (target, origin) in [
+        ("/", gateway.base.as_str()),
+        ("/ws", "https://jait.example.test"),
+    ] {
+        let headers = format!("Origin: {origin}\r\nCookie: jait_token={token}\r\n");
+        let (stream, head) = WsClient::request_upgrade(&gateway.base, target, &headers).await;
+        assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+        let mut socket = WsClient(stream);
+        assert_eq!(
+            socket.until("session.created", WAIT).await.unwrap()["payload"]["authenticated"],
+            true
+        );
+    }
+    for target in ["/", "/ws"] {
+        let headers =
+            format!("Origin: https://untrusted.example.test\r\nCookie: jait_token={token}\r\n");
+        let (_, head) = WsClient::request_upgrade(&gateway.base, target, &headers).await;
+        assert!(head.starts_with("HTTP/1.1 403"), "{head}");
     }
 }
 
@@ -528,7 +580,7 @@ async fn node_update_directory_requires_ownership_and_reports_the_live_grant() {
 async fn node_update_apply_checks_authority_and_correlates_replies_through_the_binary() {
     use std::os::unix::fs::PermissionsExt;
 
-    let gateway = Gateway::start_with_setup(|directory| {
+    let gateway = Gateway::start_with_setup(false, |directory| {
         let npm = directory.join("npm");
         std::fs::write(
             &npm,

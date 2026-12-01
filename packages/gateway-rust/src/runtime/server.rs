@@ -105,18 +105,16 @@ impl Gateway {
     pub(crate) fn mount_store(&mut self, routes: routes::store::StoreRoutes) {
         self.router = std::mem::take(&mut self.router).merge(routes.router());
     }
-    /// Mount the opt-in WebSocket transport at the path configured on its hub.
-    /// The caller retains the handle so it can close and drain accepted sockets
-    /// before shutting down the workers the hub reads from.
-    /// Mount the opt-in WebSocket transport at the path configured on its hub.
+    /// Mount the configured WebSocket path and allow WebSocket upgrades at the web root.
     /// The caller retains the handle so it can close and drain accepted sockets
     /// before shutting down the workers the hub reads from.
     pub fn mount_websocket(&mut self, transport: crate::runtime::ws_transport::WsTransport) {
-        self.router = std::mem::take(&mut self.router).merge(transport.router());
+        let router = std::mem::take(&mut self.router).merge(transport.router());
+        self.router = transport.mount_root_upgrade(router);
     }
 
     pub fn with_websocket(mut self, transport: crate::runtime::ws_transport::WsTransport) -> Self {
-        self.router = self.router.merge(transport.router());
+        self.mount_websocket(transport);
         self
     }
 

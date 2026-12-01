@@ -2623,6 +2623,10 @@ Composed application (`JAIT_RUST_APPLICATION=1`) options:
   port with an SPA fallback. There is no default location, unlike the Node gateway's
   `web-dist`: when unset, the binary serves no UI and `GET /` returns 404. Unclaimed
   `/api`, `/health` and `/ws` paths never receive the shell; they answer with JSON errors.
+- Browser and desktop clients can upgrade at `/` on the same port that serves the web UI.
+  The hub also serves `/ws`. Both paths accept same-origin requests, configured
+  `CORS_ORIGIN` values, native app origins and clients that omit the `Origin` header.
+  Both use the same database-backed authentication and session permissions.
 - `JAIT_RUST_ALLOW_NON_LOOPBACK=1` allows `JAIT_RUST_HOST` to be a non-loopback
   address. Default is off and the bind stays loopback-only.
 

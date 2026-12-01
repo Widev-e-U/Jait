@@ -13,14 +13,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "mounted-incomplete": 16,
   "native-untested": 34,
   "nativeRouteReferencePct": 64.5,
-  "nativeTested": 306,
+  "nativeTested": 307,
   "nativeTestedDenominator": 664,
-  "nativeTestedPct": 46.08,
+  "nativeTestedPct": 46.23,
   "wsTotal": 164,
   "wsUpgrades": 6,
   "wsInbound": 44,
   "wsOutboundCandidates": 114,
-  "wsWithoutDirectionalRustReference": 77,
+  "wsWithoutDirectionalRustReference": 76,
   "clientPathCandidates": 264,
   "clientOnlyRoutes": 6,
   "rustOnlyRoutes": 18,
@@ -35,9 +35,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 166
   },
   "wsRustStatus": {
-    "native-tested": 35,
+    "native-tested": 36,
     "native-untested": 52,
-    "missing": 77
+    "missing": 76
   },
   "serviceRustStatus": {
     "native-tested": 3,
@@ -937,7 +937,7 @@ The Node upgrade listeners and path selectors are reviewed in tooling/ws-upgrade
 
 | Path | Protocol | Rust status | Binary tests | Node source | Client source |
 |---|---|---|---|---|---|---|
-| `/` | hub | missing |  | ws.ts | web and desktop production URL (apps/web/src/lib/gateway-url.ts) |
+| `/` | hub | native-tested | `tests/binary_ws_messages.rs::root_websocket_shares_the_web_port_and_enforces_request_origin` | ws.ts | web and desktop production URL (apps/web/src/lib/gateway-url.ts) |
 | `/ws` | hub | native-tested | `tests/binary_ws_messages.rs::subscribe_hydrates_only_owned_session_and_project_state` | ws.ts | Vite proxy and configured API client URL (apps/web/src/lib/gateway-url.ts, packages/api-client/src/client.ts) |
 | `/ws/voice-assistant` | voice assistant JSON | missing |  | index.ts | apps/web/src/hooks/useVoiceAssistant.ts |
 | `/api/live-view/:port/websockify` | opaque RFB relay | missing |  | server.ts | noVNC iframe (apps/web/src/components/remote/no-vnc-session-view.tsx) |

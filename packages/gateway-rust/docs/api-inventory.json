@@ -7,14 +7,14 @@
     "mounted-incomplete": 16,
     "native-untested": 34,
     "nativeRouteReferencePct": 64.5,
-    "nativeTested": 306,
+    "nativeTested": 307,
     "nativeTestedDenominator": 664,
-    "nativeTestedPct": 46.08,
+    "nativeTestedPct": 46.23,
     "wsTotal": 164,
     "wsUpgrades": 6,
     "wsInbound": 44,
     "wsOutboundCandidates": 114,
-    "wsWithoutDirectionalRustReference": 77,
+    "wsWithoutDirectionalRustReference": 76,
     "clientPathCandidates": 264,
     "clientOnlyRoutes": 6,
     "rustOnlyRoutes": 18,
@@ -29,9 +29,9 @@
       "missing": 166
     },
     "wsRustStatus": {
-      "native-tested": 35,
+      "native-tested": 36,
       "native-untested": 52,
-      "missing": 77
+      "missing": 76
     },
     "serviceRustStatus": {
       "native-tested": 3,
@@ -8530,11 +8530,16 @@
       "nodeFile": "ws.ts",
       "protocol": "hub",
       "clientSource": "web and desktop production URL (apps/web/src/lib/gateway-url.ts)",
-      "rustReference": false,
-      "rustSource": null,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "rustSource": "main.rs, runtime/application.rs, runtime/server.rs, runtime/ws_transport.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "root_websocket_shares_the_web_port_and_enforces_request_origin"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "direction": "upgrade",

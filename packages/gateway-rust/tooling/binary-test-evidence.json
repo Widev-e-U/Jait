@@ -2749,6 +2749,16 @@
   "ws": [
     {
       "direction": "upgrade",
+      "type": "/",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "root_websocket_shares_the_web_port_and_enforces_request_origin"
+        }
+      ]
+    },
+    {
+      "direction": "upgrade",
       "type": "/ws",
       "tests": [
         {
