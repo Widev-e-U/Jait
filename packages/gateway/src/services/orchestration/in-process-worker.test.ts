@@ -52,6 +52,26 @@ describe("in-process workflow worker", () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
+  it("runs a task's declared Jait model even when the owner's chat provider is an ACP CLI", async () => {
+    const report = '{"taskId":"task","attemptId":"attempt"}';
+    // Ollama's native /api/chat streams NDJSON.
+    const fetch = vi.fn().mockResolvedValue(new Response([
+      JSON.stringify({ message: { role: "assistant", content: `[INFORM] ${report}` }, done: false }),
+      JSON.stringify({ message: { role: "assistant", content: "" }, done: true, done_reason: "stop" }),
+      "",
+    ].join("\n"), { headers: { "Content-Type": "application/x-ndjson" } }));
+    vi.stubGlobal("fetch", fetch);
+    const { worker } = setup({
+      chatProvider: "claude-code", selectedModel: "opus",
+      apiKeys: { OLLAMA_URL: "http://ollama.fixture.test:11434" },
+    });
+    const planned = { ...request, worker: { kind: "jait" as const, backend: "ollama" as const, model: "deepseek-v4.1-flash:cloud" } };
+    await expect(worker.run(planned)).resolves.toEqual({ text: report });
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(String(url)).toBe("http://ollama.fixture.test:11434/api/chat");
+    expect(JSON.parse(init.body).model).toBe("deepseek-v4.1-flash:cloud");
+  });
+
   it("fails the attempt when the provider rejects the request, instead of reading an empty reply as a report", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
       JSON.stringify({ error: { message: "Incorrect API key provided", code: "invalid_api_key" } }),
@@ -67,7 +87,7 @@ describe("in-process workflow worker", () => {
     const { worker } = setup();
     const acp = setup({ chatProvider: "codex" });
     await expect(worker.run({ ...request, claims: { reads: [], writes: ["."] } })).rejects.toThrow("scoped workspace");
-    await expect(acp.worker.run(request)).rejects.toThrow("in-process Jait provider");
+    await expect(acp.worker.run(request)).rejects.toThrow("chat provider is not Jait");
     await expect(setup({ selectedModel: null }).worker.run(request)).rejects.toThrow("No model is selected");
     expect(fetch).not.toHaveBeenCalled();
   });

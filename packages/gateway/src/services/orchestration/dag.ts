@@ -2,7 +2,7 @@
  * Plan graph validation: ids, dependencies, cycles, resource claims, gates and
  * limits. Deterministic and free of I/O. Invalid plans never reach the scheduler.
  */
-import { ORCHESTRATION_LIMITS } from "@jait/shared";
+import { isJaitBackend, JAIT_BACKENDS, ORCHESTRATION_LIMITS } from "@jait/shared";
 import type { TaskWorker, VerificationCheck, VerificationGate } from "@jait/shared/types";
 import { isGlobKey, isNamedResourceKey, normalizeResourceKey, PROJECT_ROOT_KEY, type ResourceClaims } from "./resources.js";
 
@@ -243,9 +243,13 @@ function readGates(issues: Issues, taskId: string, raw: unknown): VerificationGa
 
 const JAIT_WORKER: TaskWorker = { kind: "jait" };
 const WORKER_PROVIDER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const MAX_WORKER_MODEL = 200;
+// Printable, no whitespace: model names and encoded Jait model ids are single tokens.
+const WORKER_MODEL = /^[\x21-\x7E]+$/;
 
 /**
- * Absent `worker` means the in-process Jait worker. An ACP worker needs declared
+ * Absent `worker` means the in-process Jait worker on the owner's selected model.
+ * A Jait worker may name its model and backend. An ACP worker needs declared
  * writes, so its changes always land in an isolated worktree and pass the scope gate.
  */
 function readWorker(issues: Issues, taskId: string, raw: unknown, claims: ResourceClaims): TaskWorker {
@@ -255,7 +259,7 @@ function readWorker(issues: Issues, taskId: string, raw: unknown, claims: Resour
     return JAIT_WORKER;
   };
   if (!isRecord(raw)) return invalid("must be an object with a kind");
-  if (raw.kind === "jait") return JAIT_WORKER;
+  if (raw.kind === "jait") return readJaitWorker(raw, invalid);
   if (raw.kind !== "acp") return invalid('kind must be "jait" or "acp"');
   const providerId = typeof raw.providerId === "string" ? raw.providerId : "";
   if (!WORKER_PROVIDER_ID.test(providerId)) {
@@ -265,6 +269,17 @@ function readWorker(issues: Issues, taskId: string, raw: unknown, claims: Resour
     return invalid("acp needs declared writes, so the agent works in an isolated worktree");
   }
   return { kind: "acp", providerId };
+}
+
+function readJaitWorker(raw: Record<string, unknown>, invalid: (reason: string) => TaskWorker): TaskWorker {
+  const { model, backend } = raw;
+  if (model === undefined && backend === undefined) return JAIT_WORKER;
+  if (typeof model !== "string" || model.length > MAX_WORKER_MODEL || !WORKER_MODEL.test(model)) {
+    return invalid(`model must be a model name of 1-${MAX_WORKER_MODEL} printable characters without spaces`);
+  }
+  if (backend === undefined) return { kind: "jait", model };
+  if (!isJaitBackend(backend)) return invalid(`backend must be one of: ${JAIT_BACKENDS.join(", ")}`);
+  return { kind: "jait", backend, model };
 }
 
 function findCycle(tasks: readonly NormalizedPlanTask[], done: ReadonlySet<string>): string[] {

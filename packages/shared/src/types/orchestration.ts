@@ -3,6 +3,7 @@
  * bounded parallelism, resource claims, verification gates and recovery.
  * Shapes only; scheduling and persistence live in packages/gateway.
  */
+import type { JaitBackend } from "./thread.js";
 
 export const ORCHESTRATION_TASK_STATES = [
   "pending", // waiting for at least one dependency to pass
@@ -67,12 +68,18 @@ export interface VerificationGate {
 }
 
 /**
- * Who carries out a task. `jait` (the default) is the owner's in-process Jait
- * provider. `acp` runs an ACP coding agent, such as Claude Code or Codex, in the
- * task's own worktree. An ACP task must declare writes, and every tool approval
- * it asks for goes through consent on the run's workflow session.
+ * Who carries out a task. `jait` (the default) is the in-process Jait provider.
+ * Without `model` it uses the owner's selected Jait model, which needs Jait as
+ * the owner's chat provider. With `model` (and optionally `backend`) it runs on
+ * that Jait model, whatever the owner's chat provider is. The model is part of the
+ * approved plan, so a resume or restart cannot change it. `acp` runs an ACP coding
+ * agent, such as Claude Code or Codex, in the task's own worktree. An ACP task
+ * must declare writes, and every tool approval it asks for goes through consent
+ * on the run's workflow session.
  */
-export type TaskWorker = { kind: "jait" } | { kind: "acp"; providerId: string };
+export type TaskWorker =
+  | { kind: "jait"; backend?: JaitBackend; model?: string }
+  | { kind: "acp"; providerId: string };
 
 /** Execution settings a plan task adds to its definition. */
 export interface OrchestrationTaskSpec {

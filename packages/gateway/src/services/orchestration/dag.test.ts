@@ -144,4 +144,19 @@ describe("validatePlanGraph", () => {
     expect(codesOf([task("A", { resources: writes, worker: { kind: "acp", providerId: "../escape" } })])).toEqual(["invalid_worker"]);
     expect(codesOf([task("A", { resources: writes, worker: "acp" })])).toEqual(["invalid_worker"]);
   });
+
+  it("keeps a Jait worker's declared model and backend, and refuses malformed ones", () => {
+    const planned = validatePlanGraph([
+      task("A", { worker: { kind: "jait", backend: "ollama", model: "deepseek-v4.1-flash:cloud" } }),
+      task("B", { worker: { kind: "jait", model: "gpt-fixture" } }),
+    ]);
+    expect(planned.ok && planned.tasks.map((t) => t.worker)).toEqual([
+      { kind: "jait", backend: "ollama", model: "deepseek-v4.1-flash:cloud" },
+      { kind: "jait", model: "gpt-fixture" },
+    ]);
+    expect(codesOf([task("A", { worker: { kind: "jait", backend: "ollama" } })])).toEqual(["invalid_worker"]);
+    expect(codesOf([task("A", { worker: { kind: "jait", model: "two words" } })])).toEqual(["invalid_worker"]);
+    expect(codesOf([task("A", { worker: { kind: "jait", model: "" } })])).toEqual(["invalid_worker"]);
+    expect(codesOf([task("A", { worker: { kind: "jait", backend: "shell", model: "m" } })])).toEqual(["invalid_worker"]);
+  });
 });

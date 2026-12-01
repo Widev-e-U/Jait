@@ -70,7 +70,7 @@ export function createPlanTools(deps: PlanToolDeps): ToolDefinition[] {
                   type: "object",
                   description: "Project-relative claims: { reads?: string[], writes?: string[], protects?: string[] }. Omit to claim the whole project, which runs the task alone.",
                 },
-                worker: { type: "object", description: "{ kind: \"jait\" } (default) or { kind: \"acp\", providerId } (needs writes)" },
+                worker: { type: "object", description: "{ kind: \"jait\", backend?, model? } (default; without model it uses the owner's selected Jait model, which needs Jait as their chat provider) or { kind: \"acp\", providerId } (needs writes)" },
                 maxAttempts: { type: "number", description: "1-5, default 2" },
                 timeoutSeconds: { type: "number", description: "1-86400, default 1800" },
                 priority: { type: "number", description: "-10..10, default 0" },

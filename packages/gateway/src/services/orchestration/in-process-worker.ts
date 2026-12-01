@@ -22,8 +22,9 @@ export function createInProcessWorkflowWorker(
   toolExecutor?: ToolExecutorFn,
 ): SubAgentRunner {
   return {
-    async run({ userId, runId, attemptId, claims, workspace, prompt, signal, recordAgentRef }) {
+    async run({ userId, runId, attemptId, claims, worker: taskWorker, workspace, prompt, signal, recordAgentRef }) {
       signal.throwIfAborted();
+      if (taskWorker.kind !== "jait") throw new Error("the in-process worker only runs Jait tasks");
       if (!workspace && (claims.writes.length > 0 || claims.reads.length > 0)) {
         throw new Error("workflow worker requires scoped workspace access for declared resources");
       }
@@ -31,9 +32,17 @@ export function createInProcessWorkflowWorker(
         throw new Error("workflow workers with a workspace require the consent-aware tool executor");
       }
       const settings = users.getSettings(userId);
-      if (settings.chatProvider !== "jait") {
-        throw new Error("workflow workers require the owner's in-process Jait provider");
+      // A task that names its Jait model runs on it. Otherwise the owner's selected
+      // model is used, which is only a Jait model while Jait is their chat provider.
+      const planModel = taskWorker.model?.trim() || undefined;
+      if (!planModel && settings.chatProvider !== "jait") {
+        throw new Error(
+          "workflow workers without a task model use the owner's selected Jait model, but the owner's chat provider is not Jait; "
+          + "set worker { kind: \"jait\", backend, model } on the task or switch the default chat provider to Jait",
+        );
       }
+      const model = planModel ?? (settings.selectedModel?.trim() || undefined);
+      const jaitBackend = planModel ? (taskWorker.backend ?? settings.jaitBackend) : settings.jaitBackend;
       const scope = workspace;
       const executor = toolExecutor;
       const worker = createAgentSpawnTool({
@@ -66,14 +75,15 @@ export function createInProcessWorkflowWorker(
         projectRoot: scope?.path ?? "",
         providerId: "jait",
         apiKeys: settings.apiKeys,
-        model: settings.selectedModel?.trim() || undefined,
-        jaitBackend: settings.jaitBackend,
+        model,
+        jaitBackend,
         signal,
       });
       signal.throwIfAborted();
       const data = result.data as { content?: unknown } | undefined;
       if (!result.ok || typeof data?.content !== "string") {
-        throw new Error("in-process workflow worker did not return a completed answer");
+        const reason = !result.ok && result.message ? `: ${result.message}` : "";
+        throw new Error(`in-process workflow worker did not return a completed answer${reason}`);
       }
       // A rejected model request ends the sub-agent loop with an empty answer and no
       // error result. An empty reply is never a report, so fail the attempt here
