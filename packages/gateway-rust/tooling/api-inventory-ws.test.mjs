@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { clientOnlyWsEntries, nodeWsOutboundTypes, relayedWsTypes, voiceSocketFrames, websocketInventory } from './api-inventory.mjs';
+import { clientOnlyWsEntries, clientWsLiterals, nodeWsOutboundTypes, relayedWsTypes, voiceSocketFrames, websocketInventory } from './api-inventory.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -140,4 +140,37 @@ test('a direct Rust dispatch guard establishes inbound evidence only', () => {
   const withSender = { ...rust, all: `${guard}
 let frame = envelope("node.hello", None, payload);` };
   assert.equal(lookup(websocketInventory(nodeHub, nodeFiles, withSender), 'server-to-client').rustReference, true);
+});
+
+
+test('client scan traces terminal builders, forwarded web handlers and the API client event union', () => {
+  const repo = join(here, '..', '..', '..');
+  const terminal = 'apps/web/src/components/terminal/terminal-view.tsx';
+  const ui = 'apps/web/src/hooks/useUICommands.ts';
+  const automation = 'apps/web/src/hooks/useAutomation.ts';
+  const projects = 'apps/web/src/hooks/useProjects.ts';
+  const events = 'packages/shared/src/types/message.ts';
+  const files = [terminal, ui, automation, projects, events].map((path) => ({
+    path, text: readFileSync(join(repo, path), 'utf8'),
+  }));
+  const { sent, consumed } = clientWsLiterals(files);
+  assert.ok(sent.get('terminal.subscribe')?.has(terminal));
+  assert.ok(consumed.get('session-wait.updated')?.has(ui));
+  assert.ok(consumed.get('thread.activity')?.has(automation));
+  assert.ok(consumed.get('project.activity')?.has(projects));
+  assert.ok(consumed.get('browser.session')?.has(events));
+});
+
+test('the inventory lists the API client event declarations without counting request arms as outbound', () => {
+  const { ws } = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
+  const lookup = (type, direction) => ws.find((entry) => entry.type === type && entry.direction === direction);
+  for (const type of ['browser.intervention', 'browser.session', 'message.delta', 'session.closed', 'tool.call']) {
+    const entry = lookup(type, 'server-to-client-candidate');
+    assert.equal(entry?.status, 'missing', type);
+    assert.deepEqual(entry?.clientFiles, ['packages/shared/src/types/message.ts']);
+  }
+  for (const type of ['nodes.get', 'nodes.list', 'nodes.update-permissions', 'nodes.forget', 'screen-share:stop-request']) {
+    assert.ok(lookup(type, 'client-to-server-candidate'), type);
+    assert.equal(lookup(type, 'server-to-client-candidate'), undefined, type);
+  }
 });

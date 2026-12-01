@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { broadcastHelperLiterals, objectTypeValues, parseTs, switchArms, websocketCandidates } from './ws-inventory.mjs';
+import { broadcastHelperLiterals, clientFrameLiterals, objectTypeValues, parseTs, switchArms, websocketCandidates } from './ws-inventory.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -82,4 +82,40 @@ test('switch arms that call relayShareSignal are marked as relayed', () => {
     'switch (msg.type) { case "screen-share:offer": { this.relayShareSignal(id, client, msg); break; } case "subscribe": { this.send(c, {}); break; } }',
   );
   assert.deepEqual(switchArms(sf, 'msg.type').relayed, ['screen-share:offer']);
+});
+
+
+test('client TSX scanner follows frame builders and literal filters', () => {
+  const source = parseTs('terminal.tsx', `
+    const view = <section><span>Terminal</span></section>;
+    function subscribeFrame() { return { id: 'terminal', 'type': 'terminal.subscribe' }; }
+    function send(ws, msg) {
+      ws!.send(JSON.stringify(subscribeFrame()));
+      ws?.send(JSON.stringify({ payload: {}, type: ready ? 'terminal.resize' : 'terminal.input' }));
+      fetch(url, { body: JSON.stringify({ type: 'http.body' }) });
+      if (['terminal.output', 'terminal.exit'].includes(msg.type)) return;
+      if ('terminal.error' === msg.type) return;
+      switch (msg.type) { case 'terminal.info': break; }
+      switch (view) { case 'panel': break; }
+    }
+  `);
+  assert.deepEqual(clientFrameLiterals(source, ['subscribeFrame']), {
+    consumed: ['terminal.output', 'terminal.exit', 'terminal.error', 'terminal.info'],
+    sent: ['terminal.resize', 'terminal.input', 'terminal.subscribe'],
+  });
+});
+
+test('client scanner requires review for computed sends and stale frame builders', () => {
+  assert.throws(
+    () => clientFrameLiterals(parseTs('socket.ts', 'ws.send(JSON.stringify(buildFrame()));')),
+    /unreviewed serialized WebSocket send buildFrame/,
+  );
+  assert.throws(
+    () => clientFrameLiterals(parseTs('socket.ts', 'ws.send(JSON.stringify({ type }));')),
+    /unreviewed serialized frame type shorthand/,
+  );
+  assert.throws(
+    () => clientFrameLiterals(parseTs('socket.ts', 'ws.send(JSON.stringify(buildFrame()));'), ['buildFrame']),
+    /review WebSocket frame builder buildFrame/,
+  );
 });

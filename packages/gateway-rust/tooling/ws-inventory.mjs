@@ -8,7 +8,7 @@
 import ts from 'typescript';
 
 export function parseTs(fileName, text) {
-  return ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  return ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
 }
 
 const lineOf = (sf, node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
@@ -75,6 +75,89 @@ export function objectTypeValues(sf) {
   };
   visit(sf, []);
   return out;
+}
+
+// `send(JSON.stringify(frame))` can build a frame in a separate function. Resolve reviewed local
+// builders at their declarations, and require review for any other computed argument of a socket send.
+export function clientFrameLiterals(sf, frameBuilders = []) {
+  const consumed = [];
+  const sent = [];
+  const builders = new Map();
+  const usedBuilders = new Set();
+  const isFrameType = (node) => ts.isPropertyAccessExpression(node) && node.name.text === 'type';
+  const readLiteral = (node, values) => {
+    const value = unwrap(node);
+    if (isStringValue(value)) values.push(value.text);
+  };
+  const readObject = (node, values) => {
+    for (const prop of node.properties) {
+      if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === 'type') {
+        throw new Error(`${sf.fileName}:${lineOf(sf, prop)}: unreviewed serialized frame type shorthand`);
+      }
+      if (!ts.isPropertyAssignment(prop) || !isTypeKey(prop.name)) continue;
+      const out = { literals: [], templates: [], dynamic: [] };
+      classifyTypeValue(prop.initializer, sf, [], out);
+      values.push(...out.literals.map((value) => value.value));
+      if (out.templates.length || out.dynamic.length) {
+        throw new Error(`${sf.fileName}:${lineOf(sf, prop)}: unreviewed serialized frame type ${prop.initializer.getText(sf)}`);
+      }
+    }
+  };
+  const visit = (node) => {
+    if (ts.isBinaryExpression(node) && [
+      ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken,
+      ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken,
+    ].includes(node.operatorToken.kind)) {
+      if (isFrameType(unwrap(node.left))) readLiteral(node.right, consumed);
+      if (isFrameType(unwrap(node.right))) readLiteral(node.left, consumed);
+    } else if (ts.isCaseClause(node) && isFrameType(unwrap(node.parent.parent.expression))) {
+      readLiteral(node.expression, consumed);
+    } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const { expression: receiver, name } = node.expression;
+      if (name.text === 'includes' && ts.isArrayLiteralExpression(unwrap(receiver)) && node.arguments[0]
+        && isFrameType(unwrap(node.arguments[0]))) {
+        for (const value of unwrap(receiver).elements) readLiteral(value, consumed);
+      }
+      const parent = node.parent;
+      if (name.text === 'stringify' && receiver.getText(sf) === 'JSON' && node.arguments[0]
+        && ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression)
+        && parent.expression.name.text === 'send' && parent.arguments[0] === node) {
+        const arg = unwrap(node.arguments[0]);
+        if (ts.isObjectLiteralExpression(arg)) {
+          readObject(arg, sent);
+        } else {
+          const helper = ts.isCallExpression(arg) && ts.isIdentifier(arg.expression) && arg.expression.text;
+          if (!frameBuilders.includes(helper)) {
+            throw new Error(`${sf.fileName}:${lineOf(sf, arg)}: unreviewed serialized WebSocket send ${arg.getText(sf)}`);
+          }
+          usedBuilders.add(helper);
+        }
+      }
+    } else if (ts.isFunctionDeclaration(node) && frameBuilders.includes(node.name?.text)) {
+      const returns = node.body?.statements.filter(ts.isReturnStatement);
+      const result = returns?.length === 1 && returns[0].expression && unwrap(returns[0].expression);
+      const types = [];
+      if (result && ts.isObjectLiteralExpression(result)) readObject(result, types);
+      builders.set(node.name.text, types);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  for (const helper of frameBuilders) {
+    const types = builders.get(helper);
+    if (!usedBuilders.has(helper) || !types?.length) throw new Error(`${sf.fileName}: review WebSocket frame builder ${helper}`);
+    sent.push(...types);
+  }
+  return { consumed, sent };
+}
+
+export function stringLiteralUnion(sf, name) {
+  const alias = sf.statements.find((node) => ts.isTypeAliasDeclaration(node) && node.name.text === name);
+  const members = alias && ts.isUnionTypeNode(alias.type) ? alias.type.types : [];
+  if (!members.length || members.some((member) => !ts.isLiteralTypeNode(member) || !isStringValue(member.literal))) {
+    throw new Error(`${sf.fileName}: review ${name} as a literal union`);
+  }
+  return members.map((member) => member.literal.text);
 }
 
 // The `case` clauses of every `switch` whose discriminant text is `discriminant`. Each clause is a literal arm or a

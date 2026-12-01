@@ -6,7 +6,7 @@ import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { clientPathCandidates, clientRequestSites, clientRouteShape, clientShapeMatchesRoute, normalizeClientPath, reviewClientRequests } from './client-inventory.mjs';
 import { applyBinaryEvidence } from './binary-test-evidence.mjs';
-import { broadcastHelperLiterals, objectTypeValues, parseTs, switchArms, websocketCandidates } from './ws-inventory.mjs';
+import { broadcastHelperLiterals, clientFrameLiterals, objectTypeValues, parseTs, stringLiteralUnion, switchArms, websocketCandidates } from './ws-inventory.mjs';
 import { backgroundInventory } from './services-inventory.mjs';
 import { gatewayRoutes } from './routes-inventory.mjs';
 
@@ -147,10 +147,7 @@ export function relayedWsTypes(wsSource) {
   return new Set(switchArms(parseTs('ws.ts', wsSource), 'msg.type').relayed);
 }
 
-// Client WebSocket literals, read from the web, API-client, CLI and desktop sources. A file counts only when it opens or
-// reads a socket, so HTTP and DOM `type` fields are not read. Consumed literals are `.type ===` tests and `case` arms;
-// sent literals are the objects passed to JSON.stringify. WS_NON_FRAME_LITERALS match the same shape but name no socket
-// frame; each entry is a reviewed exclusion with its reason.
+// Discover direct socket frames and follow the reviewed paths that forward their types across source files.
 export const WS_CLIENT_ROOTS = [
   'apps/web/src', 'packages/api-client/src', 'packages/cli/src', 'packages/screen-share/src', 'apps/desktop/src-tauri/src', 'apps/desktop/crates',
 ];
@@ -165,7 +162,21 @@ const WS_NON_FRAME_LITERALS = new Map([
   ['terminal.exit-from-child', 'desktop IPC relay from a child process (useUICommands)'],
   ['tool.background-complete-from-child', 'desktop IPC relay from a child process (useUICommands)'],
 ]);
-const WS_CLIENT_SOCKET = /new WebSocket\(|onmessage|\bws\.send\(|socket\.send\(|\.send\(JSON\.stringify|Message::Text|tungstenite|connect_async/;
+const WS_CLIENT_SOCKET = /new\s+WebSocket\s*\(|\.onmessage\b|\.send\s*\(\s*JSON\.stringify/;
+const WS_CLIENT_FRAME_BUILDERS = new Map([
+  ['apps/web/src/components/terminal/terminal-view.tsx', ['buildTerminalSubscribeMessage']],
+]);
+// useUICommands forwards these gateway events through App to the project and automation hooks.
+const WS_CLIENT_FORWARDED_SWITCHES = new Map([
+  ['apps/web/src/hooks/useAutomation.ts', 'eventType'],
+  ['apps/web/src/hooks/useProjects.ts', 'type'],
+]);
+const WS_CLIENT_EVENT_TYPES = 'packages/shared/src/types/message.ts';
+// The shared union also names these request-only arms of the gateway hub.
+const WS_CLIENT_REQUEST_TYPES = new Set([
+  'nodes.list', 'nodes.get', 'nodes.update-permissions', 'nodes.forget', 'screen-share:stop-request',
+]);
+
 export function clientWsLiterals(files) {
   const consumed = new Map();
   const sent = new Map();
@@ -174,10 +185,23 @@ export function clientWsLiterals(files) {
     map.get(type).add(path);
   };
   for (const { path, text } of files) {
-    if (!WS_CLIENT_SOCKET.test(text)) continue;
-    for (const m of text.matchAll(/\.type\s*(?:===?|!==?)\s*["'`]([a-z][\w.:-]*)["'`]/g)) add(consumed, m[1], path);
-    for (const m of text.matchAll(/\bcase\s+["'`]([a-z][\w.:-]*)["'`]\s*:/g)) add(consumed, m[1], path);
-    for (const m of text.matchAll(/JSON\.stringify\(\s*\{\s*type\s*:\s*["'`]([a-z][\w.:-]*)["'`]/g)) add(sent, m[1], path);
+    const forwardedSwitch = WS_CLIENT_FORWARDED_SWITCHES.get(path);
+    const frameBuilders = WS_CLIENT_FRAME_BUILDERS.get(path);
+    if (path === WS_CLIENT_EVENT_TYPES) {
+      // JaitClient.connect dispatches incoming frames by WsEvent.type to registered handlers.
+      for (const type of stringLiteralUnion(parseTs(path, text), 'WsEventType')) {
+        if (!WS_CLIENT_REQUEST_TYPES.has(type)) add(consumed, type, path);
+      }
+    } else if (forwardedSwitch) {
+      const { literals, dynamic } = switchArms(parseTs(path, text), forwardedSwitch);
+      if (!literals.length || dynamic.length) throw new Error(`${path}: review forwarded WebSocket switch (${forwardedSwitch})`);
+      for (const { value } of literals) add(consumed, value, path);
+    }
+    if (!frameBuilders && !WS_CLIENT_SOCKET.test(text)) continue;
+    if (!/\.tsx?$/.test(path)) continue;
+    const frames = clientFrameLiterals(parseTs(path, text), frameBuilders);
+    for (const type of frames.consumed) add(consumed, type, path);
+    for (const type of frames.sent) add(sent, type, path);
   }
   return { consumed, sent };
 }
@@ -386,10 +410,11 @@ function isTested(path) {
 const wsClientFiles = WS_CLIENT_ROOTS.flatMap((root) => {
   const dir = join(pkgs, '..', root);
   if (!existsSync(dir)) return [];
-  return walk(dir, ['.ts', '.tsx', '.rs'])
+  return walk(dir, ['.ts', '.tsx'])
     .filter((file) => !/\.(test|spec)\.[^.]+$/.test(file))
     .map((file) => ({ path: relative(join(pkgs, '..'), file), text: readFileSync(file, 'utf8') }));
 });
+wsClientFiles.push({ path: WS_CLIENT_EVENT_TYPES, text: readFileSync(join(pkgs, '..', WS_CLIENT_EVENT_TYPES), 'utf8') });
 const wsEntries = websocketInventory(
   readFileSync(join(nodeSrc, 'ws.ts'), 'utf8'),
   nodeSources,
@@ -557,7 +582,7 @@ if (process.argv.includes('--write')) {
     '',
     'rustStatus is the parity value: native-tested (a reviewed black-box test is mapped and exists), native-untested (a Rust router or handler reference exists but no mapped test), or missing (no verified native implementation: unmounted, fail-closed, incomplete, or absent). Detail keeps the source status. Mounted-incomplete routes serve a subset but lack production collaborators; mounted-fail-closed routes refuse the unavailable effect. Neither counts as native.',
     '',
-    'HTTP routes are read with the TypeScript compiler API from every Node gateway source (tooling/routes-inventory.mjs). Every route call and registration must be listed in its reviewed tables, so an unlisted one fails generation; prefixes come from register calls and mounts, and a computed path must expand from literal evidence in its file. Background services are read the same way (tooling/services-inventory.mjs). Rust routes are still a lexical scan of axum .route calls, so a Rust status is a lead until the composed binary serves the route and a mapped black-box test covers it. Client paths are lexical; every request call whose path is not literal /api text in the web, CLI, desktop and API-client sources is reviewed in tooling/client-inventory.mjs. WS messages are read with the TypeScript compiler API (tooling/ws-inventory.mjs), and their client side is lexical. nativeTestedPct counts the HTTP routes, WS messages and services mapped in tooling/binary-test-evidence.json, divided by all HTTP, WS and service entries. The manifest requires manually reviewed tests that exercise the production binary over HTTP or WS and have passed; a source path match alone never counts. A mapped test is limited evidence, not full behavioral parity or proof that it still passes on the current snapshot.',
+    'HTTP routes are read with the TypeScript compiler API from every Node gateway source (tooling/routes-inventory.mjs). Every route call and registration must be listed in its reviewed tables, so an unlisted one fails generation; prefixes come from register calls and mounts, and a computed path must expand from literal evidence in its file. Background services are read the same way (tooling/services-inventory.mjs). Rust routes are still a lexical scan of axum .route calls, so a Rust status is a lead until the composed binary serves the route and a mapped black-box test covers it. Client paths are lexical; every request call whose path is not literal /api text in the web, CLI, desktop and API-client sources is reviewed in tooling/client-inventory.mjs. TypeScript WebSocket messages are read with the TypeScript compiler API (tooling/ws-inventory.mjs), including reviewed client frame builders, forwarded event switches and the API client event union. nativeTestedPct counts the HTTP routes, WS messages and services mapped in tooling/binary-test-evidence.json, divided by all HTTP, WS and service entries. The manifest requires manually reviewed tests that exercise the production binary over HTTP or WS and have passed; a source path match alone never counts. A mapped test is limited evidence, not full behavioral parity or proof that it still passes on the current snapshot.',
     '',
     '```json',
     JSON.stringify(summary, null, 2),
@@ -591,7 +616,7 @@ if (process.argv.includes('--write')) {
     '',
     '## WS message candidates (heuristic)',
     '',
-    'Client-to-server candidates come from the string arms of the Node hub switch on msg.type and of the voice-assistant socket. Server-to-client candidates come from the literal `type` values of object literals in every Node gateway source (read as an AST), literal types passed to broadcast helpers, the voice-assistant frames and the screen-share relays, which forward the type they receive. clientOnly candidates are literals that a web, API-client, CLI or desktop WebSocket handler reads or sends and that no Node source has in that direction. Both lists can include unrelated switches or objects, and dynamic types are omitted. A Rust reference is only a lexical match: a client-to-server reference is a handler arm in the Rust hub, and a server-to-client reference is the quoted type name anywhere in the Rust sources, so an unrelated quoted word (for example the voice-assistant frame "status") can match. It does not establish mounting, behavior, coverage, or parity.',
+    'Client-to-server candidates come from the string arms of the Node hub switch on msg.type and of the voice-assistant socket. Server-to-client candidates come from the literal `type` values of object literals in every Node gateway source (read as an AST), literal types passed to broadcast helpers, the voice-assistant frames and the screen-share relays, which forward the type they receive. clientOnly candidates come from client handlers, serialized frames and the API client event union when the Node scan has no entry in that direction. Forwarded web events are read from their reviewed downstream switches. These are source candidates and can include events declared by the client that the server never emits. A Rust reference is only a lexical match: a client-to-server reference is a handler arm in the Rust hub, and a server-to-client reference is the quoted type name anywhere in the Rust sources, so an unrelated quoted word (for example the voice-assistant frame "status") can match. It does not establish mounting, behavior, coverage, or parity.',
     '',
     ...wsEntries.map((w) => `- ${w.direction}: \`${w.type}\` — ${w.rustStatus} — ${w.binaryTests.map((t) => `\`${t.file}::${t.name}\``).join(', ') || 'no binary test'}${w.clientOnly ? ' — clientOnly' : ''}`),
     '',

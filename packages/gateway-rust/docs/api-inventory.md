@@ -2,7 +2,7 @@
 
 rustStatus is the parity value: native-tested (a reviewed black-box test is mapped and exists), native-untested (a Rust router or handler reference exists but no mapped test), or missing (no verified native implementation: unmounted, fail-closed, incomplete, or absent). Detail keeps the source status. Mounted-incomplete routes serve a subset but lack production collaborators; mounted-fail-closed routes refuse the unavailable effect. Neither counts as native.
 
-HTTP routes are read with the TypeScript compiler API from every Node gateway source (tooling/routes-inventory.mjs). Every route call and registration must be listed in its reviewed tables, so an unlisted one fails generation; prefixes come from register calls and mounts, and a computed path must expand from literal evidence in its file. Background services are read the same way (tooling/services-inventory.mjs). Rust routes are still a lexical scan of axum .route calls, so a Rust status is a lead until the composed binary serves the route and a mapped black-box test covers it. Client paths are lexical; every request call whose path is not literal /api text in the web, CLI, desktop and API-client sources is reviewed in tooling/client-inventory.mjs. WS messages are read with the TypeScript compiler API (tooling/ws-inventory.mjs), and their client side is lexical. nativeTestedPct counts the HTTP routes, WS messages and services mapped in tooling/binary-test-evidence.json, divided by all HTTP, WS and service entries. The manifest requires manually reviewed tests that exercise the production binary over HTTP or WS and have passed; a source path match alone never counts. A mapped test is limited evidence, not full behavioral parity or proof that it still passes on the current snapshot.
+HTTP routes are read with the TypeScript compiler API from every Node gateway source (tooling/routes-inventory.mjs). Every route call and registration must be listed in its reviewed tables, so an unlisted one fails generation; prefixes come from register calls and mounts, and a computed path must expand from literal evidence in its file. Background services are read the same way (tooling/services-inventory.mjs). Rust routes are still a lexical scan of axum .route calls, so a Rust status is a lead until the composed binary serves the route and a mapped black-box test covers it. Client paths are lexical; every request call whose path is not literal /api text in the web, CLI, desktop and API-client sources is reviewed in tooling/client-inventory.mjs. TypeScript WebSocket messages are read with the TypeScript compiler API (tooling/ws-inventory.mjs), including reviewed client frame builders, forwarded event switches and the API client event union. nativeTestedPct counts the HTTP routes, WS messages and services mapped in tooling/binary-test-evidence.json, divided by all HTTP, WS and service entries. The manifest requires manually reviewed tests that exercise the production binary over HTTP or WS and have passed; a source path match alone never counts. A mapped test is limited evidence, not full behavioral parity or proof that it still passes on the current snapshot.
 
 ```json
 {
@@ -14,12 +14,12 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "native-untested": 34,
   "nativeRouteReferencePct": 64.7,
   "nativeTested": 305,
-  "nativeTestedDenominator": 645,
-  "nativeTestedPct": 47.29,
-  "wsTotal": 153,
+  "nativeTestedDenominator": 650,
+  "nativeTestedPct": 46.92,
+  "wsTotal": 158,
   "wsInbound": 44,
-  "wsOutboundCandidates": 109,
-  "wsWithoutDirectionalRustReference": 67,
+  "wsOutboundCandidates": 114,
+  "wsWithoutDirectionalRustReference": 72,
   "clientPathCandidates": 264,
   "clientOnlyRoutes": 6,
   "rustOnlyRoutes": 18,
@@ -36,7 +36,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "wsRustStatus": {
     "native-tested": 34,
     "native-untested": 52,
-    "missing": 67
+    "missing": 72
   },
   "serviceRustStatus": {
     "native-tested": 3,
@@ -917,7 +917,7 @@ Each request call (fetch, apiFetch, request, this.request, getJson) whose path i
 
 ## WS message candidates (heuristic)
 
-Client-to-server candidates come from the string arms of the Node hub switch on msg.type and of the voice-assistant socket. Server-to-client candidates come from the literal `type` values of object literals in every Node gateway source (read as an AST), literal types passed to broadcast helpers, the voice-assistant frames and the screen-share relays, which forward the type they receive. clientOnly candidates are literals that a web, API-client, CLI or desktop WebSocket handler reads or sends and that no Node source has in that direction. Both lists can include unrelated switches or objects, and dynamic types are omitted. A Rust reference is only a lexical match: a client-to-server reference is a handler arm in the Rust hub, and a server-to-client reference is the quoted type name anywhere in the Rust sources, so an unrelated quoted word (for example the voice-assistant frame "status") can match. It does not establish mounting, behavior, coverage, or parity.
+Client-to-server candidates come from the string arms of the Node hub switch on msg.type and of the voice-assistant socket. Server-to-client candidates come from the literal `type` values of object literals in every Node gateway source (read as an AST), literal types passed to broadcast helpers, the voice-assistant frames and the screen-share relays, which forward the type they receive. clientOnly candidates come from client handlers, serialized frames and the API client event union when the Node scan has no entry in that direction. Forwarded web events are read from their reviewed downstream switches. These are source candidates and can include events declared by the client that the server never emits. A Rust reference is only a lexical match: a client-to-server reference is a handler arm in the Rust hub, and a server-to-client reference is the quoted type name anywhere in the Rust sources, so an unrelated quoted word (for example the voice-assistant frame "status") can match. It does not establish mounting, behavior, coverage, or parity.
 
 - client-to-server-candidate: `announce` — missing — no binary test
 - client-to-server-candidate: `architecture.render-result` — missing — no binary test
@@ -970,6 +970,8 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `audio` — native-untested — no binary test
 - server-to-client-candidate: `audio.done` — native-untested — no binary test
 - server-to-client-candidate: `audio.interrupt` — native-untested — no binary test
+- server-to-client-candidate: `browser.intervention` — missing — no binary test — clientOnly
+- server-to-client-candidate: `browser.session` — missing — no binary test — clientOnly
 - server-to-client-candidate: `browser.updated` — missing — no binary test
 - server-to-client-candidate: `chat.archived` — missing — no binary test
 - server-to-client-candidate: `chat.completed` — native-untested — no binary test
@@ -994,6 +996,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `fs.roots-request` — native-untested — no binary test
 - server-to-client-candidate: `fs.roots-response` — native-untested — no binary test
 - server-to-client-candidate: `message.complete` — missing — no binary test
+- server-to-client-candidate: `message.delta` — missing — no binary test — clientOnly
 - server-to-client-candidate: `message.started` — missing — no binary test
 - server-to-client-candidate: `messenger.request` — native-untested — no binary test
 - server-to-client-candidate: `node.credential` — missing — no binary test
@@ -1034,6 +1037,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `secret.resolved` — missing — no binary test
 - server-to-client-candidate: `session-wait.snapshot` — missing — no binary test
 - server-to-client-candidate: `session-wait.updated` — missing — no binary test
+- server-to-client-candidate: `session.closed` — missing — no binary test — clientOnly
 - server-to-client-candidate: `session.completed` — native-untested — no binary test
 - server-to-client-candidate: `session.created` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`
 - server-to-client-candidate: `session.error` — native-untested — no binary test
@@ -1058,6 +1062,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `tool_call` — native-untested — no binary test
 - server-to-client-candidate: `tool.approval-required` — native-untested — no binary test
 - server-to-client-candidate: `tool.background-complete` — native-untested — no binary test
+- server-to-client-candidate: `tool.call` — missing — no binary test — clientOnly
 - server-to-client-candidate: `tool.op-request` — native-untested — no binary test
 - server-to-client-candidate: `tool.op-response` — native-untested — no binary test
 - server-to-client-candidate: `tool.output` — native-untested — no binary test

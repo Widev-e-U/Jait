@@ -8,12 +8,12 @@
     "native-untested": 34,
     "nativeRouteReferencePct": 64.7,
     "nativeTested": 305,
-    "nativeTestedDenominator": 645,
-    "nativeTestedPct": 47.29,
-    "wsTotal": 153,
+    "nativeTestedDenominator": 650,
+    "nativeTestedPct": 46.92,
+    "wsTotal": 158,
     "wsInbound": 44,
-    "wsOutboundCandidates": 109,
-    "wsWithoutDirectionalRustReference": 67,
+    "wsOutboundCandidates": 114,
+    "wsWithoutDirectionalRustReference": 72,
     "clientPathCandidates": 264,
     "clientOnlyRoutes": 6,
     "rustOnlyRoutes": 18,
@@ -30,7 +30,7 @@
     "wsRustStatus": {
       "native-tested": 34,
       "native-untested": 52,
-      "missing": 67
+      "missing": 72
     },
     "serviceRustStatus": {
       "native-tested": 3,
@@ -7513,6 +7513,30 @@
       "rustStatus": "native-untested"
     },
     {
+      "type": "browser.intervention",
+      "direction": "server-to-client-candidate",
+      "rustReference": false,
+      "clientOnly": true,
+      "clientFiles": [
+        "packages/shared/src/types/message.ts"
+      ],
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "type": "browser.session",
+      "direction": "server-to-client-candidate",
+      "rustReference": false,
+      "clientOnly": true,
+      "clientFiles": [
+        "packages/shared/src/types/message.ts"
+      ],
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
       "type": "browser.updated",
       "direction": "server-to-client-candidate",
       "rustReference": false,
@@ -7742,6 +7766,18 @@
       "type": "message.complete",
       "direction": "server-to-client-candidate",
       "rustReference": false,
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "type": "message.delta",
+      "direction": "server-to-client-candidate",
+      "rustReference": false,
+      "clientOnly": true,
+      "clientFiles": [
+        "packages/shared/src/types/message.ts"
+      ],
       "status": "missing",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -8129,6 +8165,18 @@
       "rustStatus": "missing"
     },
     {
+      "type": "session.closed",
+      "direction": "server-to-client-candidate",
+      "rustReference": false,
+      "clientOnly": true,
+      "clientFiles": [
+        "packages/shared/src/types/message.ts"
+      ],
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
       "type": "session.completed",
       "direction": "server-to-client-candidate",
       "rustReference": true,
@@ -8334,6 +8382,18 @@
       "status": "native-untested",
       "binaryTests": [],
       "rustStatus": "native-untested"
+    },
+    {
+      "type": "tool.call",
+      "direction": "server-to-client-candidate",
+      "rustReference": false,
+      "clientOnly": true,
+      "clientFiles": [
+        "packages/shared/src/types/message.ts"
+      ],
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
     },
     {
       "type": "tool.op-request",
