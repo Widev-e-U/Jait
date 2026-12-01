@@ -1302,7 +1302,7 @@ else{let secrets;try{secrets=JSON.parse(fs.readFileSync(path.join(state,'host-se
     let complete!: (result: any) => void;
     const completion = new Promise<any>(resolve => { complete = resolve; });
     mock.module(new URL('packages/gateway/src/services/background-command-monitor.ts', new URL('../../../', import.meta.url)).pathname, () => ({
-      backgroundCommandMonitor: { trackExternal(input: any) { tracked = input; events.push(['track', input.sessionId, input.terminalId, input.command, input.startedAt, input.shouldNotify()]); return !call.limit; } },
+      backgroundCommandMonitor: { trackExternal(input: any) { tracked = input; events.push(['track', input.sessionId, input.terminalId, input.command, input.startedAt, input.shouldNotify()]); return !call.limit; }, announceYield() {} },
     }));
     mock.module(new URL('packages/gateway/src/db/uuidv7.ts', new URL('../../../', import.meta.url)).pathname, () => ({ uuidv7() { return 'fixture-id'; } }));
     const subject = await import(specifier);
