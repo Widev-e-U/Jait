@@ -36,6 +36,19 @@ test('inventory does not turn path references into tested parity claims', () => 
   assert.ok(inventory.clientCandidates.every((candidate) => !('status' in candidate)));
 });
 
+test('store and pull request routes mounted without effect authority have no native parity credit', () => {
+  const { http } = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
+  for (const [prefix, expected] of [['/api/store/', 5], ['/api/repos/:id/pull-requests', 8]]) {
+    const routes = http.filter((route) => route.path.startsWith(prefix));
+    assert.equal(routes.length, expected, prefix);
+    for (const route of routes) {
+      assert.equal(route.status, 'mounted-fail-closed', route.path);
+      assert.equal(route.rustStatus, 'missing', route.path);
+      assert.deepEqual(route.binaryTests, []);
+    }
+  }
+});
+
 // Fastify's `all` registrations accept multiple HTTP methods. They must remain
 // visible even if the heuristic cannot prove that Rust serves every method.
 test('inventory includes all-method proxy routes and typed registrations', () => {

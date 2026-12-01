@@ -148,6 +148,27 @@ async fn repository_crud_and_strategy_are_owned_through_the_binary() {
     .await;
     assert_eq!(status, 200, "{created}");
     let id = created["repo"]["id"].as_str().unwrap().to_owned();
+    // Ownership is enforced before the forge adapter reports its availability.
+    for (method, suffix) in [
+        (M::GET, ""),
+        (M::GET, "/1"),
+        (M::GET, "/1/diff"),
+        (M::PATCH, "/1"),
+        (M::POST, "/1/comments"),
+        (M::POST, "/1/reviews"),
+        (M::POST, "/1/merge"),
+        (M::POST, "/1/resolve-conflicts"),
+    ] {
+        let path = format!("/api/repos/{id}/pull-requests{suffix}");
+        for (token, expected) in [("", 401), (&other, 404), (&owner, 503)] {
+            let (status, body) = call(method.clone(), path.clone(), token.to_owned(), None).await;
+            assert_eq!(status, expected, "{method} {path}: {body}");
+            if expected == 503 {
+                assert_eq!(body["error"], "GitHub pull request service is unavailable");
+            }
+        }
+    }
+
     // Same path for the same user returns the existing repository.
     let (_, again) = call(
         M::POST,

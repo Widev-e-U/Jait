@@ -2666,6 +2666,26 @@
       ]
     },
     {
+      "method": "GET",
+      "path": "/api/update/nodes",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "node_update_directory_requires_ownership_and_reports_the_live_grant"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/update/nodes/:nodeId/apply",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "node_update_apply_checks_authority_and_correlates_replies_through_the_binary"
+        }
+      ]
+    },
+    {
       "method": "PATCH",
       "path": "/api/skills/:id",
       "tests": [

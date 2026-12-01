@@ -7,15 +7,15 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 468,
-  "mounted-fail-closed": 121,
-  "native-tested": 268,
+  "mounted-fail-closed": 134,
+  "native-tested": 270,
   "missing": 29,
   "mounted-incomplete": 16,
-  "native-untested": 34,
-  "nativeRouteReferencePct": 64.5,
-  "nativeTested": 307,
+  "native-untested": 19,
+  "nativeRouteReferencePct": 61.8,
+  "nativeTested": 309,
   "nativeTestedDenominator": 664,
-  "nativeTestedPct": 46.23,
+  "nativeTestedPct": 46.54,
   "wsTotal": 164,
   "wsUpgrades": 6,
   "wsInbound": 44,
@@ -30,9 +30,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 32,
   "backgroundServicesMissing": 29,
   "httpRustStatus": {
-    "native-tested": 268,
-    "native-untested": 34,
-    "missing": 166
+    "native-tested": 270,
+    "native-untested": 19,
+    "missing": 179
   },
   "wsRustStatus": {
     "native-tested": 36,
@@ -83,7 +83,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | DELETE | `/api/secrets/:id` | native-tested | native-tested | `tests/binary_secrets_routes.rs::secrets_routes_through_the_binary` | routes/secrets.ts |
 | DELETE | `/api/security/checks/:id` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
 | DELETE | `/api/sessions/:id` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/sessions.ts |
-| DELETE | `/api/store/skills/:slug` | native-untested | native-untested |  | routes/store.ts |
+| DELETE | `/api/store/skills/:slug` | missing | mounted-fail-closed |  | routes/store.ts |
 | DELETE | `/api/terminals/:id` | native-tested | native-tested | `tests/binary_terminal.rs::explicit_gateway_terminal_is_local_and_remote_ids_are_denied` | routes/terminals.ts |
 | DELETE | `/api/threads/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | DELETE | `/mcp` | missing | mounted-fail-closed |  | routes/mcp-server.ts |
@@ -197,9 +197,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/repos` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/repositories.ts |
 | GET | `/api/repos/:repoId/plans` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
 | GET | `/api/repos/:repoId/proposals` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` | routes/repo-proposals.ts |
-| GET | `/api/repos/:id/pull-requests` | native-untested | native-untested |  | routes/pull-requests.ts |
-| GET | `/api/repos/:id/pull-requests/:number` | native-untested | native-untested |  | routes/pull-requests.ts |
-| GET | `/api/repos/:id/pull-requests/:number/diff` | native-untested | native-untested |  | routes/pull-requests.ts |
+| GET | `/api/repos/:id/pull-requests` | missing | mounted-fail-closed |  | routes/pull-requests.ts |
+| GET | `/api/repos/:id/pull-requests/:number` | missing | mounted-fail-closed |  | routes/pull-requests.ts |
+| GET | `/api/repos/:id/pull-requests/:number/diff` | missing | mounted-fail-closed |  | routes/pull-requests.ts |
 | GET | `/api/repos/:id/strategy` | native-tested | native-tested | `tests/binary_repos.rs::repository_crud_and_strategy_are_owned_through_the_binary` | routes/repositories.ts |
 | GET | `/api/repos/:repoId/todos` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` | routes/repo-proposals.ts |
 | GET | `/api/screen-share/chat/:chatId` | missing | mounted-fail-closed |  | routes/screen-share.ts |
@@ -231,9 +231,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/sessions/streaming` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/chat.ts |
 | GET | `/api/sessions/unread-count` | native-tested | native-tested | `tests/session_unread_count.rs::unread_count_is_owner_scoped_and_clears_when_viewed` | routes/sessions.ts |
 | GET | `/api/skills` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary` | routes/skills.ts |
-| GET | `/api/store/packages` | native-untested | native-untested |  | routes/store.ts |
-| GET | `/api/store/skills` | native-untested | native-untested |  | routes/store.ts |
-| GET | `/api/store/skills/:slug` | native-untested | native-untested |  | routes/store.ts |
+| GET | `/api/store/packages` | missing | mounted-fail-closed |  | routes/store.ts |
+| GET | `/api/store/skills` | missing | mounted-fail-closed |  | routes/store.ts |
+| GET | `/api/store/skills/:slug` | missing | mounted-fail-closed |  | routes/store.ts |
 | GET | `/api/surfaces` | native-tested | native-tested | `tests/binary_terminals_routes.rs::terminal_routes_through_the_binary` | routes/terminals.ts |
 | GET | `/api/team-rooms` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages` | routes/team-chat.ts |
 | GET | `/api/team-rooms/:id` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages` | routes/team-chat.ts |
@@ -252,7 +252,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/trust/levels/:actionType` | native-tested | native-tested | `tests/binary_move_trust.rs::session_move_trust_and_project_search_through_the_binary` | routes/trust.ts |
 | GET | `/api/update/changelog` | native-untested | native-untested |  | routes/update.ts |
 | GET | `/api/update/check` | native-tested | native-tested | `tests/binary_misc_routes.rs::update_check_reads_registry_version_through_the_binary` | routes/update.ts |
-| GET | `/api/update/nodes` | native-untested | native-untested |  | routes/update.ts |
+| GET | `/api/update/nodes` | native-tested | native-tested | `tests/binary_ws_messages.rs::node_update_directory_requires_ownership_and_reports_the_live_grant` | routes/update.ts |
 | GET | `/api/user-questions/requests` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary` | routes/user-questions.ts |
 | GET | `/api/voice-assistant/status` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | server.ts |
 | GET | `/api/voice/state/:sessionId` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | routes/voice.ts |
@@ -278,7 +278,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | PATCH | `/api/reminders/:id` | native-tested | native-tested | `tests/binary_reminders.rs::reminders_are_isolated_by_owner_through_the_binary` | routes/reminders.ts |
 | PATCH | `/api/repo-proposals/:id` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` | routes/repo-proposals.ts |
 | PATCH | `/api/repos/:id` | native-tested | native-tested | `tests/binary_repos.rs::repository_crud_and_strategy_are_owned_through_the_binary` | routes/repositories.ts |
-| PATCH | `/api/repos/:id/pull-requests/:number` | native-untested | native-untested |  | routes/pull-requests.ts |
+| PATCH | `/api/repos/:id/pull-requests/:number` | missing | mounted-fail-closed |  | routes/pull-requests.ts |
 | PATCH | `/api/sessions/:id` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/sessions.ts |
 | PATCH | `/api/sessions/:id/share` | native-tested | native-tested | `tests/binary_project_membership.rs::project_membership_is_owner_managed_and_revocable` | routes/sessions.ts |
 | PATCH | `/api/sessions/:id/state` | native-tested | native-tested | `tests/binary_thread_turns.rs::patched_queue_starts_when_idle_and_a_stale_snapshot_never_sends_it_twice` | routes/sessions.ts |
@@ -428,10 +428,10 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/repos` | native-tested | native-tested | `tests/binary_repos.rs::repository_crud_and_strategy_are_owned_through_the_binary` | routes/repositories.ts |
 | POST | `/api/repos/:repoId/plans` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
 | POST | `/api/repos/:repoId/proposals` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` | routes/repo-proposals.ts |
-| POST | `/api/repos/:id/pull-requests/:number/comments` | native-untested | native-untested |  | routes/pull-requests.ts |
-| POST | `/api/repos/:id/pull-requests/:number/merge` | native-untested | native-untested |  | routes/pull-requests.ts |
-| POST | `/api/repos/:id/pull-requests/:number/resolve-conflicts` | native-untested | native-untested |  | routes/pull-requests.ts |
-| POST | `/api/repos/:id/pull-requests/:number/reviews` | native-untested | native-untested |  | routes/pull-requests.ts |
+| POST | `/api/repos/:id/pull-requests/:number/comments` | missing | mounted-fail-closed |  | routes/pull-requests.ts |
+| POST | `/api/repos/:id/pull-requests/:number/merge` | missing | mounted-fail-closed |  | routes/pull-requests.ts |
+| POST | `/api/repos/:id/pull-requests/:number/resolve-conflicts` | missing | mounted-fail-closed |  | routes/pull-requests.ts |
+| POST | `/api/repos/:id/pull-requests/:number/reviews` | missing | mounted-fail-closed |  | routes/pull-requests.ts |
 | POST | `/api/repos/:id/strategy/generate` | missing | mounted-fail-closed |  | routes/repositories.ts |
 | POST | `/api/repos/:repoId/todos` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary` | routes/repo-proposals.ts |
 | POST | `/api/repos/:repoId/todos/generate` | missing | mounted-fail-closed |  | routes/repo-proposals.ts |
@@ -473,7 +473,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/sessions/:sessionId/steer` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/chat.ts |
 | POST | `/api/sessions/:id/viewed` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/sessions.ts |
 | POST | `/api/skills/:id/install-tool` | native-untested | native-untested |  | routes/skills.ts |
-| POST | `/api/store/skills/:slug/install` | native-untested | native-untested |  | routes/store.ts |
+| POST | `/api/store/skills/:slug/install` | missing | mounted-fail-closed |  | routes/store.ts |
 | POST | `/api/team-rooms` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages` | routes/team-chat.ts |
 | POST | `/api/team-rooms/:id/messages` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages` | routes/team-chat.ts |
 | POST | `/api/terminals` | native-tested | native-tested | `tests/binary_terminal.rs::explicit_gateway_terminal_is_local_and_remote_ids_are_denied` | routes/terminals.ts |
@@ -492,7 +492,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/tools/execute` | native-tested | native-tested | `tests/binary_tool_policy.rs::direct_execution_tracks_live_disabled_tool_settings` | routes/terminals.ts |
 | POST | `/api/trust/levels/:actionType/reset` | native-tested | native-tested | `tests/binary_move_trust.rs::session_move_trust_and_project_search_through_the_binary` | routes/trust.ts |
 | POST | `/api/update/apply` | native-untested | native-untested |  | routes/update.ts |
-| POST | `/api/update/nodes/:nodeId/apply` | native-untested | native-untested |  | routes/update.ts |
+| POST | `/api/update/nodes/:nodeId/apply` | native-tested | native-tested | `tests/binary_ws_messages.rs::node_update_apply_checks_authority_and_correlates_replies_through_the_binary` | routes/update.ts |
 | POST | `/api/user-questions/requests/:id/cancel` | native-tested | native-tested | `tests/user_question_requests.rs::pending_questions_are_answered_and_cancelled_by_their_owner_only` | routes/user-questions.ts |
 | POST | `/api/user-questions/requests/:id/submit` | native-tested | native-tested | `tests/user_question_requests.rs::pending_questions_are_answered_and_cancelled_by_their_owner_only` | routes/user-questions.ts |
 | POST | `/api/voice/speak` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | routes/voice.ts |

@@ -349,6 +349,74 @@ async fn root_websocket_shares_the_web_port_and_enforces_request_origin() {
 }
 
 #[tokio::test]
+async fn environment_snapshot_reports_gateway_and_repository_connectivity() {
+    let gateway = Gateway::start();
+    let client = http_client();
+    let base = &gateway.base;
+    assert_eq!(
+        client
+            .get(format!("{base}/api/environment/snapshot"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let token = register(&client, base, "owner", None).await;
+    for (name, path, device) in [
+        ("local", "/local", Value::Null),
+        ("gateway", "/gateway", json!("gateway")),
+        ("remote", "/remote", json!("absent-node")),
+    ] {
+        let response = client
+            .post(format!("{base}/api/repos"))
+            .bearer_auth(&token)
+            .json(&json!({"name":name,"localPath":path,"deviceId":device}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+    }
+    let filesystem: Value = client
+        .get(format!("{base}/api/filesystem/nodes"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let response = client
+        .get(format!("{base}/api/environment/snapshot"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    let snapshot = &body["snapshot"];
+    let node = &snapshot["nodes"][0];
+    assert_eq!(node["id"], "gateway");
+    assert_eq!(node["name"], filesystem["nodes"][0]["name"]);
+    assert_eq!(node["lifecycle"], "ready");
+    assert_eq!(node["capabilities"]["surfaces"], json!(["filesystem"]));
+    let connector = snapshot["connectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "gateway")
+        .unwrap();
+    assert_eq!(connector["status"], "ready");
+    let repos = snapshot["repositories"].as_array().unwrap();
+    let repo = |name: &str| repos.iter().find(|r| r["name"] == name).unwrap();
+    assert_eq!(repo("local")["nodeName"], "Gateway");
+    assert_eq!(repo("gateway")["nodeName"], node["name"]);
+    assert_eq!(repo("gateway")["connected"], true);
+    assert_eq!(repo("remote")["nodeName"], Value::Null);
+    assert_eq!(repo("remote")["connected"], false);
+}
+
+#[tokio::test]
 async fn paired_node_hello_reserves_names_and_fences_replacement_teardown() {
     use jait_gateway::ws::{OpCode, read_frame, write_client_frame};
 

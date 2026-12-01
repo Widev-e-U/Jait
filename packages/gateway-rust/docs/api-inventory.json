@@ -1,15 +1,15 @@
 {
   "summary": {
     "httpTotal": 468,
-    "mounted-fail-closed": 121,
-    "native-tested": 268,
+    "mounted-fail-closed": 134,
+    "native-tested": 270,
     "missing": 29,
     "mounted-incomplete": 16,
-    "native-untested": 34,
-    "nativeRouteReferencePct": 64.5,
-    "nativeTested": 307,
+    "native-untested": 19,
+    "nativeRouteReferencePct": 61.8,
+    "nativeTested": 309,
     "nativeTestedDenominator": 664,
-    "nativeTestedPct": 46.23,
+    "nativeTestedPct": 46.54,
     "wsTotal": 164,
     "wsUpgrades": 6,
     "wsInbound": 44,
@@ -24,9 +24,9 @@
     "backgroundServices": 32,
     "backgroundServicesMissing": 29,
     "httpRustStatus": {
-      "native-tested": 268,
-      "native-untested": 34,
-      "missing": 166
+      "native-tested": 270,
+      "native-untested": 19,
+      "missing": 179
     },
     "wsRustStatus": {
       "native-tested": 36,
@@ -516,11 +516,11 @@
       "nodeFiles": [
         "routes/store.ts"
       ],
-      "status": "native-untested",
+      "status": "mounted-fail-closed",
       "testPathReference": true,
       "rustFile": "routes/store.rs",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "method": "DELETE",
@@ -2261,11 +2261,11 @@
       "nodeFiles": [
         "routes/pull-requests.ts"
       ],
-      "status": "native-untested",
+      "status": "mounted-fail-closed",
       "testPathReference": true,
       "rustFile": "routes/pull_requests.rs",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "method": "GET",
@@ -2273,11 +2273,11 @@
       "nodeFiles": [
         "routes/pull-requests.ts"
       ],
-      "status": "native-untested",
+      "status": "mounted-fail-closed",
       "testPathReference": true,
       "rustFile": "routes/pull_requests.rs",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "method": "GET",
@@ -2285,11 +2285,11 @@
       "nodeFiles": [
         "routes/pull-requests.ts"
       ],
-      "status": "native-untested",
+      "status": "mounted-fail-closed",
       "testPathReference": true,
       "rustFile": "routes/pull_requests.rs",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "method": "GET",
@@ -2774,11 +2774,11 @@
       "nodeFiles": [
         "routes/store.ts"
       ],
-      "status": "native-untested",
+      "status": "mounted-fail-closed",
       "testPathReference": true,
       "rustFile": "routes/store.rs",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "method": "GET",
@@ -2786,11 +2786,11 @@
       "nodeFiles": [
         "routes/store.ts"
       ],
-      "status": "native-untested",
+      "status": "mounted-fail-closed",
       "testPathReference": true,
       "rustFile": "routes/store.rs",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "method": "GET",
@@ -2798,11 +2798,11 @@
       "nodeFiles": [
         "routes/store.ts"
       ],
-      "status": "native-untested",
+      "status": "mounted-fail-closed",
       "testPathReference": true,
       "rustFile": "routes/store.rs",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "method": "GET",
@@ -3111,11 +3111,16 @@
       "nodeFiles": [
         "routes/update.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/update.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "node_update_directory_requires_ownership_and_reports_the_live_grant"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -3517,11 +3522,11 @@
       "nodeFiles": [
         "routes/pull-requests.ts"
       ],
-      "status": "native-untested",
+      "status": "mounted-fail-closed",
       "testPathReference": true,
       "rustFile": "routes/pull_requests.rs",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "method": "PATCH",
@@ -5736,11 +5741,11 @@
       "nodeFiles": [
         "routes/pull-requests.ts"
       ],
-      "status": "native-untested",
+      "status": "mounted-fail-closed",
       "testPathReference": true,
       "rustFile": "routes/pull_requests.rs",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "method": "POST",
@@ -5748,11 +5753,11 @@
       "nodeFiles": [
         "routes/pull-requests.ts"
       ],
-      "status": "native-untested",
+      "status": "mounted-fail-closed",
       "testPathReference": true,
       "rustFile": "routes/pull_requests.rs",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "method": "POST",
@@ -5760,11 +5765,11 @@
       "nodeFiles": [
         "routes/pull-requests.ts"
       ],
-      "status": "native-untested",
+      "status": "mounted-fail-closed",
       "testPathReference": true,
       "rustFile": "routes/pull_requests.rs",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "method": "POST",
@@ -5772,11 +5777,11 @@
       "nodeFiles": [
         "routes/pull-requests.ts"
       ],
-      "status": "native-untested",
+      "status": "mounted-fail-closed",
       "testPathReference": true,
       "rustFile": "routes/pull_requests.rs",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "method": "POST",
@@ -6354,11 +6359,11 @@
       "nodeFiles": [
         "routes/store.ts"
       ],
-      "status": "native-untested",
+      "status": "mounted-fail-closed",
       "testPathReference": true,
       "rustFile": "routes/store.rs",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "method": "POST",
@@ -6661,11 +6666,16 @@
       "nodeFiles": [
         "routes/update.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/update.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "node_update_apply_checks_authority_and_correlates_replies_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
