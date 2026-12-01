@@ -374,7 +374,7 @@ fn thread_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     }))
 }
 
-fn activity_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+pub(super) fn activity_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     Ok(json!({
         "id": row.get::<_, ThreadText>(0)?.0,
         "threadId": row.get::<_, ThreadText>(1)?.0,

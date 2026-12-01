@@ -273,6 +273,33 @@ async fn register(client: &reqwest::Client, base: &str) -> String {
     registered["access_token"].as_str().unwrap().to_owned()
 }
 
+async fn register_stranger(client: &reqwest::Client, base: &str, owner: &str) -> String {
+    let invite: Value = client
+        .post(format!("{base}/api/auth/invitations"))
+        .bearer_auth(owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let stranger: Value = client
+        .post(format!("{base}/api/auth/register"))
+        .json(&json!({
+            "username": "stranger",
+            "password": "owner-pass-123",
+            "invitation": invite["invitation"],
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    stranger["access_token"].as_str().unwrap().to_owned()
+}
+
 /// Points the owner's saved settings at the fake model.
 async fn configure_model(client: &reqwest::Client, base: &str, token: &str, model_base: &str) {
     let saved = client
@@ -596,6 +623,100 @@ async fn thread_turns_keep_saved_model_and_display_metadata_through_the_binary()
         let user = request["messages"].as_array().unwrap().last().unwrap();
         assert_eq!(user["role"], "user");
         assert_eq!(user["content"], format!("follow up please ({action})"));
+    }
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn thread_activity_reaches_only_the_owner_in_the_route_order() {
+    let (model_base, model_task) = serve_model(Model::default()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let token = register(&client, base).await;
+    let stranger = register_stranger(&client, base, &token).await;
+    configure_model(&client, base, &token, &model_base).await;
+    let (thread, _) = new_thread(&client, base, &token, &gateway.directory).await;
+    let mut owner_socket = WsClient::connect(base, &token).await;
+    let mut stranger_socket = WsClient::connect(base, &stranger).await;
+
+    for action in ["start", "send", "resume"] {
+        let display = if action == "resume" {
+            let (status, body) = post_json(
+                &client,
+                base,
+                &token,
+                &format!("/api/threads/{thread}/stop"),
+                json!({}),
+            )
+            .await;
+            assert_eq!(status, 200, "{body}");
+            "Continue from where you left off.".to_owned()
+        } else {
+            format!("Private display content for {action}")
+        };
+        let (status, body) = post_json(
+            &client,
+            base,
+            &token,
+            &format!("/api/threads/{thread}/{action}"),
+            json!({"message":format!("follow up please ({action})"),"displayContent":display}),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+
+        let mut activity = None;
+        for (socket, is_owner) in [(&mut owner_socket, true), (&mut stranger_socket, false)] {
+            let deadline = tokio::time::Instant::now() + WAIT;
+            let mut observed = Vec::new();
+            loop {
+                let event = socket
+                    .next(
+                        deadline.saturating_duration_since(tokio::time::Instant::now()),
+                        "thread turn events through completion",
+                    )
+                    .await
+                    .expect("thread did not finish on the socket");
+                if event["payload"]["threadId"] != thread {
+                    continue;
+                }
+                match event["type"].as_str() {
+                    Some("thread.activity") => {
+                        assert!(is_owner, "thread activity leaked to a different user");
+                        assert!(
+                            activity
+                                .replace(event["payload"]["activity"].clone())
+                                .is_none()
+                        );
+                        observed.push("activity");
+                    }
+                    Some("thread.status") if event["payload"]["status"] == "running" => {
+                        observed.push("running");
+                    }
+                    Some("thread.status") if event["payload"]["status"] == "completed" => break,
+                    _ => {}
+                }
+            }
+            if !is_owner {
+                assert_eq!(observed, ["running"]);
+            } else if action == "send" {
+                assert_eq!(observed, ["activity", "running"]);
+            } else {
+                assert_eq!(observed, ["running", "activity"]);
+            }
+        }
+
+        let activity = activity.expect("the owner's activity event");
+        assert_eq!(activity["payload"]["content"], display);
+        assert_eq!(activity["payload"]["role"], "user");
+        let (status, body) = send_json(
+            client
+                .get(format!("{base}/api/threads/{thread}/activities"))
+                .bearer_auth(&token),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body["activities"].as_array().unwrap().contains(&activity));
     }
     model_task.abort();
 }
@@ -946,30 +1067,7 @@ async fn consent_approve_all_resolves_the_pending_request_through_the_binary() {
     let (status, body) = send_json(client.post(approve_all.as_str()).json(&json!({}))).await;
     assert_eq!(status, 401, "{body}");
 
-    let invite: Value = client
-        .post(format!("{base}/api/auth/invitations"))
-        .bearer_auth(&owner)
-        .json(&json!({}))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let stranger: Value = client
-        .post(format!("{base}/api/auth/register"))
-        .json(&json!({
-            "username": "stranger",
-            "password": "owner-pass-123",
-            "invitation": invite["invitation"],
-        }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let stranger = stranger["access_token"].as_str().unwrap().to_owned();
+    let stranger = register_stranger(&client, &base, &owner).await;
     let (status, body) = send_json(
         client
             .post(approve_all.as_str())

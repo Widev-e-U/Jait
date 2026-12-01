@@ -19,7 +19,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "wsTotal": 152,
   "wsInbound": 44,
   "wsOutboundCandidates": 108,
-  "wsWithoutDirectionalRustReference": 68,
+  "wsWithoutDirectionalRustReference": 67,
   "clientPathCandidates": 264,
   "clientOnlyRoutes": 6,
   "rustOnlyRoutes": 18,
@@ -35,8 +35,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   },
   "wsRustStatus": {
     "native-tested": 33,
-    "native-untested": 51,
-    "missing": 68
+    "native-untested": 52,
+    "missing": 67
   },
   "serviceRustStatus": {
     "native-tested": 3,
@@ -1048,7 +1048,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `terminal.op-request` — native-untested — no binary test
 - server-to-client-candidate: `terminal.op-response` — native-untested — no binary test
 - server-to-client-candidate: `terminal.output` — native-untested — no binary test
-- server-to-client-candidate: `thread.activity` — missing — no binary test
+- server-to-client-candidate: `thread.activity` — native-untested — no binary test
 - server-to-client-candidate: `thread.created` — missing — no binary test
 - server-to-client-candidate: `thread.deleted` — missing — no binary test
 - server-to-client-candidate: `thread.status` — native-tested — `tests/binary_thread_turns.rs::thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_cannot_write`

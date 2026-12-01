@@ -13,7 +13,7 @@
     "wsTotal": 152,
     "wsInbound": 44,
     "wsOutboundCandidates": 108,
-    "wsWithoutDirectionalRustReference": 68,
+    "wsWithoutDirectionalRustReference": 67,
     "clientPathCandidates": 264,
     "clientOnlyRoutes": 6,
     "rustOnlyRoutes": 18,
@@ -29,8 +29,8 @@
     },
     "wsRustStatus": {
       "native-tested": 33,
-      "native-untested": 51,
-      "missing": 68
+      "native-untested": 52,
+      "missing": 67
     },
     "serviceRustStatus": {
       "native-tested": 3,
@@ -8241,10 +8241,10 @@
     {
       "type": "thread.activity",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
+      "rustReference": true,
+      "status": "native-untested",
       "binaryTests": [],
-      "rustStatus": "missing"
+      "rustStatus": "native-untested"
     },
     {
       "type": "thread.created",

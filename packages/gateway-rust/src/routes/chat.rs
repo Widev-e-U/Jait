@@ -1681,20 +1681,19 @@ async fn thread_resume(
     thread_turn(state, id, request, ThreadAction::Resume).await
 }
 
-/// Records a thread status change and broadcasts `thread.status`, as Node's `broadcastThreadStatus`
-/// does. A guarded write (a turn's own outcome) never replaces `interrupted`, so an event that
-/// arrives after a stop cannot undo it. Completion-like states stamp `completed_at`.
+/// Returns the committed status and any user activity together. A guarded write (a turn's own
+/// outcome) never replaces `interrupted`, so completion after a stop cannot undo it.
 async fn write_thread_status(
     auth: &AuthState,
-    events: Option<ThreadEventSink>,
+    owner: &str,
     id: &str,
     status: &'static str,
     error: Option<&str>,
     activity: Option<(&'static str, String, Value)>,
     guarded: bool,
-) -> Result<(), ()> {
-    let (id, error) = (id.to_owned(), error.map(str::to_owned));
-    let payload = auth.with_database(move |db| {
+) -> Result<Option<(Value, Option<Value>)>, ()> {
+    let (id, owner, error) = (id.to_owned(), owner.to_owned(), error.map(str::to_owned));
+    auth.with_database(move |db| {
         let transaction = db.unchecked_transaction()?;
         let now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
         let guard = if guarded {
@@ -1706,18 +1705,19 @@ async fn write_thread_status(
             &format!(
                 "UPDATE agent_threads SET status = ?2, error = ?3, \
                  completed_at = CASE WHEN ?2 IN ('completed','error','interrupted') THEN {now} ELSE NULL END, \
-                 updated_at = {now} WHERE id = ?1{guard}"
+                 updated_at = {now} WHERE id = ?1 AND user_id = ?4{guard}"
             ),
-            rusqlite::params![id, status, error],
+            rusqlite::params![id, status, error, owner],
         )?;
         if changed == 0 {
             return Ok::<_, DbError>(None);
         }
-        if let Some((kind, summary, payload)) = activity {
-            transaction.execute(
+        let activity = if let Some((kind, summary, payload)) = activity {
+            Some(transaction.query_row(
                 &format!(
                     "INSERT INTO agent_thread_activities (id, thread_id, kind, summary, payload, created_at) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, {now})"
+                     VALUES (?1, ?2, ?3, ?4, ?5, {now}) \
+                     RETURNING id, thread_id, kind, summary, payload, created_at"
                 ),
                 rusqlite::params![
                     crate::db::identifiers::uuidv7().to_string(),
@@ -1726,18 +1726,17 @@ async fn write_thread_status(
                     summary.chars().take(500).collect::<String>(),
                     payload.to_string()
                 ],
-            )?;
-        }
+                super::threads::activity_json,
+            )?)
+        } else {
+            None
+        };
         let payload = thread_status_event(&transaction, &id, status, error.as_deref())?;
         transaction.commit()?;
-        Ok::<_, DbError>(Some(payload))
+        Ok::<_, DbError>(Some((payload, activity)))
     })
     .await
-    .map_err(|_| ())?;
-    if let (Some(events), Some(payload)) = (events, payload) {
-        events("thread.status", payload);
-    }
-    Ok(())
+    .map_err(|_| ())
 }
 
 /// Authenticates the thread turn request and decodes its message.
@@ -1983,9 +1982,9 @@ async fn admit_thread_turn(
     }
     state.events.clear_failure(&session_id);
     let activity = thread_message_activity(&body, &message);
-    if write_thread_status(
+    let (status, activity) = match write_thread_status(
         &state.auth,
-        state.thread_events.clone(),
+        &user.id,
         &id,
         "running",
         None,
@@ -1993,9 +1992,32 @@ async fn admit_thread_turn(
         false,
     )
     .await
-    .is_err()
     {
-        return auth::internal_error();
+        Ok(Some(saved)) => saved,
+        Ok(None) => return response(404, json!({"error":"Thread not found"})),
+        Err(()) => return auth::internal_error(),
+    };
+    let emit_status = || {
+        if let Some(events) = &state.thread_events {
+            events("thread.status", status);
+        }
+    };
+    let emit_activity = || {
+        if let (Some(events), Some(activity)) = (&state.user_events, activity) {
+            events(
+                &user.id,
+                "thread.activity",
+                json!({"threadId":id,"activity":activity}),
+            );
+        }
+    };
+    // The manager receives status first on start/resume, and activity first on send.
+    if action == ThreadAction::Send {
+        emit_activity();
+        emit_status();
+    } else {
+        emit_status();
+        emit_activity();
     }
     let context = ToolExecutionContext {
         user_id: user.id.clone(),
@@ -2066,16 +2088,20 @@ async fn admit_thread_turn(
         };
         let _ = store.append_stream_terminal(event).await;
         // A turn's own outcome is guarded: once a stop has interrupted the thread, it is not overwritten.
-        let _ = write_thread_status(
+        if let Ok(Some((payload, _))) = write_thread_status(
             &auth_state,
-            thread_events,
+            &context.user_id,
             &thread_id,
             status,
             error,
             None,
             true,
         )
-        .await;
+        .await
+            && let Some(events) = thread_events
+        {
+            events("thread.status", payload);
+        }
         drop(sender);
     });
     if action == ThreadAction::Steer {
