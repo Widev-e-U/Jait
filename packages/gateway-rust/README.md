@@ -244,6 +244,11 @@ and `POST /api/sessions/:sessionId/cancel` cite these binary tests in `tooling/b
 
 ## Thread turns through the composed binary — 2026-11-19
 
+On startup the binary marks persisted running threads as interrupted, records the
+interruption in their activity history and retains stale provider session IDs in
+the recovery table. Owners can resume supported threads through the existing
+resume route. Node's automatic provider recovery remains a separate parity gap.
+
 `tests/binary_thread_turns.rs` drives the thread turn routes through the composed binary. The owner's OpenAI-compatible
 model asks for a consent-gated `file_write`, so each turn waits for a decision before it changes anything. Three tests
 pass 3 of 3 in a focused run.

@@ -34,10 +34,10 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// Reference `RESTART_ERROR`.
-pub const RESTART_ERROR: &str = "Gateway restarted — automatically continuing saved work.";
-/// Reference `RESTART_ACTIVITY_SUMMARY`.
-pub const RESTART_ACTIVITY_SUMMARY: &str = "Gateway restarted — continuation queued";
+/// Status while boot recovery records interrupted work for manual continuation.
+pub const RESTART_ERROR: &str = "Gateway restarted. Resume this thread to continue saved work.";
+/// Activity summary recorded alongside the interrupted status.
+pub const RESTART_ACTIVITY_SUMMARY: &str = "Gateway restarted. Thread interrupted.";
 /// Activity `kind` used when the restart queue records itself on a thread.
 pub const RESTART_ACTIVITY_KIND: &str = "session";
 /// Reference `CANCELLED_DELIVERY_ERROR`.

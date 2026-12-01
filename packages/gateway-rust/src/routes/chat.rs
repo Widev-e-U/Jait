@@ -1718,6 +1718,9 @@ async fn write_thread_status(
         if changed == 0 {
             return Ok::<_, DbError>(None);
         }
+        if status == "running" {
+            crate::services::thread_recovery::clear_recovery(&transaction, &id)?;
+        }
         let activity = if let Some((kind, summary, payload)) = activity {
             Some(transaction.query_row(
                 &format!(
@@ -1866,7 +1869,7 @@ async fn admit_thread_turn(
             use rusqlite::OptionalExtension;
             Ok::<_, DbError>(
                 db.query_row(
-                    "SELECT session_id, status, pr_state, provider_id, model, reasoning_effort \
+                    "SELECT session_id, status, pr_state, provider_id, model, reasoning_effort, execution_node_id \
                      FROM agent_threads WHERE id = ?1 AND user_id = ?2",
                     rusqlite::params![lookup, owner],
                     |row| {
@@ -1882,6 +1885,7 @@ async fn admit_thread_turn(
                                 reasoning_effort: row.get(5)?,
                                 response_style: None,
                             },
+                            row.get::<_, Option<String>>(6)?,
                         ))
                     },
                 )
@@ -1889,7 +1893,7 @@ async fn admit_thread_turn(
             )
         })
         .await;
-    let (session_id, status, pr_state, selection) = match row {
+    let (session_id, status, pr_state, selection, execution_node) = match row {
         Ok(Some(row)) => row,
         Ok(None) => return response(404, json!({"error":"Thread not found"})),
         Err(_) => return auth::internal_error(),
@@ -1916,6 +1920,12 @@ async fn admit_thread_turn(
     }
     if let Err(error) = check_thread_halt(&state, &user.id, action).await {
         return *error;
+    }
+    if execution_node
+        .as_deref()
+        .is_some_and(|node| node != "gateway")
+    {
+        return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
     }
     let Some(session_id) = session_id.filter(|s| valid_session(s)) else {
         return response(409, json!({"error":"Thread has no chat session"}));

@@ -569,9 +569,11 @@ impl Application {
             let owner = acquire_database_owner(&database_path)?;
             #[cfg(target_os = "linux")]
             ensure_node_orchestration_stopped(&database_path)?;
-            let database = db::open_database(&database_path)?;
+            let mut database = db::open_database(&database_path)?;
             db::migrate_database(&database)?;
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            crate::services::thread_recovery::queue_restart_recovery(&mut database, &now)
+                .map_err(|error| format!("Thread startup recovery failed: {error}"))?;
             crate::services::plan_runs::PlanRunStore(&database)
                 .recover_interrupted(&now)
                 .map_err(|error| format!("Plan run startup recovery failed: {error}"))?;

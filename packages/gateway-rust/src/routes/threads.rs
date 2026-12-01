@@ -1335,10 +1335,14 @@ async fn delete_thread(
                  (SELECT 1 FROM agent_threads WHERE id = ?1 AND user_id = ?2)",
                 params![id, user_id],
             )?;
-            conn.execute(
+            let count = conn.execute(
                 "DELETE FROM agent_threads WHERE id = ?1 AND user_id = ?2",
                 params![id, user_id],
-            )
+            )?;
+            if count > 0 {
+                crate::services::thread_recovery::clear_recovery(conn, &id)?;
+            }
+            Ok(count)
         })();
         match result {
             Ok(count) => {

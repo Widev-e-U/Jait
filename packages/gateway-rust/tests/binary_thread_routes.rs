@@ -2,7 +2,7 @@
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
     time::Duration,
@@ -26,13 +26,22 @@ impl Gateway {
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
+        let (child, base) = Self::spawn(&directory, script);
+        Self {
+            child,
+            directory,
+            base,
+        }
+    }
+
+    fn spawn(directory: &Path, script: Option<&str>) -> (Child, String) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_jait-gateway"));
         command
             .env_clear()
-            .env("HOME", &directory)
+            .env("HOME", directory)
             .env("JAIT_RUST_APPLICATION", "1")
             .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", &directory)
+            .env("JAIT_RUST_PROJECT_ROOT", directory)
             .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
             .env("JWT_SECRET", "isolated-repos-secret")
             .stdout(Stdio::piped())
@@ -63,11 +72,7 @@ impl Gateway {
             }
         };
         assert!(address.starts_with("127.0.0.1:"));
-        Self {
-            child,
-            directory,
-            base: format!("http://{address}"),
-        }
+        (child, format!("http://{address}"))
     }
 }
 
@@ -78,6 +83,131 @@ impl Drop for Gateway {
         let _ = std::fs::remove_dir_all(&self.directory);
     }
 }
+#[tokio::test]
+async fn gateway_restart_reconciles_interrupted_thread_runtime() {
+    let mut gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let owner = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = owner["access_token"].as_str().unwrap();
+    let created = client
+        .post(format!("{}/api/threads", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({"title":"Saved work", "providerId":"jait"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let thread_id = created["id"].as_str().unwrap();
+    gateway.child.kill().unwrap();
+    gateway.child.wait().unwrap();
+    let database_path = gateway.directory.join("gateway.sqlite");
+    {
+        // Recreate the durable state left by an active provider at process death.
+        let database = rusqlite::Connection::open(&database_path).unwrap();
+        assert_eq!(
+            database
+                .execute(
+                    "UPDATE agent_threads SET status = 'running', provider_session_id = 'stale-session' WHERE id = ?1",
+                    [thread_id],
+                )
+                .unwrap(),
+            1
+        );
+    }
+    (gateway.child, gateway.base) = Gateway::spawn(&gateway.directory, None);
+
+    let thread_url = format!("{}/api/threads/{thread_id}", gateway.base);
+    let thread = client
+        .get(&thread_url)
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(thread["status"], "interrupted");
+    assert_eq!(thread["providerSessionId"], Value::Null);
+    assert_eq!(
+        thread["error"],
+        "Gateway restarted. Resume this thread to continue saved work."
+    );
+    let runtime = client
+        .get(format!("{thread_url}/runtime"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(runtime, json!({"running":false,"startedAt":null}));
+    let database = rusqlite::Connection::open(database_path).unwrap();
+    let recovery = database.query_row(
+            "SELECT pending, attempts, stale_provider_session_id FROM thread_recovery WHERE thread_id = ?1",
+            [thread_id],
+            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?)),
+        )
+        .unwrap();
+    assert_eq!(recovery, (true, 0, "stale-session".into()));
+
+    // The Rust turn path must keep a persisted paired-node assignment separate from local execution.
+    database
+        .execute(
+            "UPDATE agent_threads SET execution_node_id = 'paired-node' WHERE id = ?1",
+            [thread_id],
+        )
+        .unwrap();
+    let refused = client
+        .post(format!("{thread_url}/resume"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), 503);
+    assert_eq!(
+        refused.json::<Value>().await.unwrap()["error"],
+        "REMOTE_NODE_UNAVAILABLE"
+    );
+
+    let deleted = client
+        .delete(thread_url)
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(deleted.status(), 204);
+    let queued: i64 = database
+        .query_row(
+            "SELECT COUNT(*) FROM thread_recovery WHERE thread_id = ?1",
+            [thread_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(queued, 0);
+}
+
 #[tokio::test]
 async fn thread_routes_through_the_binary() {
     let gateway = Gateway::start();
