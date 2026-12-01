@@ -569,7 +569,8 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
     assert_eq!(resolved["payload"]["requestId"], consent_id.as_str());
     assert_eq!(resolved["payload"]["approved"], true, "{resolved}");
     let completed = ws.activities_before_completion(&thread).await;
-    assert_eq!(completed.len(), 2, "{completed:?}");
+    assert_eq!(completed.len(), 3, "{completed:?}");
+    assert_eq!(completed[2]["event"]["type"], "turn.completed");
     let result = &completed[0];
     assert_eq!(result["activity"]["kind"], "tool.result");
     assert_eq!(result["activity"]["payload"]["tool"], "file.write");
@@ -786,6 +787,17 @@ async fn thread_activity_reaches_only_the_owner_in_the_route_order() {
                     Some("thread.activity") => {
                         assert!(is_owner, "thread activity leaked to a different user");
                         let activity = &event["payload"]["activity"];
+                        if activity["kind"] == "session" {
+                            assert_eq!(activity["summary"], "Turn completed — ready for input");
+                            assert_eq!(activity["payload"], Value::Null);
+                            assert_eq!(
+                                event["payload"]["event"],
+                                json!({"type":"turn.completed","sessionId":session})
+                            );
+                            observed.push("completion");
+                            activities.push(activity.clone());
+                            continue;
+                        }
                         assert_eq!(activity["kind"], "message");
                         match activity["payload"]["role"].as_str() {
                             Some("user") => {
@@ -815,9 +827,9 @@ async fn thread_activity_reaches_only_the_owner_in_the_route_order() {
             if !is_owner {
                 assert_eq!(observed, ["running"]);
             } else if action == "send" {
-                assert_eq!(observed, ["user", "running", "assistant"]);
+                assert_eq!(observed, ["user", "running", "assistant", "completion"]);
             } else {
-                assert_eq!(observed, ["running", "user", "assistant"]);
+                assert_eq!(observed, ["running", "user", "assistant", "completion"]);
             }
         }
 
@@ -1184,7 +1196,8 @@ async fn thread_file_tools_create_files_and_refuse_secret_paths_through_the_bina
     assert_eq!(status, 200, "{body}");
     wait_for_status(&client, &base, &token, &thread, "completed").await;
     let activities = ws.activities_before_completion(&thread).await;
-    assert_eq!(activities.len(), 4, "{activities:?}");
+    assert_eq!(activities.len(), 5, "{activities:?}");
+    assert_eq!(activities[4]["event"]["type"], "turn.completed");
     assert_eq!(activities[0]["activity"]["payload"]["role"], "user");
     assert_eq!(activities[1]["activity"]["kind"], "tool.start");
     assert_eq!(activities[2]["activity"]["kind"], "tool.error");
@@ -2150,6 +2163,12 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
     .await;
     assert_eq!(status, 200, "{body}");
     let activities = owner_socket.activities_before_completion(id).await;
+    let completion = activities.last().unwrap();
+    assert_eq!(
+        completion["event"],
+        json!({"type":"turn.completed","sessionId":session})
+    );
+    assert_eq!(completion["activity"]["kind"], "session");
     let tool_events: Vec<_> = activities
         .iter()
         .filter(|activity| {
@@ -2190,6 +2209,7 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
     .await;
     assert_eq!(status, 200, "{saved}");
     let saved = saved["activities"].as_array().unwrap();
+    assert_eq!(saved.first(), Some(&completion["activity"]));
     assert!(
         tool_events
             .iter()

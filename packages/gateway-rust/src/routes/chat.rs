@@ -1681,8 +1681,14 @@ async fn thread_resume(
     thread_turn(state, id, request, ThreadAction::Resume).await
 }
 
-/// Returns the committed status and any activity together. A guarded write (a turn's own
-/// outcome) never replaces `interrupted`, so completion after a stop cannot undo it.
+/// Commits status, message activity and turn completion activity together.
+/// A guarded write never replaces `interrupted` after a stop.
+struct ThreadStatusUpdate {
+    status: Value,
+    message: Option<Value>,
+    completion: Option<Value>,
+}
+
 async fn write_thread_status(
     auth: &AuthState,
     owner: &str,
@@ -1691,7 +1697,7 @@ async fn write_thread_status(
     error: Option<&str>,
     activity: Option<(&'static str, String, Value)>,
     guarded: bool,
-) -> Result<Option<(Value, Option<Value>)>, ()> {
+) -> Result<Option<ThreadStatusUpdate>, ()> {
     let (id, owner, error) = (id.to_owned(), owner.to_owned(), error.map(str::to_owned));
     auth.with_database(move |db| {
         let transaction = db.unchecked_transaction()?;
@@ -1731,9 +1737,20 @@ async fn write_thread_status(
         } else {
             None
         };
-        let payload = thread_status_event(&transaction, &id, status, error.as_deref())?;
+        let completion = if status == "completed" {
+            Some(crate::services::thread_activity::append_activity(
+                &transaction,
+                &id,
+                "session",
+                crate::services::thread_provider_events::TURN_COMPLETED_SUMMARY,
+                None,
+            )?)
+        } else {
+            None
+        };
+        let status = thread_status_event(&transaction, &id, status, error.as_deref())?;
         transaction.commit()?;
-        Ok::<_, DbError>(Some((payload, activity)))
+        Ok::<_, DbError>(Some(ThreadStatusUpdate { status, message: activity, completion }))
     })
     .await
     .map_err(|_| ())
@@ -1982,7 +1999,7 @@ async fn admit_thread_turn(
     }
     state.events.clear_failure(&session_id);
     let activity = thread_message_activity(&body, &message);
-    let (status, activity) = match write_thread_status(
+    let update = match write_thread_status(
         &state.auth,
         &user.id,
         &id,
@@ -1999,11 +2016,11 @@ async fn admit_thread_turn(
     };
     let emit_status = || {
         if let Some(events) = &state.thread_events {
-            events("thread.status", status);
+            events("thread.status", update.status);
         }
     };
     let emit_activity = || {
-        if let (Some(events), Some(activity)) = (&state.user_events, activity) {
+        if let (Some(events), Some(activity)) = (&state.user_events, update.message) {
             events(
                 &user.id,
                 "thread.activity",
@@ -2096,8 +2113,8 @@ async fn admit_thread_turn(
             )),
             _ => None,
         };
-        // A stop fences both the turn's final status and its assistant activity.
-        if let Ok(Some((payload, activity))) = write_thread_status(
+        // A stop fences both the final status and the activities that precede it.
+        if let Ok(Some(update)) = write_thread_status(
             &auth_state,
             &context.user_id,
             &thread_id,
@@ -2108,7 +2125,7 @@ async fn admit_thread_turn(
         )
         .await
         {
-            if let (Some(events), Some(activity)) = (user_events, activity) {
+            if let (Some(events), Some(activity)) = (&user_events, update.message) {
                 events(
                     &context.user_id,
                     "thread.activity",
@@ -2124,8 +2141,19 @@ async fn admit_thread_turn(
                     }),
                 );
             }
+            if let (Some(events), Some(activity)) = (&user_events, update.completion) {
+                events(
+                    &context.user_id,
+                    "thread.activity",
+                    json!({
+                        "threadId": thread_id,
+                        "event": {"type":"turn.completed", "sessionId":session_id},
+                        "activity": activity,
+                    }),
+                );
+            }
             if let Some(events) = thread_events {
-                events("thread.status", payload);
+                events("thread.status", update.status);
             }
         }
         drop(sender);

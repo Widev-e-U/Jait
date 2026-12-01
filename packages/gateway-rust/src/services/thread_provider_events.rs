@@ -237,6 +237,8 @@ pub(crate) fn js_slice_500(content: &str) -> String {
         .collect()
 }
 
+pub(crate) const TURN_COMPLETED_SUMMARY: &str = "Turn completed — ready for input";
+
 impl ThreadProviderEvents {
     pub fn forget_thread(&mut self, thread_id: &str) {
         self.pending.remove(thread_id);
@@ -288,7 +290,7 @@ impl ThreadProviderEvents {
             "turn.completed" | "session.completed" | "session.error" => {
                 self.flush(db, thread_id)?;
                 match typ {
-                    "turn.completed" => record("session", "Turn completed — ready for input", None),
+                    "turn.completed" => record("session", TURN_COMPLETED_SUMMARY, None),
                     "session.completed" => record("session", "Session completed", None),
                     _ => record("error", field(event, "error"), None),
                 }
