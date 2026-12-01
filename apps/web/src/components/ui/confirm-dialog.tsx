@@ -66,7 +66,7 @@ export function ConfirmDialogProvider({ children }: { children: ReactNode }) {
     <ConfirmDialogContext.Provider value={value}>
       {children}
       <Dialog open={!!active} onOpenChange={(open) => { if (!open) resolveActive(false) }}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="w-[calc(100%-2rem)] max-w-md">
           <DialogHeader>
             <DialogTitle>{active?.title ?? 'Confirm action'}</DialogTitle>
             <DialogDescription asChild>

@@ -97,6 +97,7 @@ export type ToolStreamEvent =
 export type MessageStreamEvent =
   | { type: 'text'; content: string }
   | { type: 'thinking'; content: string }
+  | { type: 'terminal_notice'; content: string }
   | {
       type: 'steering'
       content: string
@@ -351,6 +352,11 @@ export function createMessageStream(initial?: Partial<MessageStreamSnapshot>): M
         ensureThinkingStarted()
         thinking += event.content
         appendThinkingSegment(event.content)
+        mark()
+        return
+      }
+      case 'terminal_notice': {
+        segments = [...segments, event]
         mark()
         return
       }

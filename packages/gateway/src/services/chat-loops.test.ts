@@ -7,6 +7,8 @@ import { backgroundCommandMonitor } from "./background-command-monitor.js";
 import { sessionWaits } from "./session-waits.js";
 import { createLoopTools } from "../tools/loop-tools.js";
 
+const review = { steering: "review" as const };
+
 describe("persistent chat goal loops", () => {
   let sessions: SessionService;
   let loops: ChatLoopService;
@@ -21,6 +23,25 @@ describe("persistent chat goal loops", () => {
     loops = new ChatLoopService(sessions);
   });
   afterEach(() => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); });
+
+  it("initializes milestone defaults for new and saved goals and persists checkpoint progress", () => {
+    const criteria = ["First check passes", "Second check passes"];
+    const { milestones, completedMilestones, ...legacy } = loops.goal(sessionId, "Fix", criteria);
+    expect(milestones).toEqual(criteria);
+    expect(completedMilestones).toBe(0);
+    sessions.update(sessionId, { metadata: { loop: legacy } });
+    expect(loops.get(sessionId)?.milestones).toEqual(criteria);
+
+    const checkpoint = { revision: legacy.revision, outcome: "continue" as const, summary: "First passed", nextMessage: "Run second check" };
+    expect(() => loops.check(sessionId, { ...checkpoint, completedMilestones: 2 })).toThrow(/requires outcome=complete/);
+    const saved = loops.check(sessionId, { ...checkpoint, completedMilestones: 1 });
+    expect(new ChatLoopService(sessions).get(sessionId)).toMatchObject({ milestones: criteria, completedMilestones: 1 });
+    const updated = loops.check(sessionId, { ...checkpoint, revision: saved.revision });
+    expect(updated.completedMilestones).toBe(1);
+    expect(loops.check(sessionId, { revision: updated.revision, outcome: "complete", summary: "Verified", evidence: ["First result", "Second result"] }).completedMilestones).toBe(2);
+    expect(loops.goal(sessionId, "Next goal", criteria, undefined, [], ["Custom checkpoint"]))
+      .toMatchObject({ milestones: ["Custom checkpoint"], completedMilestones: 0 });
+  });
 
   it("checks cited execution status within the chat before accepting completion", async () => {
     const inspect = vi.spyOn(backgroundCommandMonitor, "inspectExecution");
@@ -76,7 +97,7 @@ describe("persistent chat goal loops", () => {
   it("reviews unchecked turns and schedules a bounded automatic wait", async () => {
     vi.spyOn(systemOne, "systemOneEnabled").mockReturnValue(true);
     const evaluate = vi.spyOn(systemOne, "evaluateDecision").mockResolvedValue({ model: "test", answers: { continuation: { type: "choice", choice: "wait", confidence: 0.9 } } });
-    loops.goal(sessionId, "Fix", ["Pass"]);
+    loops.goal(sessionId, "Fix", ["Pass"], undefined, [], undefined, review);
     const ended = loops.finishTurn(sessionId, undefined, false, 10, "Waiting for compilation")!;
     const reviewed = await loops.reviewContinuation(sessionId, ended.revision, { SYSTEM_ONE_API_KEY: "secret-key" });
     expect(reviewed?.continuation).toMatchObject({ iteration: 1, decision: "wait" });
@@ -89,7 +110,7 @@ describe("persistent chat goal loops", () => {
   it("redacts review input and falls back if System One fails", async () => {
     vi.spyOn(systemOne, "systemOneEnabled").mockReturnValue(true);
     const evaluate = vi.spyOn(systemOne, "evaluateDecision").mockRejectedValue(new Error("unavailable"));
-    loops.goal(sessionId, "Fix", ["Pass"]);
+    loops.goal(sessionId, "Fix", ["Pass"], undefined, [], undefined, review);
     const ended = loops.finishTurn(sessionId, undefined, false, 10, "Bearer abc123 and secret-key")!;
     const reviewed = await loops.reviewContinuation(sessionId, ended.revision, { SYSTEM_ONE_API_KEY: "secret-key" });
     const state = evaluate.mock.calls[0]![1];
@@ -104,7 +125,7 @@ describe("persistent chat goal loops", () => {
     vi.spyOn(systemOne, "systemOneEnabled").mockReturnValue(true);
     let resolve!: (value: any) => void;
     vi.spyOn(systemOne, "evaluateDecision").mockReturnValue(new Promise(r => { resolve = r; }));
-    loops.goal(sessionId, "Fix", ["Pass"]);
+    loops.goal(sessionId, "Fix", ["Pass"], undefined, [], undefined, review);
     const ended = loops.finishTurn(sessionId)!;
     const pending = loops.reviewContinuation(sessionId, ended.revision, {});
     loops.control(sessionId, "pause");
@@ -128,7 +149,7 @@ describe("persistent chat goal loops", () => {
   it("persists checkpoints, uses the next self-message once and keeps unrelated metadata", () => {
     const wake = vi.fn();
     loops.onWake = wake;
-    const goal = loops.goal(sessionId, "Fix the issue", ["Regression test passes"]);
+    const goal = loops.goal(sessionId, "Fix the issue", ["Regression test passes"], undefined, [], undefined, review);
     loops.check(sessionId, { revision: goal.revision, outcome: "continue", summary: "Reproduced", nextMessage: "Implement the fix and rerun the test" });
     expect(loops.finishTurn(sessionId)).toMatchObject({ status: "running", iteration: 1, nextMessage: "Implement the fix and rerun the test" });
     const restarted = new ChatLoopService(sessions);
@@ -187,7 +208,8 @@ describe("persistent chat goal loops", () => {
     loops.control(sessionId, "pause");
     expect(chatLoopInstructions(loops.get(sessionId))).toContain("Loop status: paused");
     const resumed = loops.control(sessionId, "resume");
-    expect(chatLoopInstructions(resumed)).toContain("Before ending this turn");
+    expect(chatLoopInstructions(resumed)).toContain("Before ending each turn");
+    expect(chatLoopInstructions(resumed)).toContain("on every loop.check, pass completedMilestones");
     loops.check(sessionId, { revision: resumed.revision, outcome: "complete", summary: "Verified", evidence: ["All checks passed"] });
     expect(chatLoopInstructions(loops.get(sessionId))).toContain("user.ask");
   });
@@ -239,6 +261,7 @@ describe("persistent chat goal loops", () => {
     } });
     const goal = loops.goal(sessionId, "Fix", ["First", "Second"]);
     const result = await loops.checkMonitored(sessionId, { revision: goal.revision, outcome: "complete", summary: "Checked", evidence: ["Evidence one", "Evidence two"] }, undefined, keys);
+    expect(result.completedMilestones).toBe(0);
     expect(result.monitor?.reason).toContain("Criterion 1: Evidence does not demonstrate this criterion");
     expect(result.monitor?.reason).toContain("Criterion 2: Passing assessment had low confidence");
     expect(result.nextMessage).toContain(result.monitor?.reason);
@@ -374,6 +397,71 @@ describe("persistent chat goal loops", () => {
     expect(state).not.toContain("other-secret");
     expect(state).not.toContain("user:password");
     expect(state).toContain("[REDACTED]");
+  });
+
+  it("shows the reviewer a redacted tail of each cited execution's recorded output without persisting it", async () => {
+    const evaluate = vi.spyOn(systemOne, "evaluateDecision").mockResolvedValue({ model: "monitor-test", answers: {
+      progress: { type: "choice", choice: "progress", confidence: 0.95 },
+      criterion_0: { type: "choice", choice: "passed", confidence: 0.95 },
+      criterion_1: { type: "choice", choice: "passed", confidence: 0.95 },
+    } });
+    const outputs: Record<string, string> = {
+      suite: `${"early setup noise\n".repeat(400)}\x1b[32m ✓ orders dependent tasks\x1b[0m\r\nauth test-key\n Tests  12 passed (12)`,
+      lint: "Found 0 warnings and 0 errors.",
+    };
+    vi.spyOn(backgroundCommandMonitor, "inspectExecution").mockImplementation((_session, terminalId, executionId) =>
+      ({ terminalId, executionId, status: "completed", exitCode: 0, output: outputs[executionId]!, durationMs: 1 }));
+    const goal = loops.goal(sessionId, "Fix", ["Ordering works", "Lint is clean"], undefined, [0, 1]);
+    const result = await loops.checkMonitored(sessionId, { revision: goal.revision, outcome: "complete", summary: "Verified",
+      evidence: ["Suite passed", "Lint clean"], executionRefs: [
+        { criterion: 0, terminalId: "t", executionId: "suite" }, { criterion: 1, terminalId: "t", executionId: "suite" },
+        { criterion: 1, terminalId: "t", executionId: "lint" },
+      ] }, undefined, keys);
+
+    const recorded = JSON.parse(evaluate.mock.calls[0][1]).proposed.gatewayRecordedOutput as Array<{ executionId: string; outputTail: string }>;
+    expect(recorded.map(item => item.executionId)).toEqual(["suite", "lint"]);
+    expect(recorded[0].outputTail).toMatch(/^…/);
+    expect(recorded[0].outputTail.length).toBeLessThanOrEqual(2001);
+    expect(recorded[0].outputTail).toContain(" ✓ orders dependent tasks\nauth [REDACTED]\n Tests  12 passed (12)");
+    for (const removed of ["\u001b", "test-key", "\r"]) expect(recorded[0].outputTail).not.toContain(removed);
+    expect(recorded[1].outputTail).toBe("Found 0 warnings and 0 errors.");
+    expect(result.monitor).toMatchObject({ status: "accepted", criteriaPassed: [true, true] });
+    expect(JSON.stringify(loops.get(sessionId))).not.toContain("orders dependent tasks");
+  });
+
+  it("shrinks recorded output to fit the bounded review state and leaves it out when there is no room", async () => {
+    const evaluate = vi.spyOn(systemOne, "evaluateDecision").mockResolvedValue(verdict());
+    const inspect = vi.spyOn(backgroundCommandMonitor, "inspectExecution");
+    const recordedOutput = (output: string) => inspect.mockImplementation((_session, terminalId, executionId) =>
+      ({ terminalId, executionId, status: "completed", exitCode: 0, output, durationMs: 1 }));
+    loops.goal(sessionId, "Fix", ["Pass"], undefined, [0]);
+    const executionRefs = ["a", "b", "c"].map(executionId => ({ criterion: 0, terminalId: "t", executionId }));
+    // Evidence entries hold at most 2000 characters each; pad the review state with several.
+    const submit = (padding = 0) => loops.checkMonitored(sessionId, { revision: loops.get(sessionId)!.revision, outcome: "continue",
+      summary: "Step", nextMessage: "Next", executionRefs,
+      evidence: Array.from({ length: Math.ceil(padding / 2000) }, (_, i) => "p".repeat(Math.min(2000, padding - i * 2000))) }, undefined, keys);
+    const sent = (call: number) => evaluate.mock.calls[call][1];
+
+    recordedOutput("");
+    await submit();
+    const base = sent(0).length;
+    expect(sent(0)).not.toContain("gatewayRecordedOutput");
+
+    recordedOutput(`${"line of test output\n".repeat(800)}Tests 3 passed (3)`);
+    await submit(20000 - base);
+    const shrunk = JSON.parse(sent(1)).proposed.gatewayRecordedOutput as Array<{ outputTail: string }>;
+    expect(sent(1).length).toBeLessThanOrEqual(24000);
+    expect(shrunk).toHaveLength(3);
+    for (const { outputTail } of shrunk) {
+      expect(outputTail.length).toBeLessThan(2000);
+      expect(outputTail).toMatch(/Tests 3 passed \(3\)$/);
+    }
+
+    loops.goal(sessionId, "Fix", ["Pass"], undefined, [0]);
+    await submit(23850 - base);
+    expect(sent(2).length).toBeLessThanOrEqual(24000);
+    expect(sent(2)).not.toContain("gatewayRecordedOutput");
+    expect(loops.get(sessionId)?.monitor?.status).toBe("accepted");
   });
 
   it("does not accept oversized review state without sending incomplete criteria", async () => {

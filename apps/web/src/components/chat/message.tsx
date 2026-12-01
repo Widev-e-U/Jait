@@ -31,7 +31,7 @@ import { Reasoning } from './reasoning'
 import { createUserMessageEditSubmission } from './message-edit'
 import { PromptInput, type PromptInputHandle } from './prompt-input'
 import { AgentToolCallWrapper, ChatOpenPathContext, SubAgentAuthProvider, ToolCallGroup, formatElapsedDuration, shouldRenderToolCall, type ToolCallInfo } from './tool-call-card'
-import { AssistantBody, shouldUseAgentToolCallWrapper } from './assistant-body'
+import { AssistantBody, shouldUseAgentToolCallWrapper, SystemNoticeLine } from './assistant-body'
 import { LlmContextFlowDialog } from './llm-context-flow-dialog'
 import { getCachedContextFlow, fetchContextFlow } from '@/lib/context-flow-cache'
 import type { ChatAttachment, LlmContextFlow, MessageSegment, SessionInfo } from '@/hooks/useChat'
@@ -854,13 +854,7 @@ function MessageInner({
   // Visible system notices (e.g. a background terminal command finishing) are
   // rendered as a small right-aligned gray line, not a full message bubble.
   if (kind === 'system-notice') {
-    return (
-      <div className="flex w-full justify-end py-1">
-        <span className="min-w-0 max-w-[85%] select-text break-words text-right text-[11px] leading-relaxed text-muted-foreground/70 [overflow-wrap:anywhere]">
-          {content}
-        </span>
-      </div>
-    )
+    return <SystemNoticeLine content={content} />
   }
 
   return (

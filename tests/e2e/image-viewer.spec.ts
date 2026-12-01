@@ -46,8 +46,17 @@ test('wheel zooms at the cursor, middle mouse pans, limits and reset work', asyn
 test('mobile pinch zooms and a single finger pans without scrolling the page', async ({ page, context }, info) => {
   test.skip(info.project.name !== 'mobile-chrome', 'Uses a real mobile touch context')
   await openViewer(page)
-  const area = page.getByRole('region', { name: 'Image viewport' })
-  const img = page.getByRole('dialog').getByRole('img')
+  const dialog = page.getByRole('dialog', { name: 'capture.svg' })
+  const area = dialog.getByRole('region', { name: 'Image viewport' })
+  const img = dialog.getByRole('img')
+  const zoomLevel = dialog.getByLabel('Image zoom')
+  const close = dialog.getByRole('button', { name: 'Close', exact: true })
+  const rowCenter = (await close.boundingBox())!
+  for (const control of [dialog.getByRole('button', { name: 'Zoom out' }), zoomLevel, dialog.getByRole('button', { name: 'Zoom in' }), dialog.getByRole('button', { name: 'Reset zoom' })]) {
+    const box = (await control.boundingBox())!
+    expect(Math.abs(box.y + box.height / 2 - (rowCenter.y + rowCenter.height / 2))).toBeLessThan(1)
+  }
+  expect(await dialog.evaluate(element => parseFloat(getComputedStyle(element).borderTopLeftRadius))).toBeGreaterThan(0)
   const bounds = (await area.boundingBox())!
   const x = bounds.x + bounds.width / 2
   const y = bounds.y + bounds.height / 2

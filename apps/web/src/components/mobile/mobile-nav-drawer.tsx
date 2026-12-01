@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react'
 
+import type { ModeSidebarItem } from '@/components/app-shell/mode-sidebar'
 import { Button } from '@/components/ui/button'
 import { useMessengerBadge } from '@/components/messenger/messenger-provider'
 import { UnreadChatCountContext } from '@/hooks/useUnreadChatCount'
@@ -49,6 +50,8 @@ interface MobileNavDrawerProps {
 
   // Projects / sessions sidebar
   sessionSelector: ReactNode
+  contextualItems?: ModeSidebarItem[]
+  contextualPanel?: ReactNode
 }
 
 export function MobileNavDrawer({
@@ -57,6 +60,8 @@ export function MobileNavDrawer({
   currentView,
   onNavigate,
   sessionSelector,
+  contextualItems,
+  contextualPanel,
 }: MobileNavDrawerProps) {
   const { count: messengerCount } = useMessengerBadge()
   const unreadChatCount = useContext(UnreadChatCountContext)
@@ -77,6 +82,7 @@ export function MobileNavDrawer({
         className={`fixed right-0 top-0 z-[61] flex h-[100dvh] w-[min(20rem,88vw)] flex-col border-l bg-background shadow-2xl transition-transform duration-300 ease-out safe-top safe-bottom ${
           open ? 'translate-x-0' : 'translate-x-full'
         }`}
+        inert={!open}
         role="dialog"
         aria-modal="true"
         aria-label="Navigation"
@@ -114,6 +120,25 @@ export function MobileNavDrawer({
               })}
             </div>
           </nav>
+
+          {contextualItems && (
+            <nav aria-label="Thread tools" className="shrink-0 space-y-0.5 border-b p-2">
+              {contextualItems.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
+                <Button
+                  key={id}
+                  variant={active ? 'secondary' : 'ghost'}
+                  className="h-11 w-full justify-start gap-3 px-3"
+                  aria-pressed={active}
+                  disabled={disabled}
+                  onClick={onSelect}
+                >
+                  <Icon className="h-4 w-4" />
+                  {label}
+                </Button>
+              ))}
+            </nav>
+          )}
+          {contextualPanel && <div className="flex min-h-0 flex-1 flex-col">{contextualPanel}</div>}
 
           {/* Projects / sessions selector — no title row: the selector's own search field names it */}
           {!managerMode && <div className="flex min-h-0 flex-1 flex-col">

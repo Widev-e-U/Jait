@@ -194,7 +194,7 @@ export function MeetingRecordingDialog({ open, state, actions }: { open: boolean
   const heading = useRef<HTMLHeadingElement>(null)
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) actions.hide() }}>
-      <DialogContent className="flex max-h-[min(86dvh,48rem)] w-[calc(100%-1rem)] max-w-[44rem] flex-col gap-0 overflow-hidden rounded-xl p-0 shadow-2xl sm:w-[calc(100%-2rem)]"
+      <DialogContent className="flex max-h-[min(86dvh,48rem)] w-[calc(100%-1rem)] max-w-[44rem] flex-col gap-0 overflow-hidden p-0 shadow-2xl sm:w-[calc(100%-2rem)]"
         showCloseButton={false} aria-describedby={undefined}
         onOpenAutoFocus={event => { event.preventDefault(); heading.current?.focus() }}>
         <MeetingRecordingPanel state={state} actions={actions} heading={heading} />

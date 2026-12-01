@@ -33,6 +33,7 @@ export const JAIT_PAGES = {
       { id: "goal_loop", description: "Continue a chat towards an explicit goal across turns, with progress, verification evidence, pause/resume and quiet completion notifications.", toolRefs: ["loop.goal", "loop.status", "loop.check", "loop.pause", "loop.resume"] },
       { id: "project_chat", description: "Create a separate project chat and start it with an initial message.", toolRefs: ["project.chat.create"] },
       { id: "chat_control", description: "Check, send, queue, steer or stop messages in another existing chat.", toolRefs: ["chat.control"] },
+      { id: "attachments", description: "Find and read original uploads in this chat, or save an exact copy for local processing.", toolRefs: ["chat.attachment.list", "chat.attachment.read", "chat.attachment.save"] },
       { id: "history", description: "Search persisted conversations and inspect exact chat traces.", toolRefs: ["session.search", "chat.traces"] },
       { id: "workspace", description: "Read, edit, search, execute, and preview work in the active project.", toolRefs: ["read", "edit", "search", "jait.terminal", "browser.open"] }],
     toolPrefixes: ["loop.", "chat.", "session.", "file.", "terminal.", "preview.", "browser.", "web.", "project.", "surface.", "screen.", "voice.", "architecture."],

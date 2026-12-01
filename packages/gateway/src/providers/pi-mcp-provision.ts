@@ -65,7 +65,7 @@ export function provisionPiMcp(
     writeFileSync(
       configPath,
       `${JSON.stringify({ mcpServers: toPiMcpServers(mcpServers) }, null, 2)}\n`,
-      "utf8",
+      { encoding: "utf8", mode: 0o600 },
     );
     writeFileSync(
       wrapperPath,
@@ -99,7 +99,7 @@ function toPiMcpServers(servers: McpServerRef[]): Record<string, Record<string, 
       };
     } else {
       // http / sse → pi-mcp-adapter uses StreamableHTTP with SSE fallback.
-      result[ref.name] = { url: ref.url, lifecycle: "lazy" };
+      result[ref.name] = { url: ref.url, lifecycle: "lazy", ...(ref.headers ? { headers: ref.headers } : {}) };
     }
   }
   return result;

@@ -10,12 +10,10 @@ import {
   getChatTranscriptBoundaryClassName,
 } from '@/components/chat/message-edit-layout'
 import { ErrorBoundary } from '@/components/error-boundary'
-import { useManagerSidebarSection } from '@/components/manager/manager-mode'
 import { haveRenderInputsChanged } from '@/lib/message-element-cache'
 import {
   ManagerRepoPicker,
   ManagerRepoRuntimeMeta,
-  ManagerRepositoryPanel,
   ManagerThreadListItem,
   getVisibleThreadPrState,
 } from '@/components/manager/manager-thread-ui'
@@ -47,7 +45,6 @@ interface ThreadsPageProps {
   selectedRepoOffline: boolean
   selectedRepoRuntime: any
   selectedThreadRepoRuntime: any
-  showManagerRepos: boolean
   showProject: boolean
   threadComposerDisabled: boolean
   threadPlaceholder: string
@@ -63,14 +60,11 @@ interface ThreadsPageProps {
   onManagerQueue: () => void
   onMemorySourceOpen: (source: any) => void
   onMoveRepoToGateway: (...args: any[]) => void
-  onOpenManagerPlan: (repo: any) => void
-  onOpenManagerStrategy: (repo: any) => void
   onOpenMessagePath: (path: string) => void
   onProviderChange: (provider: ProviderId) => void
   onProviderRuntimeModeChange: (mode: RuntimeMode) => void
   onReasoningEffortChange: (reasoningEffort: SessionReasoningEffort | null) => void
   onRefreshThreads: () => void
-  onRemoveRepository: (repoId: string) => void
   onReorderManagerQueueItem: (threadId: string, sourceId: string, targetId: string | null, placement: any) => void
   onResponseStyleChange: (style: ResponseStyle) => void
   onSearchFiles: (query: string, limit: number, signal?: AbortSignal) => Promise<any[]>
@@ -108,7 +102,6 @@ export function ThreadsPage({
   selectedRepoOffline,
   selectedRepoRuntime,
   selectedThreadRepoRuntime,
-  showManagerRepos,
   showProject,
   threadComposerDisabled,
   threadPlaceholder,
@@ -124,14 +117,11 @@ export function ThreadsPage({
   onManagerQueue,
   onMemorySourceOpen,
   onMoveRepoToGateway,
-  onOpenManagerPlan,
-  onOpenManagerStrategy,
   onOpenMessagePath,
   onProviderChange,
   onProviderRuntimeModeChange,
   onReasoningEffortChange,
   onRefreshThreads,
-  onRemoveRepository,
   onReorderManagerQueueItem,
   onResponseStyleChange,
   onSearchFiles,
@@ -149,7 +139,6 @@ export function ThreadsPage({
   renderInlineSecretPrompt,
   inlinePrompts,
 }: ThreadsPageProps) {
-  const sidebarSection = useManagerSidebarSection()
 
   // ── Memoized message elements ─────────────────────────────────────────
   // Same rationale as DeveloperChatWorkspace: streaming thread activity
@@ -256,22 +245,7 @@ export function ThreadsPage({
   }
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1">
-      {!isMobile && sidebarSection === 'repositories' && (
-        <aside aria-label="Repositories" className="flex w-64 shrink-0 flex-col overflow-hidden border-r bg-background">
-          <ManagerRepositoryPanel
-            repositories={automation.repositories}
-            selectedRepoId={automation.selectedRepo?.id ?? null}
-            getRuntimeInfo={automation.getRuntimeInfoForRepository}
-            onSelect={automation.setSelectedRepoId}
-            onAddRepository={onAddRepository}
-            onRemoveRepository={onRemoveRepository}
-            onOpenStrategy={onOpenManagerStrategy}
-            onOpenPlan={onOpenManagerPlan}
-          />
-        </aside>
-      )}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {automation.selectedThread ? (
         <div className={`flex flex-1 min-h-0 ${isMobile ? 'flex-col' : ''}`}>
           <div className="flex min-w-0 flex-1 flex-col min-h-0">
@@ -373,21 +347,6 @@ export function ThreadsPage({
         </div>
       ) : (
         <div className={`flex flex-1 min-h-0 ${isMobile ? 'flex-col' : ''}`}>
-          {showManagerRepos && isMobile && (
-            <div className={`overflow-hidden ${isMobile ? 'h-52 shrink-0 border-b' : 'w-56 shrink-0 border-r'}`}>
-              <ManagerRepositoryPanel
-                repositories={automation.repositories}
-                selectedRepoId={automation.selectedRepo?.id ?? null}
-                isMobile={isMobile}
-                getRuntimeInfo={automation.getRuntimeInfoForRepository}
-                onSelect={automation.setSelectedRepoId}
-                onAddRepository={onAddRepository}
-                onRemoveRepository={onRemoveRepository}
-                onOpenStrategy={onOpenManagerStrategy}
-                onOpenPlan={onOpenManagerPlan}
-              />
-            </div>
-          )}
           <div className={`flex-1 flex flex-col min-w-0 overflow-y-auto ${isMobile ? 'pt-8' : ''}`}>
             <div className="relative z-10 flex flex-col items-center px-3 pb-8 pt-8 sm:px-4 sm:pb-2 sm:pt-4">
               <div className="w-full max-w-4xl">
@@ -515,7 +474,6 @@ export function ThreadsPage({
           </div>
         </div>
       )}
-      </div>
     </div>
   )
 }

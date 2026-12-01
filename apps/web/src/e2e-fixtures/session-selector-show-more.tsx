@@ -1,7 +1,9 @@
 import { createRoot } from 'react-dom/client'
 import { SessionSelector } from '@/components/chat/session-selector'
+import { ConfirmDialogProvider, useConfirmDialog } from '@/components/ui/confirm-dialog'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useProjects, type ProjectRecord, type ProjectSession } from '@/hooks/useProjects'
+import { useUICommands } from '@/hooks/useUICommands'
 import '@/index.css'
 
 const sessions = (prefix: string, projectId: string | null): ProjectSession[] => [2, 1, 3].map((index) => ({
@@ -51,6 +53,30 @@ const project = (name: number | string, lastActiveAt: string): ProjectRecord => 
 // Project 1 is the most recently active, project 12 the least.
 const gatewayProjects = Array.from({ length: 12 }, (_, index) => project(index + 1, new Date(Date.UTC(2026, 5, 30 - index)).toISOString()))
 
+export function touchGatewayProject(projectId: string, lastActiveAt: string) {
+  const project = gatewayProjects.find((entry) => entry.id === projectId)!
+  project.lastActiveAt = lastActiveAt
+  return { projectId, lastActiveAt }
+}
+
+let heldProjectIndex: { ready: () => void; release: Promise<void> } | undefined
+let releaseProjectIndex: () => void
+
+export function holdNextProjectIndex() {
+  const release = new Promise<void>((resolve) => { releaseProjectIndex = resolve })
+  return new Promise<void>((ready) => { heldProjectIndex = { ready, release } })
+}
+
+export function releaseHeldProjectIndex() {
+  releaseProjectIndex()
+}
+
+export function renameProjectChat(id: string, name: string) {
+  const chat = gatewayProjects[0].sessions.find((session) => session.id === id)!
+  chat.name = name
+  return chat
+}
+
 if (fixtureOptions.has('forks')) {
   const personalParent = personalSessions.find((session) => session.id === 'Personal chat-3')!
   personalParent.name = 'Release notes'
@@ -73,6 +99,14 @@ window.fetch = async (input) => {
     const limit = Number(url.searchParams.get('limit')) || gatewayProjects.length
     const byActivity = [...gatewayProjects].sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))
     data = { projects: byActivity.slice(0, limit), hasMore: byActivity.length > limit }
+    if (heldProjectIndex) {
+      const { ready, release } = heldProjectIndex
+      heldProjectIndex = undefined
+      const body = JSON.stringify(data)
+      ready()
+      await release
+      return new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
   } else if (url.pathname.endsWith('/api/sessions')) {
     data = { sessions: personalSessions }
   } else if (url.pathname.startsWith('/api/sessions/')) {
@@ -86,7 +120,15 @@ window.fetch = async (input) => {
 }
 
 function Harness() {
-  const state = useProjects('fixture')
+  const confirm = useConfirmDialog()
+  const liveToken = fixtureOptions.has('live') ? `fixture.${btoa(JSON.stringify({ sub: 'sidebar-fixture' }))}.fixture` : null
+  const state = useProjects(liveToken ?? 'fixture')
+  useUICommands({
+    token: liveToken,
+    listeners: {},
+    onConnectionStateChange: ({ connected }) => { if (connected) void state.fetchProjects() },
+    onThreadEvent: state.handleProjectEvent,
+  })
   return <TooltipProvider>
     <main className="flex h-dvh gap-4 bg-background p-4 text-foreground">
       <aside aria-label="Projects and chats" className="h-full w-72 shrink-0 overflow-hidden rounded-md border">
@@ -102,6 +144,15 @@ function Harness() {
           onSelectProjectSession={state.switchSession}
           onSelectPersonalSession={(sessionId) => state.switchSession(null, sessionId)}
           onSelectProject={() => {}}
+          onArchiveSession={fixtureOptions.has('archive') ? (sessionId) => {
+            const session = state.personalSessions.find(candidate => candidate.id === sessionId)
+            void confirm({
+              title: 'Archive chat',
+              description: `Are you sure you want to archive "${session?.name}"?`,
+              confirmLabel: 'Archive',
+              variant: 'destructive',
+            })
+          } : undefined}
           onCreateProject={() => {}}
           onRemoveProject={() => {}}
           onChangeDirectory={() => {}}
@@ -109,7 +160,7 @@ function Harness() {
           onShowFewer={state.showFewerProjects}
         />
       </aside>
-      <button
+      {!fixtureOptions.has('live') && <button
         className="h-8 shrink-0 self-start rounded-md border px-3 text-sm"
         onClick={() => {
           // A project created after the user arranged the list is the newest one.
@@ -118,8 +169,8 @@ function Harness() {
         }}
       >
         Add newest project
-      </button>
+      </button>}
     </main>
   </TooltipProvider>
 }
-createRoot(document.getElementById('root')!).render(<Harness />)
+createRoot(document.getElementById('root')!).render(<ConfirmDialogProvider><Harness /></ConfirmDialogProvider>)

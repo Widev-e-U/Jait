@@ -22,12 +22,12 @@ import { AppHeader } from '@/components/app-shell/app-header'
 import { LinuxWindowControls } from '@/components/desktop/linux-window-controls'
 import { WinCaptionButtons } from '@/components/desktop/win-caption-buttons'
 import { AppNavigationSidebar } from '@/components/app-shell/app-navigation-sidebar'
-import { MessagesSquare } from 'lucide-react'
+import { FolderGit2, ListChecks, MessagesSquare, ScrollText } from 'lucide-react'
 import { useMessengerListHidden } from '@/lib/messenger/list-visibility'
 import { UpdateButton } from '@/components/app-shell/update-button'
 import { AgentControlButton } from '@/components/app-shell/agent-control-button'
 import { useAgentControl } from '@/hooks/useAgentControl'
-import type { SidebarAccount } from '@/components/app-shell/mode-sidebar'
+import type { ModeSidebarItem, SidebarAccount } from '@/components/app-shell/mode-sidebar'
 import { AppPageOutlet } from '@/components/app-shell/app-page-outlet'
 import { ChatToolbar } from '@/components/app-shell/chat-toolbar'
 import { AutomationModals } from '@/components/automation/automation-modals'
@@ -40,6 +40,7 @@ import { ParallelChatPanel, type ParallelChatPrompt } from '@/components/app-she
 import { appendSecondaryChatPanel, closeSecondaryChatPanel, getOpenChatSessionIds, getVisibleChatPanelCount, MAX_SECONDARY_CHAT_PANELS, shouldShowChatPanelHideButton } from '@/lib/secondary-chat-panels'
 import { beginEditorSubpanelToggle, endEditorSubpanelToggle, getEditorSubpanelToggleIntent } from '@/lib/editor-subpanels'
 import { ThreadsPage } from '@/components/manager/threads-page'
+import { ManagerRepositoryPanel } from '@/components/manager/manager-thread-ui'
 import { ManagerMode } from '@/components/manager/manager-mode'
 import { AgentsPage } from '@/components/manager/agents-page'
 
@@ -537,11 +538,12 @@ function App() {
     handleConnectionRestart
   } = useUpdateChecker({ token, isDesktop, appPlatform, apiUrl: API_URL })
 
-  const refreshActiveSessionRef = useRef<() => Promise<void>>(async () => {})
+  const fetchProjectsRef = useRef<() => Promise<void>>(async () => {})
   const refreshUnreadChatsRef = useRef<() => void>(() => {})
   const handleUiConnectionStateChange = useCallback(({ connected, reconnected }: { connected: boolean; reconnected: boolean }) => {
     if (connected) {
-      void refreshActiveSessionRef.current()
+      // Recover sidebar mutations missed while this socket was offline.
+      void fetchProjectsRef.current()
       refreshUnreadChatsRef.current()
       // Re-fetch providers so FsNode registration is picked up (fixes "Offline" on desktop)
       void automationRefreshRef.current()
@@ -575,13 +577,6 @@ function App() {
   refreshFsNodesRef.current = refreshFsNodes
   useEffect(() => { refreshFsNodes() }, [refreshFsNodes])
 
-  // Re-fetch the project list whenever nodes come/go so the sidebar's
-  // online/offline tags (derived from each project's nodeId vs. registered
-  // nodes) stay in sync — including after the gateway self-heals a stale
-  // throwaway nodeId onto the now-registered desktop node. The ref is assigned
-  // after useProjects() is destructured below.
-  const fetchProjectsRef = useRef<() => void>(() => {})
-
   const {
     projects,
     personalSessions,
@@ -612,7 +607,6 @@ function App() {
     fetchProjects,
     loadProject,
     loadSession,
-    refreshActiveSession,
     searchChats,
     searchProjects,
     searchResults,
@@ -646,7 +640,6 @@ function App() {
     setInputValue(next.text)
     setInputSegments(next.segments)
   }, [activeSessionId, inputSegments, inputValueRef, setInputSegments, setInputValue])
-  refreshActiveSessionRef.current = refreshActiveSession
   fetchProjectsRef.current = fetchProjects
   useEffect(() => {
     setPrimaryChatPanelHidden(false)
@@ -2099,7 +2092,7 @@ function App() {
     onAgentHaltEvent: agentControl.applyEvent,
     onThreadEvent: useCallback((type: string, payload: Record<string, unknown>) => {
       if (type.startsWith('project.') || type.startsWith('chat.')) {
-        scheduleUnreadChatsRefresh()
+        if (type !== 'project.activity') scheduleUnreadChatsRefresh()
         handleProjectEventRef.current(type, payload)
         return
       }
@@ -5280,6 +5273,40 @@ function App() {
     onThemeModeChange: (mode) => { void handleThemeModeChange(mode) },
   }
 
+  const openRepositoryTool = (open: () => void) => {
+    setShowMobileToolbar(false)
+    open()
+  }
+  const selectedThreadRepository = automation.selectedRepo
+  const threadSidebarItems: ModeSidebarItem[] = [
+    {
+      id: 'repositories', label: 'Repositories', icon: FolderGit2,
+      active: showManagerRepos, onSelect: () => setShowManagerRepos((visible) => !visible),
+    },
+    {
+      id: 'repository-strategy', label: 'Strategy', icon: ScrollText,
+      disabled: !selectedThreadRepository,
+      onSelect: () => selectedThreadRepository && openRepositoryTool(() => setStrategyRepo(selectedThreadRepository)),
+    },
+    {
+      id: 'repository-plans', label: 'Plans', icon: ListChecks,
+      disabled: !selectedThreadRepository,
+      onSelect: () => selectedThreadRepository && openRepositoryTool(() => setPlanRepo(selectedThreadRepository)),
+    },
+  ]
+  const repositoriesPanel = currentView === 'threads' && showManagerRepos ? (
+    <ManagerRepositoryPanel
+      repositories={automation.repositories}
+      selectedRepoId={selectedThreadRepository?.id ?? null}
+      getRuntimeInfo={automation.getRuntimeInfoForRepository}
+      onSelect={(repoId) => openRepositoryTool(() => automation.setSelectedRepoId(repoId))}
+      onAddRepository={() => openRepositoryTool(() => automation.setFolderPickerOpen(true))}
+      onRemoveRepository={(repoId) => { void automation.removeRepository(repoId) }}
+      onOpenStrategy={(repo) => openRepositoryTool(() => setStrategyRepo(repo))}
+      onOpenPlan={(repo) => openRepositoryTool(() => setPlanRepo(repo))}
+    />
+  ) : null
+
   return (
     <MeetingRecordingContext.Provider value={meetingRecording}>
     <ScreenShareProvider value={screenShare}>
@@ -5392,7 +5419,6 @@ function App() {
               previewOpen={previewOpen}
               showArchitecture={showArchitecture}
               showDebugPanel={showDebugPanel}
-              showManagerRepos={showManagerRepos}
               showProject={showProject}
               showSidebar={showSidebar}
               showTerminal={showTerminal}
@@ -5405,8 +5431,6 @@ function App() {
               onMobileProjectTargetAction={(target) => {
                 void handleMobileProjectTargetAction(target)
               }}
-              onOpenPlan={setPlanRepo}
-              onOpenStrategy={setStrategyRepo}
               onToggleArchitecture={() => {
                 void handleSidebarArchitectureToggle()
               }}
@@ -5415,7 +5439,6 @@ function App() {
                 if (viewMode === 'manager') setCurrentView('chat')
                 void handleToggleEditor()
               }}
-              onToggleManagerRepos={() => setShowManagerRepos((s) => !s)}
               onTogglePreview={() => {
                 void handleSidebarPreviewToggle()
               }}
@@ -5426,7 +5449,14 @@ function App() {
             />
 
             {currentView === 'threads' || currentView === 'agents' ? (
-              <ManagerMode currentPage={currentView} onPageChange={setCurrentView} isMobile={isMobile} account={sidebarAccount}>
+              <ManagerMode
+                currentPage={currentView}
+                onPageChange={setCurrentView}
+                isMobile={isMobile}
+                account={sidebarAccount}
+                threadSidebarItems={threadSidebarItems}
+                repositoriesPanel={repositoriesPanel}
+              >
                 {currentView === 'threads' ? (
                     <ThreadsPage
                       automation={automation}
@@ -5447,7 +5477,6 @@ function App() {
                       selectedRepoOffline={selectedRepoOffline}
                       selectedRepoRuntime={selectedRepoRuntime}
                       selectedThreadRepoRuntime={selectedThreadRepoRuntime}
-                      showManagerRepos={showManagerRepos}
                       showProject={showProject}
                       threadComposerDisabled={threadComposerDisabled}
                       threadPlaceholder={threadPlaceholder}
@@ -5463,17 +5492,12 @@ function App() {
                       onManagerQueue={handleManagerQueue}
                       onMemorySourceOpen={handleOpenMemorySource}
                       onMoveRepoToGateway={handleMoveRepoToGateway}
-                      onOpenManagerPlan={setPlanRepo}
-                      onOpenManagerStrategy={setStrategyRepo}
                       onOpenMessagePath={(path) => { setCurrentView('chat'); handleOpenMessagePath(path) }}
                       onProviderChange={handleManagerProviderChange}
                       onProviderRuntimeModeChange={handleManagerProviderRuntimeModeChange}
                       onReasoningEffortChange={handleManagerReasoningEffortChange}
                       onRefreshThreads={() => {
                         void automation.refresh()
-                      }}
-                      onRemoveRepository={(repoId) => {
-                        void automation.removeRepository(repoId)
                       }}
                       onReorderManagerQueueItem={reorderManagerQueueItem}
                       onResponseStyleChange={handleChatResponseStyleChange}
@@ -5957,6 +5981,8 @@ function App() {
                   }
                   setCurrentView(view)
                 }}
+                contextualItems={currentView === 'threads' ? threadSidebarItems : undefined}
+                contextualPanel={repositoriesPanel}
                 sessionSelector={
                   <ErrorBoundary name="Project sidebar" variant="section" className="h-full" resetKeys={[activeProjectId, activeSessionId, projects.length, personalSessions.length]}>
                     <SessionSelector

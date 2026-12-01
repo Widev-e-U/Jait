@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS, JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE, getSwarmModeInstructions } from "./shared-sections.js";
+import { PROJECT_ARTIFACT_INSTRUCTIONS, JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS, JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE, getSwarmModeInstructions } from "./shared-sections.js";
 
 describe("shared prompt sections", () => {
+  it("routes disposable output to managed storage while preserving source access", () => {
+    expect(PROJECT_ARTIFACT_INSTRUCTIONS).toContain(".jait/artifacts/disposable/<task>-<unique-id>/");
+    expect(PROJECT_ARTIFACT_INSTRUCTIONS).toContain("artifact-retention.py --run");
+    expect(PROJECT_ARTIFACT_INSTRUCTIONS).toContain("reports, evidence, patches and authored source outside disposable");
+    expect(PROJECT_ARTIFACT_INSTRUCTIONS).toContain("retain normal source editing access");
+  });
+
   it("makes swarm mode deploy a task-appropriate team of specialist sub-agents", () => {
     const instructions = getSwarmModeInstructions();
 

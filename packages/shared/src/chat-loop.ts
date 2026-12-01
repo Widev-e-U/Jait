@@ -1,10 +1,49 @@
 import { z } from "zod";
 
+export const LoopCheckSchema = z.object({
+  id: z.string().min(1).max(64),
+  command: z.string().trim().min(1).max(2000),
+  /** Zero-based acceptance criterion this check verifies. */
+  criterion: z.number().int().nonnegative().max(19).optional(),
+  /** "user" checks come from the authenticated user; "agent" checks from loop.goal. */
+  source: z.enum(["user", "agent"]),
+  hidden: z.boolean().optional(),
+  timeoutSeconds: z.number().int().positive().max(3600).optional(),
+});
+export type LoopCheck = z.infer<typeof LoopCheckSchema>;
+
+export const LoopCheckResultsSchema = z.object({
+  revision: z.number().int().nonnegative(),
+  at: z.string(),
+  passed: z.boolean(),
+  attempt: z.number().int().positive(),
+  turnsUsed: z.number().int().nonnegative(),
+  results: z.array(z.object({
+    id: z.string().max(64),
+    hidden: z.boolean(),
+    criterion: z.number().int().nonnegative().max(19).optional(),
+    passed: z.boolean(),
+    exitCode: z.number().int().nullable(),
+    durationMs: z.number().nonnegative(),
+    // Empty for hidden checks: only pass/fail is reported.
+    detail: z.string().max(2000),
+  })).max(20),
+  guard: z.object({
+    passed: z.boolean(),
+    changed: z.array(z.string().max(1000)).max(20),
+    reason: z.string().max(500).optional(),
+  }),
+});
+export type LoopCheckResults = z.infer<typeof LoopCheckResultsSchema>;
+
 /** A loop belongs to one chat and never grants additional tool permissions. */
 export const ChatLoopSchema = z.object({
   id: z.string().min(1),
   goal: z.string().trim().min(1).max(8000),
   criteria: z.array(z.string().trim().min(1).max(2000)).min(1).max(20),
+  // Older goals use their acceptance criteria as milestones until saved again.
+  milestones: z.array(z.string().trim().min(1).max(2000)).min(1).max(20).optional(),
+  completedMilestones: z.number().int().nonnegative().max(20).optional(),
   status: z.enum(["running", "paused", "waiting", "completed", "error"]),
   iteration: z.number().int().nonnegative(),
   revision: z.number().int().nonnegative(),
@@ -27,15 +66,45 @@ export const ChatLoopSchema = z.object({
   // Optional for persisted loops and clients predating gateway monitoring.
   budgetStartIteration: z.number().int().nonnegative().optional(),
   stalledChecks: z.number().int().nonnegative().optional(),
+  completionRetry: z.object({
+    fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+    paused: z.literal(true).optional(),
+  }).optional(),
   uncheckedTurns: z.number().int().nonnegative().optional(),
   lastTurnDurationMs: z.number().nonnegative().optional(),
   lastTurnSummary: z.string().max(4000).optional(),
   continuation: z.object({
     iteration: z.number().int().nonnegative(),
-    decision: z.enum(["follow", "verify", "reassess", "wait", "fallback"]),
+    // "agent": steering is off, so the agent's own next message is used unchanged.
+    decision: z.enum(["follow", "verify", "reassess", "wait", "fallback", "agent"]),
     reviewedAt: z.string(),
     waitUntil: z.number().nonnegative().optional(),
   }).optional(),
+  /**
+   * Checks the gateway runs itself when completion is claimed. The agent's
+   * written evidence never satisfies a criterion that a check covers. Hidden
+   * checks are user-defined and are not disclosed to the model.
+   */
+  checks: z.array(LoopCheckSchema).max(20).optional(),
+  checkResults: LoopCheckResultsSchema.optional(),
+  /** Project directory checks run in and the guard snapshot covers. */
+  workspaceRoot: z.string().min(1).max(4000).optional(),
+  executionNodeId: z.string().min(1).max(200).optional(),
+  /** Digest of the existing test and test-config files when the goal started. */
+  guard: z.object({
+    digest: z.string().max(128),
+    count: z.number().int().nonnegative(),
+    baseCommit: z.string().max(64).optional(),
+    takenAt: z.string(),
+  }).optional(),
+  /**
+   * "off": the agent chooses its own process; the gateway does not insert
+   * per-turn follow/verify/reassess guidance. Missing on older goals, which
+   * keep the original reviewed continuation.
+   */
+  steering: z.enum(["review", "off"]).optional(),
+  /** Turn budget since the goal started or was last resumed. */
+  maxTurns: z.number().int().positive().max(1000).optional(),
   monitor: z.object({
     status: z.enum(["accepted", "rejected", "unavailable", "disabled"]),
     model: z.string().max(200).optional(),
@@ -47,6 +116,8 @@ export const ChatLoopSchema = z.object({
     reason: z.string().max(2000),
   }).optional(),
   updatedAt: z.string(),
+}).refine(loop => (loop.completedMilestones ?? 0) <= (loop.milestones ?? loop.criteria).length, {
+  path: ["completedMilestones"], message: "Completed milestone count exceeds the number of milestones",
 });
 export type ChatLoop = z.infer<typeof ChatLoopSchema>;
 

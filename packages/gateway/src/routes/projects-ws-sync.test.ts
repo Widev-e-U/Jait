@@ -189,6 +189,15 @@ describe("project/chat WS broadcast sync", () => {
     expect(updateEvent.type).toBe("project.updated");
     expect(updateEvent.payload.project.title).toBe("Renamed Project");
 
+    const createChatRes = await fetch(`${address}/api/projects/${project.id}/sessions`, {
+      method: "POST",
+      headers: { ...headersA, "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Private chat" }),
+    });
+    expect(createChatRes.status).toBe(201);
+    expect((await nextAppEvent(clientA2.collector)).type).toBe("project.activity");
+    expect(await clientB.collector.maybeNext(500)).toBeNull();
+
     clientA1.socket.close();
     clientA2.socket.close();
     clientB.socket.close();
@@ -221,6 +230,14 @@ describe("project/chat WS broadcast sync", () => {
     });
     expect(createSessionRes.status).toBe(201);
     const session = await createSessionRes.json() as { id: string; name: string };
+
+    const activityEvent = await nextAppEvent(clientOther.collector);
+    const persistedProject = await fetch(`${address}/api/projects/${project.id}`, { headers });
+    expect(activityEvent.type).toBe("project.activity");
+    expect(activityEvent.payload).toEqual({
+      projectId: project.id,
+      lastActiveAt: (await persistedProject.json() as { lastActiveAt: string }).lastActiveAt,
+    });
 
     const createdEvent = await nextAppEvent(clientOther.collector);
     expect(createdEvent.type).toBe("chat.created");
@@ -317,6 +334,9 @@ describe("project/chat WS broadcast sync", () => {
     expect(moveInBody.session.projectId).toBe(project.id);
     expect(moveInBody.session.projectPath).toBe("/repo/move-target");
 
+    const activityEvent = await nextAppEvent(client.collector);
+    expect(activityEvent.type).toBe("project.activity");
+    expect(activityEvent.payload.projectId).toBe(project.id);
     const movedEvent = await nextAppEvent(client.collector);
     expect(movedEvent.type).toBe("chat.moved");
     expect(movedEvent.payload.sessionId).toBe(personal.id);

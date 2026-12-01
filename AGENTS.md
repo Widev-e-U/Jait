@@ -72,6 +72,13 @@ Run from repository root unless noted.
 - E2E specs must resolve shot paths as `path.resolve(__dirname, '../../.jait/shots')`.
 - Run `bun run check:artifacts` (also part of `bun run healthcheck`) after touching spec output paths. It fails on temp-directory outputs, CWD-anchored artifact paths, and screenshots written outside `.jait/shots/`.
 
+## Disposable Build Output and Test Sandboxes
+- Keep normal source editing access. This is placement guidance, not a filesystem access restriction.
+- Put throwaway build caches, copied test fixtures and scratch sandboxes only in `.jait/artifacts/disposable/<task>-<unique-id>/`. Reports, evidence, patches, exports and authored review/source work belong outside `disposable` (for example `.jait/artifacts/reports/` or their established source location).
+- For ad-hoc builds and scratch work, use `python3 scripts/artifact-retention.py --run <task> -- <command>`. It creates a unique disposable area, sets `JAIT_DISPOSABLE_DIR`, `CARGO_TARGET_DIR` and project-local `TMPDIR`/`TEMP`/`TMP`, and holds a shared cleanup lock until the process tree releases it. Place copied fixtures under `$JAIT_DISPOSABLE_DIR`. Retain existing dedicated build entrypoints when they provide their own required isolation.
+- Disposable output is eligible for daily cleanup after seven days without changes. Copy useful results out before finishing. Put a `.keep` file in a disposable directory to explicitly retain unfinished work; remove it when finished. Do not put the only copy of valuable source changes there.
+- Cleanup recognizes verified legacy Cargo profile output and specific generated test fixture roots; it never deletes a whole directory merely because its name contains `contracts` or `review`. See `docs/artifact-retention.md`.
+
 ## Commit & Pull Request Guidelines
 - Follow Conventional Commit style seen in history: `feat: ...`, `fix(gateway): ...`, `chore: ...`.
 - Keep commits focused and small; avoid mixing refactors with feature changes.

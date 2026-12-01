@@ -10,6 +10,9 @@ import type { CliProviderAdapter, ProviderEvent, ProviderInfo, ProviderSession, 
 import { ProviderRegistry } from "../providers/registry.js";
 import { signAuthToken } from "../security/http-auth.js";
 import { ChatLoopService } from "../services/chat-loops.js";
+import { ProjectService } from "../services/projects.js";
+import { SurfaceRegistry } from "../surfaces/registry.js";
+import { createToolRegistry } from "../tools/index.js";
 import { SessionService } from "../services/sessions.js";
 import { SessionStateService } from "../services/session-state.js";
 import { UserService } from "../services/users.js";
@@ -501,6 +504,48 @@ describe("chat external provider runtime mode selection", () => {
     } finally {
       await app.close();
     }
+  });
+
+  it("lets a CLI provider read the end of an upload kept out of its prompt", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const sessionService = new SessionService(db);
+    const projectService = new ProjectService(db);
+    const surfaceRegistry = new SurfaceRegistry();
+    const toolRegistry = createToolRegistry(surfaceRegistry, { chatAttachmentDatabase: sqlite, projectService });
+    const provider = new MockChatProvider();
+    const providerRegistry = new ProviderRegistry();
+    providerRegistry.register(provider);
+    const app = await createServer(testConfig, { db, sqlite, sessionService, projectService, toolRegistry, providerRegistry });
+    const session = sessionService.create({ userId: "chat-provider-user" });
+    const tail = "2026-12-31;7.25";
+    const source = "date;kWh\n" + "2026-01-01;0.0\n".repeat(65_000) + tail;
+    try {
+      const response = await app.inject({ method: "POST", url: "/api/chat", headers: await authHeaders(), payload: {
+        sessionId: session.id, provider: "codex", content: "Analyze my export",
+        attachments: [{ name: "meter.csv", mimeType: "text/csv", data: Buffer.from(source).toString("base64") }],
+      } });
+      expect(response.body).toContain('"type":"done"');
+      const prompt = provider.sendTurn.mock.calls[0]?.[1];
+      expect(prompt).toContain("chat.attachment.read");
+      expect(prompt).not.toContain(tail);
+      expect(prompt).not.toContain("[truncated]");
+      const ref = provider.startSession.mock.calls[0]![0].mcpServers!.find(server => server.name === "jait")!;
+      const url = new URL(ref.url!);
+      const call = async (name: string, args = {}) => {
+        const result = (await app.inject({ method: "POST", url: url.pathname + url.search, headers: ref.headers,
+          payload: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+        })).json().result;
+        expect(result.isError).toBe(false);
+        return JSON.parse(result.content[0].text).data;
+      };
+      const { attachments } = await call("chat_attachment_list");
+      expect(attachments).toHaveLength(1);
+      const { messageId, index } = attachments[0];
+      expect(await call("chat_attachment_read", { messageId, index, query: "2026-12-31" })).toMatchObject({
+        content: tail, nextOffset: null, size: source.length,
+      });
+    } finally { await app.close(); sqlite.close(); }
   });
 
   it("runs Codex without an API key for the configured OpenCode Go backend", async () => {

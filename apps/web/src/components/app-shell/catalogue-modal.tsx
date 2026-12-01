@@ -47,7 +47,7 @@ export function CatalogueModal({ open, onOpenChange }: { open: boolean; onOpenCh
   return <Dialog open={open && ready} onOpenChange={onOpenChange}>
     <DialogContent showCloseButton={false}
       className={cn('flex max-w-none flex-col gap-3 overflow-hidden p-3 motion-reduce:animate-none sm:p-5',
-        fullscreen ? 'h-dvh w-dvw rounded-none border-0 sm:rounded-none' : 'h-[94dvh] w-[96vw] rounded-xl sm:h-[90dvh] sm:max-w-6xl')}
+        fullscreen ? 'h-dvh w-dvw border-0' : 'h-[94dvh] w-[96vw] sm:h-[90dvh] sm:max-w-6xl')}
       onOpenAutoFocus={(event) => {
         event.preventDefault()
         titleRef.current?.focus()

@@ -1354,6 +1354,97 @@ async fn node_grants_over_ws_are_owner_scoped_through_the_binary() {
 }
 
 #[tokio::test]
+async fn project_activity_tracks_committed_chat_start_and_finish_through_the_binary() {
+    let release_response = std::sync::Arc::new(tokio::sync::Notify::new());
+    let model = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post({
+            let release_response = release_response.clone();
+            move || async move {
+                release_response.notified().await;
+                let event = json!({"choices":[{"delta":{"content":"activity fixture reply"},"finish_reason":"stop"}]});
+                (
+                    [("content-type", "text/event-stream")],
+                    format!("data: {event}\n\ndata: [DONE]\n\n"),
+                )
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let model_task = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+    let gateway = Gateway::start();
+    let base = &gateway.base;
+    let client = http_client();
+    let owner = register(&client, base, "owner", None).await;
+    let settings = client
+        .patch(format!("{base}/api/auth/settings"))
+        .bearer_auth(&owner)
+        .json(
+            &json!({"api_keys":{"OPENAI_BASE_URL":model_base,"OPENAI_API_KEY":"test-key"},
+            "selected_model":"test-model"}),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(settings.status(), 200);
+    let project = post_json(
+        &client,
+        base,
+        "/api/projects",
+        &owner,
+        json!({"title":"Chat activity","rootPath":gateway.directory,"nodeId":"gateway"}),
+    )
+    .await;
+    let project_id = project["id"].as_str().unwrap();
+    let session = post_json(
+        &client,
+        base,
+        "/api/sessions",
+        &owner,
+        json!({"projectId":project_id}),
+    )
+    .await;
+    let session_id = session["id"].as_str().unwrap();
+    let mut socket = WsClient::connect(base, &owner).await;
+    assert!(socket.until("session.created", WAIT).await.is_some());
+    let request = client
+        .post(format!("{base}/api/chat"))
+        .bearer_auth(&owner)
+        .json(&json!({"sessionId":session_id,"content":"hello"}));
+    let chat = tokio::spawn(async move {
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        response.text().await.unwrap()
+    });
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    for phase in ["started", "finished"] {
+        let activity = socket.until("project.activity", WAIT).await.unwrap();
+        let (timestamp, turn_state): (String, String) = db
+            .query_row(
+                "SELECT p.last_active_at, t.state FROM projects p
+                 JOIN sessions s ON s.project_id=p.id
+                 JOIN rust_chat_turns t ON t.session_id=s.id WHERE s.id=?1",
+                [session_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(turn_state, phase);
+        assert_eq!(
+            activity,
+            json!({"type":"project.activity","sessionId":"","timestamp":timestamp,
+                "payload":{"projectId":project_id,"lastActiveAt":timestamp}})
+        );
+        if phase == "started" {
+            release_response.notify_one();
+        }
+    }
+    let body = tokio::time::timeout(WAIT, chat).await.unwrap().unwrap();
+    assert!(body.contains("activity fixture reply"), "{body}");
+    model_task.abort();
+}
+
+#[tokio::test]
 async fn project_activity_reaches_only_current_members_through_the_binary() {
     let gateway = Gateway::start();
     let client = http_client();

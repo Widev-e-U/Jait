@@ -1,4 +1,5 @@
 import { coalesceQuestionCalls } from './user-question-calls'
+import { formatTerminalCommandNotice } from './terminal-command-notice'
 import { Fragment, type ReactNode } from 'react'
 import { AlertTriangle, ArrowRight, Loader2, RotateCcw } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -85,6 +86,16 @@ export interface AssistantBodyProps {
  * and nested sub-agent turns render through this, so a sub-agent's work looks
  * exactly like a normal chat instead of a bespoke card.
  */
+export function SystemNoticeLine({ content }: { content: string }) {
+  return (
+    <div className="flex w-full justify-end py-1">
+      <span className="min-w-0 max-w-[85%] select-text break-words text-right text-[11px] leading-relaxed text-muted-foreground/70 [overflow-wrap:anywhere]">
+        {formatTerminalCommandNotice(content)}
+      </span>
+    </div>
+  )
+}
+
 export function AssistantBody({
   segments,
   toolCalls,
@@ -176,6 +187,8 @@ export function AssistantBody({
               </div>
             </div>
           )
+        } else if (seg.type === 'terminal_notice') {
+          node = <SystemNoticeLine content={seg.content} />
         } else if (seg.type === 'steering') {
           node = (
             <div key={`sg-${i}`} className="relative ml-auto flex w-full max-w-full flex-col items-end">

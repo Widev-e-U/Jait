@@ -11,6 +11,7 @@ import { projectModelData, boundModelData } from "../tools/model-result.js";
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AppConfig } from "../config.js";
+import { CHAT_ATTACHMENT_ACCESS_HEADER, verifyChatAttachmentAccess } from "../security/chat-attachment-access.js";
 import { verifyAuthToken, extractBearerToken } from "../security/http-auth.js";
 import type { SessionService } from "../services/sessions.js";
 import type { SessionStateService } from "../services/session-state.js";
@@ -62,6 +63,7 @@ interface McpToolContextOverrides {
   sessionId?: string;
   /** Legacy unbound MCP clients may infer a chat; interactive browsers must not. */
   sessionIdInferred?: boolean;
+  chatAttachmentAccess?: boolean;
   threadId?: string;
   projectRoot?: string;
   userId?: string;
@@ -292,7 +294,13 @@ async function resolveMcpIdentityContext(
     }
   }
 
-  return inferExecutionBackedToolContext(authBackedOverrides, sessionService, userService, sessionState, threadService);
+  const resolved = inferExecutionBackedToolContext(authBackedOverrides, sessionService, userService, sessionState, threadService);
+  return {
+    ...resolved,
+    chatAttachmentAccess: !resolved.sessionIdInferred && (!!user || verifyChatAttachmentAccess(
+      request?.headers[CHAT_ATTACHMENT_ACCESS_HEADER], config.jwtSecret, resolved.sessionId, resolved.userId, resolved.projectRoot,
+    )),
+  };
 }
 
 function inferExecutionBackedToolContext(
@@ -808,6 +816,7 @@ export async function handleMcpRequest(
         projectRoot: contextOverrides.projectRoot ?? process.cwd(),
         requestedBy: "mcp-client",
         userId: contextOverrides.userId,
+        chatAttachmentAccess: contextOverrides.chatAttachmentAccess === true,
         providerId: contextOverrides.providerId,
         model: contextOverrides.model,
         runtimeMode: contextOverrides.runtimeMode,

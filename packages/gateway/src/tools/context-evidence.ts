@@ -80,7 +80,7 @@ export class ContextEvidence {
     const reference = this.save(scope, full);
     // Explicit recovery pages are already bounded by read(). Rebudgeting them
     // would advance nextOffset past text the model never received.
-    if (toolName === "context.read") return { content: full, ...(reference ? { reference } : {}) };
+    if (toolName === "context.read" || toolName === "chat.attachment.read") return { content: full, ...(reference ? { reference } : {}) };
     if (!reference) {
       const notice = { available: false, recovery: "Inspect persisted tool calls with chat.traces; evidence storage unavailable or item exceeded its limit." };
       const envelope = { ok: result.ok, contextEvidence: notice, data: null as unknown };

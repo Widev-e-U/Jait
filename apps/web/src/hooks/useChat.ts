@@ -354,6 +354,7 @@ export type MessageSegment =
   | { type: 'thinking'; content: string }
   | { type: 'toolGroup'; callIds: string[] }
   | { type: 'error'; content: string }
+  | { type: 'terminal_notice'; content: string }
   /** A user message injected into a running turn via steering, anchored at the point it was received. */
   | {
       type: 'steering'
@@ -1300,6 +1301,10 @@ export function useChat(
             }
           }
         }
+      } else if (data.type === 'terminal_notice') {
+        if (typeof data.content !== 'string' || !ensureStreamingAssistant()) return
+        stream.push({ type: 'terminal_notice', content: data.content })
+        applyStreamSnapshot(true)
       } else if (data.type === 'steering') {
         // The gateway accepted this steer earlier and only now injected it, at
         // the current agent-loop round boundary. Promote the parked queue entry
@@ -1367,7 +1372,8 @@ export function useChat(
         const producedNothing =
           finalSnapshot.content.length === 0 &&
           finalSnapshot.thinking.length === 0 &&
-          finalSnapshot.toolCalls.length === 0
+          finalSnapshot.toolCalls.length === 0 &&
+          !finalSnapshot.segments.some(segment => segment.type === 'terminal_notice')
         setState(prev => {
           // Only signal completion if this was an active chat response, not the
           // tail of a history-only replay. The same guard protects the todo

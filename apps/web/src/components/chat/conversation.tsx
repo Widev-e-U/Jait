@@ -14,6 +14,7 @@ import { ChatBrowserView } from './chat-browser-view'
 import { ChatScreenShareView } from './chat-screen-share-view'
 import { findConversationBrowser } from '@/lib/conversation-browser'
 import { findConversationScreenShare } from '@/lib/conversation-screen-share'
+import { formatTerminalCommandNotice, TERMINAL_RECEIPT_PREFIX } from './terminal-command-notice'
 
 interface ConversationProps {
   variant?: 'assistant' | 'messenger'
@@ -446,7 +447,7 @@ export function groupTerminalReceipts(messages: ConversationProps['messageEstima
   for (let i = 0; i < (messages?.length ?? 0); i++) {
     const message = messages![i]
     const content = message?.content
-    if (message?.kind === 'system-notice' && typeof content === 'string' && content.startsWith('Background terminal result · ')) {
+    if (message?.kind === 'system-notice' && typeof content === 'string' && content.startsWith(TERMINAL_RECEIPT_PREFIX)) {
       if (start < 0) start = i
       const group = groups.get(start) ?? []
       group.push(content)
@@ -461,9 +462,9 @@ export function TerminalReceiptGroup({ receipts }: { receipts: string[] }) {
   const failed = receipts.filter(receipt => /\bfailed\b|\bcancelled\b/i.test(receipt)).length
   return (
     <details className="ml-auto max-w-[85%] py-1 text-xs text-muted-foreground">
-      <summary className="cursor-pointer text-right">{receipts.length} background terminal results{failed > 0 ? ` · ${failed} failed or cancelled` : ''}</summary>
+      <summary className="cursor-pointer text-right">{receipts.length} terminal command results{failed > 0 ? ` · ${failed} failed or cancelled` : ''}</summary>
       <ul className="mt-2 space-y-1 break-words text-right [overflow-wrap:anywhere]">
-        {receipts.map((receipt, index) => <li key={index}>{receipt}</li>)}
+        {receipts.map((receipt, index) => <li key={index}>{formatTerminalCommandNotice(receipt)}</li>)}
       </ul>
     </details>
   )

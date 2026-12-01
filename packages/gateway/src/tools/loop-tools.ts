@@ -1,5 +1,7 @@
+import type { ChatLoop } from "@jait/shared";
 import type { ToolContext, ToolDefinition, ToolResult } from "./contracts.js";
 import type { ChatLoopService } from "../services/chat-loops.js";
+import { publicLoopView } from "../services/loop-checks.js";
 
 const ACTIONS: Record<string, string> = { "loop.goal": "Loop goal set.", "loop.check": "Loop checked.", "loop.pause": "Loop paused.", "loop.resume": "Loop resumed." };
 const clip = (text: string, max = 240) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
@@ -8,23 +10,38 @@ const clip = (text: string, max = 240) => (text.length > max ? `${text.slice(0, 
 export function describeLoop(tool: string, loop: unknown): string {
   const action = ACTIONS[tool];
   if (!loop || typeof loop !== "object") return action ? `${action} No loop goal is set for this chat.` : "No loop goal is set for this chat.";
-  const state = loop as { goal?: string; criteria?: unknown[]; status?: string; iteration?: number; revision?: number; summary?: string; nextMessage?: string; evidence?: unknown[] };
+  const state = loop as { goal?: string; criteria?: unknown[]; milestones?: string[]; completedMilestones?: number; status?: string; iteration?: number; revision?: number; summary?: string; nextMessage?: string; evidence?: unknown[] };
   const lines = [
     `${action ? `${action} ` : ""}Status: ${state.status ?? "unknown"} · revision ${state.revision ?? 0} · turn ${state.iteration ?? 0}`,
     `Goal: ${clip(state.goal ?? "")}`,
     `Criteria: ${state.criteria?.length ?? 0} · evidence: ${state.evidence?.length ?? 0}`,
   ];
+  if (state.milestones?.length) {
+    const done = state.status === "completed" ? state.milestones.length : state.completedMilestones ?? 0;
+    const current = state.milestones[done];
+    lines.push(`Milestones: ${done}/${state.milestones.length} completed${current ? ` · Current: ${clip(current)}` : ""}`);
+  }
+  const checked = loop as { checks?: Array<{ hidden?: boolean }>; checkResults?: { passed: boolean; attempt: number; results: Array<{ passed: boolean }>; guard: { passed: boolean } } };
+  if (checked.checks?.length) {
+    const hidden = checked.checks.filter(check => check.hidden).length;
+    const last = checked.checkResults;
+    lines.push(`Gateway checks: ${checked.checks.length}${hidden ? ` (${hidden} hidden)` : ""}${last
+      ? ` · attempt ${last.attempt}: ${last.passed ? "passed" : `${last.results.filter(result => !result.passed).length} failed${last.guard.passed ? "" : ", protected test files changed"}`}`
+      : ""}`);
+  }
   if (state.summary) lines.push(`Progress: ${clip(state.summary)}`);
   if (state.nextMessage) lines.push(`Next: ${clip(state.nextMessage)}`);
   return lines.join("\n");
 }
 
 export function createLoopTools(service: ChatLoopService): ToolDefinition[] {
-  type LoopInput = { goal: string; criteria: string[]; executionCriteria?: number[]; revision: number; outcome: "continue" | "complete" | "waiting"; summary: string; nextMessage?: string; evidence?: string[]; waitForExecution?: { terminalId: string; executionId: string }; executionRefs?: Array<{ criterion: number; terminalId: string; executionId: string }> };
+  type LoopInput = { checks?: Array<{ command: string; criterion?: number; timeoutSeconds?: number }>; maxTurns?: number; steering?: "review" | "off";
+    goal: string; criteria: string[]; executionCriteria?: number[]; milestones?: string[]; completedMilestones?: number; revision: number; outcome: "continue" | "complete" | "waiting"; summary: string; nextMessage?: string; evidence?: string[]; waitForExecution?: { terminalId: string; executionId: string }; executionRefs?: Array<{ criterion: number; terminalId: string; executionId: string }> };
   const execute = (tool: string, run: (input: LoopInput, context: ToolContext) => unknown) => async (input: unknown, context: ToolContext): Promise<ToolResult> => {
     try {
       if (!context.userId || (context.threadId && context.threadId !== context.sessionId)) throw new Error("Loop tools require an authenticated chat; thread workers cannot start chat loops");
-      const data = await run(input as LoopInput, context);
+      // Hidden check commands never reach the model.
+      const data = publicLoopView((await run(input as LoopInput, context)) as ChatLoop | null);
       return { ok: true, message: describeLoop(tool, data), data };
     } catch (error) { return { ok: false, message: error instanceof Error ? error.message : "Loop operation failed" }; }
   };
@@ -32,34 +49,44 @@ export function createLoopTools(service: ChatLoopService): ToolDefinition[] {
   return [
     {
       ...base, name: "loop.goal", displayName: "Chat loop goal",
-      description: "Turn this chat into a persistent goal loop, only when the user requests autonomous continuation. Replaces the previous goal. Continues across chat completions until a real user.ask Q&A request, an explicit user stop, a provider error. Verified completion prompts a Q&A handoff instead of stopping automatically. For criteria that can be verified by a terminal command, set executionCriteria to their zero-based indices; completion then requires successful session-tracked execution references. Preserves existing tool consent and security scope. Routine completion notifications are muted.",
+      description: "Turn this chat into a persistent goal loop, only when the user requests autonomous continuation. Replaces the previous goal. Continues across chat completions until a real user.ask Q&A request, an explicit user stop, a provider error, or repeated unverified completion evidence. Verified completion prompts a Q&A handoff instead of stopping automatically. For criteria that can be verified by a terminal command, set executionCriteria to their zero-based indices; completion then requires successful session-tracked execution references. Preserves existing tool consent and security scope. Routine completion notifications are muted.",
       parameters: { type: "object", properties: {
         goal: { type: "string", minLength: 1, maxLength: 8000 },
         criteria: { type: "array", minItems: 1, maxItems: 20, items: { type: "string", minLength: 1, maxLength: 2000 } },
-        executionCriteria: { type: "array", maxItems: 20, description: "Zero-based indices of criteria requiring a successful tracked terminal execution at completion. Use only for criteria verifiable by a terminal command.", items: { type: "number" } },
+        milestones: { type: "array", minItems: 1, maxItems: 20, description: "Ordered checkpoints for tracking progress. Use short, concrete milestones. If omitted, the acceptance criteria become the milestones.", items: { type: "string", minLength: 1, maxLength: 2000 } },
+        executionCriteria: { type: "array", maxItems: 20, description: "Zero-based indices of criteria requiring a successful tracked terminal execution at completion. Prefer checks, which the gateway runs itself.", items: { type: "number" } },
+        checks: { type: "array", maxItems: 20, description: "Preferred for any criterion a command can verify (tests, typecheck, lint, a script). The gateway runs these itself, in the project directory, when completion is claimed; completion is accepted only if they all exit 0 and existing test files are unchanged. Use the project's real test commands; don't write checks that cannot fail.", items: { type: "object", required: ["command"], properties: {
+          command: { type: "string", minLength: 1, maxLength: 2000 },
+          criterion: { type: "integer", description: "Zero-based index of the acceptance criterion this check verifies." },
+          timeoutSeconds: { type: "integer", description: "Seconds, 1 to 3600. Default 600." },
+        } } },
+        maxTurns: { type: "integer", description: "Optional turn budget, 1 to 1000. The loop pauses when it is spent; the user can resume it." },
+        steering: { type: "string", enum: ["off", "review"], description: "Default off: you choose your own process. review: a small model inserts follow/verify/reassess guidance after every turn. Use review only if the user asks for it." },
       }, required: ["goal", "criteria"] },
-      execute: execute("loop.goal", (input, ctx) => service.goal(ctx.sessionId, input.goal, input.criteria, ctx.userId, input.executionCriteria)),
+      execute: execute("loop.goal", (input, ctx) => service.goalWithGuard(ctx.sessionId, input.goal, input.criteria, ctx.userId, input.executionCriteria, input.milestones,
+        { checks: input.checks, maxTurns: input.maxTurns, steering: input.steering, workspaceRoot: ctx.projectRoot, executionNodeId: ctx.executionNodeId })),
     },
     {
       ...base, name: "loop.status", displayName: "Chat loop status",
-      description: "Read this chat's loop goal, acceptance criteria, current revision, progress, next message and verification evidence.",
+      description: "Read this chat's loop goal, acceptance criteria, milestones, current revision, progress, next message and verification evidence.",
       parameters: { type: "object", properties: {} },
       execute: execute("loop.status", (_input, ctx) => service.get(ctx.sessionId, ctx.userId)),
     },
     {
       ...base, name: "loop.check", displayName: "Check loop goal",
-      description: "Evaluate the active goal before ending each turn. On continuation, report concrete new progress and supporting evidence, including integrated code, a passing focused regression, or a resolved blocker even if overall completion counts are unchanged. Distinguish provider capacity failures from work blockers. Continue with a concrete next message, wait for user input, or report verified completion with one evidence entry per criterion and then hand off through user.ask. Completion alone does not stop the loop. The waiting outcome requires a pending user.ask request; the gateway can also choose a brief automatic wait between turns. Pass the revision from loop.status; stale checks cannot restart a paused or changed goal. The gateway uses configured System One to review reported evidence, may reject completion, while review failures and repeated stalls do not pause continuation. Inspect the returned status and monitor.",
+      description: "Evaluate the active goal before ending each turn. On continuation, report concrete new progress and supporting evidence, including integrated code, a passing focused regression, or a resolved blocker even if overall completion counts are unchanged. Distinguish provider capacity failures from work blockers. Continue with a concrete next message, wait for user input, or report verified completion with one evidence entry per criterion and then hand off through user.ask. Completion alone does not stop the loop. The waiting outcome requires a pending user.ask request; the gateway can also choose a brief automatic wait between turns. Pass the revision from loop.status; stale checks cannot restart a paused or changed goal. The gateway uses configured System One to review reported evidence, may reject completion, and pauses automatic retries after two unsuccessful attempts on the same local source and evidence. Inspect the returned status and monitor.",
       parameters: { type: "object", properties: {
         waitForExecution: { type: "object", description: "With outcome=continue, wait for this tracked execution to settle before the next loop turn. Use only once independent work is exhausted.", required: ["terminalId", "executionId"], properties: {
           terminalId: { type: "string", minLength: 1, maxLength: 200 }, executionId: { type: "string", minLength: 1, maxLength: 200 },
         } },
         executionRefs: { type: "array", maxItems: 20, description: "Optional tracked terminal executions supporting criteria; criterion is the zero-based criterion index. Completion rejects missing or unsuccessful executions. A successful exit does not establish relevance or workspace freshness.", items: { type: "object", required: ["criterion", "terminalId", "executionId"], properties: { criterion: { type: "number" }, terminalId: { type: "string" }, executionId: { type: "string" } } } },
+        completedMilestones: { type: "integer", description: "Number of consecutive milestones finished from the start of the list, between zero and the total milestone count. Update it on every check as soon as a milestone is reached so the user sees current progress; omitting it keeps the previous count. The last milestone is completed only after an accepted completion check." },
         revision: { type: "number" }, outcome: { type: "string", enum: ["continue", "complete", "waiting"] },
         summary: { type: "string", minLength: 1, maxLength: 8000 },
         nextMessage: { type: "string", maxLength: 8000 },
         evidence: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 2000 } },
       }, required: ["revision", "outcome", "summary"] },
-      execute: execute("loop.check", (input, ctx) => service.checkMonitored(ctx.sessionId, input, ctx.userId, ctx.apiKeys, ctx.signal)),
+      execute: execute("loop.check", (input, ctx) => service.checkMonitored(ctx.sessionId, input, ctx.userId, ctx.apiKeys, ctx.signal, { runtimeMode: ctx.runtimeMode, projectRoot: ctx.projectRoot, executionNodeId: ctx.executionNodeId })),
     },
     {
       ...base, name: "loop.resume", displayName: "Resume chat loop",

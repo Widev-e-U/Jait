@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page, type WebSocketRoute } from '@playwright/test'
 import path from 'node:path'
 
 // The order saved by an earlier drag, made when only the first five projects were loaded.
@@ -21,6 +21,30 @@ async function openSidebar(page: Page, { order, touch = false }: { order?: strin
 async function loadSidebar(page: Page) {
   await page.evaluate(() => import('/src/e2e-fixtures/session-selector-show-more.tsx'))
 }
+
+test('archive confirmation has rounded corners and fits a mobile viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/src/e2e-fixtures/index.html?archive=1')
+  await loadSidebar(page)
+  await page.locator('[data-dnd-key="session:Personal chat-1"]').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Archive chat' }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Archive chat' })
+  await expect(dialog).toBeVisible()
+  const corners = await dialog.evaluate(element => {
+    const style = getComputedStyle(element)
+    return [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius]
+  })
+  expect(new Set(corners).size).toBe(1)
+  expect(parseFloat(corners[0]!)).toBeGreaterThan(0)
+  const bounds = (await dialog.boundingBox())!
+  expect(bounds.x).toBeGreaterThan(0)
+  expect(bounds.x + bounds.width).toBeLessThan(390)
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/archive-chat-rounded-modal.png'), animations: 'disabled' })
+
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toHaveCount(0)
+})
 
 test('Show more projects reveals older projects below the arranged ones', async ({ page }) => {
   await openSidebar(page, { order: savedOrder })
@@ -246,4 +270,62 @@ test('collapses nested subchats locally and with the sidebar controls', async ({
   await expect(collapse(projectParent)).toHaveAttribute('aria-expanded', 'true')
   await expect(grandchild).toBeVisible()
   await expect(personalChild).toBeVisible()
+})
+
+
+test('the mobile sidebar applies live events and catches up after being hidden', async ({ page }) => {
+  const sockets: WebSocketRoute[] = []
+  await page.routeWebSocket(url => url.searchParams.get('token')?.startsWith('fixture.') === true, socket => { sockets.push(socket) })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/src/e2e-fixtures/index.html?touch=1&live=1')
+  await loadSidebar(page)
+  await expect.poll(() => sockets.length).toBe(1)
+  await expect(projectRow(page, 'project-1')).toBeVisible()
+
+  const liveChat = await page.evaluate(async () => {
+    const fixture = await import('/src/e2e-fixtures/session-selector-show-more.tsx')
+    return fixture.renameProjectChat('Project chat-1', 'Release notes updated live')
+  })
+  sockets[0].send(JSON.stringify({ type: 'chat.updated', payload: { session: liveChat } }))
+  await expect(page.getByText('Release notes updated live')).toBeVisible()
+
+  const projectActivity = await page.evaluate(async () => {
+    const fixture = await import('/src/e2e-fixtures/session-selector-show-more.tsx')
+    return fixture.touchGatewayProject('project-2', '2026-07-01T08:00:00.000Z')
+  })
+  sockets[0].send(JSON.stringify({ type: 'project.activity', payload: projectActivity }))
+  await expect.poll(async () => (await projectIds(page))[0]).toBe('project-2')
+
+  await page.evaluate(async () => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    const fixture = await import('/src/e2e-fixtures/session-selector-show-more.tsx')
+    fixture.renameProjectChat('Project chat-2', 'Build review recovered on resume')
+  })
+  await expect(page.getByText('Build review recovered on resume')).toHaveCount(0)
+  await page.evaluate(async () => {
+    const fixture = await import('/src/e2e-fixtures/session-selector-show-more.tsx')
+    const snapshotReady = fixture.holdNextProjectIndex()
+    Reflect.deleteProperty(document, 'hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await snapshotReady
+  })
+  await expect.poll(() => sockets.length).toBe(2)
+
+  const newerChat = await page.evaluate(async () => {
+    const fixture = await import('/src/e2e-fixtures/session-selector-show-more.tsx')
+    return fixture.renameProjectChat('Project chat-1', 'Release notes finalized')
+  })
+  sockets[1].send(JSON.stringify({ type: 'chat.updated', payload: { session: newerChat } }))
+  await expect(page.getByText('Release notes finalized')).toBeVisible()
+  await page.evaluate(async () => {
+    const fixture = await import('/src/e2e-fixtures/session-selector-show-more.tsx')
+    fixture.releaseHeldProjectIndex()
+  })
+  await expect(page.getByText('Build review recovered on resume')).toBeVisible()
+  await expect(page.getByText('Release notes finalized')).toBeVisible()
+  await expect.poll(async () => (await projectIds(page))[0]).toBe('project-2')
+  await page.getByRole('complementary', { name: 'Projects and chats' }).screenshot({
+    path: path.resolve(__dirname, '../../.jait/shots/sidebar-live-sync.png'),
+  })
 })

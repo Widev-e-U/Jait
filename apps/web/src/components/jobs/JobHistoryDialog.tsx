@@ -82,7 +82,7 @@ export function JobHistoryDialog({ job, isOpen, onClose }: JobHistoryDialogProps
         aria-modal="true"
         aria-labelledby="job-history-dialog-title"
         data-testid="job-history-dialog"
-        className="flex h-[92dvh] w-full flex-col overflow-hidden border border-border bg-background text-foreground shadow-xl sm:h-auto sm:max-h-[90vh] sm:max-w-3xl sm:rounded-lg"
+        className="flex h-[92dvh] w-full flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-xl sm:h-auto sm:max-h-[90vh] sm:max-w-3xl"
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b px-4 py-3 sm:p-4">

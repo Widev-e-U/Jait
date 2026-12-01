@@ -67,6 +67,9 @@ export function normalizeMessageSegments(raw: unknown): MessageSegment[] {
     if (type === 'text' || type === 'thinking' || type === 'error') {
       const content = (seg as { content?: unknown }).content
       out.push({ type, content: typeof content === 'string' ? content : String(content ?? '') })
+    } else if (type === 'terminal_notice') {
+      const content = (seg as { content?: unknown }).content
+      if (typeof content === 'string' && content) out.push({ type, content })
     } else if (type === 'toolGroup') {
       const callIdsRaw = (seg as { callIds?: unknown }).callIds
       const callIds = Array.isArray(callIdsRaw)

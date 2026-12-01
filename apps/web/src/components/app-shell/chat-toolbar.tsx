@@ -6,10 +6,8 @@ import {
   FolderOpen,
   GitBranch,
   Globe,
-  ListChecks,
   PanelLeftClose,
   PanelLeftOpen,
-  ScrollText,
   Square,
   Terminal as TerminalIcon,
   X,
@@ -28,7 +26,6 @@ import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger , TooltipHint } from '@/components/ui/tooltip'
 import type { useAutomation } from '@/hooks/useAutomation'
 import type { ActiveProjectState } from '@/lib/active-project'
-import type { AutomationRepository } from '@/lib/automation-repositories'
 import { isMobileProjectTargetActive, type MobileProjectControlState, type MobileProjectTarget } from '@/lib/mobile-project-controls'
 import type { AppView } from '@/lib/app-view'
 import type { ViewMode } from '@/lib/view-mode'
@@ -46,7 +43,6 @@ interface ChatToolbarProps {
   previewOpen: boolean
   showArchitecture: boolean
   showDebugPanel: boolean
-  showManagerRepos: boolean
   showProject: boolean
   showSidebar: boolean
   showTerminal: boolean
@@ -54,12 +50,9 @@ interface ChatToolbarProps {
   viewMode: ViewMode
   onBackFromManagerThread: () => void
   onMobileProjectTargetAction: (target: MobileProjectTarget) => void
-  onOpenPlan: (repo: AutomationRepository) => void
-  onOpenStrategy: (repo: AutomationRepository) => void
   onToggleArchitecture: () => void
   onToggleDebugPanel: () => void
   onToggleEditor: () => void
-  onToggleManagerRepos: () => void
   onTogglePreview: () => void
   onToggleSidebar: () => void
   onToggleTerminal: () => void
@@ -77,7 +70,6 @@ export function ChatToolbar({
   previewOpen,
   showArchitecture,
   showDebugPanel,
-  showManagerRepos,
   showProject,
   showSidebar,
   showTerminal,
@@ -85,24 +77,22 @@ export function ChatToolbar({
   viewMode,
   onBackFromManagerThread,
   onMobileProjectTargetAction,
-  onOpenPlan,
-  onOpenStrategy,
   onToggleArchitecture,
   onToggleDebugPanel,
   onToggleEditor,
-  onToggleManagerRepos,
   onTogglePreview,
   onToggleSidebar,
   onToggleTerminal,
 }: ChatToolbarProps) {
   if (currentView !== 'chat' && currentView !== 'threads') return null
-  // Desktop developer controls are already available in the workspace.
-  // Only selected manager threads need this extra toolbar on desktop.
-  if (!isMobile && (viewMode !== 'manager' || !automation.selectedThread)) return null
+  // Threads only need this toolbar while a conversation is selected.
+  if (!isMobile && viewMode !== 'manager') return null
+  if ((!isMobile || currentView === 'threads') && !automation.selectedThread) return null
+  const hiddenOnMobile = isMobile && !compactManagerToolbar && viewMode !== 'manager'
 
   return (
     <div
-      className={`border-b bg-muted/30 px-2 sm:px-5 shrink-0 ${isMobile && !compactManagerToolbar ? 'hidden' : 'flex'} ${
+      className={`border-b bg-muted/30 px-2 sm:px-5 shrink-0 ${hiddenOnMobile ? 'hidden' : 'flex'} ${
         compactManagerToolbar
           ? 'min-h-[35px] items-center gap-1.5 py-2'
           : 'h-11 md:h-[35px] items-center gap-1 overflow-x-auto overflow-y-visible scrollbar-none'
@@ -304,59 +294,6 @@ export function ChatToolbar({
 
       {viewMode === 'manager' && (
         <>
-          {automation.selectedThread ? null : (
-            <>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant={showManagerRepos ? 'secondary' : 'ghost'}
-                    size="sm"
-                    className="h-6 text-xs px-2 shrink-0"
-                    onClick={onToggleManagerRepos}
-                  >
-                    {showManagerRepos
-                      ? <PanelLeftClose className={`h-3 w-3 mr-1${isMobile ? ' rotate-90' : ''}`} />
-                      : <PanelLeftOpen className={`h-3 w-3 mr-1${isMobile ? ' rotate-90' : ''}`} />
-                    }
-                    Repositories
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">Toggle repositories panel</TooltipContent>
-              </Tooltip>
-              {automation.selectedRepo && automation.selectedRepo.source === 'local' && (
-                <>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-6 text-xs px-2 shrink-0"
-                        onClick={() => onOpenStrategy(automation.selectedRepo!)}
-                      >
-                        <ScrollText className="h-3 w-3 mr-1" />
-                        Strategy
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom">Open repository strategy</TooltipContent>
-                  </Tooltip>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-6 text-xs px-2 shrink-0"
-                        onClick={() => onOpenPlan(automation.selectedRepo!)}
-                      >
-                        <ListChecks className="h-3 w-3 mr-1" />
-                        Todos
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom">Open todo plan</TooltipContent>
-                  </Tooltip>
-                </>
-              )}
-            </>
-          )}
           {!(isMobile && automation.selectedThread) && <div className="flex-1" />}
           {automation.selectedThread ? (
             <div className={isMobile ? 'flex min-w-0 flex-1 items-center gap-1.5' : 'flex min-w-0 items-center gap-2 shrink-0'}>

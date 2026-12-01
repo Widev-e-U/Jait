@@ -1,19 +1,11 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import { FolderGit2, MessagesSquare } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { MessagesSquare } from 'lucide-react'
 
 import { TeamChatsPanel } from './team-chats-panel'
 import { Button } from '@/components/ui/button'
 import { AppNavigationSidebar } from '@/components/app-shell/app-navigation-sidebar'
-import type { SidebarAccount } from '@/components/app-shell/mode-sidebar'
+import type { ModeSidebarItem, SidebarAccount } from '@/components/app-shell/mode-sidebar'
 import type { AppView, ManagerPage } from '@/lib/app-view'
-
-export type ManagerSidebarSection = 'threads' | 'repositories'
-
-const ManagerSidebarContext = createContext<ManagerSidebarSection>('threads')
-
-export function useManagerSidebarSection() {
-  return useContext(ManagerSidebarContext)
-}
 
 interface ManagerModeProps {
   currentPage: ManagerPage
@@ -21,10 +13,11 @@ interface ManagerModeProps {
   isMobile: boolean
   children: ReactNode
   account: SidebarAccount
+  threadSidebarItems?: ModeSidebarItem[]
+  repositoriesPanel?: ReactNode
 }
 
-export function ManagerMode({ currentPage, onPageChange, isMobile, children, account }: ManagerModeProps) {
-  const [section, setSection] = useState<ManagerSidebarSection>('threads')
+export function ManagerMode({ currentPage, onPageChange, isMobile, children, account, threadSidebarItems, repositoriesPanel }: ManagerModeProps) {
 
   const readTeamChatsParam = () => {
     if (typeof window === 'undefined' || !window.location) return false
@@ -61,30 +54,29 @@ export function ManagerMode({ currentPage, onPageChange, isMobile, children, acc
     onPageChange(page)
   }
 
-  const toggleRepositories = () => setSection((current) => current === 'repositories' ? 'threads' : 'repositories')
-
   return (
-    <ManagerSidebarContext.Provider value={section}>
-      <main className="flex min-h-0 flex-1">
-        {!isMobile && (
-          <AppNavigationSidebar
-            account={account}
-            currentView={currentPage}
-            onNavigate={navigate}
-            items={currentPage === 'threads' ? [
-              { id: 'repositories', label: 'Repositories', description: 'Browse connected repositories', icon: FolderGit2, active: section === 'repositories', onSelect: toggleRepositories },
-            ] : [{ id: 'team-chats', label: 'Team Chats', description: 'Browse and create team chats', icon: MessagesSquare, active: teamChats, onSelect: openTeamChats }]}
-            onOpenSettings={() => onPageChange('settings')}
-          />
-        )}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {isMobile && currentPage === 'agents' && <nav className="flex shrink-0 gap-2 border-b p-2" aria-label="Agents panels"><Button size="sm" variant={!teamChats ? 'secondary' : 'ghost'} onClick={() => navigate('agents')}>Agents</Button><Button size="sm" variant={teamChats ? 'secondary' : 'ghost'} onClick={openTeamChats}>Team Chats</Button></nav>}
-          <div className="relative flex min-h-0 min-w-0 flex-1">
-            {!(isMobile && currentPage === 'agents' && teamChats) && <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>}
-            {currentPage === 'agents' && teamChats && <TeamChatsPanel isMobile={isMobile} onHide={hideTeamChats} />}
-          </div>
+    <main className="flex min-h-0 flex-1">
+      {!isMobile && (
+        <AppNavigationSidebar
+          account={account}
+          currentView={currentPage}
+          onNavigate={navigate}
+          items={currentPage === 'threads' ? threadSidebarItems : [{ id: 'team-chats', label: 'Team Chats', description: 'Browse and create team chats', icon: MessagesSquare, active: teamChats, onSelect: openTeamChats }]}
+          onOpenSettings={() => onPageChange('settings')}
+        />
+      )}
+      {!isMobile && currentPage === 'threads' && repositoriesPanel && (
+        <aside aria-label="Repositories" className="flex w-64 shrink-0 flex-col overflow-hidden border-r bg-background">
+          {repositoriesPanel}
+        </aside>
+      )}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {isMobile && currentPage === 'agents' && <nav className="flex shrink-0 gap-2 border-b p-2" aria-label="Agents panels"><Button size="sm" variant={!teamChats ? 'secondary' : 'ghost'} onClick={() => navigate('agents')}>Agents</Button><Button size="sm" variant={teamChats ? 'secondary' : 'ghost'} onClick={openTeamChats}>Team Chats</Button></nav>}
+        <div className="relative flex min-h-0 min-w-0 flex-1">
+          {!(isMobile && currentPage === 'agents' && teamChats) && <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>}
+          {currentPage === 'agents' && teamChats && <TeamChatsPanel isMobile={isMobile} onHide={hideTeamChats} />}
         </div>
-      </main>
-    </ManagerSidebarContext.Provider>
+      </div>
+    </main>
   )
 }

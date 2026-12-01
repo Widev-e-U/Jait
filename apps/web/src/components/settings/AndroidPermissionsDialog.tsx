@@ -53,7 +53,7 @@ export function AndroidPermissionsDialog() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild><Button variant="outline">Manage permissions</Button></DialogTrigger>
-      <DialogContent className="max-h-[85dvh] w-[calc(100%-2rem)] overflow-y-auto rounded-lg p-4 sm:p-6">
+      <DialogContent className="max-h-[85dvh] w-[calc(100%-2rem)] overflow-y-auto p-4 sm:p-6">
         <DialogHeader className="pr-7 text-left">
           <DialogTitle>Android permissions</DialogTitle>
           <DialogDescription>Choose which features Jait can use on this device.</DialogDescription>

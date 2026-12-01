@@ -1,7 +1,10 @@
+import { grantChatAttachmentAccess } from "../security/chat-attachment-access.js";
+import { chatAttachmentPreview } from "../tools/chat-attachment-tools.js";
 import { getInternalChatRequestHeaders } from "../services/internal-chat-request.js";
 import { ProviderSteeringDispatcher } from "../providers/steering-dispatcher.js";
 import type { SteeringMessage } from "../tools/agent-loop.js";
 import { ChatLoopService, chatLoopInstructions } from "../services/chat-loops.js";
+import { terminalCheckRunner } from "../services/loop-checks.js";
 import type { UserQuestionService } from "../services/user-questions.js";
 import { backgroundWaitKey, sessionWaits } from "../services/session-waits.js";
 import { resolveThreadSelectionDefaults } from "../services/thread-defaults.js";
@@ -1072,30 +1075,21 @@ function parseUserDisplaySegments(raw: unknown): Array<
   return segments.length > 0 ? segments : undefined;
 }
 
-function decodeUploadedAttachmentData(data: string): string {
-  const payload = data.startsWith("data:") ? data.split(",")[1] ?? "" : data;
-  return Buffer.from(payload, "base64").toString("utf-8");
-}
-
 function buildUploadedAttachmentPromptBlock(
   attachments: Array<{ name: string; mimeType: string; data: string }>,
+  recoverable: boolean,
 ): string | null {
-  const sections = attachments.flatMap((attachment) => {
-    if (attachment.mimeType.startsWith("image/")) return [];
-    const decoded = decodeUploadedAttachmentData(attachment.data);
-    const truncated = decoded.length > 20_000;
-    return [
-      `[File: ${attachment.name} (${attachment.mimeType})]\n${decoded.slice(0, 20_000)}${truncated ? "\n[truncated]" : ""}`,
-    ];
-  });
+  const sections = attachments.filter(attachment => !attachment.mimeType.startsWith("image/"))
+    .map(attachment => chatAttachmentPreview(attachment, recoverable));
   return sections.length > 0 ? `Uploaded file attachments:\n\n${sections.join("\n\n")}` : null;
 }
 
 function appendUploadedAttachmentPromptBlock(
   content: string,
   attachments: Array<{ name: string; mimeType: string; data: string }>,
+  recoverable = true,
 ): string {
-  const block = buildUploadedAttachmentPromptBlock(attachments);
+  const block = buildUploadedAttachmentPromptBlock(attachments, recoverable);
   if (!block) return content;
   return content.trim() ? `${content}\n\n${block}` : block;
 }
@@ -1256,10 +1250,14 @@ interface StreamingAccumulator {
     | { type: "toolGroup"; callIds: string[] }
     | { type: "steering"; content: string; displayContent?: string; attachments?: SteeringAttachment[] }
     | { type: "error"; content: string }
+    | { type: "terminal_notice"; content: string }
   >;
   thinking: string;
 }
 const sessionStreamingState = new Map<string, StreamingAccumulator>();
+const activeTerminalNoticeWriters = new Map<string, (content: string) => boolean>();
+// The system row remains available to loop context and execution diagnostics.
+const INLINE_TERMINAL_RECEIPT = '"inline-terminal-receipt"';
 const activePersonaOwners = new Map<string, string>();
 
 export function getAgentSessionRuntime(sessionId: string): { running: boolean } {
@@ -1473,12 +1471,16 @@ function rollbackAccumulator(
   if (acc.content.length > targetContent) {
     acc.content = acc.content.slice(0, targetContent);
   }
-  const capped = targetSegments < acc.segments.length
-    ? acc.segments.slice(0, targetSegments)
-    : acc.segments;
   let remaining = targetContent;
+  let remainingSegments = targetSegments;
   const rebuilt: StreamingAccumulator["segments"] = [];
-  for (const seg of capped) {
+  for (const seg of acc.segments) {
+    // Terminal completions belong to the chat, even when generation is retried.
+    if (seg.type === "terminal_notice") {
+      rebuilt.push(seg);
+      continue;
+    }
+    if (remainingSegments-- <= 0) continue;
     if (seg.type !== "text") {
       rebuilt.push(seg);
       continue;
@@ -1802,6 +1804,7 @@ type StreamEvent =
   | { type: "request"; turnId?: string; authorUserId?: string; persona?: PersonaChatSnapshot; content: string; provider: string; model?: string; mode: string; runtimeMode?: string; attachmentCount?: number; queuedMessageId?: string; systemNotice?: boolean; noticeText?: string; displaySegments?: ReturnType<typeof parseUserDisplaySegments> }
   | { type: "token"; content: string }
   | { type: "thinking"; content: string }
+  | { type: "terminal_notice"; content: string }
   | { type: "tool_call_delta"; call_id: string; index: number; name_delta?: string; args_delta?: string }
   | { type: "tool_start"; tool: string; args: unknown; call_id: string; parent_call_id?: string }
   | { type: "tool_output"; call_id: string; content: string }
@@ -2276,7 +2279,11 @@ function writeMessageContextMetadata(db: JaitDB, messageId: string, contextFlow?
  * turn, is a real bubble and must keep its slot.
  */
 function visiblePersistedRows(sessionId: string, excludeMessageId?: string) {
-  const visibleRows = and(eq(messagesTable.sessionId, sessionId), ne(messagesTable.role, "tool"));
+  const visibleRows = and(
+    eq(messagesTable.sessionId, sessionId),
+    ne(messagesTable.role, "tool"),
+    sql`not (${messagesTable.role} = 'system' and coalesce(${messagesTable.segments}, '') = ${INLINE_TERMINAL_RECEIPT})`,
+  );
   return excludeMessageId
     ? and(visibleRows, ne(messagesTable.id, excludeMessageId))
     : visibleRows;
@@ -2647,7 +2654,7 @@ function upsertAssistantCheckpoint(
     return messageId;
   } catch (err) {
     _appRef?.log.error(err, "Failed to upsert assistant checkpoint");
-    return existingId ?? "";
+    return "";
   }
 }
 
@@ -2805,6 +2812,8 @@ export function registerChatRoutes(
   if (!sessionStateService && db) sessionStateService = new SessionStateService(db);
 
   if (!chatLoops && sessionService && userService && sessionStateService) chatLoops = new ChatLoopService(sessionService, ws);
+  // Goal checks run through the consent-aware executor, like plan-run command gates.
+  if (chatLoops && toolExecutor) chatLoops.setCheckRunner(terminalCheckRunner(toolExecutor, () => `loop-check-${randomUUID()}`));
   if (chatLoops && toolRegistry) {
     for (const tool of createLoopTools(chatLoops)) {
       if (!toolRegistry.get(tool.name)) toolRegistry.register(tool);
@@ -2850,44 +2859,25 @@ export function registerChatRoutes(
     const userId = parent.userId;
     backgroundCommandMonitor.delegateExecutions(sessionId, ({ terminalId, executionId }) => {
       try {
-        const watcher = sessions.create({
-          userId, projectId: parent.projectId, projectPath: parent.projectPath ?? undefined,
-          name: `Background terminal · ${parent.name?.trim() || "Chat"}`,
-          metadata: { backgroundExecution: { parentSessionId: sessionId, terminalId, executionId } },
-        });
-        const watcherWaitKey = `background-watcher:${watcher.id}`;
         const parentWaitKey = `background-execution:${executionId}`;
         const reference = `terminal ${terminalId}, execution ${executionId}`;
-        persistMessage(watcher.id, "system", `Watching ${reference} from chat ${sessionId}.`);
-        sessionWaits.raise({ kind: "background", key: watcherWaitKey, sessionId: watcher.id, detail: reference });
         sessionWaits.raise({ kind: "background", key: parentWaitKey, sessionId, blocking: false, detail: reference });
         const wait = sessionWaits.get(backgroundWaitKey(terminalId));
         if (wait?.sessionId === sessionId) sessionWaits.clear(wait.key);
-        ws?.broadcastToUser(userId, {
-          type: "chat.created", sessionId: "", timestamp: watcher.createdAt,
-          payload: { projectId: watcher.projectId, session: watcher },
-        });
         return (result) => {
-          sessionWaits.clear(watcherWaitKey);
           sessionWaits.clear(parentWaitKey);
           const status = result ? formatBackgroundCommandNotice(result) : "Background terminal cancelled or its watcher closed";
           if (sessions.getById(sessionId, userId)?.status === "active") {
-            persistMessage(sessionId, "system", `${loopTerminalReceiptPrefix}${status} · ${reference}.`);
+            const content = `${loopTerminalReceiptPrefix}${status} · ${reference}.`;
+            const inline = activeTerminalNoticeWriters.get(sessionId)?.(content);
+            persistMessage(sessionId, "system", content, undefined, inline ? INLINE_TERMINAL_RECEIPT : undefined);
             const loop = chatLoops?.get(sessionId);
             if (loop?.status === "running") wakeLoop(sessionId);
             else if (!loop && result) void deliverCommandCompletion({ ...result, executionId });
           }
-          if (sessions.getById(watcher.id, userId)?.status === "active") {
-            persistMessage(watcher.id, "system", `${status} · ${reference}.`);
-            sessions.archive(watcher.id, userId);
-            ws?.broadcastToUser(userId, {
-              type: "chat.archived", sessionId: "", timestamp: new Date().toISOString(),
-              payload: { projectId: watcher.projectId, sessionId: watcher.id },
-            });
-          }
         };
       } catch (error) {
-        app.log.error({ error, sessionId, terminalId }, "Failed to create background terminal watcher");
+        app.log.error({ error, sessionId, terminalId }, "Failed to track background terminal execution");
       }
     }, executionFilter);
   }
@@ -3015,6 +3005,24 @@ export function registerChatRoutes(
     if (!chatLoops || !body || !["pause", "resume"].includes(body.action as string)) return reply.status(400).send({ error: "VALIDATION_ERROR" });
     try { return { loop: chatLoops.control(sessionId, body.action as "pause" | "resume", user.id) }; }
     catch (error) { return reply.status(409).send({ error: "LOOP_CONFLICT", details: error instanceof Error ? error.message : "Cannot update loop" }); }
+  });
+  // User-defined goal checks. Hidden checks are run at completion but never disclosed to the model.
+  app.put("/api/sessions/:sessionId/loop/checks", async (request, reply) => {
+    const user = await requireAuth(request, reply, config.jwtSecret);
+    if (!user) return;
+    const { sessionId } = request.params as { sessionId: string };
+    if (!sessionService?.getById(sessionId, user.id)) return reply.status(404).send({ error: "NOT_FOUND" });
+    const body = request.body as { checks?: unknown } | null;
+    const checks = body?.checks;
+    if (!chatLoops || !Array.isArray(checks) || checks.length > 20 || checks.some(check => !check || typeof check !== "object"
+      || typeof (check as { command?: unknown }).command !== "string")) return reply.status(400).send({ error: "VALIDATION_ERROR" });
+    const inputs = checks.map(check => {
+      const { command, criterion, hidden, timeoutSeconds } = check as Record<string, unknown>;
+      return { command: command as string, ...(typeof criterion === "number" ? { criterion } : {}),
+        ...(hidden === true ? { hidden: true } : {}), ...(typeof timeoutSeconds === "number" ? { timeoutSeconds } : {}) };
+    });
+    try { return { loop: await chatLoops.setUserChecks(sessionId, inputs, user.id) }; }
+    catch (error) { return reply.status(409).send({ error: "LOOP_CONFLICT", details: error instanceof Error ? error.message : "Cannot update checks" }); }
   });
 
   // Store refs for persistence from extracted functions
@@ -3841,6 +3849,7 @@ export function registerChatRoutes(
       projectRoot: wsRoot,
       runtimeMode,
     });
+    grantChatAttachmentAccess(mcpServers, config.jwtSecret, sessionId, authUser.id, wsRoot);
 
     const startPromise = (async () => {
       const providerSession = await cliProvider.startSession({
@@ -4363,11 +4372,7 @@ export function registerChatRoutes(
           const dataUrl = att.data.startsWith("data:") ? att.data : `data:${att.mimeType};base64,${att.data}`;
           contentParts.push({ type: "image_url", image_url: { url: dataUrl, detail: "auto" } });
         } else {
-          // Text/code file — decode and include as text
-          const decoded = att.data.startsWith("data:")
-            ? Buffer.from(att.data.split(",")[1] ?? "", "base64").toString("utf-8")
-            : Buffer.from(att.data, "base64").toString("utf-8");
-          contentParts.push({ type: "text", text: `[File: ${att.name}]\n${decoded}` });
+          contentParts.push({ type: "text", text: chatAttachmentPreview(att) });
         }
       }
       history.push({ role: "user", content: contentParts as unknown as string, segments: displaySegments, persona });
@@ -4432,8 +4437,8 @@ export function registerChatRoutes(
       toolCalls?: string,
       segments?: string,
       thinking?: string,
-    ): void {
-      if (!db) return;
+    ): boolean {
+      if (!db) return false;
       const id = upsertAssistantCheckpoint(
         db,
         sessionId,
@@ -4449,6 +4454,7 @@ export function registerChatRoutes(
         assistantCheckpointId = id;
         activeAssistantCheckpointIds.set(sessionId, id);
       }
+      return Boolean(id);
     }
 
     // ── Crash-safe *time-based* streaming checkpoint ──
@@ -4546,6 +4552,21 @@ export function registerChatRoutes(
         try { writeSseChunk(reply, data); } catch { clientDisconnected = true; }
       }
     };
+    activeTerminalNoticeWriters.set(sessionId, (content) => {
+      const acc = sessionStreamingState.get(sessionId);
+      if (!acc || assistantTurnPersisted || loopPersisted) return false;
+      const notice = { type: "terminal_notice", content } as const;
+      acc.segments.push(notice);
+      // Save the anchor before marking the standalone receipt as hidden.
+      const toolCalls = acc.toolCalls.length ? JSON.stringify(acc.toolCalls) : undefined;
+      if (!persistAssistantMessage(acc.content, toolCalls, JSON.stringify(acc.segments), acc.thinking || undefined)) {
+        acc.segments.pop();
+        return false;
+      }
+      safeWrite(`data: ${JSON.stringify(notice)}\n\n`);
+      emitToSubscribers(sessionId, notice);
+      return true;
+    });
     let keepalive: ReturnType<typeof setInterval> | null = null;
     let unregisterInterventionResume: (() => void) | null = null;
     try {
@@ -4785,6 +4806,7 @@ export function registerChatRoutes(
           projectRoot: cliWsRoot,
           runtimeMode,
         });
+        grantChatAttachmentAccess(mcpServers, config.jwtSecret, sessionId, authUser.id, cliWsRoot);
 
         // ── Reuse an existing CLI session if one is alive for this Jait session ──
         // A pre-warm started while the user was typing may still be spawning
@@ -5224,7 +5246,7 @@ export function registerChatRoutes(
           steering,
           (message, pending) => cliProvider!.steerTurn?.(
             providerSessionId,
-            appendUploadedAttachmentPromptBlock(message, pending.attachments ?? []),
+            appendUploadedAttachmentPromptBlock(message, pending.attachments ?? [], false),
             undefined,
             (pending.attachments ?? []).filter(item => item.mimeType.startsWith("image/")),
           ) ?? Promise.resolve(false),
@@ -5397,7 +5419,7 @@ export function registerChatRoutes(
 
           for (const pending of steered) recordSteering(pending);
           const steerContent = steered
-            .map(m => appendUploadedAttachmentPromptBlock(`[STEERING] ${m.message}`, m.attachments ?? []))
+            .map(m => appendUploadedAttachmentPromptBlock(`[STEERING] ${m.message}`, m.attachments ?? [], false))
             .join("\n\n");
           const steerImages = steered.flatMap(m => (m.attachments ?? []).filter(item => item.mimeType.startsWith("image/")));
           app.log.info(`[chat/cli] Steering follow-up for session ${sessionId}: ${steerContent.slice(0, 100)}`);
@@ -5737,11 +5759,15 @@ export function registerChatRoutes(
         if (syntheticToolCalls.length > 0) {
           partialToolCalls = [...syntheticToolCalls.map((call) => ({ ...call })), ...partialToolCalls];
         }
+        const accumulatedSegments = sessionStreamingState.get(sessionId)?.segments;
         const resultSegments = result.segments.length > 0 ? [...result.segments] : [];
         if (syntheticToolCalls.length > 0) {
           resultSegments.unshift({ type: "toolGroup", callIds: syntheticToolCalls.map((call) => call.callId) });
         }
-        resultSegmentsJson = resultSegments.length > 0 ? JSON.stringify(resultSegments) : undefined;
+        const finalSegments = accumulatedSegments?.some(segment => segment.type === "terminal_notice")
+          ? accumulatedSegments
+          : resultSegments;
+        resultSegmentsJson = finalSegments.length > 0 ? JSON.stringify(finalSegments) : undefined;
         hitMaxRounds = result.hitMaxRounds;
         // The loop swallows user aborts and returns partial results, so the
         // catch below never runs for a cancelled turn. Mirror the flag here so
@@ -5955,6 +5981,7 @@ export function registerChatRoutes(
       // stray assistant row for a turn that is already over.
       if (keepalive) clearInterval(keepalive);
       streamDirtyHooks.delete(sessionId);
+      activeTerminalNoticeWriters.delete(sessionId);
       if (streamCheckpointDebounce) {
         clearTimeout(streamCheckpointDebounce);
         streamCheckpointDebounce = null;
@@ -5985,8 +6012,10 @@ export function registerChatRoutes(
     // turn-finalisation work, or the client would never see its `done` event.
     try {
       sessionService?.touch(sessionId);
+      const completedProjectId = sessionService?.getById(sessionId)?.projectId;
+      if (completedProjectId) projectService?.touch(completedProjectId);
     } catch (error) {
-      app.log.error({ error, sessionId }, "Failed to touch session on turn end");
+      app.log.error({ error, sessionId }, "Failed to record chat activity on turn end");
     }
     const completedSession = publishChatActivity(sessionId, authUser.id);
 
@@ -6080,6 +6109,12 @@ export function registerChatRoutes(
     }
     const loopAtEnd = isGoalLoopTurn ? chatLoops?.finishTurn(sessionId, turnErrorMessage ?? loopErrorMessage ?? undefined, turnCancelledOrErrored, performance.now() - loopTurnStartedAt, fullContent) : null;
     if (loopAtEnd?.status === "error") notifyLoopAttention(sessionId, "Loop stopped", loopAtEnd.summary);
+    if (loopAtEnd?.status === "paused" && loopAtEnd.completionRetry?.paused && loopAtEnd.checkedIteration === loopAtEnd.iteration - 1) {
+      notifyLoopAttention(sessionId, "Loop verification paused", loopAtEnd.summary);
+    }
+    if (loopAtEnd?.status === "paused" && !turnCancelledOrErrored && loopAtEnd.summary.startsWith("Turn budget spent")) {
+      notifyLoopAttention(sessionId, "Loop turn budget spent", loopAtEnd.summary);
+    }
     if (loopAtEnd?.status === "waiting" && !sessionWaits.list(sessionId).some(wait => wait.kind === "question")) {
       notifyLoopAttention(sessionId, "Loop needs your answer", loopAtEnd.summary);
     }

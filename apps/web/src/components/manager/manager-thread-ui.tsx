@@ -8,6 +8,7 @@ import {
   ListChecks,
   Loader2 as SpinnerIcon,
   Monitor,
+  MoreHorizontal,
   Pause,
   Plus,
   ScrollText,
@@ -236,7 +237,6 @@ export function ManagerRepoPicker({
 interface ManagerRepositoryPanelProps {
   repositories: AutomationRepository[]
   selectedRepoId: string | null
-  isMobile?: boolean
   getRuntimeInfo: (repo: AutomationRepository) => RepositoryRuntimeInfo
   onSelect: (repoId: string) => void
   onAddRepository: () => void
@@ -248,7 +248,6 @@ interface ManagerRepositoryPanelProps {
 export function ManagerRepositoryPanel({
   repositories,
   selectedRepoId,
-  isMobile = false,
   getRuntimeInfo,
   onSelect,
   onAddRepository,
@@ -257,22 +256,22 @@ export function ManagerRepositoryPanel({
   onOpenPlan,
 }: ManagerRepositoryPanelProps) {
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex h-[35px] items-center justify-between border-b px-3">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center justify-between border-b px-3 py-1">
         <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
           Repositories
         </span>
         <Button
           variant="ghost"
           size="sm"
-          className="h-6 gap-1.5 px-2 text-xs"
+          className="h-10 gap-1.5 px-2 text-xs"
           onClick={onAddRepository}
         >
           <Plus className="h-3 w-3" />
           Add
         </Button>
       </div>
-      <div className={isMobile ? 'flex-1 overflow-y-auto p-1.5 space-y-0.5' : 'flex-1 overflow-y-auto p-2 space-y-1'}>
+      <div className="flex-1 space-y-1 overflow-y-auto p-2">
         {repositories.length === 0 ? (
           <p className="py-4 text-center text-xs text-muted-foreground">
             No repositories yet.
@@ -285,82 +284,52 @@ export function ManagerRepositoryPanel({
           repositories.map((repo) => {
             const runtime = getRuntimeInfo(repo)
             return (
-              <div
-                role="button"
-                tabIndex={0}
-                key={repo.id}
-                className={`flex w-full items-start gap-2 px-2 py-1.5 text-left transition-colors ${
-                  isMobile ? 'cursor-pointer rounded-md text-sm' : 'rounded-lg text-xs'
-                } ${
-                  selectedRepoId === repo.id
-                    ? isMobile
-                      ? 'bg-secondary text-secondary-foreground'
-                      : 'bg-primary/10 text-primary'
-                    : isMobile
-                      ? 'hover:bg-muted/50'
-                      : 'hover:bg-muted'
-                }`}
-                onClick={() => onSelect(repo.id)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault()
-                    onSelect(repo.id)
-                  }
-                }}
-              >
-                <FolderOpen className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <div className={isMobile ? 'truncate text-xs font-medium' : 'truncate font-medium'}>{repo.name}</div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-1">
-                    <span className="text-2xs text-muted-foreground">{repo.defaultBranch}</span>
-                    {repo.source === 'shared' && (
-                      <Badge variant="outline" className="h-4 shrink-0 px-1 py-0 text-2xs">
-                        Shared
-                      </Badge>
-                    )}
+              <div key={repo.id} className={`flex items-center rounded-lg ${
+                selectedRepoId === repo.id ? 'bg-secondary text-secondary-foreground' : 'hover:bg-muted/50'
+              }`}>
+                <button
+                  type="button"
+                  aria-pressed={selectedRepoId === repo.id}
+                  className="flex min-w-0 flex-1 items-start gap-2 rounded-lg px-2 py-2 text-left text-xs focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                  onClick={() => onSelect(repo.id)}
+                >
+                  <FolderOpen className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium">{repo.name}</div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                      <span className="text-2xs text-muted-foreground">{repo.defaultBranch}</span>
+                      {repo.source === 'shared' && (
+                        <Badge variant="outline" className="h-4 shrink-0 px-1 py-0 text-2xs">
+                          Shared
+                        </Badge>
+                      )}
+                    </div>
+                    <ManagerRepoRuntimeMeta runtime={runtime} className="mt-1" />
                   </div>
-                  <ManagerRepoRuntimeMeta runtime={runtime} className="mt-1" />
-                </div>
-                <div className="mt-0.5 flex shrink-0 flex-col gap-0.5">
-                  <TooltipHint content="Strategy">
-                  <button
-                    type="button" aria-label="Strategy"
-                    className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-primary"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      onOpenStrategy(repo)
-                    }}
-                  >
-                    <ScrollText className="h-3 w-3" />
-                  </button>
-                  </TooltipHint>
-                  <TooltipHint content="Plans">
-                  <button
-                    type="button" aria-label="Plans"
-                    className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-primary"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      onOpenPlan(repo)
-                    }}
-                  >
-                    <ListChecks className="h-3 w-3" />
-                  </button>
-                  </TooltipHint>
-                  {repo.source === 'local' && (
-                    <TooltipHint content="Remove">
-                    <button
-                      type="button" aria-label="Remove"
-                      className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-destructive"
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        onRemoveRepository(repo.id)
-                      }}
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                    </TooltipHint>
-                  )}
-                </div>
+                </button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon" className="mr-0.5 shrink-0 sm:h-11 sm:w-11 [&_svg]:size-5" aria-label={`Actions for ${repo.name}`}>
+                      <MoreHorizontal />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="z-[62] min-w-40">
+                    <DropdownMenuItem className="min-h-10" onSelect={() => onOpenStrategy(repo)}>
+                      <ScrollText className="mr-2 h-4 w-4" /> Strategy
+                    </DropdownMenuItem>
+                    <DropdownMenuItem className="min-h-10" onSelect={() => onOpenPlan(repo)}>
+                      <ListChecks className="mr-2 h-4 w-4" /> Plans
+                    </DropdownMenuItem>
+                    {repo.source === 'local' && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem className="min-h-10 text-destructive focus:text-destructive" onSelect={() => onRemoveRepository(repo.id)}>
+                          <Trash2 className="mr-2 h-4 w-4" /> Remove repository
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
             )
           })

@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location('retention', ROOT / 'scripts/artifact-retention.py')
+r = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(r)
+
+
+class RetentionTests(unittest.TestCase):
+    def setUp(self):
+        base = ROOT / '.jait/artifacts/retention-tests'
+        base.mkdir(parents=True, exist_ok=True)
+        self.root = Path(tempfile.mkdtemp(prefix='case-', dir=base))
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def file(self, path, text='generated'):
+        p = self.root / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+        return p
+
+    def age(self):
+        old = time.time() - 10 * 86400
+        for base, dirs, files in os.walk(self.root, topdown=False):
+            for name in files + dirs:
+                os.utime(Path(base) / name, (old, old), follow_symlinks=False)
+        os.utime(self.root, (old, old))
+
+    def cache(self, name):
+        self.file(name + '/.rustc_info.json', json.dumps({'rustc_fingerprint': 42}))
+        for item in ['.cargo-lock', 'deps/output', '.fingerprint/hash']:
+            self.file(name + '/debug/' + item)
+        return self.root / name / 'debug'
+
+    def test_expired_scratch_and_known_legacy_fixtures(self):
+        for path in ['disposable/check-123/tmp/output', 'rust-test-tmp/jait-mounts-uuid/db',
+                     'source-review-build-tests/roots-ABC/first/src/lib.rs',
+                     'parallel-contract-tests/run-ABC/crate/src/lib.rs']:
+            self.file(path)
+        self.age()
+        self.assertEqual(len(r.cleanup(self.root, 7, True)), 4)
+
+    def test_contract_cache_removed_without_source_or_reports(self):
+        cache = self.cache('source-review-authoring/review/contracts-123')
+        report = self.file('source-review-authoring/review/report.json')
+        source = self.file('source-review-authoring/review/src/lib.rs', 'valuable edits')
+        contract_report = self.file('contracts/123/report.json')
+        self.age()
+        self.assertEqual(r.cleanup(self.root, 7, True), [cache])
+        for file in [report, source, contract_report]:
+            self.assertTrue(file.exists())
+        self.assertEqual(source.read_text(), 'valuable edits')
+
+    def test_recent_nested_content_overrides_old_parent(self):
+        file = self.file('disposable/quiet/tmp/new')
+        self.age()
+        os.utime(file, None)
+        self.assertEqual(r.cleanup(self.root, 7, True), [])
+
+    def test_keep_and_source_checkout_protected(self):
+        for path in ['disposable/pinned/.keep', 'disposable/source/.git/HEAD',
+                     'disposable/worktree/.git']:
+            self.file(path)
+        self.age()
+        self.assertEqual(r.cleanup(self.root, 7, True), [])
+
+    def test_cache_name_alone_does_not_authorize_deletion(self):
+        self.file('contracts/debug/source.rs')
+        self.file('source-review/123/source.ts')
+        self.file('rust-test-tmp/handmade/notes.txt')
+        self.file('fake/.rustc_info.json', '{}')
+        self.file('fake/debug/.cargo-lock')
+        self.age()
+        self.assertEqual(r.cleanup(self.root, 7, True), [])
+
+    def test_dry_run_changes_nothing(self):
+        file = self.file('disposable/old/file')
+        self.age()
+        self.assertEqual(r.cleanup(self.root, 7), [file.parent])
+        self.assertTrue(file.exists())
+
+    def test_symlinks_never_traversed(self):
+        file = self.file('reports/valuable')
+        (self.root / 'disposable').mkdir()
+        (self.root / 'disposable/linked').symlink_to(file.parent, target_is_directory=True)
+        self.age()
+        self.assertEqual(r.cleanup(self.root, 7, True), [])
+        self.assertTrue(file.exists())
+
+    def test_live_process_with_old_cwd_protects_scratch(self):
+        file = self.file('disposable/active/output')
+        self.age()
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], cwd=file.parent)
+        try:
+            self.assertEqual(r.cleanup(self.root, 7, True), [])
+        finally:
+            child.terminate()
+            child.wait()
+        self.assertEqual(r.cleanup(self.root, 7, True), [file.parent])
+
+    def test_target_environment_protects_idle_cargo_profile(self):
+        cache = self.cache('contracts-123')
+        self.age()
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'],
+                                 env=dict(os.environ, CARGO_TARGET_DIR=str(cache.parent)))
+        try:
+            self.assertEqual(r.cleanup(self.root, 7, True), [])
+        finally:
+            child.terminate()
+            child.wait()
+
+    def test_incomplete_discovery_aborts_before_deletion(self):
+        file = self.file('disposable/old/file')
+        self.age()
+        with patch.object(r, 'MAX_ENTRIES', 1):
+            with self.assertRaises(RuntimeError):
+                r.cleanup(self.root, 7, True)
+        self.assertTrue(file.exists())
+
+    def test_uninspectable_process_aborts_before_deletion(self):
+        file = self.file('disposable/old/file')
+        self.age()
+        with patch.object(r, 'process_paths', side_effect=RuntimeError('cannot inspect')):
+            with self.assertRaises(RuntimeError):
+                r.cleanup(self.root, 7, True)
+        self.assertTrue(file.exists())
+
+    def test_parent_keep_preserves_nested_cache(self):
+        cache = self.cache('source-review-authoring/review/target')
+        self.file('source-review-authoring/review/.keep')
+        self.age()
+        self.assertEqual(r.cleanup(self.root, 7, True), [])
+        self.assertTrue(cache.exists())
+
+    def test_open_file_protects_quiet_scratch(self):
+        file = self.file('disposable/open/output')
+        self.age()
+        child = subprocess.Popen([sys.executable, '-c',
+            'import os,time; f=open(os.environ["RETENTION_TEST_FILE"]); time.sleep(30)'],
+            env=dict(os.environ, RETENTION_TEST_FILE=str(file)))
+        try:
+            self.assertEqual(r.cleanup(self.root, 7, True), [])
+        finally:
+            child.terminate()
+            child.wait()
+
+    def test_malformed_cargo_metadata_is_preserved(self):
+        cache = self.cache('broken-cache')
+        (cache.parent / '.rustc_info.json').write_text('{malformed')
+        self.age()
+        self.assertEqual(r.cleanup(self.root, 7, True), [])
+        self.assertTrue(cache.exists())
+
+    def test_completed_runner_releases_lock(self):
+        self.assertEqual(r.run(self.root, 'completed', [sys.executable, '-c', 'pass']), 0)
+        self.age()
+        self.assertEqual(len(r.cleanup(self.root, 7, True)), 1)
+
+    def test_managed_runner_exports_paths_and_holds_lock(self):
+        ready = self.root / 'ready.json'
+        code = ('import os,json,time; from pathlib import Path; '
+                'Path(os.environ["RETENTION_TEST_READY"]).write_text(json.dumps('
+                '{k:os.environ[k] for k in ["CARGO_TARGET_DIR","TMPDIR","JAIT_DISPOSABLE_DIR"]})); '
+                'time.sleep(30)')
+        child = subprocess.Popen([sys.executable, '-B', str(ROOT / 'scripts/artifact-retention.py'),
+                                  '--root', str(self.root), '--run', 'test', '--', sys.executable, '-c', code],
+                                 env=dict(os.environ, RETENTION_TEST_READY=str(ready)), start_new_session=True)
+        try:
+            deadline = time.monotonic() + 5
+            while not ready.exists() and time.monotonic() < deadline:
+                time.sleep(.02)
+            env = json.loads(ready.read_text())
+            self.assertTrue(Path(env['CARGO_TARGET_DIR']).is_relative_to(self.root / 'disposable'))
+            self.assertTrue(Path(env['TMPDIR']).is_dir())
+            self.age()
+            with patch.object(r, 'process_paths', side_effect=AssertionError('lock should skip')):
+                self.assertEqual(r.cleanup(self.root, 7, True), [])
+        finally:
+            import signal
+            os.killpg(child.pid, signal.SIGTERM)
+            child.wait()
+
+
+if __name__ == '__main__':
+    unittest.main()

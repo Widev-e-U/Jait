@@ -79,13 +79,27 @@ still owns it.
 The gateway ID and gateway role are reserved for the locally composed gateway.
 The binary WebSocket tests cover that restriction, name collisions, replacement
 socket teardown and revocation. The binary credential test exercises registration
-through both upgrade-token and message authentication. Pairing from a user socket,
-remote filesystem registration and node update dispatch remain open.
+through both upgrade-token and message authentication. Pairing from a user socket
+and remote filesystem registration remain open.
 
 `GET /api/update/nodes` lists the caller's connected nodes that advertise
 `gatewayUpdate`. The response includes the live app version when supplied and
 reads the persisted update grant. The composed-binary test checks owner
 isolation, capability filtering, grant changes and removal after revocation.
+
+`POST /api/update/nodes/:nodeId/apply` checks the latest published release and
+sends `node.update-request` to the caller's registered paired socket, subject to
+its persisted update grant. The gateway rechecks the grant and socket before
+sending and accepting a reply. Replies must match the request ID, socket and
+requested version. The gateway allows one pending update per node and 128 total,
+with a 120-second deadline. A disconnect, replacement or grant revocation clears
+pending replies. A timed-out or cancelled HTTP request cannot confirm whether
+the node already started updating.
+
+The Unix composed-binary test uses a stub release lookup and a simulated paired
+node. It exercises ownership, grant revocation, stale versions, correlation and
+reply validation. The Rust remote primary link still needs to receive the update
+request, validate and apply it locally, and return a reply.
 
 ## Connected-node state compatibility — 2026-11-27
 

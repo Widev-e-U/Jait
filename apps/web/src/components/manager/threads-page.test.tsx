@@ -17,11 +17,9 @@ vi.mock('@/components/chat', () => ({
     'data-locked': String(Boolean(props.controlsDisabled)),
   }),
 }))
-vi.mock('@/components/manager/manager-mode', () => ({ useManagerSidebarSection: () => 'threads' }))
 vi.mock('@/components/manager/manager-thread-ui', () => ({
   ManagerRepoPicker: () => null,
   ManagerRepoRuntimeMeta: () => null,
-  ManagerRepositoryPanel: () => null,
   ManagerThreadListItem: () => null,
   getVisibleThreadPrState: () => null,
 }))

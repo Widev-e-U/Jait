@@ -1,5 +1,7 @@
 import { createBrowserWorkflowTools } from "./browser-workflow-tools.js";
 import type { BrowserWorkflowService } from "../services/browser-workflows.js";
+import { createChatAttachmentTools } from "./chat-attachment-tools.js";
+import type { SqliteDatabase } from "../db/sqlite-shim.js";
 import { configureContextEvidence, createContextReadTool } from "./context-evidence.js";
 import { createTerminalExecutionTool } from "./terminal-execution.js";
 import { createDecisionEvaluateTool } from "./decision.js";
@@ -339,6 +341,7 @@ export interface ToolRegistryDeps {
   sessionSearchService?: SessionSearchService;
   sessionSqlService?: SessionSqlService;
   chatTracesService?: ChatTracesService;
+  chatAttachmentDatabase?: SqliteDatabase;
   gitService?: GitService;
   maintenanceService?: import("../services/maintenance.js").MaintenanceService;
   notifications?: import("../services/notifications.js").NotificationService;
@@ -397,6 +400,9 @@ export function createToolRegistry(
   if (deps.browserWorkflows) for (const tool of createBrowserWorkflowTools(deps.browserWorkflows)) tools.register(tool);
   if (deps.sessionState) configureContextEvidence(deps.sessionState);
   tools.register(createContextReadTool());
+  if (deps.chatAttachmentDatabase && deps.projectService) {
+    for (const tool of createChatAttachmentTools(deps.chatAttachmentDatabase, surfaceRegistry, deps.projectService)) tools.register(tool);
+  }
 
   /**
    * Terminal commands run by an agent thread authorise as that agent's own

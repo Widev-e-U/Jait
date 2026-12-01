@@ -10,11 +10,11 @@ import '@/index.css'
 function Fixture() {
   const isMobile = useIsMobile()
   const [sessionId, setSessionId] = useState('fixture-a')
-  const [loop, setLoop] = useState<ChatLoop>({ id: 'goal', goal: 'Fix the failing network inventory check and verify the result', criteria: ['Regression check passes', 'Existing authorization boundaries remain enforced'], status: 'running', iteration: 3, revision: 7, checkedIteration: 2, summary: 'The cause is identified. Preparing the regression check.', nextMessage: 'Run the regression check', evidence: [], updatedAt: new Date().toISOString() })
+  const [loop, setLoop] = useState<ChatLoop>({ id: 'goal', goal: 'Fix the failing network inventory check and verify the result', criteria: ['Regression check passes', 'Existing authorization boundaries remain enforced'], milestones: ['Reproduce the failing check', 'Fix the inventory check', 'Run the regression suite', 'Verify authorization boundaries'], completedMilestones: 1, status: 'running', iteration: 3, revision: 7, checkedIteration: 2, summary: 'The cause is identified. Preparing the regression check.', nextMessage: 'Run the regression check', evidence: [], updatedAt: new Date().toISOString() })
   const [fail, setFail] = useState(false)
   return <TooltipProvider><main className="mx-auto max-w-5xl p-4">
     <div className="mb-6 max-w-64"><SessionRow session={{ id: sessionId, name: 'Network inventory', metadata: JSON.stringify({ loop }) }} isActive={true} /></div>
-    <div className="max-w-72">
+    <div className="max-w-[26rem]">
       <div className="mb-2 rounded-md border px-2 py-1 text-xs text-muted-foreground">2 files changed</div>
       <LoopGoalCard key={sessionId} sessionId={sessionId} loop={loop} mobile={isMobile} onControl={async action => {
         if (fail) throw new Error('Gateway unavailable. Try again.')
@@ -22,6 +22,7 @@ function Fixture() {
       }} />
     </div>
     <div className="mt-8 flex flex-wrap gap-4 text-xs">
+      <button onClick={() => setLoop(current => ({ ...current, completedMilestones: 2, summary: 'The inventory check is fixed. Running the regression suite.' }))}>Advance milestone</button>
       <button onClick={() => setSessionId('fixture-a')}>Open chat A</button>
       <button onClick={() => setSessionId('fixture-b')}>Open chat B</button>
       <button onClick={() => setFail(value => !value)}>Toggle gateway failure</button>

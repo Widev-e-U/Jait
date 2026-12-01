@@ -20,7 +20,7 @@ export function DeviceNameDialog({ pending, error, onSubmit }: DeviceNameDialogP
   return (
     <Dialog open>
       <DialogContent
-        className="w-[calc(100%-2rem)] max-w-sm rounded-lg"
+        className="w-[calc(100%-2rem)] max-w-sm"
         showCloseButton={false}
         onEscapeKeyDown={(event) => event.preventDefault()}
         onInteractOutside={(event) => event.preventDefault()}

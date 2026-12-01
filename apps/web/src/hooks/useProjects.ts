@@ -190,8 +190,12 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
   const [searchResults, setSearchResults] = useState<ProjectSearchResults | null>(null)
   const [searchLoading, setSearchLoading] = useState(false)
   const searchRequestRef = useRef(0)
+  const projectIndexRequestRef = useRef<object | null>(null)
+  const sidebarEventVersionRef = useRef(0)
+  const cacheScopeRef = useRef(cacheScope)
+  cacheScopeRef.current = cacheScope
   const cacheHydratedScopeRef = useRef<string | null>(null)
-  const hasCachedProjectIndexRef = useRef(false)
+  const hasProjectIndexRef = useRef(false)
   const cacheWriteReadyScopeRef = useRef<string | null>(null)
   const activeProjectIdRef = useRef<string | null>(null)
   activeProjectIdRef.current = activeProjectId
@@ -224,15 +228,15 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
   const hydrateCachedProjectIndex = useCallback(() => {
     if (!cacheScope) {
       cacheHydratedScopeRef.current = null
-      hasCachedProjectIndexRef.current = false
+      hasProjectIndexRef.current = false
       cacheWriteReadyScopeRef.current = null
       return false
     }
-    if (cacheHydratedScopeRef.current === cacheScope) return hasCachedProjectIndexRef.current
+    if (cacheHydratedScopeRef.current === cacheScope) return hasProjectIndexRef.current
 
     cacheHydratedScopeRef.current = cacheScope
     const cached = readCachedProjectIndex<ProjectRecord, ProjectSession>(cacheScope)
-    hasCachedProjectIndexRef.current = Boolean(cached)
+    hasProjectIndexRef.current = Boolean(cached)
     cacheWriteReadyScopeRef.current = cacheScope
 
     if (!cached) {
@@ -271,8 +275,9 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
     return true
   }, [cacheScope])
 
-  const fetchProjects = useCallback(async () => {
+  const fetchProjects = useCallback(async (): Promise<void> => {
     if (!token) {
+      projectIndexRequestRef.current = null
       setProjects([])
       setPersonalSessions([])
       setArchivedSessionsByProject({})
@@ -281,31 +286,37 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
       setHasMoreProjects(false)
       setLoadedProjectScope(null)
       cacheHydratedScopeRef.current = null
-      hasCachedProjectIndexRef.current = false
+      hasProjectIndexRef.current = false
       cacheWriteReadyScopeRef.current = null
       // Keep loading=true until we get a real token and can actually fetch.
       // Setting false here caused a flash of "Add Project" empty state.
       return
     }
 
-    const hasCachedProjectIndex = hydrateCachedProjectIndex()
-    if (!hasCachedProjectIndex) setLoading(true)
+    if (!hydrateCachedProjectIndex()) setLoading(true)
     const selectionVersionAtStart = selectionVersionRef.current
+    const sidebarEventVersionAtStart = sidebarEventVersionRef.current
+    const request = {}
+    projectIndexRequestRef.current = request
+    const isCurrent = () => projectIndexRequestRef.current === request && cacheScopeRef.current === cacheScope
     try {
       const [projectsRes, sessionsRes, lastActiveRes] = await Promise.all([
         fetch(`${API_URL}/api/projects?status=active&limit=${visibleLimit}`, { headers: authHeaders(token) }),
         fetch(`${API_URL}/api/sessions?status=active&personal=true`, { headers: authHeaders(token) }),
         fetch(`${API_URL}/api/projects/last-active`, { headers: authHeaders(token) }),
       ])
+      if (!isCurrent()) return
       if (projectsRes.status === 401 || sessionsRes.status === 401 || lastActiveRes.status === 401) {
         onLoginRequired?.()
       }
-      let nextProjects: ProjectRecord[] = []
-      let nextPersonalSessions: ProjectSession[] = []
-      if (projectsRes.ok) {
-        const data = await projectsRes.json() as { projects: ProjectRecord[]; hasMore?: boolean }
-        nextProjects = data.projects
-
+      const [projectIndex, personalIndex, lastActive] = await Promise.all([
+        projectsRes.ok ? projectsRes.json() as Promise<{ projects: ProjectRecord[]; hasMore?: boolean }> : null,
+        sessionsRes.ok ? sessionsRes.json() as Promise<{ sessions: ProjectSession[] }> : null,
+        lastActiveRes.ok ? lastActiveRes.json() as Promise<{ project: ProjectRecord | null; session: ProjectSession | null }> : null,
+      ])
+      let nextProjects = projectIndex?.projects ?? []
+      const nextPersonalSessions = personalIndex?.sessions.filter((session) => !session.projectId) ?? []
+      if (projectIndex) {
         // The list above is capped to `visibleLimit` and ordered by each
         // project's own activity — unrelated activity on other (e.g. remote
         // node) projects can push the currently active project off this
@@ -335,21 +346,22 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
             // Best-effort recovery; fall through with whatever the page returned.
           }
         }
+      }
 
+      if (!isCurrent()) return
+      // Keep live mutations applied when they race an older sidebar snapshot.
+      if (sidebarEventVersionRef.current !== sidebarEventVersionAtStart) return fetchProjects()
+
+      if (projectIndex) {
         setProjects(nextProjects)
         setArchivedSessionsByProject((prev) => Object.fromEntries(
           Object.entries(prev).filter(([projectId]) => nextProjects.some((project) => project.id === projectId)),
         ))
-        setHasMoreProjects(Boolean(data.hasMore))
+        setHasMoreProjects(Boolean(projectIndex.hasMore))
       }
-      if (sessionsRes.ok) {
-        const data = await sessionsRes.json() as { sessions: ProjectSession[] }
-        nextPersonalSessions = data.sessions.filter((session) => !session.projectId)
-        setPersonalSessions(nextPersonalSessions)
-      }
+      if (personalIndex) setPersonalSessions(nextPersonalSessions)
 
-      if (lastActiveRes.ok) {
-        const data = await lastActiveRes.json() as { project: ProjectRecord | null; session: ProjectSession | null }
+      if (lastActive) {
         const routeSelection = initialRouteSelectionRef.current
         const routedPersonalSession = routeSelection?.projectId == null
           ? nextPersonalSessions.find((session) => session.id === routeSelection?.sessionId)
@@ -365,12 +377,17 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
         // the server still reports the previous chat as active.
         const localDraftShowing = isLocalProjectDraft(projectDraftRef.current, activeProjectIdRef.current, activeSessionIdRef.current)
         if (selectionVersionRef.current === selectionVersionAtStart && !localDraftShowing) {
+          const selectedSessionId = activeSessionIdRef.current
+          const selectedProject = nextProjects.find((project) => project.sessions.some((session) => session.id === selectedSessionId))
+          const selectedPersonalSession = nextPersonalSessions.some((session) => session.id === selectedSessionId)
           setActiveProjectId((prevProjectId) => {
             if (routedPersonalSession) return null
             if (routedProjectSession) return routedProject?.id ?? null
+            // Keep the current chat selected if it moved while this client was offline.
+            if (selectedProject || selectedPersonalSession) return selectedProject?.id ?? null
             if (prevProjectId && nextProjects.some((project) => project.id === prevProjectId)) return prevProjectId
-            if (data.session && !data.session.projectId) return null
-            return data.project?.id ?? nextProjects[0]?.id ?? null
+            if (lastActive.session && !lastActive.session.projectId) return null
+            return lastActive.project?.id ?? nextProjects[0]?.id ?? null
           })
           setActiveSessionId((prevSessionId) => {
             if (routedPersonalSession) return routedPersonalSession.id
@@ -379,19 +396,25 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
               return prevSessionId
             }
             if (prevSessionId && nextPersonalSessions.some((session) => session.id === prevSessionId)) return prevSessionId
-            return data.session?.id ?? nextPersonalSessions[0]?.id ?? getLatestProjectSessionId(nextProjects[0])
+            return lastActive.session?.id ?? nextPersonalSessions[0]?.id ?? getLatestProjectSessionId(nextProjects[0])
           })
         }
       }
       // Set this only after both lists have been applied. Otherwise the wizard
       // can briefly see an empty account while their JSON is still being read.
-      if (projectsRes.ok && sessionsRes.ok) setLoadedProjectScope(cacheScope)
+      if (projectIndex && personalIndex) {
+        hasProjectIndexRef.current = true
+        setLoadedProjectScope(cacheScope)
+      }
     } catch (err) {
       console.error('Failed to fetch projects:', err)
     } finally {
-      setLoading(false)
+      if (isCurrent()) {
+        projectIndexRequestRef.current = null
+        setLoading(false)
+      }
     }
-  }, [hydrateCachedProjectIndex, onLoginRequired, token, visibleLimit])
+  }, [cacheScope, hydrateCachedProjectIndex, onLoginRequired, token, visibleLimit])
 
   const loadProject = useCallback(async (projectId: string) => {
     if (!token) {
@@ -420,6 +443,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
       onLoginRequired?.()
       return null
     }
+    const sidebarEventVersionAtStart = sidebarEventVersionRef.current
     try {
       const response = await fetch(`${API_URL}/api/sessions/${sessionId}`, { headers: authHeaders(token) })
       if (response.status === 401) {
@@ -428,6 +452,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
       }
       if (!response.ok) return null
       const session = await response.json() as ProjectSession
+      if (cacheScopeRef.current !== cacheScope || sidebarEventVersionRef.current !== sidebarEventVersionAtStart) return session
       if (session.projectId) {
         setProjects((prev) => prev.map((project) => (
           project.id === session.projectId
@@ -444,7 +469,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
       console.error('Failed to load session:', err)
       return null
     }
-  }, [onLoginRequired, token])
+  }, [cacheScope, onLoginRequired, token])
 
   const refreshActiveSession = useCallback(async () => {
     const sessionId = activeSessionIdRef.current
@@ -615,7 +640,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
           project.id === targetProjectId
             ? {
                 ...project,
-                lastActiveAt: session.lastActiveAt,
+                lastActiveAt: project.lastActiveAt > session.lastActiveAt ? project.lastActiveAt : session.lastActiveAt,
                 sessions: prependProjectSession(project.sessions, session),
               }
             : project
@@ -658,7 +683,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
           project.id === session.projectId
             ? {
                 ...project,
-                lastActiveAt: session.lastActiveAt,
+                lastActiveAt: project.lastActiveAt > session.lastActiveAt ? project.lastActiveAt : session.lastActiveAt,
                 sessions: prependProjectSession(project.sessions, session),
               }
             : project
@@ -1290,7 +1315,23 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
   // Every branch dedupes against the initiating client's own REST-driven
   // update, since broadcasts are delivered back to the sender too.
   const handleProjectEvent = useCallback((type: string, payload: Record<string, unknown>) => {
+    sidebarEventVersionRef.current += 1
     switch (type) {
+      case 'project.activity': {
+        const { projectId, lastActiveAt } = payload
+        if (typeof projectId !== 'string' || typeof lastActiveAt !== 'string') break
+        if (!projects.some((project) => project.id === projectId) && !projectIndexRequestRef.current) {
+          // Activity can bring a project outside the current page into view.
+          void fetchProjects()
+        }
+        setProjects((prev) => {
+          const current = prev.find((project) => project.id === projectId)
+          if (!current || current.lastActiveAt >= lastActiveAt) return prev
+          return prev.map((project) => project.id === projectId ? { ...project, lastActiveAt } : project)
+            .sort((a, b) => Date.parse(b.lastActiveAt) - Date.parse(a.lastActiveAt))
+        })
+        break
+      }
       case 'project.created': {
         const project = payload.project as ProjectRecord | undefined
         if (!project) break
@@ -1321,7 +1362,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
         const projectId = payload.projectId as string | undefined
         if (!projectId) break
         const nextProjects = projects.filter((p) => p.id !== projectId)
-        setProjects(nextProjects)
+        setProjects((prev) => prev.filter((project) => project.id !== projectId))
         if (activeProjectIdRef.current === projectId) {
           setActiveProjectId(nextProjects[0]?.id ?? null)
           setActiveSessionId(getLatestProjectSessionId(nextProjects[0]))
@@ -1343,7 +1384,8 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
             if (project.id !== projectId) return project
             const sessions = prependProjectSession(project.sessions, session)
             if (sessions === project.sessions) return project
-            return { ...project, lastActiveAt: session.lastActiveAt, sessions }
+            const lastActiveAt = project.lastActiveAt > session.lastActiveAt ? project.lastActiveAt : session.lastActiveAt
+            return { ...project, lastActiveAt, sessions }
           }))
         } else {
           setPersonalSessions((prev) => (
@@ -1394,7 +1436,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
       default:
         break
     }
-  }, [projects, visibleLimit])
+  }, [fetchProjects, projects, visibleLimit])
 
   useEffect(() => {
     fetchProjects()

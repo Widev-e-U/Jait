@@ -448,6 +448,19 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
   if (deps.sessionService && deps.audit) {
     registerSessionRoutes(app, config, deps.sessionService, deps.audit, deps.hooks, deps.sessionState, deps.projectService, deps.ws, deps.userService);
   }
+  const { projectService, ws } = deps;
+  if (projectService && ws) {
+    projectService.onActivity = (projectId, lastActiveAt) => {
+      for (const userId of projectService.listMemberUserIds(projectId)) {
+        ws.broadcastToUser(userId, {
+          type: "project.activity",
+          sessionId: "",
+          timestamp: lastActiveAt,
+          payload: { projectId, lastActiveAt },
+        });
+      }
+    };
+  }
   if (deps.projectService && deps.sessionService) {
     registerProjectEntityRoutes(app, config, deps.projectService, deps.sessionService, deps.projectState, {
       repoService: deps.repoService,

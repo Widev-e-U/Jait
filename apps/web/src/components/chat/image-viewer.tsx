@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import { DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { Minus, Plus, X } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 
 type Point = { x: number; y: number }
 type View = Point & { scale: number }
@@ -85,15 +87,24 @@ function ImageViewer({ src, alt }: { src: string; alt: string }) {
   }
 
   return <>
-    <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 pl-1 pr-10">
-      <DialogTitle className="min-w-20 flex-1 truncate text-sm">{alt}</DialogTitle>
-      <DialogDescription className="sr-only xl:not-sr-only xl:text-xs">Scroll to zoom · Middle mouse to drag · Pinch and drag on touchscreens</DialogDescription>
-      <div className="flex shrink-0 items-center gap-2">
-        <button type="button" aria-label="Zoom out" className="rounded border px-3 py-1" disabled={view.scale <= 1} onClick={() => zoom(1 / 1.5)}>−</button>
-        <output className="min-w-12 text-center text-xs" aria-label="Image zoom">{Math.round(view.scale * 100)}%</output>
-        <button type="button" aria-label="Zoom in" className="rounded border px-3 py-1" disabled={view.scale >= 16} onClick={() => zoom(1.5)}>+</button>
-        <button type="button" className="rounded border px-3 py-1 text-xs" onClick={() => update(initialView)}>Reset zoom</button>
-      </div>
+    <DialogTitle className="sr-only">{alt}</DialogTitle>
+    <DialogDescription className="sr-only">Scroll to zoom · Middle mouse to drag · Pinch and drag on touchscreens</DialogDescription>
+    <div className="flex shrink-0 items-center gap-1">
+      <Button type="button" variant="outline" size="icon" className="size-9" aria-label="Zoom out" disabled={view.scale <= 1} onClick={() => zoom(1 / 1.5)}>
+        <Minus aria-hidden="true" />
+      </Button>
+      <output className="min-w-10 text-center text-xs tabular-nums" aria-label="Image zoom">{Math.round(view.scale * 100)}%</output>
+      <Button type="button" variant="outline" size="icon" className="size-9" aria-label="Zoom in" disabled={view.scale >= 16} onClick={() => zoom(1.5)}>
+        <Plus aria-hidden="true" />
+      </Button>
+      <Button type="button" variant="outline" size="sm" className="h-9 px-2 text-xs" onClick={() => update(initialView)}>
+        Reset zoom
+      </Button>
+      <DialogClose asChild>
+        <Button type="button" variant="ghost" size="icon" className="ml-auto size-9" aria-label="Close">
+          <X aria-hidden="true" />
+        </Button>
+      </DialogClose>
     </div>
     <div ref={viewport} role="region" aria-label="Image viewport" tabIndex={0}
       className="relative flex min-h-0 flex-1 touch-none select-none items-center justify-center overflow-hidden rounded bg-muted/30 outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -117,7 +128,7 @@ function ImageViewer({ src, alt }: { src: string; alt: string }) {
 }
 
 export function ImageViewerContent(props: { src: string; alt: string }) {
-  return <DialogContent data-no-message-edit onClick={event => event.stopPropagation()} className="flex h-[92dvh] w-[96vw] max-w-none flex-col gap-2 overflow-hidden p-2" showCloseButton>
+  return <DialogContent data-no-message-edit onClick={event => event.stopPropagation()} className="flex h-[92dvh] w-[96vw] max-w-none flex-col gap-1.5 overflow-hidden p-2" showCloseButton={false}>
     <ImageViewer {...props} />
   </DialogContent>
 }

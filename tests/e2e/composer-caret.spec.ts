@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 
 async function openComposer(page: Page, variant: 'assistant' | 'messenger') {
@@ -9,7 +10,8 @@ async function openComposer(page: Page, variant: 'assistant' | 'messenger') {
   return editor
 }
 
-test('Enter sends the message from the chat composer', async ({ page }) => {
+test('Enter sends the message from the desktop chat composer', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'Desktop keyboard behavior')
   const editor = await openComposer(page, 'assistant')
   const send = page.getByRole('button', { name: 'Send message' })
   await expect(editor).toHaveAttribute('enterkeyhint', 'send')
@@ -51,6 +53,29 @@ test('the Messenger emoji picker replaces the selected text and returns the care
   await expect(editor).toBeFocused()
   await page.keyboard.insertText('!')
   await expect(editor).toHaveText('👍! line')
+})
+
+test.describe('mobile composer Enter', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+
+  for (const variant of ['assistant', 'messenger'] as const) {
+    test(`inserts a new line and waits for Send in ${variant}`, async ({ page }) => {
+      const editor = await openComposer(page, variant)
+      const send = page.getByRole('button', { name: 'Send message', exact: true })
+      await expect(editor).toHaveAttribute('enterkeyhint', 'enter')
+      await editor.press('Enter')
+      await page.keyboard.insertText('second line')
+      await expect.poll(async () => (await editor.innerText()).trimEnd()).toBe('first line\nsecond line')
+      await expect(send).toBeEnabled()
+      if (variant === 'assistant') {
+        await page.getByTestId('fixture-composer-column').screenshot({
+          path: path.resolve(__dirname, '../../.jait/shots/mobile-composer-newline.png'),
+        })
+      }
+      await send.tap()
+      await expect(editor).toBeEmpty()
+    })
+  }
 })
 
 test.describe('mobile Messenger emoji keyboard', () => {

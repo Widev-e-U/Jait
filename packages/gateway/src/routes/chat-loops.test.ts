@@ -8,6 +8,8 @@ import { SessionService } from "../services/sessions.js";
 import { SessionStateService } from "../services/session-state.js";
 import { UserService } from "../services/users.js";
 import { ChatLoopService } from "../services/chat-loops.js";
+import * as loopChecks from "../services/loop-checks.js";
+import * as systemOne from "../services/system-one.js";
 import { backgroundCommandMonitor } from "../services/background-command-monitor.js";
 import { backgroundWaitKey, sessionWaits } from "../services/session-waits.js";
 import { WsControlPlane } from "../ws.js";
@@ -24,6 +26,7 @@ describe("chat loop automatic continuation", () => {
   let otherHeaders: { authorization: string };
   let calls: Array<{ model?: string; messages: Array<{ role: string; content: string }> }>;
   let onTurn: () => void;
+  let trailingReply: Promise<string> | undefined;
   let responseStatus: number;
   let closeDb: () => void;
   let state: SessionStateService;
@@ -46,6 +49,7 @@ describe("chat loop automatic continuation", () => {
     calls = [];
     responseStatus = 200;
     onTurn = () => {};
+    trailingReply = undefined;
     mock = createHttpServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -59,10 +63,12 @@ describe("chat loop automatic continuation", () => {
       if (req.url?.endsWith("/api/chat")) {
         res.writeHead(200, { "Content-Type": "application/x-ndjson" });
         res.write(JSON.stringify({ message: { role: "assistant", content: "Progress recorded" }, done: false }) + "\n");
+        if (trailingReply) res.write(JSON.stringify({ message: { role: "assistant", content: await trailingReply }, done: false }) + "\n");
         res.end(JSON.stringify({ done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) + "\n");
       } else {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Progress recorded" }, finish_reason: null }] })}\n\n`);
+        if (trailingReply) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: await trailingReply }, finish_reason: null }] })}\n\n`);
         res.end("data: [DONE]\n\n");
       }
     });
@@ -124,7 +130,82 @@ describe("chat loop automatic continuation", () => {
     expect(publish).not.toHaveBeenCalled();
   });
 
-  it("keeps a terminal watcher isolated and resumes the main loop with its result", async () => {
+  it("replays a terminal notice between the same reply segments in live, resumed and finished chat", async () => {
+    const execution = { terminalId: "test-terminal", executionId: "test-execution" };
+    const command = Promise.withResolvers<{ exitCode: number; output: string }>();
+    const reply = Promise.withResolvers<string>();
+    trailingReply = reply.promise;
+    backgroundCommandMonitor.trackExternal({ ...execution, sessionId, command: "test build", startedAt: Date.now(), exitPromise: command.promise });
+    backgroundCommandMonitor.announceYield(sessionId, execution.executionId);
+    const turn = app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId, content: "Run the build" } }).then(response => response);
+    const getSnapshot = async () => (await app.inject({ url: `/api/sessions/${sessionId}/messages`, headers })).json();
+    const before = { type: "text", content: "Progress recorded" };
+    const notice = { type: "terminal_notice", content: expect.stringContaining("execution test-execution.") };
+    const after = { type: "text", content: "Reply continued" };
+    try {
+      await vi.waitFor(async () => {
+        const snapshot = await getSnapshot();
+        expect(snapshot.streaming).toBe(true);
+        expect(snapshot.messages.at(-1)?.segments).toEqual([before]);
+      });
+      command.resolve({ exitCode: 0, output: "Fixture build passed" });
+      await vi.waitFor(async () => {
+        const snapshot = await getSnapshot();
+        expect(snapshot).toMatchObject({ streaming: true, total: 2 });
+        expect(snapshot.messages.at(-1)?.segments).toEqual([before, notice]);
+      });
+    } finally {
+      reply.resolve(after.content);
+      await turn;
+    }
+    const response = await turn;
+    const events = response.body.split("\n").filter(line => line.startsWith("data: "))
+      .map(line => JSON.parse(line.slice(6)))
+      .filter(event => event.type === "token" || event.type === "terminal_notice");
+    expect(events.slice(0, 3)).toEqual([
+      { ...before, type: "token" }, notice, { ...after, type: "token" },
+    ]);
+    expect(events.filter(event => event.type === "terminal_notice")).toEqual([notice]);
+    const saved = await getSnapshot();
+    expect(saved).toMatchObject({ streaming: false, total: 2 });
+    expect(saved.messages.at(-1)?.segments).toEqual([
+      before, notice, { ...after, content: expect.stringMatching(/^Reply continued/) },
+    ]);
+  });
+
+  it("dispatches no further turn after two failed completion attempts with the same evidence", async () => {
+    vi.spyOn(loopChecks, "verificationSource").mockResolvedValue("source revision");
+    vi.spyOn(systemOne, "systemOneEnabled").mockReturnValue(true);
+    const verdict = (choice: string) => ({ model: "reviewer", answers: {
+      progress: { type: "choice" as const, choice: "stalled", confidence: 1 },
+      criterion_0: { type: "choice" as const, choice, confidence: 1 },
+    } });
+    const evaluate = vi.spyOn(systemOne, "evaluateDecision").mockResolvedValue(verdict("mismatch"));
+    onTurn = () => {
+      const loop = loops.get(sessionId)!;
+      trailingReply = loops.checkMonitored(sessionId, {
+        revision: loop.revision, outcome: "complete", summary: "Claimed verified",
+        evidence: [loop.iteration === 0 ? "Initial report" : "New report"],
+      }, userId).then(result => {
+        if (result.monitor?.status === "accepted") {
+          checkpointAndAsk({ revision: result.revision, outcome: "waiting", summary: "Verified. What next?" });
+        }
+        return result.summary;
+      });
+    };
+    loops.goal(sessionId, "Verify migration", ["Regression passes"], userId, [], undefined, { workspaceRoot: "/fixture" });
+    await vi.waitFor(() => expect(loops.get(sessionId)).toMatchObject({ status: "paused", iteration: 3 }), { timeout: 5000 });
+    expect(loops.get(sessionId)?.summary).toContain("Criterion 1: Evidence does not demonstrate this criterion");
+    await new Promise(resolve => setTimeout(resolve, 350));
+    expect(calls).toHaveLength(3);
+
+    evaluate.mockResolvedValue(verdict("passed"));
+    loops.control(sessionId, "resume", userId);
+    await vi.waitFor(() => expect(loops.get(sessionId)).toMatchObject({ status: "waiting", completedMilestones: 1 }), { timeout: 5000 });
+    expect(calls).toHaveLength(4);
+  });
+
+  it("tracks a background terminal without creating a chat and resumes the main loop with its result", async () => {
     const execution = { terminalId: "test-terminal", executionId: "test-execution" };
     let finishCommand!: () => void;
     const exitPromise = new Promise<{ exitCode: number; output: string }>(resolve => {
@@ -147,12 +228,8 @@ describe("chat loop automatic continuation", () => {
     loops.goal(sessionId, "Finish build", ["Verification"], userId);
     await vi.waitFor(() => expect(loops.get(sessionId)?.iteration).toBe(2), { timeout: 5000 });
     expect(calls).toHaveLength(2);
-    expect(activeWatchers()).toHaveLength(1);
-    const watcher = activeWatchers()[0]!;
-    expect(JSON.parse(watcher.metadata!)).toEqual({ backgroundExecution: { parentSessionId: sessionId, ...execution } });
-    expect(readMessages(watcher.id)).toEqual([expect.objectContaining({ role: "system", content: expect.stringContaining("Watching terminal test-terminal") })]);
+    expect(activeWatchers()).toEqual([]);
     expect(sessionWaits.list(sessionId)).toMatchObject([{ kind: "background", blocking: false }]);
-    expect(sessionWaits.list(watcher.id)).toMatchObject([{ kind: "background", blocking: true }]);
     await new Promise(resolve => setTimeout(resolve, 350));
     expect(calls).toHaveLength(2);
     finishCommand();
@@ -161,8 +238,7 @@ describe("chat loop automatic continuation", () => {
     expect(parentTurns).toHaveLength(3);
     expect(JSON.stringify(parentTurns.at(-1))).toContain("Background terminal result");
     expect(activeWatchers()).toEqual([]);
-    expect(sessions.getById(watcher.id, userId)?.status).toBe("archived");
-    expect(sessionWaits.list(watcher.id)).toEqual([]);
+    expect(sessionWaits.list(sessionId).filter(wait => wait.kind === "background")).toEqual([]);
     expect(readMessages()).toContainEqual(expect.objectContaining({ role: "system", content: expect.stringContaining("(exit 0)") }));
     expect(JSON.stringify(parentTurns.at(-1))).toContain("Fixture build passed");
     expect(calls).toHaveLength(3);
@@ -178,7 +254,7 @@ describe("chat loop automatic continuation", () => {
     backgroundCommandMonitor.announceYield(sessionId, execution.executionId);
     backgroundCommandMonitor.announceYield(sessionId, execution.executionId);
     const watchers = sessions.list("active", userId).filter(session => session.id !== sessionId);
-    expect(watchers).toHaveLength(1);
+    expect(watchers).toHaveLength(0);
     expect(calls).toHaveLength(0);
     finishCommand();
     await vi.waitFor(() => expect(readMessages()).toContainEqual(expect.objectContaining({ role: "assistant", content: "Progress recorded" })));
@@ -187,7 +263,7 @@ describe("chat loop automatic continuation", () => {
     expect(JSON.stringify(completionTurns[0])).toContain("Fixture build failed");
     expect(JSON.stringify(completionTurns[0])).toContain("Execution: test-execution");
     expect(readMessages().filter(message => message.role === "system")).toHaveLength(1);
-    expect(sessions.getById(watchers[0]!.id, userId)?.status).toBe("archived");
+    expect(sessions.list("active", userId).filter(session => session.id !== sessionId)).toEqual([]);
   });
 
   it("restores a running loop after gateway startup without an open browser", async () => {
@@ -299,7 +375,20 @@ describe("chat loop automatic continuation", () => {
     await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId, content: "Work until the check passes" } });
     await vi.waitFor(() => expect(loops.get(sessionId)).toMatchObject({ status: "waiting", iteration: 3 }), { timeout: 10000 });
     expect(calls).toHaveLength(3);
-    expect(JSON.stringify(calls[1])).toContain("Verify completed work before repeating actions");
+    // New goals leave the process to the agent: a skipped check gets a neutral nudge, not a review script.
+    expect(JSON.stringify(calls[1])).toContain("Earlier actions may already have run");
+    expect(JSON.stringify(calls[1])).toContain("You decide how to work");
+  });
+
+  it("lets only the owner set user checks, and only for goals with a project directory", async () => {
+    loops.goal(sessionId, "Fix", ["Pass"]);
+    const url = `/api/sessions/${sessionId}/loop/checks`;
+    const checks = [{ command: "node hidden.mjs", hidden: true }];
+    expect((await app.inject({ method: "PUT", url, headers: otherHeaders, payload: { checks } })).statusCode).toBe(404);
+    expect((await app.inject({ method: "PUT", url, headers, payload: { checks: [{ hidden: true }] } })).statusCode).toBe(400);
+    const conflict = await app.inject({ method: "PUT", url, headers, payload: { checks } });
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.json().details).toContain("no project directory");
   });
 
   it("a direct answer resumes a waiting goal and validates owner access", async () => {

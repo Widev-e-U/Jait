@@ -1679,8 +1679,8 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   }, [handleRemoveChip, onChange, pushUndoSnapshot, syncComposerSegments])
 
   /**
-   * Line break inside the composer (Shift+Enter, or the soft keyboard's Enter
-   * on Android, which arrives as `insertParagraph`). On a list line it
+   * Line break inside the composer (Shift+Enter on desktop, or Enter on mobile).
+   * On a list line it
    * continues the list; on an empty item it ends the list instead. Inserting
    * the `<br>` ourselves also keeps the browser from wrapping the new line in a
    * `<div>` that the sanitizer would flatten away.
@@ -1935,6 +1935,10 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       return
     }
     if (composerDisabled || submitLoading) return
+    if (isMobile && e.key === 'Enter') {
+      if (applyLineBreak()) e.preventDefault()
+      return
+    }
     // Intercept undo/redo to prevent browser native undo corruption
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       if (e.key === 'z' && !e.shiftKey) {
@@ -2097,7 +2101,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       }
       runSendAction(action, { chips, segments: nextSegments })
     }
-  }, [composerDisabled, submitLoading, mentionOpen, searchResults, mentionIndex, insertMention, slashOpen, slashResults, slashIndex, insertSkill, value, isLoading, sendTarget, defaultStreamingAction, onQueue, onSteer, onThreadSubmit, onAskInParallel, onSubmit, clearOnSubmit, attachments, segments, resetComposer, clearSubmittedAttachments, restoreSnapshot, runSendAction, readingAttachments, syncComposerSegments, applyLineBreak])
+  }, [composerDisabled, submitLoading, isMobile, mentionOpen, searchResults, mentionIndex, insertMention, slashOpen, slashResults, slashIndex, insertSkill, value, isLoading, sendTarget, defaultStreamingAction, onQueue, onSteer, onThreadSubmit, onAskInParallel, onSubmit, clearOnSubmit, attachments, segments, resetComposer, clearSubmittedAttachments, restoreSnapshot, runSendAction, readingAttachments, syncComposerSegments, applyLineBreak])
 
   const readFileAsAttachment = useCallback((file: File): Promise<ChatAttachment> => {
     return new Promise((resolve, reject) => {
@@ -2732,7 +2736,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
           <div
             ref={editableRef}
             contentEditable={!composerDisabled}
-            enterKeyHint="send"
+            enterKeyHint={isMobile ? 'enter' : 'send'}
             role="textbox"
             aria-label="Message"
             aria-disabled={composerDisabled}

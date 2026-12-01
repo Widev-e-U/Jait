@@ -538,6 +538,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     reminderService,
     sessionSearchService,
     chatTracesService,
+    chatAttachmentDatabase: sqlite,
     sessionSqlService,
     gitService,
     userSecretService,

@@ -175,6 +175,7 @@ export type WsEventType =
   | "plan.deleted"
   | "project.created"
   | "project.updated"
+  | "project.activity"
   | "project.deleted"
   | "project.restored"
   | "chat.created"

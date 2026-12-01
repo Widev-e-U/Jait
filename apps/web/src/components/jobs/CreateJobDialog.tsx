@@ -203,7 +203,7 @@ export function CreateJobDialog({
         aria-modal="true"
         aria-labelledby="create-job-dialog-title"
         data-testid="create-job-dialog"
-        className="h-[92dvh] w-full overflow-y-auto border border-border bg-background text-foreground shadow-xl sm:h-auto sm:max-h-[90vh] sm:max-w-2xl sm:rounded-lg"
+        className="h-[92dvh] w-full overflow-y-auto rounded-xl border border-border bg-background text-foreground shadow-xl sm:h-auto sm:max-h-[90vh] sm:max-w-2xl"
       >
         <div className="flex items-center justify-between border-b px-4 py-3 sm:p-4">
           <h2 id="create-job-dialog-title" className="text-lg font-semibold sm:text-xl">

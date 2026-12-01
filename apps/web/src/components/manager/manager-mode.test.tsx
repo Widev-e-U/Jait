@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { FolderGit2, ListChecks, ScrollText } from 'lucide-react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ManagerMode } from './manager-mode'
@@ -19,10 +20,16 @@ const account = {
   onThemeModeChange: () => {},
 }
 
+const threadSidebarItems = [
+  { id: 'repositories', label: 'Repositories', icon: FolderGit2, onSelect: () => {} },
+  { id: 'repository-strategy', label: 'Strategy', icon: ScrollText, onSelect: () => {} },
+  { id: 'repository-plans', label: 'Plans', icon: ListChecks, onSelect: () => {} },
+]
+
 describe('ManagerMode', () => {
   it('keeps navigation, repository tools, and account in the expanded sidebar', () => {
     const markup = renderWithAuth(
-      <ManagerMode currentPage="threads" onPageChange={() => {}} isMobile={false} account={account}>
+      <ManagerMode currentPage="threads" onPageChange={() => {}} isMobile={false} account={account} threadSidebarItems={threadSidebarItems}>
         <div>Thread activity</div>
       </ManagerMode>,
     )
@@ -31,7 +38,8 @@ describe('ManagerMode', () => {
     expect(markup).toContain('aria-label="Main navigation"')
     expect(markup).toContain('>Threads</span>')
     expect(markup).toContain('>Repositories</span>')
-    expect(markup).toContain('Browse connected repositories')
+    expect(markup).toContain('>Strategy</span>')
+    expect(markup).toContain('>Plans</span>')
     expect(markup).not.toContain('aria-label="Settings"')
     expect(markup).toContain('aria-label="Account menu"')
     expect(markup).toContain('Collapse sidebar')
@@ -47,7 +55,7 @@ describe('ManagerMode', () => {
     vi.stubGlobal('window', { localStorage: { getItem: () => 'true' } })
     try {
       const markup = renderWithAuth(
-        <ManagerMode currentPage="threads" onPageChange={() => {}} isMobile={false} account={account}>
+        <ManagerMode currentPage="threads" onPageChange={() => {}} isMobile={false} account={account} threadSidebarItems={threadSidebarItems}>
           <div>Thread activity</div>
         </ManagerMode>,
       )

@@ -1454,7 +1454,8 @@ export function createTerminalRunTool(
       const yieldTimeMs = resolveCommandYieldMs(input.yieldTimeMs, timeout);
       // Workflow commands (gates) run in the foreground to completion or deadline: a yielded
       // command would be reported as ok while it still runs, and its stop would not be confirmed.
-      const workflowRun = context.requestedBy === "workflow";
+      // Goal checks are gateway-run gates too: they must settle before a verdict.
+      const workflowRun = context.requestedBy === "workflow" || context.requestedBy === "loop.check";
       let command = input.command;
 
       if (input.elevated) {

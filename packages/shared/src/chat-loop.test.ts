@@ -12,6 +12,13 @@ describe("persisted chat loops", () => {
   it.each([null, {}, "bad json", { loop: { ...loop, iteration: -1 } }])("rejects malformed metadata %j", metadata => {
     expect(readChatLoop(metadata)).toBeNull();
   });
+  it("validates milestones and bounds progress to the list", () => {
+    const tracked = { ...loop, milestones: ["Inspect", "Verify"], completedMilestones: 2 };
+    expect(readChatLoop({ loop: tracked })).toEqual(tracked);
+    for (const invalid of [{ ...tracked, milestones: [] }, { ...tracked, completedMilestones: 3 }, { ...loop, completedMilestones: 2 }]) {
+      expect(readChatLoop({ loop: invalid })).toBeNull();
+    }
+  });
   it("validates monitor limits and status", () => {
     expect(ChatLoopSchema.safeParse({ ...loop, monitor: { ...monitor, criteriaPassed: Array(21).fill(true) } }).success).toBe(false);
     expect(ChatLoopSchema.safeParse({ ...loop, monitor: { ...monitor, status: "made-up" } }).success).toBe(false);

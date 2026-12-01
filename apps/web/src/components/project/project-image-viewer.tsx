@@ -31,7 +31,7 @@ export function ProjectImageViewer({ src, path }: { src: string; path: string })
   return <div className="absolute inset-0 flex min-h-0 flex-col" data-testid="project-image-viewer">
     {!fullscreen && <>{controls}{image}</>}
     <Dialog open={fullscreen} onOpenChange={setFullscreen}>
-      <DialogContent className="flex flex-col w-[100vw] h-[100dvh] max-w-none rounded-none p-0 gap-0">
+      <DialogContent className="flex flex-col w-[100vw] h-[100dvh] max-w-none overflow-hidden p-0 gap-0">
         <DialogTitle className="sr-only">{path}</DialogTitle>
         {controls}{image}
       </DialogContent>

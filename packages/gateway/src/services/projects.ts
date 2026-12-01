@@ -73,6 +73,8 @@ export function projectKindForRoot(rootPath: string | null | undefined): Project
 }
 
 export class ProjectService {
+  onActivity?: (projectId: string, lastActiveAt: string) => void;
+
   constructor(private db: JaitDB) {}
 
   create(params: CreateProjectParams = {}) {
@@ -347,11 +349,13 @@ export class ProjectService {
   }
 
   touch(id: string) {
-    this.db
+    const lastActiveAt = new Date().toISOString();
+    const result = this.db
       .update(projects)
-      .set({ lastActiveAt: new Date().toISOString() })
+      .set({ lastActiveAt })
       .where(eq(projects.id, id))
       .run();
+    if (result.changes > 0) this.onActivity?.(id, lastActiveAt);
   }
 
   update(

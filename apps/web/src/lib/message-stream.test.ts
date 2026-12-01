@@ -17,6 +17,22 @@ describe('createMessageStream', () => {
     ])
   })
 
+  it('keeps a terminal notice between tool groups after a snapshot hydrate', () => {
+    const stream = createMessageStream()
+    stream.pushToolStart('first', 'jait.terminal', {})
+    const notice = { type: 'terminal_notice', content: 'Terminal result' } as const
+    stream.push(notice)
+
+    const reopened = createMessageStream()
+    reopened.hydrate(stream.snapshot())
+    reopened.pushToolStart('next', 'jait.terminal', {})
+    expect(reopened.finish().segments).toEqual([
+      { type: 'toolGroup', callIds: ['first'] },
+      notice,
+      { type: 'toolGroup', callIds: ['next'] },
+    ])
+  })
+
   it('rollbackText truncates streamed text and keeps non-text segments', () => {
     const stream = createMessageStream()
     stream.pushText('Hello ')

@@ -27,6 +27,8 @@ export interface ToolContext {
   executionNodeId?: string;
   requestedBy: string;
   userId?: string;
+  /** MCP requests must verify an explicit identity for chat attachments. */
+  chatAttachmentAccess?: boolean;
   apiKeys?: Record<string, string>;
   providerId?: string;
   model?: string;
