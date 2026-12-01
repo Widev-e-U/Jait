@@ -1972,7 +1972,7 @@ async fn admit_thread_turn(
             store
                 .with_events(state.events.clone())
                 .with_database_owner(state.active.database_owner.clone())
-                .with_turn()
+                .with_thread_turn(id.clone(), cancellation.clone(), state.user_events.clone())
         }) {
         Ok(store) => store,
         Err(_) => return auth::internal_error(),

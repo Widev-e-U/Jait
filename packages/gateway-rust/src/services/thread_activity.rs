@@ -102,6 +102,28 @@ pub fn append_activity(
     summary: &str,
     payload: Option<&Value>,
 ) -> rusqlite::Result<Value> {
+    append_activity_inner(connection, thread_id, kind, summary, payload, false)
+}
+
+/// Returns the bounded payload visible to readers of the saved row.
+pub(crate) fn append_committed_activity(
+    connection: &Connection,
+    thread_id: &str,
+    kind: &str,
+    summary: &str,
+    payload: &Value,
+) -> rusqlite::Result<Value> {
+    append_activity_inner(connection, thread_id, kind, summary, Some(payload), true)
+}
+
+fn append_activity_inner(
+    connection: &Connection,
+    thread_id: &str,
+    kind: &str,
+    summary: &str,
+    payload: Option<&Value>,
+    stored_payload: bool,
+) -> rusqlite::Result<Value> {
     let id = crate::identifiers::uuidv7();
     let created_at = crate::security::protocols::now_iso8601();
     let persisted_summary = limit_utf8(summary, MAX_ACTIVITY_SUMMARY_BYTES, None);
@@ -119,12 +141,23 @@ pub fn append_activity(
             created_at
         ],
     )?;
+    let parsed = if stored_payload {
+        payload_text
+            .as_deref()
+            .and_then(|text| serde_json::from_str(text).ok())
+    } else {
+        None
+    };
     Ok(activity_json(
         &id,
         thread_id,
         kind,
         &persisted_summary,
-        payload,
+        if stored_payload {
+            parsed.as_ref()
+        } else {
+            payload
+        },
         &created_at,
     ))
 }

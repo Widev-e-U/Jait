@@ -3,7 +3,11 @@
 //! This log is separate from the production UI message/tool projection.
 use super::chat_events::EventBus;
 use super::chat_turn::{TurnEvent, TurnPersistence};
-use crate::routes::auth::AuthState;
+use crate::execution::process_runner::ProcessCancellation;
+use crate::routes::{auth::AuthState, repositories::RepositoryEventSink};
+use crate::services::{
+    thread_activity::append_committed_activity, thread_provider_events::tool_activity,
+};
 use futures_util::future::BoxFuture;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
@@ -118,6 +122,57 @@ fn decode_event_envelope(payload: &str) -> Result<DecodedEventEnvelope, &'static
     }))
 }
 
+#[derive(Clone)]
+struct ThreadToolActivity {
+    id: String,
+    cancellation: ProcessCancellation,
+    events: Option<RepositoryEventSink>,
+}
+
+impl ThreadToolActivity {
+    fn require_running(
+        &self,
+        db: &rusqlite::Connection,
+        owner: &str,
+        session: &str,
+    ) -> Result<(), crate::routes::auth::Error> {
+        let running: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_threads \
+             WHERE id=? AND user_id=? AND session_id=? AND status='running')",
+            params![self.id, owner, session],
+            |row| row.get(0),
+        )?;
+        if self.cancellation.is_cancelled() || !running {
+            return Err("Thread turn is no longer active".into());
+        }
+        Ok(())
+    }
+
+    fn append(
+        &self,
+        db: &rusqlite::Connection,
+        owner: &str,
+        session: &str,
+        mut event: Value,
+        event_type: &str,
+    ) -> Result<Value, crate::routes::auth::Error> {
+        self.require_running(db, owner, session)?;
+        event["type"] = json!(event_type);
+        if let Some(call_id) = event
+            .as_object_mut()
+            .and_then(|fields| fields.remove("call_id"))
+        {
+            event["callId"] = call_id;
+        }
+        let (kind, summary, payload) = tool_activity(&event).ok_or("Invalid thread tool event")?;
+        let activity = append_committed_activity(db, &self.id, kind, &summary, &payload)?;
+        let mut event = activity["payload"].as_object().cloned().unwrap_or_default();
+        event.insert("type".into(), json!(event_type));
+        event.insert("sessionId".into(), json!(session));
+        Ok(json!({"threadId":self.id,"event":event,"activity":activity}))
+    }
+}
+
 /// Construct only after HTTP authentication. Neither identity comes from model arguments.
 #[derive(Clone)]
 pub struct SqliteTurnStore {
@@ -129,6 +184,7 @@ pub struct SqliteTurnStore {
     database_owner: Option<Arc<std::fs::File>>,
     client_message_id: Option<String>,
     display_segments: Option<String>,
+    thread_tool_activity: Option<ThreadToolActivity>,
 }
 impl SqliteTurnStore {
     pub fn new(auth: AuthState, owner: String, session: String) -> Result<Self, String> {
@@ -144,6 +200,7 @@ impl SqliteTurnStore {
             database_owner: None,
             client_message_id: None,
             display_segments: None,
+            thread_tool_activity: None,
         })
     }
 
@@ -191,6 +248,20 @@ impl SqliteTurnStore {
     pub(crate) fn with_turn(mut self) -> Self {
         self.turn_id = Some(uuid::Uuid::new_v4().to_string());
         self
+    }
+
+    pub(crate) fn with_thread_turn(
+        mut self,
+        id: String,
+        cancellation: ProcessCancellation,
+        events: Option<RepositoryEventSink>,
+    ) -> Self {
+        self.thread_tool_activity = Some(ThreadToolActivity {
+            id,
+            cancellation,
+            events,
+        });
+        self.with_turn()
     }
 
     pub(crate) fn identity(&self) -> (&str, &str) {
@@ -283,6 +354,12 @@ impl SqliteTurnStore {
         let session = self.session.clone();
         let events = self.events.clone();
         let turn_id = self.turn_id.clone();
+        let thread_event_type = match kind {
+            Some("tool_start") => Some("tool.start"),
+            Some("tool_result") => Some("tool.result"),
+            _ => None,
+        };
+        let thread_activity = self.thread_tool_activity.clone().zip(thread_event_type);
         self.with_database(move |db| {
             let tx = db.unchecked_transaction()?;
             require_owner(&tx, &owner, &session)?;
@@ -320,8 +397,19 @@ impl SqliteTurnStore {
                 // terminal's log ID is used as its lifecycle anchor; no request exists.
                 tx.execute("INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id,terminal_log_id) VALUES(?,?,?,'finished',?,?) ON CONFLICT(turn_id) DO UPDATE SET state='finished', terminal_log_id=excluded.terminal_log_id WHERE session_id=excluded.session_id AND owner_id=excluded.owner_id AND state='started'", params![turn_id, session, owner, next, next])?;
             }
+            // A tool frame and its manager-thread activity become visible together.
+            let activity = match thread_activity {
+                Some((thread, event_type)) => {
+                    let activity = thread.append(&tx, &owner, &session, event, event_type)?;
+                    thread.events.map(|publish| (publish, activity))
+                }
+                None => None,
+            };
             tx.commit()?;
             let _ = events.publish_serialized(&session, next, data);
+            if let Some((publish, activity)) = activity {
+                publish(&owner, "thread.activity", activity);
+            }
             Ok(())
         }).await.map_err(|_| "Stream event could not be persisted".into())
     }
@@ -440,6 +528,21 @@ impl TurnPersistence for SqliteTurnStore {
             }).await.map_err(|_| "Turn batch could not be admitted".into())
         })
     }
+    fn check_authority(&self) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move {
+            let Some(thread) = self.thread_tool_activity.clone() else {
+                return Ok(());
+            };
+            let (owner, session) = (self.owner.clone(), self.session.clone());
+            self.with_database(move |db| {
+                require_owner(db, &owner, &session)?;
+                thread.require_running(db, &owner, &session)
+            })
+            .await
+            .map_err(|_| "Thread turn is no longer active".into())
+        })
+    }
+
     fn append(&self, event: TurnEvent) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(self.append_event(event))
     }
@@ -578,6 +681,79 @@ mod tests {
     fn store(auth: &AuthState) -> SqliteTurnStore {
         SqliteTurnStore::new(auth.clone(), "owner".into(), "session".into()).unwrap()
     }
+    #[tokio::test]
+    async fn tool_activity_write_and_stream_frame_roll_back_together() {
+        let auth = open(&artifact_database());
+        auth.with_database(|db| {
+            db.execute_batch("INSERT INTO agent_threads(id,user_id,session_id,title,provider_id,status,created_at,updated_at) VALUES('t','owner','session','Thread','p','running','now','now');
+                CREATE TRIGGER reject_thread_tool BEFORE INSERT ON agent_thread_activities BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END;")?;
+            Ok(())
+        }).await.unwrap();
+        let (send, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let publish: RepositoryEventSink = Arc::new(move |owner, kind, event| {
+            send.send((owner.to_owned(), kind.to_owned(), event))
+                .unwrap();
+        });
+        let adapter = store(&auth).with_thread_turn(
+            "t".into(),
+            ProcessCancellation::default(),
+            Some(publish),
+        );
+        adapter
+            .append(TurnEvent::User {
+                content: "use a tool".into(),
+            })
+            .await
+            .unwrap();
+        let start =
+            json!({"type":"tool_start","call_id":"a","tool":"file.read","args":{"path":"a"}});
+        assert!(adapter.append_stream_event(start.clone()).await.is_err());
+        let counts = || {
+            auth.with_database(|db| {
+                Ok::<_, crate::routes::auth::Error>((
+                    db.query_row(
+                        "SELECT count(*) FROM session_events WHERE type='rust.chat.stream'",
+                        [],
+                        |row| row.get::<_, i64>(0),
+                    )?,
+                    db.query_row("SELECT count(*) FROM agent_thread_activities", [], |row| {
+                        row.get::<_, i64>(0)
+                    })?,
+                ))
+            })
+        };
+        assert_eq!(counts().await.unwrap(), (1, 0));
+        assert!(received.try_recv().is_err());
+
+        auth.with_database(|db| {
+            db.execute_batch("DROP TRIGGER reject_thread_tool")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        adapter.append_stream_event(start).await.unwrap();
+        let (owner, kind, event) = received.try_recv().unwrap();
+        assert_eq!(
+            (owner.as_str(), kind.as_str()),
+            ("owner", "thread.activity")
+        );
+        assert_eq!(event["activity"]["kind"], "tool.start");
+        assert_eq!(counts().await.unwrap(), (2, 1));
+
+        auth.with_database(|db| {
+            db.execute_batch("UPDATE agent_threads SET status='interrupted' WHERE id='t'")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(adapter.check_authority().await.is_err());
+        let result = json!({"type":"tool_result","call_id":"a","tool":"file.read","ok":true,"message":"read"});
+        assert!(adapter.append_stream_event(result).await.is_err());
+        assert_eq!(counts().await.unwrap(), (2, 1));
+        assert!(received.try_recv().is_err());
+        auth.shutdown().await.unwrap();
+    }
+
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn cancelled_caller_keeps_database_lock_until_started_job_finishes() {

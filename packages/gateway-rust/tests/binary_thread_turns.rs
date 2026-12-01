@@ -230,6 +230,30 @@ impl WsClient {
         .ok()
     }
 
+    async fn activities_before_completion(&mut self, thread: &str) -> Vec<Value> {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        let mut activities = Vec::new();
+        loop {
+            let event = self
+                .next(
+                    deadline.saturating_duration_since(tokio::time::Instant::now()),
+                    "activities through thread completion",
+                )
+                .await
+                .expect("thread must complete");
+            let payload = &event["payload"];
+            if payload["threadId"] != thread {
+                continue;
+            }
+            if event["type"] == "thread.status" && payload["status"] == "completed" {
+                return activities;
+            }
+            if event["type"] == "thread.activity" {
+                activities.push(payload.clone());
+            }
+        }
+    }
+
     /// Waits for the next message of `kind`, skipping other traffic.
     async fn until(&mut self, kind: &str, wait: Duration) -> Option<Value> {
         let deadline = tokio::time::Instant::now() + wait;
@@ -419,7 +443,9 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
     let token = register(&client, &base).await;
     configure_model(&client, &base, &token, &model_base).await;
     let (thread, session) = new_thread(&client, &base, &token, &gateway.directory).await;
+    let stranger = register_stranger(&client, &base, &token).await;
     let mut ws = WsClient::connect(&base, &token).await;
+    let mut stranger_socket = WsClient::connect(&base, &stranger).await;
 
     let (status, body) = post_json(
         &client,
@@ -430,6 +456,27 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
     )
     .await;
     assert_eq!(status, 200, "{body}");
+    let user_activity = ws.until("thread.activity", WAIT).await.unwrap();
+    assert_eq!(
+        user_activity["payload"]["activity"]["payload"]["role"],
+        "user"
+    );
+    let started = ws.until("thread.activity", WAIT).await.unwrap();
+    let args = json!({"path":"thread-note.txt","content":"from thread\n"});
+    assert_eq!(started["payload"]["threadId"], thread);
+    assert_eq!(started["payload"]["activity"]["kind"], "tool.start");
+    assert_eq!(
+        started["payload"]["activity"]["summary"],
+        "Using file.write"
+    );
+    assert_eq!(
+        started["payload"]["activity"]["payload"],
+        json!({"tool":"file.write","callId":"call_1","args":args})
+    );
+    assert_eq!(
+        started["payload"]["event"],
+        json!({"type":"tool.start","sessionId":session,"tool":"file.write","callId":"call_1","args":args})
+    );
     let required = ws
         .until("consent.required", WAIT)
         .await
@@ -439,6 +486,20 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
     assert_eq!(
         thread_json(&client, &base, &token, &thread).await["status"],
         "running"
+    );
+
+    let (status, activities) = send_json(
+        client
+            .get(format!("{base}/api/threads/{thread}/activities"))
+            .bearer_auth(&token),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(
+        activities["activities"]
+            .as_array()
+            .unwrap()
+            .contains(&started["payload"]["activity"])
     );
 
     // While the turn waits for consent, the thread is running and another message is refused.
@@ -507,6 +568,27 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
         .expect("the owner's socket receives the decision");
     assert_eq!(resolved["payload"]["requestId"], consent_id.as_str());
     assert_eq!(resolved["payload"]["approved"], true, "{resolved}");
+    let completed = ws.activities_before_completion(&thread).await;
+    assert_eq!(completed.len(), 2, "{completed:?}");
+    let result = &completed[0];
+    assert_eq!(result["activity"]["kind"], "tool.result");
+    assert_eq!(result["activity"]["payload"]["tool"], "file.write");
+    assert_eq!(result["activity"]["payload"]["callId"], "call_1");
+    assert_eq!(result["activity"]["payload"]["ok"], true);
+    let mut expected = result["activity"]["payload"].clone();
+    expected["type"] = json!("tool.result");
+    expected["sessionId"] = json!(session);
+    assert_eq!(result["event"], expected);
+    assert_eq!(
+        completed[1]["activity"]["payload"]["content"],
+        "Note written."
+    );
+    assert!(
+        stranger_socket
+            .activities_before_completion(&thread)
+            .await
+            .is_empty()
+    );
     wait_for_status(&client, &base, &token, &thread, "completed").await;
     assert_eq!(
         std::fs::read_to_string(gateway.directory.join("thread-note.txt")).unwrap(),
@@ -556,6 +638,12 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
     assert!(
         activities.to_string().contains("follow up please"),
         "{activities}"
+    );
+    assert!(
+        activities["activities"]
+            .as_array()
+            .unwrap()
+            .contains(&result["activity"])
     );
     let assistant_replies: Vec<_> = activities["activities"]
         .as_array()
@@ -936,10 +1024,12 @@ async fn thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_
             Some("thread.status") => interrupted = Some(message),
             Some("consent.resolved") => resolved = Some(message),
             Some("thread.activity") => {
-                assert_ne!(
-                    message["payload"]["activity"]["payload"]["role"],
-                    "assistant"
-                );
+                let activity = &message["payload"]["activity"];
+                assert_ne!(activity["payload"]["role"], "assistant");
+                assert!(!matches!(
+                    activity["kind"].as_str(),
+                    Some("tool.result" | "tool.error")
+                ));
             }
             _ => {}
         }
@@ -995,7 +1085,12 @@ async fn thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_
             );
         }
         if later["type"] == "thread.activity" {
-            assert_ne!(later["payload"]["activity"]["payload"]["role"], "assistant");
+            let activity = &later["payload"]["activity"];
+            assert_ne!(activity["payload"]["role"], "assistant");
+            assert!(!matches!(
+                activity["kind"].as_str(),
+                Some("tool.result" | "tool.error")
+            ));
         }
     }
     let (status, activities) = send_json(
@@ -1006,11 +1101,13 @@ async fn thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_
     .await;
     assert_eq!(status, 200, "{activities}");
     assert!(
-        activities["activities"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|activity| activity["payload"]["role"] != "assistant"),
+        activities["activities"].as_array().unwrap().iter().all(
+            |activity| activity["payload"]["role"] != "assistant"
+                && !matches!(
+                    activity["kind"].as_str(),
+                    Some("tool.result" | "tool.error")
+                )
+        ),
         "{activities}"
     );
     assert_eq!(
@@ -1034,7 +1131,7 @@ async fn thread_file_tools_create_files_and_refuse_secret_paths_through_the_bina
     let base = gateway.base.clone();
     let token = register(&client, &base).await;
     configure_model(&client, &base, &token, &model_base).await;
-    let (thread, _session) = new_thread(&client, &base, &token, &gateway.directory).await;
+    let (thread, session) = new_thread(&client, &base, &token, &gateway.directory).await;
     let mut ws = WsClient::connect(&base, &token).await;
 
     let (status, body) = post_json(
@@ -1073,6 +1170,7 @@ async fn thread_file_tools_create_files_and_refuse_secret_paths_through_the_bina
         model.tool_results()
     );
 
+    ws.activities_before_completion(&thread).await;
     // file.read needs no consent, so this turn completes without a prompt. The denial must reach
     // the model, and the key's contents must not.
     let (status, body) = post_json(
@@ -1085,6 +1183,36 @@ async fn thread_file_tools_create_files_and_refuse_secret_paths_through_the_bina
     .await;
     assert_eq!(status, 200, "{body}");
     wait_for_status(&client, &base, &token, &thread, "completed").await;
+    let activities = ws.activities_before_completion(&thread).await;
+    assert_eq!(activities.len(), 4, "{activities:?}");
+    assert_eq!(activities[0]["activity"]["payload"]["role"], "user");
+    assert_eq!(activities[1]["activity"]["kind"], "tool.start");
+    assert_eq!(activities[2]["activity"]["kind"], "tool.error");
+    assert_eq!(activities[3]["activity"]["payload"]["role"], "assistant");
+    let failed = &activities[2];
+    let payload = &failed["activity"]["payload"];
+    assert_eq!(payload["tool"], "file.read");
+    assert_eq!(payload["callId"], "call_3");
+    assert_eq!(payload["ok"], false);
+    assert!(payload["message"].as_str().unwrap().contains("denied"));
+    let mut expected = payload.clone();
+    expected["type"] = json!("tool.result");
+    expected["sessionId"] = json!(session);
+    assert_eq!(failed["event"], expected);
+    assert!(!failed.to_string().contains("PRIVATE KEY"));
+    let (status, saved) = send_json(
+        client
+            .get(format!("{base}/api/threads/{thread}/activities"))
+            .bearer_auth(&token),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(
+        saved["activities"]
+            .as_array()
+            .unwrap()
+            .contains(&failed["activity"])
+    );
     let results = model.tool_results().to_string();
     assert!(results.contains("denied"), "{results}");
     assert!(!results.contains("PRIVATE KEY"), "{results}");

@@ -192,6 +192,29 @@ fn payload(event: &Value, keys: &[&str]) -> Value {
     Value::Object(result)
 }
 
+pub(crate) fn tool_activity(event: &Value) -> Option<(&'static str, String, Value)> {
+    let tool = field(event, "tool");
+    match field(event, "type") {
+        "tool.start" => Some((
+            "tool.start",
+            format!("Using {tool}"),
+            payload(event, &["tool", "args", "callId", "parentCallId"]),
+        )),
+        "tool.result" => {
+            let ok = event.get("ok").and_then(Value::as_bool).unwrap_or(false);
+            Some((
+                if ok { "tool.result" } else { "tool.error" },
+                format!("{tool}: {}", field(event, "message")),
+                payload(
+                    event,
+                    &["tool", "ok", "message", "callId", "parentCallId", "data"],
+                ),
+            ))
+        }
+        _ => None,
+    }
+}
+
 fn transient(thread_id: &str, kind: &str, summary: &str, payload: Option<&Value>) -> Value {
     let mut value = json!({"id": crate::identifiers::uuidv7(), "threadId": thread_id,
         "kind": kind, "summary": summary, "createdAt": crate::security::protocols::now_iso8601()});
@@ -241,6 +264,9 @@ impl ThreadProviderEvents {
         let record = |kind: &str, summary: &str, data: Option<&Value>| {
             append_activity(db, thread_id, kind, summary, data.filter(|v| !v.is_null())).map(Some)
         };
+        if let Some((kind, summary, data)) = tool_activity(event) {
+            return record(kind, &summary, Some(&data));
+        }
         match typ {
             "turn.started" => {
                 self.forget_thread(thread_id);
@@ -249,22 +275,6 @@ impl ThreadProviderEvents {
             "session.started" => {
                 self.forget_thread(thread_id);
                 record("session", "Session started", None)
-            }
-            "tool.start" => record(
-                "tool.start",
-                &format!("Using {tool}"),
-                Some(&payload(event, &["tool", "args", "callId", "parentCallId"])),
-            ),
-            "tool.result" => {
-                let ok = event.get("ok").and_then(Value::as_bool).unwrap_or(false);
-                record(
-                    if ok { "tool.result" } else { "tool.error" },
-                    &format!("{tool}: {}", field(event, "message")),
-                    Some(&payload(
-                        event,
-                        &["tool", "ok", "message", "callId", "parentCallId", "data"],
-                    )),
-                )
             }
             "tool.approval-required" => record(
                 "tool.approval",
