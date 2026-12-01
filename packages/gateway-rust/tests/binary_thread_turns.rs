@@ -2097,6 +2097,7 @@ while IFS= read -r line; do
         printf '%s\n' '{"jsonrpc":"2.0","id":"permission","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{"toolCallId":"inspect-1","title":"Inspect fixture","rawInput":{"fixture":"sample"}},"options":[{"optionId":"yes","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}'
         continue
       fi
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"usage_update","used":123,"size":456}}}'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"inspect-1","kind":"other","title":"Inspect fixture","status":"in_progress","rawInput":{"fixture":"sample"}}}}\n'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"inspect-1","status":"completed","rawOutput":{"found":true}}}}\n'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"inspect-2","kind":"other","title":"Inspect missing fixture","status":"failed"}}}\n'
@@ -2225,6 +2226,24 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
     .await;
     assert_eq!(status, 200, "{body}");
     let activities = owner_socket.activities_before_status(id, "completed").await;
+    let usage_index = activities
+        .iter()
+        .position(|activity| activity["activity"]["kind"] == "usage_update")
+        .unwrap_or_else(|| panic!("Usage activity missing: {activities:?}"));
+    let first_tool_index = activities
+        .iter()
+        .position(|activity| activity["event"]["type"] == "tool.start")
+        .expect("Tool start activity missing");
+    assert!(usage_index < first_tool_index);
+    let usage = &activities[usage_index];
+    let usage_payload = json!({"sessionUpdate":"usage_update","used":123,"size":456});
+    assert_eq!(
+        usage["event"],
+        json!({"type":"activity","sessionId":session,"kind":"usage_update",
+            "summary":"usage_update","payload":usage_payload})
+    );
+    assert_eq!(usage["activity"]["kind"], "usage_update");
+    assert_eq!(usage["activity"]["payload"], usage_payload);
     let completion = activities.last().unwrap();
     assert_eq!(
         completion["event"],
@@ -2272,6 +2291,7 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
     assert_eq!(status, 200, "{saved}");
     let saved = saved["activities"].as_array().unwrap();
     assert_eq!(saved.first(), Some(&completion["activity"]));
+    assert!(saved.contains(&usage["activity"]));
     assert!(
         tool_events
             .iter()

@@ -123,13 +123,13 @@ fn decode_event_envelope(payload: &str) -> Result<DecodedEventEnvelope, &'static
 }
 
 #[derive(Clone)]
-struct ThreadToolActivity {
+struct ThreadActivity {
     id: String,
     cancellation: ProcessCancellation,
     events: Option<RepositoryEventSink>,
 }
 
-impl ThreadToolActivity {
+impl ThreadActivity {
     fn require_running(
         &self,
         db: &rusqlite::Connection,
@@ -158,7 +158,13 @@ impl ThreadToolActivity {
     ) -> Result<Value, crate::routes::auth::Error> {
         self.require_running(db, owner, session)?;
         if event["type"] == event_type && event["sessionId"].as_str() != Some(session) {
-            return Err("Provider tool event does not match the thread session".into());
+            return Err("Provider event does not match the thread session".into());
+        }
+        if event_type == "activity" {
+            let kind = "usage_update";
+            let activity = append_committed_activity(db, &self.id, kind, kind, &event["payload"])?;
+            event["payload"] = activity["payload"].clone();
+            return Ok(json!({"threadId":self.id,"event":event,"activity":activity}));
         }
         event["type"] = json!(event_type);
         if let Some(call_id) = event
@@ -187,7 +193,7 @@ pub struct SqliteTurnStore {
     database_owner: Option<Arc<std::fs::File>>,
     client_message_id: Option<String>,
     display_segments: Option<String>,
-    thread_tool_activity: Option<ThreadToolActivity>,
+    thread_activity: Option<ThreadActivity>,
 }
 impl SqliteTurnStore {
     pub fn new(auth: AuthState, owner: String, session: String) -> Result<Self, String> {
@@ -203,7 +209,7 @@ impl SqliteTurnStore {
             database_owner: None,
             client_message_id: None,
             display_segments: None,
-            thread_tool_activity: None,
+            thread_activity: None,
         })
     }
 
@@ -259,7 +265,7 @@ impl SqliteTurnStore {
         cancellation: ProcessCancellation,
         events: Option<RepositoryEventSink>,
     ) -> Self {
-        self.thread_tool_activity = Some(ThreadToolActivity {
+        self.thread_activity = Some(ThreadActivity {
             id,
             cancellation,
             events,
@@ -361,9 +367,10 @@ impl SqliteTurnStore {
             Some("tool_start" | "tool.start") => Some("tool.start"),
             Some("tool_result" | "tool.result") => Some("tool.result"),
             Some("tool.approval-required") => Some("tool.approval-required"),
+            Some("activity") if event["kind"] == "usage_update" => Some("activity"),
             _ => None,
         };
-        let thread_activity = self.thread_tool_activity.clone().zip(thread_event_type);
+        let thread_activity = self.thread_activity.clone().zip(thread_event_type);
         self.with_database(move |db| {
             let tx = db.unchecked_transaction()?;
             require_owner(&tx, &owner, &session)?;
@@ -401,7 +408,7 @@ impl SqliteTurnStore {
                 // terminal's log ID is used as its lifecycle anchor; no request exists.
                 tx.execute("INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id,terminal_log_id) VALUES(?,?,?,'finished',?,?) ON CONFLICT(turn_id) DO UPDATE SET state='finished', terminal_log_id=excluded.terminal_log_id WHERE session_id=excluded.session_id AND owner_id=excluded.owner_id AND state='started'", params![turn_id, session, owner, next, next])?;
             }
-            // A tool frame and its manager-thread activity become visible together.
+            // A provider frame and its manager-thread activity become visible together.
             let activity = match thread_activity {
                 Some((thread, event_type)) => {
                     let activity = thread.append(&tx, &owner, &session, event, event_type)?;
@@ -534,7 +541,7 @@ impl TurnPersistence for SqliteTurnStore {
     }
     fn check_authority(&self) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
-            let Some(thread) = self.thread_tool_activity.clone() else {
+            let Some(thread) = self.thread_activity.clone() else {
                 return Ok(());
             };
             let (owner, session) = (self.owner.clone(), self.session.clone());
