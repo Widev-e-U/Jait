@@ -2017,6 +2017,9 @@ while IFS= read -r line; do
         *) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id" ;;
       esac ;;
     *'"method":"session/prompt"'*)
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"inspect-1","kind":"other","title":"Inspect fixture","status":"in_progress","rawInput":{"fixture":"sample"}}}}\n'
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"inspect-1","status":"completed","rawOutput":{"found":true}}}}\n'
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"inspect-2","kind":"other","title":"Inspect missing fixture","status":"failed"}}}\n'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ACP answered."}}}}\n'
       printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
   esac
@@ -2126,6 +2129,9 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
     .await;
     assert_eq!(status, 201, "{thread}");
     let id = thread["id"].as_str().unwrap();
+    let stranger = register_stranger(&client, &base, &owner).await;
+    let mut owner_socket = WsClient::connect(&base, &owner).await;
+    let mut stranger_socket = WsClient::connect(&base, &stranger).await;
     let (status, body) = post_json(
         &client,
         &base,
@@ -2135,7 +2141,58 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
     )
     .await;
     assert_eq!(status, 200, "{body}");
-    wait_for_status(&client, &base, &owner, id, "completed").await;
+    let activities = owner_socket.activities_before_completion(id).await;
+    let tool_events: Vec<_> = activities
+        .iter()
+        .filter(|activity| {
+            activity["activity"]["kind"]
+                .as_str()
+                .is_some_and(|kind| kind.starts_with("tool."))
+        })
+        .collect();
+    let observed: Vec<_> = tool_events
+        .iter()
+        .map(|activity| {
+            assert_eq!(activity["event"]["sessionId"], session);
+            (
+                activity["activity"]["kind"].as_str().unwrap(),
+                activity["event"]["type"].as_str().unwrap(),
+                activity["event"]["callId"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        observed,
+        [
+            ("tool.start", "tool.start", "inspect-1"),
+            ("tool.result", "tool.result", "inspect-1"),
+            ("tool.start", "tool.start", "inspect-2"),
+            ("tool.error", "tool.result", "inspect-2"),
+        ]
+    );
+    assert_eq!(tool_events[0]["event"]["args"]["fixture"], "sample");
+    assert_eq!(tool_events[1]["event"]["ok"], true);
+    assert_eq!(tool_events[1]["event"]["data"], json!({"found":true}));
+    assert_eq!(tool_events[3]["event"]["ok"], false);
+    let (status, saved) = send_json(
+        client
+            .get(format!("{base}/api/threads/{id}/activities"))
+            .bearer_auth(&owner),
+    )
+    .await;
+    assert_eq!(status, 200, "{saved}");
+    let saved = saved["activities"].as_array().unwrap();
+    assert!(
+        tool_events
+            .iter()
+            .all(|activity| saved.contains(&activity["activity"]))
+    );
+    assert!(
+        stranger_socket
+            .until("thread.activity", Duration::from_millis(250))
+            .await
+            .is_none()
+    );
     let requests = acp_requests(&gateway.directory);
     assert_eq!(acp_choices(&requests), ["model=agent-model", "effort=high"]);
     assert_eq!(acp_methods(&requests).last(), Some(&"session/prompt"));
@@ -2172,6 +2229,13 @@ async fn web_shaped_acp_turn_runs_the_registered_provider_through_the_binary() {
             .any(|event| event.to_string().contains("ACP answered.")),
         "{events:?}"
     );
+    for kind in ["tool.start", "tool.result"] {
+        assert!(
+            events
+                .iter()
+                .any(|event| event["type"] == kind && event["callId"] == "inspect-1")
+        );
+    }
     let requests = acp_requests(&gateway.directory);
     assert_eq!(
         acp_methods(&requests),

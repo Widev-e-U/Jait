@@ -157,6 +157,9 @@ impl ThreadToolActivity {
         event_type: &str,
     ) -> Result<Value, crate::routes::auth::Error> {
         self.require_running(db, owner, session)?;
+        if event["type"] == event_type && event["sessionId"].as_str() != Some(session) {
+            return Err("Provider tool event does not match the thread session".into());
+        }
         event["type"] = json!(event_type);
         if let Some(call_id) = event
             .as_object_mut()
@@ -355,8 +358,8 @@ impl SqliteTurnStore {
         let events = self.events.clone();
         let turn_id = self.turn_id.clone();
         let thread_event_type = match kind {
-            Some("tool_start") => Some("tool.start"),
-            Some("tool_result") => Some("tool.result"),
+            Some("tool_start" | "tool.start") => Some("tool.start"),
+            Some("tool_result" | "tool.result") => Some("tool.result"),
             _ => None,
         };
         let thread_activity = self.thread_tool_activity.clone().zip(thread_event_type);
@@ -731,6 +734,11 @@ mod tests {
         })
         .await
         .unwrap();
+        let foreign = json!({"type":"tool.start","sessionId":"other","tool":"Read","callId":"a"});
+        assert!(adapter.append_stream_event(foreign).await.is_err());
+        assert_eq!(counts().await.unwrap(), (1, 0));
+        assert!(received.try_recv().is_err());
+
         adapter.append_stream_event(start).await.unwrap();
         let (owner, kind, event) = received.try_recv().unwrap();
         assert_eq!(
@@ -747,7 +755,7 @@ mod tests {
         .await
         .unwrap();
         assert!(adapter.check_authority().await.is_err());
-        let result = json!({"type":"tool_result","call_id":"a","tool":"file.read","ok":true,"message":"read"});
+        let result = json!({"type":"tool.result","sessionId":"session","callId":"a","tool":"Read","ok":true,"message":"read"});
         assert!(adapter.append_stream_event(result).await.is_err());
         assert_eq!(counts().await.unwrap(), (2, 1));
         assert!(received.try_recv().is_err());
