@@ -74,4 +74,35 @@ describe.skipIf(!enabled)("workflow command stop on a real terminal", () => {
     expect(outcome).toMatchObject({ exitCode: 1, timedOut: false });
     await surface.stop();
   }, 20_000);
+
+  it("never reports success when gateway shutdown tears the terminal down mid-command", async () => {
+    // Reproduces the v7 restart demo: surfaceRegistry.stopAll killed a gate's shell and the gate read exit 0.
+    const surface = new TerminalSurface(`pty-teardown-${randomUUID()}`, { shell: "/bin/bash" });
+    await surface.start({
+      sessionId: "pty-teardown-session",
+      userId: "pty-stop-owner",
+      projectRoot: "/tmp",
+    } as Parameters<TerminalSurface["start"]>[0]);
+    await surface.waitForPrompt();
+    const exitCodes: Array<number | null> = [];
+    surface.addExitListener((code) => exitCodes.push(code));
+    const running = executeInTerminal(
+      surface as unknown as Parameters<typeof executeInTerminal>[0],
+      "sleep 7907",
+      60_000,
+      "/bin/bash",
+      "/tmp",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { graceMs: 300, hardStop: async () => { await surface.stop(); return true; } },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await surface.stop();
+    const outcome = await running;
+    expect(exitCodes[0]).not.toBe(0);
+    expect(outcome.exitCode).not.toBe(0);
+    expect(childAlive("7907")).toBe(false);
+  }, 20_000);
 });

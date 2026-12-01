@@ -174,6 +174,11 @@ export interface ServerDeps {
   providerAccountService?: ProviderAccountService;
   providerUsageService?: import("./services/provider-usage.js").ProviderUsageService;
   shutdown?: () => Promise<void>;
+  /**
+   * Receives the workflow orchestration's close step. Process shutdown must run it before it stops
+   * terminals and providers: a gate whose terminal is torn down first would read the kill as a verdict.
+   */
+  onWorkflowOrchestration?: (control: { close(): Promise<void> }) => void;
   gitService?: GitService;
   previewService?: import("./services/preview.js").PreviewService;
   architectureDiagramService?: import("./services/architecture-diagrams.js").ArchitectureDiagramService;
@@ -384,6 +389,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
   let recoveredOrchestration: OrchestrationService | undefined;
   if (orchestration) {
     app.addHook("onClose", async () => { await orchestration.close(); });
+    deps.onWorkflowOrchestration?.(orchestration);
     // Only the lease owner recovers and dispatches. Attempts left in flight by a restart become
     // interrupted, and nothing re-runs them. A standby process changes nothing until it takes over.
     try {

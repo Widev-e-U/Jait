@@ -103,6 +103,38 @@ describe("workflow command stop", () => {
     await expect(running).resolves.toMatchObject({ exitCode: null, timedOut: false });
   });
 
+  it("does not take a zero shell exit before the done marker as the command's success", async () => {
+    // Gateway shutdown tearing the terminal down mid-command must not read as a passing gate.
+    const terminal = makeTerminal();
+    const running = executeInTerminal(
+      terminal.surface, "sleep 45", 60_000, "bash", "/tmp", undefined, undefined, undefined, undefined,
+      { graceMs: 20, hardStop: async () => { terminal.exit(0); return true; } },
+    );
+    await tick(5);
+    terminal.exit(0);
+    await expect(running).resolves.toMatchObject({ exitCode: null, timedOut: false });
+  });
+
+  it("keeps the command's own done-marker exit code when the shell exits after it", async () => {
+    const terminal = makeTerminal();
+    const running = executeInTerminal(
+      terminal.surface, "true", 60_000, "bash", "/tmp", undefined, undefined, undefined, undefined,
+      { graceMs: 20, hardStop: async () => { terminal.exit(0); return true; } },
+    );
+    await tick(5);
+    terminal.emit("\x1b]633;D;0\x07");
+    terminal.exit(0);
+    await expect(running).resolves.toMatchObject({ exitCode: 0 });
+  });
+
+  it("keeps an ordinary chat command's shell exit code", async () => {
+    const terminal = makeTerminal();
+    const running = executeInTerminal(terminal.surface, "exit 0", 60_000, "bash", "/tmp");
+    await tick(5);
+    terminal.exit(0);
+    await expect(running).resolves.toMatchObject({ exitCode: 0 });
+  });
+
   it("keeps the ordinary chat abort path: without a workflow stop it settles shortly after Ctrl+C", async () => {
     const terminal = makeTerminal();
     const controller = new AbortController();

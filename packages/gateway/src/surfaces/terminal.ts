@@ -564,7 +564,10 @@ export class TerminalSurface implements Surface {
         this._pid = null;
         this._pty = null;
         this._setState("stopped");
-        for (const listener of [...this.exitListeners]) { try { listener(event.exitCode); } catch { /* observer */ } }
+        // node-pty reports exitCode 0 alongside the signal for a killed shell. Observers read an exit
+        // code as the command's verdict, so a signal death is reported the shell way, as 128 + signal.
+        const exitCode = event.signal ? 128 + event.signal : event.exitCode;
+        for (const listener of [...this.exitListeners]) { try { listener(exitCode); } catch { /* observer */ } }
         this.onExit?.(event.exitCode, event.signal);
       });
 

@@ -1254,9 +1254,11 @@ export function executeInTerminal(
     };
 
     // Actual shell exit is authoritative even when no prompt/OSC marker follows.
+    // A workflow command is judged by its own done marker. A shell that dies before that marker was
+    // killed or stopped mid-command, so its exit status says nothing about the command and cannot pass a gate.
     const exitListener = (exitCode: number | null) => {
       if (settled) return;
-      settleExitCode = exitCode;
+      settleExitCode = workflowStop ? (dMatch?.exitCode ?? (exitCode === 0 ? null : exitCode)) : exitCode;
       if (settleTimer) clearTimeout(settleTimer);
       settleTimer = setTimeout(() => finish(false, settleExitCode), 50);
     };

@@ -1209,7 +1209,9 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     getUserApiKeys: (userId) => userService.getSettings(userId).apiKeys,
   });
 
+  let closeWorkflowOrchestration: (() => Promise<void>) | undefined;
   const server = await createServer(config, {
+    onWorkflowOrchestration: (control) => { closeWorkflowOrchestration = () => control.close(); },
     chatLoops,
     db,
     sqlite,
@@ -1688,6 +1690,17 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     // Ensure the timer doesn't keep the process alive
     if (forceTimer.unref) forceTimer.unref();
     try {
+      // Pause plan runs and stop their attempts first, while terminals and providers still work:
+      // tearing a gate's terminal down under a live orchestrator would turn the kill into a verdict.
+      // The wait is bounded; once close() begins nothing dispatches and aborted gates cannot pass.
+      if (closeWorkflowOrchestration) {
+        let boundTimer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          closeWorkflowOrchestration().catch((err: unknown) => console.error("Workflow shutdown failed:", err)),
+          new Promise<void>((resolve) => { boundTimer = setTimeout(resolve, Math.min(8_000, Math.floor(shutdownTimeoutMs / 2))); }),
+        ]);
+        clearTimeout(boundTimer);
+      }
       browserWorkflows.stop();
       emailService.stopInboxRefresh();
       consentManager.cancelAll("shutdown");
