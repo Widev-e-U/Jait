@@ -1,8 +1,8 @@
 // Background services of the Node gateway, read with the TypeScript compiler API. A background site is a call the
 // composition root (index.ts and server.ts) or a Fastify readiness hook makes that starts work, a setInterval, a setTimeout that
-// re-arms its own enclosing method, or a literal infinite loop. Each site must appear in a reviewed table below: as a
-// service, or with the reason it is not one. An unlisted site, or a count that differs from the table, throws, so a
-// new background loop cannot drop out of the inventory. Loops with a non-literal condition are not scanned.
+// re-arms its own enclosing method, or a loop that is infinite or checks cancellation or service closure.
+// The scan also pins reviewed listener and connector start calls that delegate their event loops to libraries.
+// Each site is reviewed as a service or has an explicit exclusion. An unlisted site or stale count throws.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
@@ -43,6 +43,13 @@ function inReadinessHook(node) {
 
 const READY_CALL = /^(?:recover|wakeLoop)$/;
 const COMPOSITION_FILES = new Set(['index.ts', 'server.ts']);
+const COMPOSITION_LIFECYCLE_CALL = /^(connectAll|syncAndLoad|ensureGraphifyRuntime)$/;
+const DELEGATED_STARTS = new Map([
+  ['index.ts', new Set(['browserSandboxManager.cleanupBrowserSandboxes'])],
+  ['routes/messenger.ts', new Set(['messenger.restore'])],
+  ['channels/msteams/connector.ts', new Set(['server.listen'])],
+  ['channels/whatsapp/connector.ts', new Set(['this.buildSocket'])],
+]);
 
 // A setTimeout whose callback calls the method that contains it re-arms itself, so it is a loop.
 function rearms(call, sf) {
@@ -69,12 +76,22 @@ export function backgroundSitesIn(path, text) {
     if (ts.isCallExpression(node)) {
       const callee = node.expression.getText(sf);
       const method = ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : callee;
-      if (COMPOSITION_FILES.has(path) && START_CALL.test(method)) add('composition-start', callee, node);
+      if (COMPOSITION_FILES.has(path) && (START_CALL.test(method) || COMPOSITION_LIFECYCLE_CALL.test(method))) {
+        add('composition-start', callee, node);
+      }
+      if (DELEGATED_STARTS.get(path)?.has(callee)) add('delegated-start', callee, node);
       if ((START_CALL.test(method) || READY_CALL.test(method)) && inReadinessHook(node)) add('ready-start', callee, node);
       if (callee === 'setInterval') add('setInterval', callee, node);
       if (callee === 'setTimeout' && rearms(node, sf)) add('rearming-timeout', callee, node);
     }
-    if (ts.isWhileStatement(node) && node.expression.getText(sf) === 'true') add('loop', 'while (true)', node);
+    const condition = ts.isWhileStatement(node) || ts.isDoStatement(node) ? node.expression
+      : ts.isForStatement(node) ? node.condition : undefined;
+    if (condition) {
+      const expression = condition.getText(sf);
+      const loop = ts.tokenToString(node.getFirstToken(sf).kind);
+      if (expression === 'true') add('loop', `${loop} (true)`, node);
+      else if (/\b(?:aborted|isClosed)\b/.test(expression)) add('lifecycle-loop', `${loop} (${expression})`, node);
+    }
     if (ts.isForStatement(node) && !node.initializer && !node.condition && !node.incrementor) add('loop', 'for (;;)', node);
     ts.forEachChild(node, visit);
   };
@@ -114,6 +131,9 @@ const COMPOSITION_STARTS = [
   ['diskJanitor.start', 1, 'diskJanitor'],
   ['jaitProvider.startSandboxMaintenance', 1, 'sandboxMaintenance'],
   ['channelManager.startEnabled', 1, 'channelAutoStart'],
+  ['mcpManager.connectAll', 1, 'mcpConfiguredConnections'],
+  ['pluginManager.syncAndLoad', 1, 'pluginBootstrap'],
+  ['ensureGraphifyRuntime', 1, 'graphifyBootstrap'],
 ];
 
 // setInterval sites and self re-arming timers, keyed by file and enclosing function. `services` lists the services of
@@ -145,8 +165,22 @@ const TIMER_SITES = [
   { key: 'tools/terminal-tools.ts|executeInTerminal', reason: 'poll inside one terminal tool execution' },
 ];
 
-// Literal loops, keyed like timers. Each is per request, per session drain or bounded, so none is a service.
+// Loop and delegated lifecycle sites, keyed like timers.
+const LIFECYCLE_SITES = [
+  { key: 'index.ts|main', kind: 'delegated-start', services: ['browserSandboxBootCleanup'] },
+  { key: 'index.ts|main.reapBrowserResources', kind: 'delegated-start', reason: 'work already counted by the browser reaper timer' },
+  { key: 'channels/msteams/connector.ts|MSTeamsConnector.start', kind: 'delegated-start', services: ['teamsWebhookListener'] },
+  { key: 'channels/whatsapp/connector.ts|WhatsAppConnector.connect', kind: 'delegated-start', services: ['whatsappConnection'] },
+  { key: 'routes/messenger.ts|registerMessengerRoutes', kind: 'delegated-start', services: ['messengerConnection'] },
+];
+
 const LOOP_SITES = [
+  { key: 'channels/telegram/connector.ts|TelegramConnector.retryConnect', kind: 'lifecycle-loop', services: ['telegramLongPolling'] },
+  { key: 'channels/telegram/connector.ts|TelegramConnector.pollLoop', kind: 'lifecycle-loop', services: ['telegramLongPolling'] },
+  { key: 'evaluation/agent-eval.ts|runEvaluation', kind: 'lifecycle-loop', reason: 'isolated evaluation runner cancelled by the evaluation job' },
+  { key: 'routes/chat.ts|registerChatRoutes', kind: 'lifecycle-loop', reason: 'bridge for one SSE response, cancelled on disconnect' },
+  { key: 'routes/team-chat.ts|registerTeamChatRoutes', kind: 'lifecycle-loop', reason: 'SSE loop scoped to one request and closed with the connection' },
+  { key: 'tools/thread-tools.ts|createThreadControlTool.waitForThreadCompletion', kind: 'lifecycle-loop', reason: 'waits for one thread tool call, bounded by deadline and cancellation' },
   { key: 'index.ts|listenWithRetryOnConflict', reason: 'startup bind retry, bounded by maxWaitMs' },
   { key: 'routes/threads.ts|registerThreadRoutes.drainQueuedThreadMessages', reason: 'drains one session queue until it is empty' },
   { key: 'services/email/connection.ts|discoverMailSettings', reason: 'reads one HTTP response body' },
@@ -176,6 +210,13 @@ export const SERVICES = {
   diskJanitor: { kind: 'service', hint: /janitor/i },
   sandboxMaintenance: { kind: 'service', hint: /sandbox.*maint|maint.*sandbox/i },
   channelAutoStart: { kind: 'service', hint: /channel.*(start|enabled)|auto_?start/i },
+  telegramLongPolling: { kind: 'service', hint: /telegram.*(poll|dispatch)|(?:poll|dispatch).*telegram/i },
+  teamsWebhookListener: { kind: 'service', hint: /teams.*(listener|webhook)|(?:listener|webhook).*teams/i },
+  whatsappConnection: { kind: 'service', hint: /whatsapp.*(connect|socket)|(?:connect|socket).*whatsapp/i },
+  mcpConfiguredConnections: { kind: 'service', hint: /mcp.*connect/i },
+  pluginBootstrap: { kind: 'boot-task', hint: /plugin.*(sync|load)/i },
+  graphifyBootstrap: { kind: 'boot-task', hint: /ensure_graphify_runtime/i },
+  browserSandboxBootCleanup: { kind: 'boot-task', hint: /cleanup_browser_sandbox/i },
   terminalReaper: { kind: 'service', hint: /reaper|idle_reap/i },
   browserReaper: { kind: 'service', hint: /browser.*reap|reap.*browser/i },
   browserDevtoolsGrantCleanup: { kind: 'service', hint: /devtools.*grant|grant.*expir/i },
@@ -199,8 +240,13 @@ export function backgroundInventory(files) {
   const byKey = new Map();
   for (const file of files) {
     for (const site of backgroundSitesIn(file.path, file.text)) {
-      if (site.kind === 'composition-start' || site.kind === 'ready-start') push(byCallee, site.callee, site);
-      else push(byKey, site.key, site);
+      if (site.kind === 'composition-start' || site.kind === 'ready-start') {
+        push(byCallee, site.callee, site);
+      } else if (site.kind === 'lifecycle-loop' || site.kind === 'delegated-start') {
+        push(byKey, `${site.kind}|${site.key}`, site);
+      } else {
+        push(byKey, site.key, site);
+      }
     }
   }
   const services = new Map();
@@ -218,11 +264,12 @@ export function backgroundInventory(files) {
   if (byCallee.size) throw new Error(`unreviewed composition start: ${[...byCallee.keys()].join(', ')}`);
 
   const excluded = [];
-  for (const entry of [...TIMER_SITES, ...LOOP_SITES]) {
-    const found = byKey.get(entry.key) ?? [];
+  for (const entry of [...TIMER_SITES, ...LOOP_SITES, ...LIFECYCLE_SITES]) {
+    const reviewKey = entry.kind ? `${entry.kind}|${entry.key}` : entry.key;
+    const found = byKey.get(reviewKey) ?? [];
     const expected = entry.services?.length ?? entry.count ?? 1;
     if (found.length !== expected) throw new Error(`background site ${entry.key}: expected ${expected}, found ${found.length}`);
-    byKey.delete(entry.key);
+    byKey.delete(reviewKey);
     if (entry.services) {
       found.forEach((site, i) => addSite(entry.services[i], site));
     } else {

@@ -36,7 +36,13 @@ test('finds setInterval, self re-arming timers, literal loops and index.ts start
 
 test('the reviewed inventory covers every background site in the real gateway source', () => {
   const { services, excluded } = backgroundInventory(walkGatewaySource(gatewaySrc));
-  assert.equal(services.length, 25);
+  assert.equal(services.length, 32);
+  assert.deepEqual(services.find((s) => s.name === 'telegramLongPolling').nodeSites.map((site) => site.split(' ').at(1)), ['for', 'while']);
+  assert.ok(services.find((s) => s.name === 'messengerConnection').nodeSites.some((site) => site.endsWith(' messenger.restore')));
+  assert.match(services.find((s) => s.name === 'teamsWebhookListener').nodeSites[0], /^channels\/msteams\/connector\.ts:\d+ server\.listen$/);
+  assert.match(services.find((s) => s.name === 'whatsappConnection').nodeSites[0], /^channels\/whatsapp\/connector\.ts:\d+ this\.buildSocket$/);
+  assert.match(services.find((s) => s.name === 'mcpConfiguredConnections').nodeSites[0], /^index\.ts:\d+ mcpManager\.connectAll$/);
+  assert.ok(excluded.some((e) => e.key === 'routes/team-chat.ts|registerTeamChatRoutes' && e.sites[0].includes('!service.isClosed()')));
   assert.match(services.find((s) => s.name === 'meetingJobs').nodeSites[0], /^routes\/meeting-recordings\.ts:\d+ jobs\.start$/);
   assert.match(services.find((s) => s.name === 'teamChatRecovery').nodeSites[0], /^routes\/team-chat\.ts:\d+ service\.recover$/);
   assert.match(services.find((s) => s.name === 'chatLoopRecovery').nodeSites[0], /^routes\/chat\.ts:\d+ wakeLoop$/);
@@ -57,4 +63,15 @@ test('an unreviewed background site in the real gateway source makes the invento
   assert.throws(() => backgroundInventory(withStart), /unreviewed composition start: mystery\.start/);
   const withHook = [...files, { path: 'routes/new-ready.ts', text: 'app.addHook("onReady", async () => boot.start())' }];
   assert.throws(() => backgroundInventory(withHook), /unreviewed composition start: boot\.start/);
+});
+
+
+test('requires review for a new cancellation loop and for a removed delegated start', () => {
+  const files = walkGatewaySource(gatewaySrc);
+  const loop = { path: 'services/new-loop.ts', text: 'async function run(signal) { while (!signal.aborted) await poll(); }' };
+  assert.throws(() => backgroundInventory([...files, loop]), /unreviewed background site: lifecycle-loop\|services\/new-loop\.ts\|run/);
+  const withoutRestore = files.map((file) => file.path === 'routes/messenger.ts'
+    ? { ...file, text: file.text.replace('messenger.restore();', '') }
+    : file);
+  assert.throws(() => backgroundInventory(withoutRestore), /routes\/messenger\.ts\|registerMessengerRoutes: expected 1, found 0/);
 });

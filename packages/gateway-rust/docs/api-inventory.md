@@ -14,8 +14,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "native-untested": 34,
   "nativeRouteReferencePct": 64.7,
   "nativeTested": 306,
-  "nativeTestedDenominator": 656,
-  "nativeTestedPct": 46.65,
+  "nativeTestedDenominator": 663,
+  "nativeTestedPct": 46.15,
   "wsTotal": 164,
   "wsUpgrades": 6,
   "wsInbound": 44,
@@ -27,8 +27,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "clientRequestCalls": 401,
   "clientNonLiteralRequestCalls": 89,
   "clientReviewedRequestSites": 74,
-  "backgroundServices": 25,
-  "backgroundServicesMissing": 22,
+  "backgroundServices": 32,
+  "backgroundServicesMissing": 29,
   "httpRustStatus": {
     "native-tested": 268,
     "native-untested": 34,
@@ -42,7 +42,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "serviceRustStatus": {
     "native-tested": 3,
     "native-untested": 0,
-    "missing": 22
+    "missing": 29
   }
 }
 ```
@@ -536,16 +536,23 @@ Every background site in the Node gateway source is listed in tooling/services-i
 - `diskJanitor` (service) — missing; Rust keyword hint present; Node: index.ts:1569 diskJanitor.start, services/disk-janitor.ts:291 setTimeout
 - `sandboxMaintenance` (service) — missing; Rust keyword hint absent; Node: index.ts:1573 jaitProvider.startSandboxMaintenance, providers/jait-provider.ts:194 setInterval
 - `channelAutoStart` (service) — missing; Rust keyword hint present; Node: index.ts:1583 channelManager.startEnabled
+- `mcpConfiguredConnections` (service) — missing; Rust keyword hint present; Node: index.ts:1188 mcpManager.connectAll
+- `pluginBootstrap` (boot-task) — missing; Rust keyword hint present; Node: index.ts:1148 pluginManager.syncAndLoad
+- `graphifyBootstrap` (boot-task) — missing; Rust keyword hint absent; Node: index.ts:1564 ensureGraphifyRuntime
 - `terminalReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1600 setInterval
 - `browserReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1665 setInterval
 - `cliSessionIdleReaper` (service) — missing; Rust keyword hint present; Node: providers/session-idle.ts:33 setInterval
 - `browserDevtoolsGrantCleanup` (service) — missing; Rust keyword hint present; Node: routes/browser-devtools.ts:36 setInterval
 - `threadRecoverySweep` (service) — missing; Rust keyword hint present; Node: routes/threads.ts:297 setInterval
 - `teamsReauthFlowPoll` (flow-poll) — missing; Rust keyword hint present; Node: services/bridge-reauth.ts:111 setInterval
-- `messengerConnection` (service) — missing; Rust keyword hint present; Node: services/messenger-service.ts:881 setTimeout
+- `messengerConnection` (service) — missing; Rust keyword hint present; Node: services/messenger-service.ts:881 setTimeout, routes/messenger.ts:100 messenger.restore
 - `messengerPresence` (service) — missing; Rust keyword hint present; Node: services/messenger-service.ts:1488 setInterval
 - `orchestratorStandby` (service) — missing; Rust keyword hint absent; Node: services/orchestration/orchestrator.ts:626 setInterval
 - `providerUpdateChecks` (service) — missing; Rust keyword hint present; Node: services/provider-updates.ts:93 setInterval
+- `telegramLongPolling` (service) — missing; Rust keyword hint present; Node: channels/telegram/connector.ts:453 for (!signal.aborted), channels/telegram/connector.ts:726 while (!signal.aborted)
+- `browserSandboxBootCleanup` (boot-task) — missing; Rust keyword hint absent; Node: index.ts:1574 browserSandboxManager.cleanupBrowserSandboxes
+- `teamsWebhookListener` (service) — missing; Rust keyword hint present; Node: channels/msteams/connector.ts:371 server.listen
+- `whatsappConnection` (service) — missing; Rust keyword hint present; Node: channels/whatsapp/connector.ts:169 this.buildSocket
 
 ## Reviewed timers and loops (not services)
 
@@ -557,6 +564,10 @@ Every background site in the Node gateway source is listed in tooling/services-i
 - `routes/mcp-server.ts|registerMcpRoutes` — routes/mcp-server.ts:509 setInterval, routes/mcp-server.ts:630 setInterval — keepalive on one MCP connection
 - `tools/browser-handoff.ts|createBrowserHandoffTool.wait` — tools/browser-handoff.ts:25 setInterval — poll inside one browser handoff tool call
 - `tools/terminal-tools.ts|executeInTerminal` — tools/terminal-tools.ts:1029 setInterval — poll inside one terminal tool execution
+- `evaluation/agent-eval.ts|runEvaluation` — evaluation/agent-eval.ts:363 while (!options.signal?.aborted) — isolated evaluation runner cancelled by the evaluation job
+- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:5415 while (!streamAbort.signal.aborted && !sessionError) — bridge for one SSE response, cancelled on disconnect
+- `routes/team-chat.ts|registerTeamChatRoutes` — routes/team-chat.ts:60 while (!service.isClosed()) — SSE loop scoped to one request and closed with the connection
+- `tools/thread-tools.ts|createThreadControlTool.waitForThreadCompletion` — tools/thread-tools.ts:417 while (!context.signal?.aborted) — waits for one thread tool call, bounded by deadline and cancellation
 - `index.ts|listenWithRetryOnConflict` — index.ts:153 for (;;) — startup bind retry, bounded by maxWaitMs
 - `routes/threads.ts|registerThreadRoutes.drainQueuedThreadMessages` — routes/threads.ts:494 while (true) — drains one session queue until it is empty
 - `services/email/connection.ts|discoverMailSettings` — services/email/connection.ts:65 while (true) — reads one HTTP response body
@@ -567,6 +578,7 @@ Every background site in the Node gateway source is listed in tooling/services-i
 - `services/subscription-usage-fetchers.ts|fetchOllamaSettingsUsage` — services/subscription-usage-fetchers.ts:84 while (true) — reads one HTTP response body
 - `tools/agent-loop.ts|parseOllamaStream` — tools/agent-loop.ts:1427 while (true) — parses one provider stream
 - `tools/agent-loop.ts|parseOpenAIStream` — tools/agent-loop.ts:1856 while (true) — parses one provider stream
+- `index.ts|main.reapBrowserResources` — index.ts:1652 browserSandboxManager.cleanupBrowserSandboxes — work already counted by the browser reaper timer
 
 ## Client path candidates (heuristic)
 
