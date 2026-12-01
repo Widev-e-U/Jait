@@ -56,6 +56,10 @@ test('the generated WS inventory lists frames that are sent outside ws.ts', () =
   for (const type of ['consent.required', 'thread.status', 'chat.moved', 'repo.deleted', 'plan.created', 'project.restored']) {
     assert.ok(outbound.has(type), type);
   }
+  const projectActivity = inventory.ws.find(
+    (entry) => entry.direction === 'server-to-client-candidate' && entry.type === 'project.activity',
+  );
+  assert.equal(projectActivity?.status, 'native-tested');
   assert.equal(outbound.has('m.login.password'), false);
   assert.equal(outbound.has('conversation.item.create'), false);
 });

@@ -3041,6 +3041,20 @@
     },
     {
       "direction": "server-to-client-candidate",
+      "type": "project.activity",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "project_activity_reaches_only_current_members_through_the_binary"
+        },
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "project_activity_tracks_committed_chat_start_and_finish_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
       "type": "project.created",
       "tests": [
         {

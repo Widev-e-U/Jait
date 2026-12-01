@@ -39,7 +39,7 @@ export const ROUTE_SITES = [
   { key: 'routes/browser-devtools.ts|registerBrowserDevToolsRoutes', count: 3 },
   { key: 'routes/calendar.ts|registerCalendarRoutes', count: 9 },
   { key: 'routes/channels.ts|registerChannelRoutes', count: 7 },
-  { key: 'routes/chat.ts|registerChatRoutes', count: 22 },
+  { key: 'routes/chat.ts|registerChatRoutes', count: 23 },
   { key: 'routes/code-graph.ts|registerCodeGraphRoutes', count: 6 },
   { key: 'routes/consent.ts|registerConsentRoutes', count: 12 },
   { key: 'routes/email.ts|registerEmailRoutes', count: 16 },

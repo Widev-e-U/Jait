@@ -1,18 +1,18 @@
 {
   "summary": {
-    "httpTotal": 466,
+    "httpTotal": 467,
     "mounted-fail-closed": 121,
     "native-tested": 268,
-    "missing": 27,
+    "missing": 28,
     "mounted-incomplete": 16,
     "native-untested": 34,
-    "nativeRouteReferencePct": 64.8,
-    "nativeTested": 304,
-    "nativeTestedDenominator": 643,
-    "nativeTestedPct": 47.28,
-    "wsTotal": 152,
+    "nativeRouteReferencePct": 64.7,
+    "nativeTested": 305,
+    "nativeTestedDenominator": 645,
+    "nativeTestedPct": 47.29,
+    "wsTotal": 153,
     "wsInbound": 44,
-    "wsOutboundCandidates": 108,
+    "wsOutboundCandidates": 109,
     "wsWithoutDirectionalRustReference": 67,
     "clientPathCandidates": 264,
     "clientOnlyRoutes": 6,
@@ -25,10 +25,10 @@
     "httpRustStatus": {
       "native-tested": 268,
       "native-untested": 34,
-      "missing": 164
+      "missing": 165
     },
     "wsRustStatus": {
-      "native-tested": 33,
+      "native-tested": 34,
       "native-untested": 52,
       "missing": 67
     },
@@ -6942,6 +6942,17 @@
       "rustStatus": "native-tested"
     },
     {
+      "method": "PUT",
+      "path": "/api/sessions/:sessionId/loop/checks",
+      "nodeFiles": [
+        "routes/chat.ts"
+      ],
+      "status": "missing",
+      "testPathReference": true,
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
       "method": "ANY",
       "path": "/api/dev-file",
       "clientOnly": true,
@@ -7900,6 +7911,23 @@
       "rustStatus": "missing"
     },
     {
+      "type": "project.activity",
+      "direction": "server-to-client-candidate",
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "project_activity_reaches_only_current_members_through_the_binary"
+        },
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "project_activity_tracks_committed_chat_start_and_finish_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
       "type": "project.archived",
       "direction": "server-to-client-candidate",
       "rustReference": false,
@@ -8431,7 +8459,7 @@
       "kind": "service",
       "nodeSites": [
         "index.ts:177 primaryLink.start",
-        "index.ts:1594 primaryLink.start"
+        "index.ts:1595 primaryLink.start"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -8476,7 +8504,7 @@
       "name": "scheduler",
       "kind": "service",
       "nodeSites": [
-        "index.ts:876 scheduler.start",
+        "index.ts:877 scheduler.start",
         "scheduler/service.ts:280 setInterval"
       ],
       "rustKeywordHint": true,
@@ -8539,7 +8567,7 @@
       "name": "chatLoopRecovery",
       "kind": "service",
       "nodeSites": [
-        "routes/chat.ts:2987 wakeLoop"
+        "routes/chat.ts:2977 wakeLoop"
       ],
       "rustKeywordHint": false,
       "status": "missing",
@@ -8550,7 +8578,7 @@
       "name": "threadReviewSync",
       "kind": "service",
       "nodeSites": [
-        "index.ts:877 threadReviewSync.start",
+        "index.ts:878 threadReviewSync.start",
         "services/thread-review-sync.ts:37 setInterval"
       ],
       "rustKeywordHint": true,
@@ -8562,7 +8590,7 @@
       "name": "wsHub",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1545 ws.start",
+        "index.ts:1546 ws.start",
         "ws.ts:273 setInterval"
       ],
       "rustKeywordHint": true,
@@ -8574,7 +8602,7 @@
       "name": "databaseRetention",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1567 databaseRetention.start",
+        "index.ts:1568 databaseRetention.start",
         "services/database-retention.ts:623 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -8586,7 +8614,7 @@
       "name": "diskJanitor",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1568 diskJanitor.start",
+        "index.ts:1569 diskJanitor.start",
         "services/disk-janitor.ts:291 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -8598,7 +8626,7 @@
       "name": "sandboxMaintenance",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1572 jaitProvider.startSandboxMaintenance",
+        "index.ts:1573 jaitProvider.startSandboxMaintenance",
         "providers/jait-provider.ts:194 setInterval"
       ],
       "rustKeywordHint": false,
@@ -8610,7 +8638,7 @@
       "name": "channelAutoStart",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1582 channelManager.startEnabled"
+        "index.ts:1583 channelManager.startEnabled"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -8621,7 +8649,7 @@
       "name": "terminalReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1599 setInterval"
+        "index.ts:1600 setInterval"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -8632,7 +8660,7 @@
       "name": "browserReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1664 setInterval"
+        "index.ts:1665 setInterval"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -8760,22 +8788,22 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:4602 setInterval",
-        "routes/chat.ts:6615 setInterval",
-        "routes/chat.ts:6729 setInterval",
-        "routes/chat.ts:6737 setInterval",
-        "routes/chat.ts:6825 setInterval",
-        "routes/chat.ts:6859 setInterval",
-        "routes/chat.ts:6922 setInterval",
-        "routes/chat.ts:6949 setInterval"
+        "routes/chat.ts:4623 setInterval",
+        "routes/chat.ts:6650 setInterval",
+        "routes/chat.ts:6764 setInterval",
+        "routes/chat.ts:6772 setInterval",
+        "routes/chat.ts:6860 setInterval",
+        "routes/chat.ts:6894 setInterval",
+        "routes/chat.ts:6957 setInterval",
+        "routes/chat.ts:6984 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
     {
       "key": "routes/mcp-server.ts|registerMcpRoutes",
       "sites": [
-        "routes/mcp-server.ts:501 setInterval",
-        "routes/mcp-server.ts:622 setInterval"
+        "routes/mcp-server.ts:509 setInterval",
+        "routes/mcp-server.ts:630 setInterval"
       ],
       "reason": "keepalive on one MCP connection"
     },

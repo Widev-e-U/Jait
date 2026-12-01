@@ -6,19 +6,19 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 
 ```json
 {
-  "httpTotal": 466,
+  "httpTotal": 467,
   "mounted-fail-closed": 121,
   "native-tested": 268,
-  "missing": 27,
+  "missing": 28,
   "mounted-incomplete": 16,
   "native-untested": 34,
-  "nativeRouteReferencePct": 64.8,
-  "nativeTested": 304,
-  "nativeTestedDenominator": 643,
-  "nativeTestedPct": 47.28,
-  "wsTotal": 152,
+  "nativeRouteReferencePct": 64.7,
+  "nativeTested": 305,
+  "nativeTestedDenominator": 645,
+  "nativeTestedPct": 47.29,
+  "wsTotal": 153,
   "wsInbound": 44,
-  "wsOutboundCandidates": 108,
+  "wsOutboundCandidates": 109,
   "wsWithoutDirectionalRustReference": 67,
   "clientPathCandidates": 264,
   "clientOnlyRoutes": 6,
@@ -31,10 +31,10 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "httpRustStatus": {
     "native-tested": 268,
     "native-untested": 34,
-    "missing": 164
+    "missing": 165
   },
   "wsRustStatus": {
-    "native-tested": 33,
+    "native-tested": 34,
     "native-untested": 52,
     "missing": 67
   },
@@ -508,6 +508,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 | PUT | `/api/mobile/routines/:kind` | missing | mounted-fail-closed |  | routes/mobile.ts |
 | PUT | `/api/persona-agents/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | PUT | `/api/repos/:id/strategy` | native-tested | native-tested | `tests/binary_repos.rs::repository_crud_and_strategy_are_owned_through_the_binary` | routes/repositories.ts |
+| PUT | `/api/sessions/:sessionId/loop/checks` | missing | missing |  | routes/chat.ts |
 | ANY | `/api/dev-file` | missing | missing |  |  |
 | ANY | `/api/dev-proxy` | missing | missing |  |  |
 | ANY | `/api/git` | missing | missing |  |  |
@@ -519,23 +520,23 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 
 Every background site in the Node gateway source is listed in tooling/services-inventory.mjs: the composition-root starts in index.ts and server.ts, the Fastify readiness hooks that start or recover services, each setInterval, each self re-arming timer and each literal loop. A site that is per request or per tool call is listed under reviewed timers, not as a service. Reviewed Rust composition points establish that a service runs. A mapped test must observe the service in the production binary. Keyword hints carry no coverage credit.
 
-- `primaryLink` (service) — missing; Rust keyword hint present; Node: index.ts:177 primaryLink.start, index.ts:1594 primaryLink.start
+- `primaryLink` (service) — missing; Rust keyword hint present; Node: index.ts:177 primaryLink.start, index.ts:1595 primaryLink.start
 - `threadRestartRecovery` (boot-task) — missing; Rust keyword hint present; Node: index.ts:211 threadService.queueRestartRecovery
 - `emailInboxRefresh` (service) — missing; Rust keyword hint present; Node: index.ts:230 emailService.startInboxRefresh, services/email/service.ts:73 setInterval
 - `projectWatcher` (service) — missing; Rust keyword hint present; Node: index.ts:379 projectWatcher.watch
-- `scheduler` (service) — native-tested; Rust keyword hint present; Node: index.ts:876 scheduler.start, scheduler/service.ts:280 setInterval; Rust: runtime/application.rs; tests: tests/binary_jobs_routes.rs::jobs_routes_through_the_binary
+- `scheduler` (service) — native-tested; Rust keyword hint present; Node: index.ts:877 scheduler.start, scheduler/service.ts:280 setInterval; Rust: runtime/application.rs; tests: tests/binary_jobs_routes.rs::jobs_routes_through_the_binary
 - `meetingJobs` (service) — native-tested; Rust keyword hint present; Node: routes/meeting-recordings.ts:48 jobs.start; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary
 - `planRunRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: server.ts:397 orchestration.recoverAfterRestart; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary
 - `teamChatRecovery` (service) — missing; Rust keyword hint absent; Node: routes/team-chat.ts:139 service.recover
-- `chatLoopRecovery` (service) — missing; Rust keyword hint absent; Node: routes/chat.ts:2987 wakeLoop
-- `threadReviewSync` (service) — missing; Rust keyword hint present; Node: index.ts:877 threadReviewSync.start, services/thread-review-sync.ts:37 setInterval
-- `wsHub` (service) — missing; Rust keyword hint present; Node: index.ts:1545 ws.start, ws.ts:273 setInterval
-- `databaseRetention` (service) — missing; Rust keyword hint present; Node: index.ts:1567 databaseRetention.start, services/database-retention.ts:623 setTimeout
-- `diskJanitor` (service) — missing; Rust keyword hint present; Node: index.ts:1568 diskJanitor.start, services/disk-janitor.ts:291 setTimeout
-- `sandboxMaintenance` (service) — missing; Rust keyword hint absent; Node: index.ts:1572 jaitProvider.startSandboxMaintenance, providers/jait-provider.ts:194 setInterval
-- `channelAutoStart` (service) — missing; Rust keyword hint present; Node: index.ts:1582 channelManager.startEnabled
-- `terminalReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1599 setInterval
-- `browserReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1664 setInterval
+- `chatLoopRecovery` (service) — missing; Rust keyword hint absent; Node: routes/chat.ts:2977 wakeLoop
+- `threadReviewSync` (service) — missing; Rust keyword hint present; Node: index.ts:878 threadReviewSync.start, services/thread-review-sync.ts:37 setInterval
+- `wsHub` (service) — missing; Rust keyword hint present; Node: index.ts:1546 ws.start, ws.ts:273 setInterval
+- `databaseRetention` (service) — missing; Rust keyword hint present; Node: index.ts:1568 databaseRetention.start, services/database-retention.ts:623 setTimeout
+- `diskJanitor` (service) — missing; Rust keyword hint present; Node: index.ts:1569 diskJanitor.start, services/disk-janitor.ts:291 setTimeout
+- `sandboxMaintenance` (service) — missing; Rust keyword hint absent; Node: index.ts:1573 jaitProvider.startSandboxMaintenance, providers/jait-provider.ts:194 setInterval
+- `channelAutoStart` (service) — missing; Rust keyword hint present; Node: index.ts:1583 channelManager.startEnabled
+- `terminalReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1600 setInterval
+- `browserReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1665 setInterval
 - `cliSessionIdleReaper` (service) — missing; Rust keyword hint present; Node: providers/session-idle.ts:33 setInterval
 - `browserDevtoolsGrantCleanup` (service) — missing; Rust keyword hint present; Node: routes/browser-devtools.ts:36 setInterval
 - `threadRecoverySweep` (service) — missing; Rust keyword hint present; Node: routes/threads.ts:297 setInterval
@@ -551,8 +552,8 @@ Every background site in the Node gateway source is listed in tooling/services-i
 - `routes/plan-runs-crash.fixture.ts|(top level)` — routes/plan-runs-crash.fixture.ts:40 setInterval — test-only child process stays alive until the restart regression kills it
 - `channels/telegram/connector.ts|TelegramConnector.startTyping` — channels/telegram/connector.ts:578 setInterval — typing indicator while one chat reply is pending
 - `routes/browser-devtools.ts|registerBrowserDevToolsRoutes.upgrade` — routes/browser-devtools.ts:133 setInterval — validity check on one devtools transport, cleared with that transport
-- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:4602 setInterval, routes/chat.ts:6615 setInterval, routes/chat.ts:6729 setInterval, routes/chat.ts:6737 setInterval, routes/chat.ts:6825 setInterval, routes/chat.ts:6859 setInterval, routes/chat.ts:6922 setInterval, routes/chat.ts:6949 setInterval — per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close
-- `routes/mcp-server.ts|registerMcpRoutes` — routes/mcp-server.ts:501 setInterval, routes/mcp-server.ts:622 setInterval — keepalive on one MCP connection
+- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:4623 setInterval, routes/chat.ts:6650 setInterval, routes/chat.ts:6764 setInterval, routes/chat.ts:6772 setInterval, routes/chat.ts:6860 setInterval, routes/chat.ts:6894 setInterval, routes/chat.ts:6957 setInterval, routes/chat.ts:6984 setInterval — per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close
+- `routes/mcp-server.ts|registerMcpRoutes` — routes/mcp-server.ts:509 setInterval, routes/mcp-server.ts:630 setInterval — keepalive on one MCP connection
 - `tools/browser-handoff.ts|createBrowserHandoffTool.wait` — tools/browser-handoff.ts:25 setInterval — poll inside one browser handoff tool call
 - `tools/terminal-tools.ts|executeInTerminal` — tools/terminal-tools.ts:1029 setInterval — poll inside one terminal tool execution
 - `index.ts|listenWithRetryOnConflict` — index.ts:153 for (;;) — startup bind retry, bounded by maxWaitMs
@@ -1011,6 +1012,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `plan.deleted` — native-tested — `tests/binary_plans_routes.rs::plan_routes_through_the_binary`
 - server-to-client-candidate: `plan.updated` — native-tested — `tests/binary_plans_routes.rs::plan_routes_through_the_binary`
 - server-to-client-candidate: `preview.session` — missing — no binary test
+- server-to-client-candidate: `project.activity` — native-tested — `tests/binary_ws_messages.rs::project_activity_reaches_only_current_members_through_the_binary`, `tests/binary_ws_messages.rs::project_activity_tracks_committed_chat_start_and_finish_through_the_binary`
 - server-to-client-candidate: `project.archived` — missing — no binary test
 - server-to-client-candidate: `project.created` — native-tested — `tests/binary_project_repository_assignment.rs::project_created_events_follow_commit_and_are_owner_scoped`
 - server-to-client-candidate: `project.deleted` — native-tested — `tests/binary_project_repository_assignment.rs::project_created_events_follow_commit_and_are_owner_scoped`, `tests/binary_project_repository_assignment.rs::permanent_archive_deletion_is_atomic_and_owner_scoped`
