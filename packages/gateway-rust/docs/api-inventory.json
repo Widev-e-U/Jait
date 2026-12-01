@@ -7,13 +7,14 @@
     "mounted-incomplete": 16,
     "native-untested": 34,
     "nativeRouteReferencePct": 64.7,
-    "nativeTested": 305,
-    "nativeTestedDenominator": 650,
-    "nativeTestedPct": 46.92,
-    "wsTotal": 158,
+    "nativeTested": 306,
+    "nativeTestedDenominator": 656,
+    "nativeTestedPct": 46.65,
+    "wsTotal": 164,
+    "wsUpgrades": 6,
     "wsInbound": 44,
     "wsOutboundCandidates": 114,
-    "wsWithoutDirectionalRustReference": 72,
+    "wsWithoutDirectionalRustReference": 77,
     "clientPathCandidates": 264,
     "clientOnlyRoutes": 6,
     "rustOnlyRoutes": 18,
@@ -28,9 +29,9 @@
       "missing": 165
     },
     "wsRustStatus": {
-      "native-tested": 34,
+      "native-tested": 35,
       "native-untested": 52,
-      "missing": 72
+      "missing": 77
     },
     "serviceRustStatus": {
       "native-tested": 3,
@@ -8511,6 +8512,83 @@
       "status": "native-untested",
       "binaryTests": [],
       "rustStatus": "native-untested"
+    },
+    {
+      "direction": "upgrade",
+      "type": "/",
+      "nodeFile": "ws.ts",
+      "protocol": "hub",
+      "clientSource": "web and desktop production URL (apps/web/src/lib/gateway-url.ts)",
+      "rustReference": false,
+      "rustSource": null,
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "direction": "upgrade",
+      "type": "/ws",
+      "nodeFile": "ws.ts",
+      "protocol": "hub",
+      "clientSource": "Vite proxy and configured API client URL (apps/web/src/lib/gateway-url.ts, packages/api-client/src/client.ts)",
+      "rustReference": true,
+      "rustSource": "main.rs, ws.rs, runtime/ws_transport.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "subscribe_hydrates_only_owned_session_and_project_state"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "direction": "upgrade",
+      "type": "/ws/voice-assistant",
+      "nodeFile": "index.ts",
+      "protocol": "voice assistant JSON",
+      "clientSource": "apps/web/src/hooks/useVoiceAssistant.ts",
+      "rustReference": false,
+      "rustSource": null,
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "direction": "upgrade",
+      "type": "/api/live-view/:port/websockify",
+      "nodeFile": "server.ts",
+      "protocol": "opaque RFB relay",
+      "clientSource": "noVNC iframe (apps/web/src/components/remote/no-vnc-session-view.tsx)",
+      "rustReference": false,
+      "rustSource": null,
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "direction": "upgrade",
+      "type": "/preview/:previewToken/live/:port/websockify",
+      "nodeFile": "server.ts",
+      "protocol": "opaque RFB relay",
+      "clientSource": "noVNC iframe with signed path from POST /api/preview/access (server.ts)",
+      "rustReference": false,
+      "rustSource": null,
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "direction": "upgrade",
+      "type": "/preview/:previewToken/devtools/:grantId/socket",
+      "nodeFile": "routes/browser-devtools.ts",
+      "protocol": "opaque CDP relay",
+      "clientSource": "DevTools iframe initialized from POST /api/preview/devtools (apps/web/src/components/remote/browser-tools-panel.tsx)",
+      "rustReference": false,
+      "rustSource": null,
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
     }
   ],
   "services": [

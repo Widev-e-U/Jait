@@ -2,7 +2,7 @@
 
 rustStatus is the parity value: native-tested (a reviewed black-box test is mapped and exists), native-untested (a Rust router or handler reference exists but no mapped test), or missing (no verified native implementation: unmounted, fail-closed, incomplete, or absent). Detail keeps the source status. Mounted-incomplete routes serve a subset but lack production collaborators; mounted-fail-closed routes refuse the unavailable effect. Neither counts as native.
 
-HTTP routes are read with the TypeScript compiler API from every Node gateway source (tooling/routes-inventory.mjs). Every route call and registration must be listed in its reviewed tables, so an unlisted one fails generation; prefixes come from register calls and mounts, and a computed path must expand from literal evidence in its file. Background services are read the same way (tooling/services-inventory.mjs). Rust routes are still a lexical scan of axum .route calls, so a Rust status is a lead until the composed binary serves the route and a mapped black-box test covers it. Client paths are lexical; every request call whose path is not literal /api text in the web, CLI, desktop and API-client sources is reviewed in tooling/client-inventory.mjs. TypeScript WebSocket messages are read with the TypeScript compiler API (tooling/ws-inventory.mjs), including reviewed client frame builders, forwarded event switches and the API client event union. nativeTestedPct counts the HTTP routes, WS messages and services mapped in tooling/binary-test-evidence.json, divided by all HTTP, WS and service entries. The manifest requires manually reviewed tests that exercise the production binary over HTTP or WS and have passed; a source path match alone never counts. A mapped test is limited evidence, not full behavioral parity or proof that it still passes on the current snapshot.
+HTTP routes are read with the TypeScript compiler API from every Node gateway source (tooling/routes-inventory.mjs). Every route call and registration must be listed in its reviewed tables, so an unlisted one fails generation; prefixes come from register calls and mounts, and a computed path must expand from literal evidence in its file. Background services are read the same way (tooling/services-inventory.mjs). Rust routes are still a lexical scan of axum .route calls, so a Rust status is a lead until the composed binary serves the route and a mapped black-box test covers it. Client paths are lexical; every request call whose path is not literal /api text in the web, CLI, desktop and API-client sources is reviewed in tooling/client-inventory.mjs. TypeScript WebSocket messages are read with the TypeScript compiler API (tooling/ws-inventory.mjs), including reviewed client frame builders, forwarded event switches and the API client event union. nativeTestedPct counts the HTTP routes, WS messages, WS upgrades and services mapped in tooling/binary-test-evidence.json, divided by all HTTP, WS and service entries. The manifest requires manually reviewed tests that exercise the production binary over HTTP or WS and have passed; a source path match alone never counts. A mapped test is limited evidence, not full behavioral parity or proof that it still passes on the current snapshot.
 
 ```json
 {
@@ -13,13 +13,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "mounted-incomplete": 16,
   "native-untested": 34,
   "nativeRouteReferencePct": 64.7,
-  "nativeTested": 305,
-  "nativeTestedDenominator": 650,
-  "nativeTestedPct": 46.92,
-  "wsTotal": 158,
+  "nativeTested": 306,
+  "nativeTestedDenominator": 656,
+  "nativeTestedPct": 46.65,
+  "wsTotal": 164,
+  "wsUpgrades": 6,
   "wsInbound": 44,
   "wsOutboundCandidates": 114,
-  "wsWithoutDirectionalRustReference": 72,
+  "wsWithoutDirectionalRustReference": 77,
   "clientPathCandidates": 264,
   "clientOnlyRoutes": 6,
   "rustOnlyRoutes": 18,
@@ -34,9 +35,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 165
   },
   "wsRustStatus": {
-    "native-tested": 34,
+    "native-tested": 35,
     "native-untested": 52,
-    "missing": 72
+    "missing": 77
   },
   "serviceRustStatus": {
     "native-tested": 3,
@@ -914,6 +915,19 @@ Each request call (fetch, apiFetch, request, this.request, getJson) whose path i
 - `packages/cli/src/commands/resources.ts|runSurfacesList` (1) — GET ${baseUrl}/surfaces from the gateway root; the Node gateway serves no /surfaces route (see the report)
 - `packages/cli/src/lib/doctor.ts|checkPort` (1) — health probe of the local gateway port (/health)
 - `packages/cli/src/lib/http.ts|getJson` (1) — helper; callers in resources.ts build the URL, and this file's fetch(url) is the only send
+
+## WebSocket upgrades
+
+The Node upgrade listeners and path selectors are reviewed in tooling/ws-upgrade-inventory.mjs. The control-plane hub accepts other paths on the shared listener, including the root URL used by production clients and the /ws path used by the Vite proxy. Each live-view and DevTools endpoint is a bidirectional transport. The gateway forwards its payloads without interpreting their protocol messages.
+
+| Path | Protocol | Rust status | Binary tests | Node source | Client source |
+|---|---|---|---|---|---|---|
+| `/` | hub | missing |  | ws.ts | web and desktop production URL (apps/web/src/lib/gateway-url.ts) |
+| `/ws` | hub | native-tested | `tests/binary_ws_messages.rs::subscribe_hydrates_only_owned_session_and_project_state` | ws.ts | Vite proxy and configured API client URL (apps/web/src/lib/gateway-url.ts, packages/api-client/src/client.ts) |
+| `/ws/voice-assistant` | voice assistant JSON | missing |  | index.ts | apps/web/src/hooks/useVoiceAssistant.ts |
+| `/api/live-view/:port/websockify` | opaque RFB relay | missing |  | server.ts | noVNC iframe (apps/web/src/components/remote/no-vnc-session-view.tsx) |
+| `/preview/:previewToken/live/:port/websockify` | opaque RFB relay | missing |  | server.ts | noVNC iframe with signed path from POST /api/preview/access (server.ts) |
+| `/preview/:previewToken/devtools/:grantId/socket` | opaque CDP relay | missing |  | routes/browser-devtools.ts | DevTools iframe initialized from POST /api/preview/devtools (apps/web/src/components/remote/browser-tools-panel.tsx) |
 
 ## WS message candidates (heuristic)
 

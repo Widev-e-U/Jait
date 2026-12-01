@@ -2748,6 +2748,16 @@
   ],
   "ws": [
     {
+      "direction": "upgrade",
+      "type": "/ws",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "subscribe_hydrates_only_owned_session_and_project_state"
+        }
+      ]
+    },
+    {
       "direction": "client-to-server-candidate",
       "type": "subscribe",
       "tests": [

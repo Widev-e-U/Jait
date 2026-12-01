@@ -78,7 +78,7 @@ export function applyBinaryEvidence(http, ws, services, manifest, readTest) {
     for (const item of items) item.binaryTests ??= [];
   };
   assign(http, manifest.http, (entry) => `${entry.method} ${entry.path}`, (entry) => entry.status === 'native-untested');
-  assign(ws, manifest.ws, (entry) => `${entry.direction} ${entry.type}`, () => true);
+  assign(ws, manifest.ws, (entry) => `${entry.direction} ${entry.type}`, (entry) => entry.direction !== 'upgrade' || entry.status === 'native-untested');
   assign(services, manifest.services, (entry) => entry.name, (entry) => entry.status === 'native-untested');
   const total = http.length + ws.length + services.length;
   const tested = [...http, ...ws, ...services].filter((entry) => entry.status === 'native-tested').length;
