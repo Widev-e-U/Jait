@@ -165,6 +165,8 @@ A required gate that fails fails the attempt. Optional gates are recorded but do
 
 Command gates can write files too. The scope check runs again at integration, so an unignored file outside the declared writes, or a change a command makes to a protected path, blocks integration and holds the task. Build outputs that git ignores do not count.
 
+**Ignored writes fail the scope gate.** Git cannot integrate a file it ignores, so such work would never reach dependents. The scope gate therefore fails the attempt when an exact declared write, or a file the worker reports changed under its writes, is ignored by git. The detail lists those paths. Unreported ignored files under a directory claim, such as build output, still do not count.
+
 ## Protecting tests
 
 The engine does not know what a test is, so the plan says which paths a writer must leave alone. List them under `resources.protects`:
@@ -207,7 +209,7 @@ Writing tasks never touch the user's checkout or branch.
 
 ## Agent execution
 
-- The worker uses the owner's selected in-process Jait model through the same sub-agent path as `agent.spawn`. Its tool set depends on the task:
+- The worker runs through the same sub-agent path as `agent.spawn`. A task may name its model with `"worker": { "kind": "jait", "model": "…", "backend": "…" }`; the backend defaults to the owner's Jait backend. Without a model, the worker uses the owner's selected Jait model, and it refuses to start when the owner's chat provider is not Jait. Its tool set depends on the task:
   - no resources: no tools;
   - reads only: `file.read`, `file.list`;
   - writes: `file.read`, `file.list`, `file.write`, `file.patch`.
