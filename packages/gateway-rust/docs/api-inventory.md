@@ -13,9 +13,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "mounted-incomplete": 19,
   "native-untested": 19,
   "nativeRouteReferencePct": 61.8,
-  "nativeTested": 313,
+  "nativeTested": 318,
   "nativeTestedDenominator": 664,
-  "nativeTestedPct": 47.14,
+  "nativeTestedPct": 47.89,
   "wsTotal": 164,
   "wsUpgrades": 6,
   "wsInbound": 44,
@@ -35,8 +35,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 179
   },
   "wsRustStatus": {
-    "native-tested": 40,
-    "native-untested": 56,
+    "native-tested": 45,
+    "native-untested": 51,
     "missing": 68
   },
   "serviceRustStatus": {
@@ -951,19 +951,19 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - client-to-server-candidate: `announce` — missing — no binary test
 - client-to-server-candidate: `architecture.render-result` — missing — no binary test
 - client-to-server-candidate: `audio` — missing — no binary test
-- client-to-server-candidate: `authenticate` — native-untested — no binary test
+- client-to-server-candidate: `authenticate` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - client-to-server-candidate: `commit` — missing — no binary test
 - client-to-server-candidate: `consent.approve` — native-tested — `tests/binary_ws_messages.rs::consent_decisions_over_ws_are_owner_scoped_through_the_binary`
 - client-to-server-candidate: `consent.reject` — native-tested — `tests/binary_ws_messages.rs::consent_decisions_over_ws_are_owner_scoped_through_the_binary`
 - client-to-server-candidate: `fs.browse-response` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - client-to-server-candidate: `fs.op-response` — missing — no binary test
-- client-to-server-candidate: `fs.register-node` — native-untested — no binary test
+- client-to-server-candidate: `fs.register-node` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - client-to-server-candidate: `fs.roots-response` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - client-to-server-candidate: `initial_text` — missing — no binary test
 - client-to-server-candidate: `interrupt` — missing — no binary test
 - client-to-server-candidate: `messenger.register` — missing — no binary test
 - client-to-server-candidate: `messenger.result` — missing — no binary test
-- client-to-server-candidate: `node.hello` — native-untested — no binary test
+- client-to-server-candidate: `node.hello` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - client-to-server-candidate: `node.update-response` — native-untested — no binary test
 - client-to-server-candidate: `nodes.forget` — native-tested — `tests/binary_ws_messages.rs::node_grants_over_ws_are_owner_scoped_through_the_binary`
 - client-to-server-candidate: `nodes.get` — native-tested — `tests/binary_ws_messages.rs::node_grants_over_ws_are_owner_scoped_through_the_binary`
@@ -1018,7 +1018,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `fs.browse-response` — native-untested — no binary test
 - server-to-client-candidate: `fs.changes` — missing — no binary test
 - server-to-client-candidate: `fs.node-disconnected` — native-untested — no binary test
-- server-to-client-candidate: `fs.node-registered` — native-untested — no binary test
+- server-to-client-candidate: `fs.node-registered` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - server-to-client-candidate: `fs.op-request` — native-untested — no binary test
 - server-to-client-candidate: `fs.op-response` — native-untested — no binary test
 - server-to-client-candidate: `fs.register-node` — native-untested — no binary test
@@ -1031,7 +1031,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `node.credential` — native-untested — no binary test
 - server-to-client-candidate: `node.disconnected` — native-untested — no binary test
 - server-to-client-candidate: `node.hello` — native-untested — no binary test
-- server-to-client-candidate: `node.registration` — native-untested — no binary test
+- server-to-client-candidate: `node.registration` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - server-to-client-candidate: `node.registry` — missing — no binary test
 - server-to-client-candidate: `node.update-request` — native-untested — no binary test
 - server-to-client-candidate: `node.update-response` — missing — no binary test

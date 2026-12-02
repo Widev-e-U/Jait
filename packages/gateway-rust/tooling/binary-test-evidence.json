@@ -3202,6 +3202,56 @@
           "name": "credential_issuance_and_revocation_are_owner_scoped"
         }
       ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "authenticate",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "fs.register-node",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "node.hello",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "fs.node-registered",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "node.registration",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ]
     }
   ],
   "services": [
