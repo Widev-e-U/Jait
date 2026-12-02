@@ -320,6 +320,11 @@ async fn session_sub_routes_are_owned_through_the_binary() {
         "revision": goal.revision, "outcome":"complete", "summary":"Done", "evidence":["Claimed pass"]
     });
     let error = loop_service
+        .prepare_review(&id, &completion, Some(user_id))
+        .err()
+        .expect("a check-bearing goal cannot be sent for model review yet");
+    assert!(error.contains("requires verification checks"), "{error}");
+    let error = loop_service
         .check_unmonitored(&id, &completion, Some(user_id))
         .unwrap_err();
     assert!(error.contains("requires verification checks"), "{error}");
@@ -332,7 +337,24 @@ async fn session_sub_routes_are_owned_through_the_binary() {
         )
         .unwrap_err();
     assert!(error.contains("requires verification checks"), "{error}");
+    let model_view = loop_service.get(&id, Some(user_id)).unwrap().unwrap();
+    assert!(
+        !serde_json::to_string(&model_view)
+            .unwrap()
+            .contains("hidden-test-fixture")
+    );
     let loop_path = format!("/api/sessions/{id}/loop");
+    let (st, b) = call(M::GET, loop_path.clone(), x.clone(), None).await;
+    assert_eq!(st, 404, "{b}");
+    assert!(!b.to_string().contains("hidden-test-fixture"));
+    let (st, b) = call(M::GET, loop_path.clone(), o.clone(), None).await;
+    assert_eq!(st, 200, "{b}");
+    assert_eq!(b["loop"]["checks"], checks);
+    assert_eq!(b["loop"]["guard"], guard);
+    assert_eq!(
+        b["loop"]["workspaceRoot"].as_str(),
+        gateway.directory.to_str()
+    );
     let (st, b) = call(
         M::POST,
         loop_path.clone(),

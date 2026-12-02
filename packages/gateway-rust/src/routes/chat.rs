@@ -2903,23 +2903,14 @@ async fn session_loop(
     let found = state
         .auth
         .with_database(move |db| {
-            let exists = SessionService::new(db)
+            Ok(SessionService::new(db)
                 .get(&session, Some(&owner))?
-                .is_some();
-            let current = if exists {
-                crate::services::chat_loops::ChatLoopService::new(db, Default::default())
-                    .get(&session, Some(&owner))
-                    .ok()
-                    .flatten()
-            } else {
-                None
-            };
-            Ok((exists, current))
+                .map(|session| crate::services::chat_loops::owner_loop_view(&session)))
         })
         .await;
     match found {
-        Ok((false, _)) => response(404, json!({"error":"NOT_FOUND"})),
-        Ok((true, current)) => response(200, json!({"loop": current})),
+        Ok(None) => response(404, json!({"error":"NOT_FOUND"})),
+        Ok(Some(current)) => response(200, json!({"loop": current})),
         Err(_) => auth::internal_error(),
     }
 }

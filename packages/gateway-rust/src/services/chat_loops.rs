@@ -6,7 +6,7 @@ use crate::{
         bounded_json::Utf16Text,
         ecmascript_json::{JsonDocument, JsonValue},
     },
-    services::sessions::{SessionFilter, SessionService},
+    services::sessions::{SessionFilter, SessionRecord, SessionService},
     text::js_whitespace,
     time::{Clock, default_clock, iso},
 };
@@ -288,6 +288,28 @@ pub fn read_chat_loop(metadata: Option<&str>) -> Option<ChatLoop> {
     let doc = JsonDocument::parse(metadata?).ok()?;
     parse_at(&doc, field(&doc, doc.root, "loop")?)
 }
+/// For the authenticated session owner. Keep verification details outside
+/// `ChatLoop`, which is also serialized by the model-facing loop tools.
+pub(crate) fn owner_loop_view(session: &SessionRecord) -> Option<Value> {
+    let mut doc = JsonDocument::parse(session.metadata.as_deref()?).ok()?;
+    let loop_id = doc.field(doc.root, "loop")?;
+    let mut view = serde_json::to_value(parse_at(&doc, loop_id)?).ok()?;
+    for key in [
+        "checks",
+        "checkResults",
+        "guard",
+        "workspaceRoot",
+        "executionNodeId",
+    ] {
+        if let Some(value) = doc.field(loop_id, key) {
+            doc.root = value;
+            if let Ok(value) = serde_json::from_str::<Value>(&doc.stringify()) {
+                view[key] = value;
+            }
+        }
+    }
+    Some(view)
+}
 fn type_name(value: Option<&Value>) -> &'static str {
     match value {
         None => "undefined",
@@ -439,8 +461,21 @@ fn merge_metadata(metadata: Option<&str>, saved: &ChatLoop) -> String {
         .stringify()
 }
 enum LoopWrite {
+    Replace { previous: Option<Utf16Text> },
     Update,
     Pause,
+}
+
+const CHECKS_UNSUPPORTED: &str =
+    "This goal requires verification checks that the Rust gateway cannot run";
+
+fn verification_loop(doc: &JsonDocument) -> Option<usize> {
+    let loop_id = doc.field(doc.root, "loop")?;
+    let checks = doc.field(loop_id, "checks")?;
+    match &doc.nodes[checks] {
+        JsonValue::Array(checks) if checks.is_empty() => None,
+        _ => Some(loop_id),
+    }
 }
 
 /// A Node-authored goal can have verification commands that the native loop
@@ -453,12 +488,8 @@ fn update_loop_metadata(
     let Some((mut doc, loop_id)) = metadata
         .and_then(|raw| JsonDocument::parse(raw).ok())
         .and_then(|doc| {
-            let loop_id = doc.field(doc.root, "loop")?;
-            let checks = doc.field(loop_id, "checks")?;
-            match &doc.nodes[checks] {
-                JsonValue::Array(checks) if checks.is_empty() => None,
-                _ => Some((doc, loop_id)),
-            }
+            let loop_id = verification_loop(&doc)?;
+            Some((doc, loop_id))
         })
     else {
         return Ok(merge_metadata(metadata, state));
@@ -466,9 +497,7 @@ fn update_loop_metadata(
     if !matches!(write, LoopWrite::Pause)
         || doc.field(loop_id, "id").and_then(|id| doc.string(id)) != Some(&state.id)
     {
-        return Err(
-            "This goal requires verification checks that the Rust gateway cannot run".into(),
-        );
+        return Err(CHECKS_UNSUPPORTED.into());
     }
     let JsonValue::Object(fields) = &mut doc.nodes[loop_id] else {
         unreachable!("loop has a checks field");
@@ -517,6 +546,16 @@ impl<'a> ChatLoopService<'a> {
             .map_err(|e| e.to_string())?
             .filter(|s| s.status.as_deref() == Some("active"))
             .ok_or("Active chat not found")?;
+        let current = read_chat_loop(session.metadata.as_deref());
+        let expected = match &write {
+            LoopWrite::Replace { previous } => previous.as_ref(),
+            _ => Some(&state.id),
+        };
+        if current.as_ref().map(|value| &value.id) != expected
+            || current.as_ref().map_or(0.0, |value| value.revision) != state.revision
+        {
+            return Err("Loop changed before it could be saved".into());
+        }
         state.revision += 1.0;
         state.updated_at = Utf16Text::from(iso((self.runtime.clock)())?);
         let mut issues = vec![];
@@ -596,7 +635,7 @@ impl<'a> ChatLoopService<'a> {
                 criteria,
                 status: "running".into(),
                 iteration: 0.0,
-                revision: old.map_or(0.0, |s| s.revision),
+                revision: old.as_ref().map_or(0.0, |s| s.revision),
                 checked_iteration: -1.0,
                 summary: Utf16Text(vec![]),
                 next_message: Utf16Text(vec![]),
@@ -610,7 +649,9 @@ impl<'a> ChatLoopService<'a> {
                 updated_at: Utf16Text::from(iso((self.runtime.clock)())?),
             },
             user,
-            LoopWrite::Update,
+            LoopWrite::Replace {
+                previous: old.map(|state| state.id),
+            },
         )
     }
     pub fn control(&self, id: &str, action: &str, user: Option<&str>) -> Result<ChatLoop, String> {
@@ -708,10 +749,18 @@ impl<'a> ChatLoopService<'a> {
         input: &Value,
         user: Option<&str>,
     ) -> Result<ChatLoop, String> {
-        let state = self
-            .get(id, user)?
+        let parsed = SessionService::new(self.db)
+            .get(id, user)
+            .map_err(|error| error.to_string())?
+            .and_then(|session| JsonDocument::parse(session.metadata.as_deref()?).ok());
+        let state = parsed
+            .as_ref()
+            .and_then(|doc| parse_at(doc, doc.field(doc.root, "loop")?))
             .filter(|s| s.status == "running" && Some(s.revision) == input["revision"].as_f64())
             .ok_or("Loop changed or is stopped. Read loop.status before checking again.")?;
+        if parsed.as_ref().and_then(verification_loop).is_some() {
+            return Err(CHECKS_UNSUPPORTED.into());
+        }
         if input.get("executionRefs").is_some_and(|refs| {
             !refs.is_null() && refs.as_array().is_none_or(|values| !values.is_empty())
         }) {
