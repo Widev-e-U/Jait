@@ -1,9 +1,10 @@
 import { registerTestUser } from './helpers/agent-user'
 import { test, expect } from '@playwright/test'
+import { resolve } from 'node:path'
 
 const API_URL = process.env.API_URL || 'http://127.0.0.1:8100'
 
-test('Tauri titlebar reserves space above chat and keeps window controls clickable', async ({ page, request }) => {
+test('Tauri titlebar fades over the sidebar and workspace while controls remain clickable', async ({ page, request }) => {
   test.setTimeout(90_000)
   const registration = await registerTestUser(request, API_URL, { data: {
     username: `titlebar-${Date.now()}`, password: 'titlebar-test-password',
@@ -75,16 +76,33 @@ test('Tauri titlebar reserves space above chat and keeps window controls clickab
   await expect(titlebar).toHaveText('')
   const barBounds = (await titlebar.boundingBox())!
   expect(barBounds).toMatchObject({ y: 0, height: 44 })
-  expect((await workspace.boundingBox())?.y).toBe(barBounds.y + barBounds.height)
-  expect(await titlebar.evaluate(element => getComputedStyle(element).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
+  expect((await workspace.boundingBox())?.y).toBe(0)
+  const sidebar = workspace.getByRole('complementary', { name: 'Workspace sidebar' })
+  expect((await sidebar.boundingBox())?.y).toBe(0)
+  await sidebar.getByRole('button', { name: 'Projects & Chats', exact: true }).click()
+  const projectsPanel = workspace.locator('aside[data-browser-sidebar]:not([aria-label])')
+  const projectSearch = projectsPanel.getByPlaceholder('Search', { exact: true })
+  await projectSearch.click()
+  await expect(projectSearch).toBeFocused()
+  expect((await projectsPanel.boundingBox())?.y).toBe(0)
+  await expect(titlebar).toHaveCSS('background-image', /linear-gradient/)
+  await expect(titlebar).toHaveCSS('border-bottom-width', '0px')
+  expect(await workspace.evaluate(element => {
+    const { left, top } = element.getBoundingClientRect()
+    return element.contains(document.elementFromPoint(left + 20, top + 8))
+  })).toBe(true)
+  if (process.env.JAIT_CAPTURE_TITLEBAR === '1') {
+    await sidebar.getByRole('button', { name: 'Collapse sidebar', exact: true }).click()
+    await page.mouse.move(640, 450)
+    await expect(sidebar).toHaveCSS('width', '56px')
+    await page.screenshot({ path: resolve(__dirname, '../../.jait/shots/tauri-titlebar-overlay.png') })
+  }
 
-  // This point is below the old 16 px strip and over the expanded drag area.
-  expect(await page.evaluate(() => document.elementFromPoint(200, 30)?.hasAttribute('data-tauri-drag-region'))).toBe(true)
-  await page.mouse.click(200, 30, { button: 'right' })
+  await page.mouse.click(640, 20, { button: 'right' })
   expect(await page.evaluate(() => (window as any).__windowCalls)).toEqual([])
-  await page.mouse.move(200, 30)
+  await page.mouse.move(640, 20)
   await page.mouse.down()
-  await page.mouse.move(260, 65)
+  await page.mouse.move(700, 65)
   await page.mouse.up()
   expect(await page.evaluate(() => (window as any).__windowCalls)).toEqual(['drag'])
 

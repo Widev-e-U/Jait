@@ -20,11 +20,10 @@ function Harness() {
         handleApplyUpdate={noop} handleLogout={noop} handleThemeModeChange={noop} isAuthLoading={false}
         isAuthenticated isDesktop={false} isMaximized={false} isMobile onOpenMobileNav={noop}
         openScreenSharePanel={noop} remainingPrompts={null} screenShare={{ isActive: false }} setCurrentView={noop}
-        setShowLoginDialog={noop} setShowProject={noop} setShowProjectEditor={noop} setVoiceOverlayOpen={noop}
+        setShowLoginDialog={noop} setShowProject={noop} setShowProjectEditor={noop}
         showScreenShare={false} themeMode="light" updateApplying={false} updateAwaitingRestart={false}
         updateInfo={null} releases={[]} user={{ username: 'Jakob' }} userInitial="J"
-        voiceAssistant={{}} voiceControlProps={{ wakeWord: { isSupported: false }, canStartVoice: true, startVoiceSession: noop }}
-        voiceOverlayOpen={false} activeProjectTitle={null} />}
+        voiceControlProps={{ wakeWord: { isSupported: false }, canStartVoice: true, startVoiceSession: noop }} />}
       <main className={`flex min-h-0 flex-1 ${mobile ? 'pt-14' : ''}`}>
         {!mobile && <AppNavigationSidebar account={{ username: 'Jakob', initial: 'J', loading: false, onLogin: noop, onLogout: noop, themeMode: 'light', onThemeModeChange: noop }} currentView="settings" onNavigate={noop} onOpenSettings={noop} />}
         <div className="flex-1 overflow-auto bg-muted/20 p-4 sm:p-8">

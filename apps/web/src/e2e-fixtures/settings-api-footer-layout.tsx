@@ -4,7 +4,7 @@ import type { JaitBackend } from '@jait/shared'
 import { AppNavigationSidebar } from '@/components/app-shell/app-navigation-sidebar'
 import { SettingsPage } from '@/components/settings/SettingsPage'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { AuthProvider } from '@/hooks/useAuth'
+import { AuthProvider, type SttProvider } from '@/hooks/useAuth'
 import { setAuthToken } from '@/lib/auth-token'
 import '@/index.css'
 
@@ -15,6 +15,8 @@ document.documentElement.classList.add('dark')
 function Fixture() {
   const [keys, setKeys] = useState<Record<string, string>>({})
   const [backend, setBackend] = useState<JaitBackend>('openai')
+  const [sttProvider, setSttProvider] = useState<SttProvider>('whisper')
+  const [wakeWord, setWakeWord] = useState(false)
 
   return (
     <AuthProvider>
@@ -43,8 +45,11 @@ function Fixture() {
             token="e2e-test-token"
             apiKeys={keys}
             onSaveApiKeys={async (next) => { setKeys(next) }}
-            sttProvider="whisper"
-            onSttProviderChange={async () => {}}
+            sttProvider={sttProvider}
+            onSttProviderChange={async (provider) => { setSttProvider(provider) }}
+            wakeWordEnabled={wakeWord}
+            wakeWordSupported
+            onToggleWakeWord={() => setWakeWord(enabled => !enabled)}
             chatStreamingAction="steer"
             onChatStreamingActionChange={async () => {}}
             jaitBackend={backend}

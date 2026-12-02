@@ -30,8 +30,13 @@ interface AppPageOutletProps {
   repositories: AutomationRepository[]
   jaitBackend: JaitBackend
   sttProvider: SttProvider
+  wakeWordEnabled?: boolean
+  wakeWordSupported?: boolean
+  wakeWordError?: string | null
+  onToggleWakeWord?: () => void
   token: string | null
   updateApplying: boolean
+  desktopUpdateLabel?: string | null
   updateChecking: boolean
   updateInfo: any
   releases: any
@@ -87,8 +92,13 @@ export function AppPageOutlet({
   jaitBackend,
   chatStreamingAction,
   sttProvider,
+  wakeWordEnabled,
+  wakeWordSupported,
+  wakeWordError,
+  onToggleWakeWord,
   token,
   updateApplying,
+  desktopUpdateLabel,
   updateChecking,
   updateInfo,
   releases,
@@ -214,6 +224,10 @@ export function AppPageOutlet({
           apiKeys={apiKeys}
           onSaveApiKeys={onSaveApiKeys}
           sttProvider={sttProvider}
+          wakeWordEnabled={wakeWordEnabled}
+          wakeWordSupported={wakeWordSupported}
+          wakeWordError={wakeWordError}
+          onToggleWakeWord={onToggleWakeWord}
           onSttProviderChange={onSttProviderChange}
           chatStreamingAction={chatStreamingAction}
           onChatStreamingActionChange={onChatStreamingActionChange}
@@ -229,6 +243,7 @@ export function AppPageOutlet({
           onCheckUpdate={onCheckUpdate}
           onApplyUpdate={onApplyUpdate}
           updateApplying={updateApplying}
+          desktopUpdateLabel={desktopUpdateLabel}
           releases={releases}
           releasesLoading={releasesLoading}
           onCheckChangelog={onCheckChangelog}

@@ -67,8 +67,8 @@ interface JaitDesktop {
 
   // Auto-update
   checkForUpdate: () => Promise<{ updateAvailable: boolean; version?: string; error?: string }>
-  downloadUpdate: () => Promise<{ ok: boolean }>
-  installUpdate: () => Promise<void>
+  downloadUpdate: () => Promise<{ ok: boolean; error?: string }>
+  installUpdate: () => Promise<{ ok: boolean; error?: string } | null | void>
   onUpdateEvent: (
     event: 'checking' | 'available' | 'not-available' | 'download-progress' | 'downloaded' | 'error',
     callback: (event: unknown, data: unknown) => void,

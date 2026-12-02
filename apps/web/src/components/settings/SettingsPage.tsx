@@ -1,3 +1,4 @@
+import { VoiceSettings } from './VoiceSettings'
 import { MeetingRecordingSettings } from '@/components/meetings/MeetingRecordingSettings'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { AccountInvitations } from "./AccountInvitations"
@@ -117,9 +118,8 @@ function renderLoginWindowPlaceholder(loginWindow: Window, label: string): void 
 // configured as Jait backend instances above — no standalone API-key group here.
 const API_FIELD_GROUPS: ApiFieldGroup[] = [
   { label: 'System One Model', fields: ['SYSTEM_ONE_BASE_URL', 'SYSTEM_ONE_API_KEY', 'SYSTEM_ONE_MODEL', 'SYSTEM_ONE_TIMEOUT_MS', 'JEV_API_KEY', 'JEV_MODEL'] },
-  { label: 'OpenAI services', fields: ['OPENAI_API_KEY', 'OPENAI_TRANSCRIBE_MODEL', 'OPENAI_WEB_SEARCH_MODEL'] },
+  { label: 'OpenAI services', fields: ['OPENAI_API_KEY', 'OPENAI_WEB_SEARCH_MODEL'] },
   { label: 'Brave Search', fields: ['BRAVE_API_KEY'] },
-  { label: 'Speech / Home Assistant', fields: ['WHISPER_URL', 'HA_URL', 'HA_TOKEN', 'HA_STT_ENTITY', 'ELEVENLABS_API_KEY', 'ELEVENLABS_STT_MODEL', 'ELEVENLABS_STT_URL', 'ELEVENLABS_LANGUAGE_CODE', 'STT_PROMPT'] },
 ]
 
 const API_KEY_FIELDS = API_FIELD_GROUPS.flatMap((g) => g.fields) as unknown as readonly string[]
@@ -438,10 +438,11 @@ interface WearStatus {
   }>
 }
 
-type SettingsTab = 'general' | 'api' | 'tools' | 'extensions' | 'skills' | 'email' | 'channels' | 'shortcuts' | 'usage' | 'activity' | 'nodes' | 'changelog'
+type SettingsTab = 'general' | 'voice' | 'api' | 'tools' | 'extensions' | 'skills' | 'email' | 'channels' | 'shortcuts' | 'usage' | 'activity' | 'nodes' | 'changelog'
 
 const SETTINGS_TAB_LABELS: Record<SettingsTab, string> = {
   general: 'General',
+  voice: 'Voice',
   api: 'API',
   tools: 'Tools',
   extensions: 'Extensions',
@@ -462,6 +463,10 @@ interface SettingsPageProps {
   apiKeys: Record<string, string>
   onSaveApiKeys: (next: Record<string, string>) => Promise<void>
   sttProvider: SttProvider
+  wakeWordEnabled?: boolean
+  wakeWordSupported?: boolean
+  wakeWordError?: string | null
+  onToggleWakeWord?: () => void
   onSttProviderChange: (next: SttProvider) => Promise<void>
   chatStreamingAction: ChatStreamingAction
   onChatStreamingActionChange: (next: ChatStreamingAction) => Promise<void>
@@ -477,6 +482,7 @@ interface SettingsPageProps {
   onCheckUpdate: () => void
   onApplyUpdate: () => void
   updateApplying: boolean
+  desktopUpdateLabel?: string | null
   releases: ReleaseNote[] | null
   releasesLoading: boolean
   onCheckChangelog: () => void
@@ -490,6 +496,10 @@ export function SettingsPage({
   apiKeys,
   onSaveApiKeys,
   sttProvider,
+  wakeWordEnabled,
+  wakeWordSupported,
+  wakeWordError,
+  onToggleWakeWord,
   onSttProviderChange,
   chatStreamingAction,
   onChatStreamingActionChange,
@@ -505,6 +515,7 @@ export function SettingsPage({
   onCheckUpdate,
   onApplyUpdate,
   updateApplying,
+  desktopUpdateLabel,
   releases,
   releasesLoading,
   onCheckChangelog,
@@ -1298,19 +1309,13 @@ export function SettingsPage({
     'provider accounts login logout codex claude gemini opencode copilot authentication',
     ...providerAccounts.map((provider) => `${provider.name} ${provider.auth?.detail ?? ''}`),
   )
-  const showSpeechSection = matchesSearch(
-    'speech stt input microphone whisper wyoming home assistant transcription gpt openai elevenlabs scribe',
+  const showVoiceSection = matchesSearch(
+    'voice realtime model openai realtime 2.1 mini speaking voice microphone speech to text stt dictation transcription wake word faster whisper wyoming home assistant elevenlabs scribe recognition hint turn detection response timing',
     sttProvider,
-    draft.WHISPER_URL,
-    draft.HA_URL,
-    draft.HA_TOKEN,
-    draft.HA_STT_ENTITY,
-    draft.OPENAI_TRANSCRIBE_MODEL,
-    draft.ELEVENLABS_API_KEY,
-    draft.ELEVENLABS_STT_MODEL,
-    draft.ELEVENLABS_STT_URL,
-    draft.ELEVENLABS_LANGUAGE_CODE,
+    draft.OPENAI_REALTIME_MODEL,
+    draft.OPENAI_REALTIME_VOICE,
   )
+  const showMeetingSection = matchesSearch('Meeting recording', 'Parakeet', 'Nemotron', 'Obsidian')
   const filteredApiFields = API_KEY_FIELDS.filter((field) => matchesSearch(
     field,
     field.replaceAll('_', ' '),
@@ -1346,7 +1351,9 @@ export function SettingsPage({
   const tabHasMatch = (tab: SettingsTab): boolean => {
     switch (tab) {
       case 'general':
-        return showAndroidPermissionsSection || showUpdateSection || showWatchSection || showThemeSection || showDesktopSection || showGatewaySection || showArchiveSection || showProjectArchiveSection || showSpeechSection || showChatBehaviorSection
+        return showAndroidPermissionsSection || showUpdateSection || showWatchSection || showThemeSection || showDesktopSection || showGatewaySection || showArchiveSection || showProjectArchiveSection || showChatBehaviorSection
+      case 'voice':
+        return showVoiceSection || showMeetingSection
       case 'api':
         return filteredApiFields.length > 0 || showJaitBackendSection || showProviderAccountsSection
       case 'tools':
@@ -1664,6 +1671,7 @@ const providerAccountsCard = (
             </div>
             <TabsList className="hidden h-auto w-full flex-nowrap justify-start gap-1 overflow-x-auto scrollbar-none rounded-xl bg-muted/70 p-1 sm:flex">
               <TabsTrigger value="general" className="shrink-0">General</TabsTrigger>
+              <TabsTrigger value="voice" className="shrink-0">Voice</TabsTrigger>
               <TabsTrigger value="api" className="shrink-0">API</TabsTrigger>
               <TabsTrigger value="tools" className="shrink-0">Tools</TabsTrigger>
               <TabsTrigger value="extensions" className="shrink-0">Extensions</TabsTrigger>
@@ -1720,25 +1728,15 @@ const providerAccountsCard = (
                         {updateApplying ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Download className="mr-1.5 h-4 w-4" />}
                         {updateApplying ? 'Updating...' : `Update gateway to v${updateInfo.latestVersion}`}
                       </Button>
-                    ) : platform === 'desktop' ? (
-                      <Button size="sm" onClick={async () => {
-                        const desktop = (window as any).jaitDesktop
-                        toast.info('Downloading update...')
-                        const dl = await desktop.downloadUpdate()
-                        if (dl?.ok) {
-                          toast.success('Update downloaded. Restarting...')
-                          await desktop.installUpdate()
-                        } else {
-                          toast.error('Download failed')
-                        }
-                      }}>
-                        <Download className="mr-1.5 h-4 w-4" />
-                        Update to v{updateInfo.latestVersion}
-                      </Button>
                     ) : (
-                      <Button size="sm" onClick={onApplyUpdate} disabled={updateApplying || !updateInfo?.downloadUrl}>
-                        {updateApplying ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Download className="mr-1.5 h-4 w-4" />}
-                        {updateApplying ? 'Downloading...' : `Update to v${updateInfo.latestVersion}`}
+                      <Button
+                        size="sm"
+                        onClick={onApplyUpdate}
+                        disabled={updateApplying || (platform === 'capacitor' && !updateInfo.downloadUrl)}
+                        className={desktopUpdateLabel ? 'disabled:opacity-100' : undefined}
+                      >
+                        {updateApplying ? <Loader2 className="mr-1.5 h-4 w-4 motion-safe:animate-spin" /> : <Download className="mr-1.5 h-4 w-4" />}
+                        {updateApplying ? desktopUpdateLabel ?? 'Downloading...' : `Update to v${updateInfo.latestVersion}`}
                       </Button>
                     )}
                   </PatchNotesTooltip>
@@ -2057,71 +2055,27 @@ const providerAccountsCard = (
             </Card>
           )}
 
-          {showSpeechSection && (
-            <Card className="space-y-4 p-5">
-              <div>
-                <h2 className="text-base font-medium">{highlight('Spracheingabe (Speech-to-Text)')}</h2>
-                <p className="text-sm text-muted-foreground">
-                  Wähle aus, wie gesprochene Sprache in Text umgewandelt wird, bevor sie als Nachricht gesendet wird.
-                </p>
-              </div>
-              <div className="max-w-sm">
-                <Label htmlFor="stt-provider" className="mb-1.5 block">STT-Anbieter</Label>
-                <Select
-                  value={sttProvider}
-                  onValueChange={(value) => { void onSttProviderChange(value as SttProvider) }}
-                >
-                  <SelectTrigger id="stt-provider">
-                    <SelectValue placeholder="STT-Anbieter wählen" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="whisper">Faster Whisper (lokal)</SelectItem>
-                    <SelectItem value="gpt">GPT (OpenAI)</SelectItem>
-                    <SelectItem value="elevenlabs">ElevenLabs Scribe</SelectItem>
-                    <SelectItem value="wyoming">Wyoming / Whisper (Home Assistant)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              {sttProvider === 'whisper' && (
-                <div className="max-w-sm space-y-3 border-l-2 border-primary/20 pl-4">
-                  <p className="text-xs text-muted-foreground">
-                    Uses a local Faster Whisper server for free, offline transcription.
-                    Start the server with <code className="rounded bg-muted px-1 py-0.5 text-2xs">python whisper-server/server.py</code> from the gateway package.
-                    Optionally set <code className="rounded bg-muted px-1 py-0.5 text-2xs">WHISPER_URL</code> in API keys below (defaults to <code className="rounded bg-muted px-1 py-0.5 text-2xs">http://localhost:8178</code>).
-                  </p>
-                </div>
-              )}
-              {sttProvider === 'wyoming' && (
-                <div className="max-w-sm space-y-3 border-l-2 border-primary/20 pl-4">
-                  <p className="text-xs text-muted-foreground">
-                    Configure your Home Assistant Wyoming/Whisper STT integration.
-                    Set these values in the API keys section below: <code className="rounded bg-muted px-1 py-0.5 text-2xs">HA_URL</code>, <code className="rounded bg-muted px-1 py-0.5 text-2xs">HA_TOKEN</code>, and optionally <code className="rounded bg-muted px-1 py-0.5 text-2xs">HA_STT_ENTITY</code> (defaults to <code className="rounded bg-muted px-1 py-0.5 text-2xs">stt.faster_whisper</code>).
-                  </p>
-                </div>
-              )}
-              {sttProvider === 'gpt' && (
-                <div className="max-w-sm space-y-3 border-l-2 border-primary/20 pl-4">
-                  <p className="text-xs text-muted-foreground">
-                    Uses OpenAI audio transcription. Set <code className="rounded bg-muted px-1 py-0.5 text-2xs">OPENAI_API_KEY</code> and optionally <code className="rounded bg-muted px-1 py-0.5 text-2xs">OPENAI_TRANSCRIBE_MODEL</code> (defaults to <code className="rounded bg-muted px-1 py-0.5 text-2xs">gpt-4o-mini-transcribe</code>).
-                  </p>
-                </div>
-              )}
-              {sttProvider === 'elevenlabs' && (
-                <div className="max-w-sm space-y-3 border-l-2 border-primary/20 pl-4">
-                  <p className="text-xs text-muted-foreground">
-                    Uses ElevenLabs Speech to Text. Set <code className="rounded bg-muted px-1 py-0.5 text-2xs">ELEVENLABS_API_KEY</code> and optionally <code className="rounded bg-muted px-1 py-0.5 text-2xs">ELEVENLABS_STT_MODEL</code> (defaults to <code className="rounded bg-muted px-1 py-0.5 text-2xs">scribe_v2</code>) and <code className="rounded bg-muted px-1 py-0.5 text-2xs">ELEVENLABS_LANGUAGE_CODE</code>.
-                  </p>
-                </div>
-              )}
-              <div className="max-w-sm space-y-3 border-l-2 border-primary/20 pl-4">
-                <p className="text-xs text-muted-foreground">
-                  Recognition hint: set <code className="rounded bg-muted px-1 py-0.5 text-2xs">STT_PROMPT</code> in the API keys below to bias transcription toward proper nouns. This fixes mishearings like "Jade" for "Jait". Applies to the voice assistant and GPT/Whisper transcription. Defaults to a built-in Jait hint.
-                </p>
-              </div>
-            </Card>
-          )}
+          {!showThemeSection && !showUpdateSection && !showDesktopSection && !showGatewaySection && !showArchiveSection && !showProjectArchiveSection && !showChatBehaviorSection && emptyState}
+        </TabsContent>
 
-          {!showThemeSection && !showUpdateSection && !showDesktopSection && !showGatewaySection && !showArchiveSection && !showProjectArchiveSection && !showSpeechSection && !showChatBehaviorSection && emptyState}
+        <TabsContent value="voice" className="space-y-5">
+          {showVoiceSection && (
+            <VoiceSettings
+              apiKeys={apiKeys}
+              envSet={envSet}
+              onSaveApiKeys={onSaveApiKeys}
+              sttProvider={sttProvider}
+              onSttProviderChange={onSttProviderChange}
+              onOpenApiSettings={() => { setSearch(''); setActiveTab('api') }}
+              wakeWordEnabled={wakeWordEnabled}
+              wakeWordSupported={wakeWordSupported}
+              wakeWordError={wakeWordError}
+              onToggleWakeWord={onToggleWakeWord}
+              signedIn={!!token}
+            />
+          )}
+          {showMeetingSection && <MeetingRecordingSettings />}
+          {!showVoiceSection && !showMeetingSection && emptyState}
         </TabsContent>
 
         <TabsContent value="api" className="space-y-6">
@@ -2335,7 +2289,6 @@ const providerAccountsCard = (
               </div>
             </Card>
           )}
-      {matchesSearch('Meeting recording', 'Parakeet', 'Nemotron', 'Obsidian') && <MeetingRecordingSettings />}
       {filteredApiFields.length > 0 ? (<>
         <p className="text-sm text-muted-foreground">
           Values stored here are user-specific and override environment defaults for your account.

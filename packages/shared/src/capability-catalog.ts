@@ -128,7 +128,7 @@ export const JAIT_PAGES = {
   settings: {
     queryParameters: {
       q: "Search settings across tabs; overrides saved search, including q= to clear.",
-      tab: "Settings tab: general, api, tools, extensions, skills, email, channels, nodes, shortcuts, usage, activity, changelog.",
+      tab: "Settings tab: general, voice, api, tools, extensions, skills, email, channels, nodes, shortcuts, usage, activity, changelog.",
       toolsQ: "Filter tools; use tab=tools.",
       extensionsQ: "Filter extensions; use tab=extensions.",
       skillsQ: "Filter installed skills; use tab=skills&skillsTab=installed.",

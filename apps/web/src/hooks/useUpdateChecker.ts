@@ -26,6 +26,8 @@ export function useUpdateChecker({ token, isDesktop, appPlatform, apiUrl }: UseU
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
   const [updateChecking, setUpdateChecking] = useState(false)
   const [updateApplying, setUpdateApplying] = useState(false)
+  const [desktopUpdate, setDesktopUpdate] = useState<{ percent?: number } | 'installing' | null>(null)
+  const desktopUpdateInFlightRef = useRef(false)
   const [updateAwaitingRestart, setUpdateAwaitingRestart] = useState(false)
   const [releases, setReleases] = useState<ReleaseNote[] | null>(null)
   const [releasesLoading, setReleasesLoading] = useState(false)
@@ -126,6 +128,36 @@ export function useUpdateChecker({ token, isDesktop, appPlatform, apiUrl }: UseU
 
   const handleApplyUpdate = useCallback(async () => {
     if (!token || !updateInfo?.hasUpdate) return
+    if (appPlatform === 'desktop') {
+      if (desktopUpdateInFlightRef.current) return
+      const desktop = window.jaitDesktop
+      if (!desktop) {
+        toast.error('Desktop updater unavailable')
+        return
+      }
+
+      desktopUpdateInFlightRef.current = true
+      setDesktopUpdate({})
+      try {
+        const download = await desktop.downloadUpdate()
+        if (!download?.ok) {
+          toast.error(getNonEmptyMessage(download?.error, 'Update download failed'))
+          return
+        }
+        setDesktopUpdate('installing')
+        const install = await desktop.installUpdate()
+        if (install?.ok === false) {
+          toast.error(getNonEmptyMessage(install.error, 'Update installation failed'))
+        }
+      } catch (error) {
+        toast.error(getNonEmptyMessage(error instanceof Error ? error.message : error, 'Desktop update failed'))
+      } finally {
+        desktopUpdateInFlightRef.current = false
+        setDesktopUpdate(null)
+      }
+      return
+    }
+
     setUpdateApplying(true)
     try {
       if (appPlatform === 'capacitor') {
@@ -243,7 +275,7 @@ export function useUpdateChecker({ token, isDesktop, appPlatform, apiUrl }: UseU
   const lastNotifiedVersionRef = useRef<string | null>(null)
   useEffect(() => {
     if (!isDesktop) return
-    const desktop = (window as any).jaitDesktop
+    const desktop = window.jaitDesktop
     if (!desktop?.onUpdateEvent) return
 
     const applyPushedUpdate = (version: string | undefined, downloaded: boolean) => {
@@ -258,23 +290,46 @@ export function useUpdateChecker({ token, isDesktop, appPlatform, apiUrl }: UseU
       }
     }
 
-    const offAvailable = desktop.onUpdateEvent('available', (_event: unknown, data: { version?: string }) => {
-      applyPushedUpdate(data?.version, false)
+    const offAvailable = desktop.onUpdateEvent('available', (_event, data) => {
+      applyPushedUpdate((data as { version?: string } | null)?.version, false)
     })
-    const offDownloaded = desktop.onUpdateEvent('downloaded', (_event: unknown, data: { version?: string }) => {
-      applyPushedUpdate(data?.version, true)
+    const offDownloaded = desktop.onUpdateEvent('downloaded', (_event, data) => {
+      if (desktopUpdateInFlightRef.current) return
+      applyPushedUpdate((data as { version?: string } | null)?.version, true)
+    })
+    const offProgress = desktop.onUpdateEvent('download-progress', (_event, data) => {
+      const { percent, total } = (data ?? {}) as { percent?: unknown; total?: unknown }
+      // Tauri reports zero percent when the response has no content length.
+      if (typeof total !== 'number' || total <= 0 || !Number.isFinite(total)
+        || typeof percent !== 'number' || !Number.isFinite(percent)) return
+      const nextPercent = Math.min(100, Math.max(0, Math.floor(percent)))
+      setDesktopUpdate(current => {
+        if (!current || current === 'installing' || nextPercent <= (current.percent ?? -1)) return current
+        return { percent: nextPercent }
+      })
     })
 
     return () => {
       offAvailable?.()
       offDownloaded?.()
+      offProgress?.()
     }
   }, [isDesktop])
+
+  let desktopUpdateLabel: string | null = null
+  if (desktopUpdate === 'installing') {
+    desktopUpdateLabel = 'Installing update…'
+  } else if (desktopUpdate) {
+    desktopUpdateLabel = desktopUpdate.percent === undefined
+      ? 'Downloading update…'
+      : `Downloading ${desktopUpdate.percent}%`
+  }
 
   return {
     updateInfo,
     updateChecking,
-    updateApplying,
+    updateApplying: updateApplying || desktopUpdate !== null,
+    desktopUpdateLabel,
     updateAwaitingRestart,
     releases,
     releasesLoading,

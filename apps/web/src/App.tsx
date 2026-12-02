@@ -19,6 +19,7 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog'
 import type { ChatAttachment } from '@/hooks/useChat'
 import type { QueuedMessage as QueuedChatMessage } from '@/components/chat/message-queue'
 import { AppHeader } from '@/components/app-shell/app-header'
+import { VoiceCallPanel } from '@/components/voice/voice-header-controls'
 import { LinuxWindowControls } from '@/components/desktop/linux-window-controls'
 import { WinCaptionButtons } from '@/components/desktop/win-caption-buttons'
 import { AppNavigationSidebar } from '@/components/app-shell/app-navigation-sidebar'
@@ -529,6 +530,7 @@ function App() {
     updateInfo,
     updateChecking,
     updateApplying,
+    desktopUpdateLabel,
     updateAwaitingRestart,
     releases,
     releasesLoading,
@@ -4921,8 +4923,9 @@ function App() {
     startVoiceSession,
     canStartVoice: isAuthenticated,
     isDesktop,
-    activeProjectTitle: activeProjectRecord?.title ?? null,
   }
+
+  const sidebarVoiceControls = desktopRuntime === 'tauri' ? voiceControlProps : undefined
 
   const [nodePermissionSetupReady, setNodePermissionSetupReady] = useState(() => typeof window === 'undefined' || !window.jaitDesktop)
   const firstProjectSetupScope = getChatCacheScope(token, API_URL)
@@ -5263,7 +5266,7 @@ function App() {
   /> : null
   const sidebarAccount: SidebarAccount = {
     agentControl: renderAgentControl,
-    updateControl: (collapsed) => <UpdateButton appPlatform={appPlatform} updateInfo={updateInfo} releases={releases} updateApplying={updateApplying} updateAwaitingRestart={updateAwaitingRestart} onApplyUpdate={handleApplyUpdate} collapsed={collapsed} />,
+    updateControl: (collapsed) => <UpdateButton desktopUpdateLabel={desktopUpdateLabel} appPlatform={appPlatform} updateInfo={updateInfo} releases={releases} updateApplying={updateApplying} updateAwaitingRestart={updateAwaitingRestart} onApplyUpdate={handleApplyUpdate} collapsed={collapsed} />,
     username: isAuthenticated ? user?.username ?? null : null,
     initial: userInitial,
     loading: authLoading,
@@ -5307,13 +5310,28 @@ function App() {
     />
   ) : null
 
+  const showDesktopTitlebar = !requiresAuthGate && !isMobile && desktopRuntime === 'tauri' && desktopPlatform !== null && desktopPlatform !== 'linux'
+  const handleDesktopDrag = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || event.defaultPrevented || event.clientY >= 28) return
+    if (!(event.target instanceof Element) || event.target.closest(
+      'button, input, textarea, select, a, label, summary, [contenteditable], [draggable="true"], [tabindex]:not([tabindex="-1"]), [role="button"], [role="separator"]',
+    )) return
+    event.preventDefault()
+    void window.jaitDesktop?.windowStartDrag().catch((error: unknown) => {
+      console.error('Failed to start window drag', error)
+    })
+  }
+
   return (
     <MeetingRecordingContext.Provider value={meetingRecording}>
     <ScreenShareProvider value={screenShare}>
     <UnreadChatCountContext.Provider value={unreadChatCount}>
     <TooltipProvider>
       <MeetingRecordingSurface />
-      <div className="fixed inset-0 flex flex-col overflow-hidden safe-top safe-bottom safe-left safe-right">
+      <div
+        className="fixed inset-0 flex flex-col overflow-hidden safe-top safe-bottom safe-left safe-right"
+        onMouseDown={showDesktopTitlebar ? handleDesktopDrag : undefined}
+      >
         {showNodePermissionsGate && deviceNameSetup && <DeviceNameDialog {...deviceNameSetup} onSubmit={submitDeviceName} />}
         {showNodePermissionsGate && !deviceNameSetup && <NodePermissionsGate token={token} onFirstRunComplete={() => setNodePermissionSetupReady(true)} onOpenNodeSettings={(nodeId) => {
           setNodeSettingsTargetId(nodeId)
@@ -5338,29 +5356,15 @@ function App() {
         )}
         {!requiresAuthGate && (
           <>
-            {!isMobile && desktopRuntime === 'tauri' && desktopPlatform !== null && desktopPlatform !== 'linux' && (
-              <div data-desktop-titlebar className="relative z-40 flex h-11 shrink-0 border-b border-border/50 bg-background">
-                <div
-                  className="min-w-0 flex-1 select-none"
-                  data-tauri-drag-region
-                  onMouseDown={(event) => {
-                    if (event.button !== 0) return
-                    // Call the bridge directly and avoid invoking Tauri's document handler as well.
-                    event.preventDefault()
-                    event.stopPropagation()
-                    void window.jaitDesktop?.windowStartDrag().catch((error: unknown) => {
-                      console.error('Failed to start window drag', error)
-                    })
-                  }}
-                  style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-                />
-                {desktopPlatform === 'win32' ? (
-                  <WinCaptionButtons isMaximized={isMaximized} />
-                ) : (
-                  <div className="flex items-center px-2">
-                    <LinuxWindowControls isMaximized={isMaximized} />
-                  </div>
-                )}
+            {showDesktopTitlebar && (
+              <div data-desktop-titlebar className="pointer-events-none absolute inset-x-0 top-0 z-[65] flex h-11 justify-end bg-gradient-to-b from-background/35 to-transparent">
+                <div className="pointer-events-auto flex h-7 shrink-0 items-center">
+                  {desktopPlatform === 'win32' ? (
+                    <WinCaptionButtons isMaximized={isMaximized} />
+                  ) : (
+                    <div className="px-2"><LinuxWindowControls isMaximized={isMaximized} /></div>
+                  )}
+                </div>
               </div>
             )}
             {/* Reserve header space before manager banners and toolbars, so their actions remain reachable. */}
@@ -5392,20 +5396,18 @@ function App() {
               setShowLoginDialog={setShowLoginDialog}
               setShowProject={setShowProject}
               setShowProjectEditor={setShowProjectEditor}
-              setVoiceOverlayOpen={setVoiceOverlayOpen}
               showScreenShare={showScreenShare}
               themeMode={themeMode}
               updateApplying={updateApplying}
+              desktopUpdateLabel={desktopUpdateLabel}
               updateAwaitingRestart={updateAwaitingRestart}
               updateInfo={updateInfo}
               releases={releases}
               user={user}
               userInitial={userInitial}
-              voiceAssistant={voiceAssistant}
               voiceControlProps={voiceControlProps}
-              voiceOverlayOpen={voiceOverlayOpen}
-              activeProjectTitle={activeProjectRecord?.title ?? null}
             />}
+            <VoiceCallPanel {...voiceControlProps} isMobile={isMobile} hasDesktopTitlebar={showDesktopTitlebar} />
 
             <ChatToolbar
               activeProject={activeProject}
@@ -5454,6 +5456,7 @@ function App() {
                 onPageChange={setCurrentView}
                 isMobile={isMobile}
                 account={sidebarAccount}
+                voiceControls={sidebarVoiceControls}
                 threadSidebarItems={threadSidebarItems}
                 repositoriesPanel={repositoriesPanel}
               >
@@ -5537,6 +5540,7 @@ function App() {
                 {!isMobile && (
                   <AppNavigationSidebar
                     account={sidebarAccount}
+                    voiceControls={sidebarVoiceControls}
                     currentView={currentView}
                     onNavigate={setCurrentView}
                     onOpenSettings={() => setCurrentView('settings')}
@@ -5560,8 +5564,13 @@ function App() {
                   jaitBackend={settings.jait_backend ?? 'openai'}
                   chatStreamingAction={settings.chat_streaming_action ?? 'steer'}
                   sttProvider={settings.stt_provider}
+                  wakeWordEnabled={wakeWordEnabled}
+                  wakeWordSupported={wakeWord.isSupported}
+                  wakeWordError={wakeWord.error}
+                  onToggleWakeWord={toggleWakeWord}
                   token={token}
                   updateApplying={updateApplying}
+                  desktopUpdateLabel={desktopUpdateLabel}
                   updateChecking={updateChecking}
                   updateInfo={updateInfo}
                   releases={releases}
@@ -5605,6 +5614,7 @@ function App() {
                       openSessionIds={openChatSessionIds}
                       changedFilesCount={gitCounts.fileCount}
                       account={sidebarAccount}
+                      voiceControls={sidebarVoiceControls}
                       currentView={currentView}
                       onNavigate={setCurrentView}
                       activeProject={activeProject}

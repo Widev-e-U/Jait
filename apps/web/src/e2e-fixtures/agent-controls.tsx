@@ -29,10 +29,9 @@ function Harness() {
       isAuthenticated isDesktop={false} isMaximized={false} isMobile onOpenMobileNav={() => setDrawerOpen(true)}
       openScreenSharePanel={noop} remainingPrompts={null} screenShare={{ isActive: false }} setCurrentView={noop}
       setShowLoginDialog={noop} setShowProject={noop} setShowProjectEditor={noop}
-      setVoiceOverlayOpen={noop} showScreenShare={false} themeMode="system" updateApplying={false}
+      showScreenShare={false} themeMode="system" updateApplying={false}
       updateAwaitingRestart={false} updateInfo={{ hasUpdate: true, latestVersion: '1.2.3', currentVersion: '1.2.2' }} releases={[]} user={{ username: 'Jakob' }} userInitial="J"
-      voiceAssistant={{}} voiceControlProps={{ wakeWord: { isSupported: true, isListening: false }, wakeWordEnabled, toggleWakeWord: () => setWakeWordEnabled(enabled => !enabled), startVoiceSession: noop, canStartVoice: true }}
-      voiceOverlayOpen={false} activeProjectTitle={null} />}
+      voiceControlProps={{ wakeWord: { isSupported: true, isListening: false }, wakeWordEnabled, toggleWakeWord: () => setWakeWordEnabled(enabled => !enabled), startVoiceSession: noop, canStartVoice: true }} />}
     <main className={`flex min-h-0 flex-1 ${mobile ? 'pt-14' : ''}`}>
       {!mobile && <AppNavigationSidebar account={account} currentView="agents"
         onNavigate={noop} onOpenSettings={noop} />}

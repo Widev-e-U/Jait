@@ -11,11 +11,9 @@ const countOccurrences = (markup: string, needle: string) => markup.split(needle
 
 const voiceControlProps = {
   voiceOverlayOpen: false,
-  setVoiceOverlayOpen: noop,
   wakeWord: { isSupported: true, isListening: false, isChecking: false, isRunning: true, error: null },
   wakeWordEnabled: false,
   toggleWakeWord: noop,
-  voiceAssistant: {},
   startVoiceSession: noop,
   canStartVoice: false,
   isDesktop: false,
@@ -23,7 +21,6 @@ const voiceControlProps = {
 
 const baseProps = {
   activeManagerThreads: [],
-  activeProjectTitle: null,
   agentControl: null,
   appPlatform: 'web',
   automation: {},
@@ -48,7 +45,6 @@ const baseProps = {
   setShowLoginDialog: noop,
   setShowProject: noop,
   setShowProjectEditor: noop,
-  setVoiceOverlayOpen: noop,
   showScreenShare: false,
   themeMode: 'system',
   updateApplying: false,
@@ -56,9 +52,7 @@ const baseProps = {
   updateInfo: null,
   user: null,
   userInitial: 'J',
-  voiceAssistant: {},
   voiceControlProps,
-  voiceOverlayOpen: false,
 } as unknown as HeaderProps
 
 function renderHeader(overrides: Partial<HeaderProps>) {

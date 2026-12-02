@@ -1,11 +1,13 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
-import type { VoiceAssistantState, VoiceServerMessage } from '@jait/shared'
+import type { VoiceAssistantState, VoiceClientMessage, VoiceServerMessage } from '@jait/shared'
 import { VOICE_ASSISTANT_INITIAL_STATE } from '@jait/shared'
 import { getApiUrl } from '@/lib/gateway-url'
+import { measureVoiceLevel } from '@/lib/voice-levels'
 import { hasAndroidPermissions, requestAndroidMicrophone } from '@/lib/android-permissions'
 
 /** PCM16 sample rate for OpenAI Realtime API (both input and output). */
 const SAMPLE_RATE = 24000
+const LEVEL_SAMPLE_COUNT = 512
 
 // ── Audio helpers ───────────────────────────────────────────────
 
@@ -105,8 +107,11 @@ export interface UseVoiceAssistantOptions {
   onDisconnected?: () => void
 }
 
+export type VoiceAudioSource = 'microphone' | 'playback'
+
 export interface UseVoiceAssistantReturn extends VoiceAssistantState {
   micReady: boolean
+  getAudioLevel: (source: VoiceAudioSource) => number
   connect: (initialText?: string) => Promise<void>
   disconnect: () => void
   toggleMic: () => void
@@ -128,16 +133,15 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
   const mediaStreamRef = useRef<MediaStream | null>(null)
   const processorRef = useRef<ScriptProcessorNode | null>(null)
   const workletNodeRef = useRef<AudioWorkletNode | null>(null)
+  const micAnalyserRef = useRef<AnalyserNode | null>(null)
 
   // Audio playback
   const playbackContextRef = useRef<AudioContext | null>(null)
+  const playbackAnalyserRef = useRef<AnalyserNode | null>(null)
+  const levelSamplesRef = useRef<Uint8Array<ArrayBuffer> | null>(null)
   const nextPlayTimeRef = useRef(0)
   const activePlaybackSourcesRef = useRef(new Set<AudioBufferSourceNode>())
-  const ignoreAudioUntilRef = useRef(0)
-
-  // Client-side speech detection for instant interruption
-  const analyserRef = useRef<AnalyserNode | null>(null)
-  const speechDetectRafRef = useRef(0)
+  const playbackItemsRef = useRef(new Map<string, { contentIndex: number; duration: number; endTime: number }>())
 
   // Transcript batching — accumulate tokens and flush once per frame
   const transcriptBufferRef = useRef('')
@@ -158,14 +162,6 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
     onStatusChangeRef.current?.(status)
   }, [])
 
-  const sendInterrupt = useCallback(() => {
-    const ws = wsRef.current
-    if (!ws || ws.readyState !== WebSocket.OPEN) return
-    try {
-      ws.send(JSON.stringify({ type: 'interrupt' }))
-    } catch {}
-  }, [])
-
   const announce = useCallback((text: string) => {
     const normalized = text.trim()
     const ws = wsRef.current
@@ -175,29 +171,19 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
     } catch {}
   }, [])
 
-  // ── Instant local playback cutoff (no server round-trip) ───
-  const cutPlaybackNow = useCallback(() => {
-    ignoreAudioUntilRef.current = Date.now() + 500
-    for (const source of activePlaybackSourcesRef.current) {
-      try { source.stop(0) } catch {}
-      try { source.disconnect() } catch {}
-    }
-    activePlaybackSourcesRef.current.clear()
-    const ctx = playbackContextRef.current
-    if (ctx && ctx.state !== 'closed') {
-      try { void ctx.suspend() } catch {}
-      void ctx.close().catch(() => {})
-    }
-    playbackContextRef.current = null
-    nextPlayTimeRef.current = 0
+  const getAudioLevel = useCallback((source: VoiceAudioSource) => {
+    const analyser = source === 'playback' ? playbackAnalyserRef.current : micAnalyserRef.current
+    if (!analyser || analyser.context.state !== 'running') return 0
+    if (source === 'microphone' && !mediaStreamRef.current?.getAudioTracks()[0]?.enabled) return 0
+    const samples = levelSamplesRef.current ??= new Uint8Array(LEVEL_SAMPLE_COUNT)
+    analyser.getByteTimeDomainData(samples)
+    return measureVoiceLevel(samples)
   }, [])
 
   // ── Stop audio capture ──────────────────────────────────────
   const stopCapture = useCallback(() => {
     setMicReady(false)
-    cancelAnimationFrame(speechDetectRafRef.current)
-    speechDetectRafRef.current = 0
-    analyserRef.current = null
+    micAnalyserRef.current = null
     processorRef.current?.disconnect()
     processorRef.current = null
     workletNodeRef.current?.disconnect()
@@ -216,8 +202,10 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
       try { source.disconnect() } catch {}
     }
     activePlaybackSourcesRef.current.clear()
+    playbackItemsRef.current.clear()
     const ctx = playbackContextRef.current
     playbackContextRef.current = null
+    playbackAnalyserRef.current = null
     nextPlayTimeRef.current = 0
     if (ctx && ctx.state !== 'closed') void ctx.close().catch(() => {})
   }, [])
@@ -239,31 +227,51 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
   }, [stopCapture, stopPlayback])
 
   // ── Play received PCM16 audio ───────────────────────────────
-  const playAudioChunk = useCallback((base64: string) => {
-    if (Date.now() < ignoreAudioUntilRef.current) return
-    if (!playbackContextRef.current) {
-      playbackContextRef.current = new AudioContext({ sampleRate: SAMPLE_RATE })
+  const playAudioChunk = useCallback(({ data, itemId, contentIndex }: Extract<VoiceServerMessage, { type: 'audio' }>) => {
+    if (!playbackContextRef.current || !playbackAnalyserRef.current) {
+      const context = new AudioContext({ sampleRate: SAMPLE_RATE })
+      playbackContextRef.current = context
+      const analyser = context.createAnalyser()
+      analyser.fftSize = LEVEL_SAMPLE_COUNT
+      analyser.connect(context.destination)
+      playbackAnalyserRef.current = analyser
     }
     const ctx = playbackContextRef.current
-    const pcm16 = base64ToArrayBuffer(base64)
+    const pcm16 = base64ToArrayBuffer(data)
     const float32 = pcm16ToFloat32(pcm16)
 
+    if (float32.length === 0) return
     const buffer = ctx.createBuffer(1, float32.length, SAMPLE_RATE)
     buffer.getChannelData(0).set(float32)
 
     const source = ctx.createBufferSource()
     source.buffer = buffer
-    source.connect(ctx.destination)
+    source.connect(playbackAnalyserRef.current)
     activePlaybackSourcesRef.current.add(source)
     source.onended = () => {
-      activePlaybackSourcesRef.current.delete(source)
+      const wasPlaying = activePlaybackSourcesRef.current.delete(source)
       try { source.disconnect() } catch {}
+      if (wasPlaying && activePlaybackSourcesRef.current.size === 0) {
+        setState(prev => prev.assistantSpeaking ? { ...prev, assistantSpeaking: false } : prev)
+      }
     }
 
     const now = ctx.currentTime
     if (nextPlayTimeRef.current < now) nextPlayTimeRef.current = now
     source.start(nextPlayTimeRef.current)
     nextPlayTimeRef.current += buffer.duration
+    if (itemId && contentIndex !== undefined) {
+      const items = playbackItemsRef.current
+      for (const [id, item] of items) {
+        if (id !== itemId && item.endTime <= now) items.delete(id)
+      }
+      items.set(itemId, {
+        contentIndex,
+        duration: (items.get(itemId)?.duration ?? 0) + buffer.duration,
+        endTime: nextPlayTimeRef.current,
+      })
+    }
+    setState(prev => prev.assistantSpeaking ? prev : { ...prev, assistantSpeaking: true })
   }, [])
 
   // ── Connect ─────────────────────────────────────────────────
@@ -315,21 +323,25 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
             break
 
           case 'audio':
-            playAudioChunk(msg.data)
-            // Only setState when transitioning to speaking — skip if already speaking
-            setState(prev => prev.assistantSpeaking ? prev : { ...prev, assistantSpeaking: true })
+            playAudioChunk(msg)
             break
 
-          case 'audio.done':
-            ignoreAudioUntilRef.current = 0
+          case 'audio.interrupt': {
+            const now = playbackContextRef.current?.currentTime ?? 0
+            const interruptedItems = [...playbackItemsRef.current].filter(([, item]) => item.endTime > now)
+            stopPlayback()
             setState(prev => prev.assistantSpeaking ? { ...prev, assistantSpeaking: false } : prev)
+            for (const [itemId, item] of interruptedItems) {
+              const truncate: VoiceClientMessage = {
+                type: 'audio.truncate',
+                itemId,
+                contentIndex: item.contentIndex,
+                audioEndMs: Math.max(0, Math.floor((item.duration - (item.endTime - now)) * 1000)),
+              }
+              ws.send(JSON.stringify(truncate))
+            }
             break
-
-          case 'audio.interrupt':
-            // Server confirmed interruption — ensure playback is dead
-            cutPlaybackNow()
-            setState(prev => prev.assistantSpeaking ? { ...prev, assistantSpeaking: false } : prev)
-            break
+          }
 
           case 'transcript':
             if (msg.role === 'user') {
@@ -353,9 +365,6 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
             break
 
           case 'status':
-            if (msg.status === 'thinking' || msg.status === 'listening') {
-              ignoreAudioUntilRef.current = 0
-            }
             updateStatus(msg.status)
             break
 
@@ -417,14 +426,10 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
       audioContextRef.current = audioCtx
 
       const source = audioCtx.createMediaStreamSource(stream)
-
-      // Use the echo-cancelled stream for local interruption detection so the
-      // assistant's own speaker output does not immediately interrupt itself.
       const analyser = audioCtx.createAnalyser()
-      analyser.fftSize = 256
-      analyser.smoothingTimeConstant = 0.2
+      analyser.fftSize = LEVEL_SAMPLE_COUNT
       source.connect(analyser)
-      analyserRef.current = analyser
+      micAnalyserRef.current = analyser
 
       // Prefer AudioWorklet (processes audio off the main thread)
       // Fall back to ScriptProcessor if AudioWorklet isn't available
@@ -483,51 +488,6 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
     setState(prev => ({ ...prev, micActive: track.enabled }))
   }, [])
 
-  // ── Client-side speech detection for instant interruption ───
-  // While the assistant is speaking, poll the mic's AnalyserNode.
-  // If the user talks loudly enough, kill playback instantly
-  // (don't wait for the server VAD round-trip).
-  useEffect(() => {
-    if (!state.assistantSpeaking || !state.micActive) return
-    const analyser = analyserRef.current
-    if (!analyser) return
-
-    const buf = new Uint8Array(analyser.frequencyBinCount)
-    let consecutiveFrames = 0
-    const THRESHOLD = 14   // React sooner to actual speech while still filtering light noise
-    const FRAMES_NEEDED = 4 // Require sustained speech rather than a single noisy frame
-
-    const detect = () => {
-      analyser.getByteTimeDomainData(buf)
-      // Compute RMS of waveform (centered at 128)
-      let sum = 0
-      for (let i = 0; i < buf.length; i++) {
-        const v = buf[i] - 128
-        sum += v * v
-      }
-      const rms = Math.sqrt(sum / buf.length)
-
-      if (rms > THRESHOLD) {
-        consecutiveFrames++
-        if (consecutiveFrames >= FRAMES_NEEDED) {
-          // User is speaking — kill playback immediately
-          cutPlaybackNow()
-          sendInterrupt()
-          setState(prev => prev.assistantSpeaking ? { ...prev, assistantSpeaking: false } : prev)
-          return // stop the loop
-        }
-      } else {
-        consecutiveFrames = 0
-      }
-      speechDetectRafRef.current = requestAnimationFrame(detect)
-    }
-    speechDetectRafRef.current = requestAnimationFrame(detect)
-    return () => {
-      cancelAnimationFrame(speechDetectRafRef.current)
-      speechDetectRafRef.current = 0
-    }
-  }, [state.assistantSpeaking, state.micActive, cutPlaybackNow, sendInterrupt])
-
   // Cleanup on unmount
   useEffect(() => {
     return () => {
@@ -542,6 +502,7 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
   return {
     ...state,
     micReady,
+    getAudioLevel,
     connect,
     disconnect,
     toggleMic,

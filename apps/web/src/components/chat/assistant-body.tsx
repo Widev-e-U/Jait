@@ -167,7 +167,7 @@ export function AssistantBody({
           ) : null
         } else if (seg.type === 'error') {
           node = (
-            <div key={`err-${i}`} className="flex items-start gap-2.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2.5 text-sm text-red-600 dark:text-red-400">
+            <div key={`err-${i}`} data-chat-message-error className="flex items-start gap-2.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2.5 text-sm text-red-600 dark:text-red-400">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
                 <span className="min-w-0 break-words">{seg.content}</span>

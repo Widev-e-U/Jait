@@ -13,6 +13,7 @@ function Harness() {
   const isMobile = window.innerWidth < 768
   const retryMode = new URLSearchParams(window.location.search).get('retry')
   const goalMode = new URLSearchParams(window.location.search).get('goal')
+  const messageRailMode = new URLSearchParams(window.location.search).has('message-rail')
   const longConversation = new URLSearchParams(window.location.search).has('long')
   const [showGoal, setShowGoal] = useState(true)
   const providerError = 'The model provider is experiencing issues (502). Please try again later.'
@@ -26,7 +27,18 @@ function Harness() {
     retryResolveRef.current?.()
     retryResolveRef.current = null
   }
-  const fixtureMessages = goalMode ? [
+  const fixtureMessages = messageRailMode ? [
+    { id: 'rail-first', role: 'user', content: 'Review the deployment logs' },
+    { id: 'rail-notice', role: 'user', kind: 'system-notice', content: 'Background log collection completed' },
+    { id: 'rail-error', role: 'assistant', content: '', segments: [
+      { type: 'text', content: Array.from({ length: 60 }, (_, i) => `Deployment log entry ${i + 1}`).join('\n\n') },
+      { type: 'error', content: 'The provider lost its connection' },
+    ] },
+    ...Array.from({ length: 40 }, (_, i) => ({
+      id: `rail-history-${i}`, role: 'assistant', content: `Follow-up observation ${i + 1}`,
+    })),
+    { id: 'rail-latest', role: 'user', content: 'Summarize what happened' },
+  ] : goalMode ? [
     { id: 'user-request', role: 'user', content: 'Investigate the layout' },
     { id: 'assistant-reply', role: 'assistant', content: Array.from({ length: 50 }, (_, index) => `Paragraph ${index}: Checking the chat layout and its floating controls.`).join('\n\n') },
   ] : retryMode ? [
@@ -81,7 +93,7 @@ function Harness() {
     limitReached: false,
     managerThreads: [],
     messageContents: fixtureMessages.map(message => message.content),
-    messageQueue: retryMode || goalMode ? [] : items,
+    messageQueue: retryMode || goalMode || messageRailMode ? [] : items,
     messages: fixtureMessages,
     pendingPlan: null,
     previewOpen: false,
@@ -151,7 +163,7 @@ function Harness() {
     onVoiceInput: noop,
   }
   return <TooltipProvider><ConfirmDialogProvider>
-    {goalMode ? <button className="fixed right-2 bottom-2 z-[80]" onClick={() => setShowGoal(value => !value)}>Toggle goal overlay</button> : <button className="fixed left-2 top-2 z-[80]" onClick={() => setItems([])}>Remove queued item externally</button>}
+    {goalMode ? <button className="fixed right-2 bottom-2 z-[80]" onClick={() => setShowGoal(value => !value)}>Toggle goal overlay</button> : !messageRailMode && <button className="fixed left-2 top-2 z-[80]" onClick={() => setItems([])}>Remove queued item externally</button>}
     {retryMode && <div className="fixed right-2 top-2 z-[80] flex gap-2 bg-background">
       <output data-testid="retry-calls">{JSON.stringify(retryCalls)}</output>
       <button onClick={() => finishRetry(true)}>Complete retry</button>

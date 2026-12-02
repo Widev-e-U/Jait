@@ -32,8 +32,13 @@ describe("VoiceAssistantService", () => {
 
     const update = (service as any).buildSessionUpdate("Alice");
 
-    expect(update.session.voice).toBe("shimmer");
-    expect(update.session.turn_detection).toEqual({
+    expect(update.session.output_modalities).toEqual(["audio"]);
+    expect(update.session.audio.output).toEqual({
+      format: { type: "audio/pcm", rate: 24000 },
+      voice: "shimmer",
+    });
+    expect(update.session.audio.input.format).toEqual({ type: "audio/pcm", rate: 24000 });
+    expect(update.session.audio.input.turn_detection).toEqual({
       type: "semantic_vad",
       eagerness: "auto",
       create_response: true,
@@ -51,7 +56,7 @@ describe("VoiceAssistantService", () => {
 
     const update = (service as any).buildSessionUpdate("Alice");
 
-    expect(update.session.turn_detection).toEqual({
+    expect(update.session.audio.input.turn_detection).toEqual({
       type: "semantic_vad",
       eagerness: "low",
       create_response: true,
@@ -68,6 +73,6 @@ describe("VoiceAssistantService", () => {
 
     const update = (service as any).buildSessionUpdate("Alice");
 
-    expect(update.session.turn_detection).toBeNull();
+    expect(update.session.audio.input.turn_detection).toBeNull();
   });
 });

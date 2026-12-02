@@ -4,7 +4,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { observeConversationRect } from '@/lib/conversation-viewport'
 import { ArrowRight, ChevronUp, Loader2 } from 'lucide-react'
 import { Conversation as AIConversation, ConversationScrollButton } from '@/components/ai-elements/conversation'
-import { ConversationMessageRail, getMessageRailPreview } from './conversation-message-rail'
+import { ConversationMessageRail, getMessageRailPreview, type MessageRailEntry } from './conversation-message-rail'
 import { TOOL_CARD_ANCHOR_SETTLE_MS, TOOL_CARD_TOGGLE_EVENT } from './tool-card-anchor'
 import { cn } from '@/lib/utils'
 import { getChatTranscriptColumnClassName } from './message-edit-layout'
@@ -41,6 +41,7 @@ interface ConversationProps {
    */
   messageEstimateInputs?: Array<{
     content?: unknown
+    displayContent?: string
     thinking?: unknown
     toolCalls?: unknown
     segments?: unknown
@@ -66,7 +67,7 @@ interface ConversationProps {
    * the moment it lands.
    */
   scrollToMessageId?: string | null
-  /** Show navigation ticks for user messages in wide chat panels. */
+  /** Show navigation ticks for user messages, errors, and system notices in wide chat panels. */
   showMinimap?: boolean
   /** Message row that must paint above neighboring virtualized rows while editing. */
   elevatedMessageId?: string | null
@@ -511,12 +512,29 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
   messageRolesRef.current = messageRoles
   const messageRailEntries = useMemo(() => {
     if (!showMinimap) return []
-    return childItems.flatMap((child, index) => {
-      if (messageRoles[index] !== 'user') return []
+    let userMessageNumber = 0
+    return childItems.flatMap<MessageRailEntry>((child, index) => {
+      const message = messageEstimateInputs?.[index]
+      if (!message || hiddenReceiptIndices.has(index)) return []
+      const errorSegment = Array.isArray(message.segments)
+        ? message.segments.find(segment => segment?.type === 'error')
+        : undefined
+      const error = errorSegment?.content ?? message.error
       const key = typeof child === 'object' && child !== null && 'key' in child ? child.key : null
-      return [{ key: key == null ? index : String(key), index, preview: getMessageRailPreview(messageContents?.[index]) }]
+      const entry = { key: key == null ? index : String(key), index }
+      if (typeof error === 'string' && error.trim()) {
+        const preview = getMessageRailPreview(error)
+        return [{ ...entry, kind: 'error', preview, label: `Error: ${preview}` }]
+      }
+      if (message.kind === 'system-notice') {
+        const preview = getMessageRailPreview(messageContents?.[index])
+        return [{ ...entry, kind: 'notice', preview, label: `System notice: ${preview}` }]
+      }
+      if (messageRoles[index] !== 'user') return []
+      const preview = getMessageRailPreview(message.displayContent ?? messageContents?.[index])
+      return [{ ...entry, kind: 'user', preview, label: `Message ${++userMessageNumber}: ${preview}` }]
     })
-  }, [showMinimap, messageRoles, messageContents, childItems])
+  }, [showMinimap, childItems, messageEstimateInputs, hiddenReceiptIndices, messageContents, messageRoles])
   const hasMessageRail = !loading && messageRailEntries.length > 0
   const [isAtBottom, setIsAtBottom] = useState(true)
   const [canJumpUp, setCanJumpUp] = useState(false)
@@ -1214,11 +1232,30 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
     setPendingEditJumpIndex(null)
   }, [childItems, elevatedMessageId, pendingEditJumpIndex])
 
-  const jumpToUserMessage = useCallback((index: number) => {
+  const [pendingErrorJump, setPendingErrorJump] = useState<number | null>(null)
+  const jumpToRailEntry = useCallback(({ index, kind }: MessageRailEntry) => {
     setPreviousMessagePreviewSuppressed(false)
     detachFromBottom()
-    virtualizerRef.current.scrollToIndex(index, { align: 'center', behavior: 'auto' })
+    setPendingErrorJump(kind === 'error' ? index : null)
+    virtualizerRef.current.scrollToIndex(index, { align: kind === 'error' ? 'start' : 'center', behavior: 'auto' })
   }, [detachFromBottom])
+
+  // Once the virtual row mounts, reveal the error itself within the reply.
+  useLayoutEffect(() => {
+    if (pendingErrorJump == null || !scrollElement) return
+    const item = virtualItems.find(item => item.index === pendingErrorJump)
+    const row = sizerRef.current?.querySelector<HTMLElement>(`[data-index="${pendingErrorJump}"]`)
+    // The estimated row height can clamp the scroll before the error is in view.
+    if (!item || !row || Math.abs(item.size - row.offsetHeight) > 1) return
+    setPendingErrorJump(null)
+    const error = row.querySelector('[data-chat-message-error]')
+    if (!error) return
+    const rect = error.getBoundingClientRect()
+    const viewport = scrollElement.getBoundingClientRect()
+    const inset = Math.max(0, (scrollElement.clientHeight - rect.height) / 2)
+    virtualizerRef.current.scrollToOffset(scrollElement.scrollTop + rect.top - viewport.top - inset)
+    captureScrollAnchor()
+  }, [pendingErrorJump, scrollElement, virtualItems, captureScrollAnchor])
 
   // When a new user message lands, reserve one viewport below its top edge.
   // This lets the prompt jump to the top immediately, then the reserve shrinks
@@ -1615,7 +1652,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
         )}
 
         {hasMessageRail && initialScrollReady && (
-          <ConversationMessageRail entries={messageRailEntries} onJump={jumpToUserMessage} />
+          <ConversationMessageRail entries={messageRailEntries} onJump={jumpToRailEntry} />
         )}
       </div>
     </AIConversation>

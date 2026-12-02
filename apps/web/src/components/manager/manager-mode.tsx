@@ -5,6 +5,7 @@ import { TeamChatsPanel } from './team-chats-panel'
 import { Button } from '@/components/ui/button'
 import { AppNavigationSidebar } from '@/components/app-shell/app-navigation-sidebar'
 import type { ModeSidebarItem, SidebarAccount } from '@/components/app-shell/mode-sidebar'
+import type { VoiceSidebarControlProps } from '@/components/voice/voice-header-controls'
 import type { AppView, ManagerPage } from '@/lib/app-view'
 
 interface ManagerModeProps {
@@ -13,11 +14,12 @@ interface ManagerModeProps {
   isMobile: boolean
   children: ReactNode
   account: SidebarAccount
+  voiceControls?: VoiceSidebarControlProps
   threadSidebarItems?: ModeSidebarItem[]
   repositoriesPanel?: ReactNode
 }
 
-export function ManagerMode({ currentPage, onPageChange, isMobile, children, account, threadSidebarItems, repositoriesPanel }: ManagerModeProps) {
+export function ManagerMode({ currentPage, onPageChange, isMobile, children, account, voiceControls, threadSidebarItems, repositoriesPanel }: ManagerModeProps) {
 
   const readTeamChatsParam = () => {
     if (typeof window === 'undefined' || !window.location) return false
@@ -59,6 +61,7 @@ export function ManagerMode({ currentPage, onPageChange, isMobile, children, acc
       {!isMobile && (
         <AppNavigationSidebar
           account={account}
+          voiceControls={voiceControls}
           currentView={currentPage}
           onNavigate={navigate}
           items={currentPage === 'threads' ? threadSidebarItems : [{ id: 'team-chats', label: 'Team Chats', description: 'Browse and create team chats', icon: MessagesSquare, active: teamChats, onSelect: openTeamChats }]}

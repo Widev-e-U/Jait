@@ -16,11 +16,6 @@ import type { VoiceClientMessage, VoiceServerMessage } from "@jait/shared";
 import { getVoiceToolSchemas, executeVoiceTool, type VoiceToolDeps, type BackgroundTask, BackgroundTaskManager } from "./tools.js";
 import { VoiceService } from "../voice/service.js";
 
-type RuntimeVoiceClientMessage =
-  | VoiceClientMessage
-  | { type: "interrupt" }
-  | { type: "announce"; text: string };
-
 type RealtimeTurnDetection =
   | {
       type: "server_vad";
@@ -101,7 +96,7 @@ export class VoiceAssistantService {
     const sttPrompt = userApiKeys.STT_PROMPT?.trim() || this.deps.config.sttPrompt;
 
     // ── Connect to OpenAI Realtime API ───────────────────────
-    const model = this.deps.config.realtimeModel;
+    const model = userApiKeys.OPENAI_REALTIME_MODEL?.trim() || this.deps.config.realtimeModel;
     const openaiUrl = `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(model)}`;
 
     let openaiWs: WebSocket;
@@ -119,6 +114,12 @@ export class VoiceAssistantService {
 
     let openaiReady = false;
     let responseInProgress = false;
+    let userSpeaking = false;
+    const audioItems = new Map<string, { contentIndex: number; bytes: number }>();
+    const requestResponse = () => {
+      responseInProgress = true;
+      openaiWs.send(JSON.stringify({ type: "response.create" }));
+    };
     let pendingToolResponse = false;
     let suppressAssistantAudio = false;
     const timing: VoiceTiming = {};
@@ -131,7 +132,7 @@ export class VoiceAssistantService {
     };
 
     const flushNextAnnouncement = () => {
-      if (responseInProgress) return;
+      if (responseInProgress || userSpeaking) return;
       const nextAnnouncement = pendingAnnouncements.shift();
       if (!nextAnnouncement) return;
       openaiWs.send(JSON.stringify({
@@ -145,7 +146,7 @@ export class VoiceAssistantService {
           }],
         },
       }));
-      openaiWs.send(JSON.stringify({ type: "response.create" }));
+      requestResponse();
     };
 
     // ── Background delegation wiring ────────────────────────
@@ -164,12 +165,7 @@ export class VoiceAssistantService {
 
     // ── OpenAI → Gateway → Browser ───────────────────────────
     openaiWs.on("open", () => {
-      openaiReady = true;
-      console.log(`[voice-assistant] OpenAI Realtime connected (model: ${model})`);
-
-      openaiWs.send(JSON.stringify(this.buildSessionUpdate(user.username, sttPrompt)));
-      send(clientWs, { type: "session.started" });
-      send(clientWs, { type: "status", status: "listening" });
+      openaiWs.send(JSON.stringify(this.buildSessionUpdate(user.username, sttPrompt, userApiKeys)));
     });
 
     openaiWs.on("message", async (raw) => {
@@ -180,21 +176,24 @@ export class VoiceAssistantService {
         return;
       }
 
-      // Debug: log all events from OpenAI
-      if (event.type !== "response.audio.delta") {
-        console.log(`[voice-assistant] OpenAI event: ${event.type}`, event.type === "error" ? event.error : "");
-      }
-
       switch (event.type) {
+        case "session.updated":
+          if (openaiReady) break;
+          openaiReady = true;
+          console.log(`[voice-assistant] OpenAI Realtime configured (model: ${model})`);
+          send(clientWs, { type: "session.started" });
+          send(clientWs, { type: "status", status: "listening" });
+          break;
+
         case "response.created":
+          responseInProgress = true;
           timing.responseStartedAt = performance.now();
           break;
 
         // ── Audio from assistant ──────────────────────────────
         case "response.audio.delta":
-        case "response.output_audio.delta":
-          responseInProgress = true;
-          if (suppressAssistantAudio) break;
+        case "response.output_audio.delta": {
+          if (suppressAssistantAudio || typeof event.delta !== "string") break;
           if (timing.firstAudioAt === undefined) {
             timing.firstAudioAt = performance.now();
             logTiming("first_audio", {
@@ -206,16 +205,22 @@ export class VoiceAssistantService {
                 : Math.round(timing.firstAudioAt - timing.responseStartedAt),
             });
           }
-          send(clientWs, { type: "audio", data: event.delta });
+          const itemId = typeof event.item_id === "string" ? event.item_id : undefined;
+          const contentIndex = Number.isSafeInteger(event.content_index) ? event.content_index : undefined;
+          if (itemId && contentIndex !== undefined) {
+            const item = audioItems.get(itemId) ?? { contentIndex, bytes: 0 };
+            item.bytes += Buffer.from(event.delta, "base64").length;
+            audioItems.set(itemId, item);
+            if (audioItems.size > 8) audioItems.delete(audioItems.keys().next().value!);
+          }
+          send(clientWs, { type: "audio", data: event.delta, itemId, contentIndex });
           send(clientWs, { type: "status", status: "speaking" });
           break;
+        }
 
         case "response.audio.done":
         case "response.output_audio.done":
-          responseInProgress = false;
-          suppressAssistantAudio = false;
           send(clientWs, { type: "audio.done" });
-          send(clientWs, { type: "status", status: "listening" });
           break;
 
         // ── Transcription ────────────────────────────────────
@@ -316,8 +321,8 @@ export class VoiceAssistantService {
             }));
 
             // Only create a new response if none is in progress; otherwise defer
-            if (!responseInProgress) {
-              openaiWs.send(JSON.stringify({ type: "response.create" }));
+            if (!responseInProgress && !userSpeaking) {
+              requestResponse();
             } else {
               pendingToolResponse = true;
             }
@@ -332,11 +337,13 @@ export class VoiceAssistantService {
           if (errMsg.includes("no active response")) break;
           console.error("[voice-assistant] OpenAI error:", event.error);
           send(clientWs, { type: "error", message: errMsg });
+          if (!openaiReady) clientWs.close(4003, "OpenAI rejected session configuration");
           break;
         }
 
         // ── Interruption (server VAD detected user speech) ───
         case "input_audio_buffer.speech_started":
+          userSpeaking = true;
           timing.speechStartedAt = performance.now();
           logTiming("speech_started", {
             ms_after_first_audio: timing.firstAudioAt === undefined
@@ -344,14 +351,12 @@ export class VoiceAssistantService {
               : Math.round(timing.speechStartedAt - timing.firstAudioAt),
             response_in_progress: responseInProgress,
           });
-          // User started speaking — cancel only if assistant is actively responding
+          // VAD cancels generation; the browser owns any audio still queued for playback.
           if (responseInProgress) {
             timing.interruptStartedAt = performance.now();
             suppressAssistantAudio = true;
-            openaiWs.send(JSON.stringify({ type: "response.cancel" }));
-            send(clientWs, { type: "audio.interrupt" });
-            responseInProgress = false;
           }
+          send(clientWs, { type: "audio.interrupt" });
           send(clientWs, { type: "status", status: "listening" });
           break;
 
@@ -360,6 +365,9 @@ export class VoiceAssistantService {
           break;
 
         case "input_audio_buffer.speech_stopped":
+          userSpeaking = false;
+          // Automatic VAD is about to start the next response.
+          responseInProgress = true;
           timing.speechStoppedAt = performance.now();
           timing.responseStartedAt = undefined;
           timing.firstAudioAt = undefined;
@@ -372,19 +380,13 @@ export class VoiceAssistantService {
           break;
 
         case "response.cancelled":
+        case "response.done":
           if (timing.interruptStartedAt !== undefined) {
-            logTiming("interrupt_cancelled", {
+            logTiming("interrupted_response_done", {
               cancel_ms: Math.round(performance.now() - timing.interruptStartedAt),
             });
             timing.interruptStartedAt = undefined;
           }
-          responseInProgress = false;
-          suppressAssistantAudio = false;
-          flushNextAnnouncement();
-          send(clientWs, { type: "status", status: "listening" });
-          break;
-
-        case "response.done":
           if (timing.firstAudioAt !== undefined) {
             logTiming("response_done", {
               audio_ms: Math.round(performance.now() - timing.firstAudioAt),
@@ -393,9 +395,10 @@ export class VoiceAssistantService {
           responseInProgress = false;
           suppressAssistantAudio = false;
           // If a tool result was submitted while a response was active, trigger now
+          if (userSpeaking) break;
           if (pendingToolResponse) {
             pendingToolResponse = false;
-            openaiWs.send(JSON.stringify({ type: "response.create" }));
+            requestResponse();
           } else if (pendingAnnouncements.length > 0) {
             flushNextAnnouncement();
           } else {
@@ -426,7 +429,7 @@ export class VoiceAssistantService {
     clientWs.on("message", (raw) => {
       if (!openaiReady) return;
 
-      let msg: RuntimeVoiceClientMessage;
+      let msg: VoiceClientMessage;
       try {
         msg = JSON.parse(typeof raw === "string" ? raw : raw.toString());
       } catch {
@@ -453,8 +456,7 @@ export class VoiceAssistantService {
             type: "conversation.item.create",
             item: { type: "message", role: "user", content: [{ type: "input_text", text }] },
           }));
-          responseInProgress = true;
-          openaiWs.send(JSON.stringify({ type: "response.create" }));
+          requestResponse();
           send(clientWs, { type: "status", status: "thinking" });
           break;
         }
@@ -463,14 +465,27 @@ export class VoiceAssistantService {
           openaiWs.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
           break;
 
+        case "audio.truncate": {
+          const item = audioItems.get(msg.itemId);
+          if (!item || item.contentIndex !== msg.contentIndex || !Number.isSafeInteger(msg.audioEndMs)
+            || msg.audioEndMs < 0 || msg.audioEndMs > Math.floor(item.bytes / 48)) break;
+          audioItems.delete(msg.itemId);
+          openaiWs.send(JSON.stringify({
+            type: "conversation.item.truncate",
+            item_id: msg.itemId,
+            content_index: msg.contentIndex,
+            audio_end_ms: msg.audioEndMs,
+          }));
+          break;
+        }
+
         case "interrupt":
           if (responseInProgress) {
             timing.interruptStartedAt = performance.now();
             suppressAssistantAudio = true;
             openaiWs.send(JSON.stringify({ type: "response.cancel" }));
-            send(clientWs, { type: "audio.interrupt" });
-            responseInProgress = false;
           }
+          send(clientWs, { type: "audio.interrupt" });
           send(clientWs, { type: "status", status: "listening" });
           break;
 
@@ -509,31 +524,40 @@ export class VoiceAssistantService {
     });
   }
 
-  private buildSessionUpdate(username: string, sttPrompt: string) {
+  private buildSessionUpdate(username: string, sttPrompt: string, settings: Record<string, string> = {}) {
+    const format = { type: "audio/pcm", rate: 24000 };
     return {
       type: "session.update",
       session: {
         type: "realtime",
         instructions: this.buildInstructions(username),
-        voice: this.deps.config.realtimeVoice,
-        turn_detection: this.buildTurnDetection(),
+        output_modalities: ["audio"],
+        audio: {
+          input: {
+            format,
+            turn_detection: this.buildTurnDetection(settings),
+            transcription: {
+              model: settings.OPENAI_REALTIME_TRANSCRIBE_MODEL?.trim() || this.deps.config.realtimeTranscribeModel,
+              prompt: sttPrompt,
+            },
+          },
+          output: {
+            format,
+            voice: settings.OPENAI_REALTIME_VOICE?.trim() || this.deps.config.realtimeVoice,
+          },
+        },
         tools: getVoiceToolSchemas(this.deps.toolRegistry),
         tool_choice: "auto",
-        // Bias speech-to-text toward domain proper nouns (e.g. "Jait", not "Jade").
-        input_audio_transcription: {
-          model: this.deps.config.realtimeTranscribeModel,
-          prompt: sttPrompt,
-        },
       },
     };
   }
 
-  private buildTurnDetection(): RealtimeTurnDetection {
-    const mode = (process.env["OPENAI_REALTIME_TURN_DETECTION"] ?? "semantic_vad").trim();
+  private buildTurnDetection(settings: Record<string, string>): RealtimeTurnDetection {
+    const mode = (settings.OPENAI_REALTIME_TURN_DETECTION || process.env["OPENAI_REALTIME_TURN_DETECTION"] || "semantic_vad").trim();
     if (mode === "disabled" || mode === "none" || mode === "manual") return null;
 
     if (mode === "semantic_vad") {
-      const rawEagerness = process.env["OPENAI_REALTIME_SEMANTIC_EAGERNESS"] ?? "auto";
+      const rawEagerness = settings.OPENAI_REALTIME_SEMANTIC_EAGERNESS || process.env["OPENAI_REALTIME_SEMANTIC_EAGERNESS"] || "auto";
       const eagerness = ["low", "medium", "high", "auto"].includes(rawEagerness)
         ? rawEagerness as "low" | "medium" | "high" | "auto"
         : "auto";

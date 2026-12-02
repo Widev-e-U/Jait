@@ -1,5 +1,21 @@
 import path from 'node:path'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
+
+function wireframeWidth(wireframe: Locator) {
+  return wireframe.evaluate((canvas: HTMLCanvasElement) => {
+    const { width, height } = canvas
+    const pixels = canvas.getContext('2d')!.getImageData(0, 0, width, height).data
+    let left = width
+    let right = -1
+    for (let pixel = 0; pixel < width * height; pixel++) {
+      if (pixels[pixel * 4 + 3] < 128) continue
+      const x = pixel % width
+      left = Math.min(left, x)
+      right = Math.max(right, x)
+    }
+    return right - left + 1
+  })
+}
 
 for (const width of [1280, 320]) {
   test(`voice controls are usable at ${width}px`, async ({ page }) => {
@@ -10,20 +26,121 @@ for (const width of [1280, 320]) {
     await wake.click()
     await expect(page.getByRole('button', { name: 'Disable wake word' })).toHaveAttribute('aria-pressed', 'true')
     await page.getByRole('button', { name: 'Start voice conversation' }).click()
-    await expect(page.getByRole('status')).toContainText('Listening')
-    const active = page.getByRole('status')
-    const box = (await active.boundingBox())!
-    expect(box.x).toBeGreaterThanOrEqual(0)
-    expect(box.x + box.width).toBeLessThanOrEqual(width)
-    await page.getByRole('button', { name: 'Mute microphone' }).click()
-    await expect(active).toContainText('Mic muted')
-    await page.getByRole('button', { name: 'Unmute microphone' }).click()
+    const panel = page.getByRole('group', { name: 'Voice conversation controls' })
+    const status = panel.getByRole('status')
+    await expect(status).toContainText('Listening')
+    await expect(status).toHaveCSS('position', 'absolute')
+    await expect(status).toHaveCSS('width', '1px')
+    await expect(panel).toHaveCSS('opacity', '1')
+    const box = (await panel.boundingBox())!
+    expect(box.x + box.width / 2).toBeCloseTo(width / 2, 0)
+    if (width < 768) {
+      const header = (await page.locator('[data-app-header]').boundingBox())!
+      expect(box.y).toBeGreaterThan(header.y + header.height)
+    }
+    const wireframe = panel.locator('canvas')
+    await expect(wireframe).toHaveAttribute('data-voice-orb-state', 'listening')
+    await expect(wireframe).toHaveCSS('background-image', 'none')
+    await expect(wireframe).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    const orbBox = (await wireframe.boundingBox())!
+    const micBox = (await panel.getByRole('button', { name: 'Mute microphone' }).boundingBox())!
+    const hangUpBox = (await panel.getByRole('button', { name: 'End voice conversation' }).boundingBox())!
+    expect(orbBox.x + orbBox.width / 2).toBeCloseTo(width / 2, 0)
+    expect(micBox.x + micBox.width).toBeLessThan(orbBox.x)
+    expect(hangUpBox.x).toBeGreaterThan(orbBox.x + orbBox.width)
+    await expect.poll(() => wireframeWidth(wireframe)).toBeGreaterThan(70)
+    const quietWidth = await wireframeWidth(wireframe)
+    await page.getByRole('button', { name: 'Simulate microphone audio' }).click()
+    await expect.poll(() => wireframeWidth(wireframe)).toBeGreaterThan(quietWidth + 10)
+    await panel.getByRole('button', { name: 'Mute microphone' }).click()
+    await expect(status).toContainText('Mic muted')
+    await expect(wireframe).toHaveAttribute('data-voice-orb-state', 'idle')
+    await expect.poll(() => wireframeWidth(wireframe)).toBeLessThan(quietWidth + 6)
+    await panel.getByRole('button', { name: 'Unmute microphone' }).click()
     await page.getByRole('button', { name: 'Simulate thinking' }).click()
-    await expect(active).toContainText('Thinking')
+    await expect(status).toContainText('Thinking')
+    await expect(wireframe).toHaveAttribute('data-voice-orb-state', 'thinking')
+    await expect.poll(() => wireframeWidth(wireframe)).toBeLessThan(quietWidth + 9)
     await page.getByRole('button', { name: 'Simulate speaking' }).click()
-    await expect(active).toContainText('Speaking')
-    await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/', `voice-controls-${width}.png`) })
-    await page.getByRole('button', { name: 'End voice conversation' }).click()
+    await expect(status).toHaveText('Jait speaking')
+    await expect(wireframe).toHaveAttribute('data-voice-orb-state', 'speaking')
+    await expect.poll(() => wireframeWidth(wireframe)).toBeGreaterThan(quietWidth + 10)
+    if (width === 320) {
+      await page.screenshot({ clip: { x: 0, y: 0, width, height: 207 },
+        path: path.resolve(__dirname, '../../.jait/shots/voice-wireframe-mobile.png') })
+    }
+    await page.getByRole('button', { name: 'Simulate connecting' }).click()
+    await expect(status).toHaveText('Connecting…')
+    await expect(wireframe).toHaveAttribute('data-voice-orb-state', 'connecting')
+    await panel.getByRole('button', { name: 'End voice conversation' }).click()
+    await expect(panel).toBeHidden()
     await expect(page.getByRole('button', { name: 'Start voice conversation' })).toBeVisible()
   })
 }
+
+test('Tauri keeps the top-center call panel open when using the sidebar and workspace', async ({ page }) => {
+  const width = 1100
+  await page.setViewportSize({ width, height: 640 })
+  await page.addInitScript(() => {
+    Object.assign(window, { jaitDesktop: { getInfo: async () => ({ platform: 'linux' }) } })
+  })
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => import('/src/e2e-fixtures/voice-controls.tsx'))
+
+  const sidebar = page.getByRole('complementary', { name: 'Workspace sidebar' })
+  const start = sidebar.getByRole('button', { name: 'Start voice call' })
+  const navigation = sidebar.getByRole('navigation', { name: 'Main navigation' })
+  await expect(start).toBeVisible()
+  const startBox = (await start.boundingBox())!
+  const navigationBox = (await navigation.boundingBox())!
+  expect(startBox.y).toBeGreaterThanOrEqual(navigationBox.y + navigationBox.height)
+  await start.click()
+
+  const panel = page.locator('#voice-call-panel')
+  const status = panel.getByRole('status')
+  await expect(status).toContainText('Listening')
+  await expect(panel).toHaveCSS('opacity', '1')
+  const box = (await panel.boundingBox())!
+  expect(box.x + box.width / 2).toBeCloseTo(width / 2, 0)
+  expect(box.y).toBeLessThan(48)
+  await page.getByRole('button', { name: 'Simulate speaking' }).click()
+  await expect(status).toHaveText('Jait speaking')
+  await expect.poll(() => wireframeWidth(panel.locator('canvas'))).toBeGreaterThan(110)
+  await panel.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/voice-wireframe-tauri.png') })
+  await panel.getByRole('button', { name: 'Mute microphone' }).click()
+  await expect(status).toHaveText('Jait speaking')
+  await page.getByRole('button', { name: 'Simulate listening' }).click()
+  await expect(status).toHaveText('Mic muted')
+  await panel.getByRole('button', { name: 'Unmute microphone' }).click()
+
+  await page.getByRole('button', { name: 'Simulate connection error' }).click()
+  await expect(status.getByText('Connection error')).toBeVisible()
+  await expect(panel.locator('canvas')).toHaveAttribute('data-voice-orb-state', 'error')
+  await sidebar.getByRole('button', { name: 'Collapse sidebar' }).click()
+  await sidebar.getByRole('button', { name: 'Voice conversation' }).click()
+  await expect(panel).toBeFocused()
+  await panel.getByRole('button', { name: 'Retry voice connection' }).click()
+  await expect(status).toContainText('Listening')
+
+  const exitPositions = await panel.getByRole('button', { name: 'End voice conversation' }).evaluate(button => {
+    const panel = button.closest('[role="group"]')!
+    const startY = panel.getBoundingClientRect().y
+    button.click()
+    return new Promise<{ startY: number; finalY: number }>(resolve => {
+      let finalY = startY
+      function measure() {
+        if (!panel.isConnected) {
+          resolve({ startY, finalY })
+          return
+        }
+        finalY = panel.getBoundingClientRect().y
+        requestAnimationFrame(measure)
+      }
+      requestAnimationFrame(measure)
+    })
+  })
+  expect(exitPositions.finalY).toBeLessThan(exitPositions.startY - 15)
+  await expect(start).toBeVisible()
+  await start.click()
+  await expect(status).toContainText('Listening')
+})

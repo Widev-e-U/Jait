@@ -37,11 +37,28 @@ class Worklet {
   disconnect = vi.fn()
 }
 class Context {
+  static playback: Context
+  static capture: Context
+  sampleValue = 128
+  analyser = {
+    context: this,
+    fftSize: 0,
+    connect: vi.fn(),
+    getByteTimeDomainData: (data: Uint8Array) => data.fill(this.sampleValue),
+  }
+  mediaSource = { connect: vi.fn() }
+  bufferSource = { connect: vi.fn(), disconnect: vi.fn(), start: vi.fn(), stop: vi.fn() }
+  currentTime = 0
+  createBuffer(_channels: number, samples: number, sampleRate: number) {
+    Context.playback = this
+    return { duration: samples / sampleRate, getChannelData: () => new Float32Array(samples) }
+  }
+  createBufferSource() { return this.bufferSource }
+  createAnalyser() { return this.analyser }
   destination = {}
   state = 'running'
   audioWorklet = { addModule: vi.fn().mockResolvedValue(undefined) }
-  createMediaStreamSource() { return { connect: vi.fn() } }
-  createAnalyser() { return { fftSize: 0, smoothingTimeConstant: 0 } }
+  createMediaStreamSource() { Context.capture = this; return this.mediaSource }
   close = vi.fn().mockResolvedValue(undefined)
 }
 
@@ -75,6 +92,59 @@ describe('voice session handoff', () => {
     expect(workletConnect).toHaveBeenCalledOnce()
     voice.disconnect()
   })
+  it('stops queued audio and reports the amount played when speech starts after generation ended', async () => {
+    const voice = setup(async () => ({ getTracks: () => [], getAudioTracks: () => [] }))
+    const connecting = voice.connect()
+    await vi.waitFor(() => expect(Socket.latest).toBeDefined())
+    const socket = Socket.latest
+    socket.open()
+    socket.message({ type: 'session.started' })
+    await connecting
+    socket.message({ type: 'audio', data: Buffer.alloc(48_000).toString('base64'), itemId: 'item-1', contentIndex: 0 })
+    socket.message({ type: 'audio.done' })
+    Context.playback.currentTime = 0.25
+    socket.message({ type: 'audio.interrupt' })
+    expect(Context.playback.bufferSource.stop).toHaveBeenCalledOnce()
+    expect(socket.send).toHaveBeenCalledWith(JSON.stringify({
+      type: 'audio.truncate', itemId: 'item-1', contentIndex: 0, audioEndMs: 250,
+    }))
+    voice.disconnect()
+  })
+  it('meters the existing microphone and playback independently, respecting mute and interruption', async () => {
+    const track = { enabled: true }
+    const voice = setup(async () => ({ getTracks: () => [], getAudioTracks: () => [track] }))
+    const connecting = voice.connect()
+    await vi.waitFor(() => expect(Socket.latest).toBeDefined())
+    const socket = Socket.latest
+    socket.open()
+    socket.message({ type: 'session.started' })
+    await connecting
+
+    const capture = Context.capture
+    expect(capture.mediaSource.connect).toHaveBeenCalledWith(capture.analyser)
+    expect(capture.analyser.connect).not.toHaveBeenCalled()
+    expect(voice.getAudioLevel('microphone')).toBeLessThan(0.1)
+    capture.sampleValue = 155
+    expect(voice.getAudioLevel('microphone')).toBe(1)
+    expect(voice.getAudioLevel('playback')).toBe(0)
+
+    socket.message({ type: 'audio', data: Buffer.alloc(512).toString('base64') })
+    const playback = Context.playback
+    expect(playback.bufferSource.connect).toHaveBeenCalledWith(playback.analyser)
+    expect(playback.analyser.connect).toHaveBeenCalledWith(playback.destination)
+    playback.sampleValue = 144
+    expect(voice.getAudioLevel('playback')).toBeGreaterThan(0.5)
+    voice.toggleMic()
+    expect(voice.getAudioLevel('microphone')).toBe(0)
+    expect(voice.getAudioLevel('playback')).toBeGreaterThan(0.5)
+
+    socket.message({ type: 'audio.interrupt' })
+    expect(voice.getAudioLevel('playback')).toBe(0)
+    voice.toggleMic()
+    voice.disconnect()
+    expect(voice.getAudioLevel('microphone')).toBe(0)
+  })
+
   it('stops a microphone that becomes available after the user ends the connection', async () => {
     let resolve!: (stream: unknown) => void
     const stop = vi.fn()

@@ -1,4 +1,7 @@
-import { Mic, MicOff, PhoneOff, RotateCcw, Ear } from 'lucide-react'
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react'
+import { Mic, MicOff, Phone, PhoneOff, RotateCcw, Ear } from 'lucide-react'
+import { VoiceWireframe, type VoiceOrbState } from './voice-wireframe'
+import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipHint } from '@/components/ui/tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { useVoiceAssistant } from '@/hooks/useVoiceAssistant'
@@ -83,42 +86,105 @@ export function VoiceMicButtonMobile({ voiceOverlayOpen, wakeWord, wakeWordEnabl
   )
 }
 
-/** Rounded, stateful call controls replace the sharp waveform. */
-export function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, startVoiceSession, isMobile, isDesktop, activeProjectTitle }:
-  Pick<VoiceHeaderControlsBaseProps, 'setVoiceOverlayOpen' | 'voiceAssistant' | 'startVoiceSession' | 'isDesktop'> & { isMobile: boolean; activeProjectTitle?: string | null }) {
-  const status = voiceAssistant.status === 'error' ? 'Connection error'
-    : !voiceAssistant.micReady || ['connecting', 'connected', 'reconnecting'].includes(voiceAssistant.status) ? 'Connecting…'
-      : !voiceAssistant.micActive ? 'Mic muted'
-        : voiceAssistant.assistantSpeaking ? 'Speaking'
-          : voiceAssistant.status === 'thinking' ? 'Thinking…' : 'Listening'
-  const detail = voiceAssistant.error || (voiceAssistant.userTranscript ? `You: ${voiceAssistant.userTranscript}` : status)
+const voiceCallPanelId = 'voice-call-panel'
+
+export type VoiceSidebarControlProps = Pick<VoiceHeaderControlsBaseProps,
+  'voiceOverlayOpen' | 'startVoiceSession' | 'canStartVoice'>
+
+export function VoiceSidebarControl({ collapsed, voiceOverlayOpen, canStartVoice, startVoiceSession }:
+  VoiceSidebarControlProps & { collapsed: boolean }) {
+  const label = voiceOverlayOpen ? 'Voice conversation' : 'Start voice call'
+
+  return (
+    <TooltipHint content={collapsed ? label : null} side="right">
+      <Button type="button" variant={voiceOverlayOpen ? 'secondary' : 'ghost'} aria-label={label}
+        aria-controls={voiceOverlayOpen ? voiceCallPanelId : undefined}
+        onClick={() => {
+          if (voiceOverlayOpen) document.getElementById(voiceCallPanelId)?.focus()
+          else startVoiceSession()
+        }}
+        disabled={!canStartVoice && !voiceOverlayOpen}
+        className={`h-9 w-full shrink-0 ${collapsed ? 'justify-center px-0' : 'justify-start gap-3 px-3'}`}>
+        <Phone className={voiceOverlayOpen ? 'text-emerald-500' : undefined} />
+        {!collapsed && <span>{label}</span>}
+      </Button>
+    </TooltipHint>
+  )
+}
+
+type VoiceCallPanelProps = Pick<VoiceHeaderControlsBaseProps,
+  'voiceOverlayOpen' | 'setVoiceOverlayOpen' | 'voiceAssistant' | 'startVoiceSession' | 'isDesktop'> & {
+  isMobile: boolean
+  hasDesktopTitlebar?: boolean
+}
+
+export function VoiceCallPanel({ voiceOverlayOpen, hasDesktopTitlebar, ...controls }: VoiceCallPanelProps) {
+  // The mobile header starts at top-2 and is h-10. Clip the animation below it.
+  const top = controls.isMobile ? 'top-12' : hasDesktopTitlebar ? 'top-8' : 'top-0'
+  return (
+    <div className={`pointer-events-none fixed inset-x-0 ${top} z-[45] flex justify-center overflow-hidden px-2 pb-4 pt-2`}>
+      <AnimatePresence>
+        {voiceOverlayOpen && <VoiceActiveControls {...controls} />}
+      </AnimatePresence>
+    </div>
+  )
+}
+
+function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, startVoiceSession, isDesktop }:
+  Omit<VoiceCallPanelProps, 'voiceOverlayOpen'>) {
+  const isPresent = useIsPresent()
+  const reducedMotion = useReducedMotion()
+  const offscreen = { opacity: 0, y: reducedMotion ? 0 : -168 }
+  const hasError = voiceAssistant.status === 'error'
+  const connecting = !voiceAssistant.micReady || ['connecting', 'connected', 'reconnecting'].includes(voiceAssistant.status)
+  const orbState: VoiceOrbState = hasError ? 'error'
+    : connecting ? 'connecting'
+      : voiceAssistant.assistantSpeaking ? 'speaking'
+        : voiceAssistant.status === 'thinking' ? 'thinking'
+          : voiceAssistant.status !== 'disconnected' && voiceAssistant.micActive ? 'listening' : 'idle'
+  const status = {
+    error: 'Connection error', connecting: 'Connecting…', speaking: 'Jait speaking',
+    thinking: 'Thinking…', listening: 'Listening', idle: 'Mic muted',
+  }[orbState]
   const close = () => { voiceAssistant.disconnect(); setVoiceOverlayOpen(false) }
 
   return (
-    <div className={`absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 rounded-full border border-border/70 bg-background/95 px-1.5 py-1 shadow-sm backdrop-blur-md ${isMobile ? '' : 'sm:gap-2'}`}
+    <motion.div id={voiceCallPanelId} role="group" aria-label="Voice conversation controls" tabIndex={-1}
+      ref={(element) => { if (element) element.inert = !isPresent }} aria-hidden={!isPresent}
+      initial={offscreen} animate={{ opacity: 1, y: 0 }} exit={offscreen}
+      transition={{ duration: reducedMotion ? 0 : 0.26, ease: 'easeInOut' }}
+      className={`grid w-full max-w-[16rem] grid-cols-[1fr_auto_1fr] items-center gap-x-2 gap-y-1 rounded-3xl border border-border/70 bg-background/95 px-3 py-2.5 shadow-lg backdrop-blur-md sm:max-w-[18rem] sm:px-4 ${isPresent ? 'pointer-events-auto' : ''}`}
       style={noDragStyle(isDesktop)}>
-      {activeProjectTitle && <TooltipHint content={activeProjectTitle}>
-        <span className="hidden max-w-[8rem] truncate pl-2 text-[11px] text-muted-foreground lg:inline">{activeProjectTitle}</span>
-      </TooltipHint>}
-      <button onClick={voiceAssistant.toggleMic} disabled={!voiceAssistant.micReady}
-        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-40 ${voiceAssistant.micActive ? 'bg-muted text-foreground hover:bg-accent' : 'bg-destructive/15 text-destructive hover:bg-destructive/25'}`}
-        aria-label={voiceAssistant.micActive ? 'Mute microphone' : 'Unmute microphone'} aria-pressed={!voiceAssistant.micActive}>
-        {voiceAssistant.micActive ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
-      </button>
-      <TooltipHint content={detail}>
-        <div className="flex min-w-[6.5rem] items-center gap-2 px-1 sm:min-w-[8rem]" role="status" aria-live="polite" tabIndex={0}>
-          <span aria-hidden="true" className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${voiceAssistant.status === 'error' ? 'bg-destructive/15' : 'bg-sky-400/15'}`}>
-            <span className={`absolute inset-0 rounded-full ${voiceAssistant.status === 'error' ? 'bg-destructive/15' : 'bg-gradient-to-br from-cyan-300/40 via-sky-400/30 to-violet-400/30'} ${voiceAssistant.assistantSpeaking || voiceAssistant.status === 'thinking' ? 'motion-safe:animate-pulse' : ''}`} />
-            <span className={`h-3.5 w-3.5 rounded-full shadow-[0_0_12px_rgba(56,189,248,0.4)] ${voiceAssistant.status === 'error' ? 'bg-destructive' : 'bg-gradient-to-br from-cyan-200 via-sky-400 to-indigo-400'}`} />
-          </span>
-          <span className="min-w-0 leading-tight"><span className="block text-[11px] font-semibold text-foreground">Jait</span><span className="block whitespace-nowrap text-[10px] text-muted-foreground">{status}</span></span>
-        </div>
+      <div role="status" aria-live="polite" className={hasError ? 'contents' : 'sr-only'}>
+        {hasError ? (
+          <TooltipHint content={voiceAssistant.error || status}>
+            <span className="col-span-3 justify-self-center text-center text-xs font-semibold text-destructive" tabIndex={0}>
+              {status}
+            </span>
+          </TooltipHint>
+        ) : status}
+      </div>
+      <TooltipHint content={voiceAssistant.micActive ? 'Mute microphone' : 'Unmute microphone'}>
+        <button onClick={voiceAssistant.toggleMic} disabled={!voiceAssistant.micReady}
+          className={`flex size-10 items-center justify-center justify-self-center rounded-full transition-colors disabled:opacity-40 ${voiceAssistant.micActive ? 'bg-muted text-foreground hover:bg-accent' : 'bg-destructive/15 text-destructive hover:bg-destructive/25'}`}
+          aria-label={voiceAssistant.micActive ? 'Mute microphone' : 'Unmute microphone'} aria-pressed={!voiceAssistant.micActive}>
+          {voiceAssistant.micActive ? <Mic className="size-4" /> : <MicOff className="size-4" />}
+        </button>
       </TooltipHint>
-      {voiceAssistant.status === 'error' && <button onClick={() => startVoiceSession()} aria-label="Retry voice connection" className="flex h-8 w-8 items-center justify-center rounded-full bg-muted text-foreground hover:bg-accent"><RotateCcw className="h-3.5 w-3.5" /></button>}
-      <button onClick={close} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-destructive text-destructive-foreground transition-colors hover:bg-destructive/90" aria-label="End voice conversation">
-        <PhoneOff className="h-3.5 w-3.5" />
-      </button>
-    </div>
+      <VoiceWireframe state={orbState} getAudioLevel={voiceAssistant.getAudioLevel}
+        animate={isPresent && !reducedMotion} />
+      <TooltipHint content="End voice conversation">
+        <button onClick={close} className="flex size-10 items-center justify-center justify-self-center rounded-full bg-destructive text-destructive-foreground transition-colors hover:bg-destructive/90" aria-label="End voice conversation">
+          <PhoneOff className="size-4" />
+        </button>
+      </TooltipHint>
+      {hasError ? (
+        <Button type="button" variant="ghost" size="sm" onClick={() => startVoiceSession()} aria-label="Retry voice connection"
+          className="col-span-3 justify-self-center">
+          <RotateCcw className="size-3.5" /> Retry
+        </Button>
+      ) : null}
+    </motion.div>
   )
 }
 

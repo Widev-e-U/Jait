@@ -804,46 +804,46 @@ export function DeveloperChatWorkspace({
             </ErrorBoundary>
           ) : (
             <ErrorBoundary name="Chat transcript" variant="section" className={getChatTranscriptBoundaryClassName()} resetKeys={[activeSessionId, messages.length, messageQueue.length, showDesktopProject]}>
-              <Conversation
-                key={activeSessionId ?? 'developer-empty'}
-                sessionId={activeSessionId}
-                authToken={token}
-                onLatestContentViewed={onLatestContentViewed}
-                className={getChatTranscriptBoundaryClassName()}
-                compact={showDesktopProject}
-                mobile={isMobile}
-                loading={isLoadingHistory}
-                isStreaming={isLoading}
-                loadingLabel="Loading chat"
-                messageContents={messageContents}
-                messageEstimateInputs={messages}
-                hasMore={hasMoreMessages}
-                onLoadMore={loadOlderMessages}
-                onEditPreviousUserMessage={readOnly ? undefined : handleEditPreviousUserMessage}
-                scrollToMessageId={scrollToUserMessageId}
-                showMinimap={!isMobile}
-                elevatedMessageId={messages.find(message => message.id === editingMessageId)?.renderId ?? editingMessageId}
-              >
-                <OpenUIActionContext.Provider value={openUIActionContext}>
+              <OpenUIActionContext.Provider value={openUIActionContext}>
+                <Conversation
+                  key={activeSessionId ?? 'developer-empty'}
+                  sessionId={activeSessionId}
+                  authToken={token}
+                  onLatestContentViewed={onLatestContentViewed}
+                  className={getChatTranscriptBoundaryClassName()}
+                  compact={showDesktopProject}
+                  mobile={isMobile}
+                  loading={isLoadingHistory}
+                  isStreaming={isLoading}
+                  loadingLabel="Loading chat"
+                  messageContents={messageContents}
+                  messageEstimateInputs={messages}
+                  hasMore={hasMoreMessages}
+                  onLoadMore={loadOlderMessages}
+                  onEditPreviousUserMessage={readOnly ? undefined : handleEditPreviousUserMessage}
+                  scrollToMessageId={scrollToUserMessageId}
+                  showMinimap={!isMobile}
+                  elevatedMessageId={messages.find(message => message.id === editingMessageId)?.renderId ?? editingMessageId}
+                >
                   {messageElements}
-                </OpenUIActionContext.Provider>
-                {!readOnly && messageQueue.length > 0 && (
-                  <MessageQueue
-                    composerContext={composerContext}
-                    items={messageQueue}
-                    onEditingChange={setEditingQueue}
-                    onRemove={onDequeueMessage}
-                    onEdit={onUpdateQueueItem}
-                    onReorder={onReorderQueueItem}
-                    onSteer={isLoading && activeSessionId ? onSteerQueuedMessage : undefined}
-                    onStopAndSteer={isLoading && activeSessionId ? onStopAndSteerQueuedMessage : undefined}
-                    onSendToParallelThread={onAskQueuedMessageInParallel}
-                    parallelActionLabel="Ask in parallel"
-                    onToggleHold={onToggleHoldQueueItem}
-                    iconOnly={isMobile}
-                  />
-                )}
-              </Conversation>
+                  {!readOnly && messageQueue.length > 0 && (
+                    <MessageQueue
+                      composerContext={composerContext}
+                      items={messageQueue}
+                      onEditingChange={setEditingQueue}
+                      onRemove={onDequeueMessage}
+                      onEdit={onUpdateQueueItem}
+                      onReorder={onReorderQueueItem}
+                      onSteer={isLoading && activeSessionId ? onSteerQueuedMessage : undefined}
+                      onStopAndSteer={isLoading && activeSessionId ? onStopAndSteerQueuedMessage : undefined}
+                      onSendToParallelThread={onAskQueuedMessageInParallel}
+                      parallelActionLabel="Ask in parallel"
+                      onToggleHold={onToggleHoldQueueItem}
+                      iconOnly={isMobile}
+                    />
+                  )}
+                </Conversation>
+              </OpenUIActionContext.Provider>
             </ErrorBoundary>
           )}
 

@@ -1,3 +1,4 @@
+import { DEFAULT_REALTIME_MODEL, DEFAULT_REALTIME_VOICE } from "@jait/shared";
 import { getStateDirectory } from "./state-directory.js";
 import { config } from "dotenv";
 import { resolve, dirname, join } from "path";
@@ -199,12 +200,10 @@ export function loadConfig(): AppConfig {
     hookSecret,
     heartbeatCron: process.env["HEARTBEAT_CRON"] ?? "* * * * *",
     whisperUrl: process.env["WHISPER_URL"] ?? "http://localhost:8178",
-    // Unversioned alias so the live model always tracks OpenAI's latest GA
-    // realtime release instead of a pinned version.
-    realtimeModel: process.env["OPENAI_REALTIME_MODEL"]?.trim() || "gpt-realtime",
+    realtimeModel: process.env["OPENAI_REALTIME_MODEL"]?.trim() || DEFAULT_REALTIME_MODEL,
     realtimeTranscribeModel:
       process.env["OPENAI_REALTIME_TRANSCRIBE_MODEL"]?.trim() || "gpt-4o-transcribe",
-    realtimeVoice: process.env["OPENAI_REALTIME_VOICE"] ?? "alloy",
+    realtimeVoice: process.env["OPENAI_REALTIME_VOICE"]?.trim() || DEFAULT_REALTIME_VOICE,
     voiceEscalationAsyncMs:
       parseInt(process.env["JAIT_VOICE_ESCALATION_ASYNC_MS"] ?? "0", 10) || 12_000,
     voiceEscalationFillerMs:

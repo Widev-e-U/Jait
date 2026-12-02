@@ -23,7 +23,7 @@ describe('AppHeader manager model control', () => {
     expect(headerSource).toContain('data-tauri-drag-region={hasCustomTitleBar || undefined}')
   })
 
-  it('keeps the desktop drag area separate from the window controls', () => {
+  it('only handles desktop dragging in the frameless app shell', () => {
     const appSource = readFileSync(
       fileURLToPath(new URL('../../App.tsx', import.meta.url)),
       'utf8',
@@ -31,9 +31,8 @@ describe('AppHeader manager model control', () => {
 
     expect(appSource).toContain("desktopRuntime === 'tauri' && desktopPlatform !== null && desktopPlatform !== 'linux'")
     expect(appSource).toContain('data-desktop-titlebar')
-    expect(appSource).toContain('data-tauri-drag-region')
-    expect(appSource).toContain("WebkitAppRegion: 'drag'")
-    expect(appSource.indexOf('data-tauri-drag-region')).toBeLessThan(appSource.indexOf('<WinCaptionButtons isMaximized={isMaximized} />'))
+    expect(appSource).toContain('onMouseDown={showDesktopTitlebar ? handleDesktopDrag : undefined}')
+    expect(appSource).toContain('window.jaitDesktop?.windowStartDrag()')
   })
 
   it('shows an avatar skeleton while authentication is loading', () => {

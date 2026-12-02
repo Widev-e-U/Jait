@@ -96,7 +96,7 @@ export function registerVoiceRoutes(
       if (!whisperUrl) {
         return reply.status(400).send({
           error: "NOT_CONFIGURED",
-          details: "WHISPER_URL must be set in Settings → API keys or environment (default: http://localhost:8178)",
+          details: "WHISPER_URL must be set in Settings → Voice or environment (default: http://localhost:8178)",
         });
       }
 
@@ -117,7 +117,7 @@ export function registerVoiceRoutes(
     if (sttProvider === "gpt") {
       const apiKey = settings.apiKeys["OPENAI_API_KEY"]?.trim() || config.openaiApiKey;
       const baseUrl = settings.apiKeys["OPENAI_BASE_URL"]?.trim() || config.openaiBaseUrl;
-      const model = settings.apiKeys["OPENAI_TRANSCRIBE_MODEL"]?.trim() || "gpt-4o-mini-transcribe";
+      const model = settings.apiKeys["OPENAI_TRANSCRIBE_MODEL"]?.trim() || process.env.OPENAI_TRANSCRIBE_MODEL?.trim() || "gpt-4o-mini-transcribe";
 
       if (!apiKey) {
         return reply.status(400).send({
@@ -149,7 +149,7 @@ export function registerVoiceRoutes(
       if (!apiKey) {
         return reply.status(400).send({
           error: "NOT_CONFIGURED",
-          details: "ELEVENLABS_API_KEY must be set in Settings → API keys or environment",
+          details: "ELEVENLABS_API_KEY must be set in Settings → Voice or environment",
         });
       }
 

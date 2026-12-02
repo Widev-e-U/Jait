@@ -31,6 +31,9 @@ export const VOICE_ASSISTANT_INITIAL_STATE: VoiceAssistantState = {
   assistantTranscript: "",
 };
 
+export const DEFAULT_REALTIME_MODEL = "gpt-realtime-2.1-mini";
+export const DEFAULT_REALTIME_VOICE = "marin";
+
 // ── WebSocket protocol between browser ↔ gateway ────────────
 
 /** Messages the browser sends to the gateway. */
@@ -38,6 +41,7 @@ export type VoiceClientMessage =
   | { type: "audio"; data: string }          // base64 PCM16 24kHz mono
   | { type: "initial_text"; text: string }   // wake-word command captured before the live session
   | { type: "commit" }                        // force commit current audio buffer
+  | { type: "audio.truncate"; itemId: string; contentIndex: number; audioEndMs: number }
   | { type: "interrupt" }                     // user barged in — cancel assistant speech
   | { type: "announce"; text: string }        // ask current voice session to report an update
   | { type: "stop" };                         // end session
@@ -45,7 +49,7 @@ export type VoiceClientMessage =
 /** Messages the gateway sends to the browser. */
 export type VoiceServerMessage =
   | { type: "session.started" }
-  | { type: "audio"; data: string }           // base64 PCM16 24kHz mono
+  | { type: "audio"; data: string; itemId?: string; contentIndex?: number } // base64 PCM16 24kHz mono
   | { type: "audio.done" }                    // assistant finished speaking
   | { type: "audio.interrupt" }               // user interrupted — clear playback
   | { type: "transcript"; role: "user" | "assistant"; text: string; final: boolean }

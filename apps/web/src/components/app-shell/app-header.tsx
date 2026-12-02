@@ -32,7 +32,7 @@ import { NotificationBell } from '@/components/ui/notification-center'
 import { UpdateButton } from '@/components/app-shell/update-button'
 import { UsageModal } from '@/components/app-shell/usage-modal'
 import { CatalogueModal, useCatalogueDialog } from '@/components/app-shell/catalogue-modal'
-import { VoiceMicButtonMobile, VoiceActiveControls, VoiceWakeWordPill } from '@/components/voice/voice-header-controls'
+import { VoiceMicButtonMobile, VoiceWakeWordPill } from '@/components/voice/voice-header-controls'
 import type { ThemeMode } from '@/hooks/useAuth'
 
 interface AppHeaderProps {
@@ -60,19 +60,16 @@ interface AppHeaderProps {
   setShowLoginDialog: any
   setShowProject: any
   setShowProjectEditor: any
-  setVoiceOverlayOpen: any
   showScreenShare: any
   themeMode: any
   updateApplying: any
+  desktopUpdateLabel?: string | null
   updateAwaitingRestart: any
   updateInfo: any
   releases: any
   user: any
   userInitial: any
-  voiceAssistant: any
   voiceControlProps: any
-  voiceOverlayOpen: any
-  activeProjectTitle: any
 }
 
 export function AppHeader(props: AppHeaderProps) {
@@ -98,18 +95,15 @@ export function AppHeader(props: AppHeaderProps) {
     setShowLoginDialog,
     setShowProject,
     setShowProjectEditor,
-    setVoiceOverlayOpen,
     themeMode,
     updateApplying,
+    desktopUpdateLabel,
     updateAwaitingRestart,
     updateInfo,
     releases,
     user,
     userInitial,
-    voiceAssistant,
     voiceControlProps,
-    voiceOverlayOpen,
-    activeProjectTitle,
   } = props
 
   // Provider usage modal (avatar dropdown → "Usage")
@@ -157,18 +151,6 @@ export function AppHeader(props: AppHeaderProps) {
             {isMobile && <MeetingRecordingControl mobile />}
           </div>
 
-          {/* Center: voice controls when voice active */}
-          {voiceOverlayOpen && (
-            <VoiceActiveControls
-              setVoiceOverlayOpen={setVoiceOverlayOpen}
-              voiceAssistant={voiceAssistant}
-              startVoiceSession={voiceControlProps.startVoiceSession}
-              isMobile={isMobile}
-              isDesktop={isDesktop}
-              activeProjectTitle={activeProjectTitle}
-            />
-          )}
-
           {/* Spacer — on mobile this keeps the right cluster pinned to the trailing edge. */}
           <div className={`${isMobile ? 'flex-1' : 'hidden'} min-w-0`} />
 
@@ -206,7 +188,7 @@ export function AppHeader(props: AppHeaderProps) {
             </div>
 
             {!isMobile && agentControl}
-            <UpdateButton appPlatform={appPlatform} updateInfo={updateInfo} releases={releases} updateApplying={updateApplying} updateAwaitingRestart={updateAwaitingRestart} onApplyUpdate={handleApplyUpdate} />
+            <UpdateButton appPlatform={appPlatform} updateInfo={updateInfo} releases={releases} updateApplying={updateApplying} desktopUpdateLabel={desktopUpdateLabel} updateAwaitingRestart={updateAwaitingRestart} onApplyUpdate={handleApplyUpdate} />
 
             {/* Mobile avatar + menu group */}
             {isMobile ? (

@@ -5,6 +5,7 @@ import { SessionSelector } from '@/components/chat'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { AppNavigationSidebar } from '@/components/app-shell/app-navigation-sidebar'
 import type { ModeSidebarItem, SidebarAccount } from '@/components/app-shell/mode-sidebar'
+import type { VoiceSidebarControlProps } from '@/components/voice/voice-header-controls'
 import type { AppView } from '@/lib/app-view'
 import type { SessionInfo } from '@/hooks/useChat'
 import type { ProjectSearchResults, ProjectSession, ProjectRecord } from '@/hooks/useProjects'
@@ -20,6 +21,7 @@ import {
 interface DeveloperSidebarsProps {
   changedFilesCount?: number
   account: SidebarAccount
+  voiceControls?: VoiceSidebarControlProps
   currentView: AppView
   onNavigate: (view: AppView) => void
   activeProject: ActiveProjectState
@@ -83,6 +85,7 @@ interface DeveloperSidebarsProps {
 export function DeveloperSidebars({
   changedFilesCount = 0,
   account,
+  voiceControls,
   currentView,
   onNavigate,
   activeProject,
@@ -166,6 +169,7 @@ export function DeveloperSidebars({
       {!isMobile && (
         <AppNavigationSidebar
           account={account}
+          voiceControls={voiceControls}
           currentView={currentView}
           onNavigate={onNavigate}
           items={[

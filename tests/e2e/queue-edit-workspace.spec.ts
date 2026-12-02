@@ -88,3 +88,29 @@ test('queued editor can add and reopen a workspace file reference', async ({ pag
   await expect(reference).toHaveCount(1)
   await expect(page.getByRole('textbox').filter({ hasText: 'Keep my unsent draft' })).toBeVisible()
 })
+
+
+test('the workspace message rail jumps to prompts, notices, and errors in virtualized history', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 850 })
+  await page.goto('/src/e2e-fixtures/queue-edit-workspace.html?message-rail')
+  const rail = page.getByRole('navigation', { name: 'Chat message navigation' })
+  const transcript = page.locator('[data-conversation-scroll]')
+  await expect(rail.getByRole('button')).toHaveCount(4)
+  const firstPrompt = transcript.getByText('Review the deployment logs', { exact: true })
+  await expect(firstPrompt).toHaveCount(0)
+
+  const errorMarker = rail.getByRole('button', { name: 'Error: The provider lost its connection' })
+  await errorMarker.click()
+  await expect(transcript.locator('[data-chat-message-error]')).toBeInViewport({ ratio: 1 })
+  await page.mouse.move(10, 10)
+  await errorMarker.hover()
+  await expect(page.getByRole('tooltip')).toHaveText('Error: The provider lost its connection')
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-message-rail-workspace.png') })
+
+  await rail.getByRole('button', { name: 'System notice: Background log collection completed' }).click()
+  await expect(transcript.getByText('Background log collection completed', { exact: true })).toBeInViewport({ ratio: 1 })
+  await rail.getByRole('button', { name: 'Message 1: Review the deployment logs' }).click()
+  await expect(firstPrompt).toBeInViewport({ ratio: 1 })
+  await rail.getByRole('button', { name: 'Message 2: Summarize what happened' }).press('Enter')
+  await expect(transcript.getByText('Summarize what happened', { exact: true })).toBeInViewport({ ratio: 1 })
+})

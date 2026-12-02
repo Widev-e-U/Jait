@@ -3,6 +3,7 @@ import { useContext, useEffect } from 'react'
 import { Brain, Calendar, CalendarDays, GitPullRequest, ListChecks, Mail, MessageSquare, MessagesSquare, UsersRound, Wifi, Workflow, Settings, type LucideIcon } from 'lucide-react'
 
 import { ModeSidebar, type ModeSidebarItem, type SidebarAccount } from '@/components/app-shell/mode-sidebar'
+import { VoiceSidebarControl, type VoiceSidebarControlProps } from '@/components/voice/voice-header-controls'
 import { useAuth } from '@/hooks/useAuth'
 import { useMessengerBadge } from '@/components/messenger/messenger-provider'
 import { UnreadChatCountContext } from '@/hooks/useUnreadChatCount'
@@ -24,6 +25,7 @@ interface AppNavigationSidebarProps {
   currentView: AppView
   items?: ModeSidebarItem[]
   bottomItems?: ModeSidebarItem[]
+  voiceControls?: VoiceSidebarControlProps
   onNavigate: (view: AppView) => void
   onOpenSettings: () => void
 }
@@ -33,6 +35,7 @@ export function AppNavigationSidebar({
   currentView,
   items = [],
   bottomItems,
+  voiceControls,
   onNavigate,
   onOpenSettings,
 }: AppNavigationSidebarProps) {
@@ -70,6 +73,7 @@ export function AppNavigationSidebar({
       onReorderNavigation={(ids) => { void updateSettings({ navigation_order: ids }).catch(() => {}) }}
       items={items}
       bottomItems={bottomItems}
+      footerControl={voiceControls && ((collapsed) => <VoiceSidebarControl {...voiceControls} collapsed={collapsed} />)}
       onOpenSettings={onOpenSettings}
     />
   )

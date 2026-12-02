@@ -44,13 +44,14 @@ interface ModeSidebarProps {
   navigationItems?: ModeSidebarItem[]
   bottomItems?: ModeSidebarItem[]
   header?: (collapsed: boolean) => ReactNode
+  footerControl?: (collapsed: boolean) => ReactNode
   account?: SidebarAccount
   onOpenSettings: () => void
   /** When set, main navigation items can be dragged into a new order; receives the full new id order. */
   onReorderNavigation?: (ids: string[]) => void
 }
 
-export function ModeSidebar({ items, navigationItems = [], bottomItems = [], header, account, onOpenSettings, onReorderNavigation }: ModeSidebarProps) {
+export function ModeSidebar({ items, navigationItems = [], bottomItems = [], header, footerControl, account, onOpenSettings, onReorderNavigation }: ModeSidebarProps) {
   const [usageModalOpen, setUsageModalOpen] = useState(false)
   const [dragId, setDragId] = useState<string | null>(null)
   const [dropId, setDropId] = useState<string | null>(null)
@@ -205,6 +206,7 @@ export function ModeSidebar({ items, navigationItems = [], bottomItems = [], hea
         {items.length > 0 && <OverflowSidebarNavigation label="Workspace tools" moreLabel="More workspace tools" items={items} collapsed={collapsed} renderItem={renderItem} visibleCount={toolsAllocation.visibleCount} />}
       </div>
       <div className="flex shrink-0 flex-col gap-1 border-t pt-2">
+        {footerControl?.(collapsed)}
         <MeetingRecordingControl compact={collapsed} />
         {account?.updateControl?.(collapsed)}
         {bottomItems.map(renderItem)}

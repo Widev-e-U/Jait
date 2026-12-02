@@ -746,6 +746,7 @@ html.is-dragging-row-resize {
   pointer-events: auto;
 }
 .chat-message-rail-tick {
+  --chat-rail-marker: var(--foreground);
   display: flex;
   justify-content: flex-end;
   align-items: center;
@@ -754,11 +755,13 @@ html.is-dragging-row-resize {
   padding-inline: 4px 8px;
   border-radius: 4px;
 }
+.chat-message-rail-tick[data-kind="notice"] { --chat-rail-marker: var(--primary); }
+.chat-message-rail-tick[data-kind="error"] { --chat-rail-marker: var(--destructive); }
 .chat-message-rail-tick > span {
   width: 12px;
   height: 2px;
   border-radius: 1px;
-  background: hsl(var(--foreground) / 0.4);
+  background: hsl(var(--chat-rail-marker) / 0.4);
   transition: width 120ms ease-out, background-color 120ms ease-out;
 }
 /* Taper the wave across the two ticks on either side. Hover takes priority over focus. */
@@ -767,19 +770,19 @@ html.is-dragging-row-resize {
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:has(+ button + button:focus-visible) > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:focus-visible + button + button > span {
   width: 18px;
-  background: hsl(var(--foreground) / 0.55);
+  background: hsl(var(--chat-rail-marker) / 0.55);
 }
 .chat-message-rail-tick:has(+ button:hover) > span,
 .chat-message-rail-tick:hover + button > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:has(+ button:focus-visible) > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:focus-visible + button > span {
   width: 24px;
-  background: hsl(var(--foreground) / 0.75);
+  background: hsl(var(--chat-rail-marker) / 0.75);
 }
 .chat-message-rail-tick:hover > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:focus-visible > span {
   width: 30px;
-  background: hsl(var(--foreground));
+  background: hsl(var(--chat-rail-marker));
 }
 .chat-message-rail-tick:focus-visible {
   outline: 1px solid hsl(var(--ring));

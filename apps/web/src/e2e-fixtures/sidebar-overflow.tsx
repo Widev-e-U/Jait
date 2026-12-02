@@ -4,6 +4,9 @@ import { Bug, FolderOpen, Folders, GitBranch, Globe, Terminal, Boxes } from 'luc
 import { AppNavigationSidebar } from '@/components/app-shell/app-navigation-sidebar'
 import { UpdateButton } from '@/components/app-shell/update-button'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { Toaster } from 'sonner'
+import { AuthProvider } from '@/hooks/useAuth'
+import { useUpdateChecker } from '@/hooks/useUpdateChecker'
 import type { AppView } from '@/lib/app-view'
 import '@/index.css'
 
@@ -11,11 +14,21 @@ function Harness() {
   const [lastAction, setLastAction] = useState('')
   const [currentView, setCurrentView] = useState<AppView>('chat')
   const [extraTool, setExtraTool] = useState(false)
+  const desktop = Boolean(window.jaitDesktop)
+  const updater = useUpdateChecker({
+    isDesktop: desktop,
+    appPlatform: desktop ? 'desktop' : 'web',
+    token: desktop ? 'fixture' : null,
+    apiUrl: '/fixture-updater',
+  })
   return <TooltipProvider><main className="flex h-dvh bg-background text-foreground">
     <AppNavigationSidebar
       account={{ username: 'Jakob', initial: 'J', loading: false, onLogin: () => {}, onLogout: () => {},
         themeMode: 'system', onThemeModeChange: () => {},
-        updateControl: collapsed => <UpdateButton appPlatform="web" collapsed={collapsed}
+        updateControl: collapsed => desktop ? <UpdateButton appPlatform="desktop" collapsed={collapsed}
+          updateInfo={updater.updateInfo} releases={updater.releases} updateApplying={updater.updateApplying}
+          desktopUpdateLabel={updater.desktopUpdateLabel} updateAwaitingRestart={updater.updateAwaitingRestart}
+          onApplyUpdate={updater.handleApplyUpdate} /> : <UpdateButton appPlatform="web" collapsed={collapsed}
           updateInfo={{ currentVersion: '1.0.0', latestVersion: '99.0.0', hasUpdate: true }}
           releases={[]} updateApplying={false} updateAwaitingRestart={false}
           onApplyUpdate={async () => { setLastAction('Update') }} />,
@@ -34,9 +47,10 @@ function Harness() {
       ]}
       bottomItems={[{ id: 'trajectory', label: 'Trajectory', icon: Bug, onSelect: () => setLastAction('Trajectory') }]}
     />
+    <Toaster />
     <section className="p-6"><output aria-label="Last action">{lastAction}</output>
       <button onClick={() => setExtraTool(value => !value)}>Toggle extra tool</button>
     </section>
   </main></TooltipProvider>
 }
-createRoot(document.getElementById('root')!).render(<Harness />)
+createRoot(document.getElementById('root')!).render(<AuthProvider><Harness /></AuthProvider>)
