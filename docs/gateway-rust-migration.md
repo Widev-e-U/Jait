@@ -1,5 +1,23 @@
 # Gateway migration to Rust
 
+## Paired project root status — 2026-12-02
+
+An owner reading a project detail can now see whether its root exists on a
+paired node. The Rust gateway sends `fs.op-request` with `op: "exists"` and the
+trimmed stored path, preserving Windows separators. The node must advertise
+filesystem access and have a live credential and filesystem grant. A denied,
+disconnected, replaced, or malformed reply produces `unreachable`. A shared
+project member can still read project detail, with `unreachable` for its remote
+root. This keeps remote probes scoped to the requester’s own project and node.
+
+The outbound Rust primary link handles `exists` on its bounded filesystem lane.
+The composed tests cover true, false, malformed replies, Windows path spelling,
+shared access, connection replacement, and an exchange between two Rust
+binaries. The Node reference test confirms the Windows path and frame operation.
+Remote project lists and mutation responses still report `unreachable`. The
+shared `fs.op` messages carry other operations in Node, so this evidence adds
+test references for the already-counted project detail route only.
+
 ## Thread stop and consent cancellation — 2026-11-30
 
 Stopping a native thread claims and rejects its pending consent request. On

@@ -14,7 +14,7 @@
     "wsUpgrades": 6,
     "wsInbound": 44,
     "wsOutboundCandidates": 114,
-    "wsWithoutDirectionalRustReference": 68,
+    "wsWithoutDirectionalRustReference": 67,
     "clientPathCandidates": 264,
     "clientOnlyRoutes": 6,
     "rustOnlyRoutes": 18,
@@ -30,8 +30,8 @@
     },
     "wsRustStatus": {
       "native-tested": 45,
-      "native-untested": 51,
-      "missing": 68
+      "native-untested": 52,
+      "missing": 67
     },
     "serviceRustStatus": {
       "native-tested": 3,
@@ -1972,6 +1972,14 @@
         {
           "file": "tests/binary_sessions_projects.rs",
           "name": "sessions_and_projects_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "outbound_primary_link_serves_granted_filesystem_and_shuts_down"
         }
       ],
       "rustStatus": "native-tested"
@@ -7160,10 +7168,10 @@
     {
       "type": "fs.op-response",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
-      "status": "missing",
+      "rustReference": true,
+      "status": "native-untested",
       "binaryTests": [],
-      "rustStatus": "missing"
+      "rustStatus": "native-untested"
     },
     {
       "type": "fs.register-node",

@@ -20,7 +20,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "wsUpgrades": 6,
   "wsInbound": 44,
   "wsOutboundCandidates": 114,
-  "wsWithoutDirectionalRustReference": 68,
+  "wsWithoutDirectionalRustReference": 67,
   "clientPathCandidates": 264,
   "clientOnlyRoutes": 6,
   "rustOnlyRoutes": 18,
@@ -36,8 +36,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   },
   "wsRustStatus": {
     "native-tested": 45,
-    "native-untested": 51,
-    "missing": 68
+    "native-untested": 52,
+    "missing": 67
   },
   "serviceRustStatus": {
     "native-tested": 3,
@@ -178,7 +178,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/project/search` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary` | routes/project.ts |
 | GET | `/api/project/stat` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary` | routes/project.ts |
 | GET | `/api/projects` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/projects.ts |
-| GET | `/api/projects/:id` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/projects.ts |
+| GET | `/api/projects/:id` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`, `tests/binary_node_credentials.rs::outbound_primary_link_serves_granted_filesystem_and_shuts_down` | routes/projects.ts |
 | GET | `/api/projects/:id/members` | native-tested | native-tested | `tests/binary_project_membership.rs::project_membership_is_owner_managed_and_revocable` | routes/projects.ts |
 | GET | `/api/projects/:id/sessions` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/projects.ts |
 | GET | `/api/projects/:id/state` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/projects.ts |
@@ -956,7 +956,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - client-to-server-candidate: `consent.approve` — native-tested — `tests/binary_ws_messages.rs::consent_decisions_over_ws_are_owner_scoped_through_the_binary`
 - client-to-server-candidate: `consent.reject` — native-tested — `tests/binary_ws_messages.rs::consent_decisions_over_ws_are_owner_scoped_through_the_binary`
 - client-to-server-candidate: `fs.browse-response` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
-- client-to-server-candidate: `fs.op-response` — missing — no binary test
+- client-to-server-candidate: `fs.op-response` — native-untested — no binary test
 - client-to-server-candidate: `fs.register-node` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - client-to-server-candidate: `fs.roots-response` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - client-to-server-candidate: `initial_text` — missing — no binary test

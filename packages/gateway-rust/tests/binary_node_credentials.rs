@@ -122,6 +122,48 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         [],
     )
     .unwrap();
+    let windows_root = r"C:\Users\owner\work";
+    let project = client
+        .post(format!("{}/api/projects", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({"title":"Paired project", "rootPath": windows_root, "nodeId":"test-node"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let project_id = project["id"].as_str().unwrap();
+    let project_url = format!("{}/api/projects/{project_id}", gateway.base);
+    let project_detail = |jwt: &str| {
+        let request = client
+            .get(&project_url)
+            .bearer_auth(jwt)
+            .timeout(Duration::from_secs(5));
+        async move {
+            let response = request.send().await.unwrap();
+            (
+                response.status().as_u16(),
+                response.json::<Value>().await.unwrap(),
+            )
+        }
+    };
+    assert_eq!(project_detail(other_token).await.0, 404);
+    assert_eq!(
+        project_detail(token).await.1["rootPathStatus"],
+        "unreachable"
+    );
+    client
+        .post(format!("{project_url}/members"))
+        .bearer_auth(token)
+        .json(&json!({"username":"other"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
     let snapshot = format!("{}/api/environment/snapshot", gateway.base);
     assert_eq!(client.get(&snapshot).send().await.unwrap().status(), 401);
     let repository_connectivity = |jwt: &str, repo_id: &'static str| {
@@ -391,6 +433,10 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         filesystem_read(roots, token).await,
         (502, permission_error.clone())
     );
+    assert_eq!(
+        project_detail(token).await.1["rootPathStatus"],
+        "unreachable"
+    );
     let set_filesystem_grant = |granted: bool| {
         json!({
             "type": "nodes.update-permissions",
@@ -406,6 +452,28 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         filesystem_read(roots, other_token).await,
         (502, unavailable)
     );
+
+    let (status, shared) = project_detail(other_token).await;
+    assert_eq!(status, 200);
+    assert_eq!(shared["canManageProject"], false);
+    assert_eq!(shared["rootPathStatus"], "unreachable");
+    for (result, expected) in [
+        (json!(true), "available"),
+        (json!(false), "missing"),
+        (json!("true"), "unreachable"),
+    ] {
+        let pending = tokio::spawn(project_detail(token));
+        let request = node_ws_read(&mut message).await;
+        assert_eq!(request["type"], "fs.op-request");
+        assert_eq!(request["payload"]["op"], "exists");
+        assert_eq!(request["payload"]["path"], windows_root);
+        node_ws_send(&mut message, json!({
+            "type":"fs.op-response", "payload":{"requestId":request["payload"]["requestId"], "result":result}
+        })).await;
+        let (status, data) = pending.await.unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(data["rootPathStatus"], expected);
+    }
 
     let pending_roots = tokio::spawn(filesystem_read(roots, token));
     let pending_browse = tokio::spawn(filesystem_read(browse, token));
@@ -592,6 +660,8 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         node_ws_read(&mut message).await["type"],
         "fs.browse-request"
     );
+    let project_at_replacement = tokio::spawn(project_detail(token));
+    assert_eq!(node_ws_read(&mut message).await["type"], "fs.op-request");
     let mut replacement = node_ws_connect(&gateway.base, Some(credential)).await;
     assert_eq!(
         node_ws_read(&mut replacement).await["payload"]["authenticated"],
@@ -610,6 +680,9 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         pending_at_replacement.await.unwrap(),
         (502, disconnected_error.clone())
     );
+    let (status, project) = project_at_replacement.await.unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(project["rootPathStatus"], "unreachable");
     assert_eq!(
         node_ws_read(&mut observer).await["type"],
         "nodes.permissions"
@@ -1019,6 +1092,39 @@ async fn outbound_primary_link_serves_granted_filesystem_and_shuts_down() {
     std::fs::write(home.join("remote-marker.txt"), "only on the remote").unwrap();
     std::fs::write(home.join(".hidden-marker"), "hidden").unwrap();
 
+    let mut project_urls = Vec::new();
+    for (root, expected) in [(&home, "available"), (&home.join("absent"), "missing")] {
+        let project = client
+            .post(format!("{}/api/projects", gateway.base))
+            .bearer_auth(token)
+            .json(&json!({"title":"Remote project", "rootPath":root, "nodeId":"remote-binary"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let id = project["id"].as_str().unwrap();
+        project_urls.push((format!("{}/api/projects/{id}", gateway.base), expected));
+    }
+    let root_status = |url: &str| {
+        let request = client.get(url).bearer_auth(token);
+        async move {
+            request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()["rootPathStatus"]
+                .clone()
+        }
+    };
+
     let mut observer = node_ws_connect(&gateway.base, Some(token)).await;
     assert_eq!(
         node_ws_read(&mut observer).await["payload"]["authenticated"],
@@ -1064,6 +1170,7 @@ async fn outbound_primary_link_serves_granted_filesystem_and_shuts_down() {
             .bearer_auth(token)
     };
     assert_eq!(read("roots").send().await.unwrap().status(), 502);
+    assert_eq!(root_status(&project_urls[0].0).await, "unreachable");
     node_ws_send(
         &mut observer,
         json!({
@@ -1076,6 +1183,9 @@ async fn outbound_primary_link_serves_granted_filesystem_and_shuts_down() {
         node_ws_read(&mut observer).await["type"],
         "nodes.permissions"
     );
+    for (url, expected) in project_urls {
+        assert_eq!(root_status(&url).await, expected);
+    }
     let roots = read("roots")
         .send()
         .await

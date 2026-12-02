@@ -3,12 +3,12 @@
 use super::{application::local_filesystem_environment, blocking::BlockingLane};
 use crate::{
     app_config::AppConfig,
-    routes::filesystem::{BrowseEnvironment, local_browse, local_roots},
+    routes::filesystem::{BrowseEnvironment, absolute, local_browse, local_roots},
     services::primary_link::{
         INITIAL_RECONNECT_DELAY_MS, Inbound, MAX_RECONNECT_DELAY_MS, ResponseKind, browse_response,
         credential_path, detect_platform, error_response, generate_node_id, hello_payload,
         next_reconnect_delay, node_id_path, node_name, paired_token, parse_inbound,
-        register_node_payload, roots_response, to_ws_url,
+        register_node_payload, result_response, roots_response, to_ws_url,
     },
     state_directory::state_directory,
 };
@@ -249,6 +249,37 @@ impl PrimaryLink {
                         ResponseKind::FsBrowse,
                         request_id,
                         "Filesystem browse unavailable",
+                    ),
+                })
+            }
+            Inbound::FsOpRequest {
+                request_id: Some(request_id),
+                op,
+                args,
+            } if op == "exists" => {
+                let request_id = Some(request_id);
+                let Some(path) = args
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .filter(|path| !path.is_empty() && !path.contains('\0'))
+                else {
+                    return Some(error_response(
+                        ResponseKind::FsOp,
+                        request_id,
+                        "Invalid existence path",
+                    ));
+                };
+                let path = absolute(&self.environment.cwd, path);
+                let result =
+                    timeout(IO_TIMEOUT, self.filesystem_lane.run(move || path.exists())).await;
+                Some(match result {
+                    Ok(Ok(exists)) => {
+                        result_response(ResponseKind::FsOp, request_id, json!(exists))
+                    }
+                    _ => error_response(
+                        ResponseKind::FsOp,
+                        request_id,
+                        "Filesystem existence check unavailable",
                     ),
                 })
             }

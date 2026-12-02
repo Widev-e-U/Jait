@@ -4,7 +4,10 @@
 //! sessions and project state. All persistence goes through the native
 //! `ProjectService` / `SessionService` / `UserService` / `ProjectStateService`.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use axum::{
     Json,
@@ -61,18 +64,7 @@ async fn run<T: Send + 'static>(
     }
 }
 
-// Apply the Node project response fields after the project has been owner-scoped.
-// Remote filesystem probes are not yet wired into this router and fail closed.
-fn project_status(db: &rusqlite::Connection, project: &mut Value) -> rusqlite::Result<()> {
-    let Some(id) = project.get("id").and_then(Value::as_str) else {
-        return Ok(());
-    };
-    let state = ProjectStateService::new(db).get(id, Some(&["project.ui".to_owned()]))?;
-    let active = state
-        .get("project.ui")
-        .and_then(|ui| ui.get("panel"))
-        .and_then(|panel| panel.get("open"))
-        == Some(&Value::Bool(true));
+fn project_root_target(project: &Value) -> (Option<&str>, &str) {
     let root = project
         .get("rootPath")
         .and_then(Value::as_str)
@@ -84,6 +76,21 @@ fn project_status(db: &rusqlite::Connection, project: &mut Value) -> rusqlite::R
         .map(crate::text::js_trim)
         .filter(|node| !node.is_empty())
         .unwrap_or("gateway");
+    (root, node)
+}
+
+// Remote status for GET is resolved after the database transaction has ended.
+fn project_status(db: &rusqlite::Connection, project: &mut Value) -> rusqlite::Result<()> {
+    let Some(id) = project.get("id").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    let state = ProjectStateService::new(db).get(id, Some(&["project.ui".to_owned()]))?;
+    let active = state
+        .get("project.ui")
+        .and_then(|ui| ui.get("panel"))
+        .and_then(|panel| panel.get("open"))
+        == Some(&Value::Bool(true));
+    let (root, node) = project_root_target(project);
     let status = root.map(|root| {
         if node != "gateway" {
             "unreachable"
@@ -413,6 +420,7 @@ pub struct ProjectCollectionRoutes {
     pub auth: AuthState,
     pub events: Option<crate::routes::repositories::RepositoryEventSink>,
     pub project_events: Option<crate::routes::repositories::RepositoryEventSink>,
+    pub(crate) filesystem_hub: Option<Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>>,
     pub(crate) project_activity: Option<crate::services::projects::ProjectActivitySink>,
 }
 
@@ -422,6 +430,7 @@ impl ProjectCollectionRoutes {
             auth,
             events: None,
             project_events: None,
+            filesystem_hub: None,
             project_activity: None,
         }
     }
@@ -1134,7 +1143,7 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
     if let Some(id) = mid(&path, "/api/projects/", "") {
         if method == axum::http::Method::GET {
             let user_id = uid.clone();
-            return run(&state.auth, move |db| {
+            let project = run(&state.auth, move |db| {
                 let tx = rusqlite::Transaction::new_unchecked(
                     db,
                     rusqlite::TransactionBehavior::Deferred,
@@ -1143,7 +1152,7 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
                 let projects = ProjectService::new(&tx);
                 let project = match projects.get_accessible(&id, &user_id) {
                     Ok(Some(project)) => project,
-                    Ok(None) => return Res::Ok(fail(404, "NOT_FOUND", "Project not found")),
+                    Ok(None) => return Err(Box::new(fail(404, "NOT_FOUND", "Project not found"))),
                     Err(error) => return Err(db_err(error)),
                 };
                 let rows = projects
@@ -1157,10 +1166,32 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
                 }
                 project_status(&tx, &mut value).map_err(db_err)?;
                 tx.commit().map_err(db_err)?;
-                Res::Ok(response(200, value))
+                Res::Ok((value, can_manage))
             })
-            .await
-            .unwrap_or_else(|response| *response);
+            .await;
+            let (mut value, can_manage) = match project {
+                Ok(project) => project,
+                Err(response) => return *response,
+            };
+            let (root, node) = project_root_target(&value);
+            let hub = state
+                .filesystem_hub
+                .as_ref()
+                .and_then(|slot| slot.lock().ok()?.clone());
+            if can_manage
+                && node != "gateway"
+                && let Some((root, hub)) = root.zip(hub)
+            {
+                value["rootPathStatus"] = json!(match hub
+                    .request_filesystem_exists(&uid, node, root)
+                    .await
+                {
+                    Ok(true) => "available",
+                    Ok(false) => "missing",
+                    Err(_) => "unreachable",
+                });
+            }
+            return response(200, value);
         }
         if method == axum::http::Method::PATCH {
             let body = match auth::parse_body(request.into_body(), &headers).await {

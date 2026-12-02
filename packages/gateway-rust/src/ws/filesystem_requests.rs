@@ -35,6 +35,7 @@ impl FilesystemRequestError {
 pub(super) enum FilesystemRead {
     Roots,
     Browse,
+    Exists,
 }
 
 impl FilesystemRead {
@@ -42,6 +43,7 @@ impl FilesystemRead {
         match kind {
             "fs.roots-response" => Some(Self::Roots),
             "fs.browse-response" => Some(Self::Browse),
+            "fs.op-response" => Some(Self::Exists),
             _ => None,
         }
     }
@@ -50,6 +52,7 @@ impl FilesystemRead {
         FilesystemRequestError::Timeout(match self {
             Self::Roots => "Roots request timed out",
             Self::Browse => "Browse request timed out",
+            Self::Exists => "Filesystem existence request timed out",
         })
     }
 
@@ -58,6 +61,14 @@ impl FilesystemRead {
             return Err(FilesystemRequestError::Remote(error.to_owned()));
         }
         Ok(match self {
+            Self::Exists => match payload.get("result").and_then(Value::as_bool) {
+                Some(exists) => Value::Bool(exists),
+                None => {
+                    return Err(FilesystemRequestError::Remote(
+                        "Invalid exists response".into(),
+                    ));
+                }
+            },
             Self::Roots => json!(payload["roots"].as_array().cloned().unwrap_or_default()),
             Self::Browse => json!({
                 "path": payload["path"].as_str().unwrap_or_default(),
@@ -106,25 +117,59 @@ impl WsHub {
         node: &str,
         path: Option<Value>,
     ) -> Result<Value, FilesystemRequestError> {
-        let request_id = Uuid::new_v4();
-        let (kind, frame) = match path {
-            Some(path) => (
-                FilesystemRead::Browse,
-                envelope(
+        match path {
+            Some(path) => {
+                self.request_paired_filesystem_read(
+                    user,
+                    node,
+                    FilesystemRead::Browse,
                     "fs.browse-request",
-                    Some(""),
-                    json!({"requestId": request_id.to_string(), "path": path}),
-                ),
-            ),
-            None => (
-                FilesystemRead::Roots,
-                envelope(
+                    json!({"path": path}),
+                )
+                .await
+            }
+            None => {
+                self.request_paired_filesystem_read(
+                    user,
+                    node,
+                    FilesystemRead::Roots,
                     "fs.roots-request",
-                    Some(""),
-                    json!({"requestId": request_id.to_string()}),
-                ),
-            ),
-        };
+                    json!({}),
+                )
+                .await
+            }
+        }
+    }
+
+    pub(crate) async fn request_filesystem_exists(
+        &self,
+        user: &str,
+        node: &str,
+        path: &str,
+    ) -> Result<bool, FilesystemRequestError> {
+        self.request_paired_filesystem_read(
+            user,
+            node,
+            FilesystemRead::Exists,
+            "fs.op-request",
+            json!({"op": "exists", "path": path}),
+        )
+        .await?
+        .as_bool()
+        .ok_or_else(|| FilesystemRequestError::Remote("Invalid exists response".into()))
+    }
+
+    async fn request_paired_filesystem_read(
+        &self,
+        user: &str,
+        node: &str,
+        kind: FilesystemRead,
+        message_type: &str,
+        mut payload: Value,
+    ) -> Result<Value, FilesystemRequestError> {
+        let request_id = Uuid::new_v4();
+        payload["requestId"] = json!(request_id.to_string());
+        let frame = envelope(message_type, Some(""), payload);
         tokio::time::timeout(READ_TIMEOUT, async {
             let client_id = self.filesystem_target(user, node).await?;
             let (reply, result) = oneshot::channel();

@@ -808,6 +808,7 @@ impl Application {
         let mut project_collection =
             crate::routes::projects::ProjectCollectionRoutes::new(auth.clone());
         project_collection.events = Some(repository_events.clone());
+        project_collection.filesystem_hub = Some(ws_hub.clone());
         project_collection.project_activity = Some(project_activity);
         project_collection.project_events = Some({
             let hub = ws_hub.clone();

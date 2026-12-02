@@ -198,7 +198,7 @@ pub(crate) fn local_roots(env: &BrowseEnvironment) -> Vec<Value> {
     roots.push(json!({"name":"Home","path":env.home,"type":"dir"}));
     roots
 }
-fn absolute(cwd: &Path, value: &str) -> PathBuf {
+pub(crate) fn absolute(cwd: &Path, value: &str) -> PathBuf {
     let target = Path::new(value);
     let joined = if target.is_absolute() {
         target.to_path_buf()

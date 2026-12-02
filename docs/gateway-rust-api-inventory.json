@@ -5082,7 +5082,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/projects.rs",
-        "line": 431
+        "line": 440
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5091,6 +5091,7 @@
         "packages/gateway-rust/tests/binary_git_routes.rs",
         "packages/gateway-rust/tests/binary_move_trust.rs",
         "packages/gateway-rust/tests/binary_network_security_routes.rs",
+        "packages/gateway-rust/tests/binary_node_credentials.rs",
         "packages/gateway-rust/tests/binary_project_files.rs",
         "packages/gateway-rust/tests/binary_project_membership.rs",
         "packages/gateway-rust/tests/binary_project_repository_assignment.rs",
@@ -5119,7 +5120,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/projects.rs",
-        "line": 431
+        "line": 440
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5128,6 +5129,7 @@
         "packages/gateway-rust/tests/binary_git_routes.rs",
         "packages/gateway-rust/tests/binary_move_trust.rs",
         "packages/gateway-rust/tests/binary_network_security_routes.rs",
+        "packages/gateway-rust/tests/binary_node_credentials.rs",
         "packages/gateway-rust/tests/binary_project_files.rs",
         "packages/gateway-rust/tests/binary_project_membership.rs",
         "packages/gateway-rust/tests/binary_project_repository_assignment.rs",
@@ -8154,7 +8156,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 976
+        "line": 977
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8299,7 +8301,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 894
+        "line": 895
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
