@@ -3210,6 +3210,10 @@
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "terminal_controls_are_owner_scoped_through_the_binary"
+        },
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "terminal_subscribe_replays_buffered_output_in_stream_order"
         }
       ]
     },
@@ -3998,6 +4002,20 @@
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "terminal_controls_are_owner_scoped_through_the_binary"
+        },
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "terminal_subscribe_replays_buffered_output_in_stream_order"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "terminal.exit",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "terminal_subscribe_replays_buffered_output_in_stream_order"
         }
       ]
     },

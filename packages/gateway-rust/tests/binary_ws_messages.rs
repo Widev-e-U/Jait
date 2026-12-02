@@ -1284,6 +1284,167 @@ async fn terminal_controls_are_owner_scoped_through_the_binary() {
         .await;
 }
 
+/// `terminal.output` payloads for one terminal, in arrival order.
+fn terminal_output_payloads<'a>(frames: &'a [Value], terminal_id: &str) -> Vec<&'a Value> {
+    frames
+        .iter()
+        .map(|frame| &frame["payload"])
+        .filter(|payload| {
+            payload["type"] == "terminal.output" && payload["terminalId"] == terminal_id
+        })
+        .collect()
+}
+
+fn is_terminal_output(message: &Value, terminal_id: &str) -> bool {
+    message["payload"]["type"] == "terminal.output"
+        && message["payload"]["terminalId"] == terminal_id
+}
+
+/// A subscriber first receives the output the terminal already printed, tagged with the
+/// stream sequence the web client orders by, and live chunks continue that stream without
+/// repeating history. A bounded subscribe receives only its command slice. Replay never
+/// reaches another account, and a shell exit reports its real status.
+#[tokio::test]
+async fn terminal_subscribe_replays_buffered_output_in_stream_order() {
+    let gateway = Gateway::start();
+    let client = http_client();
+    let owner = register(&client, &gateway.base, "owner", None).await;
+    let other = register_invited(&client, &gateway.base, &owner).await;
+    let terminal = post_json(
+        &client,
+        &gateway.base,
+        "/api/terminals",
+        &owner,
+        json!({"nodeId": "gateway"}),
+    )
+    .await;
+    let terminal_id = terminal["id"].as_str().unwrap().to_owned();
+    // Printed while nobody is subscribed, so only a replay can deliver it.
+    let ran = post_json(
+        &client,
+        &gateway.base,
+        &format!("/api/terminals/{terminal_id}/execute"),
+        &owner,
+        json!({"command": "echo replay-$((20+3))"}),
+    )
+    .await;
+    assert!(
+        ran["output"].as_str().unwrap_or("").contains("replay-23"),
+        "{ran}"
+    );
+
+    let mut owner_ws = WsClient::connect(&gateway.base, &owner).await;
+    owner_ws
+        .send(json!({"type": "terminal.subscribe", "terminalId": terminal_id}))
+        .await;
+    let replay = owner_ws
+        .until_where(WAIT, |message| is_terminal_output(message, &terminal_id))
+        .await
+        .expect("buffered output is replayed on subscribe")["payload"]
+        .clone();
+    assert_eq!(replay["replay"], true, "{replay}");
+    assert!(
+        replay["data"].as_str().unwrap_or("").contains("replay-23"),
+        "{replay}"
+    );
+    let stream_id = format!("terminal:{terminal_id}");
+    assert_eq!(replay["streamId"], stream_id.as_str(), "{replay}");
+    let replay_seq = replay["seq"].as_u64().expect("replay carries a sequence");
+
+    owner_ws
+        .send(json!({
+            "type": "terminal.input",
+            "terminalId": terminal_id,
+            "data": "echo live-$((30+4))\n",
+        }))
+        .await;
+    let frames = owner_ws
+        .collect_until(WAIT, |seen| {
+            terminal_output(seen, &terminal_id).contains("live-34")
+        })
+        .await;
+    let live_text = terminal_output(&frames, &terminal_id);
+    assert!(
+        live_text.contains("live-34"),
+        "live output stalled: {frames:?}"
+    );
+    assert!(
+        !live_text.contains("replay-23"),
+        "history was delivered twice: {live_text}"
+    );
+    let live = terminal_output_payloads(&frames, &terminal_id);
+    let (mut last_seq, mut last_offset) = (replay_seq, 0);
+    for payload in &live {
+        assert_eq!(payload["streamId"], stream_id.as_str(), "{payload}");
+        assert_ne!(payload["replay"], true, "{payload}");
+        let seq = payload["seq"]
+            .as_u64()
+            .expect("live chunks carry a sequence");
+        let offset = payload["outputOffset"]
+            .as_u64()
+            .expect("live chunks carry their end cursor");
+        assert!(seq > last_seq, "sequence went backwards: {live:?}");
+        assert!(offset > last_offset, "cursor went backwards: {live:?}");
+        (last_seq, last_offset) = (seq, offset);
+    }
+
+    // A bounded subscribe replays exactly the requested slice, ending at its cursor.
+    let chunk = live
+        .iter()
+        .rev()
+        .find(|payload| payload["data"].as_str().unwrap_or("").contains("live-34"))
+        .expect("chunk with the live command output");
+    let chunk_text = chunk["data"].as_str().unwrap();
+    let end = chunk["outputOffset"].as_u64().unwrap();
+    let start = end - chunk_text.len() as u64;
+    let mut bounded = WsClient::connect(&gateway.base, &owner).await;
+    bounded
+        .send(json!({
+            "type": "terminal.subscribe",
+            "terminalId": terminal_id,
+            "outputOffset": start,
+            "outputEndOffset": end,
+        }))
+        .await;
+    let slice = bounded
+        .until_where(WAIT, |message| is_terminal_output(message, &terminal_id))
+        .await
+        .expect("bounded replay")["payload"]
+        .clone();
+    assert_eq!(slice["replay"], true, "{slice}");
+    assert_eq!(slice["outputOffset"], end, "{slice}");
+    let slice_text = slice["data"].as_str().unwrap_or("");
+    assert!(
+        slice_text.ends_with(chunk_text),
+        "{slice} vs {chunk_text:?}"
+    );
+    assert!(!slice_text.contains("replay-23"), "{slice}");
+
+    // Another account's subscribe is acknowledged but replays nothing.
+    let mut other_ws = WsClient::connect(&gateway.base, &other).await;
+    other_ws
+        .send(json!({"type": "terminal.subscribe", "terminalId": terminal_id}))
+        .await;
+    let other_frames = other_ws.collect_until(QUIET * 2, |_| false).await;
+    assert!(
+        terminal_output_payloads(&other_frames, &terminal_id).is_empty(),
+        "replay reached an account that does not own the terminal: {other_frames:?}"
+    );
+
+    owner_ws
+        .send(json!({"type": "terminal.input", "terminalId": terminal_id, "data": "exit 7\n"}))
+        .await;
+    let exit = owner_ws
+        .until_where(WAIT, |message| {
+            message["payload"]["type"] == "terminal.exit"
+                && message["payload"]["terminalId"] == terminal_id.as_str()
+        })
+        .await
+        .expect("shell exit is reported")["payload"]
+        .clone();
+    assert_eq!(exit["exitCode"], 7, "{exit}");
+}
+
 /// WebSocket consent decisions are the composed HTTP routes' own handler, so they take the
 /// same session-ownership check, leased claim and audit. The owner's socket approves or
 /// rejects a pending tool call; another account's socket cannot decide it.

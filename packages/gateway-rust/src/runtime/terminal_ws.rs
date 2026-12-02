@@ -1,12 +1,13 @@
 //! Composed WebSocket terminal controls.
 //!
-//! The composed runtime mounts three pieces through `Application::mount_websocket`: an
+//! The composed runtime mounts four pieces through `Application::mount_websocket`: an
 //! authority that scopes terminals to their registry owner, a supervisor for socket input
-//! and resize, and an output pump that sends each chunk once to the owner's subscribed
-//! clients. None of them is an embedder hook.
+//! and resize, an output pump that sends each chunk once to the owner's subscribed clients,
+//! and a subscribe-time replay of buffered output ordered with that pump. None of them is
+//! an embedder hook.
 
-use crate::routes::terminals::TerminalRoutes;
-use crate::ws::{WsAuthorizer, WsHub, WsTerminalControl};
+use crate::routes::terminals::{TerminalHandle, TerminalRoutes};
+use crate::ws::{TerminalReplayRange, WsAuthorizer, WsHub, WsTerminalControl, WsTerminalReplay};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -118,14 +119,101 @@ impl Drop for WriteSlot<'_> {
     }
 }
 
+/// Unbounded subscribes replay at most this much of the newest output.
+const REPLAY_TAIL_BYTES: usize = 64 * 1024;
+/// A bounded (command slice) replay keeps at most this much, from its end.
+const REPLAY_MAX_BYTES: usize = 1024 * 1024;
+/// How far back a slice may reach to reconnect the partial line it starts in.
+const LINE_LOOKBACK_BYTES: usize = 4 * 1024;
+/// Polls a closed stream may wait for the shell's exit status before reporting none. PTY
+/// EOF can arrive before the process is reapable.
+const EXIT_STATUS_GRACE_POLLS: u32 = 40;
+/// Shell-integration "command finished" marker; a command slice ends before the last one.
+const COMMAND_DONE_MARKER: &[u8] = b"\x1b]633;D";
+
+/// Per-terminal stream cursors shared by the output pump and subscribe-time replay.
+///
+/// Both take the same lock, so a replay covers exactly the output already sent as live
+/// chunks, and every chunk a new subscriber receives afterwards carries a higher sequence
+/// number and continues where the replay ended. Cursors are byte offsets into the
+/// terminal's stream.
+#[derive(Clone)]
+pub(crate) struct TerminalStreams {
+    terminals: TerminalRoutes,
+    streams: Arc<Mutex<HashMap<String, Stream>>>,
+}
+
+impl TerminalStreams {
+    pub(crate) fn new(terminals: TerminalRoutes) -> Self {
+        Self {
+            terminals,
+            streams: Arc::default(),
+        }
+    }
+
+    fn handle(&self, terminal_id: &str) -> Option<Arc<dyn TerminalHandle>> {
+        self.terminals
+            .terminal_handles()
+            .into_iter()
+            .find_map(|(id, handle)| (id == terminal_id).then_some(handle))
+    }
+}
+
+impl WsTerminalReplay for TerminalStreams {
+    fn subscribe(
+        &self,
+        hub: &WsHub,
+        client_id: &str,
+        terminal_id: &str,
+        range: TerminalReplayRange,
+    ) -> bool {
+        let handle = self.handle(terminal_id);
+        let Ok(mut streams) = self.streams.lock() else {
+            return false;
+        };
+        // Send pending output to existing subscribers first, so the replay below can end
+        // at the live edge without overlapping a chunk still to come.
+        if let Some(handle) = &handle {
+            let stream = streams.entry(terminal_id.to_owned()).or_default();
+            advance(hub, terminal_id, handle.as_ref(), stream);
+        }
+        // The hub consults the terminal authority; a refused client gets no replay.
+        if !hub.subscribe_terminal(client_id, terminal_id) {
+            return false;
+        }
+        let (Some(handle), Some(stream)) = (handle, streams.get(terminal_id)) else {
+            return true;
+        };
+        let data = replay_text(handle.as_ref(), stream.sent(), range);
+        if !data.is_empty() {
+            let mut payload = json!({
+                "type": "terminal.output",
+                "terminalId": terminal_id,
+                "data": data,
+                "streamId": stream_id(terminal_id),
+                "seq": stream.seq,
+                "replay": true,
+            });
+            if let Some(end) = range.end {
+                payload["outputOffset"] = json!(end);
+            }
+            hub.send_to_terminal_subscriber(client_id, terminal_id, "surface.connected", payload);
+        }
+        true
+    }
+}
+
+fn stream_id(terminal_id: &str) -> String {
+    format!("terminal:{terminal_id}")
+}
+
 /// Starts the output pump. It holds the hub weakly and ends once the hub is gone.
 ///
-/// Each terminal keeps a byte cursor, so a chunk is sent once. A client receives output
-/// from the moment it subscribes; buffered history is not replayed.
-pub(crate) fn spawn_output_pump(terminals: TerminalRoutes, hub: &Arc<WsHub>) {
+/// Each terminal keeps a byte cursor, so a chunk is sent once; a new subscriber gets the
+/// buffered history from [`TerminalStreams::subscribe`].
+pub(crate) fn spawn_output_pump(streams: TerminalStreams, hub: &Arc<WsHub>) {
     let weak_hub = Arc::downgrade(hub);
     tokio::spawn(async move {
-        let mut streams: HashMap<String, Stream> = HashMap::new();
         let mut tick = tokio::time::interval(OUTPUT_POLL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -133,49 +221,140 @@ pub(crate) fn spawn_output_pump(terminals: TerminalRoutes, hub: &Arc<WsHub>) {
             let Some(hub) = weak_hub.upgrade() else {
                 return;
             };
-            let handles = terminals.terminal_handles();
-            streams.retain(|id, _| handles.iter().any(|(live, _)| live == id));
+            let handles = streams.terminals.terminal_handles();
+            let Ok(mut state) = streams.streams.lock() else {
+                return;
+            };
+            state.retain(|id, _| handles.iter().any(|(live, _)| live == id));
             for (id, handle) in handles {
-                let stream = streams.entry(id.clone()).or_default();
-                if stream.exited {
-                    continue;
-                }
-                let output = handle.output_since(stream.offset);
-                stream.offset = output.next;
-                let mut text = stream.utf8.push(&output.bytes);
-                if output.closed {
-                    text.push_str(&stream.utf8.finish());
-                }
-                if !text.is_empty() {
-                    hub.broadcast_to_terminal(
-                        &id,
-                        "surface.connected",
-                        json!({"type": "terminal.output", "terminalId": id, "data": text}),
-                    );
-                }
-                if output.closed {
-                    stream.exited = true;
-                    hub.broadcast_to_terminal(
-                        &id,
-                        "surface.connected",
-                        json!({
-                            "type": "terminal.exit",
-                            "terminalId": id,
-                            "exitCode": output.exit_code,
-                            "signal": null,
-                        }),
-                    );
-                }
+                let stream = state.entry(id.clone()).or_default();
+                advance(&hub, &id, handle.as_ref(), stream);
             }
         }
     });
+}
+
+/// Sends a terminal's new output, then its exit once the stream has closed.
+fn advance(hub: &WsHub, id: &str, handle: &dyn TerminalHandle, stream: &mut Stream) {
+    if stream.exited {
+        return;
+    }
+    let output = handle.output_since(stream.offset);
+    stream.offset = output.next;
+    let mut text = stream.utf8.push(&output.bytes);
+    if output.closed {
+        text.push_str(&stream.utf8.finish());
+    }
+    if !text.is_empty() {
+        stream.seq += 1;
+        hub.broadcast_to_terminal(
+            id,
+            "surface.connected",
+            json!({
+                "type": "terminal.output",
+                "terminalId": id,
+                "data": text,
+                "streamId": stream_id(id),
+                "seq": stream.seq,
+                "outputOffset": stream.sent(),
+            }),
+        );
+    }
+    if !output.closed {
+        return;
+    }
+    if output.exit_code.is_none() && stream.exit_polls < EXIT_STATUS_GRACE_POLLS {
+        stream.exit_polls += 1;
+        return;
+    }
+    stream.exited = true;
+    hub.broadcast_to_terminal(
+        id,
+        "surface.connected",
+        json!({
+            "type": "terminal.exit",
+            "terminalId": id,
+            "exitCode": output.exit_code,
+            "signal": null,
+        }),
+    );
+}
+
+/// Buffered output for a subscribe, ending at `sent`, the live edge already delivered.
+///
+/// An unbounded request returns the newest tail from `range.offset` on; a bounded one is a
+/// command slice ending before its last "command finished" marker. A slice that starts at
+/// its requested offset is prefixed with the partial line it starts in, as the reference
+/// slice does.
+fn replay_text(handle: &dyn TerminalHandle, sent: usize, range: TerminalReplayRange) -> String {
+    let clamp = |value: u64| usize::try_from(value).unwrap_or(usize::MAX).min(sent);
+    let end = range.end.map_or(sent, clamp);
+    let offset = range.offset.map_or(0, clamp).min(end);
+    let window = if range.end.is_some() {
+        REPLAY_MAX_BYTES
+    } else {
+        REPLAY_TAIL_BYTES
+    };
+    let start = offset.max(end.saturating_sub(window));
+    let reconnect = start == offset && offset > 0;
+    let fetch_from = if reconnect {
+        start.saturating_sub(LINE_LOOKBACK_BYTES)
+    } else {
+        start
+    };
+    let bytes = handle.output_since(fetch_from).bytes;
+    let available = (end - fetch_from).min(bytes.len());
+    let head = (start - fetch_from).min(available);
+    let (before, body) = bytes[..available].split_at(head);
+    let mut body = body;
+    if start > offset {
+        // A cut tail starts after its first line break, never inside a sequence.
+        if let Some(index) = body.iter().position(|byte| *byte == b'\n') {
+            body = &body[index + 1..];
+        }
+    }
+    if range.end.is_some()
+        && let Some(index) = body
+            .windows(COMMAND_DONE_MARKER.len())
+            .rposition(|window| window == COMMAND_DONE_MARKER)
+    {
+        body = &body[..index];
+    }
+    if body.is_empty() {
+        return String::new();
+    }
+    let prefix = if reconnect {
+        before
+            .iter()
+            .rposition(|byte| matches!(byte, b'\n' | b'\r'))
+            // With the whole history in view, a line without a break starts the stream.
+            .map_or(if fetch_from == 0 { before } else { &[][..] }, |index| {
+                &before[index + 1..]
+            })
+    } else {
+        &[][..]
+    };
+    let mut out = Vec::with_capacity(prefix.len() + body.len());
+    out.extend_from_slice(prefix);
+    out.extend_from_slice(body);
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[derive(Default)]
 struct Stream {
     offset: usize,
     utf8: Utf8Carry,
+    /// Sequence number of the last chunk sent; 0 before the first.
+    seq: u64,
+    exit_polls: u32,
     exited: bool,
+}
+
+impl Stream {
+    /// Cursor just past the bytes already sent as text; a held partial sequence is not.
+    fn sent(&self) -> usize {
+        self.offset - self.utf8.pending.len()
+    }
 }
 
 /// Turns a PTY byte stream into text, holding a trailing partial sequence until the next
@@ -225,7 +404,106 @@ impl Utf8Carry {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_INFLIGHT_WRITES, Utf8Carry, WriteAdmission};
+    use super::{
+        MAX_INFLIGHT_WRITES, REPLAY_TAIL_BYTES, Stream, TerminalReplayRange, Utf8Carry,
+        WriteAdmission, replay_text,
+    };
+    use crate::routes::terminals::{
+        ControlFuture, TerminalHandle, TerminalOutput, TerminalRun, TerminalRunOutcome,
+    };
+
+    struct Recorded(Vec<u8>);
+
+    impl TerminalHandle for Recorded {
+        fn write(&self, _data: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn resize(&self, _cols: u16, _rows: u16) {}
+        fn run(&self, _: TerminalRun<'_>) -> ControlFuture<'_, Result<TerminalRunOutcome, String>> {
+            Box::pin(async { Err("not runnable".to_owned()) })
+        }
+        fn output_since(&self, from: usize) -> TerminalOutput {
+            TerminalOutput {
+                next: self.0.len(),
+                bytes: self.0.get(from..).unwrap_or_default().to_vec(),
+                closed: false,
+                exit_code: None,
+            }
+        }
+    }
+
+    fn range(offset: Option<u64>, end: Option<u64>) -> TerminalReplayRange {
+        TerminalReplayRange { offset, end }
+    }
+
+    #[test]
+    fn replay_ends_at_the_sent_cursor_and_keeps_the_newest_tail() {
+        let handle = Recorded(b"$ banner\r\n$ ls\r\nnot-sent-yet".to_vec());
+        let sent = handle.0.len() - b"not-sent-yet".len();
+        assert_eq!(
+            replay_text(&handle, sent, range(None, None)),
+            "$ banner\r\n$ ls\r\n"
+        );
+
+        let mut long = vec![b'x'; REPLAY_TAIL_BYTES];
+        long.extend_from_slice(b"\nfirst whole line\nlast");
+        let handle = Recorded(long);
+        let text = replay_text(&handle, handle.0.len(), range(None, None));
+        // The cut tail starts after a line break instead of mid-line.
+        assert_eq!(text, "first whole line\nlast");
+    }
+
+    #[test]
+    fn bounded_replay_is_the_command_slice_with_its_line_prefix() {
+        let handle = Recorded(b"old\r\n$ make\r\nbuilt\x1b]633;D\r\n$ ".to_vec());
+        let start = b"old\r\n$ ".len() as u64;
+        let end = handle.0.len() as u64;
+        // Starts mid-line, so the prompt it started on is reconnected; ends before the
+        // command-finished marker and the next prompt.
+        assert_eq!(
+            replay_text(&handle, handle.0.len(), range(Some(start), Some(end))),
+            "$ make\r\nbuilt"
+        );
+        // An end past the live edge is clamped to what was sent.
+        assert_eq!(
+            replay_text(&handle, 5, range(Some(0), Some(end))),
+            "old\r\n"
+        );
+        // An empty slice replays nothing, not its line prefix.
+        assert_eq!(
+            replay_text(&handle, handle.0.len(), range(Some(start), Some(start))),
+            ""
+        );
+    }
+
+    #[test]
+    fn subscribe_range_follows_the_reference_validation() {
+        use serde_json::json;
+        let parse = |message: serde_json::Value| TerminalReplayRange::from_message(&message);
+        assert_eq!(
+            parse(json!({"outputOffset": 3.9, "outputEndOffset": 7})),
+            range(Some(3), Some(7))
+        );
+        assert_eq!(
+            parse(json!({"outputOffset": -1, "outputEndOffset": 7})),
+            range(None, Some(7))
+        );
+        assert_eq!(
+            parse(json!({"outputOffset": 9, "outputEndOffset": 7})),
+            range(Some(9), None)
+        );
+        assert_eq!(parse(json!({"outputOffset": "4"})), range(None, None));
+    }
+
+    #[test]
+    fn sent_cursor_excludes_a_held_partial_sequence() {
+        let mut stream = Stream {
+            offset: 3,
+            ..Stream::default()
+        };
+        assert_eq!(stream.utf8.push(&[b'a', b'b', 0xC3]), "ab");
+        assert_eq!(stream.sent(), 2);
+    }
 
     #[test]
     fn utf8_carry_holds_a_split_sequence_until_it_completes() {

@@ -957,6 +957,9 @@ pub struct WsHubConfig {
     /// Drives attached terminals for `terminal.input` / `terminal.resize`. When unset the
     /// messages are ignored.
     pub terminals: Option<Arc<dyn WsTerminalControl>>,
+    /// Subscribes `terminal.subscribe` clients and replays buffered output in order with
+    /// live output. When unset the client is subscribed without a replay.
+    pub terminal_replay: Option<Arc<dyn WsTerminalReplay>>,
     pub surfaces: Option<crate::surfaces::registry::SurfaceRegistry>,
     /// Serves `nodes.list` / `nodes.get` / `nodes.update-permissions` / `nodes.forget`. When
     /// unset the reads are ignored and the two mutations are denied, as the reference does
@@ -970,6 +973,46 @@ pub trait WsTerminalControl: Send + Sync {
     /// Blocking; call off the runtime.
     fn write(&self, user_id: &str, terminal_id: &str, data: &str) -> Result<(), String>;
     fn resize(&self, user_id: &str, terminal_id: &str, cols: u16, rows: u16) -> Result<(), String>;
+}
+
+/// Output range a `terminal.subscribe` asks to replay, as the reference validates it: a
+/// non-negative start, and an end that is not before the start. Offsets are the terminal's
+/// stream cursors, the same values live `terminal.output` chunks report.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TerminalReplayRange {
+    pub offset: Option<u64>,
+    pub end: Option<u64>,
+}
+
+impl TerminalReplayRange {
+    pub(crate) fn from_message(message: &Value) -> Self {
+        let number = |key: &str| {
+            message
+                .get(key)
+                .and_then(Value::as_f64)
+                .filter(|value| value.is_finite())
+        };
+        let offset = number("outputOffset").filter(|value| *value >= 0.0);
+        let end = number("outputEndOffset").filter(|value| *value >= offset.unwrap_or(0.0));
+        Self {
+            offset: offset.map(|value| value.trunc() as u64),
+            end: end.map(|value| value.trunc() as u64),
+        }
+    }
+}
+
+/// Terminal subscription with buffered-output replay. The implementation subscribes the
+/// client through [`WsHub::subscribe_terminal`], so the terminal authority still decides,
+/// and must order the replay before every live chunk the client receives afterwards.
+pub trait WsTerminalReplay: Send + Sync {
+    /// Returns whether the subscription was admitted.
+    fn subscribe(
+        &self,
+        hub: &WsHub,
+        client_id: &str,
+        terminal_id: &str,
+        range: TerminalReplayRange,
+    ) -> bool;
 }
 
 /// Consent decisions made over the socket. Implementations must refuse requests the
@@ -1125,6 +1168,7 @@ impl Default for WsHubConfig {
             queued_chat: None,
             consent: None,
             terminals: None,
+            terminal_replay: None,
             surfaces: None,
             nodes: None,
         }
@@ -1980,6 +2024,46 @@ impl WsHub {
                     generation: client.generation,
                 })
         })
+    }
+
+    /// Sends one terminal frame to a single client under the same terminal delivery scope as
+    /// [`Self::broadcast_to_terminal`]: the client must be subscribed and authorized now.
+    pub fn send_to_terminal_subscriber(
+        &self,
+        client_id: &str,
+        terminal_id: &str,
+        kind: &str,
+        payload: Value,
+    ) -> bool {
+        let scope = {
+            let inner = self.inner.lock().expect("hub state");
+            let Some(client) = inner.clients.get(client_id) else {
+                return false;
+            };
+            let Some(user_id) = client.user_id.clone() else {
+                return false;
+            };
+            if !client.terminals.contains(terminal_id) {
+                return false;
+            }
+            DeliveryScope::Terminal {
+                user_id,
+                terminal_id: terminal_id.into(),
+                generation: client.generation,
+            }
+        };
+        if !self.authorized(&scope) {
+            return false;
+        }
+        let mut inner = self.inner.lock().expect("hub state");
+        if !inner
+            .clients
+            .get(client_id)
+            .is_some_and(|client| Self::matches_scope(client, &scope))
+        {
+            return false;
+        }
+        Self::enqueue_client(&mut inner, client_id, envelope(kind, None, payload), scope)
     }
 
     fn matches_scope(client: &ClientEntry, scope: &DeliveryScope) -> bool {
@@ -3505,15 +3589,24 @@ async fn handle_message(
                 .and_then(Value::as_str)
                 .filter(|id| !id.is_empty());
             if let Some(id) = id {
-                hub.subscribe_terminal(client_id, id);
-                let _ = hub.send_to_client(
-                    client_id,
-                    envelope(
-                        "surface.connected",
-                        session.as_deref(),
-                        json!({"terminalId": id, "subscribed": true}),
-                    ),
+                let ack = envelope(
+                    "surface.connected",
+                    session.as_deref(),
+                    json!({"terminalId": id, "subscribed": true}),
                 );
+                match hub.config.terminal_replay.clone() {
+                    // The acknowledgement precedes the subscription, so it also precedes the
+                    // replay and every live chunk, as in the reference.
+                    Some(replay) => {
+                        let _ = hub.send_to_client(client_id, ack);
+                        let range = TerminalReplayRange::from_message(&parsed);
+                        replay.subscribe(hub, client_id, id, range);
+                    }
+                    None => {
+                        hub.subscribe_terminal(client_id, id);
+                        let _ = hub.send_to_client(client_id, ack);
+                    }
+                }
             }
         }
         "terminal.unsubscribe" => {

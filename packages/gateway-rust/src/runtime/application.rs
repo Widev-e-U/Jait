@@ -1341,6 +1341,9 @@ impl Application {
         config.terminals = Some(Arc::new(
             crate::runtime::terminal_ws::SupervisedTerminalControl::new(self.terminals.clone()),
         ));
+        let terminal_streams =
+            crate::runtime::terminal_ws::TerminalStreams::new(self.terminals.clone());
+        config.terminal_replay = Some(Arc::new(terminal_streams.clone()));
         config.surfaces = Some(self.terminals.registry().clone());
         config.authorizer = Some(Arc::new(
             crate::runtime::terminal_ws::ComposedWsAuthorizer::new(self.terminals.clone()),
@@ -1352,7 +1355,7 @@ impl Application {
             .map_err(|_| "websocket hub requires a tokio runtime")?;
         config.nodes = Some(self.nodes.clone());
         let hub = Arc::new(crate::ws::WsHub::new(config));
-        crate::runtime::terminal_ws::spawn_output_pump(self.terminals.clone(), &hub);
+        crate::runtime::terminal_ws::spawn_output_pump(terminal_streams, &hub);
         let transport = crate::runtime::ws_transport::WsTransport::with_origin_policy(
             hub,
             max_connections,
