@@ -514,12 +514,18 @@ async fn update_check_reads_registry_version_through_the_binary() {
         use std::os::unix::fs::PermissionsExt;
         let npm = directory.join("npm");
         std::fs::write(
+            directory.join("published-version"),
+            format!("{}\n", jait_gateway::VERSION),
+        )
+        .unwrap();
+        std::fs::write(
             &npm,
             r#"#!/bin/sh
 if [ "$#" -ne 3 ] || [ "$1" != view ] || [ "$2" != @jait/gateway ] || [ "$3" != version ]; then
     exit 1
 fi
-printf '\357\273\2779999.1.2\n'
+IFS= read -r version < "${0%/*}/published-version" || exit 1
+printf '\357\273\277%s\n' "$version"
 "#,
         )
         .unwrap();
@@ -538,6 +544,17 @@ printf '\357\273\2779999.1.2\n'
         .unwrap();
     assert_eq!(register.status(), 200);
     let owner = register.json::<Value>().await.unwrap();
+    let health = client
+        .get(format!("{}/health", gateway.base))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(health["version"], jait_gateway::VERSION);
     let update_check = format!("{}/api/update/check", gateway.base);
     let response = client.get(&update_check).send().await.unwrap();
     assert_eq!(response.status(), 401);
@@ -551,9 +568,9 @@ printf '\357\273\2779999.1.2\n'
     assert_eq!(
         response.json::<Value>().await.unwrap(),
         json!({
-            "currentVersion": env!("CARGO_PKG_VERSION"),
-            "latestVersion": "9999.1.2",
-            "hasUpdate": true,
+            "currentVersion": health["version"],
+            "latestVersion": jait_gateway::VERSION,
+            "hasUpdate": false,
             "canApply": false,
         })
     );

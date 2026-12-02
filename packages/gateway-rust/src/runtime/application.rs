@@ -948,7 +948,7 @@ impl Application {
                     ),
                     nodes: Some(nodes.clone()),
                     node_dispatch: ws_hub.clone(),
-                    current_version: env!("CARGO_PKG_VERSION").to_owned(),
+                    current_version: crate::VERSION.to_owned(),
                     systemd_managed: false,
                 }
                 .router(),
