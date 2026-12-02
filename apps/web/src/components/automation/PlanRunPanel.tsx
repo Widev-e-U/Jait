@@ -4,7 +4,7 @@
  * decision and a note for every interrupted task, so nothing restarts on a default.
  */
 import { useCallback, useEffect, useState } from 'react'
-import type { OrchestrationAttemptView, OrchestrationRunView, OrchestrationTaskView } from '@jait/shared'
+import type { OrchestrationAttemptView, OrchestrationIntegrationView, OrchestrationRunView, OrchestrationTaskView } from '@jait/shared'
 import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -14,8 +14,10 @@ import {
   buildDecisions,
   canCancelRun,
   canResumeRun,
+  describeTools,
   describeWorker,
   interruptedTaskIds,
+  isRunFinished,
   MAX_DECISION_NOTE,
   type PlanRunDecisionKind,
   type PlanRunDraft,
@@ -69,11 +71,74 @@ export interface PlanRunDetailProps {
   onCancel: () => void
   onResume: () => void
   onDecideApproval: (requestId: string, decision: 'approve' | 'reject') => void
+  /** The run's review branch against the current branch, once loaded. */
+  integration?: OrchestrationIntegrationView | null
+  onApply?: () => void
+  onCleanup?: (deleteMergedBranches: boolean) => void
+}
+
+/** The review branch: what it changes, whether it is applied, and the owner's apply and clean-up actions. */
+function ReviewBranch({
+  run, integration, busy, onApply, onCleanup,
+}: {
+  run: OrchestrationRunView
+  integration: OrchestrationIntegrationView
+  busy: boolean
+  onApply?: () => void
+  onCleanup?: (deleteMergedBranches: boolean) => void
+}) {
+  const finished = isRunFinished(run)
+  const partial = run.status !== 'passed'
+  return (
+    <div className="space-y-1 rounded border p-2">
+      <p className="font-medium">Review branch</p>
+      {!integration.exists ? (
+        <p className="text-muted-foreground">No task has written to the review branch yet.</p>
+      ) : (
+        <>
+          <p className="break-all font-mono text-muted-foreground">{integration.branch}</p>
+          <p>
+            {integration.applied
+              ? `Applied to ${integration.targetBranch ?? 'the current branch'}.`
+              : `${integration.commitsAhead} commit(s) not yet in ${integration.targetBranch ?? 'the current branch'}, changing ${integration.changedFiles.length + integration.changedFilesOmitted} file(s).`}
+          </p>
+          {!integration.applied && integration.changedFiles.length > 0 && (
+            <ul className="max-h-28 overflow-auto font-mono text-muted-foreground">
+              {integration.changedFiles.slice(0, 50).map((file) => <li key={file} className="break-all">{file}</li>)}
+              {integration.changedFiles.length + integration.changedFilesOmitted > 50 && (
+                <li>and {integration.changedFiles.length + integration.changedFilesOmitted - 50} more</li>
+              )}
+            </ul>
+          )}
+        </>
+      )}
+      <p className="text-muted-foreground">{integration.worktrees} worktree(s) of this run remain on disk.</p>
+      {finished && (
+        <div className="flex flex-wrap gap-2 pt-1">
+          {integration.exists && !integration.applied && onApply && (
+            <Button size="sm" className="h-7 text-xs" disabled={busy || !integration.targetBranch} onClick={onApply}>
+              {partial ? `Apply partial result to ${integration.targetBranch ?? 'branch'}` : `Apply to ${integration.targetBranch ?? 'branch'}`}
+            </Button>
+          )}
+          {onCleanup && integration.worktrees > 0 && (
+            <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy} onClick={() => onCleanup(false)}>Remove clean worktrees</Button>
+          )}
+          {onCleanup && integration.exists && (
+            <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={busy} onClick={() => onCleanup(true)}>Delete merged branches</Button>
+          )}
+        </div>
+      )}
+      {finished && !integration.targetBranch && integration.exists && (
+        <p className="text-muted-foreground">Check out a branch in the repository to apply into.</p>
+      )}
+    </div>
+  )
 }
 
 /** One run in full. Pure, so the rules it shows can be rendered and checked without the gateway. */
 export function PlanRunDetail({
   run, drafts, attempts, busy, onDraftChange, onShowAttempts, onCancel, onResume, onDecideApproval,
+  integration, onApply, onCleanup,
 }: PlanRunDetailProps) {
   const progress = runProgress(run)
   const interrupted = interruptedTaskIds(run)
@@ -105,7 +170,7 @@ export function PlanRunDetail({
             ))}
           </ul>
           <p className="text-muted-foreground">
-            Answer worker prompts here or from the notification. They do not appear in the chat that started the run.
+            Answer worker prompts here, from the notification, or in the chat that started the run when it was started from chat.
             Approve lets the call run, Refuse stops it, and an unanswered prompt times out as a refusal.
           </p>
         </div>
@@ -158,6 +223,10 @@ export function PlanRunDetail({
         </div>
       )}
 
+      {integration && (
+        <ReviewBranch run={run} integration={integration} busy={busy} onApply={onApply} onCleanup={onCleanup} />
+      )}
+
       <div className="flex gap-2">
         {canResumeRun(run) && (
           <Button size="sm" className="h-7 text-xs" disabled={busy} onClick={onResume}>Resume run</Button>
@@ -188,7 +257,9 @@ function TaskRow({
       </div>
       <div className="flex flex-wrap gap-x-3 text-muted-foreground">
         <span>{task.dependsOn.length > 0 ? `After ${task.dependsOn.join(', ')}` : 'No dependencies'}</span>
-        <span>{describeWorker(task.agentRef)}</span>
+        {task.workerLabel && <span className="font-mono">{task.workerLabel}</span>}
+        <span>{describeTools(task)}</span>
+        {task.workerLabel !== 'none' && <span>{describeWorker(task.agentRef)}</span>}
         {task.worktreeRef && <span className="font-mono">{task.worktreeRef}</span>}
       </div>
       {task.lastError && <p className="text-destructive">{task.lastError}</p>}
@@ -207,7 +278,7 @@ function TaskRow({
                   {' · '}{attempt.verification.map((outcome) => `${outcome.gateId} ${outcome.passed ? 'passed' : 'failed'}`).join(', ')}
                 </span>
               )}
-              {attempt.verification?.filter((outcome) => outcome.gateId === 'system:scope').map((outcome) => (
+              {attempt.verification?.filter((outcome) => outcome.gateId === 'system:scope' || !outcome.passed).map((outcome) => (
                 <p key={outcome.gateId} className="break-words text-muted-foreground">{outcome.detail}</p>
               ))}
               {attempt.error && <span className="text-destructive"> · {attempt.error}</span>}
@@ -254,6 +325,52 @@ export function PlanRunPanel({ planId }: { planId: string }) {
     }, 4000)
     return () => clearInterval(timer)
   }, [selectedId, selectedStatus])
+
+  const [integration, setIntegration] = useState<OrchestrationIntegrationView | null>(null)
+  const hasReviewBranch = Boolean(selected?.integrationBranch)
+  const loadIntegration = useCallback(async (runId: string) => {
+    try {
+      setIntegration(await agentsApi.getPlanRunIntegration(runId))
+    } catch {
+      setIntegration(null)
+    }
+  }, [])
+  useEffect(() => {
+    setIntegration(null)
+    if (selectedId && hasReviewBranch) void loadIntegration(selectedId)
+  }, [selectedId, selectedStatus, hasReviewBranch, loadIntegration])
+
+  const applyRun = async () => {
+    if (!selected) return
+    setBusy(true)
+    setError(null)
+    try {
+      const applied = await agentsApi.applyPlanRun(selected.id, { allowPartial: selected.status !== 'passed' })
+      if (applied.cleanup && applied.cleanup.kept.length > 0) {
+        setError(`Applied. ${applied.cleanup.kept.length} worktree(s) with uncommitted changes were kept for review.`)
+      }
+      await loadIntegration(selected.id)
+    } catch (err) {
+      setError(messageOf(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const cleanupRun = async (deleteMergedBranches: boolean) => {
+    if (!selected) return
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await agentsApi.cleanupPlanRun(selected.id, deleteMergedBranches)
+      if (result.kept.length > 0) setError(`${result.kept.length} worktree(s) with uncommitted changes were kept.`)
+      await loadIntegration(selected.id)
+    } catch (err) {
+      setError(messageOf(err))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const openRun = async (runId: string) => {
     setError(null)
@@ -393,6 +510,9 @@ export function PlanRunPanel({ planId }: { planId: string }) {
           onCancel={() => void cancelRun()}
           onResume={() => void resumeRun()}
           onDecideApproval={(requestId, decision) => void decideApproval(requestId, decision)}
+          integration={integration}
+          onApply={() => void applyRun()}
+          onCleanup={(deleteMergedBranches) => void cleanupRun(deleteMergedBranches)}
         />
       )}
     </section>

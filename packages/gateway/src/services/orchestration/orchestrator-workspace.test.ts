@@ -575,7 +575,10 @@ describe("plan runs over real worktrees", () => {
     expect(final.status).toBe("passed");
     const scope = final.tasks[0]?.verification?.find((outcome) => outcome.gateId === "system:scope");
     expect(scope).toMatchObject({ passed: true });
-    expect(scope?.detail).toBe("3 changed file(s) inside scope; changed: src/impl.ts, src/old.ts, tests/new.test.ts; deleted: src/old.ts");
+    // Test files the writer changed are called out by convention, even when the plan did not protect them.
+    expect(scope?.detail).toBe(
+      "3 changed file(s) inside scope; changed: src/impl.ts, src/old.ts, tests/new.test.ts; deleted: src/old.ts; review test changes: tests/new.test.ts",
+    );
 
     const integration = workspaces.integrationPath(run.id);
     expect(existsSync(join(integration, "tests/new.test.ts"))).toBe(true);

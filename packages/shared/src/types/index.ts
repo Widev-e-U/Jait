@@ -156,8 +156,12 @@ export {
   ORCHESTRATION_LIMITS,
   ORCHESTRATION_RUN_STATES,
   ORCHESTRATION_TASK_STATES,
+  WORKFLOW_TOOL_NAMES,
 } from "./orchestration.js";
 export type {
+  ResolvedAgentWorker,
+  WorkflowJsonSchema,
+  WorkflowToolName,
   AgentReportStatus,
   AgentTaskReport,
   OrchestrationPendingApproval,
@@ -167,6 +171,9 @@ export type {
   OrchestrationTaskSpec,
   OrchestrationTaskState,
   OrchestrationTaskView,
+  OrchestrationIntegrationView,
+  PlanTemplate,
+  PlanTemplateParameter,
   TaskResources,
   TaskWorker,
   VerificationCheck,

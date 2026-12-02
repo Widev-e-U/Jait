@@ -52,11 +52,74 @@ export interface TaskResources {
    * Globs apply here only; `reads` and `writes` are literal paths.
    */
   protects?: string[];
+  /**
+   * Adds the common test locations (`**\/*.test.*`, `**\/*.spec.*`, `**\/__tests__/**`,
+   * `**\/tests/**`, `**\/test/**` and common test-runner configs) to `protects`.
+   * Needs at least one write path, like `protects`.
+   */
+  protectTests?: boolean;
+}
+
+/**
+ * Tools a plan may grant a worker. File and search tools are limited to the
+ * task's workspace and declared paths. `terminal.run` needs a writing task, so it
+ * only runs in the task's own worktree. Every call still passes consent.
+ */
+export const WORKFLOW_TOOL_NAMES = [
+  "file.read",
+  "file.list",
+  "file.stat",
+  "search",
+  "file.write",
+  "file.patch",
+  "terminal.run",
+  "web.search",
+  "web.fetch",
+  "codegraph.query",
+  "codegraph.path",
+] as const;
+export type WorkflowToolName = (typeof WORKFLOW_TOOL_NAMES)[number];
+
+/** A small JSON Schema subset for `json` gates. Unknown keywords are rejected when the plan is validated. */
+export interface WorkflowJsonSchema {
+  type?: "object" | "array" | "string" | "number" | "integer" | "boolean" | "null";
+  required?: string[];
+  properties?: Record<string, WorkflowJsonSchema>;
+  items?: WorkflowJsonSchema;
+  enum?: Array<string | number | boolean | null>;
+  minItems?: number;
+  maxItems?: number;
+  minLength?: number;
+  maxLength?: number;
+  minimum?: number;
+  maximum?: number;
 }
 
 export type VerificationCheck =
   | { kind: "command"; command: string; timeoutSeconds?: number }
-  | { kind: "artifact"; path: string };
+  | { kind: "artifact"; path: string }
+  /**
+   * Text checks on one file. Every `contains` string must appear, no `notContains`
+   * string may appear, `matches` (a regular expression, max 500 characters) must match,
+   * and the file must have at least `minBytes` bytes.
+   */
+  | {
+    kind: "content";
+    path: string;
+    contains?: string[];
+    notContains?: string[];
+    matches?: string;
+    minBytes?: number;
+  }
+  /** The file must parse as JSON and, when given, satisfy the schema subset. */
+  | { kind: "json"; path: string; schema?: WorkflowJsonSchema }
+  /**
+   * Judgement gate: a read-only reviewer agent checks the named paths (or the whole
+   * workspace) against the criteria and returns pass or fail. It runs after every
+   * deterministic gate of the task has passed. Without `model`, it uses the owner's
+   * selected Jait model.
+   */
+  | { kind: "review"; criteria: string; paths?: string[]; model?: string; backend?: JaitBackend };
 
 /** Gates are authored in the plan. Agent reports can never add or change them. */
 export interface VerificationGate {
@@ -79,13 +142,39 @@ export interface VerificationGate {
  */
 export type TaskWorker =
   | { kind: "jait"; backend?: JaitBackend; model?: string }
-  | { kind: "acp"; providerId: string };
+  | { kind: "acp"; providerId: string; model?: string }
+  /**
+   * A saved agent from the Agents page. The run resolves it when it starts and keeps
+   * that snapshot (name, role, persona, provider and model), so later profile edits
+   * never change a run. A paused agent cannot start a run.
+   */
+  | { kind: "agent"; agentId: string }
+  /** No agent: the task only runs its gates, for example combined checks after other tasks. */
+  | { kind: "none" };
+
+/** The snapshot of a saved agent that a run carries. */
+export interface ResolvedAgentWorker {
+  kind: "agent";
+  agentId: string;
+  name: string;
+  role: string;
+  persona: string;
+  /** Tools the agent profile allows. Empty means no extra restriction beyond the task's tools. */
+  allowedTools: string[];
+  base: { kind: "jait"; backend?: JaitBackend; model?: string } | { kind: "acp"; providerId: string; model?: string };
+}
 
 /** Execution settings a plan task adds to its definition. */
 export interface OrchestrationTaskSpec {
   resources?: TaskResources;
   /** Who runs the task. Absent means the in-process Jait worker. */
   worker?: TaskWorker;
+  /**
+   * Tools the in-process worker may use, from WORKFLOW_TOOL_NAMES. Absent means the
+   * file tools for the task's access (read: file.read, file.list; write: also
+   * file.write, file.patch). Not allowed for ACP workers, which bring their own tools.
+   */
+  tools?: string[];
   /** Attempts including repair attempts. Default 2, max 5. */
   maxAttempts?: number;
   timeoutSeconds?: number;
@@ -131,6 +220,10 @@ export interface OrchestrationTaskView {
    * which is why it runs alone.
    */
   resources: { reads: string[]; writes: string[]; protects: string[] };
+  /** Who runs the task, for example `jait`, `acp:claude-code`, `agent:<name>` or `none` for a check-only task. */
+  workerLabel: string;
+  /** Tools the worker may use. Empty for ACP workers, which bring their own, and for check-only tasks. */
+  tools: string[];
   attemptCount: number;
   maxAttempts: number;
   currentAttemptId: string | null;
@@ -180,5 +273,46 @@ export interface OrchestrationRunView {
   workerSessionId: string;
   /** Approvals the workers wait on now. Answer them in the worker session or they time out. */
   pendingApprovals: OrchestrationPendingApproval[];
+  /** The chat that started the run, where worker approvals are mirrored. Null for runs started elsewhere. */
+  originSessionId: string | null;
+  /** The run's review branch, `jait/wf/<runId>/integration`, once a task with resources ran. */
+  integrationBranch: string | null;
   tasks: OrchestrationTaskView[];
+}
+
+/** The run's review branch compared with the repository's current branch. */
+export interface OrchestrationIntegrationView {
+  runId: string;
+  /** False when no task created the branch yet. */
+  exists: boolean;
+  branch: string;
+  head: string | null;
+  /** The repository checkout's current branch, or null when it is detached. */
+  targetBranch: string | null;
+  targetHead: string | null;
+  /** True when the review branch is already contained in the current branch. */
+  applied: boolean;
+  /** Commits on the review branch that the current branch lacks. */
+  commitsAhead: number;
+  /** Files the review branch changes relative to its merge base with the current branch (bounded). */
+  changedFiles: string[];
+  changedFilesOmitted: number;
+  /** Workflow worktrees of this run that still exist on disk. */
+  worktrees: number;
+}
+
+export interface PlanTemplateParameter {
+  name: string;
+  description: string;
+  /** Used when the caller gives no value. Absent means the parameter is required. */
+  default?: string;
+}
+
+/** A built-in, general-purpose plan shape. Placeholders `{{name}}` in task strings are filled from parameters. */
+export interface PlanTemplate {
+  id: string;
+  title: string;
+  description: string;
+  parameters: PlanTemplateParameter[];
+  tasks: Array<OrchestrationTaskSpec & { id: string; title: string; description: string; dependsOn?: string[] }>;
 }

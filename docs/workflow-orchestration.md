@@ -1,6 +1,6 @@
 # Plan orchestration (dependency-ordered runs)
 
-The TypeScript gateway runs approved plans as dependency-ordered workflow runs. Each task runs as a real agent worker. Writing tasks work in isolated git worktrees, and their verified changes are integrated into a run-specific branch for review. Nothing is pushed, and nothing is merged into the user's branch.
+The TypeScript gateway runs approved plans as dependency-ordered workflow runs. Each task runs as a real agent worker (the in-process Jait worker, an ACP coding agent or a saved agent), or as a check-only task. Writing tasks work in isolated git worktrees, and their verified changes are integrated into a run-specific branch for review. Nothing is pushed, and nothing reaches the user's branch until the owner applies the finished run.
 
 The engine is general-purpose. It has no built-in knowledge of Rust, TypeScript or any migration workflow. A workflow is an approved plan with tasks, dependencies, resource claims and gates.
 
@@ -68,13 +68,18 @@ The last task runs the parity check against the combined work on the run's revie
 | `scheduler.ts`, `resources.ts` | Bounded dispatch, resource-claim conflicts and protected-path matching. |
 | `orchestrator.ts` | `OrchestrationService`: create, dispatch, attempts, gates, integration, resume, retry, cancel, halt, restart recovery. |
 | `executor.ts` | Prompt and report contract. `SubAgentTaskExecutor` runs one attempt through an injected runner. |
-| `in-process-worker.ts` | Real worker: the owner's in-process Jait provider through `agent.spawn`, with tools limited by workspace mode. |
+| `in-process-worker.ts`, `in-process-agent.ts` | Real worker: the owner's in-process Jait provider through `agent.spawn`, with the tools the plan grants. `in-process-agent.ts` is the shared turn runner (workers and review gates), including the stop fence. |
+| `agent-resolver.ts` | Resolves a saved agent (Agents page) into the worker snapshot a run stores. |
+| `review-verifier.ts` | Review gates: a read-only in-process reviewer that answers pass or fail. |
+| `json-schema-lite.ts` | The JSON Schema subset for `json` gates. |
+| `provider-quota.ts` | Quota-aware dispatch from the provider accounts' usage windows. |
+| `templates.ts` | The built-in plan templates. |
 | `acp-worker.ts` | ACP coding-agent worker: one supervised turn of an ACP provider in the task's worktree, with each approval on the workflow's consent path. |
 | `worker-router.ts` | Picks the runner from the task's `worker` kind. A kind whose runner is not bound fails closed. |
 | `workflow-tool-guard.ts` | Deterministic check of each worker tool call against its workspace and claims, before consent. |
 | `workspace.ts` | Git worktrees for the run: integration branch, task branches, scope check, commit, sync and integration merge. Reuses `GitService.createWorktree` and `gitExecArgs`. |
 | `command-verifier.ts` | Gate runners. Command gates use the consent-aware executor. `createWorkflowVerifier` dispatches artifact and command gates. |
-| `artifact-verifier.ts` | Artifact gates. Paths must resolve inside the workspace (or the repository root when there is none). |
+| `artifact-verifier.ts` | File gates (`artifact`, `content`, `json`). Paths must resolve inside the workspace (or the repository root when there is none). |
 | `agent-report.ts` | Report validation, redaction and bounds. |
 | `store.ts` | Transactional, fenced persistence (compare-and-set on the attempt id). |
 | `routes/plan-runs.ts` | HTTP surface. |
@@ -93,7 +98,9 @@ What JAIT already had when this work started, and what was decided about it.
 | Consent executor, tool profiles, audit | Every worker tool call and every command gate goes through it. Workflow requests never run in full-access mode. |
 | `AgentControlService` halt | Honored at dispatch and for running attempts. Un-halting restarts nothing. |
 | SQLite migration 79 | Holds the run, task and attempt tables. No further migration, because the Rust gateway's reviewed contract corpus pins 79. |
-| Code graph | Not used by the engine. Explicit tasks and dependencies work without it, and a plan author may use the graph to draft them. |
+| Code graph | The scheduler does not need it: explicit tasks and dependencies work without it. Workers may read it (`codegraph.query`, `codegraph.path`) when the plan grants those tools, and a plan author may use it to draft tasks. |
+| Saved agents (`agent.profiles`) | A task may name one as its worker. The run stores a snapshot of the agent. |
+| Provider accounts' usage windows | Read by dispatch, so a task waits while its provider is out of quota. |
 | Tool parallelism in `agent-loop.ts` | Untouched. Workflows have their own resource-aware scheduler, so ordinary chats cannot regress. |
 
 Missing, and built here: dependency-ordered runs, bounded resource-aware dispatch, validated agent reports, deterministic gates before advancement, scoped worktrees with reviewable integration, restart recovery that never re-runs blind, and owner-scoped HTTP and chat controls.
@@ -151,9 +158,14 @@ Run status is derived from task states: any active task → `running`; any `inte
 
 Gates run in this order before a task can advance:
 
-1. **Scope gate** (writers only, `system:scope`). Every changed path, including task-branch commits, staged changes and untracked files, must fall under the task's declared writes and must not touch a protected path. The assigned task branch is checked and compared against its merge base with the integration branch; the index is checked separately so an unstaged reversion cannot hide a staged change. Otherwise the attempt fails, and the detail lists the paths. Deleted files are listed in the detail either way, so a removal is always visible in the evidence.
-2. **Plan gates.** Each gate runs in the attempt's workspace. Artifact gates check that a regular file exists inside it. Command gates run through the consent-aware executor (`terminal.run`, `requestedBy: "workflow"`, never full-access). The command comes only from the approved plan snapshot. An agent cannot propose or change it.
-3. **Integration** (writers only, `system:integration`). Only after all required gates pass, see below. If another writer landed on the integration branch after this task was verified, integration is refused as stale. The task is re-synced with the integration branch and the scope and command gates run again, at most twice. A re-sync conflict, or a task still stale after the second round, is held as `interrupted` for an operator.
+1. **Scope gate** (writers only, `system:scope`). Every changed path, including task-branch commits, staged changes and untracked files, must fall under the task's declared writes and must not touch a protected path. The assigned task branch is checked and compared against its merge base with the integration branch; the index is checked separately so an unstaged reversion cannot hide a staged change. Otherwise the attempt fails, and the detail lists the paths. Deleted files are listed in the detail either way, so a removal is always visible in the evidence. Changed or deleted files that follow common test conventions are called out as `review test changes: …`, even when the plan did not protect them.
+2. **Deterministic plan gates.** Each gate runs in the attempt's workspace:
+   - `artifact`: a regular file exists at `path`.
+   - `content`: the file at `path` contains every `contains` string, none of the `notContains` strings, matches the regular expression `matches` (at most 500 characters, multiline) and has at least `minBytes` bytes. At most 4 MiB is read.
+   - `json`: the file parses as JSON and, with `schema`, satisfies a JSON Schema subset (`type`, `required`, `properties`, `items`, `enum`, `minItems`, `maxItems`, `minLength`, `maxLength`, `minimum`, `maximum`). Any other keyword refuses the plan.
+   - `command`: runs through the consent-aware executor (`terminal.run`, `requestedBy: "workflow"`, never full-access). The command comes only from the approved plan snapshot. An agent cannot propose or change it.
+3. **Review gates** (`review`). They run only when every required deterministic gate passed; otherwise they are recorded as not run. A read-only in-process reviewer reads the gate's `paths` (or the whole workspace) with `file.read` and `file.list`, gets the task and the worker's validated report as data, and answers `{"verdict":"pass"|"fail","reasons"}`. Anything else fails the gate. A review is a judgement, not a deterministic check: use it for content quality, and keep correctness on deterministic gates. Without `model`, the reviewer uses the owner's selected Jait model; `model` and `backend` pin one.
+4. **Integration** (writers only, `system:integration`). Only after all required gates pass, see below. If another writer landed on the integration branch after this task was verified, integration is refused as stale. The task is re-synced with the integration branch and the scope and command gates run again, at most twice. A re-sync conflict, or a task still stale after the second round, is held as `interrupted` for an operator.
 
 A required gate that fails fails the attempt. Optional gates are recorded but do not block. Verification evidence is stored with each attempt.
 
@@ -167,9 +179,15 @@ Command gates can write files too. The scope check runs again at integration, so
 
 **Ignored writes fail the scope gate.** Git cannot integrate a file it ignores, so such work would never reach dependents. The scope gate therefore fails the attempt when an exact declared write, or a file the worker reports changed under its writes, is ignored by git. The detail lists those paths. Unreported ignored files under a directory claim, such as build output, still do not count.
 
+## Check-only tasks and combined verification
+
+A task with `"worker": { "kind": "none" }` runs no agent. Its gates are the whole task. It cannot declare writes. With `resources: { "reads": ["."] }` it runs in the run's integration worktree, so its gates check the combined, integrated work of the tasks it depends on, and its dependents only start once it passes. Each template ends with such a task.
+
+Each writer's own gates also see the combined state: its worktree starts from the integration head, and integration is refused as stale (then re-synced and re-verified) when another writer landed first. So the review branch only receives a writer's work after its gates passed on exactly what the branch will hold.
+
 ## Protecting tests
 
-The engine does not know what a test is, so the plan says which paths a writer must leave alone. List them under `resources.protects`:
+The engine does not know what a test is, so the plan says which paths a writer must leave alone. List them under `resources.protects`, or set `resources.protectTests: true` to add the common conventions (`**/*.test.*`, `**/*.spec.*`, `**/*_test.*`, `**/test_*.*`, `**/__tests__`, `**/tests`, `**/test`, `**/spec`, `**/testdata`, `**/fixtures` and common test-runner configs such as `vitest.config.*`, `jest.config.*`, `pytest.ini` and `conftest.py`):
 
 ```json
 {
@@ -188,7 +206,8 @@ The engine does not know what a test is, so the plan says which paths a writer m
 
 ## Scheduling
 
-- `selectDispatch` starts ready tasks by priority, then definition order. It respects `maxWorkers` per run, a process-wide cap and a per-owner cap. A per-owner, per-provider cap (`perProviderMaxWorkers`, default 2) applies to each task's provider: the owner's in-process Jait provider for in-process tasks, and each ACP provider for ACP tasks. A ready task whose provider is at its cap waits and does not hold a slot. Only workflow attempts count, so ordinary chats are not throttled.
+- `selectDispatch` starts ready tasks by priority, then definition order. It respects `maxWorkers` per run, a process-wide cap and a per-owner cap. A per-owner, per-provider cap (`perProviderMaxWorkers`, default 2) applies to each task's provider: the owner's in-process Jait provider for in-process tasks (or `jait:<backend>` when the task names its model and backend), and each ACP provider for ACP tasks. A ready task whose provider is at its cap waits and does not hold a slot. Only workflow attempts count, so ordinary chats are not throttled. Check-only tasks use no provider.
+- **Quota.** A ready task also waits while every connected provider account of its provider (Settings → provider accounts) reports an exhausted usage window (status `rejected`, or utilization at 100%) that has not reset. The scheduler looks again every minute. A provider without connected accounts or usage data counts as available, so missing data never blocks a run.
 - Resource claims: `writes` conflicts with any overlapping `reads` or `writes`. `reads` never conflict with each other. Paths overlap by segment (`src` covers `src/lib.rs`, not `srcx`). `name:<id>` resources match exactly.
 - A task without a `resources` field claims the whole project for writing and therefore runs alone. `resources: {}` declares no claims.
 - `protects` is a restriction, not a claim. It never conflicts with other tasks, so two tasks can protect the same tests.
@@ -199,23 +218,45 @@ The engine does not know what a test is, so the plan says which paths a writer m
 Writing tasks never touch the user's checkout or branch.
 
 - **Run branches.** The integration branch is `jait/wf/<runId>/integration`. It is created from the repository's `HEAD` commit at its first use. Each writing task has its own branch, `jait/wf/<runId>/t-<slug>-<hash>`. The hash keeps task ids that differ only by punctuation apart.
-- **Worktrees.** They live under `<state>/worktrees/workflows/<runId>/`, which is inside Jait's managed worktree root. Worktrees are kept after the run so they can be reviewed. Nothing deletes them automatically.
+- **Worktrees.** They live under `<state>/worktrees/workflows/<runId>/`, which is inside Jait's managed worktree root. Worktrees are kept after the run so they can be reviewed. 14 days after a run finishes (passed, failed or cancelled), a retention sweep removes its worktrees that hold no uncommitted changes. It runs at startup and every 6 hours. Branches always stay. A worktree with uncommitted or untracked files is kept.
 - **Start.** A writing task's worktree starts from the current integration head. A dependent therefore sees its predecessors' integrated changes. An existing worktree (a retry) first checkpoints its in-scope leftovers as a `wip:` commit. Leftovers outside the declared writes fail the attempt. The integration head is then merged into the task branch.
 - **Integration.** After the gates pass, the in-scope changes are committed on the task branch. The branch is merged into the integration branch with `--no-ff`. Integrations are serialized per run.
 - **Conflicts.** A conflicting merge is aborted, so the integration branch is unchanged. The task becomes `interrupted` with the conflicting files listed, and an operator decides. Conflicts are never resolved with destructive git commands.
 - **Reading.** A task with reads but no writes runs against the integration worktree and cannot change it.
-- **Not done automatically:** pushing, merging into `main` or the user's branch, deleting worktrees.
+- **Not done automatically:** pushing, merging into `main` or the user's branch, deleting branches, deleting worktrees before the retention period.
 - A merge left in progress by a crash is aborted before the next operation on that worktree.
+- **Apply.** Once a run has finished, the owner can merge its review branch into the repository checkout's current branch (Runs section, `POST /api/plan-runs/:runId/apply` or `plan.run.apply`). The checkout must be on a branch that is not a workflow branch, with no merge in progress and no uncommitted changes to tracked files. The merge is `--no-ff`. A conflict aborts it, so the checkout is left as it was, and the error lists the files. A run that did not pass needs `allowPartial`. Applying an already contained branch changes nothing. Afterwards the run's clean worktrees are removed unless `cleanup` is false.
+- **Clean up.** `POST /api/plan-runs/:runId/cleanup` (or `plan.run.cleanup`) removes a finished run's clean worktrees now. With `deleteMergedBranches`, it also deletes task branches whose work is in the review branch, and the review branch once the current branch contains it. A branch that is checked out or holds unmerged work is never deleted.
+- **Review status.** `GET /api/plan-runs/:runId/integration` (or `plan.run.integration`) compares the review branch with the current branch: applied or not, commits ahead, changed files (up to 200) and worktrees left.
 
 ## Agent execution
 
-- The worker runs through the same sub-agent path as `agent.spawn`. A task may name its model with `"worker": { "kind": "jait", "model": "…", "backend": "…" }`; the backend defaults to the owner's Jait backend. Without a model, the worker uses the owner's selected Jait model, and it refuses to start when the owner's chat provider is not Jait. Its tool set depends on the task:
-  - no resources: no tools;
-  - reads only: `file.read`, `file.list`;
-  - writes: `file.read`, `file.list`, `file.write`, `file.patch`.
-- The prompt states the task, its access and its checks, the completed dependencies as data, and the previous failure if this is a repair attempt. It names any protected paths and says that existing tests and checks must not be removed, skipped or weakened to make a check pass. It also states the exact report contract.
-- Each tool call is checked deterministically first (`workflow-tool-guard.ts`). The path must resolve inside the workspace, must not escape through a symlink, and must fall under the declared reads or writes. A write must not touch a protected path. Only then does the call go to the consent-aware executor, which applies the usual approvals. A refused call returns a tool error to the agent.
+- The worker runs through the same sub-agent path as `agent.spawn`. A task may name its model with `"worker": { "kind": "jait", "model": "…", "backend": "…" }`; the backend defaults to the owner's Jait backend. Without a model, the worker uses the owner's selected Jait model, and it refuses to start when the owner's chat provider is not Jait.
+- **Tools.** A task lists its worker's tools in `tools`. Without the field, the worker gets the file tools for its access (reads: `file.read`, `file.list`; writes: also `file.write`, `file.patch`; no resources: none). The plan may grant:
+
+  | Tool | Needs | Guard |
+  | --- | --- | --- |
+  | `file.read`, `file.list`, `file.stat`, `search` | a declared read or write path | `path` (default: the workspace root) must fall under the declared reads or writes |
+  | `file.write`, `file.patch` | a declared write path | under the declared writes, outside protected paths |
+  | `terminal.run` | a declared write path | runs in the task's own worktree, in the foreground; only `command` and `timeout` are accepted (no `terminalId`, `nodeId`, `elevated`, `sandbox` or background) |
+  | `web.search` | nothing | `query`, `provider`, `limit` only |
+  | `web.fetch` | nothing | GET over http or https only, no body, no credentials in the URL |
+  | `codegraph.query`, `codegraph.path` | the run's repository | read the repository's code graph index |
+
+  Any other tool refuses the plan (`invalid_tools`). ACP and check-only tasks take no tool list.
+- The prompt states the task, its access, its tools and its checks, the completed dependencies as data, and the previous failure if this is a repair attempt. It names any protected paths and says that existing tests and checks must not be removed, skipped or weakened to make a check pass. It also states the exact report contract.
+- Each tool call is checked deterministically first (`workflow-tool-guard.ts`): it must be a granted tool, its path must resolve inside the workspace without escaping through a symlink and fall under the declared reads or writes, and a write must not touch a protected path. Only then does the call go to the consent-aware executor as a workflow request, which applies the usual approvals. A refused call returns a tool error to the agent.
+- **Stopping.** Once an attempt is stopped (cancel, halt, timeout, shutdown), no new tool call of its worker starts. A worker whose model request ignores the stop is abandoned 15 seconds later, but only after its running tool calls have settled, so its slot and claims are released without risk of a late write.
 - A worker that cannot start, or is aborted, leaves its outcome unknown, so the attempt becomes `interrupted`.
+
+## Saved agents as workers
+
+A task may name a saved agent from the Agents page: `"worker": { "kind": "agent", "agentId": "…" }`. When the run starts, the agent is resolved for the run's owner and stored as a snapshot (name, role, persona, provider, model and allowed tools), so later profile edits never change the run.
+
+- An agent on the Jait provider runs as an in-process worker on its model. Its tools are the task's tools, narrowed to the profile's allowed tools when it lists any.
+- An agent on an ACP provider runs as an ACP worker on its model and needs declared writes, like any ACP task.
+- Its role and persona are quoted at the top of the prompt. They never widen the task's access, checks or report contract.
+- A missing or paused agent, or one on a provider that cannot carry workflow tasks, refuses the run (`agent_unavailable`).
 - Ordinary chat and sub-agents keep their previous behaviour. `agent.spawn` only takes an optional executor, which workflow workers alone pass.
 
 ## ACP workers
@@ -236,7 +277,8 @@ A task with `"worker": { "kind": "acp", "providerId": "claude-code" }` runs its 
 
 - Migration 79 (`plan_orchestration_runs`) holds `orchestration_runs`, `orchestration_task_runs` and `orchestration_attempts`. No new migration was added, because the Rust gateway's reviewed contract corpus pins migration 79. Workspace identity is deterministic (run id and task id), so the existing `worktree_ref` columns hold the path and git holds the branches.
 - After a restart, `recoverAfterRestart` interrupts unfinished attempts and pauses unfinished runs. Nothing re-runs on its own. Operators inspect the task, then retry or fail it.
-- **One owner per database.** Only the process holding the owner lease recovers, dispatches, pauses runs and releases claims. The lease is `orchestration.lease.json` beside the database file (`process-lease.ts`). It records the holder's pid and a random token, and it is written atomically. A holder whose pid no longer exists frees it, and so does a process that restarts under the same pid. An in-memory database has no lease, because no other process can share it.
+- **One owner per database.** Only the process holding the owner lease recovers, dispatches, pauses runs and releases claims. The lease is `orchestration.lease.json` beside the database file (`process-lease.ts`). It records the holder's host, pid, a random token and a heartbeat, and it is written atomically. The owner renews the heartbeat every 5 seconds. A lease is free when its holder on this host no longer exists, when the same pid restarts, or when its heartbeat is older than 30 seconds, whichever host the holder runs on. That covers gateways on several hosts sharing the state directory, and a holder that hangs without exiting. An in-memory database has no lease, because no other process can share it.
+- **Fencing.** The owner checks the lease file before every dispatch and on every renewal. When the file names another process, it steps down at once: it stops its attempts without recording anything (the new owner recovered them as interrupted, and late results fail the store's compare-and-set) and stands by.
 - **Standby.** A gateway that finds a live owner stands by. It still serves reads, but it refuses to create, resume or cancel runs and to recover (HTTP 409 or a failed chat tool result). It retries the lease every 5 seconds. When it takes over, it recovers the previous owner's unfinished work before it dispatches anything, so nothing is re-run blindly. A redeploy canary that shares the state directory is a standby, so its startup and shutdown cannot touch a live owner's runs.
 - The owner releases the lease only after its workers settle. A process that exits without closing (a crash, or a `systemctl` restart that ends the process) leaves a lease whose pid is gone, so the next gateway takes it over.
 - A worker that was still running at the restart cannot overwrite the recovered state, because its attempt id is no longer current.
@@ -250,8 +292,25 @@ A task with `"worker": { "kind": "acp", "providerId": "claude-code" }` runs its 
 - `GET /api/plan-runs/:runId/tasks/:taskId/attempts` returns the attempt history, with worker IDs, workspace paths, reports and gate outcomes.
 - `POST /api/plan-runs/:runId/cancel` cancels the run. Running attempts are signalled, and their late reports are ignored.
 - `POST /api/plan-runs/:runId/resume` takes `decisions` for interrupted tasks: `taskId`, `decision` (`retry` or `fail`) and an inspection `note`.
-- The run view also carries `workerSessionId` (`workflow:<runId>`, where the workers' consent prompts appear) and `pendingApprovals` (the prompts the workers wait on now).
-- **Web panel.** The plan dialog (`PlanModal`) has a Runs section for the open plan. It starts a run with a worker count, lists the plan's runs, and shows each task's state, dependencies, worker, attempts and last error, along with the pending approvals, which the owner can approve or refuse. A running run refreshes itself. Cancel is offered while a run is not final. Resume needs a retry or fail choice and a note for each interrupted task, and nothing restarts on a default.
+- `GET /api/plan-runs/:runId/integration`, `POST /api/plan-runs/:runId/apply` (`allowPartial`, `cleanup`) and `POST /api/plan-runs/:runId/cleanup` (`deleteMergedBranches`): see [Workspaces and integration](#workspaces-and-integration).
+- `GET /api/plan-templates` lists the built-in templates. `POST /api/plan-templates/:id/instantiate` with `{ params }` returns `{ title, tasks }`, validated, with every task `proposed`.
+- The run view also carries `workerSessionId` (`workflow:<runId>`, where the workers' consent prompts are raised), `pendingApprovals` (the prompts the workers wait on now), `originSessionId` (the chat that started the run, if any), `integrationBranch`, and for each task `workerLabel` and `tools`.
+- **Approvals in the starting chat.** A run started with `plan.run.start` records its chat. Its workers' approval prompts then also appear in that chat (live and in `GET /api/consent/pending/:sessionId`), and the notification links there. Only the run's owner can see or answer them, as before.
+- **Web panel.** The plan dialog (`PlanModal`) has a Runs section for the open plan. It starts a run with a worker count, lists the plan's runs, and shows each task's state, dependencies, worker, tools, attempts and last error (with failed gate details), along with the pending approvals, which the owner can approve or refuse. A running run refreshes itself. Cancel is offered while a run is not final. Resume needs a retry or fail choice and a note for each interrupted task, and nothing restarts on a default. A finished run shows its review branch against the current branch, with Apply, Remove clean worktrees and Delete merged branches. The template button next to New plan creates a draft from a built-in template.
+
+## Templates
+
+`templates.ts` ships general-purpose plan shapes. Each fills `{{name}}` placeholders from parameters and is validated like any plan. Its tasks arrive `proposed`, so the owner approves each before a run.
+
+| Template | Tasks |
+| --- | --- |
+| `code-migration` | analyze (read + search) → port (writes, tests protected, may run tests) → verify (check-only, combined tests) |
+| `feature-with-tests` | write tests → implement (tests protected) → verify (check-only) |
+| `research-report` | gather sources (web, `json` gate) → draft (`content` and `review` gates) |
+| `bug-fix` | regression test → fix (tests protected) → verify (check-only) |
+| `docs-update` | update the document (`content` and `review` gates) |
+
+Create one from chat with `plan.create` and `template: { id, params }`, list them with `plan.template.list`, or use the template button in the plan dialog.
 - **Standalone task threads respect dependencies.** The plan dialog's ▶ button and `POST /api/plans/:id/tasks/:taskId/start` start a single task as an ordinary thread, which knows nothing about plan order. A task whose dependencies have not all completed is refused (HTTP 409) and the dialog shows `after <ids>` instead of ▶. `POST /api/plans/:id/start` skips such tasks, and the dialog hides "Start all" for a plan with dependencies, so that plan runs through **Run workflow**.
 
 ## Chat tools
@@ -260,16 +319,17 @@ The same service backs these tools. They are offered only when the HTTP controls
 
 | Tool | Purpose |
 | --- | --- |
-| `plan.run.start` | Start an approved plan. Workers still ask for each tool call. |
+| `plan.run.start` | Start an approved plan. Workers still ask for each tool call, and their prompts also appear in this chat. |
 | `plan.run.resume` | Resume an interrupted run with one decision per interrupted task. |
 | `plan.run.list`, `plan.run.status`, `plan.run.attempts` | Read runs, tasks, workers, errors and pending approvals. |
+| `plan.run.integration` | Compare the review branch with the current branch. |
+| `plan.run.apply`, `plan.run.cleanup` | Apply a finished run's review branch; remove its clean worktrees and merged branches. |
+| `plan.template.list` | List the built-in templates. |
 | `plan.run.cancel` | Stop a run. Stopping is the safe direction. |
 
 `plan.create` (`tools/plan-tools.ts`) lets an agent draft a plan for a repository the caller owns. It defaults to the repository at the chat's project root. The tasks go through `validatePlanGraph` first. An invalid plan saves nothing and returns the issues. A valid one is saved as a draft with every task `proposed`. The input does not accept a task `status`, so the agent cannot approve its own plan. The owner approves the tasks in the plan dialog, and until then `plan.run.start` refuses the plan with `task_not_approved`. The tool is registered with the plan routes, independently of the run controls. It is not in the reviewed profiles either, so creating a plan also asks for consent.
 
-Consent: the tools are not in the reviewed permission profiles (`tool-profiles.ts`), so the security profile treats every call as dangerous and asks each time. That includes the read tools.
-
-Review of the read tools (`plan.run.list`, `plan.run.status`, `plan.run.attempts`): each one only reads runs the caller owns, so each is a candidate for consent `none` in all three profiles. The profiles are pinned by exact membership and order (`tests/contract/source-reviews.json`, cases `profile-minimal`, `profile-coding`, `profile-full`). Adding the reads therefore needs a reviewed contract update, together with the Rust side. `plan.run.start`, `plan.run.cancel` and `plan.run.resume` change state and should stay out of any read-only grant. Until that review lands, every call asks, which is the safe default.
+Consent: the read tools (`plan.run.list`, `plan.run.status`, `plan.run.attempts`, `plan.run.integration`, `plan.template.list`) only read what the caller owns, so all three permission profiles (`tool-profiles.ts`) list them with consent `none`. The profiles are pinned by exact membership and order, so the same entries are in the contract vectors (`tests/contract/vectors/sourcereview.json`, cases `profile-minimal`, `profile-coding`, `profile-full`) and in the Rust gateway's `tool-profile-assets.json`. The tools that change state (`plan.run.start`, `plan.run.cancel`, `plan.run.resume`, `plan.run.apply`, `plan.run.cleanup`, `plan.create`) are not in any profile, so the security profile treats every call as dangerous and asks each time.
 
 Every tool is scoped to the calling owner. A refusal from the service comes back as a failed result, not an exception.
 
@@ -284,31 +344,34 @@ Every tool is scoped to the calling owner. A refusal from the service comes back
 | `priority` | −10…10 | 0 |
 | Concurrent attempts per owner and provider (each ACP provider counts separately) | service option (`perProviderMaxWorkers`) | 2 |
 | Verification gates per task | 1–20 (at least one required) | — |
+| Worktree retention after a run finishes | service option (`worktreeRetentionDays`) | 14 days |
+| Grace before a stopped in-process worker is abandoned | service option | 15 s |
+| Lease heartbeat / stale period | lease option | 5 s / 30 s |
 | Protected entries per task | max 50 | — |
 | Changed paths per attempt | max 5000 | — |
 
 ## Security boundaries
 
-- Owner isolation: runs, repositories and worktrees are owner-scoped. A worker never runs in another owner's context.
+- Owner isolation: runs, repositories, worktrees and saved agents are owner-scoped. A worker never runs in another owner's context.
 - Consent: every in-process tool call and every command gate passes through the consent-aware executor. Each approval an ACP agent asks for is a consent request on the same workflow session, through the same consent manager. Irreversible commands always re-ask. Workflow requests never run in full-access mode, and the `scheduler` bypass does not apply to them. Only the run's owner can list, approve and refuse those prompts, through the consent and mobile routes (`ControlAccess.consentSession`). Approve-all is never offered for a worker session, so one approval cannot cover the run's later calls.
 - Halt: a global halt blocks new runs and new starts. Running attempts are interrupted, and nothing is integrated after a halt.
 - Paths: workers cannot read or write outside their workspace, and the scope gate catches changes that escape their declared writes.
-- A worktree is not a sandbox. It isolates git state, not processes. Command gates and worker tools still run with the gateway's permissions, subject to consent.
+- A worktree is not a sandbox. It isolates git state, not processes. Command gates and worker tools (including a granted `terminal.run`) still run with the gateway's permissions, subject to consent. A command can reach outside its worktree, which is why every command asks unless the owner's profile allows it, and why the scope gate checks what changed.
+- Ordinary sub-agents (`agent`, `agent.spawn`) run their tool calls through the same consent-aware executor as the chat that spawned them. Their prompts appear in that chat, and that chat's approvals, approve-all setting, runtime mode and saved-agent restrictions apply. A scheduled job's sub-agents keep the job's unattended rule.
 
-## Not built yet
+## Remaining limits
 
-- **Built-in template catalogue.** The migration example above can be adapted for other plans.
-- **Automatic worktree cleanup.** Worktrees are retained for review.
-- **Post-integration verification.** Gates run in the writer's workspace before integration. To check combined changes before downstream work advances, include an approved task that depends on all relevant writers, declares a read of `.` and runs the combined checks as its gates. Those checks run after the writers have already merged into the review branch; they do not prevent publication to that branch. Commands run through the existing consent path and are not automatically replayed.
-- **Worker prompts in the starting chat.** Worker prompts are answered in the plan's Runs section, through the consent and mobile routes, and from phone notifications. The chat that started the run does not list them.
-- **Process-level limits.** A zombie executor that ignores abort keeps its slot until it settles or the gateway restarts. Command gates stop their terminal, and ACP workers stop their agent's process group, including its descendants, before they settle. The in-process worker has no process-spawning tool.
-- **Provider limits beyond concurrency.** The cap counts attempts. Quota windows reported by provider accounts are not read, and the in-process Jait backend reports none.
-- **Tests that agents weaken, beyond what the plan protects.** Command gates come from the approved plan, so an agent cannot swap them, and `resources.protects` makes named tests untouchable. The engine still cannot tell a weakened test from a fixed one by itself, so a test inside a writer's `writes` that the plan did not protect can be edited or removed. Deletions are listed in the scope evidence. Files that change which tests run, such as a test runner's config, are protected only when the plan lists them. Review changed tests in the integration branch.
-- **Single host.** The owner lease is a file beside the database, so it coordinates processes on one host only. A database shared over a network is not coordinated. A live process that hangs without exiting keeps the lease until it exits, so a standby waits rather than risk a second owner.
-- **Pre-existing:** ordinary sub-agents still call the tool registry directly and do not pass through the consent executor. This change does not alter that path.
+These are inherent to the design or to the data available, not missing features:
+
+- **Weakened tests outside the conventions.** `protectTests` and `protects` make tests untouchable, and the scope evidence calls out changed test files by convention. A test that follows none of the conventions and is not listed can still be edited inside a writer's `writes`. The engine cannot tell a weakened test from a fixed one by itself; a `review` gate can be asked to check.
+- **Review gates are judgements.** They run only after the deterministic gates pass, read only, and fail closed on any unclear answer, but a model decides them.
+- **Quota data.** Dispatch can only hold a provider that reports usage windows through a connected provider account. Backends without usage data (for example a plain OpenAI-compatible endpoint) are limited by the concurrency caps only.
+- **Shared state directories.** The lease coordinates hosts through a file beside the database, so the hosts must share that directory. SQLite itself is not safe on most network file systems; sharing one database across hosts remains unsupported, and the lease only keeps two owners from acting at once.
+- **Process isolation.** Command gates stop their terminal, ACP workers stop their process group, and in-process workers are fenced and abandoned after a stop. A command a worker or gate started with `terminal.run` that ignores Ctrl+C and outlives its terminal is outside the gateway's control.
+- **Code graph freshness.** Code-graph tools read the repository's index, which reflects the checkout it was built from, not the run's integration branch.
 
 ## Extension points
 
 - `WorkspaceProvider` (`workspace.ts`) can be swapped for another isolation strategy.
-- `VerificationRunner` (`orchestrator.ts`) can take new check kinds without touching the state machine.
+- `VerificationRunner` (`orchestrator.ts`) can take new check kinds without touching the state machine. `createWorkflowVerifier` dispatches file, command and review gates.
 - `routeWorkers` (`worker-router.ts`) picks the `SubAgentRunner` per worker kind. A new kind needs a runner that keeps the same report contract, as the ACP runner does.

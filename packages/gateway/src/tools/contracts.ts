@@ -19,6 +19,12 @@ export type NestedAgentEvent =
 
 export interface ToolContext {
   sessionId: string;
+  /**
+   * Session whose consent prompts, approve-all state and session approvals apply,
+   * when it differs from the executing session. Sub-agents run in their own
+   * session but ask for approval in the chat that spawned them.
+   */
+  consentSessionId?: string;
   /** Durable execution identity, separate from the provider session. */
   threadId?: string;
   actionId: string;

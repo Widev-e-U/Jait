@@ -12,6 +12,7 @@ import type { TaskWorker, VerificationGate, VerificationOutcome } from "@jait/sh
 import { boundText, redactSecrets } from "./agent-report.js";
 import type { TaskExecutionInput, TaskExecutor, TaskWorkspace } from "./orchestrator.js";
 import { PROJECT_ROOT_KEY, type ResourceClaims } from "./resources.js";
+import { WORKFLOW_READ_TOOLS, WORKFLOW_WRITE_TOOLS } from "./workflow-tool-guard.js";
 
 const MAX_DEPENDENCY_NOTES = 20;
 const MAX_LISTED_PATHS = 50;
@@ -32,6 +33,10 @@ export interface SubAgentRunRequest {
   worker: TaskWorker;
   /** Isolated workspace for the attempt, or null when the task declares no resources. */
   workspace: TaskWorkspace | null;
+  /** Tools the plan grants an in-process worker. Absent means the file tools for the workspace mode. */
+  tools?: readonly string[];
+  /** Repository checkout root, for repository-wide read tools such as the code graph. */
+  repositoryRoot?: string | null;
   timeoutMs: number;
   recordAgentRef?: (agentRef: string) => void;
   signal: AbortSignal;
@@ -55,6 +60,7 @@ export interface SubAgentRunner {
 /** The prompt carries the task, its access and checks, and the exact report contract. */
 export function buildTaskPrompt(input: TaskExecutionInput): string {
   return [
+    ...describeAgent(input.agent),
     "You are carrying out one task of a larger plan. Do this task and nothing else.",
     "",
     `Task ${input.taskId}: ${input.title}`,
@@ -64,6 +70,7 @@ export function buildTaskPrompt(input: TaskExecutionInput): string {
     ...describeProtects(input.claims),
     describeReads(input.claims),
     describeWorkspace(input.workspace),
+    ...describeTools(input),
     "",
     "Success checks. The orchestrator runs these after you report. You cannot change, skip or claim them:",
     ...input.verification.map(describeGate),
@@ -106,6 +113,8 @@ export class SubAgentTaskExecutor implements TaskExecutor {
       claims: input.claims,
       worker: input.worker,
       workspace: input.workspace,
+      tools: input.tools,
+      repositoryRoot: input.repositoryRoot,
       timeoutMs: input.timeoutSeconds * 1000,
       signal: input.signal,
       recordAgentRef: input.recordAgentRef,
@@ -121,6 +130,29 @@ export class SubAgentTaskExecutor implements TaskExecutor {
 export const unboundSubAgentRunner: SubAgentRunner = {
   run: () => Promise.reject(new Error("no sub-agent runner is bound to plan orchestration")),
 };
+
+/** A saved agent's role and persona, quoted as the owner wrote them. They never widen the task's access. */
+function describeAgent(agent: TaskExecutionInput["agent"]): string[] {
+  if (!agent) return [];
+  const role = agent.role.trim() ? `, ${boundText(agent.role.trim(), MAX_LABEL)}` : "";
+  const lines = [`You are ${boundText(agent.name, MAX_LABEL)}${role}, a saved agent of the owner.`];
+  if (agent.persona.trim()) lines.push(`Your persona, as the owner wrote it: ${boundText(agent.persona.trim(), MAX_NOTE * 2)}`);
+  lines.push("The task's access, checks and report contract below take precedence over the persona.", "");
+  return lines;
+}
+
+/** In-process workers learn which tools they have and how far they reach. ACP agents bring their own. */
+function describeTools(input: TaskExecutionInput): string[] {
+  if (input.worker.kind !== "jait") return [];
+  const tools = input.tools ?? (input.workspace ? (input.workspace.mode === "write" ? WORKFLOW_WRITE_TOOLS : WORKFLOW_READ_TOOLS) : []);
+  if (tools.length === 0) return ["Tools: none. Answer from the task description and the dependency notes."];
+  const lines = [`Tools: ${tools.join(", ")}. Every call is checked against your access and may ask the owner for approval.`];
+  if (tools.includes("terminal.run")) {
+    lines.push("terminal.run runs in your worktree in the foreground. Pass only command and, if needed, timeout.");
+  }
+  if (tools.includes("web.fetch")) lines.push("web.fetch is read-only: GET requests over http or https only.");
+  return lines;
+}
 
 function displayKey(key: string): string {
   return key === PROJECT_ROOT_KEY ? "the whole project" : key;
@@ -153,11 +185,31 @@ function describeWorkspace(workspace: TaskWorkspace | null): string {
   return "Workspace: an isolated git worktree of the project that only you use. Your changes are committed and merged into the run's integration branch after the checks pass. Use project-relative paths.";
 }
 
+function describeCheck(check: VerificationGate["check"]): string {
+  switch (check.kind) {
+    case "artifact":
+      return `a file must exist at ${check.path}`;
+    case "command":
+      return `this command must exit with status 0: ${check.command}`;
+    case "content": {
+      const parts: string[] = [];
+      if (check.contains?.length) parts.push(`contain ${check.contains.map((value) => JSON.stringify(boundText(value, 80))).join(", ")}`);
+      if (check.notContains?.length) parts.push(`not contain ${check.notContains.map((value) => JSON.stringify(boundText(value, 80))).join(", ")}`);
+      if (check.matches) parts.push(`match the regular expression /${boundText(check.matches, 200)}/`);
+      if (check.minBytes !== undefined) parts.push(`have at least ${check.minBytes} bytes`);
+      return `${check.path} must ${parts.join(", ")}`;
+    }
+    case "json":
+      return check.schema
+        ? `${check.path} must be valid JSON matching this schema: ${boundText(JSON.stringify(check.schema), 1000)}`
+        : `${check.path} must be valid JSON`;
+    case "review":
+      return `a reviewer checks ${check.paths?.length ? check.paths.join(", ") : "your work"} against: ${boundText(check.criteria, 1000)}`;
+  }
+}
+
 function describeGate(gate: VerificationGate): string {
-  const check =
-    gate.check.kind === "artifact"
-      ? `a file must exist at ${gate.check.path}`
-      : `this command must exit with status 0: ${gate.check.command}`;
+  const check = describeCheck(gate.check);
   const required = gate.required === false ? "optional" : "required";
   return `- ${gate.id} (${required}): ${boundText(gate.label, MAX_LABEL)}. Check: ${check}.`;
 }

@@ -151,6 +151,36 @@
       "description": "Inspect persisted chat traces owned by the current user."
     },
     {
+      "toolName": "plan.run.list",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "List the user's own plan runs without changing them."
+    },
+    {
+      "toolName": "plan.run.status",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Inspect one of the user's own plan runs without changing it."
+    },
+    {
+      "toolName": "plan.run.attempts",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Read the attempt history of a task in the user's own plan run."
+    },
+    {
+      "toolName": "plan.run.integration",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Compare the user's own plan run review branch with the current branch, read-only."
+    },
+    {
+      "toolName": "plan.template.list",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "List the built-in plan templates without creating anything."
+    },
+    {
       "toolName": "security.results.show",
       "consentLevel": "none",
       "risk": "low",
@@ -362,6 +392,36 @@
       "description": "Inspect persisted chat traces owned by the current user."
     },
     {
+      "toolName": "plan.run.list",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "List the user's own plan runs without changing them."
+    },
+    {
+      "toolName": "plan.run.status",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Inspect one of the user's own plan runs without changing it."
+    },
+    {
+      "toolName": "plan.run.attempts",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Read the attempt history of a task in the user's own plan run."
+    },
+    {
+      "toolName": "plan.run.integration",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Compare the user's own plan run review branch with the current branch, read-only."
+    },
+    {
+      "toolName": "plan.template.list",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "List the built-in plan templates without creating anything."
+    },
+    {
       "toolName": "security.results.show",
       "consentLevel": "none",
       "risk": "low",
@@ -570,6 +630,36 @@
       "consentLevel": "none",
       "risk": "low",
       "description": "Inspect persisted chat traces owned by the current user."
+    },
+    {
+      "toolName": "plan.run.list",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "List the user's own plan runs without changing them."
+    },
+    {
+      "toolName": "plan.run.status",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Inspect one of the user's own plan runs without changing it."
+    },
+    {
+      "toolName": "plan.run.attempts",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Read the attempt history of a task in the user's own plan run."
+    },
+    {
+      "toolName": "plan.run.integration",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Compare the user's own plan run review branch with the current branch, read-only."
+    },
+    {
+      "toolName": "plan.template.list",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "List the built-in plan templates without creating anything."
     },
     {
       "toolName": "security.results.show",

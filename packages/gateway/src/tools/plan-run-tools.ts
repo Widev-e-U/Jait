@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { OrchestrationService } from "../services/orchestration/orchestrator.js";
+import { PLAN_TEMPLATES } from "../services/orchestration/templates.js";
 import type { ToolContext, ToolDefinition, ToolResult } from "./contracts.js";
 
 const id = z.string().min(1).max(200);
@@ -29,8 +30,71 @@ export function createPlanRunTools(service: OrchestrationService): ToolDefinitio
       },
       execute: async (input, context): Promise<ToolResult> => {
         const body = z.object({ planId: id, maxWorkers: z.number().int().min(1).max(8).optional() }).strict().parse(input);
-        return attempt(() => service.createRun(ownerOf(context), body), "Plan run started");
+        // Worker approvals are mirrored into the chat that started the run.
+        return attempt(
+          () => service.createRun(ownerOf(context), { ...body, originSessionId: context.sessionId || undefined }),
+          "Plan run started",
+        );
       },
+    },
+    {
+      ...common,
+      name: "plan.run.integration",
+      description:
+        "Show a run's review branch against your repository's current branch: whether it is already applied, commits ahead, changed files and remaining worktrees.",
+      parameters: { type: "object", properties: { runId }, required: ["runId"] },
+      execute: async (input, context): Promise<ToolResult> => {
+        const body = z.object({ runId: id }).strict().parse(input);
+        return attemptAsync(() => service.getIntegration(ownerOf(context), body.runId), "Review branch");
+      },
+    },
+    {
+      ...common,
+      name: "plan.run.apply",
+      description:
+        "Merge a finished run's review branch into your repository's current branch. The checkout must have no uncommitted changes to tracked files. A conflict aborts the merge and changes nothing. Afterwards the run's clean worktrees are removed unless cleanup is false. A run that did not pass needs allowPartial.",
+      parameters: {
+        type: "object",
+        properties: {
+          runId,
+          allowPartial: { type: "boolean", description: "Apply a run that did not pass, with whatever its review branch holds" },
+          cleanup: { type: "boolean", description: "Remove the run's clean worktrees afterwards (default true)" },
+        },
+        required: ["runId"],
+      },
+      execute: async (input, context): Promise<ToolResult> => {
+        const body = z.object({ runId: id, allowPartial: z.boolean().optional(), cleanup: z.boolean().optional() }).strict().parse(input);
+        return attemptAsync(
+          () => service.applyRun(ownerOf(context), body.runId, { allowPartial: body.allowPartial, cleanup: body.cleanup }),
+          "Review branch applied",
+        );
+      },
+    },
+    {
+      ...common,
+      name: "plan.run.cleanup",
+      description:
+        "Remove a finished run's worktrees that hold no uncommitted changes. Branches stay unless deleteMergedBranches is set; then only branches whose work is already merged are deleted.",
+      parameters: {
+        type: "object",
+        properties: { runId, deleteMergedBranches: { type: "boolean", description: "Also delete workflow branches whose work is merged" } },
+        required: ["runId"],
+      },
+      execute: async (input, context): Promise<ToolResult> => {
+        const body = z.object({ runId: id, deleteMergedBranches: z.boolean().optional() }).strict().parse(input);
+        return attemptAsync(
+          () => service.cleanupRun(ownerOf(context), body.runId, { deleteMergedBranches: body.deleteMergedBranches }),
+          "Run worktrees cleaned up",
+        );
+      },
+    },
+    {
+      ...common,
+      name: "plan.template.list",
+      description:
+        "List the built-in plan templates (code migration, feature with tests, research report, bug fix, docs update) with their parameters. Create a draft from one with plan.create and its template field.",
+      parameters: { type: "object", properties: {} },
+      execute: async (): Promise<ToolResult> => ({ ok: true, message: "Plan templates", data: PLAN_TEMPLATES }),
     },
     {
       ...common,
@@ -135,6 +199,14 @@ function ownerOf(context: ToolContext): string {
 function attempt(work: () => object, message: string): ToolResult {
   try {
     return { ok: true, message, data: work() };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+async function attemptAsync(work: () => Promise<object>, message: string): Promise<ToolResult> {
+  try {
+    return { ok: true, message, data: await work() };
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : String(error) };
   }

@@ -10,23 +10,36 @@ import {
   type InspectionDecision,
   type OrchestrationService,
 } from "../services/orchestration/orchestrator.js";
+import { instantiatePlanTemplate, PLAN_TEMPLATES, PlanTemplateError } from "../services/orchestration/templates.js";
 
 type RunParams = { runId: string };
+
+function sendError(reply: FastifyReply, error: unknown) {
+  if (error instanceof OrchestrationNotFoundError) {
+    return reply.code(404).send({ error: error.message });
+  }
+  if (error instanceof OrchestrationValidationError || error instanceof PlanTemplateError) {
+    return reply.code(400).send({ error: error.message, issues: error.issues });
+  }
+  if (error instanceof OrchestrationConflictError || error instanceof AgentHaltedError) {
+    return reply.code(409).send({ error: error.message });
+  }
+  throw error;
+}
 
 function respond(reply: FastifyReply, operation: () => object, success = 200) {
   try {
     return reply.code(success).send(operation());
   } catch (error) {
-    if (error instanceof OrchestrationNotFoundError) {
-      return reply.code(404).send({ error: error.message });
-    }
-    if (error instanceof OrchestrationValidationError) {
-      return reply.code(400).send({ error: error.message, issues: error.issues });
-    }
-    if (error instanceof OrchestrationConflictError || error instanceof AgentHaltedError) {
-      return reply.code(409).send({ error: error.message });
-    }
-    throw error;
+    return sendError(reply, error);
+  }
+}
+
+async function respondAsync(reply: FastifyReply, operation: () => Promise<object>, success = 200) {
+  try {
+    return reply.code(success).send(await operation());
+  } catch (error) {
+    return sendError(reply, error);
   }
 }
 
@@ -102,5 +115,61 @@ export function registerPlanRunRoutes(app: FastifyInstance, config: AppConfig, o
     const user = await requireAuth(request, reply, config.jwtSecret);
     if (!user) return;
     return respond(reply, () => ({ run: orchestration.resumeRun(user.id, request.params.runId, request.body.decisions) }));
+  });
+
+  app.get<{ Params: RunParams }>("/api/plan-runs/:runId/integration", async (request, reply) => {
+    const user = await requireAuth(request, reply, config.jwtSecret);
+    if (!user) return;
+    return respondAsync(reply, async () => ({ integration: await orchestration.getIntegration(user.id, request.params.runId) }));
+  });
+
+  app.post<{ Params: RunParams; Body: { allowPartial?: boolean; cleanup?: boolean } }>("/api/plan-runs/:runId/apply", {
+    schema: {
+      body: {
+        type: "object",
+        properties: { allowPartial: { type: "boolean" }, cleanup: { type: "boolean" } },
+        additionalProperties: false,
+      },
+    },
+  }, async (request, reply) => {
+    const user = await requireAuth(request, reply, config.jwtSecret);
+    if (!user) return;
+    return respondAsync(reply, async () => ({ applied: await orchestration.applyRun(user.id, request.params.runId, request.body ?? {}) }));
+  });
+
+  app.post<{ Params: RunParams; Body: { deleteMergedBranches?: boolean } }>("/api/plan-runs/:runId/cleanup", {
+    schema: {
+      body: {
+        type: "object",
+        properties: { deleteMergedBranches: { type: "boolean" } },
+        additionalProperties: false,
+      },
+    },
+  }, async (request, reply) => {
+    const user = await requireAuth(request, reply, config.jwtSecret);
+    if (!user) return;
+    return respondAsync(reply, async () => ({ cleanup: await orchestration.cleanupRun(user.id, request.params.runId, request.body ?? {}) }));
+  });
+
+  app.get("/api/plan-templates", async (request, reply) => {
+    const user = await requireAuth(request, reply, config.jwtSecret);
+    if (!user) return;
+    return reply.send({ templates: PLAN_TEMPLATES });
+  });
+
+  app.post<{ Params: { id: string }; Body: { params?: Record<string, string> } }>("/api/plan-templates/:id/instantiate", {
+    schema: {
+      body: {
+        type: "object",
+        properties: {
+          params: { type: "object", additionalProperties: { type: "string", maxLength: 2000 }, maxProperties: 50 },
+        },
+        additionalProperties: false,
+      },
+    },
+  }, async (request, reply) => {
+    const user = await requireAuth(request, reply, config.jwtSecret);
+    if (!user) return;
+    return respond(reply, () => instantiatePlanTemplate(request.params.id, request.body?.params ?? {}));
   });
 }

@@ -2,9 +2,17 @@
  * Plan graph validation: ids, dependencies, cycles, resource claims, gates and
  * limits. Deterministic and free of I/O. Invalid plans never reach the scheduler.
  */
-import { isJaitBackend, JAIT_BACKENDS, ORCHESTRATION_LIMITS } from "@jait/shared";
-import type { TaskWorker, VerificationCheck, VerificationGate } from "@jait/shared/types";
-import { isGlobKey, isNamedResourceKey, normalizeResourceKey, PROJECT_ROOT_KEY, type ResourceClaims } from "./resources.js";
+import { isJaitBackend, JAIT_BACKENDS, ORCHESTRATION_LIMITS, WORKFLOW_TOOL_NAMES } from "@jait/shared";
+import type { ResolvedAgentWorker, TaskWorker, VerificationCheck, VerificationGate } from "@jait/shared/types";
+import { readJsonSchema } from "./json-schema-lite.js";
+import {
+  isGlobKey,
+  isNamedResourceKey,
+  normalizeResourceKey,
+  PROJECT_ROOT_KEY,
+  type ResourceClaims,
+  TEST_PROTECT_GLOBS,
+} from "./resources.js";
 
 export type PlanGraphIssueCode =
   | "invalid_shape"
@@ -27,8 +35,13 @@ export type PlanGraphIssueCode =
   | "invalid_verification"
   | "invalid_workers"
   | "invalid_worker"
+  | "invalid_tools"
+  | "agent_unavailable"
   | "task_not_approved"
   | "workspace_required";
+
+/** A worker as a run stores it: saved agents are resolved to their snapshot when the run starts. */
+export type StoredTaskWorker = Exclude<TaskWorker, { kind: "agent" }> | ResolvedAgentWorker | { kind: "agent"; agentId: string };
 
 export interface PlanGraphIssue {
   code: PlanGraphIssueCode;
@@ -42,7 +55,9 @@ export interface NormalizedPlanTask {
   description: string;
   dependsOn: string[];
   claims: ResourceClaims;
-  worker: TaskWorker;
+  worker: StoredTaskWorker;
+  /** Tools the in-process worker may use. Empty for ACP and check-only tasks. */
+  tools: string[];
   maxAttempts: number;
   timeoutSeconds: number;
   priority: number;
@@ -174,8 +189,106 @@ function readClaims(issues: Issues, taskId: string, raw: unknown): ResourceClaim
       addIssue(issues, "contradictory_resource", taskId, `${key} is listed as both read and write; declare it under writes only`);
     }
   }
-  const protects = readProtects(issues, taskId, raw.protects, writes);
+  let protects = readProtects(issues, taskId, raw.protects, writes);
+  if (raw.protectTests !== undefined && typeof raw.protectTests !== "boolean") {
+    addIssue(issues, "invalid_resource", taskId, "resources.protectTests must be a boolean");
+  } else if (raw.protectTests === true) {
+    if (!writes.some((write) => !isNamedResourceKey(write))) {
+      addIssue(issues, "contradictory_resource", taskId, "resources.protectTests needs at least one path under resources.writes");
+    } else {
+      protects = [...new Set([...protects, ...TEST_PROTECT_GLOBS])];
+    }
+  }
   return protects.length > 0 ? { reads, writes, protects } : { reads, writes };
+}
+
+const MAX_CONTENT_NEEDLES = 20;
+const MAX_NEEDLE = 1000;
+const MAX_PATTERN = 500;
+const MAX_CRITERIA = 2000;
+const MAX_REVIEW_PATHS = 20;
+
+function readFilePath(raw: unknown): string | null {
+  const path = normalizeResourceKey(raw);
+  if (path === null || path === PROJECT_ROOT_KEY || isNamedResourceKey(path) || isGlobKey(path)) return null;
+  return path;
+}
+
+function readNeedles(raw: unknown): string[] | null {
+  if (raw === undefined) return [];
+  if (
+    !Array.isArray(raw)
+    || raw.length > MAX_CONTENT_NEEDLES
+    || raw.some((entry) => typeof entry !== "string" || entry.length === 0 || entry.length > MAX_NEEDLE)
+  ) {
+    return null;
+  }
+  return raw as string[];
+}
+
+function readContentCheck(raw: Record<string, unknown>, invalid: (reason: string) => null): VerificationCheck | null {
+  const path = readFilePath(raw.path);
+  if (!path) return invalid("content path must be a project-relative file");
+  const contains = readNeedles(raw.contains);
+  const notContains = readNeedles(raw.notContains);
+  if (!contains || !notContains) {
+    return invalid(`contains and notContains must be arrays of at most ${MAX_CONTENT_NEEDLES} strings of 1-${MAX_NEEDLE} characters`);
+  }
+  const check: Extract<VerificationCheck, { kind: "content" }> = { kind: "content", path };
+  if (contains.length > 0) check.contains = contains;
+  if (notContains.length > 0) check.notContains = notContains;
+  if (raw.matches !== undefined) {
+    if (typeof raw.matches !== "string" || !raw.matches || raw.matches.length > MAX_PATTERN) {
+      return invalid(`matches must be a regular expression of 1-${MAX_PATTERN} characters`);
+    }
+    try {
+      new RegExp(raw.matches, "m");
+    } catch {
+      return invalid("matches is not a valid regular expression");
+    }
+    check.matches = raw.matches;
+  }
+  if (raw.minBytes !== undefined) {
+    if (typeof raw.minBytes !== "number" || !Number.isInteger(raw.minBytes) || raw.minBytes < 0 || raw.minBytes > 10_000_000) {
+      return invalid("minBytes must be an integer from 0 to 10000000");
+    }
+    check.minBytes = raw.minBytes;
+  }
+  if (!check.contains && !check.notContains && check.matches === undefined && check.minBytes === undefined) {
+    return invalid("content gates need contains, notContains, matches or minBytes");
+  }
+  return check;
+}
+
+function readReviewCheck(raw: Record<string, unknown>, invalid: (reason: string) => null): VerificationCheck | null {
+  const criteria = typeof raw.criteria === "string" ? raw.criteria.trim() : "";
+  if (!criteria || criteria.length > MAX_CRITERIA) return invalid(`review criteria must be 1-${MAX_CRITERIA} characters`);
+  const check: Extract<VerificationCheck, { kind: "review" }> = { kind: "review", criteria };
+  if (raw.paths !== undefined) {
+    if (!Array.isArray(raw.paths) || raw.paths.length === 0 || raw.paths.length > MAX_REVIEW_PATHS) {
+      return invalid(`review paths must list 1-${MAX_REVIEW_PATHS} project-relative paths`);
+    }
+    const paths: string[] = [];
+    for (const entry of raw.paths) {
+      const key = normalizeResourceKey(entry);
+      if (key === null || isNamedResourceKey(key) || isGlobKey(key)) return invalid(`review path ${describeEntry(entry)} is not a safe project path`);
+      paths.push(key);
+    }
+    check.paths = [...new Set(paths)];
+  }
+  const { model, backend } = raw;
+  if (model !== undefined) {
+    if (typeof model !== "string" || model.length > MAX_WORKER_MODEL || !WORKER_MODEL.test(model)) {
+      return invalid(`review model must be a model name of 1-${MAX_WORKER_MODEL} printable characters without spaces`);
+    }
+    check.model = model;
+  }
+  if (backend !== undefined) {
+    if (model === undefined) return invalid("review backend needs a model");
+    if (!isJaitBackend(backend)) return invalid(`review backend must be one of: ${JAIT_BACKENDS.join(", ")}`);
+    check.backend = backend;
+  }
+  return check;
 }
 
 function readCheck(issues: Issues, taskId: string, gateId: string, raw: unknown): VerificationCheck | null {
@@ -201,7 +314,17 @@ function readCheck(issues: Issues, taskId: string, gateId: string, raw: unknown)
     }
     return { kind: "artifact", path };
   }
-  return invalid('kind must be "command" or "artifact"');
+  if (raw.kind === "content") return readContentCheck(raw, invalid);
+  if (raw.kind === "json") {
+    const path = readFilePath(raw.path);
+    if (!path) return invalid("json path must be a project-relative file");
+    if (raw.schema === undefined) return { kind: "json", path };
+    const schema = readJsonSchema(raw.schema);
+    if (!schema.ok) return invalid(schema.reason);
+    return { kind: "json", path, schema: schema.schema };
+  }
+  if (raw.kind === "review") return readReviewCheck(raw, invalid);
+  return invalid('kind must be "command", "artifact", "content", "json" or "review"');
 }
 
 function readGates(issues: Issues, taskId: string, raw: unknown): VerificationGate[] {
@@ -252,7 +375,9 @@ const WORKER_MODEL = /^[\x21-\x7E]+$/;
  * A Jait worker may name its model and backend. An ACP worker needs declared
  * writes, so its changes always land in an isolated worktree and pass the scope gate.
  */
-function readWorker(issues: Issues, taskId: string, raw: unknown, claims: ResourceClaims): TaskWorker {
+const AGENT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/;
+
+function readWorker(issues: Issues, taskId: string, raw: unknown, claims: ResourceClaims): StoredTaskWorker {
   if (raw === undefined) return JAIT_WORKER;
   const invalid = (reason: string): TaskWorker => {
     addIssue(issues, "invalid_worker", taskId, `worker ${reason}`);
@@ -260,7 +385,16 @@ function readWorker(issues: Issues, taskId: string, raw: unknown, claims: Resour
   };
   if (!isRecord(raw)) return invalid("must be an object with a kind");
   if (raw.kind === "jait") return readJaitWorker(raw, invalid);
-  if (raw.kind !== "acp") return invalid('kind must be "jait" or "acp"');
+  if (raw.kind === "none") {
+    if (claims.writes.length > 0) return invalid("none runs no agent, so it cannot declare writes; use reads for the files its gates check");
+    return { kind: "none" };
+  }
+  if (raw.kind === "agent") {
+    const agentId = typeof raw.agentId === "string" ? raw.agentId : "";
+    if (!AGENT_ID.test(agentId)) return invalid("agentId must be a saved agent id from the Agents page");
+    return { kind: "agent", agentId };
+  }
+  if (raw.kind !== "acp") return invalid('kind must be "jait", "acp", "agent" or "none"');
   const providerId = typeof raw.providerId === "string" ? raw.providerId : "";
   if (!WORKER_PROVIDER_ID.test(providerId)) {
     return invalid('providerId must be an ACP provider id of letters, digits, ".", "_" or "-" (max 64)');
@@ -268,7 +402,11 @@ function readWorker(issues: Issues, taskId: string, raw: unknown, claims: Resour
   if (claims.writes.length === 0) {
     return invalid("acp needs declared writes, so the agent works in an isolated worktree");
   }
-  return { kind: "acp", providerId };
+  if (raw.model === undefined) return { kind: "acp", providerId };
+  if (typeof raw.model !== "string" || raw.model.length > MAX_WORKER_MODEL || !WORKER_MODEL.test(raw.model)) {
+    return invalid(`model must be a model name of 1-${MAX_WORKER_MODEL} printable characters without spaces`);
+  }
+  return { kind: "acp", providerId, model: raw.model };
 }
 
 function readJaitWorker(raw: Record<string, unknown>, invalid: (reason: string) => TaskWorker): TaskWorker {
@@ -280,6 +418,50 @@ function readJaitWorker(raw: Record<string, unknown>, invalid: (reason: string) 
   if (backend === undefined) return { kind: "jait", model };
   if (!isJaitBackend(backend)) return invalid(`backend must be one of: ${JAIT_BACKENDS.join(", ")}`);
   return { kind: "jait", backend, model };
+}
+
+const WORKFLOW_TOOLS = new Set<string>(WORKFLOW_TOOL_NAMES);
+const PATH_READ_TOOLS = new Set(["file.read", "file.list", "file.stat", "search"]);
+const PATH_WRITE_TOOLS = new Set(["file.write", "file.patch", "terminal.run"]);
+
+function hasPathClaim(keys: readonly string[]): boolean {
+  return keys.some((key) => !isNamedResourceKey(key));
+}
+
+/** The file tools for the task's access, used when a plan does not list tools. */
+export function defaultWorkflowTools(claims: ResourceClaims): string[] {
+  if (hasPathClaim(claims.writes)) return ["file.read", "file.list", "file.write", "file.patch"];
+  if (hasPathClaim(claims.reads)) return ["file.read", "file.list"];
+  return [];
+}
+
+/**
+ * Tools the plan grants the task's worker. File and search tools need declared
+ * paths, and writing tools need declared writes, so every call stays inside the
+ * task's workspace. ACP agents and check-only tasks take no tool list.
+ */
+function readTools(issues: Issues, taskId: string, raw: unknown, claims: ResourceClaims, worker: StoredTaskWorker): string[] {
+  const runsInProcess = worker.kind === "jait" || worker.kind === "agent";
+  if (raw === undefined) return runsInProcess ? defaultWorkflowTools(claims) : [];
+  if (!runsInProcess) {
+    addIssue(issues, "invalid_tools", taskId, `tools cannot be set for a ${worker.kind} worker`);
+    return [];
+  }
+  if (!Array.isArray(raw) || raw.length > WORKFLOW_TOOLS.size || raw.some((entry) => typeof entry !== "string")) {
+    addIssue(issues, "invalid_tools", taskId, `tools must be an array of tool names from: ${WORKFLOW_TOOL_NAMES.join(", ")}`);
+    return [];
+  }
+  const tools = [...new Set(raw as string[])];
+  for (const tool of tools) {
+    if (!WORKFLOW_TOOLS.has(tool)) {
+      addIssue(issues, "invalid_tools", taskId, `tool ${describeEntry(tool)} is not available to workflow workers`);
+    } else if (PATH_WRITE_TOOLS.has(tool) && !hasPathClaim(claims.writes)) {
+      addIssue(issues, "invalid_tools", taskId, `${tool} needs a path under resources.writes, so it only runs in the task's own worktree`);
+    } else if (PATH_READ_TOOLS.has(tool) && !hasPathClaim(claims.reads) && !hasPathClaim(claims.writes)) {
+      addIssue(issues, "invalid_tools", taskId, `${tool} needs a declared read or write path`);
+    }
+  }
+  return tools;
 }
 
 function findCycle(tasks: readonly NormalizedPlanTask[], done: ReadonlySet<string>): string[] {
@@ -368,13 +550,15 @@ export function validatePlanGraph(input: unknown): PlanGraphResult {
       addIssue(issues, "invalid_description", id, `description must be at most ${MAX_DESCRIPTION} characters`);
     }
     const claims = readClaims(issues, id, raw.resources);
+    const worker = readWorker(issues, id, raw.worker, claims);
     tasks.push({
       id,
       title,
       description,
       dependsOn: readDependencies(issues, id, raw.dependsOn),
       claims,
-      worker: readWorker(issues, id, raw.worker, claims),
+      worker,
+      tools: readTools(issues, id, raw.tools, claims, worker),
       maxAttempts: readInteger(
         issues, id, raw.maxAttempts, ORCHESTRATION_LIMITS.defaultAttempts,
         { min: ORCHESTRATION_LIMITS.minAttempts, max: ORCHESTRATION_LIMITS.maxAttempts }, "invalid_attempts", "maxAttempts",

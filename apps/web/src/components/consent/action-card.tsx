@@ -128,9 +128,10 @@ export function useConsentQueue(sessionId?: string | null) {
         const msg = JSON.parse(event.data) as { type: string; payload: unknown }
 
         if (msg.type === 'consent.required') {
-          const request = msg.payload as ConsentRequestInfo
+          const request = msg.payload as ConsentRequestInfo & { originSessionId?: string }
           const currentSessionId = sessionIdRef.current
-          if (!currentSessionId || request.sessionId === currentSessionId) {
+          // Plan-run worker approvals also appear in the chat that started the run.
+          if (!currentSessionId || request.sessionId === currentSessionId || request.originSessionId === currentSessionId) {
             setQueue((prev) => [...prev, request])
           }
         }

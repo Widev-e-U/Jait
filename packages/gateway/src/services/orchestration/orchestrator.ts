@@ -14,7 +14,9 @@ import type {
   OrchestrationTaskView,
   VerificationCheck,
   VerificationGate,
+  OrchestrationIntegrationView,
   OrchestrationPendingApproval,
+  ResolvedAgentWorker,
   TaskWorker,
   VerificationOutcome,
 } from "@jait/shared/types";
@@ -24,12 +26,19 @@ import { automationPlans } from "../../db/schema.js";
 import { uuidv7 } from "../../db/uuidv7.js";
 import { AgentHaltedError } from "../agent-control.js";
 import { boundText, parseAgentTaskReport, redactSecrets } from "./agent-report.js";
-import { type NormalizedPlanTask, type PlanGraphIssue, validatePlanGraph } from "./dag.js";
+import {
+  defaultWorkflowTools,
+  type NormalizedPlanTask,
+  type PlanGraphIssue,
+  type StoredTaskWorker,
+  validatePlanGraph,
+} from "./dag.js";
 import type { OrchestrationLease } from "./process-lease.js";
-import type { ResourceClaims } from "./resources.js";
+import { looksLikeTestPath, type ResourceClaims } from "./resources.js";
 import { computeDependencyChanges, type SchedulableTask, selectDispatch } from "./scheduler.js";
 import { type AttemptOutcome, type NewTask, OrchestrationStore, type RunRow, type TaskRow } from "./store.js";
 import {
+  integrationBranchName,
   type ScopeResult,
   WorkflowWorkspaces,
   type WorkspaceProvider,
@@ -58,8 +67,14 @@ export interface TaskExecutionInput {
   title: string;
   description: string;
   claims: ResourceClaims;
-  /** Which worker carries the attempt. */
+  /** Which worker carries the attempt. A saved agent appears here as its resolved base worker. */
   worker: TaskWorker;
+  /** The saved agent behind the worker, when the task names one. Its persona shapes the prompt. */
+  agent?: ResolvedAgentWorker | null;
+  /** Tools the plan grants an in-process worker. Absent means the file tools for the workspace mode. */
+  tools?: string[];
+  /** Root of the run's repository checkout, for repository-wide read tools such as the code graph. */
+  repositoryRoot?: string | null;
   /** Success criteria. The agent can read them; only the orchestrator runs them. */
   verification: VerificationGate[];
   /** Validated results of the passed dependencies. */
@@ -92,6 +107,10 @@ export interface VerificationRunInput {
   attemptId: string;
   /** Workspace the gate runs in (worktree path), or null for the repository root. */
   workspacePath: string | null;
+  /** The task, for judgement gates that review the work against its intent. */
+  task?: { title: string; description: string };
+  /** The validated report of the attempt, as data for judgement gates. */
+  report?: AgentTaskReport | null;
   signal: AbortSignal;
 }
 
@@ -140,6 +159,21 @@ export interface OrchestrationServiceOptions {
   leaseRetryMs?: number;
   /** Reports ownership changes, for logs. */
   onOwnership?: (event: OwnershipEvent) => void;
+  /**
+   * Resolves a saved agent of the owner for `worker: { kind: "agent" }`. Returns an
+   * error string when the agent is missing, paused or unusable. Without it, plans
+   * naming saved agents are refused.
+   */
+  resolveAgent?: (userId: string, agentId: string) => ResolvedAgentWorker | string;
+  /**
+   * Whether the owner's provider can take another attempt now, for example because
+   * its reported quota window is not exhausted. A ready task waits while this is false.
+   */
+  providerAvailable?: (userId: string, providerKey: string) => boolean;
+  /** Days after a run finishes before its clean worktrees are removed. Zero disables the sweep. Default 14. */
+  worktreeRetentionDays?: number;
+  /** How often the retention sweep runs. Zero disables the timer (tests call sweepWorktrees). Default 6 hours. */
+  worktreeSweepMs?: number;
 }
 
 export interface OwnershipEvent {
@@ -157,6 +191,32 @@ export interface CreateRunInput {
   /** Ad-hoc tasks, used when no planId is given. Validated like plan tasks. */
   tasks?: unknown;
   maxWorkers?: number;
+  /** The chat that starts the run. Worker approvals are mirrored there. */
+  originSessionId?: string;
+}
+
+export interface ApplyRunInput {
+  /** Apply a run that did not pass, with whatever its review branch holds. */
+  allowPartial?: boolean;
+  /** Remove the run's clean worktrees after a successful apply. Default true. */
+  cleanup?: boolean;
+}
+
+export interface ApplyRunResult {
+  runId: string;
+  branch: string;
+  targetBranch: string;
+  /** False when the target already contained the review branch. */
+  merged: boolean;
+  head: string;
+  cleanup: CleanupResult | null;
+}
+
+export interface CleanupResult {
+  removed: string[];
+  /** Worktrees kept because they hold uncommitted changes. */
+  kept: string[];
+  deletedBranches: string[];
 }
 
 export interface InspectionDecision {
@@ -190,6 +250,8 @@ export class OrchestrationConflictError extends Error {
 interface RunDefinition {
   order: string[];
   tasks: NormalizedPlanTask[];
+  /** Chat that started the run, where worker approvals are mirrored. */
+  originSessionId?: string | null;
 }
 
 interface ActiveAttempt {
@@ -211,6 +273,9 @@ const MAX_RESYNC_ROUNDS = 2;
 const DEFAULT_GLOBAL_WORKERS = 4;
 const DEFAULT_USER_WORKERS = 4;
 const DEFAULT_PROVIDER_WORKERS = 2;
+const DEFAULT_RETENTION_DAYS = 14;
+const DEFAULT_SWEEP_MS = 6 * 60 * 60 * 1000;
+const QUOTA_RETRY_MS = 60_000;
 const TIMEOUT_REASON = "attempt timed out; outcome unknown, not retried automatically";
 const HALT_REASON = "stopped by agent halt; outcome unknown, not retried automatically";
 const SHUTDOWN_REASON = "gateway shutting down; outcome unknown, not retried automatically";
@@ -230,6 +295,18 @@ function listPaths(paths: readonly string[]): string {
 /** Deleted files for the scope evidence, or an empty string when nothing was deleted. */
 function listDeleted(deleted: readonly string[] | undefined): string {
   return deleted && deleted.length > 0 ? `; deleted: ${listPaths(deleted)}` : "";
+}
+
+/**
+ * Test files and test-runner configs the task changed or deleted, by naming
+ * convention, so a reviewer sees them even when the plan did not protect them.
+ */
+function listTestChanges(scope: ScopeResult): string {
+  const tests = scope.changed.filter(looksLikeTestPath);
+  if (tests.length === 0) return "";
+  const deleted = new Set(scope.deleted ?? []);
+  const removed = tests.filter((path) => deleted.has(path));
+  return `; review test changes: ${listPaths(tests)}${removed.length > 0 ? ` (deleted: ${listPaths(removed)})` : ""}`;
 }
 
 /** Why a scope check failed: paths outside the writes and changes to protected paths. */
@@ -262,18 +339,55 @@ export function workflowRunIdOf(sessionId: string): string | null {
 
 function parseDefinition(raw: string): RunDefinition {
   const parsed = JSON.parse(raw) as Omit<RunDefinition, "tasks"> & {
-    tasks: Array<Omit<NormalizedPlanTask, "worker"> & { worker?: TaskWorker }>;
+    tasks: Array<Omit<NormalizedPlanTask, "worker" | "tools"> & { worker?: StoredTaskWorker; tools?: string[] }>;
   };
   // Runs stored before ACP workers existed have no worker field and ran in-process.
+  // Runs stored before plans could list tools used the file tools for their access.
   return {
     ...parsed,
-    tasks: parsed.tasks.map((task) => ({ ...task, worker: task.worker ?? { kind: "jait" } })),
+    originSessionId: parsed.originSessionId ?? null,
+    tasks: parsed.tasks.map((task) => {
+      const worker = task.worker ?? { kind: "jait" as const };
+      const inProcess = worker.kind === "jait" || (worker.kind === "agent" && "base" in worker && worker.base.kind === "jait");
+      return { ...task, worker, tools: task.tools ?? (inProcess ? defaultWorkflowTools(task.claims) : []) };
+    }),
   };
 }
 
+/** The worker that actually carries the attempt: a saved agent runs on its resolved base worker. */
+export function effectiveWorker(worker: StoredTaskWorker): TaskWorker {
+  if (worker.kind === "agent") return "base" in worker ? worker.base : worker;
+  return worker;
+}
+
+/** Short label for views: `jait`, `jait:<model>`, `acp:<provider>`, `agent:<name>` or `none`. */
+export function workerLabel(worker: StoredTaskWorker): string {
+  switch (worker.kind) {
+    case "jait":
+      return worker.model ? `jait:${worker.model}` : "jait";
+    case "acp":
+      return `acp:${worker.providerId}`;
+    case "agent":
+      return "name" in worker ? `agent:${worker.name}` : `agent:${worker.agentId}`;
+    default:
+      return "none";
+  }
+}
+
+const CHECK_PROVIDER_KEY = "check";
+
 /** In-process tasks share the owner's provider key. Each ACP provider has its own, so its cap is separate. */
-function workerProviderKey(worker: TaskWorker, ownerKey: string): string {
-  return worker.kind === "acp" ? `acp:${worker.providerId}` : ownerKey;
+function workerProviderKey(worker: StoredTaskWorker, ownerKey: string): string {
+  const effective = effectiveWorker(worker);
+  if (effective.kind === "none") return CHECK_PROVIDER_KEY;
+  if (effective.kind === "acp") return `acp:${effective.providerId}`;
+  // A task that names its Jait backend uses that backend's budget, not the owner's default.
+  return effective.kind === "jait" && effective.model && effective.backend ? `jait:${effective.backend}` : ownerKey;
+}
+
+/** Deterministic gates run first; judgement (review) gates run only once those pass. */
+function isReviewGate(gate: VerificationGate): boolean {
+  return gate.check.kind === "review";
 }
 
 function parseStored<T>(raw: string | null): T | null {
@@ -350,6 +464,9 @@ export class OrchestrationService {
   /** Whether this process owns the database's plan state. A standby process only reads it. */
   private owns: boolean;
   private standbyTimer: ReturnType<typeof setInterval> | undefined;
+  private sweepTimer: ReturnType<typeof setInterval> | undefined;
+  private quotaRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  private heartbeatTimer: ReturnType<typeof setInterval> | undefined;
 
   constructor(private readonly options: OrchestrationServiceOptions) {
     this.lease = options.lease;
@@ -373,8 +490,13 @@ export class OrchestrationService {
     const source = this.resolveSource(userId, input);
     const graph = validatePlanGraph(source.tasks);
     if (!graph.ok) throw new OrchestrationValidationError(graph.issues);
-    // Tasks with resources work in git worktrees, so they need a repository. Refuse before anything is persisted.
-    if (graph.tasks.some((task) => task.claims.writes.length > 0 || task.claims.reads.length > 0)) {
+    const tasks = this.resolveAgents(userId, graph.tasks);
+    // Tasks with resources work in git worktrees, and code-graph tools read the repository's graph,
+    // so both need a repository. Refuse before anything is persisted.
+    if (tasks.some((task) =>
+      task.claims.writes.length > 0
+      || task.claims.reads.length > 0
+      || task.tools.some((tool) => tool.startsWith("codegraph.")))) {
       try {
         this.workspaces.assertRunHost(userId, source.repoId);
       } catch (error) {
@@ -385,7 +507,8 @@ export class OrchestrationService {
     }
     const maxWorkers = readWorkers(input.maxWorkers);
     const runId = uuidv7();
-    const definition: RunDefinition = { order: graph.order, tasks: graph.tasks };
+    const originSessionId = input.originSessionId?.trim() || null;
+    const definition: RunDefinition = { order: graph.order, tasks, originSessionId };
     this.store.insertRun(
       {
         id: runId,
@@ -397,10 +520,147 @@ export class OrchestrationService {
         definition: JSON.stringify(definition),
         createdAt: this.nowIso(),
       },
-      graph.tasks.map((task): NewTask => ({ taskId: task.id, state: task.dependsOn.length === 0 ? "ready" : "pending" })),
+      tasks.map((task): NewTask => ({ taskId: task.id, state: task.dependsOn.length === 0 ? "ready" : "pending" })),
     );
     this.pump(runId);
     return this.toView(this.requireRunRow(userId, runId));
+  }
+
+  /**
+   * Replaces each saved-agent worker with the owner's agent snapshot. A missing or
+   * paused agent refuses the run. An agent on an ACP provider must declare writes,
+   * like any ACP task, and brings its own tools. A Jait agent keeps the plan's tools,
+   * narrowed by the profile's allowed tools when it lists any.
+   */
+  private resolveAgents(userId: string, tasks: NormalizedPlanTask[]): NormalizedPlanTask[] {
+    const issues: PlanGraphIssue[] = [];
+    const resolved = tasks.map((task) => {
+      if (task.worker.kind !== "agent") return task;
+      const agentId = task.worker.agentId;
+      const agent = this.options.resolveAgent?.(userId, agentId) ?? "saved agents are not available to plan runs here";
+      if (typeof agent === "string") {
+        issues.push({ code: "agent_unavailable", taskId: task.id, message: `agent ${agentId}: ${agent}` });
+        return task;
+      }
+      if (agent.base.kind === "acp") {
+        if (task.claims.writes.length === 0) {
+          issues.push({
+            code: "invalid_worker",
+            taskId: task.id,
+            message: `agent ${agent.name} runs on ACP provider ${agent.base.providerId}, which needs declared writes`,
+          });
+        }
+        return { ...task, worker: agent, tools: [] };
+      }
+      const allowed = new Set(agent.allowedTools);
+      const tools = allowed.size === 0 ? task.tools : task.tools.filter((tool) => allowed.has(tool));
+      return { ...task, worker: agent, tools };
+    });
+    if (issues.length > 0) throw new OrchestrationValidationError(issues);
+    return resolved;
+  }
+
+  /**
+   * The chat that started the run behind a worker session, or null. Worker
+   * approvals are mirrored there; the owner check stays with ownerOfWorkflowSession.
+   */
+  originSessionOfWorkflowSession(sessionId: string): string | null {
+    const runId = workflowRunIdOf(sessionId);
+    if (runId === null) return null;
+    const run = this.store.getRun(runId);
+    if (!run) return null;
+    try {
+      return parseDefinition(run.definition).originSessionId ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The run's review branch against the repository's current branch. */
+  async getIntegration(userId: string, runId: string): Promise<OrchestrationIntegrationView> {
+    const run = this.requireRunRow(userId, runId);
+    if (!this.workspaces.integrationStatus) {
+      throw new OrchestrationConflictError("this gateway cannot inspect workflow branches");
+    }
+    return this.workspaces.integrationStatus({ userId, repoId: run.repoId, runId });
+  }
+
+  /**
+   * Merges the run's review branch into the repository's current branch. The owner
+   * starts it explicitly; nothing applies a run on its own. The checkout must have no
+   * tracked changes, and a conflict aborts the merge and leaves the checkout as it was.
+   */
+  async applyRun(userId: string, runId: string, input: ApplyRunInput = {}): Promise<ApplyRunResult> {
+    this.assertOwnership();
+    const run = this.requireRunRow(userId, runId);
+    if (!this.workspaces.apply) throw new OrchestrationConflictError("this gateway cannot apply workflow branches");
+    if (run.status === "running" || run.status === "interrupted" || this.inFlightTaskIds(runId).size > 0) {
+      throw new OrchestrationConflictError(`run is ${run.status}; apply it once it has finished`);
+    }
+    if (run.status !== "passed" && input.allowPartial !== true) {
+      throw new OrchestrationConflictError(`run is ${run.status}; set allowPartial to apply what its review branch holds`);
+    }
+    const ref = { userId, repoId: run.repoId, runId };
+    let result: { branch: string; targetBranch: string; merged: boolean; head: string };
+    try {
+      result = await this.serialize(runId, () => this.workspaces.apply!(ref));
+    } catch (error) {
+      if (error instanceof WorkspaceConflictError) {
+        throw new OrchestrationConflictError(
+          `applying the review branch conflicts in ${error.files.length} file(s): ${error.files.slice(0, 20).join(", ")}; the checkout is unchanged`,
+        );
+      }
+      if (error instanceof WorkspaceError) throw new OrchestrationConflictError(error.message);
+      throw error;
+    }
+    const cleanup = input.cleanup === false || !this.workspaces.cleanup
+      ? null
+      : await this.serialize(runId, () => this.workspaces.cleanup!(ref, { deleteMergedBranches: false }));
+    return { runId, ...result, cleanup };
+  }
+
+  /**
+   * Removes the run's worktrees that hold no uncommitted changes. Branches stay, so
+   * the work remains reviewable. With deleteMergedBranches, task branches already
+   * merged into the review branch are deleted too, and the review branch once the
+   * current branch contains it.
+   */
+  async cleanupRun(userId: string, runId: string, options: { deleteMergedBranches?: boolean } = {}): Promise<CleanupResult> {
+    this.assertOwnership();
+    const run = this.requireRunRow(userId, runId);
+    if (!this.workspaces.cleanup) throw new OrchestrationConflictError("this gateway cannot clean workflow worktrees");
+    if (!this.isFinalRun(run) || this.inFlightTaskIds(runId).size > 0) {
+      throw new OrchestrationConflictError(`run is ${run.status}; clean it up once it has finished or been cancelled`);
+    }
+    return this.serialize(runId, () =>
+      this.workspaces.cleanup!({ userId, repoId: run.repoId, runId }, { deleteMergedBranches: options.deleteMergedBranches === true }));
+  }
+
+  /**
+   * Retention sweep: removes clean worktrees of runs that finished more than the
+   * retention period ago. Dirty worktrees and every branch are kept. Returns the
+   * number of worktrees removed.
+   */
+  async sweepWorktrees(): Promise<number> {
+    const days = this.options.worktreeRetentionDays ?? DEFAULT_RETENTION_DAYS;
+    if (!this.owns || this.closing || days <= 0 || !this.workspaces.cleanup) return 0;
+    const cutoff = new Date(this.clock().getTime() - days * 86_400_000).toISOString();
+    let removed = 0;
+    for (const run of this.store.listFinishedRunsBefore(cutoff)) {
+      if (this.inFlightTaskIds(run.id).size > 0) continue;
+      try {
+        const result = await this.serialize(run.id, () =>
+          this.workspaces.cleanup!({ userId: run.userId, repoId: run.repoId, runId: run.id }, { deleteMergedBranches: false }));
+        removed += result.removed.length;
+      } catch {
+        // A repository that moved or vanished keeps its worktrees for manual review.
+      }
+    }
+    return removed;
+  }
+
+  private isFinalRun(run: RunRow): boolean {
+    return run.status === "passed" || run.status === "failed" || run.status === "cancelled";
   }
 
   getRun(userId: string, runId: string): OrchestrationRunView {
@@ -556,7 +816,21 @@ export class OrchestrationService {
     const now = this.nowIso();
     const recovered = this.store.recoverActiveAttempts({ reason: RESTART_REASON, now });
     this.store.pauseNonFinalRuns(now);
+    this.startSweep();
     return recovered.length;
+  }
+
+  /** Starts the worktree retention sweep for the owner: once now, then on the interval. */
+  private startSweep(): void {
+    if (this.sweepTimer || this.closing) return;
+    const intervalMs = this.options.worktreeSweepMs ?? DEFAULT_SWEEP_MS;
+    if (intervalMs <= 0) return;
+    const sweep = () => {
+      void this.sweepWorktrees().catch(() => undefined);
+    };
+    setTimeout(sweep, 0).unref?.();
+    this.sweepTimer = setInterval(sweep, intervalMs);
+    this.sweepTimer.unref?.();
   }
 
   /** Whether this process owns the database's plan state. A standby process can read runs but cannot change them. */
@@ -602,6 +876,11 @@ export class OrchestrationService {
     if (!this.closing) {
       this.closing = true;
       this.stopStandby();
+      if (this.sweepTimer) clearInterval(this.sweepTimer);
+      this.sweepTimer = undefined;
+      if (this.quotaRetryTimer) clearTimeout(this.quotaRetryTimer);
+      this.quotaRetryTimer = undefined;
+      this.stopHeartbeat();
       if (this.owns) {
         this.store.pauseNonFinalRuns(this.nowIso());
         for (const attempt of this.active.values()) this.abortAttempt(attempt, "shutdown");
@@ -617,6 +896,62 @@ export class OrchestrationService {
   private becomeOwner(): void {
     this.owns = true;
     this.stopStandby();
+    this.startHeartbeat();
+  }
+
+  /** Renews the lease while this process owns it, and steps down the moment another process holds it. */
+  private startHeartbeat(): void {
+    if (this.heartbeatTimer || !this.lease?.renew) return;
+    const intervalMs = this.lease.heartbeatMs ?? 5_000;
+    if (intervalMs <= 0) return;
+    this.heartbeatTimer = setInterval(() => {
+      if (!this.owns || this.closing) return;
+      let renewed = false;
+      try {
+        renewed = this.lease?.renew?.() ?? true;
+      } catch {
+        renewed = false;
+      }
+      if (!renewed) this.loseOwnership("another gateway process took over the lease");
+    }, intervalMs);
+    this.heartbeatTimer.unref?.();
+  }
+
+  private stopHeartbeat(): void {
+    if (!this.heartbeatTimer) return;
+    clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = undefined;
+  }
+
+  /**
+   * Fencing: this process no longer holds the lease, so it stops its attempts
+   * without recording anything (the new owner recovered them) and stands by.
+   */
+  private loseOwnership(reason: string): void {
+    if (!this.owns) return;
+    this.owns = false;
+    this.stopHeartbeat();
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
+    this.sweepTimer = undefined;
+    for (const attempt of this.active.values()) {
+      if (!attempt.controller.signal.aborted) attempt.controller.abort(new Error("ownership lost"));
+    }
+    this.options.onOwnership?.({ owner: false, reason });
+    this.startStandby();
+  }
+
+  /** Before dispatching, confirm the lease file still names this process. */
+  private stillOwns(): boolean {
+    if (!this.owns) return false;
+    if (!this.lease?.holds) return true;
+    let holds = true;
+    try {
+      holds = this.lease.holds();
+    } catch {
+      holds = false;
+    }
+    if (!holds) this.loseOwnership("the lease file names another gateway process");
+    return holds;
   }
 
   private startStandby(): void {
@@ -658,7 +993,7 @@ export class OrchestrationService {
   // ── Dispatch ───────────────────────────────────────────────────────
 
   private pump(runId: string): void {
-    if (this.closing || !this.owns) return;
+    if (this.closing || !this.stillOwns()) return;
     const run = this.store.getRun(runId);
     if (!run || run.status !== "running" || run.paused) return;
     const definition = parseDefinition(run.definition);
@@ -788,6 +1123,19 @@ export class OrchestrationService {
       return;
     }
     if (attempt.controller.signal.aborted) return;
+    if (def.worker.kind === "none") {
+      // A check-only task has no agent. Its gates are the whole task.
+      await this.handleReport(attempt, def, {
+        taskId: attempt.taskId,
+        attemptId: attempt.attemptId,
+        status: "completed",
+        summary: "check-only task: no agent ran; the gates decide",
+        changedFiles: [],
+        artifacts: [],
+        followUps: [],
+      }, workspace);
+      return;
+    }
     let raw: unknown;
     try {
       raw = await this.options.executor.execute(this.buildInput(attempt, def, workspace));
@@ -884,8 +1232,25 @@ export class OrchestrationService {
         return "done";
       }
     }
-    for (const gate of def.verification) {
-      const verdict = await this.runGate(attempt, gate, workspace?.path ?? null);
+    // Deterministic gates first. Judgement (review) gates run only when no required deterministic gate failed.
+    const deterministic = def.verification.filter((gate) => !isReviewGate(gate));
+    const reviews = def.verification.filter(isReviewGate);
+    for (const gate of deterministic) {
+      const verdict = await this.runGate(attempt, def, gate, workspace?.path ?? null, report);
+      if (attempt.controller.signal.aborted) return "done";
+      outcomes.push({
+        gateId: gate.id,
+        label: gate.label,
+        required: gate.required !== false,
+        passed: verdict.passed,
+        detail: verdict.detail,
+      });
+    }
+    const deterministicFailed = outcomes.some((outcome) => outcome.required && !outcome.passed);
+    for (const gate of reviews) {
+      const verdict = deterministicFailed
+        ? { passed: false, detail: "not run: a required deterministic gate failed first" }
+        : await this.runGate(attempt, def, gate, workspace?.path ?? null, report);
       if (attempt.controller.signal.aborted) return "done";
       outcomes.push({
         gateId: gate.id,
@@ -915,8 +1280,10 @@ export class OrchestrationService {
 
   private async runGate(
     attempt: ActiveAttempt,
+    def: NormalizedPlanTask,
     gate: VerificationGate,
     workspacePath: string | null,
+    report: AgentTaskReport,
   ): Promise<{ passed: boolean; detail: string }> {
     try {
       const run = this.requireRunRow(attempt.userId, attempt.runId);
@@ -931,6 +1298,8 @@ export class OrchestrationService {
         taskId: attempt.taskId,
         attemptId: attempt.attemptId,
         workspacePath,
+        task: { title: def.title, description: def.description },
+        report,
         signal: attempt.controller.signal,
       });
       return { passed: verdict.passed === true, detail: boundText(redactSecrets(String(verdict.detail)), MAX_DETAIL) };
@@ -977,7 +1346,7 @@ export class OrchestrationService {
     try {
       const scope = await this.workspaces.checkScope(ref, path, claims.writes, protects, reported);
       const detail = scope.ok
-        ? `${scope.changed.length} changed file(s) inside scope${scope.changed.length > 0 ? `; changed: ${listPaths(scope.changed)}` : ""}${listDeleted(scope.deleted)}`
+        ? `${scope.changed.length} changed file(s) inside scope${scope.changed.length > 0 ? `; changed: ${listPaths(scope.changed)}` : ""}${listDeleted(scope.deleted)}${listTestChanges(scope)}`
         : describeScopeFailure(scope);
       return { gateId: "system:scope", label, required: true, passed: scope.ok, detail: boundText(redactSecrets(detail), MAX_DETAIL) };
     } catch (error) {
@@ -1155,7 +1524,10 @@ export class OrchestrationService {
       title: def.title,
       description: def.description,
       claims: def.claims,
-      worker: def.worker,
+      worker: effectiveWorker(def.worker),
+      agent: def.worker.kind === "agent" && "base" in def.worker ? def.worker : null,
+      tools: def.tools,
+      repositoryRoot: this.repositoryRootFor(attempt),
       verification: def.verification,
       dependencyResults,
       previousAttempt,
@@ -1169,6 +1541,16 @@ export class OrchestrationService {
   }
 
   // ── Views and helpers ──────────────────────────────────────────────
+
+  private repositoryRootFor(attempt: ActiveAttempt): string | null {
+    if (!this.workspaces.repositoryRoot) return null;
+    const run = this.requireRunRow(attempt.userId, attempt.runId);
+    try {
+      return this.workspaces.repositoryRoot(attempt.userId, run.repoId);
+    } catch {
+      return null;
+    }
+  }
 
   private toView(run: RunRow): OrchestrationRunView {
     const definition = parseDefinition(run.definition);
@@ -1193,6 +1575,10 @@ export class OrchestrationService {
       finishedAt: run.finishedAt,
       workerSessionId: workflowSessionId(run.id),
       pendingApprovals: this.options.listPendingApprovals?.(workflowSessionId(run.id)) ?? [],
+      originSessionId: definition.originSessionId ?? null,
+      integrationBranch: definition.tasks.some((task) => task.claims.writes.length > 0 || task.claims.reads.length > 0)
+        ? integrationBranchName(run.id)
+        : null,
       tasks,
     };
   }
@@ -1204,6 +1590,8 @@ export class OrchestrationService {
       state: row.state as OrchestrationTaskState,
       dependsOn: def.dependsOn,
       resources: { reads: def.claims.reads, writes: def.claims.writes, protects: def.claims.protects ?? [] },
+      workerLabel: workerLabel(def.worker),
+      tools: def.tools,
       attemptCount: row.attemptCount,
       maxAttempts: def.maxAttempts,
       currentAttemptId: row.currentAttemptId,
@@ -1278,9 +1666,32 @@ export class OrchestrationService {
     return count;
   }
 
-  /** Whether the owner already runs as many attempts on this provider as it may. */
+  /**
+   * Whether the owner already runs as many attempts on this provider as it may, or
+   * the provider reports no capacity now (for example an exhausted quota window).
+   * Check-only tasks use no provider.
+   */
   private providerIsFull(userId: string, providerKey: string): boolean {
-    return this.activeCountForProvider(userId, providerKey) >= this.perProviderMaxWorkers;
+    if (providerKey === CHECK_PROVIDER_KEY) return false;
+    if (this.activeCountForProvider(userId, providerKey) >= this.perProviderMaxWorkers) return true;
+    let available = true;
+    try {
+      available = this.options.providerAvailable?.(userId, providerKey) !== false;
+    } catch {
+      available = true;
+    }
+    // Nothing else wakes a run whose only ready tasks wait on a quota, so look again later.
+    if (!available) this.scheduleQuotaRetry();
+    return !available;
+  }
+
+  private scheduleQuotaRetry(): void {
+    if (this.quotaRetryTimer || this.closing) return;
+    this.quotaRetryTimer = setTimeout(() => {
+      this.quotaRetryTimer = undefined;
+      this.schedulePumpAll();
+    }, QUOTA_RETRY_MS);
+    this.quotaRetryTimer.unref?.();
   }
 
   private nowIso(): string {

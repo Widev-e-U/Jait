@@ -11,7 +11,8 @@
  * is aborted before the next operation on that worktree.
  */
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import type { OrchestrationIntegrationView } from "@jait/shared/types";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { getStateDirectory } from "../../state-directory.js";
@@ -163,6 +164,20 @@ export interface WorkspaceProvider {
     message: string,
     protects?: readonly string[],
   ): Promise<IntegrationResult>;
+  /** The owned repository checkout's root, for repository-wide read tools. */
+  repositoryRoot?(userId: string, repoId: string | null): string;
+  /** The run's review branch against the checkout's current branch. */
+  integrationStatus?(ref: RunRef): Promise<OrchestrationIntegrationView>;
+  /** Merges the review branch into the checkout's current branch. */
+  apply?(ref: RunRef): Promise<{ branch: string; targetBranch: string; merged: boolean; head: string }>;
+  /** Removes the run's clean worktrees; optionally deletes merged workflow branches. */
+  cleanup?(ref: RunRef, options: { deleteMergedBranches: boolean }): Promise<{ removed: string[]; kept: string[]; deletedBranches: string[] }>;
+}
+
+export interface RunRef {
+  userId: string;
+  repoId: string | null;
+  runId: string;
 }
 
 export interface ScopeResult {
@@ -203,6 +218,129 @@ export class WorkflowWorkspaces implements WorkspaceProvider {
 
   assertRunHost(userId: string, repoId: string | null): void {
     this.repoPath(userId, repoId);
+  }
+
+  repositoryRoot(userId: string, repoId: string | null): string {
+    return this.repoPath(userId, repoId);
+  }
+
+  async integrationStatus(ref: RunRef): Promise<OrchestrationIntegrationView> {
+    const repoPath = this.repoPath(ref.userId, ref.repoId);
+    const branch = integrationBranchName(ref.runId);
+    const worktrees = this.runWorktrees(ref.runId).length;
+    const target = await currentBranch(repoPath);
+    const targetHead = await headCommit(repoPath).catch(() => null);
+    if (!(await branchExists(repoPath, branch))) {
+      return {
+        runId: ref.runId, exists: false, branch, head: null, targetBranch: target, targetHead,
+        applied: false, commitsAhead: 0, changedFiles: [], changedFilesOmitted: 0, worktrees,
+      };
+    }
+    const head = (await git(repoPath, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`], 30_000)).trim();
+    const applied = targetHead !== null && (await isAncestor(repoPath, head, targetHead));
+    const ahead = targetHead === null
+      ? 0
+      : Number.parseInt((await git(repoPath, ["rev-list", "--count", `${targetHead}..${head}`], 30_000)).trim(), 10) || 0;
+    const base = targetHead === null ? null : (await git(repoPath, ["merge-base", targetHead, head], 30_000).catch(() => "")).trim();
+    const files = base ? splitNul(await git(repoPath, ["diff", "--name-only", "-z", base, head], 60_000)) : [];
+    return {
+      runId: ref.runId,
+      exists: true,
+      branch,
+      head,
+      targetBranch: target,
+      targetHead,
+      applied,
+      commitsAhead: ahead,
+      changedFiles: files.slice(0, MAX_LISTED_FILES),
+      changedFilesOmitted: Math.max(0, files.length - MAX_LISTED_FILES),
+      worktrees,
+    };
+  }
+
+  /**
+   * Merges the review branch into the checkout's current branch with `--no-ff`. The
+   * checkout must be on a branch, with no tracked changes and no merge in progress.
+   * A conflict aborts the merge, so the checkout is left as it was.
+   */
+  async apply(ref: RunRef): Promise<{ branch: string; targetBranch: string; merged: boolean; head: string }> {
+    const repoPath = this.repoPath(ref.userId, ref.repoId);
+    const branch = integrationBranchName(ref.runId);
+    if (!(await branchExists(repoPath, branch))) throw new WorkspaceError("this run has no review branch to apply");
+    const target = await currentBranch(repoPath);
+    if (!target) throw new WorkspaceError("the repository checkout is not on a branch; check out the branch to apply into");
+    if (target.startsWith("jait/wf/")) throw new WorkspaceError("the checkout is on a workflow branch; check out your own branch first");
+    if (await mergeInProgress(repoPath)) throw new WorkspaceError("the repository checkout has a merge in progress; finish or abort it first");
+    const dirty = splitNul(await git(repoPath, ["status", "--porcelain", "-z", "--untracked-files=no"], 60_000));
+    if (dirty.length > 0) {
+      throw new WorkspaceError("the repository checkout has uncommitted changes to tracked files; commit or stash them first");
+    }
+    const before = await headCommit(repoPath);
+    const head = (await git(repoPath, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`], 30_000)).trim();
+    if (await isAncestor(repoPath, head, before)) return { branch, targetBranch: target, merged: false, head: before };
+    const merged = await this.mergeInto(repoPath, branch, `Apply workflow run ${ref.runId}`);
+    return { branch, targetBranch: target, merged: merged.head !== before, head: merged.head };
+  }
+
+  /**
+   * Removes the run's worktrees that have no uncommitted changes (tracked or
+   * untracked). Branches stay unless deleteMergedBranches is set: then task branches
+   * already contained in the review branch are deleted, and the review branch once
+   * the checkout's current branch contains it. No branch with unmerged work is deleted.
+   */
+  async cleanup(ref: RunRef, options: { deleteMergedBranches: boolean }): Promise<{ removed: string[]; kept: string[]; deletedBranches: string[] }> {
+    const repoPath = this.repoPath(ref.userId, ref.repoId);
+    const removed: string[] = [];
+    const kept: string[] = [];
+    const paths = this.runWorktrees(ref.runId);
+    // Task worktrees first, so the integration worktree is the last one standing.
+    paths.sort((left, right) => Number(left.endsWith("/integration")) - Number(right.endsWith("/integration")));
+    for (const path of paths) {
+      const status = await git(path, ["status", "--porcelain", "-z"], 60_000).catch(() => null);
+      if (status === null || splitNul(status).length > 0 || (await mergeInProgress(path))) {
+        kept.push(path);
+        continue;
+      }
+      try {
+        await git(repoPath, ["worktree", "remove", path], 60_000);
+        removed.push(path);
+      } catch {
+        kept.push(path);
+      }
+    }
+    await git(repoPath, ["worktree", "prune"], 60_000).catch(() => undefined);
+    const deletedBranches: string[] = [];
+    if (options.deleteMergedBranches) {
+      const integration = integrationBranchName(ref.runId);
+      const prefix = `refs/heads/jait/wf/${ref.runId}/`;
+      const branches = splitLines(await git(repoPath, ["for-each-ref", "--format=%(refname)", prefix], 30_000))
+        .map((refName) => refName.slice("refs/heads/".length));
+      const checkedOut = new Set(await worktreeBranches(repoPath));
+      const integrationExists = branches.includes(integration);
+      for (const branch of branches) {
+        if (branch === integration || checkedOut.has(branch) || !integrationExists) continue;
+        if (await isAncestor(repoPath, branch, integration)) {
+          await git(repoPath, ["branch", "-D", branch], 30_000);
+          deletedBranches.push(branch);
+        }
+      }
+      const targetHead = await headCommit(repoPath).catch(() => null);
+      if (integrationExists && targetHead && !checkedOut.has(integration) && (await isAncestor(repoPath, integration, targetHead))) {
+        await git(repoPath, ["branch", "-D", integration], 30_000);
+        deletedBranches.push(integration);
+      }
+    }
+    return { removed, kept, deletedBranches };
+  }
+
+  /** Worktree directories of the run that still exist on disk. */
+  private runWorktrees(runId: string): string[] {
+    const dir = join(this.root, runId);
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => join(dir, entry.name))
+      .filter((path) => existsSync(join(path, ".git")));
   }
 
   /** Gateway-local repository the owner owns. Anything else cannot host worktrees. */
@@ -402,6 +540,26 @@ async function ignoredInScope(path: string, writes: readonly string[], reported:
     await git(path, ["--literal-pathspecs", "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", ...claimed]),
   );
   return [...new Set(listed.filter((file) => claimed.has(file)))].sort().slice(0, MAX_PATHS);
+}
+
+const MAX_LISTED_FILES = 200;
+
+function splitLines(output: string): string[] {
+  return output.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+}
+
+/** The checkout's current branch, or null when HEAD is detached. */
+async function currentBranch(repo: string): Promise<string | null> {
+  const name = (await git(repo, ["symbolic-ref", "--quiet", "--short", "HEAD"], 30_000).catch(() => "")).trim();
+  return name || null;
+}
+
+/** Branches checked out in any worktree of the repository; git refuses to delete them. */
+async function worktreeBranches(repo: string): Promise<string[]> {
+  const output = await git(repo, ["worktree", "list", "--porcelain"], 30_000).catch(() => "");
+  return splitLines(output)
+    .filter((line) => line.startsWith("branch refs/heads/"))
+    .map((line) => line.slice("branch refs/heads/".length));
 }
 
 async function isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean> {

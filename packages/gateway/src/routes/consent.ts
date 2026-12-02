@@ -23,6 +23,11 @@ export function registerConsentRoutes(
     access?: ControlAccess;
     activeProfileName?: ProfileName;
     permissions?: Map<string, ToolPermission>;
+    /**
+     * The chat that started the plan run behind a worker session, or null. Worker
+     * approvals are also listed in that chat, for the run's owner only.
+     */
+    originSessionOf?: (sessionId: string) => string | null;
   } = {},
 ) {
   const config = options.config ?? loadConfig();
@@ -55,10 +60,20 @@ export function registerConsentRoutes(
   });
 
   // GET /api/consent/pending/:sessionId — list pending for a session
-  app.get("/api/consent/pending/:sessionId", async (request, _reply) => {
+  app.get("/api/consent/pending/:sessionId", async (request, reply) => {
     const { sessionId } = request.params as { sessionId: string };
     const requests = consentManager.listPending(sessionId);
-    return { requests };
+    const originSessionOf = options.originSessionOf;
+    if (!originSessionOf) return { requests };
+    // Approvals of plan-run workers started from this chat appear here too, for their owner only.
+    const user = await requireAuth(request, reply, config.jwtSecret);
+    if (!user) return;
+    const mirrored = consentManager.listPending()
+      .filter((pending) => pending.sessionId !== sessionId
+        && originSessionOf(pending.sessionId) === sessionId
+        && access.consentSession(pending.sessionId, user.id))
+      .map((pending) => ({ ...pending, originSessionId: sessionId }));
+    return { requests: [...requests, ...mirrored] };
   });
 
   // GET /api/consent/:id — get a specific consent request

@@ -17,6 +17,39 @@ export interface ResourceClaims {
 
 export const PROJECT_ROOT_KEY = ".";
 
+/**
+ * Common test locations and test-runner configs that `resources.protectTests`
+ * adds to a task's protects. The list is general-purpose (no language is assumed)
+ * and only reaches files that follow these naming conventions.
+ */
+export const TEST_PROTECT_GLOBS: readonly string[] = [
+  "**/*.test.*",
+  "**/*.spec.*",
+  "**/*_test.*",
+  "**/test_*.*",
+  "**/__tests__",
+  "**/tests",
+  "**/test",
+  "**/spec",
+  "**/testdata",
+  "**/fixtures",
+  "**/vitest.config.*",
+  "**/vitest.workspace.*",
+  "**/jest.config.*",
+  "**/playwright.config.*",
+  "**/karma.conf.*",
+  "**/pytest.ini",
+  "**/conftest.py",
+  "**/tox.ini",
+  "**/phpunit.xml*",
+  "**/.mocharc*",
+];
+
+/** True when a path follows a common test-file or test-config convention. Used for scope evidence. */
+export function looksLikeTestPath(path: string): boolean {
+  return pathIsProtected(path, TEST_PROTECT_GLOBS);
+}
+
 const NAMED_RESOURCE = /^name:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const MAX_KEY_LENGTH = 240;
 

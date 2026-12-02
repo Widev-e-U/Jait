@@ -16,6 +16,10 @@ describe("plan run chat tools", () => {
     const tools = createPlanRunTools({} as unknown as OrchestrationService);
     expect(tools.map((item) => item.name)).toEqual([
       "plan.run.start",
+      "plan.run.integration",
+      "plan.run.apply",
+      "plan.run.cleanup",
+      "plan.template.list",
       "plan.run.list",
       "plan.run.status",
       "plan.run.attempts",
@@ -31,8 +35,31 @@ describe("plan run chat tools", () => {
       { planId: "plan-1", maxWorkers: 3 },
       context,
     );
-    expect(createRun).toHaveBeenCalledWith("owner-1", { planId: "plan-1", maxWorkers: 3 });
+    // The starting chat is recorded, so worker approvals are mirrored there.
+    expect(createRun).toHaveBeenCalledWith("owner-1", { planId: "plan-1", maxWorkers: 3, originSessionId: "chat-1" });
     expect(result).toMatchObject({ ok: true, data: { id: "run-1" } });
+  });
+
+  it("applies, inspects and cleans up a run's review branch for the calling owner", async () => {
+    const applyRun = vi.fn(async () => ({ runId: "run-1", merged: true }));
+    const getIntegration = vi.fn(async () => ({ runId: "run-1", applied: false }));
+    const cleanupRun = vi.fn(async () => ({ removed: ["w"], kept: [], deletedBranches: [] }));
+    await expect(toolNamed({ applyRun }, "plan.run.apply").execute({ runId: "run-1", allowPartial: true }, context))
+      .resolves.toMatchObject({ ok: true, data: { merged: true } });
+    expect(applyRun).toHaveBeenCalledWith("owner-1", "run-1", { allowPartial: true, cleanup: undefined });
+    await toolNamed({ getIntegration }, "plan.run.integration").execute({ runId: "run-1" }, context);
+    expect(getIntegration).toHaveBeenCalledWith("owner-1", "run-1");
+    await toolNamed({ cleanupRun }, "plan.run.cleanup").execute({ runId: "run-1", deleteMergedBranches: true }, context);
+    expect(cleanupRun).toHaveBeenCalledWith("owner-1", "run-1", { deleteMergedBranches: true });
+    const refused = vi.fn(async () => { throw new Error("run is running; apply it once it has finished"); });
+    await expect(toolNamed({ applyRun: refused }, "plan.run.apply").execute({ runId: "run-1" }, context))
+      .resolves.toEqual({ ok: false, message: "run is running; apply it once it has finished" });
+  });
+
+  it("lists the built-in templates", async () => {
+    const result = await toolNamed({}, "plan.template.list").execute({}, context);
+    const ids = (result.data as Array<{ id: string }>).map((template) => template.id);
+    expect(ids).toEqual(["code-migration", "feature-with-tests", "research-report", "bug-fix", "docs-update"]);
   });
 
   it("returns a refusal from the service as a failed result instead of an exception", async () => {

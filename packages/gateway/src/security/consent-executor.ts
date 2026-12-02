@@ -163,7 +163,9 @@ export class ConsentAwareExecutor {
     // without this a single earlier approval — or an approve-all session meant
     // for ordinary commands — silently authorizes destroying uncommitted work.
     const needsConsent = requiresConsent(permission, trustLevel, this.sessionApprovals) || !!irreversibleReason;
-    const approveAllEnabled = this.consentManager.isApproveAllEnabledForSession(context.sessionId);
+    // Sub-agents ask in the chat that spawned them; everything else asks in its own session.
+    const consentSessionId = context.consentSessionId ?? context.sessionId;
+    const approveAllEnabled = this.consentManager.isApproveAllEnabledForSession(consentSessionId);
     const isScheduler = context.requestedBy === "scheduler";
     // Full-access mode never prompts for approval — the LLM has full access to
     // every tool, including irreversible commands.
@@ -193,7 +195,7 @@ export class ConsentAwareExecutor {
         knownTool: permission.knownTool,
         source: permission.source,
       },
-      sessionId: context.sessionId,
+      sessionId: consentSessionId,
       timeoutMs: options.consentTimeoutMs,
       // Workflow attempts are stopped by halt, cancel or timeout; their pending approval must not outlive them.
       signal: context.requestedBy === "workflow" || context.requestedBy === "loop.check" ? context.signal : undefined,

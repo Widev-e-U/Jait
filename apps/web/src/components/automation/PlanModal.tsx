@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Loader2, Play, Check, ChevronDown, ChevronRight, Trash2, Plus, PlayCircle, SkipForward, Pencil, Bot } from 'lucide-react'
+import { Loader2, Play, Check, ChevronDown, ChevronRight, Trash2, Plus, PlayCircle, SkipForward, Pencil, Bot, LayoutTemplate } from 'lucide-react'
 import {
   agentsApi,
   type AutomationPlan,
@@ -23,6 +23,7 @@ import {
 import { useConfirmDialog } from '@/components/ui/confirm-dialog'
 import { TooltipHint } from '@/components/ui/tooltip'
 import { PlanRunPanel } from './PlanRunPanel'
+import { PlanTemplatePicker } from './PlanTemplatePicker'
 
 
 // ── Status helpers ───────────────────────────────────────────────────
@@ -82,6 +83,7 @@ export function PlanModal({
   const [generating, setGenerating] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [generatePrompt, setGeneratePrompt] = useState('')
+  const [showTemplates, setShowTemplates] = useState(false)
   const [expandedTasks, setExpandedTasks] = useState<Set<string>>(new Set())
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null)
   const [editTitle, setEditTitle] = useState('')
@@ -128,6 +130,16 @@ export function PlanModal({
       setError(err instanceof Error ? err.message : 'Failed to create plan')
     }
   }, [repoId])
+
+  const handleTemplateCreated = useCallback((plan: AutomationPlan) => {
+    setPlans((prev) => [plan, ...prev])
+    setActivePlanId(plan.id)
+    setShowTemplates(false)
+  }, [])
+
+  const templatePicker = showTemplates ? (
+    <PlanTemplatePicker repoId={repoId} onCreated={handleTemplateCreated} onCancel={() => setShowTemplates(false)} />
+  ) : null
 
   // ── Generate tasks via AI ──────────────────────────────────────
 
@@ -332,10 +344,17 @@ export function PlanModal({
             // No plans yet
             <div className="flex flex-col items-center justify-center gap-3 px-4 py-12 text-center">
               <p className="text-sm text-muted-foreground">No plans yet for this repository.</p>
-              <Button size="sm" className="gap-1.5 text-xs" onClick={handleCreatePlan}>
-                <Plus className="h-3.5 w-3.5" />
-                Create plan
-              </Button>
+              <div className="flex gap-2">
+                <Button size="sm" className="gap-1.5 text-xs" onClick={handleCreatePlan}>
+                  <Plus className="h-3.5 w-3.5" />
+                  Create plan
+                </Button>
+                <Button size="sm" variant="outline" className="gap-1.5 text-xs" onClick={() => setShowTemplates(true)}>
+                  <LayoutTemplate className="h-3.5 w-3.5" />
+                  From template
+                </Button>
+              </div>
+              {templatePicker && <div className="w-full text-left">{templatePicker}</div>}
             </div>
           ) : (
             <>
@@ -351,7 +370,20 @@ export function PlanModal({
                 <Button variant="ghost" size="icon" className="h-10 w-10 shrink-0" aria-label="New plan" onClick={handleCreatePlan}>
                   <Plus className="h-4 w-4" />
                 </Button>
+                <TooltipHint content="New plan from a template">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-10 w-10 shrink-0"
+                    aria-label="New plan from a template"
+                    aria-pressed={showTemplates}
+                    onClick={() => setShowTemplates((value) => !value)}
+                  >
+                    <LayoutTemplate className="h-4 w-4" />
+                  </Button>
+                </TooltipHint>
               </div>
+              {templatePicker}
 
               {/* AI generation prompt */}
               <div className="flex items-center gap-2 border-b px-4 py-2">

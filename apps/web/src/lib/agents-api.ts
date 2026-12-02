@@ -23,8 +23,10 @@ import type {
   GeneratePlanTasksRequest,
   JaitTodo,
   OrchestrationAttemptView,
+  OrchestrationIntegrationView,
   OrchestrationRunView,
   PlanTask,
+  PlanTemplate,
   ProviderAuthStatus,
   ProviderId,
   ProviderInfo,
@@ -45,6 +47,16 @@ import type {
   UpdateThreadRequest,
   UserSecretRecord,
 } from '@jait/shared'
+
+export interface PlanRunCleanupResult { removed: string[]; kept: string[]; deletedBranches: string[] }
+export interface PlanRunApplyResult {
+  runId: string
+  branch: string
+  targetBranch: string
+  merged: boolean
+  head: string
+  cleanup: PlanRunCleanupResult | null
+}
 
 export interface GithubIntakeRule { repository: string; sender: string; event: string; action: string }
 export interface GithubIntakeDecision { id: string; event: string; action: string; repository: string; sender: string; result: string; reason: string; createdAt: string }
@@ -995,6 +1007,52 @@ export class AgentsApi {
     if (!res.ok) throw new Error(await planRunErrorMessage(res, 'Failed to resume run'))
     const data = await res.json() as { run: OrchestrationRunView }
     return data.run
+  }
+
+  async getPlanRunIntegration(runId: string): Promise<OrchestrationIntegrationView> {
+    const res = await fetch(`${API_URL}/api/plan-runs/${encodeURIComponent(runId)}/integration`, { headers: this.getHeaders() })
+    if (!res.ok) throw new Error(await planRunErrorMessage(res, 'Failed to load the review branch'))
+    const data = await res.json() as { integration: OrchestrationIntegrationView }
+    return data.integration
+  }
+
+  async applyPlanRun(runId: string, options: { allowPartial?: boolean; cleanup?: boolean } = {}): Promise<PlanRunApplyResult> {
+    const res = await fetch(`${API_URL}/api/plan-runs/${encodeURIComponent(runId)}/apply`, {
+      method: 'POST',
+      headers: this.getHeaders(true),
+      body: JSON.stringify(options),
+    })
+    if (!res.ok) throw new Error(await planRunErrorMessage(res, 'Failed to apply the review branch'))
+    const data = await res.json() as { applied: PlanRunApplyResult }
+    return data.applied
+  }
+
+  async cleanupPlanRun(runId: string, deleteMergedBranches = false): Promise<PlanRunCleanupResult> {
+    const res = await fetch(`${API_URL}/api/plan-runs/${encodeURIComponent(runId)}/cleanup`, {
+      method: 'POST',
+      headers: this.getHeaders(true),
+      body: JSON.stringify({ deleteMergedBranches }),
+    })
+    if (!res.ok) throw new Error(await planRunErrorMessage(res, 'Failed to clean up the run'))
+    const data = await res.json() as { cleanup: PlanRunCleanupResult }
+    return data.cleanup
+  }
+
+  async listPlanTemplates(): Promise<PlanTemplate[]> {
+    const res = await fetch(`${API_URL}/api/plan-templates`, { headers: this.getHeaders() })
+    if (!res.ok) throw new Error(await planRunErrorMessage(res, 'Failed to load templates'))
+    const data = await res.json() as { templates: PlanTemplate[] }
+    return data.templates
+  }
+
+  async instantiatePlanTemplate(templateId: string, params: Record<string, string>): Promise<{ title: string; tasks: PlanTask[] }> {
+    const res = await fetch(`${API_URL}/api/plan-templates/${encodeURIComponent(templateId)}/instantiate`, {
+      method: 'POST',
+      headers: this.getHeaders(true),
+      body: JSON.stringify({ params }),
+    })
+    if (!res.ok) throw new Error(await planRunErrorMessage(res, 'Failed to fill the template'))
+    return await res.json() as { title: string; tasks: PlanTask[] }
   }
 
   async listPlanRunAttempts(runId: string, taskId: string): Promise<OrchestrationAttemptView[]> {

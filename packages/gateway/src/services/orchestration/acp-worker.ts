@@ -55,6 +55,7 @@ export function createAcpWorkflowWorker(options: AcpWorkerOptions): SubAgentRunn
         subAgentId,
         projectRoot: workspace.path,
         runtimeMode: "supervised",
+        ...(worker.model ? { model: worker.model } : {}),
         jaitMcpTools: false,
         awaitProcessExit: true,
         prompt: request.prompt,

@@ -150,6 +150,12 @@ export interface AgentSpawnDeps {
    * workers pass the consent-aware executor. Ordinary sub-agents leave it unset.
    */
   executeTool?: (name: string, input: unknown, context: ToolContext, audit?: AuditWriter) => Promise<ToolResult>;
+  /**
+   * The consent-aware executor for ordinary sub-agents. Their tool calls then ask
+   * for approval like the parent chat's own calls: same session, same profile,
+   * approvals and runtime mode. Without it they call the registry directly.
+   */
+  consentExecuteTool?: (name: string, input: unknown, context: ToolContext) => Promise<ToolResult>;
   onInProcessStart?: (subAgentId: string) => void;
   audit?: AuditWriter;
   /** LLM config resolver — gets config per request (supports per-user API keys) */
@@ -407,6 +413,15 @@ export function createAgentSpawnTool(deps: AgentSpawnDeps): ToolDefinition<Agent
           swarmParticipant: swarmRoundId ? input.description : undefined,
         };
         if (deps.executeTool) return deps.executeTool(name, args, subContext, audit);
+        if (deps.consentExecuteTool) {
+          // Approvals belong to the parent chat: its session shows the prompt, its owner answers it and its
+          // session approvals apply. A scheduled job's sub-agent keeps the job's unattended consent rule.
+          return deps.consentExecuteTool(name, args, {
+            ...subContext,
+            consentSessionId: context.consentSessionId ?? context.sessionId,
+            ...(context.requestedBy === "scheduler" ? { requestedBy: "scheduler" } : {}),
+          });
+        }
         return toolRegistry.execute(name, args, subContext, audit);
       };
 

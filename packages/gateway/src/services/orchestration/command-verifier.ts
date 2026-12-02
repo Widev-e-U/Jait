@@ -22,6 +22,8 @@ export interface WorkflowVerifierOptions {
   repositories: Pick<RepositoryService, "getById">;
   /** Consent-aware executor, normally ServerDeps.toolExecutor. */
   toolExecutor?: ToolExecutorFn;
+  /** Runs review gates. Without it, review gates fail closed. */
+  reviewer?: VerificationRunner;
 }
 
 const DEFAULT_COMMAND_TIMEOUT_SECONDS = 600;
@@ -88,11 +90,22 @@ export function createCommandVerifier(options: WorkflowVerifierOptions): Verific
   };
 }
 
-/** Dispatches artifact and command gates to their runners. This is the verifier the orchestrator is given. */
+/** Dispatches file, command and review gates to their runners. This is the verifier the orchestrator is given. */
 export function createWorkflowVerifier(options: WorkflowVerifierOptions): VerificationRunner {
-  const artifact = createArtifactVerifier(options.repositories);
+  const files = createArtifactVerifier(options.repositories);
   const command = createCommandVerifier(options);
   return {
-    run: (input) => (input.check.kind === "artifact" ? artifact.run(input) : command.run(input)),
+    run: (input) => {
+      switch (input.check.kind) {
+        case "command":
+          return command.run(input);
+        case "review":
+          return options.reviewer
+            ? options.reviewer.run(input)
+            : Promise.resolve({ passed: false, detail: "no reviewer is configured, so review gates cannot pass" });
+        default:
+          return files.run(input);
+      }
+    },
   };
 }

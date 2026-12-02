@@ -103,6 +103,9 @@ import { createWorkflowVerifier } from "./services/orchestration/command-verifie
 import { createInProcessWorkflowWorker } from "./services/orchestration/in-process-worker.js";
 import { createAcpWorkflowWorker } from "./services/orchestration/acp-worker.js";
 import { routeWorkers } from "./services/orchestration/worker-router.js";
+import { createReviewVerifier } from "./services/orchestration/review-verifier.js";
+import { createAgentResolver } from "./services/orchestration/agent-resolver.js";
+import { createProviderQuotaCheck } from "./services/orchestration/provider-quota.js";
 import { OrchestrationService } from "./services/orchestration/orchestrator.js";
 import { FileOrchestrationLease, leasePathForDatabase } from "./services/orchestration/process-lease.js";
 import { createPlanRunTools } from "./tools/plan-run-tools.js";
@@ -178,7 +181,11 @@ export interface ServerDeps {
    * Receives the workflow orchestration's close step. Process shutdown must run it before it stops
    * terminals and providers: a gate whose terminal is torn down first would read the kill as a verdict.
    */
-  onWorkflowOrchestration?: (control: { close(): Promise<void> }) => void;
+  onWorkflowOrchestration?: (control: {
+    close(): Promise<void>;
+    /** The chat that started the plan run behind a worker session, or null. */
+    originSessionOfWorkflowSession(sessionId: string): string | null;
+  }) => void;
   gitService?: GitService;
   previewService?: import("./services/preview.js").PreviewService;
   architectureDiagramService?: import("./services/architecture-diagrams.js").ArchitectureDiagramService;
@@ -369,7 +376,27 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
       onOwnership: (event) => app.log.warn({ ...event }, "plan orchestration ownership changed"),
       executor: new SubAgentTaskExecutor(routeWorkers({ jait: workflowWorker ?? unboundSubAgentRunner, acp: acpWorker })),
       verifier: deps.repoService
-        ? createWorkflowVerifier({ repositories: deps.repoService, toolExecutor: deps.toolExecutor })
+        ? createWorkflowVerifier({
+          repositories: deps.repoService,
+          toolExecutor: deps.toolExecutor,
+          // Review gates run a read-only in-process reviewer through the same consent path as workers.
+          reviewer: deps.userService && deps.toolRegistry
+            ? createReviewVerifier({ config, users: deps.userService, toolRegistry: deps.toolRegistry, toolExecutor: deps.toolExecutor })
+            : undefined,
+        })
+        : undefined,
+      // Saved agents from the Agents page, resolved per owner when a run starts.
+      resolveAgent: deps.threadService
+        ? createAgentResolver(deps.threadService, {
+          isAcpProvider: (providerId, userId) => Boolean(deps.providerRegistry?.getForUser(providerId, userId)),
+        })
+        : undefined,
+      // A ready task waits while every connected account of its provider reports an exhausted window.
+      providerAvailable: deps.providerAccountService && deps.providerUsageService
+        ? createProviderQuotaCheck({
+          listAccounts: (userId) => deps.providerAccountService!.list(userId),
+          listUsage: (accountIds) => deps.providerUsageService!.listForUser(accountIds),
+        })
         : undefined,
       workspaces: new WorkflowWorkspaces({ repositories: deps.repoService }),
       isHalted: userId => agentControl.isHalted(userId),
@@ -490,6 +517,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
       config, access,
       activeProfileName: deps.activeToolProfileName,
       permissions: deps.toolPermissions,
+      originSessionOf: (sessionId) => orchestration?.originSessionOfWorkflowSession(sessionId) ?? null,
     });
   }
   if (deps.secretInputService) {

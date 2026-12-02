@@ -520,6 +520,8 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   // unexecutable (Unknown tool) and agent terminals without an App identity.
   const toolDeps: ToolRegistryDeps = {
     chatLoops,
+    // Ordinary sub-agents ask for consent like the chat that spawned them. Bound lazily: the executor is created below.
+    subAgentToolExecutor: (toolName, input, context) => toolExecutor(toolName, input, context),
     memoryService: memory,
     hooks,
     voiceService,
@@ -644,6 +646,8 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     },
   });
   const activeToolProfileName = "coding" as const;
+  // The chat that started a plan run, for its workers' approvals. Bound once the orchestration exists.
+  let workflowOriginOf: ((sessionId: string) => string | null) | undefined;
   // Bridges to the channel manager (constructed later) so messaging-channel
   // consent prompts can be sent/cleared in-band. Assigned after the manager exists.
   let channelConsentRequestBridge: ((request: import("./security/consent-manager.js").ConsentRequest) => void) | undefined;
@@ -652,11 +656,13 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     defaultTimeoutMs: 120_000,
     db,
     onRequest: (request) => {
+      // A plan-run worker's approval also shows in the chat that started the run.
+      const originSessionId = workflowRunIdOf(request.sessionId) === null ? null : (workflowOriginOf?.(request.sessionId) ?? null);
       ws.broadcastAll({
         type: "consent.required",
         sessionId: request.sessionId,
         timestamp: new Date().toISOString(),
-        payload: request,
+        payload: originSessionId ? { ...request, originSessionId } : request,
       });
       // Mirror to the originating messaging channel (no-op for web sessions).
       channelConsentRequestBridge?.(request);
@@ -670,7 +676,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
         // heads-up treatment; routine ones stay in the shade.
         urgent: request.risk === "high",
         actions: workflowRunIdOf(request.sessionId) === null ? CONSENT_ATTENTION_ACTIONS : WORKER_CONSENT_ATTENTION_ACTIONS,
-        link: `/?session=${encodeURIComponent(request.sessionId)}&consent=${encodeURIComponent(request.id)}`,
+        link: `/?session=${encodeURIComponent(originSessionId ?? request.sessionId)}&consent=${encodeURIComponent(request.id)}`,
         detail: request as unknown as Record<string, unknown>,
         expiresAt: request.expiresAt,
       });
@@ -774,10 +780,12 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     options?: { dryRun?: boolean; consentTimeoutMs?: number },
   ) => {
     if (context.userId) {
-      const work = readTeamWork(sessionService.getById(context.sessionId, context.userId)?.metadata);
-      const callerThread = threadService.getById(context.threadId ?? context.sessionId);
+      // A sub-agent inherits the restrictions of the chat that spawned it.
+      const ownerSessionId = context.consentSessionId ?? context.sessionId;
+      const work = readTeamWork(sessionService.getById(ownerSessionId, context.userId)?.metadata);
+      const callerThread = threadService.getById(context.threadId ?? ownerSessionId);
       const agentId = callerThread?.userId === context.userId ? callerThread.personaAgentId : work?.agentId;
-      const profile = agentId ? threadService.getPersonaAgent(agentId, context.userId) : threadService.listPersonaAgents(context.userId).find(agent => agent.chatSessionId === context.sessionId);
+      const profile = agentId ? threadService.getPersonaAgent(agentId, context.userId) : threadService.listPersonaAgents(context.userId).find(agent => agent.chatSessionId === ownerSessionId);
       if (profile) {
         if (profile.requiresApproval) context = { ...context, runtimeMode: "supervised" };
         const allowed = Array.isArray(profile.allowedTools) ? profile.allowedTools as string[] : [];
@@ -792,7 +800,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       trustEngine,
       audit,
       permissions,
-      sessionApprovals: getSessionApprovals(context.sessionId),
+      sessionApprovals: getSessionApprovals(context.consentSessionId ?? context.sessionId),
       profileName: activeToolProfileName,
       delegate: (tName, tInput, ctx) => resolveAndExecute(tName, tInput, ctx, audit),
     });
@@ -1212,7 +1220,10 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
 
   let closeWorkflowOrchestration: (() => Promise<void>) | undefined;
   const server = await createServer(config, {
-    onWorkflowOrchestration: (control) => { closeWorkflowOrchestration = () => control.close(); },
+    onWorkflowOrchestration: (control) => {
+      closeWorkflowOrchestration = () => control.close();
+      workflowOriginOf = (sessionId) => control.originSessionOfWorkflowSession(sessionId);
+    },
     chatLoops,
     db,
     sqlite,

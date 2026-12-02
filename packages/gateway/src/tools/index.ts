@@ -357,6 +357,15 @@ export interface ToolRegistryDeps {
   previewService?: PreviewService;
   architectureDiagramService?: ArchitectureDiagramService;
   codeGraphService?: CodeGraphService;
+  /**
+   * The consent-aware executor. When set, ordinary sub-agents (agent, agent.spawn)
+   * run their tool calls through it instead of calling the registry directly.
+   */
+  subAgentToolExecutor?: (
+    toolName: string,
+    input: unknown,
+    context: import("./contracts.js").ToolContext,
+  ) => Promise<import("./contracts.js").ToolResult>;
   secretInputService?: SecretInputService;
   userQuestionService?: UserQuestionService;
   userSecretService?: UserSecretService;
@@ -778,6 +787,8 @@ export function createToolRegistry(
       // provider, instead of always falling through to the HTTP LLM path.
       providerRegistry: deps.providerRegistry,
       gatewayAddress: { host: deps.config.host, port: deps.config.port },
+      // Sub-agent tool calls go through consent like the parent chat's calls.
+      consentExecuteTool: deps.subAgentToolExecutor,
     };
     // Core: simplified "agent" tool
     tools.register(createAgentTool(agentDeps));

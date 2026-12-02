@@ -19,6 +19,10 @@ export function routeWorkers(runners: WorkerRunners): SubAgentRunner {
         if (!runners.acp) return Promise.reject(new Error("ACP workers are not bound to plan orchestration"));
         return runners.acp.run(request);
       }
+      if (request.worker.kind !== "jait") {
+        // Saved agents reach the router as their resolved base worker, and check-only tasks never do.
+        return Promise.reject(new Error(`no runner carries ${request.worker.kind} workers`));
+      }
       return runners.jait.run(request);
     },
   };

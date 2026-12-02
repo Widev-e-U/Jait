@@ -129,6 +129,16 @@ export class OrchestrationStore {
       .all();
   }
 
+  /** Finished runs (passed, failed or cancelled) whose finish time is before the cutoff. */
+  listFinishedRunsBefore(cutoffIso: string): RunRow[] {
+    return this.db
+      .select()
+      .from(orchestrationRuns)
+      .where(inArray(orchestrationRuns.status, ["passed", "failed", "cancelled"]))
+      .all()
+      .filter((run) => run.finishedAt !== null && run.finishedAt < cutoffIso);
+  }
+
   listDispatchableRunIds(): string[] {
     return this.db
       .select({ id: orchestrationRuns.id })

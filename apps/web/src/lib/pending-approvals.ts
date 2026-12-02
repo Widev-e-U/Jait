@@ -16,7 +16,9 @@ export function applyPendingApprovalEvent(
     return next
   }
   if (event.type === 'consent.required' && typeof payload.id === 'string' && typeof payload.sessionId === 'string') {
-    return new Map(pending).set(payload.id, payload.sessionId)
+    // A plan-run worker's approval is shown in the chat that started the run.
+    const sessionId = typeof payload.originSessionId === 'string' ? payload.originSessionId : payload.sessionId
+    return new Map(pending).set(payload.id, sessionId)
   }
   if (event.type === 'consent.resolved' && typeof payload.requestId === 'string') {
     if (!pending.has(payload.requestId)) return pending

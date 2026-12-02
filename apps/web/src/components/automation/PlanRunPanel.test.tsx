@@ -60,10 +60,50 @@ function run(overrides: Partial<OrchestrationRunView>): OrchestrationRunView {
     finishedAt: null,
     workerSessionId: 'workflow:run-1',
     pendingApprovals: [],
+    originSessionId: null,
+    integrationBranch: null,
     tasks: [],
     ...overrides,
   }
 }
+
+describe('PlanRunDetail review branch and workers', () => {
+  const integration = {
+    runId: 'run-1', exists: true, branch: 'jait/wf/run-1/integration', head: 'abc', targetBranch: 'main', targetHead: 'def',
+    applied: false, commitsAhead: 3, changedFiles: ['docs/a.md', 'src/b.ts'], changedFilesOmitted: 0, worktrees: 2,
+  }
+
+  it('offers apply and clean-up only once the run has finished, and names the target branch', () => {
+    const running = textOf(render({ run: run({ status: 'running', integrationBranch: integration.branch }), integration, onApply: noop, onCleanup: noop }))
+    expect(running).toContain('jait/wf/run-1/integration')
+    expect(running).toContain('3 commit(s) not yet in main, changing 2 file(s)')
+    expect(running).not.toContain('Apply to main')
+    const passed = textOf(render({ run: run({ status: 'passed', integrationBranch: integration.branch }), integration, onApply: noop, onCleanup: noop }))
+    expect(passed).toContain('Apply to main')
+    expect(passed).toContain('Remove clean worktrees')
+    const failed = textOf(render({ run: run({ status: 'failed', integrationBranch: integration.branch }), integration, onApply: noop, onCleanup: noop }))
+    expect(failed).toContain('Apply partial result to main')
+    const applied = textOf(render({ run: run({ status: 'passed' }), integration: { ...integration, applied: true }, onApply: noop, onCleanup: noop }))
+    expect(applied).toContain('Applied to main.')
+    expect(applied).not.toContain('Apply to main')
+  })
+
+  it('shows each task\'s worker and tools', () => {
+    const html = textOf(render({
+      run: run({
+        tasks: [
+          task({ taskId: 'research', state: 'ready', workerLabel: 'agent:Rita', tools: ['web.search', 'web.fetch'] }),
+          task({ taskId: 'verify', state: 'pending', workerLabel: 'none', tools: [] }),
+          task({ taskId: 'port', state: 'pending', workerLabel: 'acp:claude-code', tools: [] }),
+        ],
+      }),
+    }))
+    expect(html).toContain('agent:Rita')
+    expect(html).toContain('Tools: web.search, web.fetch')
+    expect(html).toContain('Check-only task')
+    expect(html).toContain('Agent brings its own tools')
+  })
+})
 
 describe('PlanRunDetail', () => {
   it('shows an interrupted task with a decision and note for the owner, and the ACP worker that held it', () => {
@@ -108,7 +148,7 @@ describe('PlanRunDetail', () => {
     expect(html).toContain('Edit file')
     expect(html).toContain('Approve')
     expect(html).toContain('Refuse')
-    expect(html).toContain('do not appear in the chat that started the run')
+    expect(html).toContain('in the chat that started the run when it was started from chat')
   })
 
   it('shows Git-observed scope evidence even if the worker omitted changed files', () => {

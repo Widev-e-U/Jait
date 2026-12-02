@@ -66,6 +66,19 @@ export function describeWorker(agentRef: string | null): string {
   return `In-process worker · ${agentRef.slice(0, 8)}`
 }
 
+/** A run's review branch can be applied or cleaned up once nothing in it runs or waits for a decision. */
+export function isRunFinished(run: Pick<OrchestrationRunView, 'status'>): boolean {
+  return run.status === 'passed' || run.status === 'failed' || run.status === 'cancelled'
+}
+
+/** Tools listed for a task, or a note that the worker brings its own. */
+export function describeTools(task: Pick<OrchestrationTaskView, 'tools' | 'workerLabel'>): string {
+  const tools = task.tools ?? []
+  if (task.workerLabel === 'none') return 'Check-only task'
+  if (task.workerLabel?.startsWith('acp:')) return 'Agent brings its own tools'
+  return tools.length > 0 ? `Tools: ${tools.join(', ')}` : 'No tools'
+}
+
 export function runProgress(run: Pick<OrchestrationRunView, 'tasks'>): { passed: number; total: number } {
   return {
     passed: run.tasks.filter((task: OrchestrationTaskView) => task.state === 'passed').length,
