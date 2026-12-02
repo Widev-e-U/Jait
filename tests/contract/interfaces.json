@@ -1746,7 +1746,7 @@
     },
     {
       "path": "packages/gateway/package.json",
-      "fingerprint": "aa152e549f0048a7",
+      "fingerprint": "aa73266ffdb50b0d",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -1792,7 +1792,7 @@
         "packages/gateway/package.json#dependency:yaml",
         "packages/gateway/package.json#dependency:zod"
       ],
-      "claims_fingerprint": "74baf04a8695ff1b",
+      "claims_fingerprint": "08ea023fe312f1d1",
       "claims": [
         {
           "id": "packages/gateway/package.json#dependency:@agentclientprotocol/claude-agent-acp",
@@ -1800,7 +1800,7 @@
           "name": "@agentclientprotocol/claude-agent-acp",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "0.107.1"
           },
@@ -1814,7 +1814,7 @@
           "name": "@agentclientprotocol/codex-acp",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "2.6.0"
           },
@@ -1828,7 +1828,7 @@
           "name": "@agentclientprotocol/sdk",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^1.9.0"
           },
@@ -1842,7 +1842,7 @@
           "name": "@browserbasehq/stagehand",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "4.4.0"
           },
@@ -1856,7 +1856,7 @@
           "name": "@fastify/cookie",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^11.1.5"
           },
@@ -1870,7 +1870,7 @@
           "name": "@fastify/cors",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^11.4.3"
           },
@@ -1884,7 +1884,7 @@
           "name": "@fastify/static",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^10.1.12"
           },
@@ -1898,7 +1898,7 @@
           "name": "@fastify/websocket",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^11.3.7"
           },
@@ -1912,7 +1912,7 @@
           "name": "@jait/screen-share",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "workspace:*"
           },
@@ -1926,7 +1926,7 @@
           "name": "@jait/shared",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "workspace:*"
           },
@@ -1940,7 +1940,7 @@
           "name": "@matrix-org/matrix-sdk-crypto-nodejs",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "0.6.1"
           },
@@ -1954,7 +1954,7 @@
           "name": "@matrix-org/matrix-sdk-crypto-wasm",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^18.9.2"
           },
@@ -1968,7 +1968,7 @@
           "name": "@modelcontextprotocol/sdk",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^1.32.2"
           },
@@ -1982,7 +1982,7 @@
           "name": "@openai/codex",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "0.169.0"
           },
@@ -1996,7 +1996,7 @@
           "name": "@parcel/watcher",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^2.6.0"
           },
@@ -2010,7 +2010,7 @@
           "name": "baileys",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^7.0.0-rc14"
           },
@@ -2024,7 +2024,7 @@
           "name": "bun-pty",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^0.4.11"
           },
@@ -2038,7 +2038,7 @@
           "name": "dotenv",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^16.6.1"
           },
@@ -2052,7 +2052,7 @@
           "name": "drizzle-orm",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^0.45.4"
           },
@@ -2066,7 +2066,7 @@
           "name": "fast-xml-parser",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^5.12.1"
           },
@@ -2080,7 +2080,7 @@
           "name": "fastify",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^5.12.8"
           },
@@ -2094,7 +2094,7 @@
           "name": "htmlparser2",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^12.0.0"
           },
@@ -2108,7 +2108,7 @@
           "name": "imapflow",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^2.12.2"
           },
@@ -2122,7 +2122,7 @@
           "name": "jose",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^6.2.18"
           },
@@ -2136,7 +2136,7 @@
           "name": "mailparser",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^3.15.0"
           },
@@ -2150,7 +2150,7 @@
           "name": "matrix-bot-sdk",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^0.8.0"
           },
@@ -2164,7 +2164,7 @@
           "name": "matrix-encrypt-attachment",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^1.0.3"
           },
@@ -2178,7 +2178,7 @@
           "name": "nanoid",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^5.1.16"
           },
@@ -2192,7 +2192,7 @@
           "name": "node-pty",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^1.1.0"
           },
@@ -2206,7 +2206,7 @@
           "name": "nodemailer",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^10.6.1"
           },
@@ -2220,7 +2220,7 @@
           "name": "pino",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^9.14.0"
           },
@@ -2234,7 +2234,7 @@
           "name": "playwright",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^1.65.1"
           },
@@ -2248,7 +2248,7 @@
           "name": "qrcode",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^1.5.4"
           },
@@ -2262,7 +2262,7 @@
           "name": "sharp",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "0.35.5"
           },
@@ -2276,7 +2276,7 @@
           "name": "ws",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^8.23.0"
           },
@@ -2290,7 +2290,7 @@
           "name": "yaml",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^2.9.1"
           },
@@ -2304,7 +2304,7 @@
           "name": "zod",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "version": "^4.6.7"
           },
@@ -2318,7 +2318,7 @@
           "name": "jait",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "entry": "./bin/jait.mjs"
           },
@@ -2332,7 +2332,7 @@
           "name": "jait-matrix",
           "start": 0,
           "end": 2884,
-          "fingerprint": "aa152e549f0048a7",
+          "fingerprint": "aa73266ffdb50b0d",
           "details": {
             "entry": "./bin/matrix-stack.mjs"
           },
@@ -3604,921 +3604,96 @@
     },
     {
       "path": "packages/gateway/src/config.ts",
-      "fingerprint": "601152d57481efba",
+      "fingerprint": "c6fc510351976958",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
-        "packages/gateway/src/config.ts#config:1009",
-        "packages/gateway/src/config.ts#config:10167",
-        "packages/gateway/src/config.ts#config:10248",
-        "packages/gateway/src/config.ts#config:1028",
-        "packages/gateway/src/config.ts#config:1077",
-        "packages/gateway/src/config.ts#config:1117",
-        "packages/gateway/src/config.ts#config:1138",
-        "packages/gateway/src/config.ts#config:1173",
-        "packages/gateway/src/config.ts#config:1197",
-        "packages/gateway/src/config.ts#config:1220",
-        "packages/gateway/src/config.ts#config:1573",
-        "packages/gateway/src/config.ts#config:1681",
-        "packages/gateway/src/config.ts#config:1786",
-        "packages/gateway/src/config.ts#config:2113",
-        "packages/gateway/src/config.ts#config:2464",
-        "packages/gateway/src/config.ts#config:2495",
-        "packages/gateway/src/config.ts#config:2517",
-        "packages/gateway/src/config.ts#config:2622",
-        "packages/gateway/src/config.ts#config:2716",
-        "packages/gateway/src/config.ts#config:2907",
-        "packages/gateway/src/config.ts#config:3019",
-        "packages/gateway/src/config.ts#config:322",
-        "packages/gateway/src/config.ts#config:3589",
-        "packages/gateway/src/config.ts#config:3702",
-        "packages/gateway/src/config.ts#config:3983",
-        "packages/gateway/src/config.ts#config:4371",
-        "packages/gateway/src/config.ts#config:4524",
-        "packages/gateway/src/config.ts#config:4638",
-        "packages/gateway/src/config.ts#config:4833",
-        "packages/gateway/src/config.ts#config:4998",
-        "packages/gateway/src/config.ts#config:5252",
-        "packages/gateway/src/config.ts#config:6647",
-        "packages/gateway/src/config.ts#config:6705",
-        "packages/gateway/src/config.ts#config:7171",
-        "packages/gateway/src/config.ts#config:7249",
-        "packages/gateway/src/config.ts#config:7333",
-        "packages/gateway/src/config.ts#config:7406",
-        "packages/gateway/src/config.ts#config:7607",
-        "packages/gateway/src/config.ts#config:7664",
-        "packages/gateway/src/config.ts#config:7714",
-        "packages/gateway/src/config.ts#config:7762",
-        "packages/gateway/src/config.ts#config:7814",
-        "packages/gateway/src/config.ts#config:7882",
-        "packages/gateway/src/config.ts#config:8029",
-        "packages/gateway/src/config.ts#config:8107",
-        "packages/gateway/src/config.ts#config:8212",
-        "packages/gateway/src/config.ts#config:8266",
-        "packages/gateway/src/config.ts#config:8326",
-        "packages/gateway/src/config.ts#config:8411",
-        "packages/gateway/src/config.ts#config:8498",
-        "packages/gateway/src/config.ts#config:8573",
-        "packages/gateway/src/config.ts#config:8649",
-        "packages/gateway/src/config.ts#config:8720",
-        "packages/gateway/src/config.ts#config:8803",
-        "packages/gateway/src/config.ts#config:8897",
-        "packages/gateway/src/config.ts#config:8959",
-        "packages/gateway/src/config.ts#config:9162",
-        "packages/gateway/src/config.ts#config:917",
-        "packages/gateway/src/config.ts#config:9261",
-        "packages/gateway/src/config.ts#config:933",
-        "packages/gateway/src/config.ts#config:9360",
-        "packages/gateway/src/config.ts#config:9452",
-        "packages/gateway/src/config.ts#config:951",
-        "packages/gateway/src/config.ts#config:9565",
-        "packages/gateway/src/config.ts#config:9655",
-        "packages/gateway/src/config.ts#config:967",
-        "packages/gateway/src/config.ts#config:9806",
-        "packages/gateway/src/config.ts#config:9869",
-        "packages/gateway/src/config.ts#config:987",
-        "packages/gateway/src/config.ts#dependency:138",
-        "packages/gateway/src/config.ts#dependency:175",
-        "packages/gateway/src/config.ts#dependency:208",
-        "packages/gateway/src/config.ts#dependency:58",
-        "packages/gateway/src/config.ts#dependency:91"
+        "packages/gateway/src/config.ts#config:1012",
+        "packages/gateway/src/config.ts#config:10148",
+        "packages/gateway/src/config.ts#config:10229",
+        "packages/gateway/src/config.ts#config:1030",
+        "packages/gateway/src/config.ts#config:1046",
+        "packages/gateway/src/config.ts#config:1066",
+        "packages/gateway/src/config.ts#config:1088",
+        "packages/gateway/src/config.ts#config:1107",
+        "packages/gateway/src/config.ts#config:1156",
+        "packages/gateway/src/config.ts#config:1196",
+        "packages/gateway/src/config.ts#config:1217",
+        "packages/gateway/src/config.ts#config:1252",
+        "packages/gateway/src/config.ts#config:1276",
+        "packages/gateway/src/config.ts#config:1299",
+        "packages/gateway/src/config.ts#config:1652",
+        "packages/gateway/src/config.ts#config:1760",
+        "packages/gateway/src/config.ts#config:1865",
+        "packages/gateway/src/config.ts#config:2192",
+        "packages/gateway/src/config.ts#config:2543",
+        "packages/gateway/src/config.ts#config:2574",
+        "packages/gateway/src/config.ts#config:2596",
+        "packages/gateway/src/config.ts#config:2701",
+        "packages/gateway/src/config.ts#config:2795",
+        "packages/gateway/src/config.ts#config:2986",
+        "packages/gateway/src/config.ts#config:3098",
+        "packages/gateway/src/config.ts#config:3668",
+        "packages/gateway/src/config.ts#config:3781",
+        "packages/gateway/src/config.ts#config:401",
+        "packages/gateway/src/config.ts#config:4062",
+        "packages/gateway/src/config.ts#config:4450",
+        "packages/gateway/src/config.ts#config:4603",
+        "packages/gateway/src/config.ts#config:4717",
+        "packages/gateway/src/config.ts#config:4912",
+        "packages/gateway/src/config.ts#config:5077",
+        "packages/gateway/src/config.ts#config:5331",
+        "packages/gateway/src/config.ts#config:6726",
+        "packages/gateway/src/config.ts#config:6784",
+        "packages/gateway/src/config.ts#config:7250",
+        "packages/gateway/src/config.ts#config:7328",
+        "packages/gateway/src/config.ts#config:7412",
+        "packages/gateway/src/config.ts#config:7485",
+        "packages/gateway/src/config.ts#config:7686",
+        "packages/gateway/src/config.ts#config:7743",
+        "packages/gateway/src/config.ts#config:7793",
+        "packages/gateway/src/config.ts#config:7841",
+        "packages/gateway/src/config.ts#config:7893",
+        "packages/gateway/src/config.ts#config:7961",
+        "packages/gateway/src/config.ts#config:8108",
+        "packages/gateway/src/config.ts#config:8186",
+        "packages/gateway/src/config.ts#config:8291",
+        "packages/gateway/src/config.ts#config:8345",
+        "packages/gateway/src/config.ts#config:8405",
+        "packages/gateway/src/config.ts#config:8490",
+        "packages/gateway/src/config.ts#config:8577",
+        "packages/gateway/src/config.ts#config:8652",
+        "packages/gateway/src/config.ts#config:8728",
+        "packages/gateway/src/config.ts#config:8799",
+        "packages/gateway/src/config.ts#config:8882",
+        "packages/gateway/src/config.ts#config:8976",
+        "packages/gateway/src/config.ts#config:9038",
+        "packages/gateway/src/config.ts#config:9112",
+        "packages/gateway/src/config.ts#config:9219",
+        "packages/gateway/src/config.ts#config:9318",
+        "packages/gateway/src/config.ts#config:9433",
+        "packages/gateway/src/config.ts#config:9546",
+        "packages/gateway/src/config.ts#config:9636",
+        "packages/gateway/src/config.ts#config:9787",
+        "packages/gateway/src/config.ts#config:9850",
+        "packages/gateway/src/config.ts#config:996",
+        "packages/gateway/src/config.ts#dependency:0",
+        "packages/gateway/src/config.ts#dependency:137",
+        "packages/gateway/src/config.ts#dependency:170",
+        "packages/gateway/src/config.ts#dependency:217",
+        "packages/gateway/src/config.ts#dependency:254",
+        "packages/gateway/src/config.ts#dependency:287"
       ],
-      "claims_fingerprint": "2ea0367ad055e0a8",
+      "claims_fingerprint": "06485a176c1bc3a1",
       "claims": [
         {
-          "id": "packages/gateway/src/config.ts#config:1009",
-          "kind": "config",
-          "name": "nodeEnv",
-          "start": 1009,
-          "end": 1025,
-          "fingerprint": "b47a2a355b12e674",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:10167",
-          "kind": "config",
-          "name": "WINDOWS_SSH_USERNAME",
-          "start": 10167,
-          "end": 10202,
-          "fingerprint": "a95f3d81ea25c572",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:10248",
-          "kind": "config",
-          "name": "WINDOWS_SSH_PASSWORD",
-          "start": 10248,
-          "end": 10283,
-          "fingerprint": "975778eca8a4468f",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:1028",
-          "kind": "config",
-          "name": "jwtSecret",
-          "start": 1028,
-          "end": 1046,
-          "fingerprint": "ade208e331e50b22",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:1077",
-          "kind": "config",
-          "name": "llmProvider",
-          "start": 1077,
-          "end": 1102,
-          "fingerprint": "b4f57c6c1ebb8460",
-          "details": {
-            "type": "LlmProvider"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:1117",
-          "kind": "config",
-          "name": "ollamaUrl",
-          "start": 1117,
-          "end": 1135,
-          "fingerprint": "66f86ac5b68e565c",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:1138",
-          "kind": "config",
-          "name": "ollamaModel",
-          "start": 1138,
-          "end": 1158,
-          "fingerprint": "a7e0abb6f501f1a8",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:1173",
-          "kind": "config",
-          "name": "openaiApiKey",
-          "start": 1173,
-          "end": 1194,
-          "fingerprint": "3f4b48a40d97f450",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:1197",
-          "kind": "config",
-          "name": "openaiModel",
-          "start": 1197,
-          "end": 1217,
-          "fingerprint": "1b8b42ca89214968",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:1220",
-          "kind": "config",
-          "name": "openaiBaseUrl",
-          "start": 1220,
-          "end": 1242,
-          "fingerprint": "42997f1a93f97dc1",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:1573",
-          "kind": "config",
-          "name": "omnirouteBaseUrl",
-          "start": 1573,
-          "end": 1598,
-          "fingerprint": "6bdf54eb2c88c453",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:1681",
-          "kind": "config",
-          "name": "omnirouteApiKey",
-          "start": 1681,
-          "end": 1705,
-          "fingerprint": "6e8df0aa3588e0d6",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:1786",
-          "kind": "config",
-          "name": "contextWindow",
-          "start": 1786,
-          "end": 1808,
-          "fingerprint": "a773b77c29b10ea4",
-          "details": {
-            "type": "number"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:2113",
-          "kind": "config",
-          "name": "agentMaxRounds",
-          "start": 2113,
-          "end": 2136,
-          "fingerprint": "d85f917bf9125643",
-          "details": {
-            "type": "number"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:2464",
-          "kind": "config",
-          "name": "ollamaContextWindow",
-          "start": 2464,
-          "end": 2492,
-          "fingerprint": "7814bf9f06012702",
-          "details": {
-            "type": "number"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:2495",
-          "kind": "config",
-          "name": "hookSecret",
-          "start": 2495,
-          "end": 2514,
-          "fingerprint": "9239a56467eb2e56",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:2517",
-          "kind": "config",
-          "name": "heartbeatCron",
-          "start": 2517,
-          "end": 2539,
-          "fingerprint": "114aaf55909326e5",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:2622",
-          "kind": "config",
-          "name": "whisperUrl",
-          "start": 2622,
-          "end": 2641,
-          "fingerprint": "ac97291af89eb6f2",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:2716",
-          "kind": "config",
-          "name": "realtimeModel",
-          "start": 2716,
-          "end": 2738,
-          "fingerprint": "6cdc730e61ba994f",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:2907",
-          "kind": "config",
-          "name": "realtimeTranscribeModel",
-          "start": 2907,
-          "end": 2939,
-          "fingerprint": "c766072a656a3564",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:3019",
-          "kind": "config",
-          "name": "realtimeVoice",
-          "start": 3019,
-          "end": 3041,
-          "fingerprint": "9d57b8a21e9fbff2",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:322",
-          "kind": "config",
-          "name": "__JAIT_CLI",
-          "start": 322,
-          "end": 347,
-          "fingerprint": "81ba3594106d8270",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:3589",
-          "kind": "config",
-          "name": "voiceEscalationAsyncMs",
-          "start": 3589,
-          "end": 3620,
-          "fingerprint": "b2683020e0cf7530",
-          "details": {
-            "type": "number"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:3702",
-          "kind": "config",
-          "name": "voiceEscalationFillerMs",
-          "start": 3702,
-          "end": 3734,
-          "fingerprint": "ef55fa530c354a8a",
-          "details": {
-            "type": "number"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:3983",
-          "kind": "config",
-          "name": "sttPrompt",
-          "start": 3983,
-          "end": 4001,
-          "fingerprint": "a80fad4d0540c3d8",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:4371",
-          "kind": "config",
-          "name": "primaryGateway",
-          "start": 4371,
-          "end": 4394,
-          "fingerprint": "3170270886e6ac9b",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:4524",
-          "kind": "config",
-          "name": "primaryToken",
-          "start": 4524,
-          "end": 4545,
-          "fingerprint": "0f09ce48feef362a",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:4638",
-          "kind": "config",
-          "name": "nodeName",
-          "start": 4638,
-          "end": 4655,
-          "fingerprint": "2f264463c10b296a",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:4833",
-          "kind": "config",
-          "name": "windowsSshUsername",
-          "start": 4833,
-          "end": 4860,
-          "fingerprint": "4f90695641d98c90",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:4998",
-          "kind": "config",
-          "name": "windowsSshPassword",
-          "start": 4998,
-          "end": 5025,
-          "fingerprint": "40a954deb96be25f",
-          "details": {
-            "type": "string"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:5252",
-          "kind": "config",
-          "name": "nodeOnly",
-          "start": 5252,
-          "end": 5270,
-          "fingerprint": "f11bd565c9949fc4",
-          "details": {
-            "type": "boolean"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:6647",
-          "kind": "config",
-          "name": "OPENAI_API_KEY",
-          "start": 6647,
-          "end": 6676,
-          "fingerprint": "f5e79b95f33b6512",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:6705",
-          "kind": "config",
-          "name": "LLM_PROVIDER",
-          "start": 6705,
-          "end": 6732,
-          "fingerprint": "5c0bb5fb4c086eb6",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:7171",
-          "kind": "config",
-          "name": "JWT_SECRET",
-          "start": 7171,
-          "end": 7196,
-          "fingerprint": "9b0e86e2fcdf96ad",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:7249",
-          "kind": "config",
-          "name": "HOOK_SECRET",
-          "start": 7249,
-          "end": 7275,
-          "fingerprint": "405e248f02101e9f",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:7333",
-          "kind": "config",
-          "name": "JAIT_PRIMARY_GATEWAY",
-          "start": 7333,
-          "end": 7368,
-          "fingerprint": "a0c353c2ce3f8383",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:7406",
-          "kind": "config",
-          "name": "JAIT_NODE_ONLY",
-          "start": 7406,
-          "end": 7435,
-          "fingerprint": "f75f40f9994efeaf",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:7607",
-          "kind": "config",
-          "name": "PORT",
-          "start": 7607,
-          "end": 7626,
-          "fingerprint": "745ee374f80633bc",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:7664",
-          "kind": "config",
-          "name": "WS_PORT",
-          "start": 7664,
-          "end": 7686,
-          "fingerprint": "e527b9f819b9addb",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:7714",
-          "kind": "config",
-          "name": "HOST",
-          "start": 7714,
-          "end": 7733,
-          "fingerprint": "39f1ad2dfa4a75b1",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:7762",
-          "kind": "config",
-          "name": "LOG_LEVEL",
-          "start": 7762,
-          "end": 7786,
-          "fingerprint": "b77a48747596c60c",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:7814",
-          "kind": "config",
-          "name": "CORS_ORIGIN",
-          "start": 7814,
-          "end": 7840,
-          "fingerprint": "0b002a32e900d837",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:7882",
-          "kind": "config",
-          "name": "NODE_ENV",
-          "start": 7882,
-          "end": 7905,
-          "fingerprint": "1401090ca329f5ef",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:8029",
-          "kind": "config",
-          "name": "OLLAMA_URL",
-          "start": 8029,
-          "end": 8054,
-          "fingerprint": "95f1451f89ae65eb",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:8107",
-          "kind": "config",
-          "name": "OLLAMA_MODEL",
-          "start": 8107,
-          "end": 8134,
-          "fingerprint": "04e3b9572cdc3d8f",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:8212",
-          "kind": "config",
-          "name": "OPENAI_API_KEY",
-          "start": 8212,
-          "end": 8241,
-          "fingerprint": "f5e79b95f33b6512",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:8266",
-          "kind": "config",
-          "name": "OPENAI_MODEL",
-          "start": 8266,
-          "end": 8293,
-          "fingerprint": "6738c5b66d0f7253",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:8326",
-          "kind": "config",
-          "name": "OPENAI_BASE_URL",
-          "start": 8326,
-          "end": 8356,
-          "fingerprint": "5be7e8ad1dbca7cf",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:8411",
-          "kind": "config",
-          "name": "OMNIROUTE_BASE_URL",
-          "start": 8411,
-          "end": 8444,
-          "fingerprint": "446f6016b2e71f47",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:8498",
-          "kind": "config",
-          "name": "OMNIROUTE_API_KEY",
-          "start": 8498,
-          "end": 8530,
-          "fingerprint": "63fecebdc79b8eda",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:8573",
-          "kind": "config",
-          "name": "CONTEXT_WINDOW",
-          "start": 8573,
-          "end": 8602,
-          "fingerprint": "0761a2691fbc13a3",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:8649",
-          "kind": "config",
-          "name": "OPENAI_MODEL",
-          "start": 8649,
-          "end": 8676,
-          "fingerprint": "6738c5b66d0f7253",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:8720",
-          "kind": "config",
-          "name": "JAIT_MAX_ROUNDS",
-          "start": 8720,
-          "end": 8750,
-          "fingerprint": "0f74b47d4657996c",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:8803",
-          "kind": "config",
-          "name": "OLLAMA_CONTEXT_LENGTH",
-          "start": 8803,
-          "end": 8839,
-          "fingerprint": "2f15cd0cada3538c",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:8897",
-          "kind": "config",
-          "name": "HEARTBEAT_CRON",
-          "start": 8897,
-          "end": 8926,
-          "fingerprint": "527f02c3b5ed9d82",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:8959",
-          "kind": "config",
-          "name": "WHISPER_URL",
-          "start": 8959,
-          "end": 8985,
-          "fingerprint": "d210d71a25795403",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:9162",
-          "kind": "config",
-          "name": "OPENAI_REALTIME_MODEL",
-          "start": 9162,
-          "end": 9198,
-          "fingerprint": "fd33ae7f3acfe2c7",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:917",
-          "kind": "config",
-          "name": "port",
-          "start": 917,
-          "end": 930,
-          "fingerprint": "ccc523e3fe9e94c2",
-          "details": {
-            "type": "number"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:9261",
-          "kind": "config",
-          "name": "OPENAI_REALTIME_TRANSCRIBE_MODEL",
-          "start": 9261,
-          "end": 9308,
-          "fingerprint": "c979c43b13373521",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:933",
+          "id": "packages/gateway/src/config.ts#config:1012",
           "kind": "config",
           "name": "wsPort",
-          "start": 933,
-          "end": 948,
+          "start": 1012,
+          "end": 1027,
           "fingerprint": "18b4064870e9865c",
           "details": {
             "type": "number"
@@ -4528,12 +3703,12 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/config.ts#config:9360",
+          "id": "packages/gateway/src/config.ts#config:10148",
           "kind": "config",
-          "name": "OPENAI_REALTIME_VOICE",
-          "start": 9360,
-          "end": 9396,
-          "fingerprint": "b49ef14afc75341c",
+          "name": "WINDOWS_SSH_USERNAME",
+          "start": 10148,
+          "end": 10183,
+          "fingerprint": "a95f3d81ea25c572",
           "details": {
             "resolution": "environment key; dynamic indices pending"
           },
@@ -4542,12 +3717,12 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/config.ts#config:9452",
+          "id": "packages/gateway/src/config.ts#config:10229",
           "kind": "config",
-          "name": "JAIT_VOICE_ESCALATION_ASYNC_MS",
-          "start": 9452,
-          "end": 9497,
-          "fingerprint": "691a0fee23665d22",
+          "name": "WINDOWS_SSH_PASSWORD",
+          "start": 10229,
+          "end": 10264,
+          "fingerprint": "975778eca8a4468f",
           "details": {
             "resolution": "environment key; dynamic indices pending"
           },
@@ -4556,11 +3731,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/config.ts#config:951",
+          "id": "packages/gateway/src/config.ts#config:1030",
           "kind": "config",
           "name": "host",
-          "start": 951,
-          "end": 964,
+          "start": 1030,
+          "end": 1043,
           "fingerprint": "1c2054d9ce3b2891",
           "details": {
             "type": "string"
@@ -4570,39 +3745,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/config.ts#config:9565",
-          "kind": "config",
-          "name": "JAIT_VOICE_ESCALATION_FILLER_MS",
-          "start": 9565,
-          "end": 9611,
-          "fingerprint": "67ddb43671032a50",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:9655",
-          "kind": "config",
-          "name": "JAIT_STT_PROMPT",
-          "start": 9655,
-          "end": 9685,
-          "fingerprint": "c2d2b31abec7a39e",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:967",
+          "id": "packages/gateway/src/config.ts#config:1046",
           "kind": "config",
           "name": "logLevel",
-          "start": 967,
-          "end": 984,
+          "start": 1046,
+          "end": 1063,
           "fingerprint": "8c128210f4c3071f",
           "details": {
             "type": "string"
@@ -4612,39 +3759,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/config.ts#config:9806",
-          "kind": "config",
-          "name": "JAIT_PRIMARY_TOKEN",
-          "start": 9806,
-          "end": 9839,
-          "fingerprint": "581ca1e9f6f7c070",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:9869",
-          "kind": "config",
-          "name": "JAIT_NODE_NAME",
-          "start": 9869,
-          "end": 9898,
-          "fingerprint": "b49e91778c8680a2",
-          "details": {
-            "resolution": "environment key; dynamic indices pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#config:987",
+          "id": "packages/gateway/src/config.ts#config:1066",
           "kind": "config",
           "name": "corsOrigin",
-          "start": 987,
-          "end": 1006,
+          "start": 1066,
+          "end": 1085,
           "fingerprint": "cfd6dcdd1dfd953a",
           "details": {
             "type": "string"
@@ -4654,12 +3773,894 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/config.ts#dependency:138",
+          "id": "packages/gateway/src/config.ts#config:1088",
+          "kind": "config",
+          "name": "nodeEnv",
+          "start": 1088,
+          "end": 1104,
+          "fingerprint": "b47a2a355b12e674",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:1107",
+          "kind": "config",
+          "name": "jwtSecret",
+          "start": 1107,
+          "end": 1125,
+          "fingerprint": "ade208e331e50b22",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:1156",
+          "kind": "config",
+          "name": "llmProvider",
+          "start": 1156,
+          "end": 1181,
+          "fingerprint": "b4f57c6c1ebb8460",
+          "details": {
+            "type": "LlmProvider"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:1196",
+          "kind": "config",
+          "name": "ollamaUrl",
+          "start": 1196,
+          "end": 1214,
+          "fingerprint": "66f86ac5b68e565c",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:1217",
+          "kind": "config",
+          "name": "ollamaModel",
+          "start": 1217,
+          "end": 1237,
+          "fingerprint": "a7e0abb6f501f1a8",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:1252",
+          "kind": "config",
+          "name": "openaiApiKey",
+          "start": 1252,
+          "end": 1273,
+          "fingerprint": "3f4b48a40d97f450",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:1276",
+          "kind": "config",
+          "name": "openaiModel",
+          "start": 1276,
+          "end": 1296,
+          "fingerprint": "1b8b42ca89214968",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:1299",
+          "kind": "config",
+          "name": "openaiBaseUrl",
+          "start": 1299,
+          "end": 1321,
+          "fingerprint": "42997f1a93f97dc1",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:1652",
+          "kind": "config",
+          "name": "omnirouteBaseUrl",
+          "start": 1652,
+          "end": 1677,
+          "fingerprint": "6bdf54eb2c88c453",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:1760",
+          "kind": "config",
+          "name": "omnirouteApiKey",
+          "start": 1760,
+          "end": 1784,
+          "fingerprint": "6e8df0aa3588e0d6",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:1865",
+          "kind": "config",
+          "name": "contextWindow",
+          "start": 1865,
+          "end": 1887,
+          "fingerprint": "a773b77c29b10ea4",
+          "details": {
+            "type": "number"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:2192",
+          "kind": "config",
+          "name": "agentMaxRounds",
+          "start": 2192,
+          "end": 2215,
+          "fingerprint": "d85f917bf9125643",
+          "details": {
+            "type": "number"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:2543",
+          "kind": "config",
+          "name": "ollamaContextWindow",
+          "start": 2543,
+          "end": 2571,
+          "fingerprint": "7814bf9f06012702",
+          "details": {
+            "type": "number"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:2574",
+          "kind": "config",
+          "name": "hookSecret",
+          "start": 2574,
+          "end": 2593,
+          "fingerprint": "9239a56467eb2e56",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:2596",
+          "kind": "config",
+          "name": "heartbeatCron",
+          "start": 2596,
+          "end": 2618,
+          "fingerprint": "114aaf55909326e5",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:2701",
+          "kind": "config",
+          "name": "whisperUrl",
+          "start": 2701,
+          "end": 2720,
+          "fingerprint": "ac97291af89eb6f2",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:2795",
+          "kind": "config",
+          "name": "realtimeModel",
+          "start": 2795,
+          "end": 2817,
+          "fingerprint": "6cdc730e61ba994f",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:2986",
+          "kind": "config",
+          "name": "realtimeTranscribeModel",
+          "start": 2986,
+          "end": 3018,
+          "fingerprint": "c766072a656a3564",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:3098",
+          "kind": "config",
+          "name": "realtimeVoice",
+          "start": 3098,
+          "end": 3120,
+          "fingerprint": "9d57b8a21e9fbff2",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:3668",
+          "kind": "config",
+          "name": "voiceEscalationAsyncMs",
+          "start": 3668,
+          "end": 3699,
+          "fingerprint": "b2683020e0cf7530",
+          "details": {
+            "type": "number"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:3781",
+          "kind": "config",
+          "name": "voiceEscalationFillerMs",
+          "start": 3781,
+          "end": 3813,
+          "fingerprint": "ef55fa530c354a8a",
+          "details": {
+            "type": "number"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:401",
+          "kind": "config",
+          "name": "__JAIT_CLI",
+          "start": 401,
+          "end": 426,
+          "fingerprint": "81ba3594106d8270",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:4062",
+          "kind": "config",
+          "name": "sttPrompt",
+          "start": 4062,
+          "end": 4080,
+          "fingerprint": "a80fad4d0540c3d8",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:4450",
+          "kind": "config",
+          "name": "primaryGateway",
+          "start": 4450,
+          "end": 4473,
+          "fingerprint": "3170270886e6ac9b",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:4603",
+          "kind": "config",
+          "name": "primaryToken",
+          "start": 4603,
+          "end": 4624,
+          "fingerprint": "0f09ce48feef362a",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:4717",
+          "kind": "config",
+          "name": "nodeName",
+          "start": 4717,
+          "end": 4734,
+          "fingerprint": "2f264463c10b296a",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:4912",
+          "kind": "config",
+          "name": "windowsSshUsername",
+          "start": 4912,
+          "end": 4939,
+          "fingerprint": "4f90695641d98c90",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:5077",
+          "kind": "config",
+          "name": "windowsSshPassword",
+          "start": 5077,
+          "end": 5104,
+          "fingerprint": "40a954deb96be25f",
+          "details": {
+            "type": "string"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:5331",
+          "kind": "config",
+          "name": "nodeOnly",
+          "start": 5331,
+          "end": 5349,
+          "fingerprint": "f11bd565c9949fc4",
+          "details": {
+            "type": "boolean"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:6726",
+          "kind": "config",
+          "name": "OPENAI_API_KEY",
+          "start": 6726,
+          "end": 6755,
+          "fingerprint": "f5e79b95f33b6512",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:6784",
+          "kind": "config",
+          "name": "LLM_PROVIDER",
+          "start": 6784,
+          "end": 6811,
+          "fingerprint": "5c0bb5fb4c086eb6",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:7250",
+          "kind": "config",
+          "name": "JWT_SECRET",
+          "start": 7250,
+          "end": 7275,
+          "fingerprint": "9b0e86e2fcdf96ad",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:7328",
+          "kind": "config",
+          "name": "HOOK_SECRET",
+          "start": 7328,
+          "end": 7354,
+          "fingerprint": "405e248f02101e9f",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:7412",
+          "kind": "config",
+          "name": "JAIT_PRIMARY_GATEWAY",
+          "start": 7412,
+          "end": 7447,
+          "fingerprint": "a0c353c2ce3f8383",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:7485",
+          "kind": "config",
+          "name": "JAIT_NODE_ONLY",
+          "start": 7485,
+          "end": 7514,
+          "fingerprint": "f75f40f9994efeaf",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:7686",
+          "kind": "config",
+          "name": "PORT",
+          "start": 7686,
+          "end": 7705,
+          "fingerprint": "745ee374f80633bc",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:7743",
+          "kind": "config",
+          "name": "WS_PORT",
+          "start": 7743,
+          "end": 7765,
+          "fingerprint": "e527b9f819b9addb",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:7793",
+          "kind": "config",
+          "name": "HOST",
+          "start": 7793,
+          "end": 7812,
+          "fingerprint": "39f1ad2dfa4a75b1",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:7841",
+          "kind": "config",
+          "name": "LOG_LEVEL",
+          "start": 7841,
+          "end": 7865,
+          "fingerprint": "b77a48747596c60c",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:7893",
+          "kind": "config",
+          "name": "CORS_ORIGIN",
+          "start": 7893,
+          "end": 7919,
+          "fingerprint": "0b002a32e900d837",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:7961",
+          "kind": "config",
+          "name": "NODE_ENV",
+          "start": 7961,
+          "end": 7984,
+          "fingerprint": "1401090ca329f5ef",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:8108",
+          "kind": "config",
+          "name": "OLLAMA_URL",
+          "start": 8108,
+          "end": 8133,
+          "fingerprint": "95f1451f89ae65eb",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:8186",
+          "kind": "config",
+          "name": "OLLAMA_MODEL",
+          "start": 8186,
+          "end": 8213,
+          "fingerprint": "04e3b9572cdc3d8f",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:8291",
+          "kind": "config",
+          "name": "OPENAI_API_KEY",
+          "start": 8291,
+          "end": 8320,
+          "fingerprint": "f5e79b95f33b6512",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:8345",
+          "kind": "config",
+          "name": "OPENAI_MODEL",
+          "start": 8345,
+          "end": 8372,
+          "fingerprint": "6738c5b66d0f7253",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:8405",
+          "kind": "config",
+          "name": "OPENAI_BASE_URL",
+          "start": 8405,
+          "end": 8435,
+          "fingerprint": "5be7e8ad1dbca7cf",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:8490",
+          "kind": "config",
+          "name": "OMNIROUTE_BASE_URL",
+          "start": 8490,
+          "end": 8523,
+          "fingerprint": "446f6016b2e71f47",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:8577",
+          "kind": "config",
+          "name": "OMNIROUTE_API_KEY",
+          "start": 8577,
+          "end": 8609,
+          "fingerprint": "63fecebdc79b8eda",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:8652",
+          "kind": "config",
+          "name": "CONTEXT_WINDOW",
+          "start": 8652,
+          "end": 8681,
+          "fingerprint": "0761a2691fbc13a3",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:8728",
+          "kind": "config",
+          "name": "OPENAI_MODEL",
+          "start": 8728,
+          "end": 8755,
+          "fingerprint": "6738c5b66d0f7253",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:8799",
+          "kind": "config",
+          "name": "JAIT_MAX_ROUNDS",
+          "start": 8799,
+          "end": 8829,
+          "fingerprint": "0f74b47d4657996c",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:8882",
+          "kind": "config",
+          "name": "OLLAMA_CONTEXT_LENGTH",
+          "start": 8882,
+          "end": 8918,
+          "fingerprint": "2f15cd0cada3538c",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:8976",
+          "kind": "config",
+          "name": "HEARTBEAT_CRON",
+          "start": 8976,
+          "end": 9005,
+          "fingerprint": "527f02c3b5ed9d82",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:9038",
+          "kind": "config",
+          "name": "WHISPER_URL",
+          "start": 9038,
+          "end": 9064,
+          "fingerprint": "d210d71a25795403",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:9112",
+          "kind": "config",
+          "name": "OPENAI_REALTIME_MODEL",
+          "start": 9112,
+          "end": 9148,
+          "fingerprint": "fd33ae7f3acfe2c7",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:9219",
+          "kind": "config",
+          "name": "OPENAI_REALTIME_TRANSCRIBE_MODEL",
+          "start": 9219,
+          "end": 9266,
+          "fingerprint": "c979c43b13373521",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:9318",
+          "kind": "config",
+          "name": "OPENAI_REALTIME_VOICE",
+          "start": 9318,
+          "end": 9354,
+          "fingerprint": "b49ef14afc75341c",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:9433",
+          "kind": "config",
+          "name": "JAIT_VOICE_ESCALATION_ASYNC_MS",
+          "start": 9433,
+          "end": 9478,
+          "fingerprint": "691a0fee23665d22",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:9546",
+          "kind": "config",
+          "name": "JAIT_VOICE_ESCALATION_FILLER_MS",
+          "start": 9546,
+          "end": 9592,
+          "fingerprint": "67ddb43671032a50",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:9636",
+          "kind": "config",
+          "name": "JAIT_STT_PROMPT",
+          "start": 9636,
+          "end": 9666,
+          "fingerprint": "c2d2b31abec7a39e",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:9787",
+          "kind": "config",
+          "name": "JAIT_PRIMARY_TOKEN",
+          "start": 9787,
+          "end": 9820,
+          "fingerprint": "581ca1e9f6f7c070",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:9850",
+          "kind": "config",
+          "name": "JAIT_NODE_NAME",
+          "start": 9850,
+          "end": 9879,
+          "fingerprint": "b49e91778c8680a2",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#config:996",
+          "kind": "config",
+          "name": "port",
+          "start": 996,
+          "end": 1009,
+          "fingerprint": "ccc523e3fe9e94c2",
+          "details": {
+            "type": "number"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#dependency:0",
           "kind": "dependency",
-          "name": "url",
-          "start": 138,
-          "end": 174,
-          "fingerprint": "c8540c000e4003b7",
+          "name": "@jait/shared",
+          "start": 0,
+          "end": 78,
+          "fingerprint": "93daa14d3537cd74",
           "details": {
             "resolution": "static import; runtime/optional/type-only classification pending"
           },
@@ -4668,39 +4669,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/config.ts#dependency:175",
-          "kind": "dependency",
-          "name": "fs",
-          "start": 175,
-          "end": 207,
-          "fingerprint": "19153104f75f713f",
-          "details": {
-            "resolution": "static import; runtime/optional/type-only classification pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#dependency:208",
-          "kind": "dependency",
-          "name": "crypto",
-          "start": 208,
-          "end": 245,
-          "fingerprint": "c35d87e14ed95abc",
-          "details": {
-            "resolution": "static import; runtime/optional/type-only classification pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/config.ts#dependency:58",
+          "id": "packages/gateway/src/config.ts#dependency:137",
           "kind": "dependency",
           "name": "dotenv",
-          "start": 58,
-          "end": 90,
+          "start": 137,
+          "end": 169,
           "fingerprint": "f77cc6833362b461",
           "details": {
             "resolution": "static import; runtime/optional/type-only classification pending"
@@ -4710,12 +4683,54 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/config.ts#dependency:91",
+          "id": "packages/gateway/src/config.ts#dependency:170",
           "kind": "dependency",
           "name": "path",
-          "start": 91,
-          "end": 137,
+          "start": 170,
+          "end": 216,
           "fingerprint": "f365baa4a9d68136",
+          "details": {
+            "resolution": "static import; runtime/optional/type-only classification pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#dependency:217",
+          "kind": "dependency",
+          "name": "url",
+          "start": 217,
+          "end": 253,
+          "fingerprint": "c8540c000e4003b7",
+          "details": {
+            "resolution": "static import; runtime/optional/type-only classification pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#dependency:254",
+          "kind": "dependency",
+          "name": "fs",
+          "start": 254,
+          "end": 286,
+          "fingerprint": "19153104f75f713f",
+          "details": {
+            "resolution": "static import; runtime/optional/type-only classification pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/config.ts#dependency:287",
+          "kind": "dependency",
+          "name": "crypto",
+          "start": 287,
+          "end": 324,
+          "fingerprint": "c35d87e14ed95abc",
           "details": {
             "resolution": "static import; runtime/optional/type-only classification pending"
           },
@@ -11672,20 +11687,20 @@
     },
     {
       "path": "packages/gateway/src/routes/auth.ts",
-      "fingerprint": "f4725e26ab44c223",
+      "fingerprint": "4641e70f71011f39",
       "migration_owner": "R04-http",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
-        "packages/gateway/src/routes/auth.ts#config:13125",
+        "packages/gateway/src/routes/auth.ts#config:13461",
         "packages/gateway/src/routes/auth.ts#dependency:0",
         "packages/gateway/src/routes/auth.ts#dependency:510",
         "packages/gateway/src/routes/auth.ts#route:11068",
         "packages/gateway/src/routes/auth.ts#route:11461",
-        "packages/gateway/src/routes/auth.ts#route:13186",
-        "packages/gateway/src/routes/auth.ts#route:14034",
-        "packages/gateway/src/routes/auth.ts#route:15008",
+        "packages/gateway/src/routes/auth.ts#route:13522",
+        "packages/gateway/src/routes/auth.ts#route:14370",
+        "packages/gateway/src/routes/auth.ts#route:15344",
         "packages/gateway/src/routes/auth.ts#route:2210",
         "packages/gateway/src/routes/auth.ts#route:3532",
         "packages/gateway/src/routes/auth.ts#route:3909",
@@ -11695,14 +11710,14 @@
         "packages/gateway/src/routes/auth.ts#route:6252",
         "packages/gateway/src/routes/auth.ts#route:7138"
       ],
-      "claims_fingerprint": "f4c6a894f8660c4b",
+      "claims_fingerprint": "38dd1511e4d45fa5",
       "claims": [
         {
-          "id": "packages/gateway/src/routes/auth.ts#config:13125",
+          "id": "packages/gateway/src/routes/auth.ts#config:13461",
           "kind": "config",
           "name": "<dynamic>",
-          "start": 13125,
-          "end": 13144,
+          "start": 13461,
+          "end": 13480,
           "fingerprint": "8303ec91f873d08b",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -11762,8 +11777,8 @@
           "kind": "route",
           "name": "/api/auth/settings/env-status",
           "start": 11461,
-          "end": 13181,
-          "fingerprint": "70600a7d4dceb7ac",
+          "end": 13517,
+          "fingerprint": "f2194ae8b131b87e",
           "details": {
             "methods": "GET",
             "receiver": "app",
@@ -11776,11 +11791,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/routes/auth.ts#route:13186",
+          "id": "packages/gateway/src/routes/auth.ts#route:13522",
           "kind": "route",
           "name": "/api/auth/session/bind",
-          "start": 13186,
-          "end": 13791,
+          "start": 13522,
+          "end": 14127,
           "fingerprint": "a94d4d317d6657d3",
           "details": {
             "methods": "POST",
@@ -11794,11 +11809,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/routes/auth.ts#route:14034",
+          "id": "packages/gateway/src/routes/auth.ts#route:14370",
           "kind": "route",
           "name": "/api/auth/settings/tools",
-          "start": 14034,
-          "end": 14927,
+          "start": 14370,
+          "end": 15263,
           "fingerprint": "dfac142ece8af236",
           "details": {
             "methods": "GET",
@@ -11812,11 +11827,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/routes/auth.ts#route:15008",
+          "id": "packages/gateway/src/routes/auth.ts#route:15344",
           "kind": "route",
           "name": "/api/auth/settings/tools",
-          "start": 15008,
-          "end": 16305,
+          "start": 15344,
+          "end": 16641,
           "fingerprint": "1c2e632d2293cd1a",
           "details": {
             "methods": "PATCH",
@@ -24565,16 +24580,17 @@
     },
     {
       "path": "packages/gateway/src/routes/voice.ts",
-      "fingerprint": "f3338621d1d64f16",
+      "fingerprint": "9db41065ce1afcd0",
       "migration_owner": "R04-http",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
-        "packages/gateway/src/routes/voice.ts#config:7013",
-        "packages/gateway/src/routes/voice.ts#config:7126",
-        "packages/gateway/src/routes/voice.ts#config:7261",
-        "packages/gateway/src/routes/voice.ts#config:7388",
+        "packages/gateway/src/routes/voice.ts#config:6051",
+        "packages/gateway/src/routes/voice.ts#config:7057",
+        "packages/gateway/src/routes/voice.ts#config:7170",
+        "packages/gateway/src/routes/voice.ts#config:7305",
+        "packages/gateway/src/routes/voice.ts#config:7432",
         "packages/gateway/src/routes/voice.ts#dependency:0",
         "packages/gateway/src/routes/voice.ts#route:1705",
         "packages/gateway/src/routes/voice.ts#route:2477",
@@ -24583,14 +24599,28 @@
         "packages/gateway/src/routes/voice.ts#route:3839",
         "packages/gateway/src/routes/voice.ts#route:696"
       ],
-      "claims_fingerprint": "b670b1f17b9c73ec",
+      "claims_fingerprint": "c064e0203982f52f",
       "claims": [
         {
-          "id": "packages/gateway/src/routes/voice.ts#config:7013",
+          "id": "packages/gateway/src/routes/voice.ts#config:6051",
+          "kind": "config",
+          "name": "OPENAI_TRANSCRIBE_MODEL",
+          "start": 6051,
+          "end": 6086,
+          "fingerprint": "b69553b290d5c9ff",
+          "details": {
+            "resolution": "environment key; dynamic indices pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/routes/voice.ts#config:7057",
           "kind": "config",
           "name": "ELEVENLABS_API_KEY",
-          "start": 7013,
-          "end": 7046,
+          "start": 7057,
+          "end": 7090,
           "fingerprint": "6cfb359ee85da6b9",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -24600,11 +24630,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/routes/voice.ts#config:7126",
+          "id": "packages/gateway/src/routes/voice.ts#config:7170",
           "kind": "config",
           "name": "ELEVENLABS_STT_MODEL",
-          "start": 7126,
-          "end": 7161,
+          "start": 7170,
+          "end": 7205,
           "fingerprint": "886aa08f4637491a",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -24614,11 +24644,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/routes/voice.ts#config:7261",
+          "id": "packages/gateway/src/routes/voice.ts#config:7305",
           "kind": "config",
           "name": "ELEVENLABS_LANGUAGE_CODE",
-          "start": 7261,
-          "end": 7300,
+          "start": 7305,
+          "end": 7344,
           "fingerprint": "cd9429014708bf57",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -24628,11 +24658,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/routes/voice.ts#config:7388",
+          "id": "packages/gateway/src/routes/voice.ts#config:7432",
           "kind": "config",
           "name": "ELEVENLABS_STT_URL",
-          "start": 7388,
-          "end": 7421,
+          "start": 7432,
+          "end": 7465,
           "fingerprint": "665a2452d32088b6",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -24732,8 +24762,8 @@
           "kind": "route",
           "name": "/api/voice/transcribe-audio",
           "start": 3839,
-          "end": 9355,
-          "fingerprint": "346365c4c17aa13c",
+          "end": 9396,
+          "fingerprint": "b8c4ece90dd8675a",
           "details": {
             "methods": "POST",
             "receiver": "app",
@@ -45721,7 +45751,7 @@
     },
     {
       "path": "packages/gateway/src/tools/prompts/shared-sections.ts",
-      "fingerprint": "7ac33b9ac331fe0a",
+      "fingerprint": "7a277c707b15e35b",
       "migration_owner": "R06-execution",
       "status": "pending",
       "required_test_ids": [],
@@ -47724,28 +47754,28 @@
     },
     {
       "path": "packages/gateway/src/voice-assistant/service.ts",
-      "fingerprint": "0bd85a344ff12ca5",
+      "fingerprint": "a4e21fa079ec1b3f",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
-        "packages/gateway/src/voice-assistant/service.ts#config:21606",
-        "packages/gateway/src/voice-assistant/service.ts#config:21824",
-        "packages/gateway/src/voice-assistant/service.ts#config:27694",
+        "packages/gateway/src/voice-assistant/service.ts#config:22852",
+        "packages/gateway/src/voice-assistant/service.ts#config:23117",
+        "packages/gateway/src/voice-assistant/service.ts#config:28987",
         "packages/gateway/src/voice-assistant/service.ts#dependency:394",
         "packages/gateway/src/voice-assistant/service.ts#dependency:443",
         "packages/gateway/src/voice-assistant/service.ts#dependency:493",
         "packages/gateway/src/voice-assistant/service.ts#dependency:536"
       ],
-      "claims_fingerprint": "7bebd91079400ff7",
+      "claims_fingerprint": "7ca43072242c61c0",
       "claims": [
         {
-          "id": "packages/gateway/src/voice-assistant/service.ts#config:21606",
+          "id": "packages/gateway/src/voice-assistant/service.ts#config:22852",
           "kind": "config",
           "name": "OPENAI_REALTIME_TURN_DETECTION",
-          "start": 21606,
-          "end": 21651,
+          "start": 22852,
+          "end": 22897,
           "fingerprint": "ebc2f365da5c0bf3",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -47755,11 +47785,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/voice-assistant/service.ts#config:21824",
+          "id": "packages/gateway/src/voice-assistant/service.ts#config:23117",
           "kind": "config",
           "name": "OPENAI_REALTIME_SEMANTIC_EAGERNESS",
-          "start": 21824,
-          "end": 21873,
+          "start": 23117,
+          "end": 23166,
           "fingerprint": "994c061adf901f3c",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -47769,11 +47799,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/voice-assistant/service.ts#config:27694",
+          "id": "packages/gateway/src/voice-assistant/service.ts#config:28987",
           "kind": "config",
           "name": "<dynamic>",
-          "start": 27694,
-          "end": 27711,
+          "start": 28987,
+          "end": 29004,
           "fingerprint": "1c8f77673c6efd3a",
           "details": {
             "resolution": "environment key; dynamic indices pending"
@@ -49357,7 +49387,7 @@
     },
     {
       "path": "packages/shared/package.json",
-      "fingerprint": "865f33aeec88660a",
+      "fingerprint": "95e1d4836154a72b",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -49365,7 +49395,7 @@
       "interface_ids": [
         "packages/shared/package.json#dependency:zod"
       ],
-      "claims_fingerprint": "740433fba12090ba",
+      "claims_fingerprint": "3877927b7659aacb",
       "claims": [
         {
           "id": "packages/shared/package.json#dependency:zod",
@@ -49373,7 +49403,7 @@
           "name": "zod",
           "start": 0,
           "end": 1187,
-          "fingerprint": "865f33aeec88660a",
+          "fingerprint": "95e1d4836154a72b",
           "details": {
             "version": "^3.25.76"
           },
@@ -49708,25 +49738,25 @@
     },
     {
       "path": "packages/shared/src/capability-catalog.ts",
-      "fingerprint": "1e493ada1f1d0fa5",
+      "fingerprint": "2092065196cf30ed",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
-        "packages/shared/src/capability-catalog.ts#schema:11383",
-        "packages/shared/src/capability-catalog.ts#schema:11503",
+        "packages/shared/src/capability-catalog.ts#schema:11390",
+        "packages/shared/src/capability-catalog.ts#schema:11510",
         "packages/shared/src/capability-catalog.ts#schema:304",
         "packages/shared/src/capability-catalog.ts#schema:500"
       ],
-      "claims_fingerprint": "da179110bfac3823",
+      "claims_fingerprint": "32e0460a674ef07e",
       "claims": [
         {
-          "id": "packages/shared/src/capability-catalog.ts#schema:11383",
+          "id": "packages/shared/src/capability-catalog.ts#schema:11390",
           "kind": "schema",
           "name": "JaitPageId",
-          "start": 11383,
-          "end": 11432,
+          "start": 11390,
+          "end": 11439,
           "fingerprint": "0dbd66fc23438cf9",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -49737,11 +49767,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/shared/src/capability-catalog.ts#schema:11503",
+          "id": "packages/shared/src/capability-catalog.ts#schema:11510",
           "kind": "schema",
           "name": "JaitPageLink",
-          "start": 11503,
-          "end": 11584,
+          "start": 11510,
+          "end": 11591,
           "fingerprint": "b519e0b3ab9274be",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
@@ -52896,7 +52926,7 @@
     },
     {
       "path": "packages/shared/src/types/index.ts",
-      "fingerprint": "e7182a3d3559ad77",
+      "fingerprint": "ff467533a938e996",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -56626,29 +56656,44 @@
     },
     {
       "path": "packages/shared/src/types/voice-assistant.ts",
-      "fingerprint": "5749c3a889024611",
+      "fingerprint": "b267465f7523d151",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
-        "packages/shared/src/types/voice-assistant.ts#schema:1575",
+        "packages/shared/src/types/voice-assistant.ts#schema:1100",
+        "packages/shared/src/types/voice-assistant.ts#schema:1775",
         "packages/shared/src/types/voice-assistant.ts#schema:236",
-        "packages/shared/src/types/voice-assistant.ts#schema:70",
-        "packages/shared/src/types/voice-assistant.ts#schema:989"
+        "packages/shared/src/types/voice-assistant.ts#schema:70"
       ],
-      "claims_fingerprint": "f77cd6c63aa767af",
+      "claims_fingerprint": "5ede31cc74c04b25",
       "claims": [
         {
-          "id": "packages/shared/src/types/voice-assistant.ts#schema:1575",
+          "id": "packages/shared/src/types/voice-assistant.ts#schema:1100",
           "kind": "schema",
-          "name": "VoiceServerMessage",
-          "start": 1575,
-          "end": 2142,
-          "fingerprint": "30de01792323f049",
+          "name": "VoiceClientMessage",
+          "start": 1100,
+          "end": 1684,
+          "fingerprint": "ba7fc6537fad8fdb",
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
-            "definition": "export type VoiceServerMessage =\n  | { type: \"session.started\" }\n  | { type: \"audio\"; data: string }           // base64 PCM16 24kHz mono\n  | { type: \"audio.done\" }                    // assistant finished speaking\n  | { type: \"audio.interrupt\" }               // user interrupted — clear playback\n  | { type: \"transcript\"; role: \"user\" | \"assistant\"; text: string; final: boolean }\n  | { type: \"status\"; status: VoiceAssistantStatus }\n  | { type: \"tool_call\"; name: string; status: \"running\" | \"completed\"; result?: string }\n  | { type: \"error\"; message: string };"
+            "definition": "export type VoiceClientMessage =\n  | { type: \"audio\"; data: string }          // base64 PCM16 24kHz mono\n  | { type: \"initial_text\"; text: string }   // wake-word command captured before the live session\n  | { type: \"commit\" }                        // force commit current audio buffer\n  | { type: \"audio.truncate\"; itemId: string; contentIndex: number; audioEndMs: number }\n  | { type: \"interrupt\" }                     // user barged in — cancel assistant speech\n  | { type: \"announce\"; text: string }        // ask current voice session to report an update\n  | { type: \"stop\" };"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/shared/src/types/voice-assistant.ts#schema:1775",
+          "kind": "schema",
+          "name": "VoiceServerMessage",
+          "start": 1775,
+          "end": 2372,
+          "fingerprint": "8f91188f471cb73e",
+          "details": {
+            "representation": "TypeScript contract declaration, not JSON Schema",
+            "definition": "export type VoiceServerMessage =\n  | { type: \"session.started\" }\n  | { type: \"audio\"; data: string; itemId?: string; contentIndex?: number } // base64 PCM16 24kHz mono\n  | { type: \"audio.done\" }                    // assistant finished speaking\n  | { type: \"audio.interrupt\" }               // user interrupted — clear playback\n  | { type: \"transcript\"; role: \"user\" | \"assistant\"; text: string; final: boolean }\n  | { type: \"status\"; status: VoiceAssistantStatus }\n  | { type: \"tool_call\"; name: string; status: \"running\" | \"completed\"; result?: string }\n  | { type: \"error\"; message: string };"
           },
           "status": "pending",
           "required_test_ids": [],
@@ -56679,21 +56724,6 @@
           "details": {
             "representation": "TypeScript contract declaration, not JSON Schema",
             "definition": "export type VoiceAssistantStatus =\n  | \"disconnected\"\n  | \"connecting\"\n  | \"connected\"\n  | \"reconnecting\"\n  | \"listening\"\n  | \"thinking\"\n  | \"speaking\"\n  | \"error\";"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/shared/src/types/voice-assistant.ts#schema:989",
-          "kind": "schema",
-          "name": "VoiceClientMessage",
-          "start": 989,
-          "end": 1484,
-          "fingerprint": "120349766520a64d",
-          "details": {
-            "representation": "TypeScript contract declaration, not JSON Schema",
-            "definition": "export type VoiceClientMessage =\n  | { type: \"audio\"; data: string }          // base64 PCM16 24kHz mono\n  | { type: \"initial_text\"; text: string }   // wake-word command captured before the live session\n  | { type: \"commit\" }                        // force commit current audio buffer\n  | { type: \"interrupt\" }                     // user barged in — cancel assistant speech\n  | { type: \"announce\"; text: string }        // ask current voice session to report an update\n  | { type: \"stop\" };"
           },
           "status": "pending",
           "required_test_ids": [],

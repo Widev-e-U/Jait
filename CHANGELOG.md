@@ -4,6 +4,87 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.1.990](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.990) — 2026-12-02
+
+- test(web): align tool header expectations with display labels — d2cb2c10
+- feat: refine voice controls, chat layout, and desktop updates — df0e6874
+- feat(gateway-rust): wire WS surface registry, scheduler events, and binary tests — b83cfc65
+- fix(scripts): handle PATH entries and OSErrors in artifact retention — 31482673
+- feat(web): expand OpenUI components and interactive replies — 23698bb1
+- feat: equalize Antigravity ACP provider, stabilize session selection, and advance Rust gateway parity — 8d6a0d48
+- fix(gateway-rust): match the MCP server identity on initialize — 62a9c6b1
+- fix(gateway-rust): report the gateway release in update checks — 9eac5782
+- test(gateway-rust): check external prompt section structure — c33029b0
+- fix(gateway-rust): preserve imported loop checks in owner view — f02caab6
+- fix(gateway-rust): preserve imported goal verification checks — c8f2dda0
+- test(gateway-rust): cover composed chat lifecycle events — 0941fd60
+- test(contract): refresh chat loop and project event translations — 5fca32f6
+- test(gateway-rust): map composed browser state and node update frames — 621805db
+- fix(gateway-rust): resolve paired roots in project collections — 4136a707
+- chore(gateway-rust): inventory new workflow endpoints and services — 28a13dff
+- feat(workflows): close the orchestration gaps — 7a9b1acc
+- fix(gateway-rust): resolve paired project root status — d8dfa873
+- fix(gateway-rust): report paired repository connectivity — 82b27a05
+- test(gateway-rust): record paired-node WebSocket coverage — f38d3fdf
+- feat(gateway-rust): connect filesystem nodes to configured primaries — 44921c14
+- test(contract): handle Bun statx filesystem diagnostics — e2ebaf9c
+- feat(gateway-rust): dispatch paired filesystem reads — 93588837
+- feat(gateway-rust): list owner-scoped paired filesystems — 66412c9b
+- feat(gateway-rust): accept paired filesystem registration — 01276580
+- feat(gateway-rust): compose consent-scoped pull request reads — 5c489edf
+- test(gateway-rust): audit mounted router parity — a639c506
+- fix(gateway-rust): serve the web client WebSocket at root — 9bfe3c6e
+- test(gateway-rust): inventory Teams connector webhook — 58ce2666
+- test(gateway-rust): audit background connector lifecycles — 1ee9ff46
+- test(gateway-rust): inventory WebSocket upgrade paths — cf447946
+- test(gateway-rust): audit client WebSocket inventory — 13f2b569
+- docs(gateway-rust): record tested project activity parity — 2a191280
+- feat: loop milestone updates, loop checks, chat attachment tools, artifact retention and UI fixes — fae00b05
+- test(contract): recapture coverage evidence for workflow orchestration — d38444ad
+- feat(gateway-rust): deliver project activity to current members — 9703257d
+- fix(gateway-rust): recover eligible native threads after restart — fe18a013
+- fix(gateway-rust): match the sandbox background yield message — 5bec2842
+- fix(contract): mock announceYield in the sandbox background source-review driver — 8775cf1e
+- fix(workflows): keep standalone plan task threads in dependency order — 7071920d
+- fix(gateway-rust): record interrupted threads on restart — b10702a3
+- docs(gateway-rust): refresh inventory service source references — 3fcf4a0e
+- fix(gateway-rust): return the thread runtime status contract — 350f1df4
+- fix(workflows): halt plan runs before shutdown tears down gate terminals — c1503664
+- fix(gateway-rust): persist ACP metadata in thread activity — f19b9d39
+- docs(workflows): document per-task Jait models and ignored-write scope failures — a43fd1f6
+- fix(workflows): fail the scope gate on writes git ignores — 33a62905
+- fix(gateway-rust): persist ACP plans in thread activity — e9c5cf16
+- fix(gateway-rust): persist todo updates in thread activity — d5ebe910
+- fix(gateway-rust): persist ACP usage in thread activity — 88555ee0
+- fix(gateway-rust): persist failed thread turn activity — 3d4ead8d
+- fix(gateway-rust): persist thread turn completion activity — 000dca99
+- fix(gateway-rust): persist ACP thread approval activity — 36785834
+- fix(gateway-rust): persist ACP thread tool activity — 9b73071f
+- fix(gateway-rust): persist committed thread tool activity — 26c82473
+- fix(gateway-rust): broadcast committed thread assistant replies — 680f4868
+- fix(gateway-rust): broadcast committed thread user activity — f615e5d2
+- feat(orchestration): let a plan task name its Jait worker model — f3e5aa9c
+- fix(gateway-rust): honor manager thread provider and display metadata — 5fd01cd8
+- fix(gateway-rust): settle queued chat state atomically — efa331fd
+- fix(gateway-rust): persist thread admission atomically — 82c61f6b
+- feat(gateway-rust): hydrate owned UI state on subscribe — 95f78927
+- fix(contract): sync the gateway dependency lock — 49efa97c
+- feat(gateway-rust): persist inbound browser state and wake chat queues — bd699c96
+- feat(gateway-rust): dispatch paired node update requests — 52467dd5
+- docs(gateway-rust): reconcile paired-node inventory and UI state direction — f760b35e
+- fix(gateway-rust): preserve thread stop events and list update nodes — 5415338b
+- fix(gateway-rust): reconcile API inventory and node frame direction — da4b8e43
+- feat(gateway-rust): register paired WebSocket nodes — 25ce5668
+- fix(gateway-rust): disconnect revoked paired nodes — 1d0ed26a
+- fix(gateway-rust): match update response and whitespace handling — ea94fe82
+- fix(gateway-rust): match update version and changelog semantics — 04020761
+- feat(gateway-rust): resume interrupted text-only plan runs — b1d8c31d
+- feat(gateway-rust): dispatch approved text-only plan tasks — 0350a42f
+- fix(gateway-rust): recover and cancel saved plan runs — 37a82110
+- feat(gateway-rust): run durable meeting recording jobs — b9c2b71c
+- feat(gateway-rust): port plan run history and meeting setup — 24f1c18d
+- fix(chat): group background terminal results — f3061387
+
 ## [v0.1.989](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.989) — 2026-11-28
 
 - fix(recorder): align controls and sync the Android timer — c5480baa
