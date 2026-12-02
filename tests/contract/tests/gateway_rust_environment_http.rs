@@ -75,9 +75,14 @@ impl EnvironmentControlPlane for Nodes {
         self.events.lock().unwrap().push(json!({"op":"nodes"}));
         Ok(self.nodes.clone())
     }
-    fn filesystem_nodes(&self) -> Result<Vec<Value>, String> {
-        self.events.lock().unwrap().push(json!({"op":"fsNodes"}));
-        Ok(self.fs_nodes.clone())
+    fn filesystem_nodes<'a>(
+        &'a self,
+        _owner: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, Result<Vec<Value>, String>> {
+        Box::pin(async move {
+            self.events.lock().unwrap().push(json!({"op":"fsNodes"}));
+            Ok(self.fs_nodes.clone())
+        })
     }
 }
 async fn compare(mut call: Value) {

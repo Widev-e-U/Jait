@@ -300,11 +300,9 @@ const INCOMPLETE_ROUTES = new Set([
   // Push registration is silently omitted; these list endpoints have no backing adapter.
   'POST /api/mobile/devices/register', 'GET /api/mobile/push-devices',
   'GET /api/mobile/routines', 'GET /api/mobile/os-tool/sessions',
-  // The environment mount sees live nodes, but the filesystem registry only serves the gateway.
-  'GET /api/environment/snapshot',
   // Plan dispatch handles one tool-free task. Dependency graphs, workspaces and verification remain missing.
   'POST /api/plans/{}/runs', 'POST /api/plan-runs/{}/resume', 'GET /api/plan-runs', 'GET /api/plan-runs/{}',
-  // The composed reminder router lacks memory and thread integrations.
+  // The composed reminder router lacks the engine memory integration.
   'GET /api/reminders', 'DELETE /api/reminders/{}',
   // Plan mode and the executed-call log are not native: a session never holds a pending plan or a retryable
   // call, so these only ever answer their 404 after the ownership checks (routes/chat.rs session_plan and

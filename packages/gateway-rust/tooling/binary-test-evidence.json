@@ -1083,6 +1083,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/environment/snapshot",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/filesystem/nodes",
       "tests": [
         {

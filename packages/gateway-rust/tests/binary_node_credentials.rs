@@ -1,4 +1,4 @@
-//! Repository routes through the production binary.
+//! Paired-node credentials and filesystem registration through the production binary.
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -115,6 +115,40 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         })
         .unwrap();
     db.execute("INSERT INTO nodes(node_id, user_id, first_seen_at, last_seen_at, created_at, updated_at) VALUES('test-node', ?1, 'now', 'now', 'now', 'now')", [&owner_id]).unwrap();
+    db.execute(
+        "INSERT INTO automation_repositories(id,user_id,name,local_path,device_id,created_at,updated_at)
+         SELECT 'repo-' || username, id, 'Remote repository', '/remote/repo', 'test-node', 'now', 'now'
+         FROM users WHERE username IN ('owner', 'other')",
+        [],
+    )
+    .unwrap();
+    let snapshot = format!("{}/api/environment/snapshot", gateway.base);
+    assert_eq!(client.get(&snapshot).send().await.unwrap().status(), 401);
+    let repository_connectivity = |jwt: &str, repo_id: &'static str| {
+        let request = client
+            .get(&snapshot)
+            .bearer_auth(jwt)
+            .timeout(Duration::from_secs(10));
+        async move {
+            let response = request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            let repositories = response["snapshot"]["repositories"].as_array().unwrap();
+            assert_eq!(repositories.len(), 1, "repositories must be owner-scoped");
+            let repo = &repositories[0];
+            assert_eq!(repo["id"], repo_id);
+            assert_eq!(repo["deviceId"], "test-node");
+            (repo["connected"].clone(), repo["nodeName"].clone())
+        }
+    };
+    let offline = (json!(false), Value::Null);
+    assert_eq!(repository_connectivity(token, "repo-owner").await, offline);
     let endpoint = format!("{}/api/nodes/test-node/credential", gateway.base);
     assert_eq!(client.post(&endpoint).send().await.unwrap().status(), 401);
     assert_eq!(
@@ -325,6 +359,14 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
     );
     assert!(remote["clientId"].as_str().is_some_and(|id| !id.is_empty()));
     assert_eq!(list_filesystems(other_token).await, listed[..1]);
+    assert_eq!(
+        repository_connectivity(token, "repo-owner").await,
+        (json!(true), json!("Message Node"))
+    );
+    assert_eq!(
+        repository_connectivity(other_token, "repo-other").await,
+        offline
+    );
 
     let filesystem_read = |operation: &str, jwt: &str| {
         let request = client
@@ -530,6 +572,7 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         assert_eq!(pending.await.unwrap(), 404);
         assert_eq!(list_filesystems(token).await, listed[..1]);
         assert_eq!(list_filesystems(other_token).await, listed[..1]);
+        assert_eq!(repository_connectivity(token, "repo-owner").await, offline);
         let count: i64 = db
             .query_row(
                 "SELECT COUNT(*) FROM node_credentials WHERE node_id='test-node'",
@@ -589,6 +632,10 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
     let current = list_filesystems(token).await;
     assert_eq!(current.len(), 2);
     assert_eq!(current[1]["name"], "Replacement");
+    assert_eq!(
+        repository_connectivity(token, "repo-owner").await,
+        (json!(true), json!("Replacement"))
+    );
     assert_ne!(current[1]["clientId"], remote["clientId"]);
     let pending_at_disconnect = tokio::spawn(filesystem_read(roots, token));
     assert_eq!(
@@ -608,6 +655,7 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
     assert_eq!(disconnected["type"], "fs.node-disconnected");
     assert_eq!(disconnected["payload"], json!({"nodeId":"test-node"}));
     assert_eq!(list_filesystems(token).await, listed[..1]);
+    assert_eq!(repository_connectivity(token, "repo-owner").await, offline);
 
     db.execute(
         "UPDATE nodes SET user_id=? WHERE node_id='test-node'",

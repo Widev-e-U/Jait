@@ -24,7 +24,10 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
 pub trait EnvironmentControlPlane: Send + Sync {
     fn nodes(&self) -> Result<Vec<Value>, String>;
-    fn filesystem_nodes(&self) -> Result<Vec<Value>, String>;
+    fn filesystem_nodes<'a>(
+        &'a self,
+        owner: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, Result<Vec<Value>, String>>;
 }
 #[derive(Clone)]
 pub struct EnvironmentRoutes {
@@ -208,7 +211,11 @@ async fn dispatch(state: EnvironmentRoutes, request: Request) -> Response {
     Ok(projects.into_iter().map(|p|json!({"id":p.id,"title":p.title,"rootPath":p.root_path,"nodeId":p.node_id,"status":p.status,"sessionCount":counts.get(&p.id).copied().unwrap_or(0),"lastActiveAt":p.last_active_at})).collect::<Vec<_>>())
    }).await.map_err(database_error)?
   }else{vec![]};
-  let fs_nodes=state.nodes.as_ref().map(|s|s.filesystem_nodes()).transpose().map_err(|e|Box::new(internal(&e)))?.unwrap_or_default();
+  let fs_nodes = if let Some(nodes) = &state.nodes {
+      nodes.filesystem_nodes(&user.id).await.map_err(|error| Box::new(internal(&error)))?
+  } else {
+      vec![]
+  };
   let connected:HashMap<String,Value>=fs_nodes.into_iter().filter_map(|n|n["id"].as_str().map(|id|(id.to_owned(),n["name"].clone()))).collect();
   let owner=user.id.clone();
   let repositories=if let Some(worker)=&state.repositories {

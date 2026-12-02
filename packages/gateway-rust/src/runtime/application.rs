@@ -399,12 +399,24 @@ impl crate::routes::environment::EnvironmentControlPlane for EnvironmentNodes {
             .collect()
     }
 
-    fn filesystem_nodes(&self) -> Result<Vec<serde_json::Value>, String> {
-        self.filesystem
-            .gateway
-            .lock()
-            .map(|node| node.iter().cloned().collect())
-            .map_err(|_| "filesystem node registry lock poisoned".to_owned())
+    fn filesystem_nodes<'a>(
+        &'a self,
+        owner: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, Result<Vec<serde_json::Value>, String>> {
+        Box::pin(async move {
+            let gateway = self
+                .filesystem
+                .gateway
+                .lock()
+                .map_err(|_| "filesystem node registry lock poisoned".to_owned())?
+                .clone();
+            let remote = self
+                .registry
+                .filesystem_nodes(owner.to_owned())
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(gateway.into_iter().chain(remote).collect())
+        })
     }
 }
 

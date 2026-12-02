@@ -8,14 +8,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 {
   "httpTotal": 468,
   "mounted-fail-closed": 131,
-  "native-tested": 270,
+  "native-tested": 271,
   "missing": 29,
-  "mounted-incomplete": 19,
+  "mounted-incomplete": 18,
   "native-untested": 19,
-  "nativeRouteReferencePct": 61.8,
-  "nativeTested": 318,
+  "nativeRouteReferencePct": 62,
+  "nativeTested": 319,
   "nativeTestedDenominator": 664,
-  "nativeTestedPct": 47.89,
+  "nativeTestedPct": 48.04,
   "wsTotal": 164,
   "wsUpgrades": 6,
   "wsInbound": 44,
@@ -30,9 +30,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 32,
   "backgroundServicesMissing": 29,
   "httpRustStatus": {
-    "native-tested": 270,
+    "native-tested": 271,
     "native-untested": 19,
-    "missing": 179
+    "missing": 178
   },
   "wsRustStatus": {
     "native-tested": 45,
@@ -126,7 +126,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/email/messages` | missing | mounted-fail-closed |  | routes/email.ts |
 | GET | `/api/email/messages/:id` | missing | mounted-fail-closed |  | routes/email.ts |
 | GET | `/api/email/oauth/callback` | missing | mounted-fail-closed |  | routes/email.ts |
-| GET | `/api/environment/snapshot` | missing | mounted-incomplete |  | routes/environment.ts |
+| GET | `/api/environment/snapshot` | native-tested | native-tested | `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/environment.ts |
 | GET | `/api/filesystem/browse` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/filesystem.ts |
 | GET | `/api/filesystem/nodes` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/filesystem.ts |
 | GET | `/api/filesystem/roots` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/filesystem.ts |
