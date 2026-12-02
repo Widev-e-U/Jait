@@ -1,0 +1,259 @@
+//! Read-only requests to a paired node's live filesystem registration.
+use super::{DeliveryScope, PairedNodeSocket, WsHub, envelope};
+use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::sync::oneshot;
+use uuid::Uuid;
+
+const READ_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_PENDING_READS: usize = 128;
+const MAX_PENDING_READS_PER_NODE: usize = 8;
+
+pub enum FilesystemRequestError {
+    Unavailable,
+    Permission,
+    Busy,
+    Disconnected,
+    Timeout(&'static str),
+    Remote(String),
+}
+
+impl FilesystemRequestError {
+    pub(crate) fn message(self, node: &str) -> String {
+        match self {
+            Self::Unavailable => "Remote filesystem node is unavailable".into(),
+            Self::Permission => format!("permission_denied: node {node} not granted filesystem"),
+            Self::Busy => "Remote filesystem is busy".into(),
+            Self::Disconnected => format!("Node {node} is not connected"),
+            Self::Timeout(message) => message.into(),
+            Self::Remote(message) => message,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FilesystemRead {
+    Roots,
+    Browse,
+}
+
+impl FilesystemRead {
+    pub(super) fn from_response(kind: &str) -> Option<Self> {
+        match kind {
+            "fs.roots-response" => Some(Self::Roots),
+            "fs.browse-response" => Some(Self::Browse),
+            _ => None,
+        }
+    }
+
+    fn timeout(self) -> FilesystemRequestError {
+        FilesystemRequestError::Timeout(match self {
+            Self::Roots => "Roots request timed out",
+            Self::Browse => "Browse request timed out",
+        })
+    }
+
+    fn result(self, payload: &Value) -> Result<Value, FilesystemRequestError> {
+        if let Some(error) = payload["error"].as_str().filter(|error| !error.is_empty()) {
+            return Err(FilesystemRequestError::Remote(error.to_owned()));
+        }
+        Ok(match self {
+            Self::Roots => json!(payload["roots"].as_array().cloned().unwrap_or_default()),
+            Self::Browse => json!({
+                "path": payload["path"].as_str().unwrap_or_default(),
+                "parent": payload["parent"].as_str(),
+                "entries": payload["entries"].as_array().cloned().unwrap_or_default(),
+            }),
+        })
+    }
+}
+
+pub(super) struct PendingFilesystemRead {
+    pub(super) socket: PairedNodeSocket,
+    pub(super) reply: oneshot::Sender<Result<Value, FilesystemRequestError>>,
+    kind: FilesystemRead,
+}
+
+struct FilesystemReadGuard<'a> {
+    hub: &'a WsHub,
+    request_id: Uuid,
+}
+
+impl Drop for FilesystemReadGuard<'_> {
+    fn drop(&mut self) {
+        let mut inner = self.hub.inner.lock().expect("hub state");
+        inner.filesystem_reads.remove(&self.request_id);
+    }
+}
+
+impl WsHub {
+    async fn filesystem_target(
+        &self,
+        user: &str,
+        node: &str,
+    ) -> Result<String, FilesystemRequestError> {
+        self.config
+            .nodes
+            .as_ref()
+            .ok_or(FilesystemRequestError::Unavailable)?
+            .filesystem_target(user.to_owned(), node.to_owned())
+            .await
+    }
+
+    pub(crate) async fn request_filesystem_read(
+        &self,
+        user: &str,
+        node: &str,
+        path: Option<Value>,
+    ) -> Result<Value, FilesystemRequestError> {
+        let request_id = Uuid::new_v4();
+        let (kind, frame) = match path {
+            Some(path) => (
+                FilesystemRead::Browse,
+                envelope(
+                    "fs.browse-request",
+                    Some(""),
+                    json!({"requestId": request_id.to_string(), "path": path}),
+                ),
+            ),
+            None => (
+                FilesystemRead::Roots,
+                envelope(
+                    "fs.roots-request",
+                    Some(""),
+                    json!({"requestId": request_id.to_string()}),
+                ),
+            ),
+        };
+        tokio::time::timeout(READ_TIMEOUT, async {
+            let client_id = self.filesystem_target(user, node).await?;
+            let (reply, result) = oneshot::channel();
+            let _guard = {
+                let mut inner = self.inner.lock().expect("hub state");
+                let generation = inner
+                    .clients
+                    .get(&client_id)
+                    .ok_or(FilesystemRequestError::Unavailable)?
+                    .generation;
+                let socket = PairedNodeSocket {
+                    user_id: user.to_owned(),
+                    node_id: node.to_owned(),
+                    client_id: client_id.clone(),
+                    generation,
+                };
+                if !self.paired_socket_current(&inner, &socket) {
+                    return Err(FilesystemRequestError::Unavailable);
+                }
+                if inner.filesystem_reads.len() >= MAX_PENDING_READS
+                    || inner
+                        .filesystem_reads
+                        .values()
+                        .filter(|read| read.socket.node_id == node)
+                        .take(MAX_PENDING_READS_PER_NODE)
+                        .count()
+                        == MAX_PENDING_READS_PER_NODE
+                {
+                    return Err(FilesystemRequestError::Busy);
+                }
+                if !Self::enqueue_client(
+                    &mut inner,
+                    &client_id,
+                    frame,
+                    DeliveryScope::FilesystemRead {
+                        request_id,
+                        generation,
+                    },
+                ) {
+                    return Err(FilesystemRequestError::Unavailable);
+                }
+                inner.filesystem_reads.insert(
+                    request_id,
+                    PendingFilesystemRead {
+                        socket,
+                        reply,
+                        kind,
+                    },
+                );
+                FilesystemReadGuard {
+                    hub: self,
+                    request_id,
+                }
+            };
+            result
+                .await
+                .map_err(|_| FilesystemRequestError::Disconnected)?
+        })
+        .await
+        .map_err(|_| kind.timeout())?
+    }
+
+    /// Check persisted ownership and the capability grant on each send and reply.
+    pub(super) async fn check_filesystem_socket(
+        &self,
+        client_id: &str,
+        request_id: Uuid,
+    ) -> Option<FilesystemRead> {
+        let (socket, kind) = {
+            let inner = self.inner.lock().expect("hub state");
+            let pending = inner.filesystem_reads.get(&request_id)?;
+            if pending.socket.client_id != client_id {
+                return None;
+            }
+            (pending.socket.clone(), pending.kind)
+        };
+        match self
+            .filesystem_target(&socket.user_id, &socket.node_id)
+            .await
+        {
+            Ok(target)
+                if target == client_id && self.current_node(client_id).await == Some(true) =>
+            {
+                let inner = self.inner.lock().expect("hub state");
+                (inner.filesystem_reads.contains_key(&request_id)
+                    && self.paired_socket_current(&inner, &socket))
+                .then_some(kind)
+            }
+            Err(FilesystemRequestError::Permission) => {
+                self.finish_filesystem_read(request_id, Err(FilesystemRequestError::Permission));
+                None
+            }
+            _ => {
+                self.finish_filesystem_read(request_id, Err(FilesystemRequestError::Disconnected));
+                None
+            }
+        }
+    }
+
+    fn finish_filesystem_read(
+        &self,
+        request_id: Uuid,
+        result: Result<Value, FilesystemRequestError>,
+    ) {
+        let mut inner = self.inner.lock().expect("hub state");
+        if let Some(pending) = inner.filesystem_reads.remove(&request_id) {
+            let result = if self.paired_socket_current(&inner, &pending.socket) {
+                result
+            } else {
+                Err(FilesystemRequestError::Disconnected)
+            };
+            let _ = pending.reply.send(result);
+        }
+    }
+
+    pub(super) async fn receive_filesystem_read(
+        &self,
+        client_id: &str,
+        kind: FilesystemRead,
+        payload: &Value,
+    ) {
+        let Some(request_id) = payload["requestId"]
+            .as_str()
+            .and_then(|id| Uuid::parse_str(id).ok())
+        else {
+            return;
+        };
+        if self.check_filesystem_socket(client_id, request_id).await == Some(kind) {
+            self.finish_filesystem_read(request_id, kind.result(payload));
+        }
+    }
+}

@@ -430,7 +430,8 @@ const wsEntries = websocketInventory(
   readFileSync(join(nodeSrc, 'ws.ts'), 'utf8'),
   nodeSources,
   {
-    ws: readFileSync(join(rustSrc, 'ws.rs'), 'utf8'),
+    ws: [join(rustSrc, 'ws.rs'), ...walk(join(rustSrc, 'ws'), ['.rs'])]
+      .map((file) => readFileSync(file, 'utf8')).join('\n'),
     all: walk(rustSrc, ['.rs']).map((f) => readFileSync(f, 'utf8')).join('\n'),
   },
   wsClientFiles,

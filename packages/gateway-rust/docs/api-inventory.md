@@ -13,14 +13,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "mounted-incomplete": 19,
   "native-untested": 19,
   "nativeRouteReferencePct": 61.8,
-  "nativeTested": 309,
+  "nativeTested": 313,
   "nativeTestedDenominator": 664,
-  "nativeTestedPct": 46.54,
+  "nativeTestedPct": 47.14,
   "wsTotal": 164,
   "wsUpgrades": 6,
   "wsInbound": 44,
   "wsOutboundCandidates": 114,
-  "wsWithoutDirectionalRustReference": 73,
+  "wsWithoutDirectionalRustReference": 71,
   "clientPathCandidates": 264,
   "clientOnlyRoutes": 6,
   "rustOnlyRoutes": 18,
@@ -35,9 +35,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 179
   },
   "wsRustStatus": {
-    "native-tested": 36,
-    "native-untested": 55,
-    "missing": 73
+    "native-tested": 40,
+    "native-untested": 53,
+    "missing": 71
   },
   "serviceRustStatus": {
     "native-tested": 3,
@@ -127,9 +127,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/email/messages/:id` | missing | mounted-fail-closed |  | routes/email.ts |
 | GET | `/api/email/oauth/callback` | missing | mounted-fail-closed |  | routes/email.ts |
 | GET | `/api/environment/snapshot` | missing | mounted-incomplete |  | routes/environment.ts |
-| GET | `/api/filesystem/browse` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary` | routes/filesystem.ts |
+| GET | `/api/filesystem/browse` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/filesystem.ts |
 | GET | `/api/filesystem/nodes` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/filesystem.ts |
-| GET | `/api/filesystem/roots` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary` | routes/filesystem.ts |
+| GET | `/api/filesystem/roots` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/filesystem.ts |
 | GET | `/api/github-apps` | missing | mounted-fail-closed |  | routes/agent-github-apps.ts |
 | GET | `/api/github/apps/callback` | missing | mounted-fail-closed |  | routes/agent-github-apps.ts |
 | GET | `/api/jobs` | native-tested | native-tested | `tests/binary_jobs_routes.rs::jobs_routes_through_the_binary` | routes/jobs.ts |
@@ -955,10 +955,10 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - client-to-server-candidate: `commit` — missing — no binary test
 - client-to-server-candidate: `consent.approve` — native-tested — `tests/binary_ws_messages.rs::consent_decisions_over_ws_are_owner_scoped_through_the_binary`
 - client-to-server-candidate: `consent.reject` — native-tested — `tests/binary_ws_messages.rs::consent_decisions_over_ws_are_owner_scoped_through_the_binary`
-- client-to-server-candidate: `fs.browse-response` — missing — no binary test
+- client-to-server-candidate: `fs.browse-response` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - client-to-server-candidate: `fs.op-response` — missing — no binary test
 - client-to-server-candidate: `fs.register-node` — native-untested — no binary test
-- client-to-server-candidate: `fs.roots-response` — missing — no binary test
+- client-to-server-candidate: `fs.roots-response` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - client-to-server-candidate: `initial_text` — missing — no binary test
 - client-to-server-candidate: `interrupt` — missing — no binary test
 - client-to-server-candidate: `messenger.register` — missing — no binary test
@@ -1014,7 +1014,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `consent.required` — native-tested — `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`, `tests/binary_thread_turns.rs::thread_steer_replaces_a_turn_waiting_for_consent_through_the_binary`, `tests/binary_thread_turns.rs::thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_cannot_write`, `tests/binary_thread_turns.rs::thread_file_tools_create_files_and_refuse_secret_paths_through_the_binary`
 - server-to-client-candidate: `consent.resolved` — native-tested — `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`
 - server-to-client-candidate: `error` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`
-- server-to-client-candidate: `fs.browse-request` — native-untested — no binary test
+- server-to-client-candidate: `fs.browse-request` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - server-to-client-candidate: `fs.browse-response` — native-untested — no binary test
 - server-to-client-candidate: `fs.changes` — missing — no binary test
 - server-to-client-candidate: `fs.node-disconnected` — native-untested — no binary test
@@ -1022,7 +1022,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `fs.op-request` — native-untested — no binary test
 - server-to-client-candidate: `fs.op-response` — native-untested — no binary test
 - server-to-client-candidate: `fs.register-node` — missing — no binary test
-- server-to-client-candidate: `fs.roots-request` — native-untested — no binary test
+- server-to-client-candidate: `fs.roots-request` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - server-to-client-candidate: `fs.roots-response` — native-untested — no binary test
 - server-to-client-candidate: `message.complete` — missing — no binary test
 - server-to-client-candidate: `message.delta` — missing — no binary test — clientOnly

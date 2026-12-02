@@ -272,6 +272,41 @@ impl WsNodeControl for ComposedNodes {
         })
     }
 
+    fn filesystem_target(
+        &self,
+        user_id: String,
+        node_id: String,
+    ) -> BoxFuture<'_, Result<String, crate::ws::FilesystemRequestError>> {
+        use crate::ws::FilesystemRequestError::{Permission, Unavailable};
+        Box::pin(async move {
+            let registry = self.registry.clone();
+            self.worker
+                .run(move |db| {
+                    let registry = registry.lock().map_err(|_| "node registry lock poisoned")?;
+                    let Some((client_id, hash)) = registry.filesystem_socket(&node_id, &user_id)
+                    else {
+                        return Ok(Err(Unavailable));
+                    };
+                    if !NodeCredentialsService::new(Some(db))
+                        .resolve_active_hash(hash)?
+                        .is_some_and(|identity| {
+                            identity.user_id == user_id && identity.node_id == node_id
+                        })
+                    {
+                        return Ok(Err(Unavailable));
+                    }
+                    if !NodePermissionsService::new(Some(db))
+                        .is_granted(&node_id, NodeCapability::Filesystem)
+                    {
+                        return Ok(Err(Permission));
+                    }
+                    Ok(Ok(client_id.to_owned()))
+                })
+                .await
+                .unwrap_or(Err(Unavailable))
+        })
+    }
+
     fn is_registered_socket(&self, node_id: &str, client_id: &str) -> bool {
         self.registry
             .lock()
@@ -312,16 +347,18 @@ impl WsNodeControl for ComposedNodes {
         &self,
         node_id: &str,
         grants: &Map<String, Value>,
-        on_update_revoked: Box<dyn FnOnce() + Send>,
+        mut on_revoked: Box<dyn FnMut(NodeCapability) + Send>,
     ) -> Result<(), String> {
         let (node_id, grants) = (node_id.to_owned(), grants.clone());
         self.database(move |db| {
             let service = NodePermissionsService::new(Some(db));
             service.update_permissions(&node_id, &grants, None);
-            if grants.contains_key("update")
-                && !service.is_granted(&node_id, NodeCapability::Update)
-            {
-                on_update_revoked();
+            for capability in [NodeCapability::Update, NodeCapability::Filesystem] {
+                if grants.contains_key(capability.as_str())
+                    && !service.is_granted(&node_id, capability)
+                {
+                    on_revoked(capability);
+                }
             }
             Ok(())
         })
@@ -494,7 +531,7 @@ mod tests {
         let grants = json!({"filesystem": true, "terminal": 0});
         let grants = grants.as_object().unwrap().clone();
         blocking(nodes.clone(), move |n| {
-            n.update_permissions("gateway", &grants, Box::new(|| {}))
+            n.update_permissions("gateway", &grants, Box::new(|_| {}))
                 .unwrap()
         })
         .await;

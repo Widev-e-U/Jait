@@ -95,8 +95,17 @@ filesystem registrations gateway-wide. Rust scopes them to the owner and
 expires the previous socket's listing at replacement, so a client cannot
 select a filesystem advertised by a socket that no longer owns the node.
 The composed binary regression exercises both owners, a credential ownership
-change, replacement, re-registration and disconnect. Pairing from a user socket
-and remote filesystem requests remain open.
+change, replacement, re-registration and disconnect.
+
+`GET /api/filesystem/roots` and `GET /api/filesystem/browse` dispatch to the
+caller's paired filesystem registration when its persisted filesystem grant is
+active. The hub checks the grant, credential and socket generation before sending
+and when accepting a reply. Replies must match the request ID, response type and
+socket. The hub bounds pending reads to 8 per node and 128 total, with a
+ten-second deadline. Replacement, disconnection and grant revocation clear
+pending reads. The existing HTTP `NODE_BROWSE_FAILED` envelope carries remote
+errors. Pairing from a user socket and generic remote filesystem operations
+remain open.
 
 `GET /api/update/nodes` lists the caller's connected nodes that advertise
 `gatewayUpdate`. The response includes the live app version when supplied and

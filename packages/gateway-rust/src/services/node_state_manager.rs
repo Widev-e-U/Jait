@@ -221,6 +221,12 @@ impl<C: FnMut() -> String> NodeStateManager<C> {
         }
     }
 
+    pub(crate) fn filesystem_socket(&self, id: &str, owner: &str) -> Option<(&str, &str)> {
+        let record = self.records.get(id)?;
+        let registration = &record.filesystem.as_ref()?.registration;
+        (registration.owner == owner).then_some((&record.client_id, &registration.credential_hash))
+    }
+
     pub(crate) fn filesystem_registrations(&self, owner: &str) -> Vec<(String, Value)> {
         self.order
             .iter()

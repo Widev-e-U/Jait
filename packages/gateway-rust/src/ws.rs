@@ -4,11 +4,16 @@
 //! contract complete: resource subscriptions fail closed unless authorization is
 //! integrated, and transport, node lifecycle and client parity remain open.
 //! Dispatcher cancellation depends on the injected implementation honoring drop.
+mod filesystem_requests;
+
+pub use filesystem_requests::FilesystemRequestError;
+use filesystem_requests::{FilesystemRead, PendingFilesystemRead};
+
 use crate::{
     runtime::node_ws::GATEWAY_NODE_ID,
     services::{
         node_credentials,
-        node_permissions::{is_allowed_device_name, normalize_device_name},
+        node_permissions::{NodeCapability, is_allowed_device_name, normalize_device_name},
         node_state_manager::{
             CapabilityUpdate, FilesystemRegistration, NODE_PROTOCOL_VERSION, NodePlatform,
             NodeRole, NodeState, NodeSurfaceType, UpsertNodeInput,
@@ -804,6 +809,10 @@ enum DeliveryScope {
         request_id: uuid::Uuid,
         generation: u64,
     },
+    FilesystemRead {
+        request_id: uuid::Uuid,
+        generation: u64,
+    },
     Unscoped {
         generation: u64,
         requires_auth: bool,
@@ -1056,6 +1065,11 @@ pub trait WsNodeControl: Send + Sync {
         user_id: String,
         node_id: String,
     ) -> BoxFuture<'_, Result<NodeUpdateTarget, NodeUpdateError>>;
+    fn filesystem_target(
+        &self,
+        user_id: String,
+        node_id: String,
+    ) -> BoxFuture<'_, Result<String, FilesystemRequestError>>;
     /// Registry-only lookup that can run under the hub mutex.
     fn is_registered_socket(&self, node_id: &str, client_id: &str) -> bool;
     /// Mirrors the reference `canAccessNode`: the gateway belongs to its owner, any other node to
@@ -1068,7 +1082,7 @@ pub trait WsNodeControl: Send + Sync {
         &self,
         node_id: &str,
         grants: &Map<String, Value>,
-        on_update_revoked: Box<dyn FnOnce() + Send>,
+        on_revoked: Box<dyn FnMut(NodeCapability) + Send>,
     ) -> Result<(), String>;
     fn forget(&self, node_id: &str) -> Result<NodeForget, String>;
 }
@@ -1139,7 +1153,7 @@ pub struct WsClientSnapshot {
 }
 
 #[derive(Clone)]
-struct NodeUpdateSocket {
+struct PairedNodeSocket {
     node_id: String,
     user_id: String,
     client_id: String,
@@ -1147,7 +1161,7 @@ struct NodeUpdateSocket {
 }
 
 struct PendingNodeUpdate {
-    socket: NodeUpdateSocket,
+    socket: PairedNodeSocket,
     reply: oneshot::Sender<Result<Value, NodeUpdateError>>,
 }
 
@@ -1167,6 +1181,7 @@ impl Drop for NodeUpdateGuard<'_> {
 struct HubInner {
     clients: HashMap<String, ClientEntry>,
     node_updates: HashMap<uuid::Uuid, PendingNodeUpdate>,
+    filesystem_reads: HashMap<uuid::Uuid, PendingFilesystemRead>,
     stopped: bool,
 }
 
@@ -1412,7 +1427,7 @@ impl WsHub {
         Ok(self.node_update_target(user, node).await?.version)
     }
 
-    fn update_socket_current(&self, inner: &HubInner, socket: &NodeUpdateSocket) -> bool {
+    fn paired_socket_current(&self, inner: &HubInner, socket: &PairedNodeSocket) -> bool {
         !inner.stopped
             && inner.clients.get(&socket.client_id).is_some_and(|client| {
                 Self::credential_current(client)
@@ -1448,13 +1463,13 @@ impl WsHub {
                 .get(&client_id)
                 .ok_or(NodeUpdateError::Unavailable)?
                 .generation;
-            let socket = NodeUpdateSocket {
+            let socket = PairedNodeSocket {
                 node_id: node.to_owned(),
                 user_id: user.to_owned(),
                 client_id: client_id.clone(),
                 generation,
             };
-            if !self.update_socket_current(&inner, &socket) {
+            if !self.paired_socket_current(&inner, &socket) {
                 return Err(NodeUpdateError::Unavailable);
             }
             if inner.node_updates.len() >= MAX_PENDING_NODE_UPDATES
@@ -1513,7 +1528,7 @@ impl WsHub {
         if pending.socket.client_id != client_id {
             return;
         }
-        let reply = if self.update_socket_current(&inner, &pending.socket) {
+        let reply = if self.paired_socket_current(&inner, &pending.socket) {
             reply
         } else {
             Err(NodeUpdateError::Disconnected)
@@ -1549,7 +1564,7 @@ impl WsHub {
             return false;
         }
         let inner = self.inner.lock().expect("hub state");
-        inner.node_updates.contains_key(&request_id) && self.update_socket_current(&inner, &socket)
+        inner.node_updates.contains_key(&request_id) && self.paired_socket_current(&inner, &socket)
     }
 
     async fn receive_node_update(&self, client_id: &str, payload: &Value) {
@@ -1737,7 +1752,8 @@ impl WsHub {
 
     fn matches_scope(client: &ClientEntry, scope: &DeliveryScope) -> bool {
         match scope {
-            DeliveryScope::NodeUpdate { generation, .. } => {
+            DeliveryScope::NodeUpdate { generation, .. }
+            | DeliveryScope::FilesystemRead { generation, .. } => {
                 Self::credential_current(client)
                     && client.generation == *generation
                     && client.node.is_some()
@@ -1821,7 +1837,9 @@ impl WsHub {
                 && self.config.session_authority.is_some();
         };
         match scope {
-            DeliveryScope::NodeUpdate { .. } | DeliveryScope::Unscoped { .. } => true,
+            DeliveryScope::NodeUpdate { .. }
+            | DeliveryScope::FilesystemRead { .. }
+            | DeliveryScope::Unscoped { .. } => true,
             DeliveryScope::ProjectActivity { .. } => self.config.session_authority.is_some(),
             DeliveryScope::OwnerSessions {
                 user_id,
@@ -1919,8 +1937,17 @@ impl WsHub {
         client_id: &str,
         scope: &DeliveryScope,
     ) -> bool {
-        if let DeliveryScope::NodeUpdate { request_id, .. } = scope {
-            return self.check_node_update_socket(client_id, *request_id).await;
+        match scope {
+            DeliveryScope::NodeUpdate { request_id, .. } => {
+                return self.check_node_update_socket(client_id, *request_id).await;
+            }
+            DeliveryScope::FilesystemRead { request_id, .. } => {
+                return self
+                    .check_filesystem_socket(client_id, *request_id)
+                    .await
+                    .is_some();
+            }
+            _ => {}
         }
         if !self.may_deliver(client_id, scope) {
             return false;
@@ -2312,6 +2339,7 @@ impl WsHub {
             }
             inner.stopped = true;
             inner.node_updates.clear();
+            inner.filesystem_reads.clear();
         }
         let _ = self.shutdown.send("gateway shutting down".into());
     }
@@ -2383,6 +2411,9 @@ impl WsHub {
     fn disconnect_registered_nodes(&self, inner: &mut HubInner, id: &str) {
         inner
             .node_updates
+            .retain(|_, pending| pending.socket.client_id != id);
+        inner
+            .filesystem_reads
             .retain(|_, pending| pending.socket.client_id != id);
         if let Some(nodes) = &self.config.nodes {
             for (node, filesystem_owner) in nodes.disconnect_client(id) {
@@ -2999,6 +3030,10 @@ async fn handle_message(
                 parsed.get("payload").cloned().unwrap_or_default(),
             )
             .await;
+        } else if current && let Some(read) = kind.and_then(FilesystemRead::from_response) {
+            if let Some(payload) = parsed.get("payload") {
+                hub.receive_filesystem_read(client_id, read, payload).await;
+            }
         } else if current && kind == Some("node.update-response") {
             if let Some(payload) = parsed.get("payload") {
                 hub.receive_node_update(client_id, payload).await;
@@ -3555,6 +3590,9 @@ async fn handle_paired_node_registration(
                 inner.node_updates.retain(|_, pending| {
                     pending.socket.node_id != node.id || pending.socket.client_id == client_id
                 });
+                inner.filesystem_reads.retain(|_, pending| {
+                    pending.socket.node_id != node.id || pending.socket.client_id == client_id
+                });
                 if let Some(registration) = filesystem_registration {
                     WsHub::enqueue_node_event(
                         &mut inner,
@@ -3733,11 +3771,24 @@ async fn handle_node_message(
                     nodes.update_permissions(
                         &id,
                         &grants,
-                        Box::new(move || {
+                        Box::new(move |capability| {
                             let mut inner = hub.inner.lock().expect("hub state");
-                            inner
-                                .node_updates
-                                .retain(|_, pending| pending.socket.node_id != node_id);
+                            match capability {
+                                NodeCapability::Update => inner
+                                    .node_updates
+                                    .retain(|_, pending| pending.socket.node_id != node_id),
+                                NodeCapability::Filesystem => {
+                                    for (_, pending) in inner
+                                        .filesystem_reads
+                                        .extract_if(|_, pending| pending.socket.node_id == node_id)
+                                    {
+                                        let _ = pending
+                                            .reply
+                                            .send(Err(FilesystemRequestError::Permission));
+                                    }
+                                }
+                                _ => {}
+                            }
                         }),
                     )
                 })

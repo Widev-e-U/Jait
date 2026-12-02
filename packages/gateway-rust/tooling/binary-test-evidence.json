@@ -1102,6 +1102,10 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "misc_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
         }
       ]
     },
@@ -1112,6 +1116,10 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "misc_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
         }
       ]
     },
@@ -3152,6 +3160,46 @@
         {
           "file": "tests/binary_project_repository_assignment.rs",
           "name": "failed_project_assignment_does_not_reconcile_repository"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "fs.browse-response",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "fs.browse-request",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "fs.roots-response",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "fs.roots-request",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
         }
       ]
     }

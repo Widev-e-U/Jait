@@ -326,6 +326,138 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
     assert!(remote["clientId"].as_str().is_some_and(|id| !id.is_empty()));
     assert_eq!(list_filesystems(other_token).await, listed[..1]);
 
+    let filesystem_read = |operation: &str, jwt: &str| {
+        let request = client
+            .get(format!("{}/api/filesystem/{operation}", gateway.base))
+            .bearer_auth(jwt)
+            .timeout(Duration::from_secs(5));
+        async move {
+            let response = request.send().await.unwrap();
+            let status = response.status().as_u16();
+            (status, response.json::<Value>().await.unwrap())
+        }
+    };
+    let roots = "roots?nodeId=test-node";
+    let browse = "browse?nodeId=test-node";
+    let permission_error = json!({
+        "error":"NODE_BROWSE_FAILED",
+        "message":"permission_denied: node test-node not granted filesystem"
+    });
+    let unavailable =
+        json!({"error":"NODE_BROWSE_FAILED", "message":"Remote filesystem node is unavailable"});
+    assert_eq!(
+        filesystem_read(roots, token).await,
+        (502, permission_error.clone())
+    );
+    let set_filesystem_grant = |granted: bool| {
+        json!({
+            "type": "nodes.update-permissions",
+            "payload": {"nodeId":"test-node", "grants":{"filesystem":granted}}
+        })
+    };
+    node_ws_send(&mut observer, set_filesystem_grant(true)).await;
+    assert_eq!(
+        node_ws_read(&mut observer).await["type"],
+        "nodes.permissions"
+    );
+    assert_eq!(
+        filesystem_read(roots, other_token).await,
+        (502, unavailable)
+    );
+
+    let pending_roots = tokio::spawn(filesystem_read(roots, token));
+    let pending_browse = tokio::spawn(filesystem_read(browse, token));
+    let first = node_ws_read(&mut message).await;
+    let second = node_ws_read(&mut message).await;
+    let (root_request, browse_request) = if first["type"] == "fs.roots-request" {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(root_request["type"], "fs.roots-request");
+    assert_eq!(root_request["sessionId"], "");
+    assert_eq!(browse_request["type"], "fs.browse-request");
+    assert_eq!(browse_request["payload"]["path"], "~");
+    let root_id = &root_request["payload"]["requestId"];
+    let browse_id = &browse_request["payload"]["requestId"];
+    let entries = json!([{"path":"/home/remote", "name":"Home", "type":"dir"}]);
+    // Knowing a request ID is insufficient on a superseded socket or a different response type.
+    node_ws_send(
+        &mut upgrade,
+        json!({
+            "type":"fs.roots-response", "payload":{"requestId":root_id, "error":"stale socket"}
+        }),
+    )
+    .await;
+    node_ws_send(&mut message, json!({
+        "type":"fs.browse-response", "payload":{"requestId":root_id, "error":"wrong response type"}
+    })).await;
+    node_ws_send(&mut message, json!({
+        "type":"fs.browse-response", "payload":{"requestId":browse_id, "path":"/home", "parent":"/", "entries":entries}
+    })).await;
+    assert_eq!(
+        pending_browse.await.unwrap(),
+        (
+            200,
+            json!({"path":"/home", "parent":"/", "entries":entries})
+        )
+    );
+    node_ws_send(
+        &mut message,
+        json!({
+            "type":"fs.roots-response", "payload":{"requestId":root_id, "roots":entries}
+        }),
+    )
+    .await;
+    assert_eq!(
+        pending_roots.await.unwrap(),
+        (200, json!({"roots":entries}))
+    );
+
+    let pending = tokio::spawn(filesystem_read(
+        "browse?nodeId=test-node&path=%2Fmissing",
+        token,
+    ));
+    let request = node_ws_read(&mut message).await;
+    assert_eq!(request["payload"]["path"], "/missing");
+    node_ws_send(&mut message, json!({
+        "type":"fs.browse-response", "payload":{"requestId":request["payload"]["requestId"], "error":"Missing remote directory"}
+    })).await;
+    assert_eq!(
+        pending.await.unwrap(),
+        (
+            502,
+            json!({"error":"NODE_BROWSE_FAILED","message":"Missing remote directory"})
+        )
+    );
+
+    let pending = tokio::spawn(filesystem_read(roots, token));
+    let request = node_ws_read(&mut message).await;
+    // Change the persisted grant outside the hub so only the settlement recheck can catch it.
+    db.execute("UPDATE node_permissions SET granted=0 WHERE node_id='test-node' AND capability='filesystem'", []).unwrap();
+    node_ws_send(&mut message, json!({
+        "type":"fs.roots-response", "payload":{"requestId":request["payload"]["requestId"], "roots":entries}
+    })).await;
+    assert_eq!(pending.await.unwrap(), (502, permission_error.clone()));
+    node_ws_send(&mut observer, set_filesystem_grant(true)).await;
+    assert_eq!(
+        node_ws_read(&mut observer).await["type"],
+        "nodes.permissions"
+    );
+    let pending = tokio::spawn(filesystem_read(roots, token));
+    assert_eq!(node_ws_read(&mut message).await["type"], "fs.roots-request");
+    node_ws_send(&mut observer, set_filesystem_grant(false)).await;
+    assert_eq!(
+        node_ws_read(&mut observer).await["type"],
+        "nodes.permissions"
+    );
+    assert_eq!(pending.await.unwrap(), (502, permission_error));
+    node_ws_send(&mut observer, set_filesystem_grant(true)).await;
+    assert_eq!(
+        node_ws_read(&mut observer).await["type"],
+        "nodes.permissions"
+    );
+
     let spoofed: i64 = db
         .query_row(
             "SELECT COUNT(*) FROM nodes WHERE node_id='spoofed-node'",
@@ -412,6 +544,11 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         )
         .unwrap();
     }
+    let pending_at_replacement = tokio::spawn(filesystem_read(browse, token));
+    assert_eq!(
+        node_ws_read(&mut message).await["type"],
+        "fs.browse-request"
+    );
     let mut replacement = node_ws_connect(&gateway.base, Some(credential)).await;
     assert_eq!(
         node_ws_read(&mut replacement).await["payload"]["authenticated"],
@@ -424,6 +561,12 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
     let update = node_ws_read(&mut observer).await;
     assert_eq!(update["type"], "node.updated");
     assert_eq!(update["payload"]["name"], "Replacement");
+    let disconnected_error =
+        json!({"error":"NODE_BROWSE_FAILED", "message":"Node test-node is not connected"});
+    assert_eq!(
+        pending_at_replacement.await.unwrap(),
+        (502, disconnected_error.clone())
+    );
     assert_eq!(
         node_ws_read(&mut observer).await["type"],
         "nodes.permissions"
@@ -447,7 +590,16 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
     assert_eq!(current.len(), 2);
     assert_eq!(current[1]["name"], "Replacement");
     assert_ne!(current[1]["clientId"], remote["clientId"]);
+    let pending_at_disconnect = tokio::spawn(filesystem_read(roots, token));
+    assert_eq!(
+        node_ws_read(&mut replacement).await["type"],
+        "fs.roots-request"
+    );
     drop(replacement);
+    assert_eq!(
+        pending_at_disconnect.await.unwrap(),
+        (502, disconnected_error)
+    );
     assert_eq!(
         node_ws_read(&mut observer).await["type"],
         "node.disconnected"

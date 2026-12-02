@@ -279,6 +279,7 @@ fn composed_terminal_routes(auth: AuthState, project_root: &std::path::Path) -> 
 struct GatewayFilesystemNodes {
     gateway: std::sync::Mutex<Option<serde_json::Value>>,
     registry: Arc<crate::runtime::node_ws::ComposedNodes>,
+    hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
 }
 impl crate::routes::filesystem::FilesystemNodes for GatewayFilesystemNodes {
     fn register_gateway(&self, node: serde_json::Value) {
@@ -300,26 +301,38 @@ impl crate::routes::filesystem::FilesystemNodes for GatewayFilesystemNodes {
     }
     fn roots<'a>(
         &'a self,
-        _user_id: &'a str,
-        _node: serde_json::Value,
+        user_id: &'a str,
+        node: serde_json::Value,
     ) -> crate::routes::filesystem::BrowseFuture<'a> {
-        Box::pin(async {
-            Err(crate::routes::filesystem::BrowseError::Message(
-                "Remote filesystem node is unavailable".into(),
-            ))
-        })
+        Box::pin(self.read(user_id, node, None))
     }
     fn browse<'a>(
         &'a self,
-        _user_id: &'a str,
-        _node: serde_json::Value,
-        _path: serde_json::Value,
+        user_id: &'a str,
+        node: serde_json::Value,
+        path: serde_json::Value,
     ) -> crate::routes::filesystem::BrowseFuture<'a> {
-        Box::pin(async {
-            Err(crate::routes::filesystem::BrowseError::Message(
-                "Remote filesystem node is unavailable".into(),
-            ))
-        })
+        Box::pin(self.read(user_id, node, Some(path)))
+    }
+}
+
+impl GatewayFilesystemNodes {
+    async fn read(
+        &self,
+        user: &str,
+        node: serde_json::Value,
+        path: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, crate::routes::filesystem::BrowseError> {
+        use crate::{routes::filesystem::BrowseError, ws::FilesystemRequestError};
+        let hub = self.hub.lock().ok().and_then(|slot| slot.clone());
+        let Some((hub, node)) = hub.zip(node.as_str()) else {
+            return Err(BrowseError::Message(
+                FilesystemRequestError::Unavailable.message(""),
+            ));
+        };
+        hub.request_filesystem_read(user, node, path)
+            .await
+            .map_err(|error| BrowseError::Message(error.message(node)))
     }
 }
 /// The gateway's own hostname, as the filesystem and node routes advertise it.
@@ -635,11 +648,12 @@ impl Application {
             &gateway_hostname(),
             gateway_node_platform(),
         ));
+        let ws_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>> = Arc::new(Mutex::new(None));
         let filesystem_nodes = Arc::new(GatewayFilesystemNodes {
             gateway: std::sync::Mutex::new(None),
             registry: nodes.clone(),
+            hub: ws_hub.clone(),
         });
-        let ws_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>> = Arc::new(Mutex::new(None));
         let question_observer = |kind: &'static str| {
             let hub = ws_hub.clone();
             Arc::new(
