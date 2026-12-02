@@ -194,6 +194,24 @@ class RetentionTests(unittest.TestCase):
             os.killpg(child.pid, signal.SIGTERM)
             child.wait()
 
+    def test_long_colon_path_and_oversized_env_do_not_abort_cleanup(self):
+        expired = self.file('disposable/expired/output')
+        active_bin = self.file('disposable/in-path/tool')
+        self.age()
+        long_path = os.pathsep.join([str(active_bin.parent)] + [f'/nonexistent/segment-{i:04d}' for i in range(250)])
+        self.assertGreater(len(long_path), 4096)
+        oversized_val = '/' + ('a' * 5000)
+        child = subprocess.Popen(
+            [sys.executable, '-c', 'import time; time.sleep(30)'],
+            env=dict(os.environ, PATH=long_path, OVERSIZED_PATH=oversized_val),
+        )
+        try:
+            self.assertEqual(r.cleanup(self.root, 7, True), [expired.parent])
+            self.assertTrue(active_bin.exists())
+        finally:
+            child.terminate()
+            child.wait()
+
 
 if __name__ == '__main__':
     unittest.main()

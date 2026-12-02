@@ -132,7 +132,11 @@ def process_paths():
             for field in ('cmdline', 'environ'):
                 for token in (proc / field).read_bytes().split(b'\0'):
                     value = os.fsdecode(token).split('=', 1)[-1]
-                    if value.startswith('/'):
+                    if field == 'environ' and os.pathsep in value:
+                        for part in value.split(os.pathsep):
+                            if part.startswith('/'):
+                                paths.append(Path(part))
+                    elif value.startswith('/'):
                         paths.append(Path(value))
         except FileNotFoundError:
             continue
@@ -141,8 +145,13 @@ def process_paths():
                 raise RuntimeError(f'cannot inspect live process {proc.name}')
     # Cargo may be idle between subprocesses while holding a target root.
     for path in list(paths):
-        if path.is_absolute() and (path / '.rustc_info.json').is_file():
-            paths.extend([path / 'debug', path / 'release'])
+        if not path.is_absolute():
+            continue
+        try:
+            if (path / '.rustc_info.json').is_file():
+                paths.extend([path / 'debug', path / 'release'])
+        except OSError:
+            continue
     return {ancestor for ref in paths for ancestor in (ref, *ref.parents)}
 
 
