@@ -292,6 +292,84 @@ async fn session_sub_routes_are_owned_through_the_binary() {
         assert_eq!(st, 404, "{m} {p} {b}");
     }
 
+    // A check-bearing goal imported from Node can be paused but must not be
+    // rewritten or accepted without evaluating its configured checks.
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let user_id = s["userId"].as_str().unwrap();
+    let loop_service =
+        jait_gateway::services::chat_loops::ChatLoopService::new(&db, Default::default());
+    let goal = loop_service
+        .goal(
+            &id,
+            Some(&json!("verify the change")),
+            Some(&json!(["tests pass"])),
+            Some(user_id),
+        )
+        .unwrap();
+    let checks = json!([
+        {"id":"agent-1", "source":"agent", "command":"bun test"},
+        {"id":"user-1", "source":"user", "command":"hidden-test-fixture", "hidden":true}
+    ]);
+    let guard = json!({"hash":"fixture", "fileCount":1});
+    db.execute(
+        "UPDATE sessions SET metadata=json_set(metadata,          '$.loop.checks',json(?1), '$.loop.guard',json(?2), '$.loop.workspaceRoot',?3) WHERE id=?4",
+        rusqlite::params![checks.to_string(), guard.to_string(), gateway.directory.to_str(), id],
+    )
+    .unwrap();
+    let completion = json!({
+        "revision": goal.revision, "outcome":"complete", "summary":"Done", "evidence":["Claimed pass"]
+    });
+    let error = loop_service
+        .check_unmonitored(&id, &completion, Some(user_id))
+        .unwrap_err();
+    assert!(error.contains("requires verification checks"), "{error}");
+    let error = loop_service
+        .goal(
+            &id,
+            Some(&json!("replacement")),
+            Some(&json!(["pass"])),
+            Some(user_id),
+        )
+        .unwrap_err();
+    assert!(error.contains("requires verification checks"), "{error}");
+    let loop_path = format!("/api/sessions/{id}/loop");
+    let (st, b) = call(
+        M::POST,
+        loop_path.clone(),
+        x,
+        Some(json!({"action":"pause"})),
+    )
+    .await;
+    assert_eq!(st, 404, "{b}");
+    let (st, b) = call(
+        M::POST,
+        loop_path.clone(),
+        o.clone(),
+        Some(json!({"action":"pause"})),
+    )
+    .await;
+    assert_eq!(st, 200, "{b}");
+    assert_eq!(b["loop"]["status"], "paused");
+    assert_eq!(b["loop"]["revision"].as_f64(), Some(goal.revision + 1.0));
+    assert!(!b.to_string().contains("hidden-test-fixture"));
+    let (st, b) = call(M::POST, loop_path, o, Some(json!({"action":"resume"}))).await;
+    assert_eq!(st, 409, "{b}");
+    assert_eq!(b["error"], "LOOP_CONFLICT");
+    assert!(!b.to_string().contains("hidden-test-fixture"));
+    let metadata: String = db
+        .query_row("SELECT metadata FROM sessions WHERE id=?1", [&id], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let metadata: Value = serde_json::from_str(&metadata).unwrap();
+    assert_eq!(metadata["loop"]["status"], "paused");
+    assert_eq!(metadata["loop"]["checks"], checks);
+    assert_eq!(metadata["loop"]["guard"], guard);
+    assert_eq!(
+        metadata["loop"]["workspaceRoot"].as_str(),
+        gateway.directory.to_str()
+    );
+
     // Event streams are SSE for the owner; read only the response head.
     for tail in ["stream", "events", "trajectory"] {
         let r = client

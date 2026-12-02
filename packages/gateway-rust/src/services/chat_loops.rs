@@ -438,6 +438,58 @@ fn merge_metadata(metadata: Option<&str>, saved: &ChatLoop) -> String {
         .expect("valid metadata")
         .stringify()
 }
+enum LoopWrite {
+    Update,
+    Pause,
+}
+
+/// A Node-authored goal can have verification commands that the native loop
+/// cannot evaluate yet. Let the owner pause it without rewriting its checks.
+fn update_loop_metadata(
+    metadata: Option<&str>,
+    state: &ChatLoop,
+    write: LoopWrite,
+) -> Result<String, String> {
+    let Some((mut doc, loop_id)) = metadata
+        .and_then(|raw| JsonDocument::parse(raw).ok())
+        .and_then(|doc| {
+            let loop_id = doc.field(doc.root, "loop")?;
+            let checks = doc.field(loop_id, "checks")?;
+            match &doc.nodes[checks] {
+                JsonValue::Array(checks) if checks.is_empty() => None,
+                _ => Some((doc, loop_id)),
+            }
+        })
+    else {
+        return Ok(merge_metadata(metadata, state));
+    };
+    if !matches!(write, LoopWrite::Pause)
+        || doc.field(loop_id, "id").and_then(|id| doc.string(id)) != Some(&state.id)
+    {
+        return Err(
+            "This goal requires verification checks that the Rust gateway cannot run".into(),
+        );
+    }
+    let JsonValue::Object(fields) = &mut doc.nodes[loop_id] else {
+        unreachable!("loop has a checks field");
+    };
+    let retry_key: Vec<u16> = "completionRetry".encode_utf16().collect();
+    fields.retain(|(key, _)| *key != retry_key);
+    for (name, value) in [
+        ("status", JsonValue::String(Utf16Text::from("paused"))),
+        (
+            "checkedIteration",
+            JsonValue::Number(state.checked_iteration),
+        ),
+        ("revision", JsonValue::Number(state.revision)),
+        ("updatedAt", JsonValue::String(state.updated_at.clone())),
+    ] {
+        let value_id = doc.nodes.len();
+        doc.nodes.push(value);
+        doc.set_field(loop_id, name, value_id);
+    }
+    Ok(doc.stringify())
+}
 pub struct ChatLoopService<'a> {
     db: &'a Connection,
     runtime: LoopRuntime,
@@ -452,7 +504,13 @@ impl<'a> ChatLoopService<'a> {
             .map_err(|e| e.to_string())?
             .and_then(|s| read_chat_loop(s.metadata.as_deref())))
     }
-    fn save(&self, id: &str, mut state: ChatLoop, user: Option<&str>) -> Result<ChatLoop, String> {
+    fn save(
+        &self,
+        id: &str,
+        mut state: ChatLoop,
+        user: Option<&str>,
+        write: LoopWrite,
+    ) -> Result<ChatLoop, String> {
         let sessions = SessionService::new(self.db);
         let session = sessions
             .get(id, user)
@@ -484,16 +542,21 @@ impl<'a> ChatLoopService<'a> {
             }
         }
         schema_result(issues)?;
-        let metadata = merge_metadata(session.metadata.as_deref(), &state);
+        let metadata = update_loop_metadata(session.metadata.as_deref(), &state, write)?;
         let user = user.filter(|s| !s.is_empty());
-        self.db
+        let changed = self
+            .db
             .execute(
-                "UPDATE sessions SET metadata=?1 WHERE id=?2 AND (?3 IS NULL OR user_id=?3)",
-                params![metadata, id, user],
+                "UPDATE sessions SET metadata=?1 WHERE id=?2 AND (?3 IS NULL OR user_id=?3) \
+                 AND status='active' AND metadata IS ?4",
+                params![metadata, id, user, session.metadata],
             )
             .map_err(|e| e.to_string())?;
+        if changed != 1 {
+            return Err("Loop changed before it could be saved".into());
+        }
         let updated = sessions
-            .get(id, None)
+            .get(id, user)
             .map_err(|e| e.to_string())?
             .ok_or("Active chat not found")?;
         if let Some(user) = updated.user_id.as_deref().filter(|s| !s.is_empty())
@@ -547,6 +610,7 @@ impl<'a> ChatLoopService<'a> {
                 updated_at: Utf16Text::from(iso((self.runtime.clock)())?),
             },
             user,
+            LoopWrite::Update,
         )
     }
     pub fn control(&self, id: &str, action: &str, user: Option<&str>) -> Result<ChatLoop, String> {
@@ -565,8 +629,10 @@ impl<'a> ChatLoopService<'a> {
             state.budget_start_iteration = Some(state.iteration);
             state.stalled_checks = Some(0.0);
             state.unchecked_turns = Some(0.0);
+            self.save(id, state, user, LoopWrite::Update)
+        } else {
+            self.save(id, state, user, LoopWrite::Pause)
         }
-        self.save(id, state, user)
     }
     pub fn resume_after_answer(
         &self,
@@ -586,7 +652,7 @@ impl<'a> ChatLoopService<'a> {
             "The user submitted an answer. Retrieve it with user.ask using requestId={} before taking dependent actions, then continue the goal.",
             wire(&request)
         ));
-        self.save(id, state, user).map(Some)
+        self.save(id, state, user, LoopWrite::Update).map(Some)
     }
     /// Capture only the authorized checkpoint. Drop the database borrow before
     /// awaiting model I/O; commit_review revalidates revision and ownership.
@@ -831,7 +897,7 @@ impl<'a> ChatLoopService<'a> {
                 );
                 state.next_message = Utf16Text::from(reason);
                 state.evidence = evidence;
-                return self.save(id, state, user);
+                return self.save(id, state, user, LoopWrite::Update);
             }
             if rejected {
                 state.status = "running".into();
@@ -841,7 +907,7 @@ impl<'a> ChatLoopService<'a> {
                     "System One did not accept completion. Recheck acceptance criteria {missing}. Inspect actual results, obtain missing verification, then call loop.check again."
                 ));
                 state.evidence = evidence;
-                return self.save(id, state, user);
+                return self.save(id, state, user, LoopWrite::Update);
             }
         }
         state.status = match outcome {
@@ -854,7 +920,7 @@ impl<'a> ChatLoopService<'a> {
         state.summary = Utf16Text::from(summary);
         state.next_message = Utf16Text::from(next);
         state.evidence = evidence;
-        self.save(id, state, user)
+        self.save(id, state, user, LoopWrite::Update)
     }
     pub fn finish_turn(
         &self,
@@ -902,7 +968,7 @@ impl<'a> ChatLoopService<'a> {
                 "Review progress against every acceptance criterion. Verify completed work before repeating actions. Decide the next concrete step and continue the goal.",
             );
         }
-        self.save(id, state, None).map(Some)
+        self.save(id, state, None, LoopWrite::Update).map(Some)
     }
     pub fn running(&self) -> Result<Vec<RunningLoop>, String> {
         Ok(SessionService::new(self.db)
