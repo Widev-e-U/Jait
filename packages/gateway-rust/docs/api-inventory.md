@@ -7,20 +7,20 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 473,
-  "mounted-fail-closed": 125,
-  "native-tested": 299,
+  "mounted-fail-closed": 119,
+  "native-tested": 305,
   "missing": 34,
   "mounted-incomplete": 14,
   "native-untested": 1,
-  "nativeRouteReferencePct": 63.4,
-  "nativeTested": 382,
+  "nativeRouteReferencePct": 64.7,
+  "nativeTested": 395,
   "nativeTestedDenominator": 671,
-  "nativeTestedPct": 56.93,
+  "nativeTestedPct": 58.87,
   "wsTotal": 164,
   "wsUpgrades": 6,
   "wsInbound": 44,
   "wsOutboundCandidates": 114,
-  "wsWithoutDirectionalRustReference": 57,
+  "wsWithoutDirectionalRustReference": 55,
   "clientPathCandidates": 269,
   "clientOnlyRoutes": 6,
   "rustOnlyRoutes": 18,
@@ -30,14 +30,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 28,
   "httpRustStatus": {
-    "native-tested": 299,
+    "native-tested": 305,
     "native-untested": 1,
-    "missing": 173
+    "missing": 167
   },
   "wsRustStatus": {
-    "native-tested": 77,
-    "native-untested": 30,
-    "missing": 57
+    "native-tested": 84,
+    "native-untested": 25,
+    "missing": 55
   },
   "serviceRustStatus": {
     "native-tested": 6,
@@ -86,7 +86,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | DELETE | `/api/store/skills/:slug` | missing | mounted-fail-closed |  | routes/store.ts |
 | DELETE | `/api/terminals/:id` | native-tested | native-tested | `tests/binary_terminal.rs::explicit_gateway_terminal_is_local_and_remote_ids_are_denied` | routes/terminals.ts |
 | DELETE | `/api/threads/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
-| DELETE | `/mcp` | missing | mounted-fail-closed |  | routes/mcp-server.ts |
+| DELETE | `/mcp` | native-tested | native-tested | `tests/binary_misc_routes.rs::mcp_event_streams_route_requests_only_to_the_open_owner_connection` | routes/mcp-server.ts |
 | GET | `/` | native-tested | native-tested | `tests/binary_web_ui.rs::composed_binary_serves_the_built_ui_and_keeps_api_paths_json` | server.ts |
 | GET | `/api/agent-control` | native-tested | native-tested | `tests/binary_misc_routes.rs::agent_control_reports_unavailable_stop_and_isolates_owners` | routes/agent-control.ts |
 | GET | `/api/agents/:agentId/github-app` | missing | mounted-fail-closed |  | routes/agent-github-apps.ts |
@@ -259,8 +259,8 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/voice-assistant/status` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | server.ts |
 | GET | `/api/voice/state/:sessionId` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | routes/voice.ts |
 | GET | `/health` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/health.ts |
-| GET | `/mcp` | missing | mounted-fail-closed |  | routes/mcp-server.ts |
-| GET | `/mcp/sse` | missing | mounted-fail-closed |  | routes/mcp-server.ts |
+| GET | `/mcp` | native-tested | native-tested | `tests/binary_misc_routes.rs::mcp_event_streams_route_requests_only_to_the_open_owner_connection` | routes/mcp-server.ts |
+| GET | `/mcp/sse` | native-tested | native-tested | `tests/binary_misc_routes.rs::mcp_event_streams_route_requests_only_to_the_open_owner_connection` | routes/mcp-server.ts |
 | GET | `/preview/:previewToken/devtools/:grantId/*` | missing | mounted-fail-closed |  | routes/browser-devtools.ts |
 | GET | `/preview/:previewToken/file/:encodedPath` | native-tested | native-tested | `tests/preview_file_mounts.rs::dev_file_and_preview_file_are_scoped_to_owned_projects` | server.ts |
 | GET | `/preview/:previewToken/file/:encodedPath/*` | native-tested | native-tested | `tests/preview_file_mounts.rs::dev_file_and_preview_file_are_scoped_to_owned_projects` | server.ts |
@@ -506,9 +506,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/voice/wake-candidate` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | routes/voice.ts |
 | POST | `/hooks/agent` | missing | mounted-fail-closed |  | routes/hooks.ts |
 | POST | `/hooks/wake` | missing | mounted-fail-closed |  | routes/hooks.ts |
-| POST | `/mcp` | missing | mounted-fail-closed |  | routes/mcp-server.ts |
-| POST | `/mcp/messages` | missing | mounted-fail-closed |  | routes/mcp-server.ts |
-| POST | `/mcp/sse` | missing | mounted-fail-closed |  | routes/mcp-server.ts |
+| POST | `/mcp` | native-tested | native-tested | `tests/binary_misc_routes.rs::streamable_mcp_routes_advertise_the_same_server_metadata` | routes/mcp-server.ts |
+| POST | `/mcp/messages` | native-tested | native-tested | `tests/binary_misc_routes.rs::mcp_event_streams_route_requests_only_to_the_open_owner_connection` | routes/mcp-server.ts |
+| POST | `/mcp/sse` | native-tested | native-tested | `tests/binary_misc_routes.rs::streamable_mcp_routes_advertise_the_same_server_metadata` | routes/mcp-server.ts |
 | PUT | `/api/agents/:agentId/github-app/intake` | missing | mounted-fail-closed |  | routes/agent-github-apps.ts |
 | PUT | `/api/architecture` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary`, `tests/binary_architecture.rs::architecture_refuses_linked_storage_outside_project` | routes/architecture.ts |
 | PUT | `/api/meeting-recordings/jobs/:id/audio` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary` | routes/meeting-recordings.ts |
@@ -984,7 +984,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - client-to-server-candidate: `notification.read` — missing — no binary test
 - client-to-server-candidate: `provider.event` — missing — no binary test
 - client-to-server-candidate: `provider.op-response` — missing — no binary test
-- client-to-server-candidate: `resource.subscribe` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`
+- client-to-server-candidate: `resource.subscribe` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`, `tests/binary_ws_messages.rs::thread_registry_reconnect_snapshot_is_bounded_and_owner_scoped`, `tests/binary_ws_messages.rs::surface_registry_snapshot_lists_only_owned_live_surfaces`
 - client-to-server-candidate: `resource.unsubscribe` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`
 - client-to-server-candidate: `screen-share:answer` — missing — no binary test
 - client-to-server-candidate: `screen-share:ice-candidate` — missing — no binary test
@@ -1066,7 +1066,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `repo.created` — native-tested — `tests/binary_ws_messages.rs::repository_lifecycle_events_are_owner_scoped_through_the_binary`
 - server-to-client-candidate: `repo.deleted` — native-tested — `tests/binary_ws_messages.rs::repository_lifecycle_events_are_owner_scoped_through_the_binary`
 - server-to-client-candidate: `repo.updated` — native-tested — `tests/binary_project_repository_assignment.rs::failed_project_assignment_does_not_reconcile_repository`
-- server-to-client-candidate: `scheduler.executed` — missing — no binary test
+- server-to-client-candidate: `scheduler.executed` — native-tested — `tests/binary_ws_messages.rs::scheduler_completion_reaches_only_the_job_owner_through_the_binary`
 - server-to-client-candidate: `screen-share:answer` — missing — no binary test
 - server-to-client-candidate: `screen-share:control-handoff` — missing — no binary test
 - server-to-client-candidate: `screen-share:ice-candidate` — missing — no binary test
@@ -1081,14 +1081,14 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `session.closed` — missing — no binary test — clientOnly
 - server-to-client-candidate: `session.completed` — native-untested — no binary test
 - server-to-client-candidate: `session.created` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`
-- server-to-client-candidate: `session.error` — native-untested — no binary test
+- server-to-client-candidate: `session.error` — native-tested — `tests/binary_thread_turns.rs::failed_thread_turn_persists_public_error_before_broadcasting_status`
 - server-to-client-candidate: `session.started` — native-untested — no binary test
 - server-to-client-candidate: `session.streaming` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
 - server-to-client-candidate: `session.streaming-snapshot` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
 - server-to-client-candidate: `status` — native-untested — no binary test
 - server-to-client-candidate: `surface.connected` — native-tested — `tests/binary_ws_messages.rs::terminal_controls_are_owner_scoped_through_the_binary`
 - server-to-client-candidate: `surface.disconnected` — missing — no binary test
-- server-to-client-candidate: `surface.registry` — missing — no binary test
+- server-to-client-candidate: `surface.registry` — native-tested — `tests/binary_ws_messages.rs::surface_registry_snapshot_lists_only_owned_live_surfaces`
 - server-to-client-candidate: `surface.updated` — missing — no binary test
 - server-to-client-candidate: `terminal.execution` — native-untested — no binary test
 - server-to-client-candidate: `terminal.exit` — native-untested — no binary test
@@ -1099,18 +1099,18 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `thread.created` — native-tested — `tests/binary_ws_messages.rs::thread_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`
 - server-to-client-candidate: `thread.deleted` — native-tested — `tests/binary_ws_messages.rs::thread_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`
 - server-to-client-candidate: `thread.status` — native-tested — `tests/binary_thread_turns.rs::thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_cannot_write`
-- server-to-client-candidate: `thread.updated` — native-tested — `tests/binary_ws_messages.rs::thread_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`
+- server-to-client-candidate: `thread.updated` — native-tested — `tests/binary_ws_messages.rs::thread_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`, `tests/binary_ws_messages.rs::thread_registry_reconnect_snapshot_is_bounded_and_owner_scoped`
 - server-to-client-candidate: `tool_call` — native-untested — no binary test
-- server-to-client-candidate: `tool.approval-required` — native-untested — no binary test
+- server-to-client-candidate: `tool.approval-required` — native-tested — `tests/binary_thread_turns.rs::acp_thread_saves_approval_before_consent_and_fences_stopped_requests`
 - server-to-client-candidate: `tool.background-complete` — native-untested — no binary test
 - server-to-client-candidate: `tool.call` — missing — no binary test — clientOnly
 - server-to-client-candidate: `tool.op-request` — native-untested — no binary test
 - server-to-client-candidate: `tool.op-response` — native-untested — no binary test
 - server-to-client-candidate: `tool.output` — native-untested — no binary test
-- server-to-client-candidate: `tool.result` — native-untested — no binary test
-- server-to-client-candidate: `tool.start` — native-untested — no binary test
+- server-to-client-candidate: `tool.result` — native-tested — `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`
+- server-to-client-candidate: `tool.start` — native-tested — `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`
 - server-to-client-candidate: `transcript` — native-untested — no binary test
-- server-to-client-candidate: `turn.completed` — native-untested — no binary test
+- server-to-client-candidate: `turn.completed` — native-tested — `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`
 - server-to-client-candidate: `turn.started` — native-untested — no binary test
 - server-to-client-candidate: `ui.command` — missing — no binary test
 - server-to-client-candidate: `ui.full-state` — native-tested — `tests/binary_ws_messages.rs::subscribe_hydrates_only_owned_session_and_project_state`

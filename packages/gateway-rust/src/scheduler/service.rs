@@ -385,7 +385,8 @@ pub type ExecuteTool =
     Arc<dyn Fn(Value) -> BoxFuture<'static, std::result::Result<Value, String>> + Send + Sync>;
 pub type BeforeTick =
     Arc<dyn Fn() -> BoxFuture<'static, std::result::Result<(), String>> + Send + Sync>;
-pub type OnExecuted = Arc<dyn Fn(&Value) -> std::result::Result<(), String> + Send + Sync>;
+pub type OnExecuted =
+    Arc<dyn Fn(Option<&str>, &Value) -> std::result::Result<(), String> + Send + Sync>;
 pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
 pub struct SchedulerOptions {
     pub db: DatabaseWorker,
@@ -539,13 +540,14 @@ impl SchedulerService {
             (self.inner.options.execute_tool)(normalize_scheduled_execution(&run.job)).await;
         let payload =
             json!({"jobId":run.job.id,"actionId":run.action_id,"result":result.as_ref().ok()});
+        let owner = run.job.user_id.clone();
         self.with_repository(move |r| {
             r.finish(&run, &result)?;
             Ok(result)
         })
         .await??;
         if let Some(on_executed) = &self.inner.options.on_executed {
-            on_executed(&payload)?;
+            on_executed(owner.as_deref(), &payload)?;
         }
         Ok(payload)
     }
@@ -953,7 +955,7 @@ mod tests {
         options.clock = Arc::new(|| 60_000);
         options.log = Arc::new(|_| {});
         let captured_finished = finished.clone();
-        options.on_executed = Some(Arc::new(move |_| {
+        options.on_executed = Some(Arc::new(move |_, _| {
             captured_finished.add_permits(1);
             Ok(())
         }));

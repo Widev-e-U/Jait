@@ -267,7 +267,7 @@ const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/termina
 // yet). They are served and are NOT counted native.
 // main.rs denies all store operations at the host consent authority.
 // preview_proxy.rs: production passes empty port registries, so every proxied request is refused.
-const FAIL_CLOSED = new Set(['routes/store.rs', 'routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/hooks.rs', 'routes/email.rs', 'routes/agent_github_apps.rs', 'routes/preview.rs', 'routes/security_workbench.rs', 'routes/mcp_server.rs', 'routes/browser_devtools.rs', 'routes/preview_proxy.rs']);
+const FAIL_CLOSED = new Set(['routes/store.rs', 'routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/hooks.rs', 'routes/email.rs', 'routes/agent_github_apps.rs', 'routes/preview.rs', 'routes/security_workbench.rs', 'routes/browser_devtools.rs', 'routes/preview_proxy.rs']);
 // Individual routes inside an otherwise native file whose effect the production authority refuses.
 const FAIL_CLOSED_ROUTES = new Set([
   // The composed skill installer refuses installation and the update backend is read-only.

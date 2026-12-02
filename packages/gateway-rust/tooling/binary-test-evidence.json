@@ -26,6 +26,16 @@
       ]
     },
     {
+      "method": "DELETE",
+      "path": "/mcp",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "mcp_event_streams_route_requests_only_to_the_open_owner_connection"
+        }
+      ]
+    },
+    {
       "method": "GET",
       "path": "/api/auth/me",
       "tests": [
@@ -82,6 +92,26 @@
         {
           "file": "tests/binary_plans_routes.rs",
           "name": "persisted_plan_runs_and_attempts_are_projected_for_the_owner"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/mcp",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "mcp_event_streams_route_requests_only_to_the_open_owner_connection"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/mcp/sse",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "mcp_event_streams_route_requests_only_to_the_open_owner_connection"
         }
       ]
     },
@@ -602,6 +632,36 @@
         {
           "file": "tests/binary_repos.rs",
           "name": "repository_crud_and_strategy_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/mcp",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "streamable_mcp_routes_advertise_the_same_server_metadata"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/mcp/messages",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "mcp_event_streams_route_requests_only_to_the_open_owner_connection"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/mcp/sse",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "streamable_mcp_routes_advertise_the_same_server_metadata"
         }
       ]
     },
@@ -3122,6 +3182,14 @@
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "subscribe_and_resource_messages_are_scoped_through_the_binary"
+        },
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "thread_registry_reconnect_snapshot_is_bounded_and_owner_scoped"
+        },
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "surface_registry_snapshot_lists_only_owned_live_surfaces"
         }
       ]
     },
@@ -3172,6 +3240,26 @@
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "terminal_controls_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "scheduler.executed",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "scheduler_completion_reaches_only_the_job_owner_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "session.error",
+      "tests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "failed_thread_turn_persists_public_error_before_broadcasting_status"
         }
       ]
     },
@@ -3324,6 +3412,46 @@
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "node_grants_over_ws_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "tool.approval-required",
+      "tests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "acp_thread_saves_approval_before_consent_and_fences_stopped_requests"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "tool.result",
+      "tests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "tool.start",
+      "tests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "turn.completed",
+      "tests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
         }
       ]
     },
@@ -3816,6 +3944,10 @@
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "thread_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary"
+        },
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "thread_registry_reconnect_snapshot_is_bounded_and_owner_scoped"
         }
       ]
     },
@@ -3846,6 +3978,16 @@
         {
           "file": "tests/binary_thread_turns.rs",
           "name": "busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "surface.registry",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "surface_registry_snapshot_lists_only_owned_live_surfaces"
         }
       ]
     },

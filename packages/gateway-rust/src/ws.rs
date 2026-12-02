@@ -957,6 +957,7 @@ pub struct WsHubConfig {
     /// Drives attached terminals for `terminal.input` / `terminal.resize`. When unset the
     /// messages are ignored.
     pub terminals: Option<Arc<dyn WsTerminalControl>>,
+    pub surfaces: Option<crate::surfaces::registry::SurfaceRegistry>,
     /// Serves `nodes.list` / `nodes.get` / `nodes.update-permissions` / `nodes.forget`. When
     /// unset the reads are ignored and the two mutations are denied, as the reference does
     /// without `canAccessNode`.
@@ -1124,6 +1125,7 @@ impl Default for WsHubConfig {
             queued_chat: None,
             consent: None,
             terminals: None,
+            surfaces: None,
             nodes: None,
         }
     }
@@ -1365,53 +1367,42 @@ impl WsHub {
             session_ids: Vec::new(),
             generation,
         };
-        let publish = {
+        let enqueue = {
             let hub = Arc::downgrade(self);
             let client_id = client_id.to_owned();
-            move |threads, has_more| {
+            move |message| {
                 let Some(hub) = hub.upgrade() else { return };
                 let mut inner = hub.inner.lock().expect("hub state");
                 if inner.clients.get(&client_id).is_some_and(|client| {
-                    Self::credential_current(client)
-                        && client.generation == generation
-                        && client.node.is_none()
-                        && client.user_id.as_ref() == Some(&owner)
+                    client.node.is_none() && Self::matches_scope(client, &scope)
                 }) {
-                    Self::enqueue_client(
-                        &mut inner,
-                        &client_id,
-                        envelope(
-                            "thread.updated",
-                            Some(""),
-                            json!({
-                                "serverTime": now_iso8601(),
-                                "hasMore": has_more,
-                                "threads": threads,
-                            }),
-                        ),
-                        scope,
-                    );
+                    Self::enqueue_client(&mut inner, &client_id, message, scope);
                 }
             }
         };
         if let Some(authority) = &self.config.session_authority {
-            let owner = {
-                let inner = self.inner.lock().expect("hub state");
-                inner
-                    .clients
-                    .get(client_id)
-                    .filter(|client| client.generation == generation)
-                    .and_then(|client| client.user_id.clone())
-            };
-            let Some(owner) = owner else { return };
-            if authority.publish_thread_snapshot(owner, publish).await {
+            let publish = enqueue.clone();
+            if authority
+                .publish_thread_snapshot(owner, move |threads, has_more| {
+                    publish(envelope(
+                        "thread.updated",
+                        Some(""),
+                        json!({
+                            "serverTime": now_iso8601(),
+                            "hasMore": has_more,
+                            "threads": threads,
+                        }),
+                    ));
+                })
+                .await
+            {
                 return;
             }
         }
-        self.send_to_client(
-            client_id,
-            error_message(session_id.as_deref(), "Thread registry unavailable"),
-        );
+        enqueue(error_message(
+            Some(session_id.as_deref().unwrap_or("")),
+            "Thread registry unavailable",
+        ));
     }
 
     fn send_node_registry_snapshot(&self, client_id: &str) {
@@ -1440,18 +1431,95 @@ impl WsHub {
         Self::enqueue_client(&mut inner, client_id, message, scope);
     }
 
-    async fn send_streaming_snapshot(&self, client_id: &str) {
-        let identity = {
-            let inner = self.inner.lock().expect("hub state");
-            inner.clients.get(client_id).and_then(|client| {
-                if Self::credential_current(client) && client.node.is_none() {
-                    client.user_id.clone().map(|user| (user, client.generation))
-                } else {
-                    None
-                }
-            })
+    fn user_connection(&self, client_id: &str) -> Option<(String, u64)> {
+        let inner = self.inner.lock().expect("hub state");
+        let client = inner.clients.get(client_id)?;
+        if !Self::credential_current(client) || client.node.is_some() {
+            return None;
+        }
+        Some((client.user_id.clone()?, client.generation))
+    }
+
+    async fn send_surface_registry_snapshot(&self, client_id: &str) {
+        let Some((owner, generation)) = self.user_connection(client_id) else {
+            return;
         };
-        let Some((owner, generation)) = identity else {
+        let Some(registry) = &self.config.surfaces else {
+            self.send_to_client(
+                client_id,
+                error_envelope(
+                    Some(""),
+                    "SURFACES_UNAVAILABLE",
+                    "Surface registry unavailable",
+                ),
+            );
+            return;
+        };
+        let snapshot = tokio::time::timeout(Duration::from_secs(2), async {
+            let mut surfaces = Vec::new();
+            let mut session_ids = Vec::new();
+            for (surface, recorded_owner) in registry.list_with_owners() {
+                let session_id = match recorded_owner.as_deref() {
+                    Some(user) if user == owner => None,
+                    Some(_) => continue,
+                    None => {
+                        let (Some(session_id), Some(authority)) =
+                            (surface.session_id(), &self.config.session_authority)
+                        else {
+                            continue;
+                        };
+                        if !authority.session_owned(&owner, &session_id).await {
+                            continue;
+                        }
+                        Some(session_id)
+                    }
+                };
+                if let Ok(snapshot) = surface.snapshot()
+                    && registry
+                        .surface_with_owner(surface.id())
+                        .is_some_and(|(current, user)| {
+                            Arc::ptr_eq(&current, &surface) && user == recorded_owner
+                        })
+                {
+                    surfaces.push(snapshot);
+                    if let Some(session_id) = session_id {
+                        session_ids.push(session_id);
+                    }
+                }
+            }
+            (surfaces, session_ids)
+        })
+        .await;
+        let Ok((surfaces, session_ids)) = snapshot else {
+            return;
+        };
+        let message = envelope(
+            "surface.registry",
+            Some(""),
+            json!({"serverTime": now_iso8601(), "surfaces": surfaces}),
+        );
+        if serde_json::to_vec(&message).map_or(true, |encoded| {
+            encoded.len() > self.config.max_message_bytes
+        }) {
+            return;
+        }
+        let scope = DeliveryScope::OwnerSessions {
+            user_id: owner,
+            session_ids,
+            generation,
+        };
+        let mut inner = self.inner.lock().expect("hub state");
+        if inner
+            .clients
+            .get(client_id)
+            .is_some_and(|client| Self::matches_scope(client, &scope))
+        {
+            Self::enqueue_client(&mut inner, client_id, message, scope);
+        }
+    }
+
+    async fn send_streaming_snapshot(&self, client_id: &str) {
+        let Some((owner, generation)) = self.user_connection(client_id) else {
             return;
         };
         let Some(chat) = self
@@ -3256,6 +3324,8 @@ async fn handle_message(
                 hub.send_thread_registry_snapshot(client_id).await;
             } else if resource == "root:/streaming-sessions" {
                 hub.send_streaming_snapshot(client_id).await;
+            } else if resource == "root:/surfaces" {
+                hub.send_surface_registry_snapshot(client_id).await;
             } else if resource == "root:/pending-consents"
                 && let Some(consent) = &hub.config.pending_consents
             {

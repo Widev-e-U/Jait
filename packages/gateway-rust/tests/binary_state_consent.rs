@@ -517,3 +517,159 @@ async fn email_and_hooks_enforce_composed_runtime_boundaries() {
         );
     }
 }
+
+#[tokio::test]
+async fn email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let base = &gateway.base;
+    let register = |name, invitation: Option<Value>| {
+        let client = &client;
+        async move {
+            let mut body = json!({"username": name, "password": "owner-pass-123"});
+            if let Some(invitation) = invitation {
+                body["invitation"] = invitation;
+            }
+            client
+                .post(format!("{base}/api/auth/register"))
+                .json(&body)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()["access_token"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+    };
+    let owner = register("owner", None).await;
+    let invitation: Value = client
+        .post(format!("{base}/api/auth/invitations"))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let other = register("other", Some(invitation["invitation"].clone())).await;
+    let call = |method, path: &str, token: &str, body: Option<Value>| {
+        let mut request = client
+            .request(method, format!("{base}{path}"))
+            .bearer_auth(token);
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        async move {
+            let response = request.send().await.unwrap();
+            (
+                response.status().as_u16(),
+                response.json::<Value>().await.unwrap(),
+            )
+        }
+    };
+    use reqwest::Method as M;
+    let config = "/api/email/config";
+    let gmail = "/api/email/config/gmail";
+    let connect = "/api/email/connect/gmail";
+    let reset = json!({"providers":{"gmail":false,"outlook":false}});
+    assert_eq!(
+        call(M::GET, config, &owner, None).await,
+        (200, reset.clone())
+    );
+    assert_eq!(
+        call(
+            M::POST,
+            gmail,
+            &owner,
+            Some(json!({"clientId":" fixture-client ","clientSecret":"test-secret"}))
+        )
+        .await,
+        (200, json!({"ok":true}))
+    );
+    assert_eq!(
+        call(M::GET, config, &owner, None).await,
+        (200, json!({"providers":{"gmail":true,"outlook":false}}))
+    );
+    assert_eq!(
+        call(M::GET, config, &other, None).await,
+        (200, reset.clone())
+    );
+    let (status, connection) = call(M::GET, connect, &owner, None).await;
+    assert_eq!(status, 200, "{connection}");
+    let auth_url = url::Url::parse(connection["authUrl"].as_str().unwrap()).unwrap();
+    assert_eq!(auth_url.scheme(), "https");
+    assert_eq!(auth_url.host_str(), Some("accounts.google.com"));
+    let query: std::collections::HashMap<_, _> = auth_url.query_pairs().collect();
+    assert_eq!(query["client_id"], "fixture-client");
+    assert_eq!(
+        query["redirect_uri"],
+        format!("{base}/api/email/oauth/callback")
+    );
+    assert_eq!(query["code_challenge_method"], "S256");
+    assert!(!query["state"].is_empty());
+    assert!(!auth_url.as_str().contains("test-secret"));
+    assert_eq!(call(M::GET, connect, &other, None).await.0, 400);
+    assert_eq!(
+        call(
+            M::POST,
+            gmail,
+            &owner,
+            Some(json!({"clientId":"","clientSecret":""}))
+        )
+        .await,
+        (200, json!({"ok":true}))
+    );
+    assert_eq!(call(M::GET, config, &owner, None).await, (200, reset));
+
+    // Exercise account management against an imported record without contacting a mailbox.
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(db.execute(
+        "INSERT INTO email_accounts (id,user_id,provider,email,display_name,created_at,updated_at)
+         SELECT 'fixture-account',id,'gmail','user@example.test','Old name',
+                '2026-01-01T00:00:00Z','2026-01-01T00:00:00Z' FROM users WHERE username='owner'", [],
+    ).unwrap(), 1);
+    drop(db);
+    let accounts = "/api/email/accounts";
+    let account = "/api/email/accounts/fixture-account";
+    let (_, listed) = call(M::GET, accounts, &owner, None).await;
+    assert_eq!(listed["accounts"][0]["id"], "fixture-account");
+    assert_eq!(
+        call(M::GET, accounts, &other, None).await,
+        (200, json!({"accounts":[]}))
+    );
+    let patch =
+        Some(json!({"displayName":"My mailbox","signature":"Regards","signatureEnabled":false}));
+    for (method, body) in [(M::PATCH, patch.clone()), (M::DELETE, None)] {
+        assert_eq!(
+            call(method, account, &other, body).await,
+            (404, json!({"error":"Account not found"}))
+        );
+    }
+    let (status, updated) = call(M::PATCH, account, &owner, patch).await;
+    assert_eq!(status, 200, "{updated}");
+    assert_eq!(updated["account"]["displayName"], "My mailbox");
+    assert_eq!(updated["account"]["signature"], "Regards");
+    assert_eq!(updated["account"]["signatureEnabled"], false);
+    let (_, listed) = call(M::GET, accounts, &owner, None).await;
+    assert_eq!(listed["accounts"], json!([updated["account"]]));
+    assert_eq!(
+        call(M::DELETE, account, &owner, None).await,
+        (200, json!({"ok":true}))
+    );
+    assert_eq!(
+        call(M::GET, accounts, &owner, None).await,
+        (200, json!({"accounts":[]}))
+    );
+}

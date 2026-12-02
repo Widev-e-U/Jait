@@ -2071,6 +2071,166 @@ async fn thread_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary
     );
 }
 
+#[tokio::test]
+async fn thread_registry_reconnect_snapshot_is_bounded_and_owner_scoped() {
+    let gateway = Gateway::start();
+    let base = &gateway.base;
+    let client = http_client();
+    let owner = register(&client, base, "owner", None).await;
+    let other = register_invited(&client, base, &owner).await;
+    let mut owned_threads = Vec::new();
+    for index in 0..11 {
+        let thread = post_json(
+            &client,
+            base,
+            "/api/threads",
+            &owner,
+            json!({"providerId": "jait", "title": format!("Thread {index}")}),
+        )
+        .await;
+        owned_threads.push(thread);
+    }
+    let foreign = post_json(
+        &client,
+        base,
+        "/api/threads",
+        &other,
+        json!({"providerId": "jait", "title": "Foreign thread"}),
+    )
+    .await;
+
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        for (index, thread) in owned_threads.iter_mut().enumerate() {
+            let updated_at = format!("2025-01-01T00:00:{index:02}.000Z");
+            db.execute(
+                "UPDATE agent_threads SET updated_at = ?1, pr_state = ?2 WHERE id = ?3",
+                rusqlite::params![updated_at, "legacy-state", thread["id"].as_str().unwrap()],
+            )
+            .unwrap();
+            thread["updatedAt"] = json!(updated_at);
+        }
+    }
+    owned_threads.reverse();
+    owned_threads.truncate(10);
+
+    let mut owner_socket = WsClient::connect(base, &owner).await;
+    let mut other_socket = WsClient::connect(base, &other).await;
+    for (socket, expected, has_more) in [
+        (&mut owner_socket, owned_threads, true),
+        (&mut other_socket, vec![foreign], false),
+    ] {
+        socket.until("session.created", WAIT).await.unwrap();
+        socket
+            .send(json!({"type":"resource.subscribe","payload":{"resource":"root:/threads"}}))
+            .await;
+        let event = socket.until("thread.updated", WAIT).await.unwrap();
+        let timestamp = event["timestamp"].as_str().unwrap();
+        let server_time = event["payload"]["serverTime"].as_str().unwrap();
+        assert!(
+            chrono::DateTime::parse_from_rfc3339(server_time).unwrap()
+                <= chrono::DateTime::parse_from_rfc3339(timestamp).unwrap()
+        );
+        assert_eq!(
+            event,
+            json!({
+                "type": "thread.updated", "sessionId": "", "timestamp": timestamp,
+                "payload": {"threads": expected, "hasMore": has_more, "serverTime": server_time},
+            })
+        );
+    }
+}
+
+#[tokio::test]
+async fn scheduler_completion_reaches_only_the_job_owner_through_the_binary() {
+    let gateway = Gateway::start();
+    let base = &gateway.base;
+    let client = reqwest::Client::new();
+    let owner = register(&client, base, "owner", None).await;
+    let other = register_invited(&client, base, &owner).await;
+    let mut owner_socket = WsClient::connect(base, &owner).await;
+    let mut other_socket = WsClient::connect(base, &other).await;
+    for socket in [&mut owner_socket, &mut other_socket] {
+        socket.until("session.created", WAIT).await.unwrap();
+    }
+    std::fs::write(gateway.directory.join("scheduler-proof.txt"), "fixture").unwrap();
+    let job = post_json(
+        &client,
+        base,
+        "/api/jobs",
+        &owner,
+        json!({
+            "name":"List project files", "cron_expression":"0 3 * * *", "enabled":false,
+            "payload":{"command":"file.list","args":{"path":"."}},
+        }),
+    )
+    .await;
+    let id = job["id"].as_str().unwrap();
+    let run = post_json(
+        &client,
+        base,
+        &format!("/api/jobs/{id}/trigger"),
+        &owner,
+        json!({}),
+    )
+    .await;
+    assert_eq!(run["status"], "completed", "{run}");
+    let is_completion = |event: &Value| event["payload"]["type"] == "scheduler.executed";
+    let event = owner_socket.until_where(WAIT, is_completion).await.unwrap();
+    assert_eq!(event["type"], "session.created");
+    assert_eq!(event["sessionId"], "");
+    assert_eq!(event["payload"]["jobId"], id);
+    assert!(event["payload"]["actionId"].as_str().is_some());
+    assert!(
+        event["payload"]["result"]
+            .to_string()
+            .contains("scheduler-proof.txt")
+    );
+    assert!(
+        other_socket
+            .until_where(QUIET * 3, is_completion)
+            .await
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn surface_registry_snapshot_lists_only_owned_live_surfaces() {
+    let gateway = Gateway::start();
+    let base = &gateway.base;
+    let client = http_client();
+    let owner = register(&client, base, "owner", None).await;
+    let other = register_invited(&client, base, &owner).await;
+    let mut terminals = Vec::new();
+    for token in [&owner, &other] {
+        let terminal = post_json(
+            &client,
+            base,
+            "/api/terminals",
+            token,
+            json!({"nodeId":"gateway"}),
+        )
+        .await;
+        terminals.push((token, terminal));
+    }
+    assert_ne!(terminals[0].1["id"], terminals[1].1["id"]);
+    for (token, terminal) in terminals {
+        let mut socket = WsClient::connect(base, token).await;
+        socket
+            .send(json!({"type":"resource.subscribe", "payload":{"resource":"root:/surfaces"}}))
+            .await;
+        let event = socket.until("surface.registry", WAIT).await.unwrap();
+        assert_eq!(event["sessionId"], "");
+        chrono::DateTime::parse_from_rfc3339(event["payload"]["serverTime"].as_str().unwrap())
+            .unwrap();
+        let surfaces = event["payload"]["surfaces"].as_array().unwrap();
+        assert_eq!(surfaces.len(), 1, "{event}");
+        assert_eq!(surfaces[0]["id"], terminal["id"]);
+        assert_eq!(surfaces[0]["type"], "terminal");
+        assert_eq!(surfaces[0]["state"], "running");
+    }
+}
+
 /// The composed hub runs the server-side keepalive (`ws.ts` 30 s ping sweep): an idle,
 /// authenticated socket receives a Ping from the gateway, and after it answers with the
 /// matching Pong the socket keeps serving messages.

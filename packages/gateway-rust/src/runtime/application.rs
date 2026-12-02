@@ -861,18 +861,28 @@ impl Application {
             },
         });
         let scheduler_stop = crate::execution::process_runner::ProcessCancellation::default();
-        let scheduler = crate::scheduler::service::SchedulerService::new(
-            crate::scheduler::service::SchedulerOptions::new(
-                auth.worker(),
-                config.project_root.to_string_lossy().into_owned(),
-                super::tools_mount::scheduled_tool_executor(
-                    auth.clone(),
-                    consent.clone(),
-                    config.project_root.clone(),
-                    scheduler_stop.clone(),
-                ),
+        let mut scheduler_options = crate::scheduler::service::SchedulerOptions::new(
+            auth.worker(),
+            config.project_root.to_string_lossy().into_owned(),
+            super::tools_mount::scheduled_tool_executor(
+                auth.clone(),
+                consent.clone(),
+                config.project_root.clone(),
+                scheduler_stop.clone(),
             ),
         );
+        scheduler_options.on_executed = Some({
+            let events = owner_events.clone();
+            Arc::new(move |owner, result| {
+                if let Some(owner) = owner {
+                    let mut payload = result.clone();
+                    payload["type"] = serde_json::json!("scheduler.executed");
+                    events(owner, "session.created", payload);
+                }
+                Ok(())
+            })
+        });
+        let scheduler = crate::scheduler::service::SchedulerService::new(scheduler_options);
         if let Err(error) = scheduler.reconcile_interrupted_runs().await {
             auth.shutdown().await?;
             return Err(error.into());
@@ -1331,6 +1341,7 @@ impl Application {
         config.terminals = Some(Arc::new(
             crate::runtime::terminal_ws::SupervisedTerminalControl::new(self.terminals.clone()),
         ));
+        config.surfaces = Some(self.terminals.registry().clone());
         config.authorizer = Some(Arc::new(
             crate::runtime::terminal_ws::ComposedWsAuthorizer::new(self.terminals.clone()),
         ));

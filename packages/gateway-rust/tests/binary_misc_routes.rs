@@ -588,7 +588,7 @@ printf '\357\273\277%s\n' "$version"
 async fn streamable_mcp_routes_advertise_the_same_server_metadata() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(20))
         .build()
         .unwrap();
     let register = client
@@ -600,6 +600,31 @@ async fn streamable_mcp_routes_advertise_the_same_server_metadata() {
     assert_eq!(register.status(), 200);
     let owner = register.json::<Value>().await.unwrap();
     let token = owner["access_token"].as_str().unwrap();
+    let project: Value = client
+        .post(format!("{}/api/projects", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({"title":"MCP test","rootPath":gateway.directory,"nodeId":"gateway"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session: Value = client
+        .post(format!("{}/api/sessions", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({"projectId":project["id"],"projectPath":gateway.directory}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session_id = session["id"].as_str().unwrap();
     let initialize = json!({
         "jsonrpc": "2.0",
         "id": "initialize",
@@ -631,6 +656,47 @@ async fn streamable_mcp_routes_advertise_the_same_server_metadata() {
             json!({"name": "jait-gateway", "version": "1.0.0"}),
             "{path}"
         );
+
+        for (request, expected_tool) in [
+            (
+                json!({"jsonrpc":"2.0","id":"list","method":"tools/list"}),
+                true,
+            ),
+            (
+                json!({"jsonrpc":"2.0","id":"read","method":"tools/call","params":{"name":"file_read","arguments":{"path":"notes.txt"}}}),
+                false,
+            ),
+        ] {
+            let response = client
+                .post(&url)
+                .bearer_auth(token)
+                .header("x-jait-session-id", session_id)
+                .json(&request)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 200, "{path}");
+            let rpc: Value = response.json().await.unwrap();
+            assert_eq!(rpc["id"], request["id"], "{rpc}");
+            if expected_tool {
+                assert!(
+                    rpc["result"]["tools"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|tool| tool["name"] == "file_read"),
+                    "{rpc}"
+                );
+            } else {
+                assert_eq!(rpc["result"]["isError"], false, "{rpc}");
+                assert!(
+                    rpc["result"]["content"]
+                        .to_string()
+                        .contains("binary-policy-marker"),
+                    "{rpc}"
+                );
+            }
+        }
 
         let initialized = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
         let response = client.post(&url).json(&initialized).send().await.unwrap();
@@ -1501,4 +1567,152 @@ async fn unavailable_integrations_are_authenticated_and_fail_closed_through_bina
             "Hook handling is not available in the Rust gateway yet"
         );
     }
+}
+
+async fn read_mcp_event(response: &mut reqwest::Response, buffer: &mut Vec<u8>) -> String {
+    loop {
+        if let Some(end) = buffer.windows(2).position(|bytes| bytes == b"\n\n") {
+            let frame = String::from_utf8(buffer.drain(..end + 2).collect()).unwrap();
+            return frame;
+        }
+        buffer.extend_from_slice(&response.chunk().await.unwrap().expect("MCP stream ended"));
+        assert!(
+            buffer.len() <= 128 * 1024,
+            "MCP test frame exceeded its bound"
+        );
+    }
+}
+
+#[tokio::test]
+async fn mcp_event_streams_route_requests_only_to_the_open_owner_connection() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(25))
+        .build()
+        .unwrap();
+    let base = &gateway.base;
+    let register = |name, invitation: Option<Value>| {
+        let client = &client;
+        async move {
+            let mut input = json!({"username": name, "password":"owner-pass-123"});
+            if let Some(invitation) = invitation {
+                input["invitation"] = invitation;
+            }
+            client
+                .post(format!("{base}/api/auth/register"))
+                .json(&input)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()["access_token"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+    };
+    let owner = register("owner", None).await;
+    let invitation: Value = client
+        .post(format!("{base}/api/auth/invitations"))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let other = register("other", Some(invitation["invitation"].clone())).await;
+
+    let mut keepalive = client.get(format!("{base}/mcp")).send().await.unwrap();
+    assert_eq!(keepalive.status(), 200);
+    assert_eq!(keepalive.headers()["content-type"], "text/event-stream");
+    let mut buffer = Vec::new();
+    assert_eq!(
+        read_mcp_event(&mut keepalive, &mut buffer).await,
+        ": connected\n\n"
+    );
+    let unsupported = client.delete(format!("{base}/mcp")).send().await.unwrap();
+    assert_eq!(unsupported.status(), 405);
+    assert_eq!(
+        unsupported.json::<Value>().await.unwrap(),
+        json!({"error":"Session termination not supported"})
+    );
+
+    let legacy_url = format!("{base}/mcp/sse");
+    assert_eq!(client.get(&legacy_url).send().await.unwrap().status(), 401);
+    let mut legacy = client
+        .get(&legacy_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(legacy.status(), 200);
+    assert_eq!(legacy.headers()["content-type"], "text/event-stream");
+    let mut legacy_buffer = Vec::new();
+    let endpoint = loop {
+        let frame = read_mcp_event(&mut legacy, &mut legacy_buffer).await;
+        if let Some(endpoint) = frame.strip_prefix("event: endpoint\ndata: ") {
+            break endpoint.trim().to_owned();
+        }
+        assert!(frame.starts_with(':'), "{frame}");
+    };
+    assert!(endpoint.starts_with(&format!("{base}/mcp/messages?clientId=")));
+    let request = json!({"jsonrpc":"2.0","id":42,"method":"tools/list"});
+    for (token, expected) in [(None, 401), (Some(&other), 400), (Some(&owner), 202)] {
+        let mut post = client.post(&endpoint).json(&request);
+        if let Some(token) = token {
+            post = post.bearer_auth(token);
+        }
+        assert_eq!(post.send().await.unwrap().status(), expected);
+    }
+    loop {
+        let frame = read_mcp_event(&mut legacy, &mut legacy_buffer).await;
+        if frame.starts_with(':') {
+            continue;
+        }
+        let data = frame
+            .lines()
+            .find_map(|line| line.strip_prefix("data: "))
+            .unwrap();
+        let reply: Value = serde_json::from_str(data).unwrap();
+        assert_eq!(reply["id"], 42, "{reply}");
+        assert!(
+            reply["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == "file_read")
+        );
+        break;
+    }
+    assert_eq!(
+        read_mcp_event(&mut keepalive, &mut buffer).await,
+        ": keepalive\n\n"
+    );
+    drop(legacy);
+    let attempts = async {
+        loop {
+            let response = client
+                .post(&endpoint)
+                .bearer_auth(&owner)
+                .json(&request)
+                .send()
+                .await
+                .unwrap();
+            if response.status() == 400 {
+                break;
+            }
+            assert_eq!(response.status(), 202);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(3), attempts)
+        .await
+        .expect("closed SSE client remained registered");
 }
