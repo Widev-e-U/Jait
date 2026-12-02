@@ -1,5 +1,28 @@
 # Gateway migration to Rust
 
+## Paired project root status in collections — 2026-12-02
+
+Project list and search now probe owned remote roots after their SQLite read
+transactions commit. Detail uses the same probe path. Each response deduplicates
+identical node and path pairs, runs at most eight probes concurrently and has a
+single ten-second budget. The shared filesystem hub also limits pending reads
+across requests and checks the live credential, socket generation and filesystem
+grant. Unresolved entries retain `unreachable`. TypeScript starts all collection
+probes together. Rust bounds the work and keeps shared-only project roots
+`unreachable`, including when the node has granted access to the project owner.
+
+The API inventory now includes the five workflow routes and two orchestrator
+services introduced by the Node workflow change. All seven are recorded as
+missing in Rust. This brings the inventory to 671 entries, with 319 native and
+tested. The collection routes were already counted.
+
+The composed binary tests cover a mix of gateway and paired-node roots, a
+repeated Windows path served by a single probe per response, absent grants and
+a second account reading a shared project. The focused run passed 13 tests.
+Three TypeScript reference checks passed for the Windows probe, local missing
+roots and persisted editor-mode status. The previous frozen Rust snapshot
+`d8dfa873` passed 2,997 tests with four ignored.
+
 ## Paired project root status — 2026-12-02
 
 An owner reading a project detail can now see whether its root exists on a
@@ -14,7 +37,7 @@ The outbound Rust primary link handles `exists` on its bounded filesystem lane.
 The composed tests cover true, false, malformed replies, Windows path spelling,
 shared access, connection replacement, and an exchange between two Rust
 binaries. The Node reference test confirms the Windows path and frame operation.
-Remote project lists and mutation responses still report `unreachable`. The
+Remote project mutation responses report `unreachable`. The
 shared `fs.op` messages carry other operations in Node, so this evidence adds
 test references for the already-counted project detail route only.
 

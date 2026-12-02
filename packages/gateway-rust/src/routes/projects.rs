@@ -5,8 +5,9 @@
 //! `ProjectService` / `SessionService` / `UserService` / `ProjectStateService`.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use axum::{
@@ -15,6 +16,7 @@ use axum::{
     http::{StatusCode, Uri},
     response::{IntoResponse, Response},
 };
+use futures_util::{StreamExt, stream};
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
@@ -79,7 +81,7 @@ fn project_root_target(project: &Value) -> (Option<&str>, &str) {
     (root, node)
 }
 
-// Remote status for GET is resolved after the database transaction has ended.
+// Remote probes for detail, list and search run after the transaction ends.
 fn project_status(db: &rusqlite::Connection, project: &mut Value) -> rusqlite::Result<()> {
     let Some(id) = project.get("id").and_then(Value::as_str) else {
         return Ok(());
@@ -114,6 +116,74 @@ fn project_list_status(db: &rusqlite::Connection, body: &mut Value) -> rusqlite:
         }
     }
     Ok(())
+}
+
+const PROJECT_ROOT_PROBE_CONCURRENCY: usize = 8;
+const PROJECT_ROOT_PROBE_BUDGET: Duration = Duration::from_secs(10);
+
+async fn resolve_remote_project_roots(
+    state: &ProjectCollectionRoutes,
+    user: &str,
+    projects: &mut [Value],
+) {
+    let Some(hub) = state
+        .filesystem_hub
+        .as_ref()
+        .and_then(|slot| slot.lock().ok()?.clone())
+    else {
+        return;
+    };
+    let mut targets: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (index, project) in projects.iter().enumerate() {
+        if project.get("canManageProject") != Some(&Value::Bool(true)) {
+            continue;
+        }
+        let (root, node) = project_root_target(project);
+        if node != "gateway"
+            && let Some(root) = root
+        {
+            targets
+                .entry((node.to_owned(), root.to_owned()))
+                .or_default()
+                .push(index);
+        }
+    }
+
+    // The hub also applies global and node limits across requests. Keep this
+    // batch within one read budget even if the collection contains slow nodes.
+    let deadline = tokio::time::Instant::now() + PROJECT_ROOT_PROBE_BUDGET;
+    let mut probes = stream::iter(targets)
+        .map(|((node, root), indices)| {
+            let hub = &hub;
+            async move {
+                let result = hub.request_filesystem_exists(user, &node, &root).await;
+                (indices, result)
+            }
+        })
+        .buffer_unordered(PROJECT_ROOT_PROBE_CONCURRENCY);
+    while let Ok(Some((indices, result))) = tokio::time::timeout_at(deadline, probes.next()).await {
+        if let Ok(exists) = result {
+            for index in indices {
+                projects[index]["rootPathStatus"] =
+                    json!(if exists { "available" } else { "missing" });
+            }
+        }
+    }
+}
+
+async fn project_collection_response(
+    state: &ProjectCollectionRoutes,
+    user: &str,
+    body: Res<Value>,
+) -> Response {
+    let mut body = match body {
+        Ok(body) => body,
+        Err(response) => return *response,
+    };
+    if let Some(projects) = body.get_mut("projects").and_then(Value::as_array_mut) {
+        resolve_remote_project_roots(state, user, projects).await;
+    }
+    response(200, body)
 }
 
 /// JavaScript `String(value)` coercion used throughout the TS routes.
@@ -589,7 +659,7 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
                 .unwrap_or_else(|| "active".to_string());
             let limit = query_limit(&uri);
             let user_id = uid.clone();
-            return run(&state.auth, move |db| {
+            let body = run(&state.auth, move |db| {
                 let tx = rusqlite::Transaction::new_unchecked(
                     db,
                     rusqlite::TransactionBehavior::Deferred,
@@ -601,10 +671,10 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
                     .map_err(db_err)?;
                 project_list_status(&tx, &mut body).map_err(db_err)?;
                 tx.commit().map_err(db_err)?;
-                Res::Ok(response(200, body))
+                Res::Ok(body)
             })
-            .await
-            .unwrap_or_else(|response| *response);
+            .await;
+            return project_collection_response(&state, &uid, body).await;
         }
         return fail(405, "METHOD_NOT_ALLOWED", "Method not allowed");
     }
@@ -617,7 +687,7 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
             .map(|value| value.trim().to_string())
             .unwrap_or_default();
         let user_id = uid.clone();
-        return run(&state.auth, move |db| {
+        let body = run(&state.auth, move |db| {
             let tx =
                 rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Deferred)
                     .map_err(db_err)?;
@@ -627,10 +697,10 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
                 .map_err(db_err)?;
             project_list_status(&tx, &mut body).map_err(db_err)?;
             tx.commit().map_err(db_err)?;
-            Res::Ok(response(200, body))
+            Res::Ok(body)
         })
-        .await
-        .unwrap_or_else(|response| *response);
+        .await;
+        return project_collection_response(&state, &uid, body).await;
     }
 
     if path == "/api/projects/last-active" && method == axum::http::Method::GET {
@@ -1166,31 +1236,14 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
                 }
                 project_status(&tx, &mut value).map_err(db_err)?;
                 tx.commit().map_err(db_err)?;
-                Res::Ok((value, can_manage))
+                Res::Ok(value)
             })
             .await;
-            let (mut value, can_manage) = match project {
+            let mut value = match project {
                 Ok(project) => project,
                 Err(response) => return *response,
             };
-            let (root, node) = project_root_target(&value);
-            let hub = state
-                .filesystem_hub
-                .as_ref()
-                .and_then(|slot| slot.lock().ok()?.clone());
-            if can_manage
-                && node != "gateway"
-                && let Some((root, hub)) = root.zip(hub)
-            {
-                value["rootPathStatus"] = json!(match hub
-                    .request_filesystem_exists(&uid, node, root)
-                    .await
-                {
-                    Ok(true) => "available",
-                    Ok(false) => "missing",
-                    Err(_) => "unreachable",
-                });
-            }
+            resolve_remote_project_roots(&state, &uid, std::slice::from_mut(&mut value)).await;
             return response(200, value);
         }
         if method == axum::http::Method::PATCH {

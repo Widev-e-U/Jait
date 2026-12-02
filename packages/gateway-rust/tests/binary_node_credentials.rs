@@ -137,6 +137,57 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         .unwrap();
     let project_id = project["id"].as_str().unwrap();
     let project_url = format!("{}/api/projects/{project_id}", gateway.base);
+    let local = client
+        .post(format!("{}/api/projects", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({"title":"Paired project local", "rootPath":gateway.directory}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    // Older databases can contain multiple projects pointing at the same node path.
+    db.execute(
+        "INSERT INTO projects(id,user_id,title,root_path,node_id,created_at,last_active_at,status,kind)
+         SELECT 'duplicate-root',user_id,'Paired project duplicate',root_path,node_id,created_at,last_active_at,status,kind
+         FROM projects WHERE id=?1",
+        [project_id],
+    )
+    .unwrap();
+    let project_collection = |path: &str, jwt: &str| {
+        let request = client
+            .get(format!("{}{path}", gateway.base))
+            .bearer_auth(jwt)
+            .timeout(Duration::from_secs(5));
+        async move {
+            request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()["projects"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|project| {
+                    (
+                        project["id"].as_str().unwrap().to_owned(),
+                        project["rootPathStatus"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        }
+    };
+    let project_collections = ["/api/projects", "/api/projects/search?q=Paired+project"];
+    for path in project_collections {
+        assert!(project_collection(path, other_token).await.is_empty());
+    }
     let project_detail = |jwt: &str| {
         let request = client
             .get(&project_url)
@@ -437,6 +488,12 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         project_detail(token).await.1["rootPathStatus"],
         "unreachable"
     );
+    for path in project_collections {
+        let projects = project_collection(path, token).await;
+        assert_eq!(projects[project_id], "unreachable");
+        assert_eq!(projects["duplicate-root"], "unreachable");
+        assert_eq!(projects[local["id"].as_str().unwrap()], "available");
+    }
     let set_filesystem_grant = |granted: bool| {
         json!({
             "type": "nodes.update-permissions",
@@ -473,6 +530,29 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         let (status, data) = pending.await.unwrap();
         assert_eq!(status, 200);
         assert_eq!(data["rootPathStatus"], expected);
+    }
+
+    for (path, exists, expected) in [
+        (project_collections[0], true, "available"),
+        (project_collections[1], false, "missing"),
+    ] {
+        let shared = project_collection(path, other_token).await;
+        assert_eq!(shared.len(), 1);
+        assert_eq!(shared[project_id], "unreachable");
+
+        let pending = tokio::spawn(project_collection(path, token));
+        let request = node_ws_read(&mut message).await;
+        assert_eq!(request["type"], "fs.op-request");
+        assert_eq!(request["payload"]["op"], "exists");
+        assert_eq!(request["payload"]["path"], windows_root);
+        node_ws_send(&mut message, json!({
+            "type":"fs.op-response", "payload":{"requestId":request["payload"]["requestId"], "result":exists}
+        })).await;
+        let projects = pending.await.unwrap();
+        assert_eq!(projects.len(), 3);
+        assert_eq!(projects[project_id], expected);
+        assert_eq!(projects["duplicate-root"], expected);
+        assert_eq!(projects[local["id"].as_str().unwrap()], "available");
     }
 
     let pending_roots = tokio::spawn(filesystem_read(roots, token));
