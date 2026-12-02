@@ -8,7 +8,10 @@ import { SessionService } from "../../../../packages/gateway/src/services/sessio
 import { SessionStateService } from "../../../../packages/gateway/src/services/session-state.js";
 import { UserService } from "../../../../packages/gateway/src/services/users.js";
 import { ChatLoopService } from "../../../../packages/gateway/src/services/chat-loops.js";
-import { sessionWaits } from "../../../../packages/gateway/src/services/session-waits.js";
+import * as loopChecks from "../../../../packages/gateway/src/services/loop-checks.js";
+import * as systemOne from "../../../../packages/gateway/src/services/system-one.js";
+import { backgroundCommandMonitor } from "../../../../packages/gateway/src/services/background-command-monitor.js";
+import { backgroundWaitKey, sessionWaits } from "../../../../packages/gateway/src/services/session-waits.js";
 import { WsControlPlane } from "../../../../packages/gateway/src/ws.js";
 import { signAuthToken } from "../../../../packages/gateway/src/security/http-auth.js";
 import { messages } from "../../../../packages/gateway/src/db/schema.js";
@@ -54,7 +57,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_103_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_112_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -66,12 +69,13 @@ let headers: { authorization: string };
 let otherHeaders: { authorization: string };
 let calls: Array<{ model?: string; messages: Array<{ role: string; content: string }> }>;
 let onTurn: () => void;
+let trailingReply: Promise<string> | undefined;
 let responseStatus: number;
 let closeDb: () => void;
 let state: SessionStateService;
 let reopen: () => Promise<Awaited<ReturnType<typeof createServer>>>;
 let publish: ReturnType<typeof vi.spyOn>;
-let readMessages: () => Array<{ role: string; content: string }>;
+let readMessages: (id?: string) => Array<{ role: string; content: string }>;
 let sessions: SessionService;
 let userId: string;
 const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
@@ -82,10 +86,11 @@ const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
     sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
     return loops.check(sessionId, { revision: checked.revision, outcome: "waiting", summary: "Result verified. What next?" });
   };
-const __jait_hook_2140 = async () => {
+const __jait_hook_2420 = async () => {
     calls = [];
     responseStatus = 200;
     onTurn = () => {};
+    trailingReply = undefined;
     mock = createHttpServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -99,10 +104,12 @@ const __jait_hook_2140 = async () => {
       if (req.url?.endsWith("/api/chat")) {
         res.writeHead(200, { "Content-Type": "application/x-ndjson" });
         res.write(JSON.stringify({ message: { role: "assistant", content: "Progress recorded" }, done: false }) + "\n");
+        if (trailingReply) res.write(JSON.stringify({ message: { role: "assistant", content: await trailingReply }, done: false }) + "\n");
         res.end(JSON.stringify({ done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) + "\n");
       } else {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Progress recorded" }, finish_reason: null }] })}\n\n`);
+        if (trailingReply) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: await trailingReply }, finish_reason: null }] })}\n\n`);
         res.end("data: [DONE]\n\n");
       }
     });
@@ -131,16 +138,18 @@ const __jait_hook_2140 = async () => {
     reopen = () => createServer(config, { db, sqlite, sessionService: sessions, sessionState: state, userService: users, ws, chatLoops: loops });
     app = await reopen();
     headers = { authorization: `Bearer ${await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret)}` };
-    readMessages = () => db.select().from(messages).where(eq(messages.sessionId, sessionId)).all();
+    readMessages = (id = sessionId) => db.select().from(messages).where(eq(messages.sessionId, id)).all();
     await app.ready();
   };
-const __jait_hook_5033 = async () => {
+const __jait_hook_5641 = async () => {
+    backgroundCommandMonitor.stopForSession(sessionId);
+    await Promise.resolve();
     sessionWaits.clearSession(sessionId);
     await app.close();
     await new Promise<void>(resolve => mock.close(() => resolve()));
     closeDb();
   };
-await __jait_hook_2140();
+await __jait_hook_2420();
 try {
 await (async()=>{
 
@@ -166,13 +175,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_5033();
+await __jait_hook_5641();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_124_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_176_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -184,12 +193,13 @@ let headers: { authorization: string };
 let otherHeaders: { authorization: string };
 let calls: Array<{ model?: string; messages: Array<{ role: string; content: string }> }>;
 let onTurn: () => void;
+let trailingReply: Promise<string> | undefined;
 let responseStatus: number;
 let closeDb: () => void;
 let state: SessionStateService;
 let reopen: () => Promise<Awaited<ReturnType<typeof createServer>>>;
 let publish: ReturnType<typeof vi.spyOn>;
-let readMessages: () => Array<{ role: string; content: string }>;
+let readMessages: (id?: string) => Array<{ role: string; content: string }>;
 let sessions: SessionService;
 let userId: string;
 const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
@@ -200,10 +210,11 @@ const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
     sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
     return loops.check(sessionId, { revision: checked.revision, outcome: "waiting", summary: "Result verified. What next?" });
   };
-const __jait_hook_2140 = async () => {
+const __jait_hook_2420 = async () => {
     calls = [];
     responseStatus = 200;
     onTurn = () => {};
+    trailingReply = undefined;
     mock = createHttpServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -217,10 +228,12 @@ const __jait_hook_2140 = async () => {
       if (req.url?.endsWith("/api/chat")) {
         res.writeHead(200, { "Content-Type": "application/x-ndjson" });
         res.write(JSON.stringify({ message: { role: "assistant", content: "Progress recorded" }, done: false }) + "\n");
+        if (trailingReply) res.write(JSON.stringify({ message: { role: "assistant", content: await trailingReply }, done: false }) + "\n");
         res.end(JSON.stringify({ done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) + "\n");
       } else {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Progress recorded" }, finish_reason: null }] })}\n\n`);
+        if (trailingReply) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: await trailingReply }, finish_reason: null }] })}\n\n`);
         res.end("data: [DONE]\n\n");
       }
     });
@@ -249,16 +262,420 @@ const __jait_hook_2140 = async () => {
     reopen = () => createServer(config, { db, sqlite, sessionService: sessions, sessionState: state, userService: users, ws, chatLoops: loops });
     app = await reopen();
     headers = { authorization: `Bearer ${await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret)}` };
-    readMessages = () => db.select().from(messages).where(eq(messages.sessionId, sessionId)).all();
+    readMessages = (id = sessionId) => db.select().from(messages).where(eq(messages.sessionId, id)).all();
     await app.ready();
   };
-const __jait_hook_5033 = async () => {
+const __jait_hook_5641 = async () => {
+    backgroundCommandMonitor.stopForSession(sessionId);
+    await Promise.resolve();
     sessionWaits.clearSession(sessionId);
     await app.close();
     await new Promise<void>(resolve => mock.close(() => resolve()));
     closeDb();
   };
-await __jait_hook_2140();
+await __jait_hook_2420();
+try {
+await (async()=>{
+
+    vi.spyOn(loopChecks, "verificationSource").mockResolvedValue("source revision");
+    vi.spyOn(systemOne, "systemOneEnabled").mockReturnValue(true);
+    const verdict = (choice: string) => ({ model: "reviewer", answers: {
+      progress: { type: "choice" as const, choice: "stalled", confidence: 1 },
+      criterion_0: { type: "choice" as const, choice, confidence: 1 },
+    } });
+    const evaluate = vi.spyOn(systemOne, "evaluateDecision").mockResolvedValue(verdict("mismatch"));
+    onTurn = () => {
+      const loop = loops.get(sessionId)!;
+      trailingReply = loops.checkMonitored(sessionId, {
+        revision: loop.revision, outcome: "complete", summary: "Claimed verified",
+        evidence: [loop.iteration === 0 ? "Initial report" : "New report"],
+      }, userId).then(result => {
+        if (result.monitor?.status === "accepted") {
+          checkpointAndAsk({ revision: result.revision, outcome: "waiting", summary: "Verified. What next?" });
+        }
+        return result.summary;
+      });
+    };
+    loops.goal(sessionId, "Verify migration", ["Regression passes"], userId, [], undefined, { workspaceRoot: "/fixture" });
+    await vi.waitFor(() => __jait_capture(0, (loops.get(sessionId))), { timeout: 5000 });
+    __jait_capture(1, (loops.get(sessionId)?.summary));
+    await new Promise(resolve => setTimeout(resolve, 350));
+    __jait_capture(2, (calls));
+
+    evaluate.mockResolvedValue(verdict("passed"));
+    loops.control(sessionId, "resume", userId);
+    await vi.waitFor(() => __jait_capture(3, (loops.get(sessionId))), { timeout: 5000 });
+    __jait_capture(4, (calls));
+
+})();
+
+} finally {
+await __jait_hook_5641();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_208_3": {
+
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+/*__jait_scope_open__*/{
+let app: Awaited<ReturnType<typeof createServer>>;
+let mock: Server;
+let loops: ChatLoopService;
+let sessionId: string;
+let headers: { authorization: string };
+let otherHeaders: { authorization: string };
+let calls: Array<{ model?: string; messages: Array<{ role: string; content: string }> }>;
+let onTurn: () => void;
+let trailingReply: Promise<string> | undefined;
+let responseStatus: number;
+let closeDb: () => void;
+let state: SessionStateService;
+let reopen: () => Promise<Awaited<ReturnType<typeof createServer>>>;
+let publish: ReturnType<typeof vi.spyOn>;
+let readMessages: (id?: string) => Array<{ role: string; content: string }>;
+let sessions: SessionService;
+let userId: string;
+const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
+    if (input.outcome === "waiting") sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
+    const checked = loops.check(sessionId, input);
+    if (input.outcome !== "complete") return checked;
+    // Simulate the agent presenting the verified result through the Q&A tool.
+    sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
+    return loops.check(sessionId, { revision: checked.revision, outcome: "waiting", summary: "Result verified. What next?" });
+  };
+const __jait_hook_2420 = async () => {
+    calls = [];
+    responseStatus = 200;
+    onTurn = () => {};
+    trailingReply = undefined;
+    mock = createHttpServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      calls.push(JSON.parse(body));
+      if (responseStatus !== 200) {
+        res.writeHead(responseStatus, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "Test provider failed" } }));
+        return;
+      }
+      onTurn();
+      if (req.url?.endsWith("/api/chat")) {
+        res.writeHead(200, { "Content-Type": "application/x-ndjson" });
+        res.write(JSON.stringify({ message: { role: "assistant", content: "Progress recorded" }, done: false }) + "\n");
+        if (trailingReply) res.write(JSON.stringify({ message: { role: "assistant", content: await trailingReply }, done: false }) + "\n");
+        res.end(JSON.stringify({ done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) + "\n");
+      } else {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Progress recorded" }, finish_reason: null }] })}\n\n`);
+        if (trailingReply) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: await trailingReply }, finish_reason: null }] })}\n\n`);
+        res.end("data: [DONE]\n\n");
+      }
+    });
+    await new Promise<void>(resolve => mock.listen(0, "127.0.0.1", resolve));
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    closeDb = () => sqlite.close();
+    const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent" as const, nodeEnv: "test", llmProvider: "ollama" as const, ollamaUrl: `http://127.0.0.1:${(mock.address() as AddressInfo).port}`, jwtSecret: "loop-test-secret" };
+    sessions = new SessionService(db);
+    const users = new UserService(db);
+    const user = users.createUser("loop-owner", "password123");
+    userId = user.id;
+    const otherUser = users.createUser("loop-other-owner", "password123");
+    otherHeaders = { authorization: `Bearer ${await signAuthToken({ id: otherUser.id, username: otherUser.username }, config.jwtSecret)}` };
+    const ws = new WsControlPlane(config, db);
+    publish = vi.spyOn(ws, "publishChatNotification");
+    loops = new ChatLoopService(sessions, ws);
+    sessionId = sessions.create({ userId: user.id, name: "Fix goal" }).id;
+    state = new SessionStateService(db);
+    // The user's explicit choice for this chat. Loop turns must run on exactly
+    // this provider and model; nothing is inferred when either is missing.
+    state.set(sessionId, {
+      "chat.provider": "jait",
+      "chat.cliModels": { jait: "fixture-model" },
+    });
+    reopen = () => createServer(config, { db, sqlite, sessionService: sessions, sessionState: state, userService: users, ws, chatLoops: loops });
+    app = await reopen();
+    headers = { authorization: `Bearer ${await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret)}` };
+    readMessages = (id = sessionId) => db.select().from(messages).where(eq(messages.sessionId, id)).all();
+    await app.ready();
+  };
+const __jait_hook_5641 = async () => {
+    backgroundCommandMonitor.stopForSession(sessionId);
+    await Promise.resolve();
+    sessionWaits.clearSession(sessionId);
+    await app.close();
+    await new Promise<void>(resolve => mock.close(() => resolve()));
+    closeDb();
+  };
+await __jait_hook_2420();
+try {
+await (async()=>{
+
+    const execution = { terminalId: "test-terminal", executionId: "test-execution" };
+    let finishCommand!: () => void;
+    const exitPromise = new Promise<{ exitCode: number; output: string }>(resolve => {
+      finishCommand = () => resolve({ exitCode: 0, output: "Fixture build passed" });
+    });
+    const activeWatchers = () => sessions.list("active", userId).filter(session => session.id !== sessionId);
+    onTurn = () => {
+      if (!JSON.stringify(calls.at(-1)).includes("Next message to yourself:")) return;
+      const loop = loops.get(sessionId)!;
+      if (loop.iteration === 0) {
+        backgroundCommandMonitor.trackExternal({ ...execution, sessionId, command: "test build", startedAt: Date.now(), exitPromise });
+        sessionWaits.raise({ key: backgroundWaitKey(execution.terminalId), kind: "background", sessionId });
+        loops.check(sessionId, { revision: loop.revision, outcome: "continue", summary: "Build running", nextMessage: "Review independent work" });
+      } else if (loop.iteration === 1) {
+        loops.check(sessionId, { revision: loop.revision, outcome: "continue", summary: "Independent work reviewed", nextMessage: "Verify build", waitForExecution: execution });
+      } else {
+        checkpointAndAsk({ revision: loop.revision, outcome: "waiting", summary: "Build received" });
+      }
+    };
+    loops.goal(sessionId, "Finish build", ["Verification"], userId);
+    await vi.waitFor(() => __jait_capture(0, (loops.get(sessionId)?.iteration)), { timeout: 5000 });
+    __jait_capture(1, (calls));
+    __jait_capture(2, (activeWatchers()));
+    __jait_capture(3, (sessionWaits.list(sessionId)));
+    await new Promise(resolve => setTimeout(resolve, 350));
+    __jait_capture(4, (calls));
+    finishCommand();
+    await vi.waitFor(() => __jait_capture(5, (loops.get(sessionId))), { timeout: 5000 });
+    const parentTurns = calls.filter(call => JSON.stringify(call).includes("Next message to yourself:"));
+    __jait_capture(6, (parentTurns));
+    __jait_capture(7, (JSON.stringify(parentTurns.at(-1))));
+    __jait_capture(8, (activeWatchers()));
+    __jait_capture(9, (sessionWaits.list(sessionId).filter(wait => wait.kind === "background")));
+    __jait_capture(10, (readMessages()));
+    __jait_capture(11, (JSON.stringify(parentTurns.at(-1))));
+    __jait_capture(12, (calls));
+
+})();
+
+} finally {
+await __jait_hook_5641();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_247_3": {
+
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+/*__jait_scope_open__*/{
+let app: Awaited<ReturnType<typeof createServer>>;
+let mock: Server;
+let loops: ChatLoopService;
+let sessionId: string;
+let headers: { authorization: string };
+let otherHeaders: { authorization: string };
+let calls: Array<{ model?: string; messages: Array<{ role: string; content: string }> }>;
+let onTurn: () => void;
+let trailingReply: Promise<string> | undefined;
+let responseStatus: number;
+let closeDb: () => void;
+let state: SessionStateService;
+let reopen: () => Promise<Awaited<ReturnType<typeof createServer>>>;
+let publish: ReturnType<typeof vi.spyOn>;
+let readMessages: (id?: string) => Array<{ role: string; content: string }>;
+let sessions: SessionService;
+let userId: string;
+const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
+    if (input.outcome === "waiting") sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
+    const checked = loops.check(sessionId, input);
+    if (input.outcome !== "complete") return checked;
+    // Simulate the agent presenting the verified result through the Q&A tool.
+    sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
+    return loops.check(sessionId, { revision: checked.revision, outcome: "waiting", summary: "Result verified. What next?" });
+  };
+const __jait_hook_2420 = async () => {
+    calls = [];
+    responseStatus = 200;
+    onTurn = () => {};
+    trailingReply = undefined;
+    mock = createHttpServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      calls.push(JSON.parse(body));
+      if (responseStatus !== 200) {
+        res.writeHead(responseStatus, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "Test provider failed" } }));
+        return;
+      }
+      onTurn();
+      if (req.url?.endsWith("/api/chat")) {
+        res.writeHead(200, { "Content-Type": "application/x-ndjson" });
+        res.write(JSON.stringify({ message: { role: "assistant", content: "Progress recorded" }, done: false }) + "\n");
+        if (trailingReply) res.write(JSON.stringify({ message: { role: "assistant", content: await trailingReply }, done: false }) + "\n");
+        res.end(JSON.stringify({ done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) + "\n");
+      } else {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Progress recorded" }, finish_reason: null }] })}\n\n`);
+        if (trailingReply) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: await trailingReply }, finish_reason: null }] })}\n\n`);
+        res.end("data: [DONE]\n\n");
+      }
+    });
+    await new Promise<void>(resolve => mock.listen(0, "127.0.0.1", resolve));
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    closeDb = () => sqlite.close();
+    const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent" as const, nodeEnv: "test", llmProvider: "ollama" as const, ollamaUrl: `http://127.0.0.1:${(mock.address() as AddressInfo).port}`, jwtSecret: "loop-test-secret" };
+    sessions = new SessionService(db);
+    const users = new UserService(db);
+    const user = users.createUser("loop-owner", "password123");
+    userId = user.id;
+    const otherUser = users.createUser("loop-other-owner", "password123");
+    otherHeaders = { authorization: `Bearer ${await signAuthToken({ id: otherUser.id, username: otherUser.username }, config.jwtSecret)}` };
+    const ws = new WsControlPlane(config, db);
+    publish = vi.spyOn(ws, "publishChatNotification");
+    loops = new ChatLoopService(sessions, ws);
+    sessionId = sessions.create({ userId: user.id, name: "Fix goal" }).id;
+    state = new SessionStateService(db);
+    // The user's explicit choice for this chat. Loop turns must run on exactly
+    // this provider and model; nothing is inferred when either is missing.
+    state.set(sessionId, {
+      "chat.provider": "jait",
+      "chat.cliModels": { jait: "fixture-model" },
+    });
+    reopen = () => createServer(config, { db, sqlite, sessionService: sessions, sessionState: state, userService: users, ws, chatLoops: loops });
+    app = await reopen();
+    headers = { authorization: `Bearer ${await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret)}` };
+    readMessages = (id = sessionId) => db.select().from(messages).where(eq(messages.sessionId, id)).all();
+    await app.ready();
+  };
+const __jait_hook_5641 = async () => {
+    backgroundCommandMonitor.stopForSession(sessionId);
+    await Promise.resolve();
+    sessionWaits.clearSession(sessionId);
+    await app.close();
+    await new Promise<void>(resolve => mock.close(() => resolve()));
+    closeDb();
+  };
+await __jait_hook_2420();
+try {
+await (async()=>{
+
+    const execution = { terminalId: "test-terminal", executionId: "test-execution" };
+    let finishCommand!: () => void;
+    const exitPromise = new Promise<{ exitCode: number; output: string }>(resolve => {
+      finishCommand = () => resolve({ exitCode: 1, output: "Fixture build failed" });
+    });
+    backgroundCommandMonitor.trackExternal({ ...execution, sessionId, command: "test build", startedAt: Date.now(), exitPromise });
+    backgroundCommandMonitor.announceYield(sessionId, execution.executionId);
+    backgroundCommandMonitor.announceYield(sessionId, execution.executionId);
+    const watchers = sessions.list("active", userId).filter(session => session.id !== sessionId);
+    __jait_capture(0, (watchers));
+    __jait_capture(1, (calls));
+    finishCommand();
+    await vi.waitFor(() => __jait_capture(2, (readMessages())));
+    const completionTurns = calls.filter(call => JSON.stringify(call).includes("[system-notification: background command finished]"));
+    __jait_capture(3, (completionTurns));
+    __jait_capture(4, (JSON.stringify(completionTurns[0])));
+    __jait_capture(5, (JSON.stringify(completionTurns[0])));
+    __jait_capture(6, (readMessages().filter(message => message.role === "system")));
+    __jait_capture(7, (sessions.list("active", userId).filter(session => session.id !== sessionId)));
+
+})();
+
+} finally {
+await __jait_hook_5641();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_269_3": {
+
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+/*__jait_scope_open__*/{
+let app: Awaited<ReturnType<typeof createServer>>;
+let mock: Server;
+let loops: ChatLoopService;
+let sessionId: string;
+let headers: { authorization: string };
+let otherHeaders: { authorization: string };
+let calls: Array<{ model?: string; messages: Array<{ role: string; content: string }> }>;
+let onTurn: () => void;
+let trailingReply: Promise<string> | undefined;
+let responseStatus: number;
+let closeDb: () => void;
+let state: SessionStateService;
+let reopen: () => Promise<Awaited<ReturnType<typeof createServer>>>;
+let publish: ReturnType<typeof vi.spyOn>;
+let readMessages: (id?: string) => Array<{ role: string; content: string }>;
+let sessions: SessionService;
+let userId: string;
+const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
+    if (input.outcome === "waiting") sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
+    const checked = loops.check(sessionId, input);
+    if (input.outcome !== "complete") return checked;
+    // Simulate the agent presenting the verified result through the Q&A tool.
+    sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
+    return loops.check(sessionId, { revision: checked.revision, outcome: "waiting", summary: "Result verified. What next?" });
+  };
+const __jait_hook_2420 = async () => {
+    calls = [];
+    responseStatus = 200;
+    onTurn = () => {};
+    trailingReply = undefined;
+    mock = createHttpServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      calls.push(JSON.parse(body));
+      if (responseStatus !== 200) {
+        res.writeHead(responseStatus, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "Test provider failed" } }));
+        return;
+      }
+      onTurn();
+      if (req.url?.endsWith("/api/chat")) {
+        res.writeHead(200, { "Content-Type": "application/x-ndjson" });
+        res.write(JSON.stringify({ message: { role: "assistant", content: "Progress recorded" }, done: false }) + "\n");
+        if (trailingReply) res.write(JSON.stringify({ message: { role: "assistant", content: await trailingReply }, done: false }) + "\n");
+        res.end(JSON.stringify({ done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) + "\n");
+      } else {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Progress recorded" }, finish_reason: null }] })}\n\n`);
+        if (trailingReply) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: await trailingReply }, finish_reason: null }] })}\n\n`);
+        res.end("data: [DONE]\n\n");
+      }
+    });
+    await new Promise<void>(resolve => mock.listen(0, "127.0.0.1", resolve));
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    closeDb = () => sqlite.close();
+    const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent" as const, nodeEnv: "test", llmProvider: "ollama" as const, ollamaUrl: `http://127.0.0.1:${(mock.address() as AddressInfo).port}`, jwtSecret: "loop-test-secret" };
+    sessions = new SessionService(db);
+    const users = new UserService(db);
+    const user = users.createUser("loop-owner", "password123");
+    userId = user.id;
+    const otherUser = users.createUser("loop-other-owner", "password123");
+    otherHeaders = { authorization: `Bearer ${await signAuthToken({ id: otherUser.id, username: otherUser.username }, config.jwtSecret)}` };
+    const ws = new WsControlPlane(config, db);
+    publish = vi.spyOn(ws, "publishChatNotification");
+    loops = new ChatLoopService(sessions, ws);
+    sessionId = sessions.create({ userId: user.id, name: "Fix goal" }).id;
+    state = new SessionStateService(db);
+    // The user's explicit choice for this chat. Loop turns must run on exactly
+    // this provider and model; nothing is inferred when either is missing.
+    state.set(sessionId, {
+      "chat.provider": "jait",
+      "chat.cliModels": { jait: "fixture-model" },
+    });
+    reopen = () => createServer(config, { db, sqlite, sessionService: sessions, sessionState: state, userService: users, ws, chatLoops: loops });
+    app = await reopen();
+    headers = { authorization: `Bearer ${await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret)}` };
+    readMessages = (id = sessionId) => db.select().from(messages).where(eq(messages.sessionId, id)).all();
+    await app.ready();
+  };
+const __jait_hook_5641 = async () => {
+    backgroundCommandMonitor.stopForSession(sessionId);
+    await Promise.resolve();
+    sessionWaits.clearSession(sessionId);
+    await app.close();
+    await new Promise<void>(resolve => mock.close(() => resolve()));
+    closeDb();
+  };
+await __jait_hook_2420();
 try {
 await (async()=>{
 
@@ -274,13 +691,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_5033();
+await __jait_hook_5641();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_135_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_280_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -292,12 +709,13 @@ let headers: { authorization: string };
 let otherHeaders: { authorization: string };
 let calls: Array<{ model?: string; messages: Array<{ role: string; content: string }> }>;
 let onTurn: () => void;
+let trailingReply: Promise<string> | undefined;
 let responseStatus: number;
 let closeDb: () => void;
 let state: SessionStateService;
 let reopen: () => Promise<Awaited<ReturnType<typeof createServer>>>;
 let publish: ReturnType<typeof vi.spyOn>;
-let readMessages: () => Array<{ role: string; content: string }>;
+let readMessages: (id?: string) => Array<{ role: string; content: string }>;
 let sessions: SessionService;
 let userId: string;
 const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
@@ -308,10 +726,11 @@ const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
     sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
     return loops.check(sessionId, { revision: checked.revision, outcome: "waiting", summary: "Result verified. What next?" });
   };
-const __jait_hook_2140 = async () => {
+const __jait_hook_2420 = async () => {
     calls = [];
     responseStatus = 200;
     onTurn = () => {};
+    trailingReply = undefined;
     mock = createHttpServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -325,10 +744,12 @@ const __jait_hook_2140 = async () => {
       if (req.url?.endsWith("/api/chat")) {
         res.writeHead(200, { "Content-Type": "application/x-ndjson" });
         res.write(JSON.stringify({ message: { role: "assistant", content: "Progress recorded" }, done: false }) + "\n");
+        if (trailingReply) res.write(JSON.stringify({ message: { role: "assistant", content: await trailingReply }, done: false }) + "\n");
         res.end(JSON.stringify({ done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) + "\n");
       } else {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Progress recorded" }, finish_reason: null }] })}\n\n`);
+        if (trailingReply) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: await trailingReply }, finish_reason: null }] })}\n\n`);
         res.end("data: [DONE]\n\n");
       }
     });
@@ -357,16 +778,18 @@ const __jait_hook_2140 = async () => {
     reopen = () => createServer(config, { db, sqlite, sessionService: sessions, sessionState: state, userService: users, ws, chatLoops: loops });
     app = await reopen();
     headers = { authorization: `Bearer ${await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret)}` };
-    readMessages = () => db.select().from(messages).where(eq(messages.sessionId, sessionId)).all();
+    readMessages = (id = sessionId) => db.select().from(messages).where(eq(messages.sessionId, id)).all();
     await app.ready();
   };
-const __jait_hook_5033 = async () => {
+const __jait_hook_5641 = async () => {
+    backgroundCommandMonitor.stopForSession(sessionId);
+    await Promise.resolve();
     sessionWaits.clearSession(sessionId);
     await app.close();
     await new Promise<void>(resolve => mock.close(() => resolve()));
     closeDb();
   };
-await __jait_hook_2140();
+await __jait_hook_2420();
 try {
 await (async()=>{
 
@@ -385,13 +808,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_5033();
+await __jait_hook_5641();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_149_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_294_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -403,12 +826,13 @@ let headers: { authorization: string };
 let otherHeaders: { authorization: string };
 let calls: Array<{ model?: string; messages: Array<{ role: string; content: string }> }>;
 let onTurn: () => void;
+let trailingReply: Promise<string> | undefined;
 let responseStatus: number;
 let closeDb: () => void;
 let state: SessionStateService;
 let reopen: () => Promise<Awaited<ReturnType<typeof createServer>>>;
 let publish: ReturnType<typeof vi.spyOn>;
-let readMessages: () => Array<{ role: string; content: string }>;
+let readMessages: (id?: string) => Array<{ role: string; content: string }>;
 let sessions: SessionService;
 let userId: string;
 const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
@@ -419,10 +843,11 @@ const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
     sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
     return loops.check(sessionId, { revision: checked.revision, outcome: "waiting", summary: "Result verified. What next?" });
   };
-const __jait_hook_2140 = async () => {
+const __jait_hook_2420 = async () => {
     calls = [];
     responseStatus = 200;
     onTurn = () => {};
+    trailingReply = undefined;
     mock = createHttpServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -436,10 +861,12 @@ const __jait_hook_2140 = async () => {
       if (req.url?.endsWith("/api/chat")) {
         res.writeHead(200, { "Content-Type": "application/x-ndjson" });
         res.write(JSON.stringify({ message: { role: "assistant", content: "Progress recorded" }, done: false }) + "\n");
+        if (trailingReply) res.write(JSON.stringify({ message: { role: "assistant", content: await trailingReply }, done: false }) + "\n");
         res.end(JSON.stringify({ done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) + "\n");
       } else {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Progress recorded" }, finish_reason: null }] })}\n\n`);
+        if (trailingReply) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: await trailingReply }, finish_reason: null }] })}\n\n`);
         res.end("data: [DONE]\n\n");
       }
     });
@@ -468,16 +895,18 @@ const __jait_hook_2140 = async () => {
     reopen = () => createServer(config, { db, sqlite, sessionService: sessions, sessionState: state, userService: users, ws, chatLoops: loops });
     app = await reopen();
     headers = { authorization: `Bearer ${await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret)}` };
-    readMessages = () => db.select().from(messages).where(eq(messages.sessionId, sessionId)).all();
+    readMessages = (id = sessionId) => db.select().from(messages).where(eq(messages.sessionId, id)).all();
     await app.ready();
   };
-const __jait_hook_5033 = async () => {
+const __jait_hook_5641 = async () => {
+    backgroundCommandMonitor.stopForSession(sessionId);
+    await Promise.resolve();
     sessionWaits.clearSession(sessionId);
     await app.close();
     await new Promise<void>(resolve => mock.close(() => resolve()));
     closeDb();
   };
-await __jait_hook_2140();
+await __jait_hook_2420();
 try {
 await (async()=>{
 
@@ -498,13 +927,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_5033();
+await __jait_hook_5641();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_165_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_310_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -516,12 +945,13 @@ let headers: { authorization: string };
 let otherHeaders: { authorization: string };
 let calls: Array<{ model?: string; messages: Array<{ role: string; content: string }> }>;
 let onTurn: () => void;
+let trailingReply: Promise<string> | undefined;
 let responseStatus: number;
 let closeDb: () => void;
 let state: SessionStateService;
 let reopen: () => Promise<Awaited<ReturnType<typeof createServer>>>;
 let publish: ReturnType<typeof vi.spyOn>;
-let readMessages: () => Array<{ role: string; content: string }>;
+let readMessages: (id?: string) => Array<{ role: string; content: string }>;
 let sessions: SessionService;
 let userId: string;
 const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
@@ -532,10 +962,11 @@ const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
     sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
     return loops.check(sessionId, { revision: checked.revision, outcome: "waiting", summary: "Result verified. What next?" });
   };
-const __jait_hook_2140 = async () => {
+const __jait_hook_2420 = async () => {
     calls = [];
     responseStatus = 200;
     onTurn = () => {};
+    trailingReply = undefined;
     mock = createHttpServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -549,10 +980,12 @@ const __jait_hook_2140 = async () => {
       if (req.url?.endsWith("/api/chat")) {
         res.writeHead(200, { "Content-Type": "application/x-ndjson" });
         res.write(JSON.stringify({ message: { role: "assistant", content: "Progress recorded" }, done: false }) + "\n");
+        if (trailingReply) res.write(JSON.stringify({ message: { role: "assistant", content: await trailingReply }, done: false }) + "\n");
         res.end(JSON.stringify({ done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) + "\n");
       } else {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Progress recorded" }, finish_reason: null }] })}\n\n`);
+        if (trailingReply) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: await trailingReply }, finish_reason: null }] })}\n\n`);
         res.end("data: [DONE]\n\n");
       }
     });
@@ -581,16 +1014,18 @@ const __jait_hook_2140 = async () => {
     reopen = () => createServer(config, { db, sqlite, sessionService: sessions, sessionState: state, userService: users, ws, chatLoops: loops });
     app = await reopen();
     headers = { authorization: `Bearer ${await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret)}` };
-    readMessages = () => db.select().from(messages).where(eq(messages.sessionId, sessionId)).all();
+    readMessages = (id = sessionId) => db.select().from(messages).where(eq(messages.sessionId, id)).all();
     await app.ready();
   };
-const __jait_hook_5033 = async () => {
+const __jait_hook_5641 = async () => {
+    backgroundCommandMonitor.stopForSession(sessionId);
+    await Promise.resolve();
     sessionWaits.clearSession(sessionId);
     await app.close();
     await new Promise<void>(resolve => mock.close(() => resolve()));
     closeDb();
   };
-await __jait_hook_2140();
+await __jait_hook_2420();
 try {
 await (async()=>{
 
@@ -610,13 +1045,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_5033();
+await __jait_hook_5641();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_180_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_325_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -628,12 +1063,13 @@ let headers: { authorization: string };
 let otherHeaders: { authorization: string };
 let calls: Array<{ model?: string; messages: Array<{ role: string; content: string }> }>;
 let onTurn: () => void;
+let trailingReply: Promise<string> | undefined;
 let responseStatus: number;
 let closeDb: () => void;
 let state: SessionStateService;
 let reopen: () => Promise<Awaited<ReturnType<typeof createServer>>>;
 let publish: ReturnType<typeof vi.spyOn>;
-let readMessages: () => Array<{ role: string; content: string }>;
+let readMessages: (id?: string) => Array<{ role: string; content: string }>;
 let sessions: SessionService;
 let userId: string;
 const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
@@ -644,10 +1080,11 @@ const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
     sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
     return loops.check(sessionId, { revision: checked.revision, outcome: "waiting", summary: "Result verified. What next?" });
   };
-const __jait_hook_2140 = async () => {
+const __jait_hook_2420 = async () => {
     calls = [];
     responseStatus = 200;
     onTurn = () => {};
+    trailingReply = undefined;
     mock = createHttpServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -661,10 +1098,12 @@ const __jait_hook_2140 = async () => {
       if (req.url?.endsWith("/api/chat")) {
         res.writeHead(200, { "Content-Type": "application/x-ndjson" });
         res.write(JSON.stringify({ message: { role: "assistant", content: "Progress recorded" }, done: false }) + "\n");
+        if (trailingReply) res.write(JSON.stringify({ message: { role: "assistant", content: await trailingReply }, done: false }) + "\n");
         res.end(JSON.stringify({ done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) + "\n");
       } else {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Progress recorded" }, finish_reason: null }] })}\n\n`);
+        if (trailingReply) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: await trailingReply }, finish_reason: null }] })}\n\n`);
         res.end("data: [DONE]\n\n");
       }
     });
@@ -693,16 +1132,18 @@ const __jait_hook_2140 = async () => {
     reopen = () => createServer(config, { db, sqlite, sessionService: sessions, sessionState: state, userService: users, ws, chatLoops: loops });
     app = await reopen();
     headers = { authorization: `Bearer ${await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret)}` };
-    readMessages = () => db.select().from(messages).where(eq(messages.sessionId, sessionId)).all();
+    readMessages = (id = sessionId) => db.select().from(messages).where(eq(messages.sessionId, id)).all();
     await app.ready();
   };
-const __jait_hook_5033 = async () => {
+const __jait_hook_5641 = async () => {
+    backgroundCommandMonitor.stopForSession(sessionId);
+    await Promise.resolve();
     sessionWaits.clearSession(sessionId);
     await app.close();
     await new Promise<void>(resolve => mock.close(() => resolve()));
     closeDb();
   };
-await __jait_hook_2140();
+await __jait_hook_2420();
 try {
 await (async()=>{
 
@@ -718,13 +1159,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_5033();
+await __jait_hook_5641();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_191_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_336_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -736,12 +1177,13 @@ let headers: { authorization: string };
 let otherHeaders: { authorization: string };
 let calls: Array<{ model?: string; messages: Array<{ role: string; content: string }> }>;
 let onTurn: () => void;
+let trailingReply: Promise<string> | undefined;
 let responseStatus: number;
 let closeDb: () => void;
 let state: SessionStateService;
 let reopen: () => Promise<Awaited<ReturnType<typeof createServer>>>;
 let publish: ReturnType<typeof vi.spyOn>;
-let readMessages: () => Array<{ role: string; content: string }>;
+let readMessages: (id?: string) => Array<{ role: string; content: string }>;
 let sessions: SessionService;
 let userId: string;
 const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
@@ -752,10 +1194,11 @@ const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
     sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
     return loops.check(sessionId, { revision: checked.revision, outcome: "waiting", summary: "Result verified. What next?" });
   };
-const __jait_hook_2140 = async () => {
+const __jait_hook_2420 = async () => {
     calls = [];
     responseStatus = 200;
     onTurn = () => {};
+    trailingReply = undefined;
     mock = createHttpServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -769,10 +1212,12 @@ const __jait_hook_2140 = async () => {
       if (req.url?.endsWith("/api/chat")) {
         res.writeHead(200, { "Content-Type": "application/x-ndjson" });
         res.write(JSON.stringify({ message: { role: "assistant", content: "Progress recorded" }, done: false }) + "\n");
+        if (trailingReply) res.write(JSON.stringify({ message: { role: "assistant", content: await trailingReply }, done: false }) + "\n");
         res.end(JSON.stringify({ done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) + "\n");
       } else {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Progress recorded" }, finish_reason: null }] })}\n\n`);
+        if (trailingReply) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: await trailingReply }, finish_reason: null }] })}\n\n`);
         res.end("data: [DONE]\n\n");
       }
     });
@@ -801,16 +1246,18 @@ const __jait_hook_2140 = async () => {
     reopen = () => createServer(config, { db, sqlite, sessionService: sessions, sessionState: state, userService: users, ws, chatLoops: loops });
     app = await reopen();
     headers = { authorization: `Bearer ${await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret)}` };
-    readMessages = () => db.select().from(messages).where(eq(messages.sessionId, sessionId)).all();
+    readMessages = (id = sessionId) => db.select().from(messages).where(eq(messages.sessionId, id)).all();
     await app.ready();
   };
-const __jait_hook_5033 = async () => {
+const __jait_hook_5641 = async () => {
+    backgroundCommandMonitor.stopForSession(sessionId);
+    await Promise.resolve();
     sessionWaits.clearSession(sessionId);
     await app.close();
     await new Promise<void>(resolve => mock.close(() => resolve()));
     closeDb();
   };
-await __jait_hook_2140();
+await __jait_hook_2420();
 try {
 await (async()=>{
 
@@ -824,13 +1271,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_5033();
+await __jait_hook_5641();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_200_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_345_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -842,12 +1289,13 @@ let headers: { authorization: string };
 let otherHeaders: { authorization: string };
 let calls: Array<{ model?: string; messages: Array<{ role: string; content: string }> }>;
 let onTurn: () => void;
+let trailingReply: Promise<string> | undefined;
 let responseStatus: number;
 let closeDb: () => void;
 let state: SessionStateService;
 let reopen: () => Promise<Awaited<ReturnType<typeof createServer>>>;
 let publish: ReturnType<typeof vi.spyOn>;
-let readMessages: () => Array<{ role: string; content: string }>;
+let readMessages: (id?: string) => Array<{ role: string; content: string }>;
 let sessions: SessionService;
 let userId: string;
 const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
@@ -858,10 +1306,11 @@ const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
     sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
     return loops.check(sessionId, { revision: checked.revision, outcome: "waiting", summary: "Result verified. What next?" });
   };
-const __jait_hook_2140 = async () => {
+const __jait_hook_2420 = async () => {
     calls = [];
     responseStatus = 200;
     onTurn = () => {};
+    trailingReply = undefined;
     mock = createHttpServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -875,10 +1324,12 @@ const __jait_hook_2140 = async () => {
       if (req.url?.endsWith("/api/chat")) {
         res.writeHead(200, { "Content-Type": "application/x-ndjson" });
         res.write(JSON.stringify({ message: { role: "assistant", content: "Progress recorded" }, done: false }) + "\n");
+        if (trailingReply) res.write(JSON.stringify({ message: { role: "assistant", content: await trailingReply }, done: false }) + "\n");
         res.end(JSON.stringify({ done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) + "\n");
       } else {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Progress recorded" }, finish_reason: null }] })}\n\n`);
+        if (trailingReply) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: await trailingReply }, finish_reason: null }] })}\n\n`);
         res.end("data: [DONE]\n\n");
       }
     });
@@ -907,16 +1358,18 @@ const __jait_hook_2140 = async () => {
     reopen = () => createServer(config, { db, sqlite, sessionService: sessions, sessionState: state, userService: users, ws, chatLoops: loops });
     app = await reopen();
     headers = { authorization: `Bearer ${await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret)}` };
-    readMessages = () => db.select().from(messages).where(eq(messages.sessionId, sessionId)).all();
+    readMessages = (id = sessionId) => db.select().from(messages).where(eq(messages.sessionId, id)).all();
     await app.ready();
   };
-const __jait_hook_5033 = async () => {
+const __jait_hook_5641 = async () => {
+    backgroundCommandMonitor.stopForSession(sessionId);
+    await Promise.resolve();
     sessionWaits.clearSession(sessionId);
     await app.close();
     await new Promise<void>(resolve => mock.close(() => resolve()));
     closeDb();
   };
-await __jait_hook_2140();
+await __jait_hook_2420();
 try {
 await (async()=>{
 
@@ -946,13 +1399,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_5033();
+await __jait_hook_5641();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_225_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_370_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -964,12 +1417,13 @@ let headers: { authorization: string };
 let otherHeaders: { authorization: string };
 let calls: Array<{ model?: string; messages: Array<{ role: string; content: string }> }>;
 let onTurn: () => void;
+let trailingReply: Promise<string> | undefined;
 let responseStatus: number;
 let closeDb: () => void;
 let state: SessionStateService;
 let reopen: () => Promise<Awaited<ReturnType<typeof createServer>>>;
 let publish: ReturnType<typeof vi.spyOn>;
-let readMessages: () => Array<{ role: string; content: string }>;
+let readMessages: (id?: string) => Array<{ role: string; content: string }>;
 let sessions: SessionService;
 let userId: string;
 const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
@@ -980,10 +1434,11 @@ const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
     sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
     return loops.check(sessionId, { revision: checked.revision, outcome: "waiting", summary: "Result verified. What next?" });
   };
-const __jait_hook_2140 = async () => {
+const __jait_hook_2420 = async () => {
     calls = [];
     responseStatus = 200;
     onTurn = () => {};
+    trailingReply = undefined;
     mock = createHttpServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -997,10 +1452,12 @@ const __jait_hook_2140 = async () => {
       if (req.url?.endsWith("/api/chat")) {
         res.writeHead(200, { "Content-Type": "application/x-ndjson" });
         res.write(JSON.stringify({ message: { role: "assistant", content: "Progress recorded" }, done: false }) + "\n");
+        if (trailingReply) res.write(JSON.stringify({ message: { role: "assistant", content: await trailingReply }, done: false }) + "\n");
         res.end(JSON.stringify({ done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) + "\n");
       } else {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Progress recorded" }, finish_reason: null }] })}\n\n`);
+        if (trailingReply) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: await trailingReply }, finish_reason: null }] })}\n\n`);
         res.end("data: [DONE]\n\n");
       }
     });
@@ -1029,16 +1486,18 @@ const __jait_hook_2140 = async () => {
     reopen = () => createServer(config, { db, sqlite, sessionService: sessions, sessionState: state, userService: users, ws, chatLoops: loops });
     app = await reopen();
     headers = { authorization: `Bearer ${await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret)}` };
-    readMessages = () => db.select().from(messages).where(eq(messages.sessionId, sessionId)).all();
+    readMessages = (id = sessionId) => db.select().from(messages).where(eq(messages.sessionId, id)).all();
     await app.ready();
   };
-const __jait_hook_5033 = async () => {
+const __jait_hook_5641 = async () => {
+    backgroundCommandMonitor.stopForSession(sessionId);
+    await Promise.resolve();
     sessionWaits.clearSession(sessionId);
     await app.close();
     await new Promise<void>(resolve => mock.close(() => resolve()));
     closeDb();
   };
-await __jait_hook_2140();
+await __jait_hook_2420();
 try {
 await (async()=>{
 
@@ -1049,18 +1508,20 @@ await (async()=>{
     await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId, content: "Work until the check passes" } });
     await vi.waitFor(() => __jait_capture(0, (loops.get(sessionId))), { timeout: 10000 });
     __jait_capture(1, (calls));
+    // New goals leave the process to the agent: a skipped check gets a neutral nudge, not a review script.
     __jait_capture(2, (JSON.stringify(calls[1])));
-  
+    __jait_capture(3, (JSON.stringify(calls[1])));
+
 })();
 
 } finally {
-await __jait_hook_5033();
+await __jait_hook_5641();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_236_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_383_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -1072,12 +1533,13 @@ let headers: { authorization: string };
 let otherHeaders: { authorization: string };
 let calls: Array<{ model?: string; messages: Array<{ role: string; content: string }> }>;
 let onTurn: () => void;
+let trailingReply: Promise<string> | undefined;
 let responseStatus: number;
 let closeDb: () => void;
 let state: SessionStateService;
 let reopen: () => Promise<Awaited<ReturnType<typeof createServer>>>;
 let publish: ReturnType<typeof vi.spyOn>;
-let readMessages: () => Array<{ role: string; content: string }>;
+let readMessages: (id?: string) => Array<{ role: string; content: string }>;
 let sessions: SessionService;
 let userId: string;
 const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
@@ -1088,10 +1550,11 @@ const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
     sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
     return loops.check(sessionId, { revision: checked.revision, outcome: "waiting", summary: "Result verified. What next?" });
   };
-const __jait_hook_2140 = async () => {
+const __jait_hook_2420 = async () => {
     calls = [];
     responseStatus = 200;
     onTurn = () => {};
+    trailingReply = undefined;
     mock = createHttpServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -1105,10 +1568,12 @@ const __jait_hook_2140 = async () => {
       if (req.url?.endsWith("/api/chat")) {
         res.writeHead(200, { "Content-Type": "application/x-ndjson" });
         res.write(JSON.stringify({ message: { role: "assistant", content: "Progress recorded" }, done: false }) + "\n");
+        if (trailingReply) res.write(JSON.stringify({ message: { role: "assistant", content: await trailingReply }, done: false }) + "\n");
         res.end(JSON.stringify({ done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) + "\n");
       } else {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Progress recorded" }, finish_reason: null }] })}\n\n`);
+        if (trailingReply) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: await trailingReply }, finish_reason: null }] })}\n\n`);
         res.end("data: [DONE]\n\n");
       }
     });
@@ -1137,16 +1602,132 @@ const __jait_hook_2140 = async () => {
     reopen = () => createServer(config, { db, sqlite, sessionService: sessions, sessionState: state, userService: users, ws, chatLoops: loops });
     app = await reopen();
     headers = { authorization: `Bearer ${await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret)}` };
-    readMessages = () => db.select().from(messages).where(eq(messages.sessionId, sessionId)).all();
+    readMessages = (id = sessionId) => db.select().from(messages).where(eq(messages.sessionId, id)).all();
     await app.ready();
   };
-const __jait_hook_5033 = async () => {
+const __jait_hook_5641 = async () => {
+    backgroundCommandMonitor.stopForSession(sessionId);
+    await Promise.resolve();
     sessionWaits.clearSession(sessionId);
     await app.close();
     await new Promise<void>(resolve => mock.close(() => resolve()));
     closeDb();
   };
-await __jait_hook_2140();
+await __jait_hook_2420();
+try {
+await (async()=>{
+
+    loops.goal(sessionId, "Fix", ["Pass"]);
+    const url = `/api/sessions/${sessionId}/loop/checks`;
+    const checks = [{ command: "node hidden.mjs", hidden: true }];
+    __jait_capture(0, ((await app.inject({ method: "PUT", url, headers: otherHeaders, payload: { checks } })).statusCode));
+    __jait_capture(1, ((await app.inject({ method: "PUT", url, headers, payload: { checks: [{ hidden: true }] } })).statusCode));
+    const conflict = await app.inject({ method: "PUT", url, headers, payload: { checks } });
+    __jait_capture(2, (conflict.statusCode));
+    __jait_capture(3, (conflict.json().details));
+  
+})();
+
+} finally {
+await __jait_hook_5641();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_394_3": {
+
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+/*__jait_scope_open__*/{
+let app: Awaited<ReturnType<typeof createServer>>;
+let mock: Server;
+let loops: ChatLoopService;
+let sessionId: string;
+let headers: { authorization: string };
+let otherHeaders: { authorization: string };
+let calls: Array<{ model?: string; messages: Array<{ role: string; content: string }> }>;
+let onTurn: () => void;
+let trailingReply: Promise<string> | undefined;
+let responseStatus: number;
+let closeDb: () => void;
+let state: SessionStateService;
+let reopen: () => Promise<Awaited<ReturnType<typeof createServer>>>;
+let publish: ReturnType<typeof vi.spyOn>;
+let readMessages: (id?: string) => Array<{ role: string; content: string }>;
+let sessions: SessionService;
+let userId: string;
+const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
+    if (input.outcome === "waiting") sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
+    const checked = loops.check(sessionId, input);
+    if (input.outcome !== "complete") return checked;
+    // Simulate the agent presenting the verified result through the Q&A tool.
+    sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
+    return loops.check(sessionId, { revision: checked.revision, outcome: "waiting", summary: "Result verified. What next?" });
+  };
+const __jait_hook_2420 = async () => {
+    calls = [];
+    responseStatus = 200;
+    onTurn = () => {};
+    trailingReply = undefined;
+    mock = createHttpServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      calls.push(JSON.parse(body));
+      if (responseStatus !== 200) {
+        res.writeHead(responseStatus, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "Test provider failed" } }));
+        return;
+      }
+      onTurn();
+      if (req.url?.endsWith("/api/chat")) {
+        res.writeHead(200, { "Content-Type": "application/x-ndjson" });
+        res.write(JSON.stringify({ message: { role: "assistant", content: "Progress recorded" }, done: false }) + "\n");
+        if (trailingReply) res.write(JSON.stringify({ message: { role: "assistant", content: await trailingReply }, done: false }) + "\n");
+        res.end(JSON.stringify({ done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) + "\n");
+      } else {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Progress recorded" }, finish_reason: null }] })}\n\n`);
+        if (trailingReply) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: await trailingReply }, finish_reason: null }] })}\n\n`);
+        res.end("data: [DONE]\n\n");
+      }
+    });
+    await new Promise<void>(resolve => mock.listen(0, "127.0.0.1", resolve));
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    closeDb = () => sqlite.close();
+    const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent" as const, nodeEnv: "test", llmProvider: "ollama" as const, ollamaUrl: `http://127.0.0.1:${(mock.address() as AddressInfo).port}`, jwtSecret: "loop-test-secret" };
+    sessions = new SessionService(db);
+    const users = new UserService(db);
+    const user = users.createUser("loop-owner", "password123");
+    userId = user.id;
+    const otherUser = users.createUser("loop-other-owner", "password123");
+    otherHeaders = { authorization: `Bearer ${await signAuthToken({ id: otherUser.id, username: otherUser.username }, config.jwtSecret)}` };
+    const ws = new WsControlPlane(config, db);
+    publish = vi.spyOn(ws, "publishChatNotification");
+    loops = new ChatLoopService(sessions, ws);
+    sessionId = sessions.create({ userId: user.id, name: "Fix goal" }).id;
+    state = new SessionStateService(db);
+    // The user's explicit choice for this chat. Loop turns must run on exactly
+    // this provider and model; nothing is inferred when either is missing.
+    state.set(sessionId, {
+      "chat.provider": "jait",
+      "chat.cliModels": { jait: "fixture-model" },
+    });
+    reopen = () => createServer(config, { db, sqlite, sessionService: sessions, sessionState: state, userService: users, ws, chatLoops: loops });
+    app = await reopen();
+    headers = { authorization: `Bearer ${await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret)}` };
+    readMessages = (id = sessionId) => db.select().from(messages).where(eq(messages.sessionId, id)).all();
+    await app.ready();
+  };
+const __jait_hook_5641 = async () => {
+    backgroundCommandMonitor.stopForSession(sessionId);
+    await Promise.resolve();
+    sessionWaits.clearSession(sessionId);
+    await app.close();
+    await new Promise<void>(resolve => mock.close(() => resolve()));
+    closeDb();
+  };
+await __jait_hook_2420();
 try {
 await (async()=>{
 
@@ -1168,13 +1749,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_5033();
+await __jait_hook_5641();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_253_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_411_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -1186,12 +1767,13 @@ let headers: { authorization: string };
 let otherHeaders: { authorization: string };
 let calls: Array<{ model?: string; messages: Array<{ role: string; content: string }> }>;
 let onTurn: () => void;
+let trailingReply: Promise<string> | undefined;
 let responseStatus: number;
 let closeDb: () => void;
 let state: SessionStateService;
 let reopen: () => Promise<Awaited<ReturnType<typeof createServer>>>;
 let publish: ReturnType<typeof vi.spyOn>;
-let readMessages: () => Array<{ role: string; content: string }>;
+let readMessages: (id?: string) => Array<{ role: string; content: string }>;
 let sessions: SessionService;
 let userId: string;
 const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
@@ -1202,10 +1784,11 @@ const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
     sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
     return loops.check(sessionId, { revision: checked.revision, outcome: "waiting", summary: "Result verified. What next?" });
   };
-const __jait_hook_2140 = async () => {
+const __jait_hook_2420 = async () => {
     calls = [];
     responseStatus = 200;
     onTurn = () => {};
+    trailingReply = undefined;
     mock = createHttpServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -1219,10 +1802,12 @@ const __jait_hook_2140 = async () => {
       if (req.url?.endsWith("/api/chat")) {
         res.writeHead(200, { "Content-Type": "application/x-ndjson" });
         res.write(JSON.stringify({ message: { role: "assistant", content: "Progress recorded" }, done: false }) + "\n");
+        if (trailingReply) res.write(JSON.stringify({ message: { role: "assistant", content: await trailingReply }, done: false }) + "\n");
         res.end(JSON.stringify({ done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) + "\n");
       } else {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Progress recorded" }, finish_reason: null }] })}\n\n`);
+        if (trailingReply) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: await trailingReply }, finish_reason: null }] })}\n\n`);
         res.end("data: [DONE]\n\n");
       }
     });
@@ -1251,16 +1836,18 @@ const __jait_hook_2140 = async () => {
     reopen = () => createServer(config, { db, sqlite, sessionService: sessions, sessionState: state, userService: users, ws, chatLoops: loops });
     app = await reopen();
     headers = { authorization: `Bearer ${await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret)}` };
-    readMessages = () => db.select().from(messages).where(eq(messages.sessionId, sessionId)).all();
+    readMessages = (id = sessionId) => db.select().from(messages).where(eq(messages.sessionId, id)).all();
     await app.ready();
   };
-const __jait_hook_5033 = async () => {
+const __jait_hook_5641 = async () => {
+    backgroundCommandMonitor.stopForSession(sessionId);
+    await Promise.resolve();
     sessionWaits.clearSession(sessionId);
     await app.close();
     await new Promise<void>(resolve => mock.close(() => resolve()));
     closeDb();
   };
-await __jait_hook_2140();
+await __jait_hook_2420();
 try {
 await (async()=>{
 
@@ -1274,13 +1861,13 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_5033();
+await __jait_hook_5641();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_262_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_420_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -1292,12 +1879,13 @@ let headers: { authorization: string };
 let otherHeaders: { authorization: string };
 let calls: Array<{ model?: string; messages: Array<{ role: string; content: string }> }>;
 let onTurn: () => void;
+let trailingReply: Promise<string> | undefined;
 let responseStatus: number;
 let closeDb: () => void;
 let state: SessionStateService;
 let reopen: () => Promise<Awaited<ReturnType<typeof createServer>>>;
 let publish: ReturnType<typeof vi.spyOn>;
-let readMessages: () => Array<{ role: string; content: string }>;
+let readMessages: (id?: string) => Array<{ role: string; content: string }>;
 let sessions: SessionService;
 let userId: string;
 const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
@@ -1308,10 +1896,11 @@ const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
     sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
     return loops.check(sessionId, { revision: checked.revision, outcome: "waiting", summary: "Result verified. What next?" });
   };
-const __jait_hook_2140 = async () => {
+const __jait_hook_2420 = async () => {
     calls = [];
     responseStatus = 200;
     onTurn = () => {};
+    trailingReply = undefined;
     mock = createHttpServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -1325,10 +1914,12 @@ const __jait_hook_2140 = async () => {
       if (req.url?.endsWith("/api/chat")) {
         res.writeHead(200, { "Content-Type": "application/x-ndjson" });
         res.write(JSON.stringify({ message: { role: "assistant", content: "Progress recorded" }, done: false }) + "\n");
+        if (trailingReply) res.write(JSON.stringify({ message: { role: "assistant", content: await trailingReply }, done: false }) + "\n");
         res.end(JSON.stringify({ done: true, done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) + "\n");
       } else {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Progress recorded" }, finish_reason: null }] })}\n\n`);
+        if (trailingReply) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: await trailingReply }, finish_reason: null }] })}\n\n`);
         res.end("data: [DONE]\n\n");
       }
     });
@@ -1357,16 +1948,18 @@ const __jait_hook_2140 = async () => {
     reopen = () => createServer(config, { db, sqlite, sessionService: sessions, sessionState: state, userService: users, ws, chatLoops: loops });
     app = await reopen();
     headers = { authorization: `Bearer ${await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret)}` };
-    readMessages = () => db.select().from(messages).where(eq(messages.sessionId, sessionId)).all();
+    readMessages = (id = sessionId) => db.select().from(messages).where(eq(messages.sessionId, id)).all();
     await app.ready();
   };
-const __jait_hook_5033 = async () => {
+const __jait_hook_5641 = async () => {
+    backgroundCommandMonitor.stopForSession(sessionId);
+    await Promise.resolve();
     sessionWaits.clearSession(sessionId);
     await app.close();
     await new Promise<void>(resolve => mock.close(() => resolve()));
     closeDb();
   };
-await __jait_hook_2140();
+await __jait_hook_2420();
 try {
 await (async()=>{
 
@@ -1382,7 +1975,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_5033();
+await __jait_hook_5641();
 }
 }
 

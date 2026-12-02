@@ -216,6 +216,15 @@ await (async()=>{
     __jait_capture(9, (updateEvent.type));
     __jait_capture(10, (updateEvent.payload.project.title));
 
+    const createChatRes = await fetch(`${address}/api/projects/${project.id}/sessions`, {
+      method: "POST",
+      headers: { ...headersA, "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Private chat" }),
+    });
+    __jait_capture(11, (createChatRes.status));
+    __jait_capture(12, ((await nextAppEvent(clientA2.collector)).type));
+    __jait_captureType(13, (await clientB.collector.maybeNext(500)));
+
     clientA1.socket.close();
     clientA2.socket.close();
     clientB.socket.close();
@@ -229,7 +238,7 @@ await __jait_hook_4866();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_ws_sync_test_ts_197_3": {
+case "tailstatic_packages_gateway_src_routes_projects_ws_sync_test_ts_206_3": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const testConfig = {
@@ -377,11 +386,19 @@ await (async()=>{
     __jait_capture(1, (createSessionRes.status));
     const session = await createSessionRes.json() as { id: string; name: string };
 
+    const activityEvent = await nextAppEvent(clientOther.collector);
+    const persistedProject = await fetch(`${address}/api/projects/${project.id}`, { headers });
+    __jait_capture(2, (activityEvent.type));
+    __jait_capture(3, (activityEvent.payload), ({
+      projectId: project.id,
+      lastActiveAt: (await persistedProject.json() as { lastActiveAt: string }).lastActiveAt,
+    }));
+
     const createdEvent = await nextAppEvent(clientOther.collector);
-    __jait_capture(2, (createdEvent.type));
-    __jait_capture(3, (createdEvent.payload.projectId), (project.id));
-    __jait_capture(4, (createdEvent.payload.session.id), (session.id));
-    __jait_capture(5, (createdEvent.payload.session.name));
+    __jait_capture(4, (createdEvent.type));
+    __jait_capture(5, (createdEvent.payload.projectId), (project.id));
+    __jait_capture(6, (createdEvent.payload.session.id), (session.id));
+    __jait_capture(7, (createdEvent.payload.session.name));
 
     // Rename via /api/sessions/:id
     const renameRes = await fetch(`${address}/api/sessions/${session.id}`, {
@@ -389,22 +406,22 @@ await (async()=>{
       headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify({ name: "Renamed chat" }),
     });
-    __jait_capture(6, (renameRes.status));
+    __jait_capture(8, (renameRes.status));
     const updatedEvent = await nextAppEvent(clientOther.collector);
-    __jait_capture(7, (updatedEvent.type));
-    __jait_capture(8, (updatedEvent.payload.projectId), (project.id));
-    __jait_capture(9, (updatedEvent.payload.session.name));
+    __jait_capture(9, (updatedEvent.type));
+    __jait_capture(10, (updatedEvent.payload.projectId), (project.id));
+    __jait_capture(11, (updatedEvent.payload.session.name));
 
     // Archive
     const archiveRes = await fetch(`${address}/api/sessions/${session.id}/archive`, {
       method: "POST",
       headers,
     });
-    __jait_capture(10, (archiveRes.status));
+    __jait_capture(12, (archiveRes.status));
     const archivedEvent = await nextAppEvent(clientOther.collector);
-    __jait_capture(11, (archivedEvent.type));
-    __jait_capture(12, (archivedEvent.payload.sessionId), (session.id));
-    __jait_capture(13, (archivedEvent.payload.projectId), (project.id));
+    __jait_capture(13, (archivedEvent.type));
+    __jait_capture(14, (archivedEvent.payload.sessionId), (session.id));
+    __jait_capture(15, (archivedEvent.payload.projectId), (project.id));
 
     // Create a standalone (project-less) chat and hard-delete it.
     const personalRes = await fetch(`${address}/api/sessions`, {
@@ -414,18 +431,18 @@ await (async()=>{
     });
     const personal = await personalRes.json() as { id: string };
     const personalCreatedEvent = await nextAppEvent(clientOther.collector);
-    __jait_capture(14, (personalCreatedEvent.type));
-    __jait_captureType(15, (personalCreatedEvent.payload.projectId));
+    __jait_capture(16, (personalCreatedEvent.type));
+    __jait_captureType(17, (personalCreatedEvent.payload.projectId));
 
     const deleteRes = await fetch(`${address}/api/sessions/${personal.id}`, {
       method: "DELETE",
       headers,
     });
-    __jait_capture(16, (deleteRes.status));
+    __jait_capture(18, (deleteRes.status));
     const deletedEvent = await nextAppEvent(clientOther.collector);
-    __jait_capture(17, (deletedEvent.type));
-    __jait_capture(18, (deletedEvent.payload.sessionId), (personal.id));
-    __jait_captureType(19, (deletedEvent.payload.projectId));
+    __jait_capture(19, (deletedEvent.type));
+    __jait_capture(20, (deletedEvent.payload.sessionId), (personal.id));
+    __jait_captureType(21, (deletedEvent.payload.projectId));
 
     clientSelf.socket.close();
     clientOther.socket.close();
@@ -439,7 +456,7 @@ await __jait_hook_4866();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_ws_sync_test_ts_279_3": {
+case "tailstatic_packages_gateway_src_routes_projects_ws_sync_test_ts_296_3": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const testConfig = {
@@ -600,12 +617,15 @@ await (async()=>{
     __jait_capture(4, (moveInBody.session.projectId), (project.id));
     __jait_capture(5, (moveInBody.session.projectPath));
 
+    const activityEvent = await nextAppEvent(client.collector);
+    __jait_capture(6, (activityEvent.type));
+    __jait_capture(7, (activityEvent.payload.projectId), (project.id));
     const movedEvent = await nextAppEvent(client.collector);
-    __jait_capture(6, (movedEvent.type));
-    __jait_capture(7, (movedEvent.payload.sessionId), (personal.id));
-    __jait_captureType(8, (movedEvent.payload.fromProjectId));
-    __jait_capture(9, (movedEvent.payload.toProjectId), (project.id));
-    __jait_capture(10, (movedEvent.payload.session.projectId), (project.id));
+    __jait_capture(8, (movedEvent.type));
+    __jait_capture(9, (movedEvent.payload.sessionId), (personal.id));
+    __jait_captureType(10, (movedEvent.payload.fromProjectId));
+    __jait_capture(11, (movedEvent.payload.toProjectId), (project.id));
+    __jait_capture(12, (movedEvent.payload.session.projectId), (project.id));
 
     // Moving to the same project again is a no-op and broadcasts nothing.
     const noop = await fetch(`${address}/api/sessions/${personal.id}/move`, {
@@ -613,9 +633,9 @@ await (async()=>{
       headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify({ projectId: project.id }),
     });
-    __jait_capture(11, (noop.status));
-    __jait_capture(12, ((await noop.json() as { moved: boolean }).moved));
-    __jait_captureType(13, (await client.collector.maybeNext(400)));
+    __jait_capture(13, (noop.status));
+    __jait_capture(14, ((await noop.json() as { moved: boolean }).moved));
+    __jait_captureType(15, (await client.collector.maybeNext(400)));
 
     // Project → personal chats: both projectId and projectPath are cleared.
     const moveOut = await fetch(`${address}/api/sessions/${personal.id}/move`, {
@@ -623,17 +643,17 @@ await (async()=>{
       headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify({ projectId: null }),
     });
-    __jait_capture(14, (moveOut.status));
+    __jait_capture(16, (moveOut.status));
     const moveOutBody = await moveOut.json() as {
       session: { projectId: string | null; projectPath: string | null };
     };
-    __jait_captureType(15, (moveOutBody.session.projectId));
-    __jait_captureType(16, (moveOutBody.session.projectPath));
+    __jait_captureType(17, (moveOutBody.session.projectId));
+    __jait_captureType(18, (moveOutBody.session.projectPath));
 
     const movedOutEvent = await nextAppEvent(client.collector);
-    __jait_capture(17, (movedOutEvent.type));
-    __jait_capture(18, (movedOutEvent.payload.fromProjectId), (project.id));
-    __jait_captureType(19, (movedOutEvent.payload.toProjectId));
+    __jait_capture(19, (movedOutEvent.type));
+    __jait_capture(20, (movedOutEvent.payload.fromProjectId), (project.id));
+    __jait_captureType(21, (movedOutEvent.payload.toProjectId));
 
     // A project belonging to somebody else is not a valid target.
     const strangerProjectRes = await fetch(`${address}/api/projects`, {
@@ -647,8 +667,8 @@ await (async()=>{
       headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify({ projectId: strangerProject.id }),
     });
-    __jait_capture(20, (foreign.status));
-    __jait_captureType(21, (await client.collector.maybeNext(400)));
+    __jait_capture(22, (foreign.status));
+    __jait_captureType(23, (await client.collector.maybeNext(400)));
 
     // A malformed target is rejected before anything is written.
     const invalid = await fetch(`${address}/api/sessions/${personal.id}/move`, {
@@ -656,7 +676,7 @@ await (async()=>{
       headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify({ projectId: 42 }),
     });
-    __jait_capture(22, (invalid.status));
+    __jait_capture(24, (invalid.status));
 
     client.socket.close();
   
@@ -669,7 +689,7 @@ await __jait_hook_4866();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_projects_ws_sync_test_ts_381_3": {
+case "tailstatic_packages_gateway_src_routes_projects_ws_sync_test_ts_401_3": {
 
 const { default: WebSocket } = await import((typeof Bun!=="undefined"?Bun.resolveSync("ws",__jait_original_dir):__jait_require.resolve("ws/package.json").replace(/package\.json$/,"wrapper.mjs")));
 const testConfig = {

@@ -47,9 +47,10 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_25_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_27_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -62,7 +63,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -70,8 +71,62 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
+try {
+await (async()=>{
+
+    const criteria = ["First check passes", "Second check passes"];
+    const { milestones, completedMilestones, ...legacy } = loops.goal(sessionId, "Fix", criteria);
+    __jait_capture(0, (milestones), (criteria));
+    __jait_capture(1, (completedMilestones));
+    sessions.update(sessionId, { metadata: { loop: legacy } });
+    __jait_capture(2, (loops.get(sessionId)?.milestones), (criteria));
+
+    const checkpoint = { revision: legacy.revision, outcome: "continue" as const, summary: "First passed", nextMessage: "Run second check" };
+    __jait_thrown(3, () => loops.check(sessionId, { ...checkpoint, completedMilestones: 2 }));
+    const saved = loops.check(sessionId, { ...checkpoint, completedMilestones: 1 });
+    __jait_capture(4, (new ChatLoopService(sessions).get(sessionId)), ({ milestones: criteria, completedMilestones: 1 }));
+    const updated = loops.check(sessionId, { ...checkpoint, revision: saved.revision });
+    __jait_capture(5, (updated.completedMilestones));
+    __jait_capture(6, (loops.check(sessionId, { revision: updated.revision, outcome: "complete", summary: "Verified", evidence: ["First result", "Second result"] }).completedMilestones));
+    __jait_capture(7, (loops.goal(sessionId, "Next goal", criteria, undefined, [], ["Custom checkpoint"])));
+
+})();
+
+} finally {
+await __jait_hook_1032();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_46_3": {
+
+
+const review = { steering: "review" as const };
+/*__jait_scope_open__*/{
+let sessions: SessionService;
+let loops: ChatLoopService;
+let sessionId: string;
+let close: () => void;
+const keys = { SYSTEM_ONE_API_KEY: "test-key" };
+function verdict(passed = true, progress = true) {
+    return { model: "monitor-test", answers: {
+      progress: { type: "choice" as const, choice: progress ? "progress" : "stalled", confidence: 0.95 },
+      criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
+    } };
+  }
+const __jait_hook_701 = async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    close = () => sqlite.close();
+    sessions = new SessionService(db);
+    sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
+    loops = new ChatLoopService(sessions);
+  };
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -93,15 +148,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_42_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_63_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -114,7 +170,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -122,8 +178,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -134,15 +190,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_48_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_69_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -155,7 +212,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -163,8 +220,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -180,15 +237,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_59_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_80_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -201,7 +259,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -209,8 +267,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -223,15 +281,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_67_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_88_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -244,7 +303,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -252,8 +311,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -267,15 +326,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_76_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_97_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -288,7 +348,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -296,14 +356,14 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
     vi.spyOn(systemOne, "systemOneEnabled").mockReturnValue(true);
     const evaluate = vi.spyOn(systemOne, "evaluateDecision").mockResolvedValue({ model: "test", answers: { continuation: { type: "choice", choice: "wait", confidence: 0.9 } } });
-    loops.goal(sessionId, "Fix", ["Pass"]);
+    loops.goal(sessionId, "Fix", ["Pass"], undefined, [], undefined, review);
     const ended = loops.finishTurn(sessionId, undefined, false, 10, "Waiting for compilation")!;
     const reviewed = await loops.reviewContinuation(sessionId, ended.revision, { SYSTEM_ONE_API_KEY: "secret-key" });
     __jait_capture(0, (reviewed?.continuation));
@@ -315,15 +375,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_89_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_110_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -336,7 +397,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -344,14 +405,14 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
     vi.spyOn(systemOne, "systemOneEnabled").mockReturnValue(true);
     const evaluate = vi.spyOn(systemOne, "evaluateDecision").mockRejectedValue(new Error("unavailable"));
-    loops.goal(sessionId, "Fix", ["Pass"]);
+    loops.goal(sessionId, "Fix", ["Pass"], undefined, [], undefined, review);
     const ended = loops.finishTurn(sessionId, undefined, false, 10, "Bearer abc123 and secret-key")!;
     const reviewed = await loops.reviewContinuation(sessionId, ended.revision, { SYSTEM_ONE_API_KEY: "secret-key" });
     const state = evaluate.mock.calls[0]![1];
@@ -364,15 +425,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_103_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_124_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -385,7 +447,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -393,15 +455,15 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
     vi.spyOn(systemOne, "systemOneEnabled").mockReturnValue(true);
     let resolve!: (value: any) => void;
     vi.spyOn(systemOne, "evaluateDecision").mockReturnValue(new Promise(r => { resolve = r; }));
-    loops.goal(sessionId, "Fix", ["Pass"]);
+    loops.goal(sessionId, "Fix", ["Pass"], undefined, [], undefined, review);
     const ended = loops.finishTurn(sessionId)!;
     const pending = loops.reviewContinuation(sessionId, ended.revision, {});
     loops.control(sessionId, "pause");
@@ -411,15 +473,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_115_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_136_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -432,7 +495,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -440,8 +503,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -453,15 +516,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_122_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_143_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -474,7 +538,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -482,8 +546,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -494,15 +558,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_128_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_149_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -515,7 +580,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -523,14 +588,14 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
     const wake = vi.fn();
     loops.onWake = wake;
-    const goal = loops.goal(sessionId, "Fix the issue", ["Regression test passes"]);
+    const goal = loops.goal(sessionId, "Fix the issue", ["Regression test passes"], undefined, [], undefined, review);
     loops.check(sessionId, { revision: goal.revision, outcome: "continue", summary: "Reproduced", nextMessage: "Implement the fix and rerun the test" });
     __jait_capture(0, (loops.finishTurn(sessionId)));
     const restarted = new ChatLoopService(sessions);
@@ -543,15 +608,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_142_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_163_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -564,7 +630,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -572,8 +638,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -588,15 +654,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_152_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_173_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -609,7 +676,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -617,8 +684,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -635,15 +702,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_164_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_185_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -656,7 +724,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -664,8 +732,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -682,15 +750,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_176_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_197_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -703,7 +772,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -711,8 +780,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -730,21 +799,23 @@ await (async()=>{
     __jait_capture(7, (chatLoopInstructions(loops.get(sessionId))));
     const resumed = loops.control(sessionId, "resume");
     __jait_capture(8, (chatLoopInstructions(resumed)));
+    __jait_capture(9, (chatLoopInstructions(resumed)));
     loops.check(sessionId, { revision: resumed.revision, outcome: "complete", summary: "Verified", evidence: ["All checks passed"] });
-    __jait_capture(9, (chatLoopInstructions(loops.get(sessionId))));
+    __jait_capture(10, (chatLoopInstructions(loops.get(sessionId))));
   
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_195_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_217_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -757,7 +828,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -765,8 +836,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -781,15 +852,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_205_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_227_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -802,7 +874,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -810,8 +882,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -824,15 +896,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_213_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_235_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -845,7 +918,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -853,8 +926,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -865,15 +938,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_219_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_241_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -886,7 +960,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -894,8 +968,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -908,15 +982,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_234_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_256_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -929,7 +1004,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -937,8 +1012,58 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
+try {
+await (async()=>{
+
+    vi.spyOn(systemOne, "evaluateDecision").mockResolvedValue({ model: "test", answers: {
+      progress: { type: "choice", choice: "progress", confidence: 0.95 },
+      criterion_0: { type: "choice", choice: "mismatch", confidence: 0.95 },
+      criterion_1: { type: "choice", choice: "passed", confidence: 0.5 },
+    } });
+    const goal = loops.goal(sessionId, "Fix", ["First", "Second"]);
+    const result = await loops.checkMonitored(sessionId, { revision: goal.revision, outcome: "complete", summary: "Checked", evidence: ["Evidence one", "Evidence two"] }, undefined, keys);
+    __jait_capture(0, (result.completedMilestones));
+    __jait_capture(1, (result.monitor?.reason));
+    __jait_capture(2, (result.monitor?.reason));
+    __jait_capture(3, (result.nextMessage), (result.monitor?.reason));
+
+})();
+
+} finally {
+await __jait_hook_1032();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_270_3": {
+
+
+const review = { steering: "review" as const };
+/*__jait_scope_open__*/{
+let sessions: SessionService;
+let loops: ChatLoopService;
+let sessionId: string;
+let close: () => void;
+const keys = { SYSTEM_ONE_API_KEY: "test-key" };
+function verdict(passed = true, progress = true) {
+    return { model: "monitor-test", answers: {
+      progress: { type: "choice" as const, choice: progress ? "progress" : "stalled", confidence: 0.95 },
+      criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
+    } };
+  }
+const __jait_hook_701 = async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    close = () => sqlite.close();
+    sessions = new SessionService(db);
+    sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
+    loops = new ChatLoopService(sessions);
+  };
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -957,15 +1082,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_248_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_284_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -978,7 +1104,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -986,8 +1112,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -1000,15 +1126,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_257_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_293_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -1021,7 +1148,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -1029,8 +1156,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -1044,15 +1171,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_266_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_302_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -1065,7 +1193,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -1073,8 +1201,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -1089,15 +1217,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_276_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_312_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -1110,7 +1239,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -1118,8 +1247,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -1135,15 +1264,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_287_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_323_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -1156,7 +1286,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -1164,8 +1294,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -1181,15 +1311,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_298_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_334_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -1202,7 +1333,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -1210,8 +1341,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -1231,15 +1362,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_313_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_349_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -1252,7 +1384,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -1260,8 +1392,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -1278,15 +1410,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_325_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_361_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -1299,7 +1432,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -1307,8 +1440,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -1327,15 +1460,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_339_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_375_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -1348,7 +1482,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -1356,8 +1490,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -1376,15 +1510,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_353_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_389_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -1397,7 +1532,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -1405,8 +1540,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -1424,15 +1559,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_366_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_402_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -1445,7 +1581,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -1453,8 +1589,145 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
+try {
+await (async()=>{
+
+    const evaluate = vi.spyOn(systemOne, "evaluateDecision").mockResolvedValue({ model: "monitor-test", answers: {
+      progress: { type: "choice", choice: "progress", confidence: 0.95 },
+      criterion_0: { type: "choice", choice: "passed", confidence: 0.95 },
+      criterion_1: { type: "choice", choice: "passed", confidence: 0.95 },
+    } });
+    const outputs: Record<string, string> = {
+      suite: `${"early setup noise\n".repeat(400)}\x1b[32m ✓ orders dependent tasks\x1b[0m\r\nauth test-key\n Tests  12 passed (12)`,
+      lint: "Found 0 warnings and 0 errors.",
+    };
+    vi.spyOn(backgroundCommandMonitor, "inspectExecution").mockImplementation((_session, terminalId, executionId) =>
+      ({ terminalId, executionId, status: "completed", exitCode: 0, output: outputs[executionId]!, durationMs: 1 }));
+    const goal = loops.goal(sessionId, "Fix", ["Ordering works", "Lint is clean"], undefined, [0, 1]);
+    const result = await loops.checkMonitored(sessionId, { revision: goal.revision, outcome: "complete", summary: "Verified",
+      evidence: ["Suite passed", "Lint clean"], executionRefs: [
+        { criterion: 0, terminalId: "t", executionId: "suite" }, { criterion: 1, terminalId: "t", executionId: "suite" },
+        { criterion: 1, terminalId: "t", executionId: "lint" },
+      ] }, undefined, keys);
+
+    const recorded = JSON.parse(evaluate.mock.calls[0][1]).proposed.gatewayRecordedOutput as Array<{ executionId: string; outputTail: string }>;
+    __jait_capture(0, (recorded.map(item => item.executionId)));
+    __jait_capture(1, (recorded[0].outputTail));
+    __jait_capture(2, (recorded[0].outputTail.length));
+    __jait_capture(3, (recorded[0].outputTail));
+    for (const removed of ["\u001b", "test-key", "\r"]) __jait_capture(4, (recorded[0].outputTail), (removed));
+    __jait_capture(5, (recorded[1].outputTail));
+    __jait_capture(6, (result.monitor));
+    __jait_capture(7, (JSON.stringify(loops.get(sessionId))));
+
+})();
+
+} finally {
+await __jait_hook_1032();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_432_3": {
+
+
+const review = { steering: "review" as const };
+/*__jait_scope_open__*/{
+let sessions: SessionService;
+let loops: ChatLoopService;
+let sessionId: string;
+let close: () => void;
+const keys = { SYSTEM_ONE_API_KEY: "test-key" };
+function verdict(passed = true, progress = true) {
+    return { model: "monitor-test", answers: {
+      progress: { type: "choice" as const, choice: progress ? "progress" : "stalled", confidence: 0.95 },
+      criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
+    } };
+  }
+const __jait_hook_701 = async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    close = () => sqlite.close();
+    sessions = new SessionService(db);
+    sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
+    loops = new ChatLoopService(sessions);
+  };
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
+try {
+await (async()=>{
+
+    const evaluate = vi.spyOn(systemOne, "evaluateDecision").mockResolvedValue(verdict());
+    const inspect = vi.spyOn(backgroundCommandMonitor, "inspectExecution");
+    const recordedOutput = (output: string) => inspect.mockImplementation((_session, terminalId, executionId) =>
+      ({ terminalId, executionId, status: "completed", exitCode: 0, output, durationMs: 1 }));
+    loops.goal(sessionId, "Fix", ["Pass"], undefined, [0]);
+    const executionRefs = ["a", "b", "c"].map(executionId => ({ criterion: 0, terminalId: "t", executionId }));
+    // Evidence entries hold at most 2000 characters each; pad the review state with several.
+    const submit = (padding = 0) => loops.checkMonitored(sessionId, { revision: loops.get(sessionId)!.revision, outcome: "continue",
+      summary: "Step", nextMessage: "Next", executionRefs,
+      evidence: Array.from({ length: Math.ceil(padding / 2000) }, (_, i) => "p".repeat(Math.min(2000, padding - i * 2000))) }, undefined, keys);
+    const sent = (call: number) => evaluate.mock.calls[call][1];
+
+    recordedOutput("");
+    await submit();
+    const base = sent(0).length;
+    __jait_capture(0, (sent(0)));
+
+    recordedOutput(`${"line of test output\n".repeat(800)}Tests 3 passed (3)`);
+    await submit(20000 - base);
+    const shrunk = JSON.parse(sent(1)).proposed.gatewayRecordedOutput as Array<{ outputTail: string }>;
+    __jait_capture(1, (sent(1).length));
+    __jait_capture(2, (shrunk));
+    for (const { outputTail } of shrunk) {
+      __jait_capture(3, (outputTail.length));
+      __jait_capture(4, (outputTail));
+    }
+
+    loops.goal(sessionId, "Fix", ["Pass"], undefined, [0]);
+    await submit(23850 - base);
+    __jait_capture(5, (sent(2).length));
+    __jait_capture(6, (sent(2)));
+    __jait_capture(7, (loops.get(sessionId)?.monitor?.status));
+
+})();
+
+} finally {
+await __jait_hook_1032();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_467_3": {
+
+
+const review = { steering: "review" as const };
+/*__jait_scope_open__*/{
+let sessions: SessionService;
+let loops: ChatLoopService;
+let sessionId: string;
+let close: () => void;
+const keys = { SYSTEM_ONE_API_KEY: "test-key" };
+function verdict(passed = true, progress = true) {
+    return { model: "monitor-test", answers: {
+      progress: { type: "choice" as const, choice: progress ? "progress" : "stalled", confidence: 0.95 },
+      criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
+    } };
+  }
+const __jait_hook_701 = async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    close = () => sqlite.close();
+    sessions = new SessionService(db);
+    sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
+    loops = new ChatLoopService(sessions);
+  };
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -1468,15 +1741,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_375_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_476_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -1489,7 +1763,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -1497,8 +1771,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -1518,15 +1792,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_390_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_491_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -1539,7 +1814,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -1547,8 +1822,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -1564,15 +1839,16 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_401_3": {
+case "tailstatic_packages_gateway_src_services_chat_loops_test_ts_502_3": {
 
 
+const review = { steering: "review" as const };
 /*__jait_scope_open__*/{
 let sessions: SessionService;
 let loops: ChatLoopService;
@@ -1585,7 +1861,7 @@ function verdict(passed = true, progress = true) {
       criterion_0: { type: "choice" as const, choice: passed ? "passed" : "unverified", confidence: 0.95 },
     } };
   }
-const __jait_hook_652 = async () => {
+const __jait_hook_701 = async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     close = () => sqlite.close();
@@ -1593,8 +1869,8 @@ const __jait_hook_652 = async () => {
     sessionId = sessions.create({ name: "Goal", metadata: { chat: { model: "saved" } } }).id;
     loops = new ChatLoopService(sessions);
   };
-const __jait_hook_983 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
-await __jait_hook_652();
+const __jait_hook_1032 = () => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); };
+await __jait_hook_701();
 try {
 await (async()=>{
 
@@ -1607,7 +1883,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_983();
+await __jait_hook_1032();
 }
 }
 
