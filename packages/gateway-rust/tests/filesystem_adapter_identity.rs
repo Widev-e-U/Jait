@@ -19,12 +19,12 @@ use std::{
 struct RecordingAdapter(Mutex<Vec<(String, String)>>);
 impl FilesystemNodes for RecordingAdapter {
     fn register_gateway(&self, _: Value) {}
-    fn nodes(&self, user_id: &str) -> Value {
+    fn nodes<'a>(&'a self, user_id: &'a str) -> futures_util::future::BoxFuture<'a, Value> {
         self.0
             .lock()
             .unwrap()
             .push(("nodes".into(), user_id.into()));
-        json!([])
+        Box::pin(async { json!([]) })
     }
     fn roots<'a>(&'a self, user_id: &'a str, _: Value) -> BrowseFuture<'a> {
         self.0

@@ -16,8 +16,8 @@ use crate::{
             NodePermissionsService, PairedNodeReservation,
         },
         node_state_manager::{
-            CapabilityUpdate, NODE_PROTOCOL_VERSION, NodeLifecycle, NodePlatform, NodeRole,
-            NodeState, NodeStateManager, NodeSurfaceType, UpsertNodeInput,
+            CapabilityUpdate, FilesystemRegistration, NODE_PROTOCOL_VERSION, NodeLifecycle,
+            NodePlatform, NodeRole, NodeState, NodeStateManager, NodeSurfaceType, UpsertNodeInput,
         },
         users::UserService,
     },
@@ -81,6 +81,35 @@ impl ComposedNodes {
         self.runtime
             .block_on(self.worker.run(job))
             .map_err(|error| error.to_string())
+    }
+
+    pub(crate) async fn filesystem_nodes(
+        &self,
+        owner: String,
+    ) -> Result<Vec<Value>, DatabaseError> {
+        let registry = self.registry.clone();
+        self.worker
+            .run(move |db| {
+                let registrations = registry
+                    .lock()
+                    .map_err(|_| "node registry lock poisoned")?
+                    .filesystem_registrations(&owner);
+                let credentials = NodeCredentialsService::new(Some(db));
+                let mut visible = Vec::new();
+                for (hash, node) in registrations {
+                    if credentials
+                        .resolve_active_hash(&hash)?
+                        .is_some_and(|identity| {
+                            identity.user_id == owner
+                                && Some(identity.node_id.as_str()) == node["id"].as_str()
+                        })
+                    {
+                        visible.push(node);
+                    }
+                }
+                Ok(visible)
+            })
+            .await
     }
 
     pub(crate) fn live_nodes(&self) -> Result<Vec<NodeState>, String> {
@@ -171,8 +200,17 @@ impl WsNodeControl for ComposedNodes {
         .unwrap_or(Err("DEVICE_REGISTRATION_FAILED"))
     }
 
-    fn publish_paired(&self, node: UpsertNodeInput) -> Option<NodeState> {
-        Some(self.registry.lock().ok()?.upsert_node(node))
+    fn publish_paired(
+        &self,
+        node: UpsertNodeInput,
+        filesystem: Option<FilesystemRegistration>,
+    ) -> Option<NodeState> {
+        let mut registry = self.registry.lock().ok()?;
+        let node = registry.upsert_node(node);
+        if let Some(registration) = filesystem {
+            registry.register_filesystem(&node.id, registration);
+        }
+        Some(node)
     }
 
     fn paired_node(&self, node_id: &str, client_id: &str) -> Option<NodeState> {
@@ -183,10 +221,10 @@ impl WsNodeControl for ComposedNodes {
         registry.get_node(node_id).cloned()
     }
 
-    fn disconnect_client(&self, client_id: &str) -> Vec<NodeState> {
+    fn disconnect_client(&self, client_id: &str) -> Vec<(NodeState, Option<String>)> {
         self.registry
             .lock()
-            .map(|mut registry| registry.remove_nodes_by_client_id(client_id))
+            .map(|mut registry| registry.disconnect_nodes(client_id))
             .unwrap_or_default()
     }
 

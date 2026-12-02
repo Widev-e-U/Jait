@@ -7,10 +7,11 @@
 use crate::{
     runtime::node_ws::GATEWAY_NODE_ID,
     services::{
+        node_credentials,
         node_permissions::{is_allowed_device_name, normalize_device_name},
         node_state_manager::{
-            CapabilityUpdate, NODE_PROTOCOL_VERSION, NodePlatform, NodeRole, NodeState,
-            NodeSurfaceType, UpsertNodeInput,
+            CapabilityUpdate, FilesystemRegistration, NODE_PROTOCOL_VERSION, NodePlatform,
+            NodeRole, NodeState, NodeSurfaceType, UpsertNodeInput,
         },
     },
 };
@@ -1043,9 +1044,13 @@ pub trait WsNodeControl: Send + Sync {
         publish: Box<dyn FnOnce(UpsertNodeInput) -> bool + Send>,
     ) -> Result<bool, &'static str>;
     /// In-memory registry operations. They must never wait on the database lane.
-    fn publish_paired(&self, node: UpsertNodeInput) -> Option<NodeState>;
+    fn publish_paired(
+        &self,
+        node: UpsertNodeInput,
+        filesystem: Option<FilesystemRegistration>,
+    ) -> Option<NodeState>;
     fn paired_node(&self, node_id: &str, client_id: &str) -> Option<NodeState>;
-    fn disconnect_client(&self, client_id: &str) -> Vec<NodeState>;
+    fn disconnect_client(&self, client_id: &str) -> Vec<(NodeState, Option<String>)>;
     fn update_target(
         &self,
         user_id: String,
@@ -2380,7 +2385,7 @@ impl WsHub {
             .node_updates
             .retain(|_, pending| pending.socket.client_id != id);
         if let Some(nodes) = &self.config.nodes {
-            for node in nodes.disconnect_client(id) {
+            for (node, filesystem_owner) in nodes.disconnect_client(id) {
                 Self::enqueue_node_event(
                     inner,
                     envelope(
@@ -2390,6 +2395,13 @@ impl WsHub {
                     ),
                     None,
                 );
+                if let Some(owner) = filesystem_owner {
+                    Self::enqueue_node_event(
+                        inner,
+                        envelope("fs.node-disconnected", Some(""), json!({"nodeId": node.id})),
+                        Some(&owner),
+                    );
+                }
             }
         }
     }
@@ -3359,7 +3371,7 @@ struct PairedNodeHello {
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct FilesystemRegistration {
+struct FilesystemRegistrationPayload {
     providers: Option<Vec<String>>,
     provider_statuses: Option<Vec<Value>>,
     confirm_registration: Option<bool>,
@@ -3469,8 +3481,9 @@ async fn handle_paired_node_registration(
         app_version,
         capabilities: hello.capabilities,
     };
-    let filesystem_registration: Option<FilesystemRegistration> = if filesystem {
-        let Ok(registration) = serde_json::from_value::<FilesystemRegistration>(payload) else {
+    let filesystem_registration: Option<FilesystemRegistrationPayload> = if filesystem {
+        let Ok(registration) = serde_json::from_value::<FilesystemRegistrationPayload>(payload)
+        else {
             registration_error(&hello.id, &name, "DEVICE_REGISTRATION_FAILED");
             return;
         };
@@ -3505,6 +3518,15 @@ async fn handle_paired_node_registration(
         .and_then(|registration| registration.confirm_registration)
         .unwrap_or(false);
     let owner = identity.user_id.clone();
+    let registered_filesystem =
+        filesystem_registration
+            .as_ref()
+            .map(|registration| FilesystemRegistration {
+                owner: owner.clone(),
+                credential_hash: node_credentials::digest(&token),
+                providers: registration.providers.clone(),
+                provider_statuses: registration.provider_statuses.clone(),
+            });
     let publication_hub = hub.clone();
     let publication_nodes = nodes.clone();
     let reservation_nodes = nodes.clone();
@@ -3527,7 +3549,7 @@ async fn handle_paired_node_registration(
                     return false;
                 }
                 let client_id = node.client_id.clone();
-                let Some(node) = publication_nodes.publish_paired(node) else {
+                let Some(node) = publication_nodes.publish_paired(node, registered_filesystem) else {
                     return false;
                 };
                 inner.node_updates.retain(|_, pending| {

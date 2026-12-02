@@ -84,8 +84,19 @@ currently owns the `node.hello` registration can follow it with `fs.register-nod
 using the same name and platform. This adds the filesystem capability while
 preserving the node role and other surfaces, acknowledges registration on request,
 and sends the filesystem event to that node's owner. Binary coverage exercises
-both a replaced socket and a mismatched node ID. Pairing from a user socket,
-listing remote filesystems, and remote filesystem requests remain open.
+both a replaced socket and a mismatched node ID.
+
+`GET /api/filesystem/nodes` lists the gateway and the caller's live paired
+filesystem registrations. The listing checks the persisted credential and
+current ownership. Replacement requires the new socket to register its
+filesystem again. Disconnect removes the current socket's listing and sends
+`fs.node-disconnected` to its owner. The Node gateway lists and broadcasts
+filesystem registrations gateway-wide. Rust scopes them to the owner and
+expires the previous socket's listing at replacement, so a client cannot
+select a filesystem advertised by a socket that no longer owns the node.
+The composed binary regression exercises both owners, a credential ownership
+change, replacement, re-registration and disconnect. Pairing from a user socket
+and remote filesystem requests remain open.
 
 `GET /api/update/nodes` lists the caller's connected nodes that advertise
 `gatewayUpdate`. The response includes the live app version when supplied and

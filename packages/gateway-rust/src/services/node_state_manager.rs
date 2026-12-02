@@ -2,6 +2,7 @@
 //! Time and collation are explicit so hosts can match their JS gateway locale.
 use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 pub const NODE_PROTOCOL_VERSION: u32 = 1;
@@ -115,10 +116,23 @@ pub struct NodeRegistrySnapshot {
     pub server_time: String,
     pub nodes: Vec<NodeState>,
 }
+pub struct FilesystemRegistration {
+    pub(crate) owner: String,
+    pub(crate) credential_hash: String,
+    pub(crate) providers: Option<Vec<String>>,
+    pub(crate) provider_statuses: Option<Vec<Value>>,
+}
+
+struct RegisteredFilesystem {
+    registration: FilesystemRegistration,
+    registered_at: String,
+}
+
 struct NodeRecord {
     state: NodeState,
     client_id: String,
     is_gateway: bool,
+    filesystem: Option<RegisteredFilesystem>,
 }
 pub struct NodeStateManager<C = fn() -> String> {
     records: HashMap<String, NodeRecord>,
@@ -182,24 +196,79 @@ impl<C: FnMut() -> String> NodeStateManager<C> {
         if existing.is_none() {
             self.order.push(input.id.clone());
         }
+        let filesystem = self
+            .records
+            .remove(&input.id)
+            .filter(|record| record.client_id == input.client_id)
+            .and_then(|record| record.filesystem);
         self.records.insert(
             input.id,
             NodeRecord {
                 state: state.clone(),
                 client_id: input.client_id,
                 is_gateway: input.is_gateway == Some(true),
+                filesystem,
             },
         );
         state
     }
+    pub(crate) fn register_filesystem(&mut self, id: &str, registration: FilesystemRegistration) {
+        if let Some(record) = self.records.get_mut(id) {
+            record.filesystem = Some(RegisteredFilesystem {
+                registration,
+                registered_at: record.state.last_seen_at.clone(),
+            });
+        }
+    }
+
+    pub(crate) fn filesystem_registrations(&self, owner: &str) -> Vec<(String, Value)> {
+        self.order
+            .iter()
+            .filter_map(|id| {
+                let record = self.records.get(id)?;
+                let filesystem = record.filesystem.as_ref()?;
+                let registration = &filesystem.registration;
+                if registration.owner != owner {
+                    return None;
+                }
+                let mut value = json!({
+                    "id": id,
+                    "name": record.state.name,
+                    "platform": record.state.platform,
+                    "clientId": record.client_id,
+                    "isGateway": false,
+                    "registeredAt": filesystem.registered_at,
+                });
+                if let Some(providers) = &registration.providers {
+                    value["providers"] = json!(providers);
+                }
+                if let Some(statuses) = &registration.provider_statuses {
+                    value["providerStatuses"] = json!(statuses);
+                }
+                Some((registration.credential_hash.clone(), value))
+            })
+            .collect()
+    }
+
     pub fn remove_node(&mut self, id: &str) -> Option<NodeState> {
+        self.remove_record(id).map(|record| record.state)
+    }
+
+    fn remove_record(&mut self, id: &str) -> Option<NodeRecord> {
         let mut record = self.records.remove(id)?;
         self.order.retain(|entry| entry != id);
         record.state.lifecycle = NodeLifecycle::Disconnected;
         record.state.last_seen_at = (self.clock)();
-        Some(record.state)
+        Some(record)
     }
     pub fn remove_nodes_by_client_id(&mut self, client_id: &str) -> Vec<NodeState> {
+        self.disconnect_nodes(client_id)
+            .into_iter()
+            .map(|(node, _)| node)
+            .collect()
+    }
+
+    pub(crate) fn disconnect_nodes(&mut self, client_id: &str) -> Vec<(NodeState, Option<String>)> {
         let ids: Vec<_> = self
             .order
             .iter()
@@ -210,7 +279,15 @@ impl<C: FnMut() -> String> NodeStateManager<C> {
             })
             .cloned()
             .collect();
-        ids.iter().filter_map(|id| self.remove_node(id)).collect()
+        ids.iter()
+            .filter_map(|id| {
+                let record = self.remove_record(id)?;
+                Some((
+                    record.state,
+                    record.filesystem.map(|fs| fs.registration.owner),
+                ))
+            })
+            .collect()
     }
     pub fn get_client_id(&self, id: &str) -> Option<&str> {
         self.records.get(id).map(|r| r.client_id.as_str())

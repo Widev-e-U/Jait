@@ -36,7 +36,7 @@ impl BrowseError {
 /// Query values retain arrays from repeated parameters just like Fastify.
 pub trait FilesystemNodes: Send + Sync {
     fn register_gateway(&self, node: Value);
-    fn nodes(&self, user_id: &str) -> Value;
+    fn nodes<'a>(&'a self, user_id: &'a str) -> futures_util::future::BoxFuture<'a, Value>;
     fn roots<'a>(&'a self, user_id: &'a str, node: Value) -> BrowseFuture<'a>;
     fn browse<'a>(&'a self, user_id: &'a str, node: Value, path: Value) -> BrowseFuture<'a>;
 }
@@ -119,10 +119,11 @@ async fn handle(State(state): State<FilesystemRoutes>, request: Request) -> Resp
     let path = request.uri().path();
     let query = query(request.uri().query().unwrap_or(""));
     if path.ends_with("/nodes") {
-        return response(
-            200,
-            json!({"nodes":state.nodes.as_ref().map(|n|n.nodes(&user.id)).unwrap_or(json!([]))}),
-        );
+        let nodes = match &state.nodes {
+            Some(nodes) => nodes.nodes(&user.id).await,
+            None => json!([]),
+        };
+        return response(200, json!({"nodes":nodes}));
     }
     if truthy(&query["nodeId"]) && query["nodeId"] != "gateway" {
         let Some(nodes) = &state.nodes else {

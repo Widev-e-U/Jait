@@ -18,7 +18,7 @@ pub struct NodeCredentialsService<'a> {
     owners: HashMap<String, String>,
     credentials: HashMap<String, NodeIdentity>,
 }
-fn digest(token: &str) -> String {
+pub(crate) fn digest(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 impl<'a> NodeCredentialsService<'a> {
@@ -129,13 +129,17 @@ impl<'a> NodeCredentialsService<'a> {
 
     /// Resolve a credential, current node owner, and live user in one SQLite snapshot.
     pub fn resolve_active(&self, token: &str) -> rusqlite::Result<Option<NodeIdentity>> {
+        self.resolve_active_hash(&digest(token))
+    }
+
+    pub(crate) fn resolve_active_hash(&self, hash: &str) -> rusqlite::Result<Option<NodeIdentity>> {
         let Some(db) = self.db else { return Ok(None) };
         db.query_row(
             "SELECT c.user_id,c.node_id FROM node_credentials c \
              JOIN nodes n ON n.node_id=c.node_id AND n.user_id=c.user_id \
              JOIN users u ON u.id=c.user_id \
              WHERE c.token_hash=? AND c.user_id <> '' AND c.node_id <> ''",
-            [digest(token)],
+            [hash],
             |r| {
                 Ok(NodeIdentity {
                     user_id: r.get(0)?,

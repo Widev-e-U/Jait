@@ -63,8 +63,8 @@ impl FilesystemNodes for Nodes {
             .push(json!({"op":"register","node":node}));
         self.nodes.lock().unwrap().push(node);
     }
-    fn nodes(&self, _user_id: &str) -> Value {
-        json!(*self.nodes.lock().unwrap())
+    fn nodes<'a>(&'a self, _user_id: &'a str) -> futures_util::future::BoxFuture<'a, Value> {
+        Box::pin(async { json!(*self.nodes.lock().unwrap()) })
     }
     fn roots<'a>(&'a self, _user_id: &'a str, node: Value) -> BrowseFuture<'a> {
         Box::pin(async move { self.result("roots", node, None) })

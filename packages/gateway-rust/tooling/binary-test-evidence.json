@@ -1088,6 +1088,10 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "misc_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
         }
       ]
     },

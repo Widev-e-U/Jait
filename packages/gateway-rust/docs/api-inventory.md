@@ -20,7 +20,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "wsUpgrades": 6,
   "wsInbound": 44,
   "wsOutboundCandidates": 114,
-  "wsWithoutDirectionalRustReference": 74,
+  "wsWithoutDirectionalRustReference": 73,
   "clientPathCandidates": 264,
   "clientOnlyRoutes": 6,
   "rustOnlyRoutes": 18,
@@ -36,8 +36,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   },
   "wsRustStatus": {
     "native-tested": 36,
-    "native-untested": 54,
-    "missing": 74
+    "native-untested": 55,
+    "missing": 73
   },
   "serviceRustStatus": {
     "native-tested": 3,
@@ -128,7 +128,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/email/oauth/callback` | missing | mounted-fail-closed |  | routes/email.ts |
 | GET | `/api/environment/snapshot` | missing | mounted-incomplete |  | routes/environment.ts |
 | GET | `/api/filesystem/browse` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary` | routes/filesystem.ts |
-| GET | `/api/filesystem/nodes` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary` | routes/filesystem.ts |
+| GET | `/api/filesystem/nodes` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/filesystem.ts |
 | GET | `/api/filesystem/roots` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary` | routes/filesystem.ts |
 | GET | `/api/github-apps` | missing | mounted-fail-closed |  | routes/agent-github-apps.ts |
 | GET | `/api/github/apps/callback` | missing | mounted-fail-closed |  | routes/agent-github-apps.ts |
@@ -1017,7 +1017,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `fs.browse-request` — native-untested — no binary test
 - server-to-client-candidate: `fs.browse-response` — native-untested — no binary test
 - server-to-client-candidate: `fs.changes` — missing — no binary test
-- server-to-client-candidate: `fs.node-disconnected` — missing — no binary test
+- server-to-client-candidate: `fs.node-disconnected` — native-untested — no binary test
 - server-to-client-candidate: `fs.node-registered` — native-untested — no binary test
 - server-to-client-candidate: `fs.op-request` — native-untested — no binary test
 - server-to-client-candidate: `fs.op-response` — native-untested — no binary test

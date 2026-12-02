@@ -275,23 +275,28 @@ fn composed_terminal_routes(auth: AuthState, project_root: &std::path::Path) -> 
     routes
 }
 
-// Until the WebSocket node protocol is implemented, advertise the local gateway
-// and reject remote requests instead of silently browsing the gateway filesystem.
-#[derive(Default)]
-struct GatewayFilesystemNodes(std::sync::Mutex<Option<serde_json::Value>>);
+// Advertisement is independent of permission to dispatch a remote filesystem operation.
+struct GatewayFilesystemNodes {
+    gateway: std::sync::Mutex<Option<serde_json::Value>>,
+    registry: Arc<crate::runtime::node_ws::ComposedNodes>,
+}
 impl crate::routes::filesystem::FilesystemNodes for GatewayFilesystemNodes {
     fn register_gateway(&self, node: serde_json::Value) {
-        *self.0.lock().expect("filesystem nodes") = Some(node);
+        *self.gateway.lock().expect("filesystem nodes") = Some(node);
     }
-    fn nodes(&self, _user_id: &str) -> serde_json::Value {
-        serde_json::Value::Array(
-            self.0
-                .lock()
-                .expect("filesystem nodes")
-                .iter()
-                .cloned()
-                .collect(),
-        )
+    fn nodes<'a>(
+        &'a self,
+        user_id: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, serde_json::Value> {
+        Box::pin(async move {
+            let gateway = self.gateway.lock().expect("filesystem nodes").clone();
+            let remote = self
+                .registry
+                .filesystem_nodes(user_id.to_owned())
+                .await
+                .unwrap_or_default();
+            serde_json::Value::Array(gateway.into_iter().chain(remote).collect())
+        })
     }
     fn roots<'a>(
         &'a self,
@@ -382,7 +387,7 @@ impl crate::routes::environment::EnvironmentControlPlane for EnvironmentNodes {
 
     fn filesystem_nodes(&self) -> Result<Vec<serde_json::Value>, String> {
         self.filesystem
-            .0
+            .gateway
             .lock()
             .map(|node| node.iter().cloned().collect())
             .map_err(|_| "filesystem node registry lock poisoned".to_owned())
@@ -630,7 +635,10 @@ impl Application {
             &gateway_hostname(),
             gateway_node_platform(),
         ));
-        let filesystem_nodes = Arc::new(GatewayFilesystemNodes::default());
+        let filesystem_nodes = Arc::new(GatewayFilesystemNodes {
+            gateway: std::sync::Mutex::new(None),
+            registry: nodes.clone(),
+        });
         let ws_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>> = Arc::new(Mutex::new(None));
         let question_observer = |kind: &'static str| {
             let hub = ws_hub.clone();

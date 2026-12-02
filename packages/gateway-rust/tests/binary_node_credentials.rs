@@ -289,6 +289,43 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         node_ws_read(&mut foreign_observer).await["type"],
         "nodes.permissions"
     );
+    let list_filesystems = |jwt: &str| {
+        let request = client
+            .get(format!("{}/api/filesystem/nodes", gateway.base))
+            .bearer_auth(jwt);
+        async move {
+            request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()["nodes"]
+                .as_array()
+                .unwrap()
+                .clone()
+        }
+    };
+    let listed = list_filesystems(token).await;
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0]["id"], "gateway");
+    let remote = &listed[1];
+    assert_eq!(remote["id"], "test-node");
+    assert_eq!(remote["name"], "Message Node");
+    assert_eq!(remote["platform"], "linux");
+    assert_eq!(remote["isGateway"], false);
+    assert_eq!(remote["providers"], json!(["codex"]));
+    assert_eq!(remote["providerStatuses"], json!([]));
+    assert!(
+        remote["registeredAt"]
+            .as_str()
+            .is_some_and(|date| !date.is_empty())
+    );
+    assert!(remote["clientId"].as_str().is_some_and(|id| !id.is_empty()));
+    assert_eq!(list_filesystems(other_token).await, listed[..1]);
+
     let spoofed: i64 = db
         .query_row(
             "SELECT COUNT(*) FROM nodes WHERE node_id='spoofed-node'",
@@ -359,6 +396,8 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         );
         db.execute_batch("COMMIT").unwrap();
         assert_eq!(pending.await.unwrap(), 404);
+        assert_eq!(list_filesystems(token).await, listed[..1]);
+        assert_eq!(list_filesystems(other_token).await, listed[..1]);
         let count: i64 = db
             .query_row(
                 "SELECT COUNT(*) FROM node_credentials WHERE node_id='test-node'",
@@ -373,6 +412,51 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         )
         .unwrap();
     }
+    let mut replacement = node_ws_connect(&gateway.base, Some(credential)).await;
+    assert_eq!(
+        node_ws_read(&mut replacement).await["payload"]["authenticated"],
+        true
+    );
+    node_ws_send(&mut replacement, json!({
+        "type": "node.hello",
+        "payload": {"id":"test-node", "name":"Replacement", "platform":"linux", "role":"desktop"},
+    })).await;
+    let update = node_ws_read(&mut observer).await;
+    assert_eq!(update["type"], "node.updated");
+    assert_eq!(update["payload"]["name"], "Replacement");
+    assert_eq!(
+        node_ws_read(&mut observer).await["type"],
+        "nodes.permissions"
+    );
+    assert_eq!(list_filesystems(token).await, listed[..1]);
+    node_ws_send(&mut replacement, json!({
+        "type": "fs.register-node",
+        "payload": {"id":"test-node", "name":"Replacement", "platform":"linux", "confirmRegistration":true},
+    })).await;
+    assert_eq!(node_ws_read(&mut replacement).await["payload"]["ok"], true);
+    assert_eq!(
+        node_ws_read(&mut observer).await["type"],
+        "fs.node-registered"
+    );
+    assert_eq!(node_ws_read(&mut observer).await["type"], "node.updated");
+    assert_eq!(
+        node_ws_read(&mut observer).await["type"],
+        "nodes.permissions"
+    );
+    let current = list_filesystems(token).await;
+    assert_eq!(current.len(), 2);
+    assert_eq!(current[1]["name"], "Replacement");
+    assert_ne!(current[1]["clientId"], remote["clientId"]);
+    drop(replacement);
+    assert_eq!(
+        node_ws_read(&mut observer).await["type"],
+        "node.disconnected"
+    );
+    let disconnected = node_ws_read(&mut observer).await;
+    assert_eq!(disconnected["type"], "fs.node-disconnected");
+    assert_eq!(disconnected["payload"], json!({"nodeId":"test-node"}));
+    assert_eq!(list_filesystems(token).await, listed[..1]);
+
     db.execute(
         "UPDATE nodes SET user_id=? WHERE node_id='test-node'",
         [&other_id],
