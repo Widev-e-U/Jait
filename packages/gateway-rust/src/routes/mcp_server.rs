@@ -429,7 +429,7 @@ pub async fn handle_request(
                     "prompts": { "listChanged": false },
                     "resources": { "subscribe": false, "listChanged": false },
                 },
-                "serverInfo": { "name": "jait-gateway", "version": env!("CARGO_PKG_VERSION") },
+                "serverInfo": { "name": "jait-gateway", "version": "1.0.0" },
                 "instructions": INSTRUCTIONS,
             });
             if let Some(obj) = result.as_object_mut() {
@@ -1318,8 +1318,8 @@ mod tests {
             json!(DEFAULT_PROTOCOL_VERSION)
         );
         assert_eq!(
-            response["result"]["serverInfo"]["name"],
-            json!("jait-gateway")
+            response["result"]["serverInfo"],
+            json!({"name": "jait-gateway", "version": "1.0.0"})
         );
         assert_eq!(
             response["result"]["capabilities"]["tools"]["listChanged"],

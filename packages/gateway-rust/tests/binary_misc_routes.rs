@@ -577,6 +577,56 @@ printf '\357\273\277%s\n' "$version"
 }
 
 #[tokio::test]
+async fn streamable_mcp_routes_advertise_the_same_server_metadata() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let register = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username": "owner", "password": "owner-pass-123"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(register.status(), 200);
+    let owner = register.json::<Value>().await.unwrap();
+    let token = owner["access_token"].as_str().unwrap();
+    let initialize = json!({
+        "jsonrpc": "2.0",
+        "id": "initialize",
+        "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18"}
+    });
+
+    for path in ["/mcp", "/mcp/sse"] {
+        let url = format!("{}{path}", gateway.base);
+        let response = client.post(&url).json(&initialize).send().await.unwrap();
+        assert_eq!(response.status(), 401, "{path}");
+
+        let response = client
+            .post(&url)
+            .bearer_auth(token)
+            .header("accept", "application/json, text/event-stream")
+            .json(&initialize)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200, "{path}");
+        assert_eq!(response.headers()["mcp-protocol-version"], "2025-06-18");
+        let body = response.json::<Value>().await.unwrap();
+        assert_eq!(body["jsonrpc"], "2.0", "{path}");
+        assert_eq!(body["id"], "initialize", "{path}");
+        assert_eq!(body["result"]["protocolVersion"], "2025-06-18", "{path}");
+        assert_eq!(
+            body["result"]["serverInfo"],
+            json!({"name": "jait-gateway", "version": "1.0.0"}),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn update_activation_is_unavailable_through_the_binary() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()
