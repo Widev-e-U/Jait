@@ -17,6 +17,7 @@ import {
   shouldShowFloatingLeftIndicator,
 } from '@/components/chat'
 import { ContextIndicator } from '@/components/chat/context-indicator'
+import { OpenUIActionContext } from '@/components/chat/openui-block'
 import {
   getChatColumnClassName,
   getChatComposerBoundaryClassName,
@@ -523,6 +524,13 @@ export function DeveloperChatWorkspace({
   // bottom element so the reveal can dock it just above the keyboard; the
   // control row moves above it for as long as the keyboard is up.
   const controlRowAboveComposer = shouldPlaceControlRowAboveComposer(isMobile, keyboardInset)
+  const openUIActionContext = useMemo(
+    () => ({
+      onSendReply: readOnly ? undefined : onHandleSuggestion,
+      disabled: isLoading || developerChatSubmitLoading,
+    }),
+    [developerChatSubmitLoading, isLoading, onHandleSuggestion, readOnly],
+  )
 
   if (!hasMessages && !readOnly) {
     return (
@@ -816,7 +824,9 @@ export function DeveloperChatWorkspace({
                 showMinimap={!isMobile}
                 elevatedMessageId={messages.find(message => message.id === editingMessageId)?.renderId ?? editingMessageId}
               >
-                {messageElements}
+                <OpenUIActionContext.Provider value={openUIActionContext}>
+                  {messageElements}
+                </OpenUIActionContext.Provider>
                 {!readOnly && messageQueue.length > 0 && (
                   <MessageQueue
                     composerContext={composerContext}

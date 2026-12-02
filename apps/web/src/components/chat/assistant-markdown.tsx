@@ -240,7 +240,11 @@ function ProjectPathLink({
   )
 }
 
-export function buildMarkdownComponents(onOpenPath?: OnOpenPath, isStreaming = false): Components | undefined {
+export function buildMarkdownComponents(
+  onOpenPath?: OnOpenPath,
+  isStreaming = false,
+  onOpenUIAction?: (message: string) => void,
+): Components | undefined {
   return {
     pre: ({ children }) => <>{children}</>,
     code: ({ node, className, children, ref: _ref, ...props }: any) => {
@@ -250,7 +254,9 @@ export function buildMarkdownComponents(onOpenPath?: OnOpenPath, isStreaming = f
           ? className.replace(/^language-/, '').split(' ')[0] || 'text'
           : 'text'
         const code = String(children ?? '').replace(/\n$/, '')
-        if (language.toLowerCase() === 'openui') return <OpenUIBlock code={code} isStreaming={isStreaming} />
+        if (language.toLowerCase() === 'openui') {
+          return <OpenUIBlock code={code} isStreaming={isStreaming} onSendReply={onOpenUIAction} />
+        }
         return (
           <CodeBlock code={code} language={language}>
             <CodeBlockHeader>
@@ -343,15 +349,17 @@ function StaticMarkdown({
   compact,
   isStreaming,
   onOpenPath,
+  onOpenUIAction,
 }: {
   content: string
   compact?: boolean
   isStreaming: boolean
   onOpenPath?: OnOpenPath
+  onOpenUIAction?: (message: string) => void
 }) {
   const components = useMemo(
-    () => buildMarkdownComponents(onOpenPath, isStreaming),
-    [isStreaming, onOpenPath],
+    () => buildMarkdownComponents(onOpenPath, isStreaming, onOpenUIAction),
+    [isStreaming, onOpenPath, onOpenUIAction],
   )
   // A streaming assistant message re-parses its entire markdown on every token
   // flush, and that cost grows with message length — in long chats it starts
@@ -373,13 +381,23 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
   compact,
   isStreaming = false,
   onOpenPath,
+  onOpenUIAction,
 }: {
   content: string
   compact?: boolean
   isStreaming?: boolean
   preferLlmUi?: boolean
   onOpenPath?: OnOpenPath
+  onOpenUIAction?: (message: string) => void
 }) {
-  return <StaticMarkdown content={content} compact={compact} isStreaming={isStreaming} onOpenPath={onOpenPath} />
+  return (
+    <StaticMarkdown
+      content={content}
+      compact={compact}
+      isStreaming={isStreaming}
+      onOpenPath={onOpenPath}
+      onOpenUIAction={onOpenUIAction}
+    />
+  )
 })
 AssistantMarkdown.displayName = 'AssistantMarkdown'

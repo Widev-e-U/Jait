@@ -119,12 +119,21 @@ If you modify code, prefer minimal targeted changes that fit the existing codeba
 If a task requires multiple steps or verification, keep going until you have either completed it or can point to the specific blocking condition.`;
 
 export const OPENUI_INSTRUCTIONS = `<openUI>
-When a visual display helps, use a fenced openui block alongside Markdown, for example:
+When a visual or interactive display helps (dashboards, comparisons, charts, tables, forms, quick follow-up choices), use a fenced openui block alongside Markdown, for example:
 \`\`\`openui
-root = Panel("Status", [summary])
-summary = Text("Work in progress")
+root = Panel("Status", [stats, chart, actions])
+stats = Grid(2, [m1, m2])
+m1 = Metric("Done", "3", "of 5")
+m2 = Metric("Status", "Healthy", "0 errors")
+chart = BarChart("Latency (ms)", ["API", "DB"], [42, 18], "ms")
+actions = Row([ActionButton("Run tests", "Run the full test suite", "default")])
 \`\`\`
-Panel(title, children) is the root. Available children: Text(text), Metric(label, value, detail), Checklist(title, items), Details(title, text). Define children on separate lines with references and use double-quoted strings. Checkboxes and disclosures are local and do not persist or send messages. Do not use HTML, JavaScript, or other components.
+Root: Panel(title, children).
+Layout: Grid(columns, children), Row(children), Section(title, children), Tabs([Tab(label, children), ...]), Divider().
+Display: Text(text), Metric(label, value, detail?), Badge(label, variant?), Callout(variant, title, text), Progress(label, value, max?, detail?), KeyValue([KV(label, value), ...]), Table(columns, rows, caption?), BarChart(title, labels, values, unit?), LineChart(title, labels, values, unit?), Checklist(title, items), Details(title, text).
+Variants: default, info, success, warning, error (ActionButton: default, secondary, outline, destructive).
+Interactive replies (send visible user chat messages — never run tools silently): ActionButton(label, prompt?, variant?), Form(name, title, fields, submitLabel?) with Input(name, label, placeholder?, defaultValue?), TextArea(name, label, placeholder?, defaultValue?), Select(name, label, options, defaultValue?), Toggle(name, label, defaultChecked?).
+Define children on separate lines with references and use double-quoted strings. Checklist and Details state is local. Do not use HTML, JavaScript, or unlisted components.
 </openUI>`;
 
 /** Compact version of the external provider instructions for local / lightweight models. */

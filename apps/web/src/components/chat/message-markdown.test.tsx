@@ -6,6 +6,7 @@ import {
   getCodeHighlightDelay,
   highlightCodeHtml,
 } from './assistant-markdown'
+import { formatOpenUIActionMessage } from './openui-block'
 
 describe('AssistantMarkdown', () => {
   it('keeps streaming assistant content formatted as Markdown', () => {
@@ -41,6 +42,70 @@ describe('AssistantMarkdown', () => {
     expect(html).toContain('OpenUI source')
     expect(html).toContain('&lt;script&gt;')
     expect(html).not.toContain('<script>')
+  })
+
+  it('renders rich OpenUI layouts, charts, tables, tabs, badges, callouts, and forms', () => {
+    const content = [
+      '```openui',
+      'root = Panel("Release Overview", [badges, stats, notice, prog, kv, tbl, bar, line, tabs, form, actions])',
+      'badges = Row([b1, b2])',
+      'b1 = Badge("Healthy", "success")',
+      'b2 = Badge("v1.2", "info")',
+      'stats = Grid(2, [m1, m2])',
+      'm1 = Metric("Latency", "42ms", "p95")',
+      'm2 = Metric("Errors", "0")',
+      'notice = Callout("warning", "Heads up", "Staging only")',
+      'prog = Progress("Rollout", 75, 100, "75% complete")',
+      'kv = KeyValue([kv1])',
+      'kv1 = KV("Host", "movable-base")',
+      'tbl = Table(["Service", "Status"], [["Gateway", "OK"], ["Worker", "OK"]], "Services")',
+      'bar = BarChart("Throughput", ["API", "DB"], [120, 85], "req/s")',
+      'line = LineChart("CPU Trend", ["10:00", "10:05", "10:10"], [22, 35, 29], "%")',
+      'tabs = Tabs([tab1, tab2])',
+      'tab1 = Tab("Summary", [t1])',
+      't1 = Text("All checks green")',
+      'tab2 = Tab("Logs", [t2])',
+      't2 = Text("No warnings")',
+      'form = Form("deploy", "Deploy Options", [f1, f2, f3], "Confirm")',
+      'f1 = Input("env", "Environment", "staging", "staging")',
+      'f2 = Select("region", "Region", ["eu-central", "us-east"], "eu-central")',
+      'f3 = Toggle("dryRun", "Dry run", true)',
+      'actions = Row([btn])',
+      'btn = ActionButton("Run checks", "Run healthcheck now", "default")',
+      '```',
+    ].join('\n')
+    const html = renderToStaticMarkup(<AssistantMarkdown content={content} onOpenUIAction={() => {}} />)
+    expect(html).toContain('Release Overview')
+    expect(html).toContain('Healthy')
+    expect(html).toContain('42ms')
+    expect(html).toContain('Heads up')
+    expect(html).toContain('75% complete')
+    expect(html).toContain('movable-base')
+    expect(html).toContain('Gateway')
+    expect(html).toContain('120 req/s')
+    expect(html).toContain('CPU Trend')
+    expect(html).toContain('All checks green')
+    expect(html).toContain('Deploy Options')
+    expect(html).toContain('eu-central')
+    expect(html).toContain('Run checks')
+  })
+
+  it('formats OpenUI action and form submission replies cleanly', () => {
+    expect(formatOpenUIActionMessage({ humanFriendlyMessage: 'Run tests' })).toBe('Run tests')
+    expect(formatOpenUIActionMessage({
+      type: 'openui_form_submit',
+      formName: 'deploy',
+      params: {
+        title: 'Deploy Options',
+        fieldLabels: { env: 'Environment', dryRun: 'Dry run' },
+      },
+      formState: {
+        deploy: {
+          env: { value: 'staging' },
+          dryRun: { value: true },
+        },
+      },
+    })).toBe('Submitted "Deploy Options":\n- Environment: staging\n- Dry run: Yes')
   })
 
   it('keeps Jait pages and external file URLs out of the project file opener', () => {
