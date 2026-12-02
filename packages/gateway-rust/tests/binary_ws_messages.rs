@@ -1565,6 +1565,235 @@ async fn project_activity_tracks_committed_chat_start_and_finish_through_the_bin
 }
 
 #[tokio::test]
+async fn chat_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = http_client();
+    let base = &gateway.base;
+    let owner = register(&client, base, "owner", None).await;
+    let other = register_invited(&client, base, &owner).await;
+    let project = post_json(
+        &client,
+        base,
+        "/api/projects",
+        &owner,
+        json!({"title":"Chats"}),
+    )
+    .await;
+    let project_id = &project["id"];
+    let mut origin = WsClient::connect(base, &owner).await;
+    let mut peer = WsClient::connect(base, &owner).await;
+    let mut stranger = WsClient::connect(base, &other).await;
+    for socket in [&mut origin, &mut peer, &mut stranger] {
+        assert!(socket.until("session.created", WAIT).await.is_some());
+    }
+
+    let collection = format!("/api/projects/{}/sessions", project_id.as_str().unwrap());
+    let session = post_json(
+        &client,
+        base,
+        &collection,
+        &owner,
+        json!({"name":"First chat"}),
+    )
+    .await;
+    let id = session["id"].as_str().unwrap();
+    for socket in [&mut origin, &mut peer] {
+        let activity = socket
+            .until_where(WAIT, |frame| {
+                matches!(
+                    frame["type"].as_str(),
+                    Some("project.activity" | "chat.created")
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(activity["type"], "project.activity");
+        assert_eq!(activity["payload"]["projectId"], *project_id);
+        let created = socket.until("chat.created", WAIT).await.unwrap();
+        assert_eq!(
+            created["payload"],
+            json!({"projectId":project_id,"session":session})
+        );
+    }
+
+    let url = format!("{base}/api/sessions/{id}");
+    let renamed = client
+        .patch(&url)
+        .bearer_auth(&owner)
+        .json(&json!({"name":"Renamed"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(renamed["name"], "Renamed");
+    let updated = peer.until("chat.updated", WAIT).await.unwrap();
+    assert_eq!(
+        updated["payload"],
+        json!({"projectId":project_id,"session":renamed})
+    );
+    let archived = post_json(
+        &client,
+        base,
+        &format!("/api/sessions/{id}/archive"),
+        &owner,
+        json!({}),
+    )
+    .await;
+    assert_eq!(archived["status"], "archived");
+    let event = peer.until("chat.archived", WAIT).await.unwrap();
+    assert_eq!(
+        event["payload"],
+        json!({"projectId":project_id,"sessionId":id})
+    );
+
+    let personal = post_json(
+        &client,
+        base,
+        "/api/sessions",
+        &owner,
+        json!({"name":"Personal"}),
+    )
+    .await;
+    let created = peer.until("chat.created", WAIT).await.unwrap();
+    assert_eq!(
+        created["payload"],
+        json!({"projectId":null,"session":personal})
+    );
+    let personal_id = personal["id"].as_str().unwrap();
+    let response = client
+        .delete(format!("{base}/api/sessions/{personal_id}"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let deleted = peer.until("chat.deleted", WAIT).await.unwrap();
+    assert_eq!(
+        deleted["payload"],
+        json!({"projectId":null,"sessionId":personal_id})
+    );
+    assert!(
+        stranger
+            .until_where(QUIET, |frame| {
+                frame["type"] == "project.activity"
+                    || frame["type"]
+                        .as_str()
+                        .is_some_and(|kind| kind.starts_with("chat."))
+            })
+            .await
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn chat_move_broadcasts_only_after_valid_changes_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = http_client();
+    let base = &gateway.base;
+    let owner = register(&client, base, "owner", None).await;
+    let other = register_invited(&client, base, &owner).await;
+    let destination = post_json(
+        &client,
+        base,
+        "/api/projects",
+        &owner,
+        json!({"title":"Destination","rootPath":gateway.directory}),
+    )
+    .await;
+    let foreign = post_json(
+        &client,
+        base,
+        "/api/projects",
+        &other,
+        json!({"title":"Foreign"}),
+    )
+    .await;
+    let session = post_json(
+        &client,
+        base,
+        "/api/sessions",
+        &owner,
+        json!({"name":"Movable"}),
+    )
+    .await;
+    let id = session["id"].as_str().unwrap();
+    let path = format!("/api/sessions/{id}/move");
+    let mut peer = WsClient::connect(base, &owner).await;
+    let mut stranger = WsClient::connect(base, &other).await;
+    for socket in [&mut peer, &mut stranger] {
+        assert!(socket.until("session.created", WAIT).await.is_some());
+    }
+
+    let project_id = &destination["id"];
+    let moved_in = post_json(
+        &client,
+        base,
+        &path,
+        &owner,
+        json!({"projectId":project_id}),
+    )
+    .await;
+    assert_eq!(moved_in["moved"], true);
+    assert_eq!(moved_in["session"]["projectPath"], json!(gateway.directory));
+    let move_related = |frame: &Value| {
+        matches!(
+            frame["type"].as_str(),
+            Some("project.activity" | "chat.moved")
+        )
+    };
+    let activity = peer.until_where(WAIT, move_related).await.unwrap();
+    assert_eq!(activity["type"], "project.activity");
+    assert_eq!(activity["payload"]["projectId"], *project_id);
+    let event = peer.until_where(WAIT, move_related).await.unwrap();
+    assert_eq!(event["type"], "chat.moved");
+    assert_eq!(
+        event["payload"],
+        json!({"fromProjectId":null,"toProjectId":project_id,
+        "projectId":project_id,"sessionId":id,"session":moved_in["session"]})
+    );
+
+    let same = post_json(
+        &client,
+        base,
+        &path,
+        &owner,
+        json!({"projectId":project_id}),
+    )
+    .await;
+    assert_eq!(same["moved"], false);
+    for (body, status) in [
+        (json!({"projectId":foreign["id"]}), 404),
+        (json!({"projectId":42}), 400),
+    ] {
+        let response = client
+            .post(format!("{base}{path}"))
+            .bearer_auth(&owner)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+    }
+    assert!(peer.until_where(QUIET, move_related).await.is_none());
+
+    let moved_out = post_json(&client, base, &path, &owner, json!({"projectId":null})).await;
+    assert_eq!(moved_out["moved"], true);
+    assert!(moved_out["session"]["projectPath"].is_null());
+    let event = peer.until_where(WAIT, move_related).await.unwrap();
+    assert_eq!(event["type"], "chat.moved");
+    assert_eq!(
+        event["payload"],
+        json!({"fromProjectId":project_id,"toProjectId":null,
+        "projectId":null,"sessionId":id,"session":moved_out["session"]})
+    );
+    assert!(stranger.until_where(QUIET, move_related).await.is_none());
+}
+
+#[tokio::test]
 async fn project_activity_reaches_only_current_members_through_the_binary() {
     let gateway = Gateway::start();
     let client = http_client();

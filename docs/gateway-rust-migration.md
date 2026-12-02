@@ -1,5 +1,25 @@
 # Gateway migration to Rust
 
+## Chat lifecycle WebSocket evidence — 2026-12-02
+
+Two tests against the composed Rust binary exercise chat creation, rename,
+archive, deletion and moves between personal and project chats. They check that
+project activity precedes chat creation or move, owners receive the committed
+payloads, and other accounts receive no chat events. A no-op move, a foreign
+target and a malformed target produce no move or activity event. The session
+routes use explicit event names with the same wire format and delivery rules.
+The inventory records `chat.archived`, `chat.deleted` and `chat.moved` as native
+and tested, bringing the total to 327 of 671 entries (48.73%). All 16 composed
+WebSocket tests passed.
+
+The translated contract run's eight failures came from three fixtures that
+predated the current TypeScript references. Project cases missed the preceding
+activity frame. Chat-loop cases used earlier continuation defaults, checks or
+instructions. All 59 original reference tests and all 58 refreshed translated
+cases passed. The translated cases execute the TypeScript reference and check
+its observations in Rust. The refreshed fixtures carry no coverage promotion in
+the governed component ledger.
+
 ## Composed WebSocket evidence — 2026-12-02
 
 Five WebSocket inventory entries now cite black-box tests on the production

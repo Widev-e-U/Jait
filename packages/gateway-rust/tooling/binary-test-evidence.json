@@ -3069,6 +3069,36 @@
     },
     {
       "direction": "server-to-client-candidate",
+      "type": "chat.archived",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "chat_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "chat.deleted",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "chat_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "chat.moved",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "chat_move_broadcasts_only_after_valid_changes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
       "type": "chat.created",
       "tests": [
         {

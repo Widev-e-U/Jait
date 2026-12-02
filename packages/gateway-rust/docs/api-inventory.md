@@ -13,14 +13,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "mounted-incomplete": 18,
   "native-untested": 19,
   "nativeRouteReferencePct": 61.3,
-  "nativeTested": 324,
+  "nativeTested": 327,
   "nativeTestedDenominator": 671,
-  "nativeTestedPct": 48.29,
+  "nativeTestedPct": 48.73,
   "wsTotal": 164,
   "wsUpgrades": 6,
   "wsInbound": 44,
   "wsOutboundCandidates": 114,
-  "wsWithoutDirectionalRustReference": 67,
+  "wsWithoutDirectionalRustReference": 65,
   "clientPathCandidates": 269,
   "clientOnlyRoutes": 6,
   "rustOnlyRoutes": 18,
@@ -35,9 +35,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 183
   },
   "wsRustStatus": {
-    "native-tested": 50,
-    "native-untested": 47,
-    "missing": 67
+    "native-tested": 53,
+    "native-untested": 46,
+    "missing": 65
   },
   "serviceRustStatus": {
     "native-tested": 3,
@@ -1014,11 +1014,11 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `browser.intervention` — missing — no binary test — clientOnly
 - server-to-client-candidate: `browser.session` — missing — no binary test — clientOnly
 - server-to-client-candidate: `browser.updated` — missing — no binary test
-- server-to-client-candidate: `chat.archived` — missing — no binary test
+- server-to-client-candidate: `chat.archived` — native-tested — `tests/binary_ws_messages.rs::chat_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`
 - server-to-client-candidate: `chat.completed` — native-untested — no binary test
 - server-to-client-candidate: `chat.created` — native-tested — `tests/binary_project_repository_assignment.rs::project_created_events_follow_commit_and_are_owner_scoped`
-- server-to-client-candidate: `chat.deleted` — missing — no binary test
-- server-to-client-candidate: `chat.moved` — native-untested — no binary test
+- server-to-client-candidate: `chat.deleted` — native-tested — `tests/binary_ws_messages.rs::chat_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`
+- server-to-client-candidate: `chat.moved` — native-tested — `tests/binary_ws_messages.rs::chat_move_broadcasts_only_after_valid_changes_through_the_binary`
 - server-to-client-candidate: `chat.notification-read` — native-untested — no binary test
 - server-to-client-candidate: `chat.restored` — missing — no binary test
 - server-to-client-candidate: `chat.updated` — native-tested — `tests/binary_state_consent.rs::session_events_reach_only_the_owner_through_the_binary`

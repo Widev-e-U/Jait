@@ -6644,7 +6644,8 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_session_routes.rs",
         "packages/gateway-rust/tests/binary_sessions_projects.rs",
-        "packages/gateway-rust/tests/binary_state_consent.rs"
+        "packages/gateway-rust/tests/binary_state_consent.rs",
+        "packages/gateway-rust/tests/binary_ws_messages.rs"
       ],
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"
@@ -6850,7 +6851,8 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_move_trust.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
-        "packages/gateway-rust/tests/binary_tool_policy.rs"
+        "packages/gateway-rust/tests/binary_tool_policy.rs",
+        "packages/gateway-rust/tests/binary_ws_messages.rs"
       ],
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"

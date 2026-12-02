@@ -7,14 +7,14 @@
     "mounted-incomplete": 18,
     "native-untested": 19,
     "nativeRouteReferencePct": 61.3,
-    "nativeTested": 324,
+    "nativeTested": 327,
     "nativeTestedDenominator": 671,
-    "nativeTestedPct": 48.29,
+    "nativeTestedPct": 48.73,
     "wsTotal": 164,
     "wsUpgrades": 6,
     "wsInbound": 44,
     "wsOutboundCandidates": 114,
-    "wsWithoutDirectionalRustReference": 67,
+    "wsWithoutDirectionalRustReference": 65,
     "clientPathCandidates": 269,
     "clientOnlyRoutes": 6,
     "rustOnlyRoutes": 18,
@@ -29,9 +29,9 @@
       "missing": 183
     },
     "wsRustStatus": {
-      "native-tested": 50,
-      "native-untested": 47,
-      "missing": 67
+      "native-tested": 53,
+      "native-untested": 46,
+      "missing": 65
     },
     "serviceRustStatus": {
       "native-tested": 3,
@@ -7692,10 +7692,15 @@
     {
       "type": "chat.archived",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "chat_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "chat.completed",
@@ -7721,18 +7726,28 @@
     {
       "type": "chat.deleted",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "chat_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "chat.moved",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "chat_move_broadcasts_only_after_valid_changes_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "chat.notification-read",

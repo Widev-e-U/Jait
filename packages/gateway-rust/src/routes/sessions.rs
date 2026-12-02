@@ -118,7 +118,7 @@ impl SessionRoutes {
     fn event(&self, user: &str, event: &str, data: Value, now: &str) {
         self.runtime.broadcast(
             user,
-            json!({"type":format!("chat.{event}"),"sessionId":"","timestamp":now,"payload":data}),
+            json!({"type":event,"sessionId":"","timestamp":now,"payload":data}),
         );
     }
 }
@@ -349,7 +349,7 @@ fn dispatch(
         }
         state.event(
             &user.id,
-            "created",
+            "chat.created",
             json!({"projectId":s.project_id,"session":s}),
             &now,
         );
@@ -494,7 +494,7 @@ fn dispatch(
             let updated = sessions.get(&id, owner)?;
             state.event(
                 &user.id,
-                "updated",
+                "chat.updated",
                 json!({"projectId":session.project_id,"session":updated}),
                 &now,
             );
@@ -512,7 +512,7 @@ fn dispatch(
             sessions.mark_viewed(&id, owner, body["lastActiveAt"].as_str())?;
             let updated = sessions.get(&id, owner)?;
             if updated.as_ref().and_then(|v| v.viewed_at.as_ref()) != session.viewed_at.as_ref() {
-                state.event(&user.id, "updated", json!({"session":updated}), &now);
+                state.event(&user.id, "chat.updated", json!({"session":updated}), &now);
             }
             response(200, json!({"ok":true,"session":updated}))
         }
@@ -521,7 +521,7 @@ fn dispatch(
             new_audit(db, &now, &id, "delete")?;
             state.event(
                 &user.id,
-                "deleted",
+                "chat.deleted",
                 json!({"projectId":session.project_id,"sessionId":id}),
                 &now,
             );
@@ -532,7 +532,7 @@ fn dispatch(
             state.runtime.hook("session.end", json!({"sessionId":id}));
             state.event(
                 &user.id,
-                "archived",
+                "chat.archived",
                 json!({"projectId":session.project_id,"sessionId":id}),
                 &now,
             );
@@ -570,7 +570,7 @@ fn dispatch(
                 projects.touch_and_publish(target, state.project_activity.as_ref())?;
             }
             new_audit(db, &now, &id, "move")?;
-            state.event(&user.id,"moved",json!({"fromProjectId":from,"toProjectId":target,"projectId":target,"sessionId":id,"session":updated}),&now);
+            state.event(&user.id,"chat.moved",json!({"fromProjectId":from,"toProjectId":target,"projectId":target,"sessionId":id,"session":updated}),&now);
             response(
                 200,
                 json!({"ok":true,"moved":true,"session":updated,"fromProjectId":from,"toProjectId":target}),
