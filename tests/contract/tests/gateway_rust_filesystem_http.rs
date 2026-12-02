@@ -106,6 +106,29 @@ async fn scenario(mut input: Value, prepare: impl FnOnce(&std::path::Path)) -> V
     .await
     .unwrap();
     let mut expected = expected.unwrap()[0].clone();
+    for response in expected["results"].as_array_mut().unwrap() {
+        let body = &mut response["body"];
+        if body["error"] != "BROWSE_FAILED" {
+            continue;
+        }
+        // Bun can report statx for the same metadata lookup that Rust labels stat.
+        // Compare the status, errno, description and requested path exactly.
+        if let Some(message) = body["message"].as_str().and_then(|message| {
+            [
+                "ENOENT: no such file or directory, ",
+                "ENOTDIR: not a directory, ",
+            ]
+            .into_iter()
+            .find_map(|prefix| {
+                message
+                    .strip_prefix(prefix)?
+                    .strip_prefix("statx '")
+                    .map(|path| format!("{prefix}stat '{path}"))
+            })
+        }) {
+            body["message"] = json!(message);
+        }
+    }
     if input["ws"] == false {
         // Node's optional-adapter fixture falls back to local browsing for remote IDs.
         // Production supplies a control plane; Rust intentionally fails closed in this
