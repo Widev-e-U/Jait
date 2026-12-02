@@ -3278,6 +3278,56 @@
           "name": "credential_issuance_and_revocation_are_owner_scoped"
         }
       ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "ui.state",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "browser_state_persists_and_only_syncs_other_bound_sockets"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "ui.full-state",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "subscribe_hydrates_only_owned_session_and_project_state"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "node.updated",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "paired_node_hello_reserves_names_and_fences_replacement_teardown"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "node.update-request",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "node_update_apply_checks_authority_and_correlates_replies_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "node.update-response",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "node_update_apply_checks_authority_and_correlates_replies_through_the_binary"
+        }
+      ]
     }
   ],
   "services": [

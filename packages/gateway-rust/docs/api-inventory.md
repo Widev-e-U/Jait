@@ -13,9 +13,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "mounted-incomplete": 18,
   "native-untested": 19,
   "nativeRouteReferencePct": 61.3,
-  "nativeTested": 319,
+  "nativeTested": 324,
   "nativeTestedDenominator": 671,
-  "nativeTestedPct": 47.54,
+  "nativeTestedPct": 48.29,
   "wsTotal": 164,
   "wsUpgrades": 6,
   "wsInbound": 44,
@@ -35,8 +35,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 183
   },
   "wsRustStatus": {
-    "native-tested": 45,
-    "native-untested": 52,
+    "native-tested": 50,
+    "native-untested": 47,
     "missing": 67
   },
   "serviceRustStatus": {
@@ -976,7 +976,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - client-to-server-candidate: `messenger.register` — missing — no binary test
 - client-to-server-candidate: `messenger.result` — missing — no binary test
 - client-to-server-candidate: `node.hello` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
-- client-to-server-candidate: `node.update-response` — native-untested — no binary test
+- client-to-server-candidate: `node.update-response` — native-tested — `tests/binary_ws_messages.rs::node_update_apply_checks_authority_and_correlates_replies_through_the_binary`
 - client-to-server-candidate: `nodes.forget` — native-tested — `tests/binary_ws_messages.rs::node_grants_over_ws_are_owner_scoped_through_the_binary`
 - client-to-server-candidate: `nodes.get` — native-tested — `tests/binary_ws_messages.rs::node_grants_over_ws_are_owner_scoped_through_the_binary`
 - client-to-server-candidate: `nodes.list` — native-tested — `tests/binary_ws_messages.rs::node_grants_over_ws_are_owner_scoped_through_the_binary`
@@ -1003,7 +1003,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - client-to-server-candidate: `tool.background-complete` — missing — no binary test
 - client-to-server-candidate: `tool.op-output` — missing — no binary test
 - client-to-server-candidate: `tool.op-response` — missing — no binary test
-- client-to-server-candidate: `ui.state` — native-untested — no binary test
+- client-to-server-candidate: `ui.state` — native-tested — `tests/binary_ws_messages.rs::browser_state_persists_and_only_syncs_other_bound_sockets`
 - server-to-client-candidate: `agent.halted` — native-tested — `tests/binary_misc_routes.rs::agent_control_reports_unavailable_stop_and_isolates_owners`
 - server-to-client-candidate: `alarm.schedule` — native-untested — no binary test
 - server-to-client-candidate: `attention.cleared` — native-untested — no binary test
@@ -1045,9 +1045,9 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `node.hello` — native-untested — no binary test
 - server-to-client-candidate: `node.registration` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - server-to-client-candidate: `node.registry` — missing — no binary test
-- server-to-client-candidate: `node.update-request` — native-untested — no binary test
+- server-to-client-candidate: `node.update-request` — native-tested — `tests/binary_ws_messages.rs::node_update_apply_checks_authority_and_correlates_replies_through_the_binary`
 - server-to-client-candidate: `node.update-response` — missing — no binary test
-- server-to-client-candidate: `node.updated` — native-untested — no binary test
+- server-to-client-candidate: `node.updated` — native-tested — `tests/binary_ws_messages.rs::paired_node_hello_reserves_names_and_fences_replacement_teardown`
 - server-to-client-candidate: `nodes.permissions` — native-tested — `tests/binary_ws_messages.rs::node_grants_over_ws_are_owner_scoped_through_the_binary`
 - server-to-client-candidate: `notification` — native-untested — no binary test
 - server-to-client-candidate: `notification.cleared` — missing — no binary test
@@ -1113,7 +1113,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `turn.completed` — native-untested — no binary test
 - server-to-client-candidate: `turn.started` — native-untested — no binary test
 - server-to-client-candidate: `ui.command` — missing — no binary test
-- server-to-client-candidate: `ui.full-state` — native-untested — no binary test
+- server-to-client-candidate: `ui.full-state` — native-tested — `tests/binary_ws_messages.rs::subscribe_hydrates_only_owned_session_and_project_state`
 - server-to-client-candidate: `ui.state-sync` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
 - server-to-client-candidate: `user-question.pending-snapshot` — native-untested — no binary test
 - server-to-client-candidate: `user-question.requested` — native-untested — no binary test

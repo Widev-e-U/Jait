@@ -1,5 +1,24 @@
 # Gateway migration to Rust
 
+## Composed WebSocket evidence — 2026-12-02
+
+Five WebSocket inventory entries now cite black-box tests on the production
+binary. `ui.state` persists updates and scopes fan-out to bound peers.
+`ui.full-state` hydrates a subscriber with owned session and project state.
+`node.updated` carries the registered node's identity and capabilities. The
+`node.update-request` and `node.update-response` tests exercise targeted dispatch,
+response correlation, grant revocation and rejection of replies from the wrong
+socket. The API inventory records 324 of 671 entries as native and tested
+(48.29%).
+
+The frozen `4136a707` suite passed 2,997 tests with four ignored, including
+all four tests cited for these frames. Strict Clippy passed on the same Rust
+source. The governed contract audit with current evidence still fails with 20
+unmapped TypeScript files and zero verified declarations. A disposable inventory
+recapture found 11 new test files and nine new runtime files, plus seven changed
+test files and 33 changed runtime files. This checkpoint leaves the governed
+coverage claims pending fresh supporting evidence.
+
 ## Paired project root status in collections — 2026-12-02
 
 Project list and search now probe owned remote roots after their SQLite read

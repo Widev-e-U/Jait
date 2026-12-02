@@ -7,9 +7,9 @@
     "mounted-incomplete": 18,
     "native-untested": 19,
     "nativeRouteReferencePct": 61.3,
-    "nativeTested": 319,
+    "nativeTested": 324,
     "nativeTestedDenominator": 671,
-    "nativeTestedPct": 47.54,
+    "nativeTestedPct": 48.29,
     "wsTotal": 164,
     "wsUpgrades": 6,
     "wsInbound": 44,
@@ -29,8 +29,8 @@
       "missing": 183
     },
     "wsRustStatus": {
-      "native-tested": 45,
-      "native-untested": 52,
+      "native-tested": 50,
+      "native-untested": 47,
       "missing": 67
     },
     "serviceRustStatus": {
@@ -7311,9 +7311,14 @@
       "type": "node.update-response",
       "direction": "client-to-server-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "node_update_apply_checks_authority_and_correlates_replies_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "nodes.forget",
@@ -7582,9 +7587,14 @@
       "type": "ui.state",
       "direction": "client-to-server-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "browser_state_persists_and_only_syncs_other_bound_sockets"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "agent.halted",
@@ -7997,9 +8007,14 @@
       "type": "node.update-request",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "node_update_apply_checks_authority_and_correlates_replies_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "node.update-response",
@@ -8013,9 +8028,14 @@
       "type": "node.updated",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "paired_node_hello_reserves_names_and_fences_replacement_teardown"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "nodes.permissions",
@@ -8626,9 +8646,14 @@
       "type": "ui.full-state",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "subscribe_hydrates_only_owned_session_and_project_state"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "ui.state-sync",
