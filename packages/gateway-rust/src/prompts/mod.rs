@@ -525,21 +525,20 @@ mod tests {
     }
 
     #[test]
-    fn lite_external_section_ends_with_live_browser_and_openui_text() {
+    fn external_provider_sections_match_the_reference_structure() {
+        let artifacts = shared("PROJECT_ARTIFACT_INSTRUCTIONS").expect("shared project artifacts");
         let live = shared("LIVE_BROWSER_UPDATE_INSTRUCTIONS").expect("shared live-browser text");
         let openui = shared("OPENUI_INSTRUCTIONS").expect("shared openUI text");
         let lite = shared("JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE").expect("shared lite text");
         assert!(
-            lite.ends_with(&format!("\n{live}\n{openui}")),
-            "LITE section must end with the live-browser paragraph and the openUI block"
+            lite.ends_with(&format!("\n{artifacts}\n{live}\n{openui}")),
+            "lite external section must end with the artifacts, live-browser, and OpenUI blocks"
         );
-        // The TS parity contract: the lite variant appends both sections,
-        // while the full variant ends at its "blocking condition" sentence and does not.
+
         let full = shared("JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS").expect("shared full text");
         assert!(
-            !full.ends_with(openui),
-            "full external section must not append the openUI block"
+            !full.contains(live) && !full.contains(openui),
+            "full external section must omit the live-browser and OpenUI blocks"
         );
-        assert!(lite.len() < full.len());
     }
 }
