@@ -130,7 +130,16 @@ test('a plugin that registers itself with a prefix is a cycle and throws', () =>
 
 test('the reviewed tables cover every route and registration in the real gateway source', () => {
   const routes = gatewayRoutes(walkGatewaySource(gatewaySrc));
-  assert.equal(routes.length, 462);
+  assert.equal(routes.length, 467);
+  for (const [method, path] of [
+    ['GET', '/api/plan-runs/:runId/integration'],
+    ['POST', '/api/plan-runs/:runId/apply'],
+    ['POST', '/api/plan-runs/:runId/cleanup'],
+    ['GET', '/api/plan-templates'],
+    ['POST', '/api/plan-templates/:id/instantiate'],
+  ]) {
+    assert.deepEqual(routes.find((route) => route.method === method && route.path === path)?.files, ['routes/plan-runs.ts']);
+  }
   const teams = routes.find((route) => route.method === 'POST' && route.path === '/api/messages');
   assert.deepEqual(teams?.files, ['channels/msteams/connector.ts']);
   const loopChecks = routes.find((route) => route.method === 'PUT' && route.path === '/api/sessions/:sessionId/loop/checks');

@@ -154,6 +154,8 @@ const TIMER_SITES = [
   { key: 'services/messenger-service.ts|Connection.start', services: ['messengerConnection'] },
   { key: 'services/messenger-service.ts|Connection.startPresenceTimer', services: ['messengerPresence'] },
   { key: 'services/orchestration/orchestrator.ts|OrchestrationService.startStandby', services: ['orchestratorStandby'] },
+  { key: 'services/orchestration/orchestrator.ts|OrchestrationService.startSweep', services: ['orchestratorWorktreeSweep'] },
+  { key: 'services/orchestration/orchestrator.ts|OrchestrationService.startHeartbeat', services: ['orchestratorLeaseHeartbeat'] },
   { key: 'services/provider-updates.ts|ProviderUpdateService.start', services: ['providerUpdateChecks'] },
   { key: 'services/thread-review-sync.ts|ThreadReviewSyncService.start', services: ['threadReviewSync'] },
   { key: 'ws.ts|WsControlPlane.start', services: ['wsHub'] },
@@ -225,6 +227,8 @@ export const SERVICES = {
   messengerConnection: { kind: 'service', hint: /messenger.*(sync|reconnect)|matrix.*(sync|reconnect)/i },
   messengerPresence: { kind: 'service', hint: /presence/i },
   orchestratorStandby: { kind: 'service', hint: /standby/i },
+  orchestratorWorktreeSweep: { kind: 'service', hint: /sweep_worktrees|worktree_sweep/i },
+  orchestratorLeaseHeartbeat: { kind: 'service', hint: /lease_heartbeat|heartbeat.*lease/i },
   providerUpdateChecks: { kind: 'service', hint: /provider_update|update_check/i },
   teamsReauthFlowPoll: { kind: 'flow-poll', hint: /reauth/i },
 };

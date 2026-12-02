@@ -6,33 +6,33 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 
 ```json
 {
-  "httpTotal": 468,
+  "httpTotal": 473,
   "mounted-fail-closed": 131,
   "native-tested": 271,
-  "missing": 29,
+  "missing": 34,
   "mounted-incomplete": 18,
   "native-untested": 19,
-  "nativeRouteReferencePct": 62,
+  "nativeRouteReferencePct": 61.3,
   "nativeTested": 319,
-  "nativeTestedDenominator": 664,
-  "nativeTestedPct": 48.04,
+  "nativeTestedDenominator": 671,
+  "nativeTestedPct": 47.54,
   "wsTotal": 164,
   "wsUpgrades": 6,
   "wsInbound": 44,
   "wsOutboundCandidates": 114,
   "wsWithoutDirectionalRustReference": 67,
-  "clientPathCandidates": 264,
+  "clientPathCandidates": 269,
   "clientOnlyRoutes": 6,
   "rustOnlyRoutes": 18,
-  "clientRequestCalls": 401,
+  "clientRequestCalls": 406,
   "clientNonLiteralRequestCalls": 89,
   "clientReviewedRequestSites": 74,
-  "backgroundServices": 32,
-  "backgroundServicesMissing": 29,
+  "backgroundServices": 34,
+  "backgroundServicesMissing": 31,
   "httpRustStatus": {
     "native-tested": 271,
     "native-untested": 19,
-    "missing": 178
+    "missing": 183
   },
   "wsRustStatus": {
     "native-tested": 45,
@@ -42,7 +42,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "serviceRustStatus": {
     "native-tested": 3,
     "native-untested": 0,
-    "missing": 29
+    "missing": 31
   }
 }
 ```
@@ -161,7 +161,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/persona-agents` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | GET | `/api/plan-runs` | missing | mounted-incomplete |  | routes/plan-runs.ts |
 | GET | `/api/plan-runs/:runId` | missing | mounted-incomplete |  | routes/plan-runs.ts |
+| GET | `/api/plan-runs/:runId/integration` | missing | missing |  | routes/plan-runs.ts |
 | GET | `/api/plan-runs/:runId/tasks/:taskId/attempts` | native-tested | native-tested | `tests/binary_plans_routes.rs::persisted_plan_runs_and_attempts_are_projected_for_the_owner` | routes/plan-runs.ts |
+| GET | `/api/plan-templates` | missing | missing |  | routes/plan-runs.ts |
 | GET | `/api/plans/:id` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
 | GET | `/api/plugins` | missing | mounted-fail-closed |  | routes/plugins.ts |
 | GET | `/api/plugins/:id` | missing | mounted-fail-closed |  | routes/plugins.ts |
@@ -376,8 +378,11 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/network/ssh/enable` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/network.ts |
 | POST | `/api/network/ssh/test` | missing | missing |  | routes/network.ts |
 | POST | `/api/nodes/:id/credential` | native-tested | native-tested | `tests/binary_misc_routes.rs::node_credentials_enforce_ownership_and_revocation_through_binary` | server.ts |
+| POST | `/api/plan-runs/:runId/apply` | missing | missing |  | routes/plan-runs.ts |
 | POST | `/api/plan-runs/:runId/cancel` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary` | routes/plan-runs.ts |
+| POST | `/api/plan-runs/:runId/cleanup` | missing | missing |  | routes/plan-runs.ts |
 | POST | `/api/plan-runs/:runId/resume` | missing | mounted-incomplete |  | routes/plan-runs.ts |
+| POST | `/api/plan-templates/:id/instantiate` | missing | missing |  | routes/plan-runs.ts |
 | POST | `/api/plans/:id/generate` | missing | mounted-fail-closed |  | routes/plans.ts |
 | POST | `/api/plans/:id/runs` | missing | mounted-incomplete |  | routes/plan-runs.ts |
 | POST | `/api/plans/:id/start` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
@@ -524,36 +529,38 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 
 The background scan in tooling/services-inventory.mjs reviews composition and readiness starts, delegated listeners and connectors, intervals, self re-arming timers, and loops that are infinite or check for cancellation or closure. Per-request and per-tool sites appear under reviewed timers and loops. Reviewed Rust composition points establish that a service runs. A mapped test must observe the service in the production binary. Keyword hints carry no coverage credit.
 
-- `primaryLink` (service) — missing; Rust keyword hint present; Node: index.ts:177 primaryLink.start, index.ts:1595 primaryLink.start
+- `primaryLink` (service) — missing; Rust keyword hint present; Node: index.ts:177 primaryLink.start, index.ts:1606 primaryLink.start
 - `threadRestartRecovery` (boot-task) — missing; Rust keyword hint present; Node: index.ts:211 threadService.queueRestartRecovery
 - `emailInboxRefresh` (service) — missing; Rust keyword hint present; Node: index.ts:230 emailService.startInboxRefresh, services/email/service.ts:73 setInterval
 - `projectWatcher` (service) — missing; Rust keyword hint present; Node: index.ts:379 projectWatcher.watch
-- `scheduler` (service) — native-tested; Rust keyword hint present; Node: index.ts:877 scheduler.start, scheduler/service.ts:280 setInterval; Rust: runtime/application.rs; tests: tests/binary_jobs_routes.rs::jobs_routes_through_the_binary
+- `scheduler` (service) — native-tested; Rust keyword hint present; Node: index.ts:885 scheduler.start, scheduler/service.ts:280 setInterval; Rust: runtime/application.rs; tests: tests/binary_jobs_routes.rs::jobs_routes_through_the_binary
 - `meetingJobs` (service) — native-tested; Rust keyword hint present; Node: routes/meeting-recordings.ts:48 jobs.start; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary
-- `planRunRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: server.ts:397 orchestration.recoverAfterRestart; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary
+- `planRunRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: server.ts:424 orchestration.recoverAfterRestart; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary
 - `teamChatRecovery` (service) — missing; Rust keyword hint absent; Node: routes/team-chat.ts:139 service.recover
 - `chatLoopRecovery` (service) — missing; Rust keyword hint absent; Node: routes/chat.ts:2977 wakeLoop
-- `threadReviewSync` (service) — missing; Rust keyword hint present; Node: index.ts:878 threadReviewSync.start, services/thread-review-sync.ts:37 setInterval
-- `wsHub` (service) — missing; Rust keyword hint present; Node: index.ts:1546 ws.start, ws.ts:273 setInterval
-- `databaseRetention` (service) — missing; Rust keyword hint present; Node: index.ts:1568 databaseRetention.start, services/database-retention.ts:623 setTimeout
-- `diskJanitor` (service) — missing; Rust keyword hint present; Node: index.ts:1569 diskJanitor.start, services/disk-janitor.ts:291 setTimeout
-- `sandboxMaintenance` (service) — missing; Rust keyword hint absent; Node: index.ts:1573 jaitProvider.startSandboxMaintenance, providers/jait-provider.ts:194 setInterval
-- `channelAutoStart` (service) — missing; Rust keyword hint present; Node: index.ts:1583 channelManager.startEnabled
-- `mcpConfiguredConnections` (service) — missing; Rust keyword hint present; Node: index.ts:1188 mcpManager.connectAll
-- `pluginBootstrap` (boot-task) — missing; Rust keyword hint present; Node: index.ts:1148 pluginManager.syncAndLoad
-- `graphifyBootstrap` (boot-task) — missing; Rust keyword hint absent; Node: index.ts:1564 ensureGraphifyRuntime
-- `terminalReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1600 setInterval
-- `browserReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1665 setInterval
+- `threadReviewSync` (service) — missing; Rust keyword hint present; Node: index.ts:886 threadReviewSync.start, services/thread-review-sync.ts:37 setInterval
+- `wsHub` (service) — missing; Rust keyword hint present; Node: index.ts:1557 ws.start, ws.ts:273 setInterval
+- `databaseRetention` (service) — missing; Rust keyword hint present; Node: index.ts:1579 databaseRetention.start, services/database-retention.ts:623 setTimeout
+- `diskJanitor` (service) — missing; Rust keyword hint present; Node: index.ts:1580 diskJanitor.start, services/disk-janitor.ts:291 setTimeout
+- `sandboxMaintenance` (service) — missing; Rust keyword hint absent; Node: index.ts:1584 jaitProvider.startSandboxMaintenance, providers/jait-provider.ts:194 setInterval
+- `channelAutoStart` (service) — missing; Rust keyword hint present; Node: index.ts:1594 channelManager.startEnabled
+- `mcpConfiguredConnections` (service) — missing; Rust keyword hint present; Node: index.ts:1196 mcpManager.connectAll
+- `pluginBootstrap` (boot-task) — missing; Rust keyword hint present; Node: index.ts:1156 pluginManager.syncAndLoad
+- `graphifyBootstrap` (boot-task) — missing; Rust keyword hint absent; Node: index.ts:1575 ensureGraphifyRuntime
+- `terminalReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1611 setInterval
+- `browserReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1676 setInterval
 - `cliSessionIdleReaper` (service) — missing; Rust keyword hint present; Node: providers/session-idle.ts:33 setInterval
 - `browserDevtoolsGrantCleanup` (service) — missing; Rust keyword hint present; Node: routes/browser-devtools.ts:36 setInterval
 - `threadRecoverySweep` (service) — missing; Rust keyword hint present; Node: routes/threads.ts:297 setInterval
 - `teamsReauthFlowPoll` (flow-poll) — missing; Rust keyword hint present; Node: services/bridge-reauth.ts:111 setInterval
 - `messengerConnection` (service) — missing; Rust keyword hint present; Node: services/messenger-service.ts:881 setTimeout, routes/messenger.ts:100 messenger.restore
 - `messengerPresence` (service) — missing; Rust keyword hint present; Node: services/messenger-service.ts:1488 setInterval
-- `orchestratorStandby` (service) — missing; Rust keyword hint absent; Node: services/orchestration/orchestrator.ts:626 setInterval
+- `orchestratorStandby` (service) — missing; Rust keyword hint absent; Node: services/orchestration/orchestrator.ts:961 setInterval
+- `orchestratorWorktreeSweep` (service) — missing; Rust keyword hint absent; Node: services/orchestration/orchestrator.ts:832 setInterval
+- `orchestratorLeaseHeartbeat` (service) — missing; Rust keyword hint absent; Node: services/orchestration/orchestrator.ts:907 setInterval
 - `providerUpdateChecks` (service) — missing; Rust keyword hint present; Node: services/provider-updates.ts:93 setInterval
 - `telegramLongPolling` (service) — missing; Rust keyword hint present; Node: channels/telegram/connector.ts:453 for (!signal.aborted), channels/telegram/connector.ts:726 while (!signal.aborted)
-- `browserSandboxBootCleanup` (boot-task) — missing; Rust keyword hint absent; Node: index.ts:1574 browserSandboxManager.cleanupBrowserSandboxes
+- `browserSandboxBootCleanup` (boot-task) — missing; Rust keyword hint absent; Node: index.ts:1585 browserSandboxManager.cleanupBrowserSandboxes
 - `teamsWebhookListener` (service) — missing; Rust keyword hint present; Node: channels/msteams/connector.ts:371 server.listen
 - `whatsappConnection` (service) — missing; Rust keyword hint present; Node: channels/whatsapp/connector.ts:169 this.buildSocket
 
@@ -581,7 +588,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `services/subscription-usage-fetchers.ts|fetchOllamaSettingsUsage` — services/subscription-usage-fetchers.ts:84 while (true) — reads one HTTP response body
 - `tools/agent-loop.ts|parseOllamaStream` — tools/agent-loop.ts:1427 while (true) — parses one provider stream
 - `tools/agent-loop.ts|parseOpenAIStream` — tools/agent-loop.ts:1856 while (true) — parses one provider stream
-- `index.ts|main.reapBrowserResources` — index.ts:1652 browserSandboxManager.cleanupBrowserSandboxes — work already counted by the browser reaper timer
+- `index.ts|main.reapBrowserResources` — index.ts:1663 browserSandboxManager.cleanupBrowserSandboxes — work already counted by the browser reaper timer
 
 ## Client path candidates (heuristic)
 
@@ -684,9 +691,14 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/persona-agents/{}` — DELETE /api/persona-agents/:id, PUT /api/persona-agents/:id — apps/web/src/lib/agents-api.ts
 - `/api/plan-runs` — GET /api/plan-runs — apps/web/src/lib/agents-api.ts
 - `/api/plan-runs/{}` — GET /api/plan-runs/:runId — apps/web/src/lib/agents-api.ts
+- `/api/plan-runs/{}/apply` — POST /api/plan-runs/:runId/apply — apps/web/src/lib/agents-api.ts
 - `/api/plan-runs/{}/cancel` — POST /api/plan-runs/:runId/cancel — apps/web/src/lib/agents-api.ts
+- `/api/plan-runs/{}/cleanup` — POST /api/plan-runs/:runId/cleanup — apps/web/src/lib/agents-api.ts
+- `/api/plan-runs/{}/integration` — GET /api/plan-runs/:runId/integration — apps/web/src/lib/agents-api.ts
 - `/api/plan-runs/{}/resume` — POST /api/plan-runs/:runId/resume — apps/web/src/lib/agents-api.ts
 - `/api/plan-runs/{}/tasks/{}/attempts` — GET /api/plan-runs/:runId/tasks/:taskId/attempts — apps/web/src/lib/agents-api.ts
+- `/api/plan-templates` — GET /api/plan-templates — apps/web/src/lib/agents-api.ts
+- `/api/plan-templates/{}/instantiate` — POST /api/plan-templates/:id/instantiate — apps/web/src/lib/agents-api.ts
 - `/api/plans/{}` — DELETE /api/plans/:id, GET /api/plans/:id, PATCH /api/plans/:id — apps/web/src/lib/agents-api.ts
 - `/api/plans/{}/generate` — POST /api/plans/:id/generate — apps/web/src/lib/agents-api.ts
 - `/api/plans/{}/runs` — POST /api/plans/:id/runs — apps/web/src/lib/agents-api.ts

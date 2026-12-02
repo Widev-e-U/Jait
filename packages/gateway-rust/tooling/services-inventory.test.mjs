@@ -36,7 +36,10 @@ test('finds setInterval, self re-arming timers, literal loops and index.ts start
 
 test('the reviewed inventory covers every background site in the real gateway source', () => {
   const { services, excluded } = backgroundInventory(walkGatewaySource(gatewaySrc));
-  assert.equal(services.length, 32);
+  assert.equal(services.length, 34);
+  for (const name of ['orchestratorWorktreeSweep', 'orchestratorLeaseHeartbeat']) {
+    assert.match(services.find((service) => service.name === name).nodeSites[0], /^services\/orchestration\/orchestrator\.ts:\d+ setInterval$/);
+  }
   assert.deepEqual(services.find((s) => s.name === 'telegramLongPolling').nodeSites.map((site) => site.split(' ').at(1)), ['for', 'while']);
   assert.ok(services.find((s) => s.name === 'messengerConnection').nodeSites.some((site) => site.endsWith(' messenger.restore')));
   assert.match(services.find((s) => s.name === 'teamsWebhookListener').nodeSites[0], /^channels\/msteams\/connector\.ts:\d+ server\.listen$/);

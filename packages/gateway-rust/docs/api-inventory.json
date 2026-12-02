@@ -1,32 +1,32 @@
 {
   "summary": {
-    "httpTotal": 468,
+    "httpTotal": 473,
     "mounted-fail-closed": 131,
     "native-tested": 271,
-    "missing": 29,
+    "missing": 34,
     "mounted-incomplete": 18,
     "native-untested": 19,
-    "nativeRouteReferencePct": 62,
+    "nativeRouteReferencePct": 61.3,
     "nativeTested": 319,
-    "nativeTestedDenominator": 664,
-    "nativeTestedPct": 48.04,
+    "nativeTestedDenominator": 671,
+    "nativeTestedPct": 47.54,
     "wsTotal": 164,
     "wsUpgrades": 6,
     "wsInbound": 44,
     "wsOutboundCandidates": 114,
     "wsWithoutDirectionalRustReference": 67,
-    "clientPathCandidates": 264,
+    "clientPathCandidates": 269,
     "clientOnlyRoutes": 6,
     "rustOnlyRoutes": 18,
-    "clientRequestCalls": 401,
+    "clientRequestCalls": 406,
     "clientNonLiteralRequestCalls": 89,
     "clientReviewedRequestSites": 74,
-    "backgroundServices": 32,
-    "backgroundServicesMissing": 29,
+    "backgroundServices": 34,
+    "backgroundServicesMissing": 31,
     "httpRustStatus": {
       "native-tested": 271,
       "native-untested": 19,
-      "missing": 178
+      "missing": 183
     },
     "wsRustStatus": {
       "native-tested": 45,
@@ -36,7 +36,7 @@
     "serviceRustStatus": {
       "native-tested": 3,
       "native-untested": 0,
-      "missing": 29
+      "missing": 31
     }
   },
   "http": [
@@ -1707,6 +1707,17 @@
     },
     {
       "method": "GET",
+      "path": "/api/plan-runs/:runId/integration",
+      "nodeFiles": [
+        "routes/plan-runs.ts"
+      ],
+      "status": "missing",
+      "testPathReference": true,
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "method": "GET",
       "path": "/api/plan-runs/:runId/tasks/:taskId/attempts",
       "nodeFiles": [
         "routes/plan-runs.ts"
@@ -1721,6 +1732,17 @@
         }
       ],
       "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plan-templates",
+      "nodeFiles": [
+        "routes/plan-runs.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
     },
     {
       "method": "GET",
@@ -4998,6 +5020,17 @@
     },
     {
       "method": "POST",
+      "path": "/api/plan-runs/:runId/apply",
+      "nodeFiles": [
+        "routes/plan-runs.ts"
+      ],
+      "status": "missing",
+      "testPathReference": true,
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "method": "POST",
       "path": "/api/plan-runs/:runId/cancel",
       "nodeFiles": [
         "routes/plan-runs.ts"
@@ -5015,6 +5048,17 @@
     },
     {
       "method": "POST",
+      "path": "/api/plan-runs/:runId/cleanup",
+      "nodeFiles": [
+        "routes/plan-runs.ts"
+      ],
+      "status": "missing",
+      "testPathReference": true,
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "method": "POST",
       "path": "/api/plan-runs/:runId/resume",
       "nodeFiles": [
         "routes/plan-runs.ts"
@@ -5022,6 +5066,17 @@
       "status": "mounted-incomplete",
       "testPathReference": true,
       "rustFile": "routes/plan_runs.rs",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plan-templates/:id/instantiate",
+      "nodeFiles": [
+        "routes/plan-runs.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
       "binaryTests": [],
       "rustStatus": "missing"
     },
@@ -8693,7 +8748,7 @@
       "kind": "service",
       "nodeSites": [
         "index.ts:177 primaryLink.start",
-        "index.ts:1595 primaryLink.start"
+        "index.ts:1606 primaryLink.start"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -8738,7 +8793,7 @@
       "name": "scheduler",
       "kind": "service",
       "nodeSites": [
-        "index.ts:877 scheduler.start",
+        "index.ts:885 scheduler.start",
         "scheduler/service.ts:280 setInterval"
       ],
       "rustKeywordHint": true,
@@ -8773,7 +8828,7 @@
       "name": "planRunRecovery",
       "kind": "boot-task",
       "nodeSites": [
-        "server.ts:397 orchestration.recoverAfterRestart"
+        "server.ts:424 orchestration.recoverAfterRestart"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -8812,7 +8867,7 @@
       "name": "threadReviewSync",
       "kind": "service",
       "nodeSites": [
-        "index.ts:878 threadReviewSync.start",
+        "index.ts:886 threadReviewSync.start",
         "services/thread-review-sync.ts:37 setInterval"
       ],
       "rustKeywordHint": true,
@@ -8824,7 +8879,7 @@
       "name": "wsHub",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1546 ws.start",
+        "index.ts:1557 ws.start",
         "ws.ts:273 setInterval"
       ],
       "rustKeywordHint": true,
@@ -8836,7 +8891,7 @@
       "name": "databaseRetention",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1568 databaseRetention.start",
+        "index.ts:1579 databaseRetention.start",
         "services/database-retention.ts:623 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -8848,7 +8903,7 @@
       "name": "diskJanitor",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1569 diskJanitor.start",
+        "index.ts:1580 diskJanitor.start",
         "services/disk-janitor.ts:291 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -8860,7 +8915,7 @@
       "name": "sandboxMaintenance",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1573 jaitProvider.startSandboxMaintenance",
+        "index.ts:1584 jaitProvider.startSandboxMaintenance",
         "providers/jait-provider.ts:194 setInterval"
       ],
       "rustKeywordHint": false,
@@ -8872,7 +8927,7 @@
       "name": "channelAutoStart",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1583 channelManager.startEnabled"
+        "index.ts:1594 channelManager.startEnabled"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -8883,7 +8938,7 @@
       "name": "mcpConfiguredConnections",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1188 mcpManager.connectAll"
+        "index.ts:1196 mcpManager.connectAll"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -8894,7 +8949,7 @@
       "name": "pluginBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1148 pluginManager.syncAndLoad"
+        "index.ts:1156 pluginManager.syncAndLoad"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -8905,7 +8960,7 @@
       "name": "graphifyBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1564 ensureGraphifyRuntime"
+        "index.ts:1575 ensureGraphifyRuntime"
       ],
       "rustKeywordHint": false,
       "status": "missing",
@@ -8916,7 +8971,7 @@
       "name": "terminalReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1600 setInterval"
+        "index.ts:1611 setInterval"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -8927,7 +8982,7 @@
       "name": "browserReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1665 setInterval"
+        "index.ts:1676 setInterval"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -9005,7 +9060,29 @@
       "name": "orchestratorStandby",
       "kind": "service",
       "nodeSites": [
-        "services/orchestration/orchestrator.ts:626 setInterval"
+        "services/orchestration/orchestrator.ts:961 setInterval"
+      ],
+      "rustKeywordHint": false,
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "orchestratorWorktreeSweep",
+      "kind": "service",
+      "nodeSites": [
+        "services/orchestration/orchestrator.ts:832 setInterval"
+      ],
+      "rustKeywordHint": false,
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "orchestratorLeaseHeartbeat",
+      "kind": "service",
+      "nodeSites": [
+        "services/orchestration/orchestrator.ts:907 setInterval"
       ],
       "rustKeywordHint": false,
       "status": "missing",
@@ -9039,7 +9116,7 @@
       "name": "browserSandboxBootCleanup",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1574 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1585 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "rustKeywordHint": false,
       "status": "missing",
@@ -9235,7 +9312,7 @@
     {
       "key": "index.ts|main.reapBrowserResources",
       "sites": [
-        "index.ts:1652 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1663 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "reason": "work already counted by the browser reaper timer"
     }
@@ -10336,6 +10413,16 @@
       ]
     },
     {
+      "path": "/api/plan-runs/{}/apply",
+      "files": [
+        "apps/web/src/lib/agents-api.ts"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "POST /api/plan-runs/:runId/apply"
+      ]
+    },
+    {
       "path": "/api/plan-runs/{}/cancel",
       "files": [
         "apps/web/src/lib/agents-api.ts"
@@ -10343,6 +10430,26 @@
       "serverPathReference": true,
       "serverRoutes": [
         "POST /api/plan-runs/:runId/cancel"
+      ]
+    },
+    {
+      "path": "/api/plan-runs/{}/cleanup",
+      "files": [
+        "apps/web/src/lib/agents-api.ts"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "POST /api/plan-runs/:runId/cleanup"
+      ]
+    },
+    {
+      "path": "/api/plan-runs/{}/integration",
+      "files": [
+        "apps/web/src/lib/agents-api.ts"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "GET /api/plan-runs/:runId/integration"
       ]
     },
     {
@@ -10363,6 +10470,26 @@
       "serverPathReference": true,
       "serverRoutes": [
         "GET /api/plan-runs/:runId/tasks/:taskId/attempts"
+      ]
+    },
+    {
+      "path": "/api/plan-templates",
+      "files": [
+        "apps/web/src/lib/agents-api.ts"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "GET /api/plan-templates"
+      ]
+    },
+    {
+      "path": "/api/plan-templates/{}/instantiate",
+      "files": [
+        "apps/web/src/lib/agents-api.ts"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "POST /api/plan-templates/:id/instantiate"
       ]
     },
     {

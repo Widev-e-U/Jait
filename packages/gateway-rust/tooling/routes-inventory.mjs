@@ -55,7 +55,7 @@ export const ROUTE_SITES = [
   { key: 'routes/messenger.ts|registerMessengerRoutes', count: 17 },
   { key: 'routes/mobile.ts|registerMobileRoutes', count: 13 },
   { key: 'routes/network.ts|registerNetworkRoutes', count: 10 },
-  { key: 'routes/plan-runs.ts|registerPlanRunRoutes', count: 6 },
+  { key: 'routes/plan-runs.ts|registerPlanRunRoutes', count: 11 },
   { key: 'routes/plans.ts|registerPlanRoutes', count: 8 },
   { key: 'routes/plugins.ts|registerPluginRoutes', count: 8 },
   { key: 'routes/preview.ts|registerPreviewRoutes', count: 12 },
