@@ -550,18 +550,18 @@ describe('approval-pending tool card UI', () => {
 })
 
 describe('formatMcpHeaderText', () => {
-  it('does not duplicate the MCP title when the invocation label already includes it', () => {
+  it('uses the display title once and strips the MCP prefix', () => {
     expect(formatMcpHeaderText('Ran mcp.jait.terminal.run', {
       title: 'mcp.jait.terminal.run',
       details: null,
-    })).toBe('MCP Jait Terminal Run')
+    })).toBe('Jait Terminal Run')
   })
 
-  it('keeps details behind the MCP title without wrapper metadata', () => {
+  it('keeps invocation details after the display title', () => {
     expect(formatMcpHeaderText('Ran mcp.jait.thread.control', {
       title: 'mcp.jait.thread.control',
       details: 'action: create',
-    })).toBe('MCP Jait Thread Control • action: create')
+    })).toBe('Jait Thread Control • action: create')
   })
 })
 
