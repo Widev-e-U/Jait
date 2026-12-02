@@ -2,12 +2,16 @@
 //!
 //! The mobile collaborator traits are synchronous, and the router calls them on the
 //! blocking pool, so waiting on the database worker here cannot stall the runtime. Any
-//! failed lookup denies access. Push devices and routines have no native backend yet.
-//! Active sessions are listed through the owner-scoped database service.
+//! failed lookup denies access. Push registrations live in the shared
+//! `mobile_push_registrations` table through `MobilePushService`, routines are the
+//! caller's scheduler jobs, and active sessions come from the owner-scoped session service.
 use crate::{
     routes::{
         auth::AuthState,
-        mobile::{ConsentStore, ControlAccessView, DeviceRegistration, DeviceStore, MobileRoutes},
+        mobile::{
+            ConsentStore, ControlAccessView, DeviceRegistration, DeviceStore, MobileRoutes,
+            PushDevices, RoutineStore,
+        },
     },
     security::{
         consent_manager::{ConsentManager, ConsentStatus},
@@ -140,8 +144,115 @@ impl ConsentStore for Queue {
     }
 }
 
-pub fn composed_mobile_routes(auth: &AuthState, manager: ConsentManager) -> MobileRoutes {
-    MobileRoutes::new(
+/// Push registrations through the production `MobilePushService`. Without
+/// `JAIT_FIREBASE_SERVICE_ACCOUNT_JSON` registrations are still stored and listed, and
+/// sends are no-ops, as in the Node gateway.
+struct NativePush {
+    service: Arc<crate::services::mobile_push::MobilePushService>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl PushDevices for NativePush {
+    fn register(&self, device_id: &str, user_id: &str, token: &str) {
+        let _ = self
+            .runtime
+            .block_on(self.service.register(device_id, user_id, token));
+    }
+    fn list(&self, user_id: &str) -> Vec<String> {
+        self.runtime
+            .block_on(self.service.list(user_id))
+            .map(|rows| rows.into_iter().map(|row| row.device_id).collect())
+            .unwrap_or_default()
+    }
+    fn unregister(&self, device_id: &str, user_id: &str) -> bool {
+        self.runtime
+            .block_on(self.service.unregister(device_id, user_id))
+            .unwrap_or(false)
+    }
+    fn send_attention(&self, payload: Value) {
+        use crate::services::attention::{AttentionData, AttentionItem};
+        let Ok(data) = serde_json::from_value::<AttentionData>(payload.clone()) else {
+            return;
+        };
+        let text = |key: &str| payload[key].as_str().map(str::to_owned);
+        let item = AttentionItem {
+            data,
+            key: text("key").unwrap_or_default(),
+            user_id: text("userId"),
+            created_at: text("createdAt").unwrap_or_default(),
+        };
+        let _ = self.runtime.block_on(self.service.send_attention(&item));
+    }
+}
+
+fn native_push(auth: &AuthState) -> Option<NativePush> {
+    use crate::services::mobile_push::{
+        FirebaseServiceAccount, MobilePushService, native_push_transport,
+    };
+    let account = FirebaseServiceAccount::from_environment_value(
+        std::env::var("JAIT_FIREBASE_SERVICE_ACCOUNT_JSON")
+            .ok()
+            .as_deref(),
+    );
+    let transport = native_push_transport().ok()?;
+    Some(NativePush {
+        service: Arc::new(MobilePushService::new(
+            auth.worker(),
+            account,
+            transport,
+            Arc::new(|| chrono::Utc::now().timestamp_millis()),
+            crate::runtime::blocking::BlockingLane::new(std::num::NonZeroU16::new(1)?),
+        )),
+        runtime: tokio::runtime::Handle::current(),
+    })
+}
+
+/// Morning and evening routines are the caller's own scheduler jobs.
+struct SchedulerRoutines {
+    scheduler: crate::scheduler::service::SchedulerService,
+    runtime: tokio::runtime::Handle,
+}
+
+impl RoutineStore for SchedulerRoutines {
+    fn list(&self, user_id: &str) -> Vec<Value> {
+        self.runtime
+            .block_on(self.scheduler.list(Some(user_id.to_owned())))
+            .map(|jobs| {
+                jobs.into_iter()
+                    .filter_map(|job| serde_json::to_value(job).ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    fn update(&self, id: &str, patch: Value, user_id: &str) -> Value {
+        self.runtime
+            .block_on(
+                self.scheduler
+                    .update(id.to_owned(), patch, Some(user_id.to_owned())),
+            )
+            .ok()
+            .flatten()
+            .and_then(|job| serde_json::to_value(job).ok())
+            .unwrap_or(Value::Null)
+    }
+    fn create(&self, job: Value) -> Value {
+        let Ok(request) = serde_json::from_value(job) else {
+            return Value::Null;
+        };
+        self.runtime
+            .block_on(self.scheduler.create(request))
+            .ok()
+            .and_then(|job| serde_json::to_value(job).ok())
+            .unwrap_or(Value::Null)
+    }
+}
+
+pub fn composed_mobile_routes(
+    auth: &AuthState,
+    manager: ConsentManager,
+    scheduler: crate::scheduler::service::SchedulerService,
+) -> MobileRoutes {
+    let routes = MobileRoutes::new(
         auth.clone(),
         Arc::new(MemoryDevices::default()),
         Arc::new(Queue {
@@ -156,6 +267,14 @@ pub fn composed_mobile_routes(auth: &AuthState, manager: ConsentManager) -> Mobi
         }),
     )
     .with_native_sessions()
+    .with_routines(Arc::new(SchedulerRoutines {
+        scheduler,
+        runtime: tokio::runtime::Handle::current(),
+    }));
+    match native_push(auth) {
+        Some(push) => routes.with_push(Arc::new(push)),
+        None => routes,
+    }
 }
 
 #[cfg(test)]

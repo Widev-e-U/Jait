@@ -388,35 +388,38 @@ export function getToolImageDataUri(
 
 /** Presentation only: execution names and persisted tool identities stay intact. */
 export function humanizeToolName(name: string): string {
-  const words = name.replace(/^functions[._]/, '').replace(/^mcp__/, '')
+  const words = name.replace(/^(?:functions[._]|default_api:)/i, '').replace(/^mcp(?:__|[_./])/i, '')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[._-]+/g, ' ').trim()
   const acronyms: Record<string, string> = { ssh: 'SSH', api: 'API', url: 'URL', mcp: 'MCP', dns: 'DNS', tls: 'TLS', http: 'HTTP', github: 'GitHub', jait: 'Jait' }
   return words.split(/\s+/).map(word => acronyms[word.toLowerCase()] ?? word.charAt(0).toUpperCase() + word.slice(1)).join(' ') || 'Tool'
 }
 
 export function normalizeToolName(name: string): string {
-  const raw = name.replace(/^functions[._]/, '')
-  if (/^mcp__.+__diagram_render$/.test(raw)) return 'diagram.render'
-  if (raw === 'spawn_agent') return 'agent.spawn'
+  const raw = name.replace(/^(?:functions[._]|default_api:)/i, '')
+  if (/^(?:mcp__.+?__|mcp_(?:jait_core|jait)_|mcp\.(?:jait_core|jait)\.|(?:jait_core|jait)[:/])diagram_render$/i.test(raw)) return 'diagram.render'
+  if (raw === 'spawn_agent' || raw === 'invoke_subagent' || raw === 'task') return 'agent.spawn'
   if (raw === 'wait_agent') return 'agent.wait'
   if (raw === 'close_agent') return 'agent.close'
   if (raw === 'resume_agent') return 'agent.resume'
   if (raw === 'send_input') return 'agent.send'
   if (raw === 'run_subagent') return 'agent.run'
   if (raw === 'search_subagent') return 'agent.search'
+  if (raw === 'update_steps' || raw === 'todo_write' || raw === 'todowrite') return 'todo'
   if (raw === 'browser_sandbox_start') return 'browser.sandbox.start'
   if (raw === 'windows_sandbox_start') return 'windows.sandbox.start'
   if (raw === 'windows_sandbox_stop') return 'windows.sandbox.stop'
   if (raw === 'linux_desktop_sandbox_start') return 'linux.desktop.sandbox.start'
   if (raw === 'linux_desktop_sandbox_stop') return 'linux.desktop.sandbox.stop'
   if (raw === 'run_ssh') return 'run.ssh'
-  if (raw === 'read_file') return 'file.read'
-  if (raw === 'write_file') return 'file.write'
+  if (raw === 'run_command' || raw === 'execute_command' || raw === 'run_shell_command' || raw === 'bash' || raw === 'shell') return 'execute'
+  if (raw === 'read_file' || raw === 'view_file' || raw === 'read_text_file') return 'file.read'
+  if (raw === 'write_file' || raw === 'write_to_file' || raw === 'write_text_file' || raw === 'create_file') return 'file.write'
   if (raw === 'patch_file') return 'file.patch'
-  if (raw === 'create_file') return 'file.write'
-  if (raw === 'replace_string_in_file') return 'edit'
-  if (raw === 'insert_edit_into_file') return 'edit'
-  if (raw === 'multiedit') return 'edit'
+  if (raw === 'list_dir' || raw === 'list_directory' || raw === 'ls') return 'file.list'
+  if (raw === 'edit_file' || raw === 'str_replace' || raw === 'str_replace_editor' || raw === 'apply_patch' || raw === 'multi_edit' || raw === 'replace_string_in_file' || raw === 'insert_edit_into_file' || raw === 'multiedit') return 'edit'
+  if (raw === 'grep_search' || raw === 'find_by_name' || raw === 'glob' || raw === 'grep' || raw === 'ripgrep' || raw === 'search_files' || raw === 'codebase_search') return 'search'
+  if (raw === 'search_web' || raw === 'web_search') return 'web.search'
+  if (raw === 'fetch_url' || raw === 'web_fetch') return 'web.fetch'
   if (raw === 'ssh_session_start') return 'ssh.session.start'
   if (raw === 'ssh_session_run') return 'ssh.session.run'
   if (raw === 'ssh_session_close') return 'ssh.session.close'
@@ -442,22 +445,28 @@ export function normalizeToolArgs(
   if (normalizedTool === 'edit' || normalizedTool === 'file.write' || normalizedTool === 'file.patch' || normalizedTool === 'read' || normalizedTool === 'file.read') {
     merged.path = firstNonEmptyString(
       merged.path,
+      merged.Path,
       merged.file_path,
       merged.filePath,
       merged.file,
       merged.filename,
       merged.target_file,
       merged.targetFile,
+      merged.TargetFile,
+      merged.AbsolutePath,
       merged.relative_path,
       merged.name,
       merged.title,
       nested?.path,
+      nested?.Path,
       nested?.file_path,
       nested?.filePath,
       nested?.file,
       nested?.filename,
       nested?.target_file,
       nested?.targetFile,
+      nested?.TargetFile,
+      nested?.AbsolutePath,
       nested?.relative_path,
       nested?.name,
       nested?.title,
@@ -471,15 +480,19 @@ export function normalizeToolArgs(
   if (normalizedTool === 'edit' || normalizedTool === 'file.patch') {
     merged.search = firstNonEmptyString(
       merged.search,
+      merged.Target,
       merged.old_string,
       merged.oldString,
+      merged.OldString,
       merged.old_text,
       merged.oldText,
       merged.old_str,
       merged.oldStr,
       nested?.search,
+      nested?.Target,
       nested?.old_string,
       nested?.oldString,
+      nested?.OldString,
       nested?.old_text,
       nested?.oldText,
       nested?.old_str,
@@ -487,16 +500,20 @@ export function normalizeToolArgs(
     ) ?? merged.search
     merged.replace = firstNonEmptyString(
       merged.replace,
+      merged.Replacement,
       merged.new_string,
       merged.newString,
+      merged.NewString,
       merged.new_text,
       merged.newText,
       merged.new_str,
       merged.newStr,
       merged.replacement,
       nested?.replace,
+      nested?.Replacement,
       nested?.new_string,
       nested?.newString,
+      nested?.NewString,
       nested?.new_text,
       nested?.newText,
       nested?.new_str,
@@ -505,10 +522,12 @@ export function normalizeToolArgs(
     ) ?? merged.replace
     merged.content = firstNonEmptyString(
       merged.content,
+      merged.Content,
       merged.new_file_contents,
       merged.newFileContents,
       merged.writtenContent,
       nested?.content,
+      nested?.Content,
       nested?.new_file_contents,
       nested?.newFileContents,
       nested?.writtenContent,
@@ -519,9 +538,13 @@ export function normalizeToolArgs(
     || normalizedTool.startsWith('ssh.') || normalizedTool === 'run.ssh' || normalizedTool === 'elevated.run') {
     merged.command = firstNonEmptyString(
       merged.command,
+      merged.CommandLine,
+      merged.Command,
       merged.cmd,
       merged.shellCommand,
       nested?.command,
+      nested?.CommandLine,
+      nested?.Command,
       nested?.cmd,
       nested?.shellCommand,
     ) ?? merged.command
@@ -530,22 +553,41 @@ export function normalizeToolArgs(
   if (normalizedTool === 'web' || normalizedTool === 'web.search' || normalizedTool === 'browser.search' || normalizedTool === 'browser.fetch' || normalizedTool === 'web.fetch') {
     merged.query = firstNonEmptyString(
       merged.query,
+      merged.Query,
       merged.search_query,
       merged.searchQuery,
       merged.q,
       nested?.query,
+      nested?.Query,
       nested?.search_query,
       nested?.searchQuery,
       nested?.q,
     ) ?? merged.query
     merged.url = firstNonEmptyString(
       merged.url,
+      merged.Url,
       merged.uri,
       merged.href,
       nested?.url,
+      nested?.Url,
       nested?.uri,
       nested?.href,
     ) ?? merged.url
+  }
+
+  if (normalizedTool === 'search') {
+    merged.query = firstNonEmptyString(
+      merged.query,
+      merged.Query,
+      merged.pattern,
+      merged.Pattern,
+      merged.q,
+      nested?.query,
+      nested?.Query,
+      nested?.pattern,
+      nested?.Pattern,
+      nested?.q,
+    ) ?? merged.query
   }
 
   if (normalizedTool === 'tools.search') {

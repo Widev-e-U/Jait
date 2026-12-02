@@ -727,6 +727,21 @@ impl Application {
                 }
             })
         };
+        let owner_events: crate::routes::threads::ThreadLifecycleSink = {
+            let hub = ws_hub.clone();
+            Arc::new(move |owner, kind, payload| {
+                if let Ok(slot) = hub.lock()
+                    && let Some(hub) = slot.as_ref()
+                {
+                    hub.broadcast_user_event(owner, serde_json::json!({
+                        "type": kind,
+                        "sessionId": "",
+                        "timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                        "payload": payload,
+                    }));
+                }
+            })
+        };
         let session_events: crate::routes::chat::SessionEventSink = {
             let hub = ws_hub.clone();
             Arc::new(
@@ -734,7 +749,11 @@ impl Application {
                     if let Ok(slot) = hub.lock()
                         && let Some(hub) = slot.as_ref()
                     {
-                        hub.broadcast_to_user_session(owner, session, kind, payload);
+                        if matches!(kind, "message.started" | "message.complete") {
+                            hub.broadcast_to_session(session, kind, payload);
+                        } else {
+                            hub.broadcast_to_user_session(owner, session, kind, payload);
+                        }
                     }
                 },
             )
@@ -810,21 +829,7 @@ impl Application {
         project_collection.events = Some(repository_events.clone());
         project_collection.filesystem_hub = Some(ws_hub.clone());
         project_collection.project_activity = Some(project_activity);
-        project_collection.project_events = Some({
-            let hub = ws_hub.clone();
-            Arc::new(move |owner, kind, payload| {
-                if let Ok(slot) = hub.lock()
-                    && let Some(hub) = slot.as_ref()
-                {
-                    hub.broadcast_user_event(owner, serde_json::json!({
-                        "type": kind,
-                        "sessionId": "",
-                        "timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                        "payload": payload,
-                    }));
-                }
-            })
-        });
+        project_collection.project_events = Some(owner_events.clone());
         let mut repository_routes = RepositoryRoutes::new(auth.clone());
         repository_routes.events = Some(repository_events.clone());
         let provider_runtime = Arc::new(crate::providers::registry_runtime::RegistryRuntime {
@@ -913,10 +918,11 @@ impl Application {
                     })
                 })
                 .with_thread_events(thread_events.clone())
+                .with_thread_lifecycle(owner_events)
                 .with_turn_cancel(turn_cancel.clone())
                 .router(),
             )
-            .merge(ReminderRoutes::new(auth.clone()).with_native_projects().with_native_threads().router())
+            .merge(ReminderRoutes::new(auth.clone()).with_native_projects().with_native_threads().with_native_memory().router())
             .merge(composed_filesystem_routes(auth.clone(), &config.project_root, filesystem_nodes.clone()).router())
             .merge(AssistantProfileRoutes { auth: auth.clone() }.router())
             .merge(ArchitectureRoutes { auth: auth.clone() }.router())
@@ -1208,8 +1214,10 @@ impl Application {
             consent_decisions = Some(Arc::new(routes.clone()));
             router = router.merge(routes.router());
         }
-        router = router
-            .merge(super::mobile_mount::composed_mobile_routes(&auth, consent.clone()).router());
+        router = router.merge(
+            super::mobile_mount::composed_mobile_routes(&auth, consent.clone(), scheduler.clone())
+                .router(),
+        );
         if let Some(root) = config
             .web_root
             .as_deref()

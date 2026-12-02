@@ -20,6 +20,13 @@ impl Gateway {
     }
 
     fn start_with_path(path: impl FnOnce(&std::path::Path) -> Option<&std::ffi::OsStr>) -> Self {
+        Self::start_with_env(path, &[])
+    }
+
+    fn start_with_env(
+        path: impl FnOnce(&std::path::Path) -> Option<&std::ffi::OsStr>,
+        extra_env: &[(&str, &str)],
+    ) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/binary-misc-routes-tests")
             .join(uuid::Uuid::new_v4().to_string());
@@ -36,6 +43,7 @@ impl Gateway {
             .env("JWT_SECRET", "isolated-repos-secret")
             .env("HOOK_SECRET", "isolated-hook-secret")
             .envs(path(&directory).map(|path| ("PATH", path)))
+            .envs(extra_env.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
@@ -623,6 +631,28 @@ async fn streamable_mcp_routes_advertise_the_same_server_metadata() {
             json!({"name": "jait-gateway", "version": "1.0.0"}),
             "{path}"
         );
+
+        let initialized = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        let response = client.post(&url).json(&initialized).send().await.unwrap();
+        assert_eq!(response.status(), 401, "{path}");
+
+        for requested_version in [None, Some("2025-06-18")] {
+            let mut request = client.post(&url).bearer_auth(token).json(&initialized);
+            if let Some(version) = requested_version {
+                request = request.header("mcp-protocol-version", version);
+            }
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), 202, "{path}");
+            assert_eq!(
+                response
+                    .headers()
+                    .get("mcp-protocol-version")
+                    .and_then(|value| value.to_str().ok()),
+                Some(requested_version.unwrap_or("2025-03-26")),
+                "{path}"
+            );
+            assert!(response.bytes().await.unwrap().is_empty(), "{path}");
+        }
     }
 }
 
@@ -675,6 +705,114 @@ async fn update_activation_is_unavailable_through_the_binary() {
     assert_eq!(response.status(), 409);
     let body = response.json::<Value>().await.unwrap();
     assert!(body["error"].as_str().unwrap().contains("systemd-managed"));
+}
+
+/// The release-note and mobile APK checks read GitHub through the gateway's
+/// outbound client. A local proxy that refuses every tunnel keeps the test
+/// offline while proving which upstream each route asks for and that a failed
+/// upstream maps to the same 502 bodies as the TypeScript routes.
+#[tokio::test]
+async fn release_routes_report_upstream_failures_through_the_binary() {
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
+    let tunnels = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&tunnels);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = proxy.accept().await {
+            let seen = Arc::clone(&seen);
+            tokio::spawn(async move {
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 1024];
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    match stream.read(&mut buffer).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(read) => request.extend_from_slice(&buffer[..read]),
+                    }
+                }
+                let line = String::from_utf8_lossy(&request)
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .to_owned();
+                seen.lock().unwrap().push(line);
+                let _ = stream
+                    .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+            });
+        }
+    });
+
+    let gateway = Gateway::start_with_env(
+        |_| None,
+        &[("HTTPS_PROXY", &proxy_url), ("https_proxy", &proxy_url)],
+    );
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .no_proxy()
+        .build()
+        .unwrap();
+    let owner: Value = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let owner = owner["access_token"].as_str().unwrap();
+
+    for (path, error) in [
+        (
+            "/api/update/changelog?from=1.0.0&to=1.2.0",
+            "Failed to fetch release notes",
+        ),
+        (
+            "/api/update/changelog?limit=15",
+            "Failed to fetch release notes",
+        ),
+        (
+            "/api/mobile-update/check?currentVersion=1.0.0",
+            "Failed to check for updates",
+        ),
+    ] {
+        let url = format!("{}{path}", gateway.base);
+        let before = tunnels.lock().unwrap().len();
+        let anonymous = client.get(&url).send().await.unwrap();
+        assert_eq!(anonymous.status(), 401, "{path}");
+        assert_eq!(
+            tunnels.lock().unwrap().len(),
+            before,
+            "{path} reached GitHub without authentication"
+        );
+
+        let response = client.get(&url).bearer_auth(owner).send().await.unwrap();
+        assert_eq!(response.status(), 502, "{path}");
+        let body = response.json::<Value>().await.unwrap();
+        assert_eq!(body["error"], error, "{path}");
+        assert!(
+            body["detail"]
+                .as_str()
+                .is_some_and(|detail| !detail.is_empty()),
+            "{path}: {body}"
+        );
+        assert_eq!(
+            body.as_object().unwrap().len(),
+            2,
+            "{path} must only report error and detail: {body}"
+        );
+        let tunnels = tunnels.lock().unwrap();
+        assert!(tunnels.len() > before, "{path} did not reach GitHub");
+        assert!(
+            tunnels[before..]
+                .iter()
+                .all(|line| line.starts_with("CONNECT api.github.com:443 ")),
+            "{path}: {tunnels:?}"
+        );
+    }
 }
 
 #[tokio::test]

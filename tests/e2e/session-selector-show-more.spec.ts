@@ -99,7 +99,7 @@ test('project header actions collapse and expand projects with search-bar alignm
   for (const box of [toggleBox, gripBox]) {
     expect(Math.abs(box.y + box.height / 2 - rowCenter)).toBeLessThan(0.5)
   }
-  expect(toggleBox.x - (gripBox.x + gripBox.width)).toBeLessThanOrEqual(5)
+  expect(toggleBox.x - (gripBox.x + gripBox.width)).toBeLessThanOrEqual(7)
   await projectToggle.click()
   await expect(chat).toBeVisible()
   await collapse.click()
@@ -204,6 +204,15 @@ test('forks appear below their parent in project and personal chats', async ({ p
     expect(childBounds.x).toBeGreaterThan(parentBounds.x)
     expect(childBounds.y).toBeGreaterThan(parentBounds.y)
     expect(childBounds.y - parentBounds.y - parentBounds.height).toBeLessThan(8)
+
+    const parentGrip = chatRow(parent).locator('.lucide-grip-vertical')
+    const forkArrow = chatRow(child).locator('.lucide-corner-down-right')
+    await expect(parentGrip).toBeVisible()
+    await expect(forkArrow).toBeVisible()
+    const gripBounds = (await parentGrip.boundingBox())!
+    const arrowBounds = (await forkArrow.boundingBox())!
+    expect(arrowBounds.x + arrowBounds.width / 2).toBeCloseTo(gripBounds.x + gripBounds.width / 2)
+    expect(arrowBounds.x + arrowBounds.width).toBeLessThanOrEqual(childBounds.x + 0.5)
   }
   await expectChild('Project chat-3', 'terminal-fork')
   await expectChild('terminal-fork', 'watcher-fork')
@@ -214,14 +223,36 @@ test('forks appear below their parent in project and personal chats', async ({ p
     const text = (await row.getByText(label, { exact: true }).boundingBox())!
     return text.x - (grip.x + grip.width)
   }
+  const leadingGaps = async (row: Locator, label: string, hasArrow: boolean) => {
+    const gripSlot = row.locator('.lucide-grip-vertical').locator('..')
+    const iconSlot = gripSlot.locator('xpath=following-sibling::*[1]')
+    const grip = (await gripSlot.boundingBox())!
+    const icon = (await iconSlot.boundingBox())!
+    const text = (await row.getByText(label, { exact: true }).boundingBox())!
+    const arrow = hasArrow ? (await row.locator('.lucide-corner-down-right').boundingBox())! : null
+    return {
+      arrowToGrip: arrow ? grip.x - (arrow.x + arrow.width) : null,
+      gripToIcon: icon.x - (grip.x + grip.width),
+      iconToLabel: text.x - (icon.x + icon.width),
+    }
+  }
   const project = projectRow(page, 'project-1')
   const projectSpacing = await gripToLabel(project, 'Project 1')
-  for (const [id, label] of [
-    ['Project chat-3', 'Rust migration'],
-    ['terminal-fork', 'Background terminal · Rust migration'],
-    ['manual-fork', 'Fork · Release notes'],
-  ]) {
+  const projectGaps = await leadingGaps(project, 'Project 1', false)
+  expect(projectGaps.gripToIcon).toBeCloseTo(projectGaps.iconToLabel, 0)
+  for (const [id, label, hasArrow] of [
+    ['Project chat-3', 'Rust migration', false],
+    ['terminal-fork', 'Background terminal · Rust migration', true],
+    ['watcher-fork', 'Build review', true],
+    ['manual-fork', 'Fork · Release notes', true],
+  ] as const) {
     expect(await gripToLabel(chatRow(id), label)).toBeCloseTo(projectSpacing)
+    const gaps = await leadingGaps(chatRow(id), label, hasArrow)
+    expect(gaps.gripToIcon).toBeCloseTo(gaps.iconToLabel, 0)
+    if (hasArrow) {
+      expect(gaps.arrowToGrip).toBeCloseTo(gaps.gripToIcon, 0)
+      expect(gaps.arrowToGrip).toBeCloseTo(gaps.iconToLabel, 0)
+    }
   }
 
   await chatRow('manual-fork').click()

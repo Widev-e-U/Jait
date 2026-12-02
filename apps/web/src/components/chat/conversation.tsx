@@ -712,7 +712,6 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
     overscan: 5,
     scrollPaddingStart: mobile ? MOBILE_TURN_TOP_INSET_PX : 0,
     useScrollendEvent: true,
-    useAnimationFrameWithResizeObserver: true,
     getItemKey: (index) => {
       const child = childItems[index]
       if (typeof child === 'object' && child !== null && 'key' in child) {
@@ -939,9 +938,11 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
   // Also evaluate whenever the rendered window changes. A scroll listener alone
   // is dead weight while the loaded window is too short to overflow the
   // viewport: no overflow means no scroll events, so nothing would ever request
-  // the earlier pages. Re-checking here backfills until the list is scrollable.
+  // the earlier pages. Re-checking here backfills until the list is scrollable,
+  // including while the initial positioning skeleton is still up so a short
+  // opening window does not reveal at the top and then jump down on backfill.
   useEffect(() => {
-    if (loading || !hasContent || !initialScrollReady) return
+    if (loading || !hasContent) return
     requestOlderMessages()
   }, [requestOlderMessages, childItems.length, hasContent, initialScrollReady, loading])
 
@@ -972,7 +973,11 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
     const el = scrollRef.current
     if (el && adjustment !== 0) {
       restoringAnchorRef.current = true
-      el.scrollTop += adjustment
+      if (stickToBottomRef.current && !detachedRef.current) {
+        positionConversationAtBottom(el)
+      } else {
+        el.scrollTop += adjustment
+      }
       requestAnimationFrame(() => {
         restoringAnchorRef.current = false
       })
@@ -1101,7 +1106,8 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
       const target = current.scrollHeight
       const remaining = target - current.scrollTop - current.clientHeight
       const targetMoved = Math.abs(target - lastTarget) > BOTTOM_SETTLE_EPSILON_PX
-      if (remaining > BOTTOM_SETTLE_EPSILON_PX || targetMoved) {
+      const waitingForBackfill = onSettled != null && pendingPrependAnchorRef.current
+      if (remaining > BOTTOM_SETTLE_EPSILON_PX || targetMoved || waitingForBackfill) {
         stableFrames = 0
         // Re-target a smooth scroll only when the destination moves so the
         // animation can finish. Correct instant scrolls whenever they drift.
@@ -1405,6 +1411,21 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
     return () => clearInterval(id)
   }, [stickToBottom, loading, topAnchoredMessageId])
 
+  // Keep scrollTop pinned to the bottom in the same layout commit that updates
+  // virtual row transforms and sizer height, so a measured row growth never
+  // paints a frame at the old scrollTop before the ResizeObserver catches up.
+  useLayoutEffect(() => {
+    if (!initialScrollReady || loading) return
+    if (!stickToBottomRef.current || detachedRef.current || suppressAutoScrollRef.current) return
+    if (pendingTopAlignIdRef.current != null || topAnchoredMessageId != null) return
+    if (Date.now() < toolCardAnchorUntilRef.current) return
+    const el = scrollRef.current
+    if (!el) return
+    if (el.scrollHeight - el.scrollTop - el.clientHeight > BOTTOM_SETTLE_EPSILON_PX) {
+      positionConversationAtBottom(el)
+    }
+  }, [committedSize, initialScrollReady, loading, topAnchoredMessageId])
+
   // Observe the virtual sizer for immediate stick-to-bottom response
   // when virtualizer recalculates total height.
   useLayoutEffect(() => {
@@ -1413,7 +1434,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
 
     const observer = new ResizeObserver(() => {
       // Initial positioning already follows size changes and owns the reveal callback.
-      if (variant === 'messenger' && !initialScrollReady) return
+      if (!initialScrollReady) return
       if (pendingTopAlignIdRef.current != null || (topAnchoredMessageId != null && !detachedRef.current)) return
       // The height change is a tool card the user just toggled, and that card
       // is already pinning its own edge frame by frame. Anything written here

@@ -276,3 +276,235 @@ async fn mobile_routes_through_the_binary() {
         assert_eq!(st, 404, "{action}");
     }
 }
+
+/// Push registrations are stored per user through device registration, listed, tested and
+/// removed only by their owner. Morning and evening routines are the caller's scheduler jobs:
+/// a PUT creates one, a second PUT updates the same job, and other users never see it.
+#[tokio::test]
+async fn push_devices_and_routines_are_owner_scoped_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let register = |name: &'static str, invitation: Option<Value>| {
+        let client = client.clone();
+        let target = url("/api/auth/register");
+        async move {
+            let mut body = json!({"username":name, "password":"owner-pass-123"});
+            if let Some(invitation) = invitation {
+                body["invitation"] = invitation;
+            }
+            let response = client.post(target).json(&body).send().await.unwrap();
+            assert_eq!(response.status(), 200);
+            response.json::<Value>().await.unwrap()["access_token"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+    };
+    let owner = register("owner", None).await;
+    let invite = client
+        .post(url("/api/auth/invitations"))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let other = register("other", Some(invite["invitation"].clone())).await;
+    let call = |method: reqwest::Method, path: &str, token: &str, body: Option<Value>| {
+        let mut request = client.request(method, url(path));
+        if !token.is_empty() {
+            request = request.bearer_auth(token);
+        }
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        async move {
+            let response = request.send().await.unwrap();
+            let status = response.status().as_u16();
+            let text = response.text().await.unwrap();
+            (
+                status,
+                serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text)),
+            )
+        }
+    };
+    use reqwest::Method as M;
+    for (method, path) in [
+        (M::GET, "/api/mobile/push-devices"),
+        (M::DELETE, "/api/mobile/push-devices/phone"),
+        (M::POST, "/api/mobile/push-devices/test"),
+        (M::GET, "/api/mobile/routines"),
+        (M::PUT, "/api/mobile/routines/morning"),
+        (M::POST, "/api/mobile/devices/register"),
+    ] {
+        let (status, _) = call(method.clone(), path, "", Some(json!({}))).await;
+        assert_eq!(status, 401, "{method} {path}");
+    }
+
+    // No registrations yet: the list is empty and a test push has no target.
+    let (status, body) = call(M::GET, "/api/mobile/push-devices", &owner, None).await;
+    assert_eq!((status, body), (200, json!({"devices": []})));
+    let (status, body) = call(
+        M::POST,
+        "/api/mobile/push-devices/test",
+        &owner,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(
+        (status, &body["error"]),
+        (404, &json!("No push devices registered for this user")),
+        "{body}"
+    );
+
+    for (token, id, push) in [
+        (&owner, "phone", "token-a"),
+        (&owner, "watch", "token-b"),
+        (&other, "tablet", "token-c"),
+    ] {
+        let (status, body) = call(
+            M::POST,
+            "/api/mobile/devices/register",
+            token,
+            Some(json!({"id": id, "name": id, "platform": "mobile", "pushToken": push})),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+    }
+    let devices = |token: &'static str| {
+        let call = &call;
+        async move {
+            let (status, body) = call(M::GET, "/api/mobile/push-devices", token, None).await;
+            assert_eq!(status, 200, "{body}");
+            let mut ids: Vec<String> = body["devices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|d| d["deviceId"].as_str().unwrap().to_owned())
+                .collect();
+            ids.sort();
+            ids
+        }
+    };
+    let owner_token: &'static str = Box::leak(owner.clone().into_boxed_str());
+    let other_token: &'static str = Box::leak(other.clone().into_boxed_str());
+    assert_eq!(devices(owner_token).await, ["phone", "watch"]);
+    assert_eq!(devices(other_token).await, ["tablet"]);
+
+    // Re-registering a token on another device moves it rather than duplicating it.
+    let (status, _) = call(
+        M::POST,
+        "/api/mobile/devices/register",
+        &owner,
+        Some(
+            json!({"id": "phone-2", "name": "phone", "platform": "mobile", "pushToken": "token-a"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(devices(owner_token).await, ["phone-2", "watch"]);
+
+    let (status, body) = call(
+        M::POST,
+        "/api/mobile/push-devices/test",
+        &owner,
+        Some(json!({"message": "hi"})),
+    )
+    .await;
+    assert_eq!((status, body), (200, json!({"ok": true, "devices": 2})));
+    let (status, body) = call(M::DELETE, "/api/mobile/push-devices/watch", &other, None).await;
+    assert_eq!(
+        (status, &body["error"]),
+        (404, &json!("Push device not found")),
+        "{body}"
+    );
+    let (status, body) = call(M::DELETE, "/api/mobile/push-devices/watch", &owner, None).await;
+    assert_eq!((status, body), (200, json!({"ok": true})));
+    assert_eq!(devices(owner_token).await, ["phone-2"]);
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    let stored: Vec<(String, String)> = db
+        .prepare("SELECT device_id, user_id FROM mobile_push_registrations ORDER BY device_id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(stored.len(), 2, "{stored:?}");
+
+    // Routines.
+    let (status, body) = call(M::GET, "/api/mobile/routines", &owner, None).await;
+    assert_eq!((status, body), (200, json!({"routines": []})));
+    for (kind, body, error) in [
+        ("noon", json!({}), "Invalid routine kind"),
+        ("morning", json!({"time": "25:00"}), "time must be HH:mm"),
+        (
+            "morning",
+            json!({"timeZone": "Mars/Base"}),
+            "Invalid timeZone",
+        ),
+    ] {
+        let (status, reply) = call(
+            M::PUT,
+            &format!("/api/mobile/routines/{kind}"),
+            &owner,
+            Some(body),
+        )
+        .await;
+        assert_eq!((status, &reply["error"]), (400, &json!(error)), "{reply}");
+    }
+    let (status, created) = call(
+        M::PUT,
+        "/api/mobile/routines/morning",
+        &owner,
+        Some(json!({"time": "06:45", "timeZone": "Europe/Berlin"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{created}");
+    let routine = &created["routine"];
+    assert_eq!(routine["name"], "Daily morning routine", "{created}");
+    assert_eq!(routine["cron"], "45 06 * * *", "{created}");
+    assert_eq!(routine["toolName"], "thread.control", "{created}");
+    assert_eq!(routine["enabled"], true, "{created}");
+    assert_eq!(
+        routine["input"]["__jaitJobMeta"]["routineKind"], "morning",
+        "{created}"
+    );
+    assert_eq!(
+        routine["input"]["__jaitJobMeta"]["timeZone"], "Europe/Berlin",
+        "{created}"
+    );
+    let routine_id = routine["id"].as_str().unwrap().to_owned();
+
+    let (status, updated) = call(
+        M::PUT,
+        "/api/mobile/routines/morning",
+        &owner,
+        Some(json!({"time": "07:30", "enabled": false})),
+    )
+    .await;
+    assert_eq!(status, 200, "{updated}");
+    assert_eq!(updated["routine"]["id"], routine_id.as_str(), "{updated}");
+    assert_eq!(updated["routine"]["cron"], "30 07 * * *", "{updated}");
+    assert_eq!(updated["routine"]["enabled"], false, "{updated}");
+
+    let (status, listed) = call(M::GET, "/api/mobile/routines", &owner, None).await;
+    assert_eq!(status, 200);
+    let routines = listed["routines"].as_array().unwrap();
+    assert_eq!(routines.len(), 1, "{listed}");
+    assert_eq!(routines[0]["id"], routine_id.as_str());
+    // The routine is an ordinary job of its owner, invisible to other users.
+    let (status, jobs) = call(M::GET, "/api/jobs", &owner, None).await;
+    assert_eq!(status, 200, "{jobs}");
+    assert!(jobs.to_string().contains(&routine_id), "{jobs}");
+    let (_, listed) = call(M::GET, "/api/mobile/routines", &other, None).await;
+    assert_eq!(listed, json!({"routines": []}));
+    let (_, jobs) = call(M::GET, "/api/jobs", &other, None).await;
+    assert!(!jobs.to_string().contains(&routine_id), "{jobs}");
+}

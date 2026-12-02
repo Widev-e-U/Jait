@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { resolveLocalBinaryOnPath } from "../providers/acp-provider.js";
 
 export interface CodexRateLimitWindow {
   usedPercent: number;
@@ -471,4 +472,173 @@ export async function fetchClaudeUsage(claudeConfigDir: string): Promise<ClaudeU
   }
   if (windows.length === 0) throw new Error("Claude returned an unexpected usage response.");
   return windows;
+}
+
+export interface AntigravityUsageBucket {
+  id: string;
+  name: string;
+  description: string | null;
+  window: string;
+  /** Fraction of quota remaining, 0..1. */
+  remainingFraction: number;
+  /** ISO reset timestamp, or null when unused / not reported. */
+  resetsAt: string | null;
+}
+
+export interface AntigravityUsageGroup {
+  name: string;
+  description: string | null;
+  buckets: AntigravityUsageBucket[];
+}
+
+export interface AntigravityUsageResponse {
+  description: string | null;
+  groups: AntigravityUsageGroup[];
+}
+
+function antigravityWindowOrder(window: string): number {
+  if (window === "5h") return 0;
+  if (window === "weekly") return 1;
+  return 2;
+}
+
+/** Parse and validate the JSON output of `agy usage --json`. */
+export function parseAntigravityUsage(value: unknown): AntigravityUsageResponse {
+  if (!value || typeof value !== "object") {
+    throw new Error("Antigravity returned an unexpected usage response.");
+  }
+  const body = value as {
+    status?: unknown;
+    command?: {
+      name?: unknown;
+      data?: {
+        description?: unknown;
+        groups?: unknown;
+      };
+    };
+  };
+  if (body.status != null && body.status !== "SUCCESS") {
+    throw new Error(`Antigravity usage request failed (${String(body.status)}).`);
+  }
+  const data = body.command?.data;
+  if (!data || !Array.isArray(data.groups)) {
+    throw new Error("Antigravity returned an unexpected usage response.");
+  }
+
+  const groups: AntigravityUsageGroup[] = [];
+  for (const rawGroup of data.groups) {
+    if (!rawGroup || typeof rawGroup !== "object") continue;
+    const groupObj = rawGroup as { name?: unknown; description?: unknown; buckets?: unknown };
+    if (typeof groupObj.name !== "string" || !groupObj.name.trim() || !Array.isArray(groupObj.buckets)) continue;
+
+    const buckets: AntigravityUsageBucket[] = [];
+    for (const rawBucket of groupObj.buckets) {
+      if (!rawBucket || typeof rawBucket !== "object") continue;
+      const bucketObj = rawBucket as {
+        id?: unknown;
+        name?: unknown;
+        description?: unknown;
+        window?: unknown;
+        remaining_fraction?: unknown;
+        reset_time?: unknown;
+      };
+      if (typeof bucketObj.id !== "string" || !bucketObj.id.trim()) continue;
+      if (typeof bucketObj.remaining_fraction !== "number" || !Number.isFinite(bucketObj.remaining_fraction)) continue;
+      const parsedReset = typeof bucketObj.reset_time === "string" ? Date.parse(bucketObj.reset_time) : NaN;
+      // Antigravity reports epoch 0 (1970-01-01T00:00:00Z) for untouched buckets.
+      const resetsAt = Number.isFinite(parsedReset) && parsedReset > 0 ? new Date(parsedReset).toISOString() : null;
+      buckets.push({
+        id: bucketObj.id.trim(),
+        name: typeof bucketObj.name === "string" && bucketObj.name.trim() ? bucketObj.name.trim() : bucketObj.id.trim(),
+        description: typeof bucketObj.description === "string" && bucketObj.description.trim() ? bucketObj.description.trim() : null,
+        window: typeof bucketObj.window === "string" && bucketObj.window.trim() ? bucketObj.window.trim() : "unknown",
+        remainingFraction: Math.min(1, Math.max(0, bucketObj.remaining_fraction)),
+        resetsAt,
+      });
+    }
+
+    if (buckets.length > 0) {
+      buckets.sort((a, b) => antigravityWindowOrder(a.window) - antigravityWindowOrder(b.window));
+      groups.push({
+        name: groupObj.name.trim(),
+        description: typeof groupObj.description === "string" && groupObj.description.trim() ? groupObj.description.trim() : null,
+        buckets,
+      });
+    }
+  }
+
+  if (groups.length === 0) {
+    throw new Error("Antigravity returned no quota buckets.");
+  }
+
+  return {
+    description: typeof data.description === "string" && data.description.trim() ? data.description.trim() : null,
+    groups,
+  };
+}
+
+/** Side-effect-free read of Google Antigravity subscription quota via `agy usage --json`. */
+export function fetchAntigravityUsage(
+  accountHome: string,
+  options: { command?: string; timeoutMs?: number } = {},
+): Promise<AntigravityUsageResponse> {
+  const command = options.command ?? resolveLocalBinaryOnPath("agy") ?? "agy";
+  const timeoutMs = options.timeoutMs ?? 15_000;
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, ["usage", "--json"], {
+      env: {
+        ...process.env,
+        HOME: accountHome,
+        USERPROFILE: accountHome,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+
+    const finish = (error?: Error, result?: AntigravityUsageResponse) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (!child.killed) child.kill();
+      if (error) reject(error);
+      else resolve(result!);
+    };
+
+    const timer = setTimeout(() => finish(new Error("Antigravity usage request timed out")), timeoutMs);
+    timer.unref();
+
+    child.stdout.on("data", (chunk) => {
+      if (stdout.length < 512_000) stdout += String(chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      if (stderr.length < 4_000) stderr += String(chunk);
+    });
+    child.on("error", (error) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        finish(new Error("Antigravity CLI (agy) is not installed on this machine."));
+      } else {
+        finish(error);
+      }
+    });
+    child.on("exit", (code) => {
+      if (settled) return;
+      if (code !== 0) {
+        const detail = (stderr || stdout).replace(/^Error:\s*/i, "").trim();
+        finish(new Error(detail || `Antigravity usage exited with code ${code ?? "unknown"}`));
+        return;
+      }
+      try {
+        const trimmed = stdout.trim();
+        const jsonStart = trimmed.indexOf("{");
+        const parsed = JSON.parse(jsonStart >= 0 ? trimmed.slice(jsonStart) : trimmed) as unknown;
+        finish(undefined, parseAntigravityUsage(parsed));
+      } catch (error) {
+        finish(error instanceof Error ? error : new Error("Antigravity returned an unexpected usage response."));
+      }
+    });
+  });
 }

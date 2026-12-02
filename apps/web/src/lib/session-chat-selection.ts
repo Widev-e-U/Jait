@@ -1,3 +1,5 @@
+import { formatProviderLabel } from '@jait/shared'
+
 /**
  * The provider/model/reasoning-effort a chat was last used with, denormalized
  * onto the session row (`metadata.chat`) by the gateway so the chat/project
@@ -24,16 +26,7 @@ export function normalizeSessionReasoningEffort(value: unknown): SessionReasonin
 }
 
 function providerLabel(provider: string): string {
-  if (provider === 'codex' || provider.startsWith('codex-')) return 'Codex'
-  if (provider === 'claude-code' || provider.startsWith('claude-code-')) return 'Claude Code'
-  const labels: Record<string, string> = {
-    jait: 'Jait',
-    cursor: 'Cursor',
-    pi: 'Pi',
-    'pi-gemini': 'Pi Gemini',
-    deepagents: 'DeepAgents',
-  }
-  return labels[provider] ?? provider
+  return formatProviderLabel(provider)
 }
 
 function modelLabel(model: string): string {

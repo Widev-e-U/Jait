@@ -57,6 +57,7 @@ pub fn summarize_provider_usage(
             match provider {
                 "claude-code" => "Claude Code",
                 "codex" => "Codex",
+                "antigravity-acp" => "Google Antigravity",
                 other => other,
             }
         };
@@ -90,4 +91,73 @@ pub fn summarize_provider_usage(
         profiles.push(Value::Object(output));
     }
     json!({"generatedAt":now,"profiles":profiles})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_antigravity_and_known_provider_labels() {
+        let accounts = vec![
+            json!({
+                "id": "ag-1",
+                "providerType": "antigravity-acp",
+                "label": "Personal",
+                "nodeId": "gateway",
+            }),
+            json!({
+                "id": "cc-1",
+                "providerType": "claude-code",
+                "label": "Work",
+                "nodeId": "gateway",
+            }),
+            json!({
+                "id": "cx-1",
+                "providerType": "codex",
+                "label": "Plus",
+                "nodeId": "remote-node",
+            }),
+            json!({
+                "id": "oc-1",
+                "providerType": "opencode",
+                "label": "Go",
+                "nodeId": "gateway",
+            }),
+            json!({
+                "id": "custom-1",
+                "providerType": "custom-acp",
+                "label": "Custom",
+                "nodeId": "gateway",
+            }),
+        ];
+        let quotas = vec![
+            json!({
+                "accountId": "ag-1",
+                "providerType": "antigravity-acp",
+                "planType": "pro",
+            }),
+            json!({
+                "accountId": "oc-1",
+                "providerType": "opencode-go",
+                "planType": "go",
+            }),
+        ];
+        let summary = summarize_provider_usage(
+            &accounts,
+            &quotas,
+            &json!({ "quotaErrors": {} }),
+            "2026-12-02T17:00:00Z",
+        );
+        let profiles = summary["profiles"].as_array().expect("profiles array");
+        assert_eq!(profiles.len(), 5);
+        assert_eq!(profiles[0]["providerLabel"], "Google Antigravity");
+        assert_eq!(profiles[0]["planType"], "pro");
+        assert_eq!(profiles[0]["locationLabel"], "Gateway profile");
+        assert_eq!(profiles[1]["providerLabel"], "Claude Code");
+        assert_eq!(profiles[2]["providerLabel"], "Codex");
+        assert_eq!(profiles[2]["locationLabel"], "Remote profile");
+        assert_eq!(profiles[3]["providerLabel"], "OpenCode Go");
+        assert_eq!(profiles[4]["providerLabel"], "custom-acp");
+    }
 }

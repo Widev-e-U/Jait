@@ -48,7 +48,9 @@ function isSshSecretTool(tool: string): boolean {
 }
 
 function normalizeMcpToolIdentity(value: string): string | null {
-  const raw = value.replace(/^functions\./, '')
+  const raw = value.replace(/^(?:functions[._]|default_api:)/i, '')
+  const jaitNamespaced = raw.match(/^(?:mcp_(?:jait_core|jait)_|(?:jait_core|jait)[:/])(.+)$/i)
+  if (jaitNamespaced?.[1]) return normalizeToolName(jaitNamespaced[1])
   const namespaced = raw.match(/^[^/]+\/(.+)$/)
   if (namespaced?.[1]) return normalizeToolName(namespaced[1])
   const dottedMcp = raw.match(/^mcp\.[^.]+\.(.+)$/)

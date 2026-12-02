@@ -24,7 +24,7 @@ import { cn } from '@/lib/utils'
 import { agentsApi, type ProviderId } from '@/lib/agents-api'
 import { copyTextToClipboard } from '@/lib/clipboard'
 import type { RepositoryRuntimeInfo } from '@/lib/automation-repositories'
-import { decodeJaitModelId } from '@jait/shared'
+import { decodeJaitModelId, formatProviderLabel } from '@jait/shared'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useAuth, type JaitBackend, type ReasoningEffort } from '@/hooks/useAuth'
 import type { SessionReasoningEffort } from '@/lib/session-chat-selection'
@@ -184,7 +184,7 @@ export function RemoteProviderLogo({ url, className }: { url: string; className?
 }
 
 export function providerLabelFor(providerType: string | undefined, id: string): string {
-  return PROVIDER_DEF_BY_ID.get(providerType ?? id)?.label ?? id
+  return PROVIDER_DEF_BY_ID.get(providerType ?? id)?.label ?? formatProviderLabel(providerType ?? id)
 }
 
 // Row shapes for the flat, virtualized model list: an optional favorites

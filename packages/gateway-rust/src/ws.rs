@@ -1059,6 +1059,11 @@ pub trait WsNodeControl: Send + Sync {
         filesystem: Option<FilesystemRegistration>,
     ) -> Option<NodeState>;
     fn paired_node(&self, node_id: &str, client_id: &str) -> Option<NodeState>;
+    fn live_registry_snapshot(
+        &self,
+    ) -> Option<crate::services::node_state_manager::NodeRegistrySnapshot> {
+        None
+    }
     fn disconnect_client(&self, client_id: &str) -> Vec<(NodeState, Option<String>)>;
     fn update_target(
         &self,
@@ -1338,6 +1343,165 @@ impl WsHub {
             requires_auth: client.authenticated,
         };
         Self::enqueue_client(&mut inner, client_id, envelope, scope)
+    }
+
+    async fn send_thread_registry_snapshot(self: &Arc<Self>, client_id: &str) {
+        let (owner, generation, session_id) = {
+            let inner = self.inner.lock().expect("hub state");
+            let Some(client) = inner
+                .clients
+                .get(client_id)
+                .filter(|client| Self::credential_current(client) && client.node.is_none())
+            else {
+                return;
+            };
+            let Some(owner) = client.user_id.clone() else {
+                return;
+            };
+            (owner, client.generation, client.session_id.clone())
+        };
+        let scope = DeliveryScope::OwnerSessions {
+            user_id: owner.clone(),
+            session_ids: Vec::new(),
+            generation,
+        };
+        let publish = {
+            let hub = Arc::downgrade(self);
+            let client_id = client_id.to_owned();
+            move |threads, has_more| {
+                let Some(hub) = hub.upgrade() else { return };
+                let mut inner = hub.inner.lock().expect("hub state");
+                if inner.clients.get(&client_id).is_some_and(|client| {
+                    Self::credential_current(client)
+                        && client.generation == generation
+                        && client.node.is_none()
+                        && client.user_id.as_ref() == Some(&owner)
+                }) {
+                    Self::enqueue_client(
+                        &mut inner,
+                        &client_id,
+                        envelope(
+                            "thread.updated",
+                            Some(""),
+                            json!({
+                                "serverTime": now_iso8601(),
+                                "hasMore": has_more,
+                                "threads": threads,
+                            }),
+                        ),
+                        scope,
+                    );
+                }
+            }
+        };
+        if let Some(authority) = &self.config.session_authority {
+            let owner = {
+                let inner = self.inner.lock().expect("hub state");
+                inner
+                    .clients
+                    .get(client_id)
+                    .filter(|client| client.generation == generation)
+                    .and_then(|client| client.user_id.clone())
+            };
+            let Some(owner) = owner else { return };
+            if authority.publish_thread_snapshot(owner, publish).await {
+                return;
+            }
+        }
+        self.send_to_client(
+            client_id,
+            error_message(session_id.as_deref(), "Thread registry unavailable"),
+        );
+    }
+
+    fn send_node_registry_snapshot(&self, client_id: &str) {
+        let mut inner = self.inner.lock().expect("hub state");
+        let Some(client) = inner
+            .clients
+            .get(client_id)
+            .filter(|client| Self::credential_current(client) && client.node.is_none())
+        else {
+            return;
+        };
+        let scope = DeliveryScope::Unscoped {
+            generation: client.generation,
+            requires_auth: true,
+        };
+        // Serialize the snapshot with node registration and disconnect publication.
+        let message = match self
+            .config
+            .nodes
+            .as_ref()
+            .and_then(|nodes| nodes.live_registry_snapshot())
+        {
+            Some(snapshot) => envelope("node.registry", Some(""), json!(snapshot)),
+            None => error_envelope(Some(""), "NODES_UNAVAILABLE", "Node registry unavailable"),
+        };
+        Self::enqueue_client(&mut inner, client_id, message, scope);
+    }
+
+    async fn send_streaming_snapshot(&self, client_id: &str) {
+        let identity = {
+            let inner = self.inner.lock().expect("hub state");
+            inner.clients.get(client_id).and_then(|client| {
+                if Self::credential_current(client) && client.node.is_none() {
+                    client.user_id.clone().map(|user| (user, client.generation))
+                } else {
+                    None
+                }
+            })
+        };
+        let Some((owner, generation)) = identity else {
+            return;
+        };
+        let Some(chat) = self
+            .config
+            .queued_chat
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+        else {
+            self.send_to_client(
+                client_id,
+                error_envelope(
+                    Some(""),
+                    "CHAT_UNAVAILABLE",
+                    "Streaming session registry unavailable",
+                ),
+            );
+            return;
+        };
+        let Ok(Ok(sessions)) = tokio::time::timeout(
+            Duration::from_secs(2),
+            chat.owned_active_sessions(owner.clone()),
+        )
+        .await
+        else {
+            return;
+        };
+        chat.with_streaming_snapshot(&owner, sessions, |session_ids| {
+            let scope = DeliveryScope::OwnerSessions {
+                user_id: owner.clone(),
+                session_ids: session_ids.clone(),
+                generation,
+            };
+            let mut inner = self.inner.lock().expect("hub state");
+            if inner
+                .clients
+                .get(client_id)
+                .is_some_and(|client| Self::matches_scope(client, &scope))
+            {
+                Self::enqueue_client(
+                    &mut inner,
+                    client_id,
+                    envelope(
+                        "session.streaming-snapshot",
+                        Some(""),
+                        json!({"sessionIds": session_ids}),
+                    ),
+                    scope,
+                );
+            }
+        });
     }
 
     async fn send_ui_state_snapshot(&self, client_id: &str, session_id: &str) {
@@ -3082,13 +3246,17 @@ async fn handle_message(
         }
         "ui.state" => update_ui_state(hub, client_id, payload).await,
         "resource.subscribe" => {
-            // Pending questions and consents use the application's shared services.
-            // Other root registry snapshots are not yet wired.
             let resource = payload
                 .get("resource")
                 .and_then(Value::as_str)
                 .unwrap_or("undefined");
-            if resource == "root:/pending-consents"
+            if resource == "root:/nodes" {
+                hub.send_node_registry_snapshot(client_id);
+            } else if resource == "root:/threads" {
+                hub.send_thread_registry_snapshot(client_id).await;
+            } else if resource == "root:/streaming-sessions" {
+                hub.send_streaming_snapshot(client_id).await;
+            } else if resource == "root:/pending-consents"
                 && let Some(consent) = &hub.config.pending_consents
             {
                 // Serialize the snapshot with bridge delivery. A bounded timeout
@@ -3210,6 +3378,7 @@ async fn handle_message(
                 };
                 if let Some((user, generation)) = identity {
                     let mut requests = Vec::new();
+                    let mut session_ids = Vec::new();
                     for request in questions.list_pending(None, Some(&user)) {
                         if request.user_id.as_deref() != Some(&user) {
                             continue;
@@ -3227,12 +3396,9 @@ async fn handle_message(
                         {
                             continue;
                         }
-                        requests.push(request);
+                        session_ids.push(request.session_id.clone());
+                        requests.push(json!({"id": request.id, "sessionId": request.session_id}));
                     }
-                    let session_ids = requests
-                        .iter()
-                        .map(|request| request.session_id.clone())
-                        .collect();
                     let mut inner = hub.inner.lock().expect("hub state");
                     if let Some(client) = inner.clients.get_mut(client_id)
                         && client.generation == generation

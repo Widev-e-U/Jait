@@ -3205,7 +3205,9 @@
         "line": 114
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_git_routes.rs"
+      ],
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"
       ],
@@ -3267,7 +3269,9 @@
         "line": 113
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_git_routes.rs"
+      ],
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"
       ],
@@ -8154,7 +8158,8 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
-        "packages/gateway-rust/tests/binary_misc_routes.rs"
+        "packages/gateway-rust/tests/binary_misc_routes.rs",
+        "packages/gateway-rust/tests/binary_thread_turns.rs"
       ],
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs",
@@ -8386,6 +8391,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_tool_policy.rs"
       ],
       "inProcessTests": [],
@@ -8405,6 +8411,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_tool_policy.rs"
       ],
       "inProcessTests": [],
@@ -8424,6 +8431,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_tool_policy.rs"
       ],
       "inProcessTests": [],
@@ -8459,7 +8467,9 @@
         "line": 731
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_misc_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -8476,7 +8486,9 @@
         "line": 731
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_misc_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },

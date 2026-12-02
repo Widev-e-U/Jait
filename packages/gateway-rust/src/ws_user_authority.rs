@@ -59,6 +59,42 @@ impl WsUserAuthority {
         .ok()?
     }
 
+    /// Publish on the database worker so the snapshot and committed thread
+    /// lifecycle events enter the socket queue in database order.
+    pub(crate) async fn publish_thread_snapshot(
+        &self,
+        owner: String,
+        publish: impl FnOnce(Vec<serde_json::Value>, bool) + Send + 'static,
+    ) -> bool {
+        const LIMIT: u32 = 10;
+        let deadline = tokio::time::Instant::now() + self.timeout;
+        let result = tokio::time::timeout_at(
+            deadline,
+            self.database.run(move |db| {
+                let mut threads =
+                    crate::routes::threads::list_owned_threads(db, &owner, LIMIT + 1)?;
+                let has_more = threads.len() > LIMIT as usize;
+                threads.truncate(LIMIT as usize);
+                for thread in &mut threads {
+                    if !matches!(
+                        thread["prState"].as_str(),
+                        Some("creating" | "open" | "closed" | "merged")
+                    ) {
+                        thread["prState"] = serde_json::Value::Null;
+                    }
+                }
+                if tokio::time::Instant::now() < deadline {
+                    publish(threads, has_more);
+                }
+                Ok(())
+            }),
+        )
+        .await;
+        // A timed-out job may already have enqueued a snapshot before its
+        // response was scheduled, so only report a definite database failure.
+        !matches!(result, Ok(Err(_)))
+    }
+
     /// Resolve a paired-node credential against current ownership and user existence.
     pub async fn resolve_node(
         &self,

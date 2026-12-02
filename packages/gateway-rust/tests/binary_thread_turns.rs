@@ -117,6 +117,17 @@ impl Model {
         } else {
             match last["content"].as_str().unwrap_or_default() {
                 content if content.contains("start the note") => tool_call_event(),
+                "ask for a color" => tool_call_for(
+                    "call_question",
+                    "user_ask",
+                    json!({
+                        "title":"Choose a color",
+                        "questions":[{
+                            "id":"color","header":"Color","question":"Which color?",
+                            "options":[{"label":"Blue"},{"label":"Green"}]
+                        }]
+                    }),
+                ),
                 "trigger provider failure" => {
                     json!({"error":{"message":"private upstream diagnostic"}})
                 }
@@ -434,6 +445,108 @@ async fn post_json(
             .json(&body),
     )
     .await
+}
+
+#[tokio::test]
+async fn user_question_frames_are_owner_scoped_through_the_binary() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    configure_model(&client, base, &owner, &model_base).await;
+    let (thread, session) = new_thread(&client, base, &owner, &gateway.directory).await;
+    let stranger = register_stranger(&client, base, &owner).await;
+    let mut owner_socket = WsClient::connect(base, &owner).await;
+    let mut stranger_socket = WsClient::connect(base, &stranger).await;
+
+    let (status, body) = post_json(
+        &client,
+        base,
+        &owner,
+        &format!("/api/threads/{thread}/start"),
+        json!({"message":"ask for a color"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let requested = owner_socket
+        .until("user-question.requested", WAIT)
+        .await
+        .expect("the owner receives the live question");
+    let question = &requested["payload"];
+    let id = question["id"].as_str().expect("question id");
+    assert_eq!(requested["sessionId"], session);
+    assert_eq!(question["sessionId"], session);
+    assert_eq!(question["requestedBy"], "user.ask");
+    assert_eq!(question["status"], "pending");
+    assert_eq!(question["title"], "Choose a color");
+    assert_eq!(question["questions"][0]["id"], "color");
+    assert_eq!(question["questions"][0]["question"], "Which color?");
+
+    // Reconnecting during the wait recovers the IDs from the live request.
+    drop(owner_socket);
+    let mut owner_socket = WsClient::connect(base, &owner).await;
+    assert_eq!(
+        pending_question_snapshot(&mut owner_socket).await,
+        json!([{"id": id, "sessionId": session}])
+    );
+    assert_eq!(
+        pending_question_snapshot(&mut stranger_socket).await,
+        json!([])
+    );
+
+    let submit = format!("/api/user-questions/requests/{id}/submit");
+    let answer = json!({"answers":{"color":{"selected":["Blue"]}}});
+    let (status, body) = post_json(&client, base, &stranger, &submit, answer.clone()).await;
+    assert_eq!(status, 404, "{body}");
+    let (status, body) = post_json(&client, base, &owner, &submit, answer).await;
+    assert_eq!(status, 200, "{body}");
+    let resolved = owner_socket
+        .until("user-question.resolved", WAIT)
+        .await
+        .expect("the owner receives the live resolution");
+    assert_eq!(resolved["sessionId"], session);
+    assert_eq!(
+        resolved["payload"],
+        json!({"id":id,"sessionId":session,"status":"submitted"})
+    );
+    assert_eq!(
+        pending_question_snapshot(&mut owner_socket).await,
+        json!([])
+    );
+    assert_eq!(
+        pending_question_snapshot(&mut stranger_socket).await,
+        json!([])
+    );
+
+    wait_for_status(&client, base, &owner, &thread, "completed").await;
+    assert!(model.tool_results().to_string().contains("Blue"));
+    model_task.abort();
+}
+
+/// The snapshot also acts as a barrier for unexpected live frames already queued on this socket.
+async fn pending_question_snapshot(socket: &mut WsClient) -> Value {
+    socket
+        .send(json!({"type":"resource.subscribe","payload":{"resource":"root:/pending-questions"}}))
+        .await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let event = socket
+            .next(
+                deadline.saturating_duration_since(tokio::time::Instant::now()),
+                "question snapshot",
+            )
+            .await
+            .expect("the socket receives its pending question snapshot");
+        match event["type"].as_str() {
+            Some("user-question.pending-snapshot") => return event["payload"]["requests"].clone(),
+            Some("user-question.requested" | "user-question.resolved") => {
+                panic!("unexpected live question frame before snapshot: {event}")
+            }
+            _ => {}
+        }
+    }
 }
 
 #[tokio::test]
@@ -1541,6 +1654,21 @@ async fn busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binar
     configure_model(&client, &base, &owner, &model_base).await;
     let session = new_chat_session(&client, &base, &owner, &gateway.directory).await;
     let mut ws = WsClient::connect(&base, &owner).await;
+    let stranger = register_stranger(&client, &base, &owner).await;
+    let mut stranger_ws = WsClient::connect(&base, &stranger).await;
+    for socket in [&mut ws, &mut stranger_ws] {
+        socket.until("session.created", WAIT).await.unwrap();
+    }
+    let subscription =
+        json!({"type":"resource.subscribe", "payload":{"resource":"root:/streaming-sessions"}});
+
+    let mut bound = WsClient::connect(&base, &owner).await;
+    bound.until("session.created", WAIT).await.unwrap();
+    bound
+        .send(json!({"type":"subscribe", "sessionId": session}))
+        .await;
+    let bound_response = bound.until("session.created", WAIT).await.unwrap();
+    assert_eq!(bound_response["sessionId"], session);
 
     // The first send starts a turn that waits for consent. Its event stream stays open meanwhile.
     let first = client
@@ -1551,11 +1679,33 @@ async fn busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binar
         .await
         .unwrap();
     assert_eq!(first.status(), 200);
+    let started = ws.until("session.streaming", WAIT).await.unwrap();
+    assert_eq!(started["sessionId"], session);
+    assert_eq!(
+        started["payload"],
+        json!({"sessionId": session, "streaming": true})
+    );
     let required = ws
         .until("consent.required", WAIT)
         .await
         .expect("the owner's socket receives the consent prompt");
     let consent_id = required["payload"]["id"].as_str().unwrap().to_owned();
+    ws.send(subscription.clone()).await;
+    let running = ws.until("session.streaming-snapshot", WAIT).await.unwrap();
+    assert_eq!(running["sessionId"], "");
+    assert_eq!(running["payload"], json!({"sessionIds": [session]}));
+    stranger_ws.send(subscription.clone()).await;
+    let foreign = stranger_ws
+        .until("session.streaming-snapshot", WAIT)
+        .await
+        .unwrap();
+    assert_eq!(foreign["payload"], json!({"sessionIds": []}));
+    assert!(
+        bound
+            .until("message.started", Duration::from_millis(100))
+            .await
+            .is_none()
+    );
 
     // A send during the turn is queued: 202 with a queued event, then done.
     let (status, events) = chat_send(&client, &base, &owner, &session, "follow up please").await;
@@ -1593,6 +1743,8 @@ async fn busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binar
         "{update}"
     );
 
+    let mut queue_ws = WsClient::connect(&base, &owner).await;
+    queue_ws.until("session.created", WAIT).await.unwrap();
     // Approving the consent finishes the first turn, and the queued message then runs.
     let (status, body) = post_json(
         &client,
@@ -1603,6 +1755,36 @@ async fn busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binar
     )
     .await;
     assert_eq!(status, 200, "{body}");
+    for streaming in [false, true, false] {
+        let event = ws.until("session.streaming", WAIT).await.unwrap();
+        assert_eq!(event["sessionId"], session);
+        assert_eq!(
+            event["payload"],
+            json!({"sessionId": session, "streaming": streaming})
+        );
+    }
+    for (kind, payload) in [
+        ("message.complete", json!({})),
+        ("message.started", json!({"source":"queued_messages"})),
+        ("message.complete", json!({})),
+    ] {
+        let event = bound.until(kind, WAIT).await.unwrap();
+        assert_eq!(event["sessionId"], session);
+        assert_eq!(event["payload"], payload);
+    }
+    let mut snapshot_ws = WsClient::connect(&base, &owner).await;
+    snapshot_ws.send(subscription).await;
+    let idle = snapshot_ws
+        .until("session.streaming-snapshot", WAIT)
+        .await
+        .unwrap();
+    assert_eq!(idle["payload"], json!({"sessionIds": []}));
+    assert!(
+        stranger_ws
+            .until("session.streaming", Duration::from_millis(250))
+            .await
+            .is_none()
+    );
     wait_for_message(&client, &base, &owner, &session, "Follow-up answered.").await;
     assert_eq!(
         std::fs::read_to_string(gateway.directory.join("thread-note.txt")).unwrap(),
@@ -1612,11 +1794,17 @@ async fn busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binar
     );
     let state = wait_for_empty_queue(&client, &base, &owner, &session).await;
     assert!(state["queued_messages"].is_null(), "{state}");
-    let update = ws
+    let update = queue_ws
         .until("ui.state-sync", WAIT)
         .await
         .expect("the owner's socket receives the cleared queue");
     assert!(update["payload"]["value"].is_null(), "{update}");
+    assert!(
+        queue_ws
+            .until("message.complete", Duration::from_millis(100))
+            .await
+            .is_none()
+    );
     let requests = model.requests.lock().unwrap().clone();
     assert!(
         requests.iter().any(|body| {

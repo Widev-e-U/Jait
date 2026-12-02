@@ -16,16 +16,28 @@ struct Gateway {
 
 impl Gateway {
     fn start() -> Self {
+        Self::start_with_tools(|_| None)
+    }
+
+    /// `tools` may install executables into the isolated directory and return a
+    /// directory to put first on the gateway's PATH.
+    fn start_with_tools(tools: impl FnOnce(&Path) -> Option<PathBuf>) -> Self {
         // The system temp directory is outside any repository, so "not a repository" stays true.
-        let directory =
-            std::env::temp_dir().join(format!("jait-git-routes-{}", uuid::Uuid::new_v4()));
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("jait-git-routes-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
+        let inherited = std::env::var("PATH").unwrap_or_default();
+        let path = match tools(&directory) {
+            Some(first) => format!("{}:{inherited}", first.display()),
+            None => inherited,
+        };
         // The gateway needs git on PATH. Its HOME is isolated, so its global git config is empty.
         let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
             .env_clear()
             .env("HOME", &directory)
-            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("PATH", path)
             .env("JAIT_RUST_APPLICATION", "1")
             .env("JAIT_RUST_PORT", "0")
             .env("JAIT_RUST_PROJECT_ROOT", &directory)
@@ -418,5 +430,458 @@ async fn git_routes_operate_on_owned_repositories_through_the_binary() {
             && files[0]["original"] == "hello"
             && files[0]["modified"] == "branch edit",
         "{body}"
+    );
+
+    let (status, body) = api.post("/api/git/sync", json!({"cwd": repo})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body,
+        json!({
+            "branch": "feature/notes",
+            "upstreamBranch": null,
+            "pull": {"status": "skipped_no_upstream"},
+            "push": {"status": "skipped_no_upstream"},
+        })
+    );
+
+    std::fs::write(repo.join("README.md"), "staged content\n").unwrap();
+    git_cli(&repo, &["add", "README.md"]);
+    std::fs::write(repo.join("README.md"), "unstaged content\n").unwrap();
+    let (status, body) = api
+        .post(
+            "/api/git/run-stacked-action",
+            json!({"cwd": repo, "action": "commit", "commitMessage": "Record staged content"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let head = git_cli(&repo, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        body,
+        json!({
+            "commit": {"status": "created", "commitSha": head.trim(), "subject": "Record staged content"},
+            "push": {"status": "skipped_not_requested"},
+            "branch": {"status": "skipped_not_requested"},
+            "pr": {"status": "skipped_not_requested"},
+        })
+    );
+    assert_eq!(
+        git_cli(&repo, &["show", "HEAD:README.md"]),
+        "staged content\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("README.md")).unwrap(),
+        "unstaged content\n"
+    );
+}
+
+/// A stand-in `gh`: it logs its argv and the token it was given, answers the version
+/// probe, accepts only `good-token`, and reports one pull request with one check.
+const FAKE_GH: &str = r#"#!/bin/sh
+printf '%s|%s\n' "${GH_TOKEN:-}" "$*" >> "${0%/*}/gh-calls.log"
+case "$1" in
+  --version) echo "gh version 2.99.0 (fixture)"; exit 0 ;;
+esac
+[ "${GH_TOKEN:-}" = good-token ] || { echo "HTTP 401: Bad credentials" >&2; exit 1; }
+case "$1 $2" in
+  "api --hostname") printf '%s' '{"login":"octo-owner"}' ;;
+  "pr list") printf '%s' '[{"number":7,"url":"https://github.com/acme/widget/pull/7","title":"Feature","state":"OPEN","baseRefName":"main","headRefName":"feature"}]' ;;
+  "pr view") printf '%s' '{"statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-01-01T00:00:00Z","completedAt":"2026-01-01T00:01:00Z"}]}' ;;
+  *) exit 2 ;;
+esac
+"#;
+
+/// Approves the caller's next pending consent request, checking that it names `tool`.
+async fn approve_next_consent(api: &Api, tool: &str) {
+    for _ in 0..200 {
+        let listed: Value = api
+            .client
+            .get(format!("{}/api/consent/pending", api.base))
+            .bearer_auth(&api.token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if let Some(first) = listed["requests"].as_array().and_then(|r| r.first()) {
+            assert_eq!(first["toolName"], tool, "{first}");
+            let decided = api
+                .client
+                .post(format!(
+                    "{}/api/consent/{}/approve",
+                    api.base,
+                    first["id"].as_str().unwrap()
+                ))
+                .bearer_auth(&api.token)
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(decided.status(), 200);
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("no consent request for {tool}");
+}
+
+#[tokio::test]
+async fn github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary() {
+    let gateway = Gateway::start_with_tools(|directory| {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = directory.join("fake-bin");
+        std::fs::create_dir(&bin).unwrap();
+        let gh = bin.join("gh");
+        std::fs::write(&gh, FAKE_GH).unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
+        Some(bin)
+    });
+    let log = gateway.directory.join("fake-bin/gh-calls.log");
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let register = |name: &'static str, invitation: Option<Value>| {
+        let client = client.clone();
+        let base = gateway.base.clone();
+        async move {
+            let mut body = json!({"username": name, "password": "owner-pass-123"});
+            if let Some(invitation) = invitation {
+                body["invitation"] = invitation;
+            }
+            let registered: Value = client
+                .post(format!("{base}/api/auth/register"))
+                .json(&body)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            Api {
+                client: client.clone(),
+                base,
+                token: registered["access_token"].as_str().unwrap().to_owned(),
+            }
+        }
+    };
+    let api = register("owner", None).await;
+    let invitation: Value = api
+        .client
+        .post(format!("{}/api/auth/invitations", api.base))
+        .bearer_auth(&api.token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let other = register("other", Some(invitation["invitation"].clone())).await;
+
+    let repo = gateway.directory.join("widget");
+    std::fs::create_dir(&repo).unwrap();
+    git_cli(&repo, &["init", "-q", "-b", "feature"]);
+    git_cli(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/widget.git",
+        ],
+    );
+    register_project(&api, "widget", &repo).await;
+
+    let routes = [
+        "/api/git/gh-status",
+        "/api/git/forge-status",
+        "/api/git/gh-auth",
+        "/api/git/forge-auth",
+        "/api/git/pr-checks",
+        "/api/git/forge-pr-checks",
+    ];
+    for route in routes {
+        let anonymous = client
+            .post(format!("{}{route}", gateway.base))
+            .json(&json!({"cwd": repo}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(anonymous.status(), 401, "{route}");
+        let (status, body) = api.post(route, json!({})).await;
+        assert_eq!(
+            (status, &body["error"]),
+            (400, &json!("Missing cwd")),
+            "{route}"
+        );
+    }
+
+    // Without a stored token only the local version probe runs.
+    let (status, body) = api.post("/api/git/gh-status", json!({"cwd": repo})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        (
+            &body["installed"],
+            &body["authenticated"],
+            &body["username"]
+        ),
+        (&json!(true), &json!(false), &Value::Null),
+        "{body}"
+    );
+    let (status, body) = api
+        .post("/api/git/forge-status", json!({"cwd": repo}))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["provider"], "github", "{body}");
+    assert_eq!(body["forgeName"], "GitHub", "{body}");
+    assert_eq!(body["installed"], true, "{body}");
+    assert_eq!(body["authenticated"], false, "{body}");
+    assert!(
+        body["error"].as_str().is_some_and(|e| !e.is_empty()),
+        "{body}"
+    );
+    let (status, body) = api
+        .post(
+            "/api/git/forge-status",
+            json!({"cwd": repo, "remoteUrl": "https://gitlab.com/acme/widget.git"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["provider"], "gitlab", "{body}");
+    assert_eq!(body["installed"], false, "{body}");
+    assert_eq!(
+        body["error"], "This gateway supports GitHub forges only.",
+        "{body}"
+    );
+    for route in ["/api/git/pr-checks", "/api/git/forge-pr-checks"] {
+        let (status, body) = api
+            .post(route, json!({"cwd": repo, "branch": "feature"}))
+            .await;
+        assert_eq!(status, 401, "{route} {body}");
+        let (status, body) = api.post(route, json!({"cwd": repo})).await;
+        assert_eq!(
+            (status, &body["error"]),
+            (400, &json!("Missing branch parameter")),
+            "{route}"
+        );
+    }
+    assert!(
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .all(|line| line.ends_with("|--version")),
+        "only the version probe may run without a token"
+    );
+
+    // Authentication needs a token, a github.com remote and the owner's network consent.
+    let (status, body) = api.post("/api/git/gh-auth", json!({"cwd": repo})).await;
+    assert_eq!(
+        (status, &body["error"]),
+        (400, &json!("Missing token")),
+        "{body}"
+    );
+    let (status, body) = api
+        .post(
+            "/api/git/forge-auth",
+            json!({"cwd": repo, "token": "good-token", "remoteUrl": "https://example.invalid/x.git"}),
+        )
+        .await;
+    assert_eq!(status, 400, "{body}");
+    let rejected = tokio::spawn({
+        let api = Api {
+            client: api.client.clone(),
+            base: api.base.clone(),
+            token: api.token.clone(),
+        };
+        let repo = repo.clone();
+        async move {
+            api.post(
+                "/api/git/gh-auth",
+                json!({"cwd": repo, "token": "bad-token"}),
+            )
+            .await
+        }
+    });
+    approve_next_consent(&api, "git.forge").await;
+    let (status, body) = rejected.await.unwrap();
+    assert_eq!(status, 401, "{body}");
+    let (status, body) = api
+        .post(
+            "/api/git/forge-auth",
+            json!({"cwd": repo, "token": "good-token"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body, json!({"ok": true, "username": "octo-owner"}));
+
+    // The stored token now authenticates status and check reads for the owner only.
+    let (status, body) = api.post("/api/git/gh-status", json!({"cwd": repo})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body,
+        json!({"installed": true, "authenticated": true, "username": "octo-owner"})
+    );
+    let (status, body) = api
+        .post("/api/git/forge-status", json!({"cwd": repo}))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["authenticated"], true, "{body}");
+    assert_eq!(body["username"], "octo-owner", "{body}");
+    for route in ["/api/git/pr-checks", "/api/git/forge-pr-checks"] {
+        let (status, body) = api
+            .post(route, json!({"cwd": repo, "branch": "feature"}))
+            .await;
+        assert_eq!(status, 200, "{route} {body}");
+        assert_eq!(body[0]["name"], "ci", "{route} {body}");
+        assert_eq!(body[0]["conclusion"], "SUCCESS", "{route} {body}");
+        let (status, body) = api
+            .post(
+                route,
+                json!({"cwd": repo, "branch": "feature", "remoteUrl": "https://gitlab.com/acme/widget.git"}),
+            )
+            .await;
+        assert_eq!((status, body), (200, json!([])), "{route}");
+    }
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        calls.contains("bad-token|api --hostname github.com user"),
+        "{calls}"
+    );
+    assert!(
+        calls.contains(
+            "good-token|pr view 7 --repo github.com/acme/widget --json statusCheckRollup"
+        ),
+        "{calls}"
+    );
+
+    // Another user cannot use the owner's project or token.
+    let (status, body) = other.post("/api/git/gh-status", json!({"cwd": repo})).await;
+    assert_ne!(status, 200, "{body}");
+    let (status, body) = other
+        .post(
+            "/api/git/pr-checks",
+            json!({"cwd": repo, "branch": "feature"}),
+        )
+        .await;
+    assert_ne!(status, 200, "{body}");
+}
+
+#[tokio::test]
+async fn git_fetch_and_pull_require_destination_consent_through_the_binary() {
+    let gateway = Gateway::start_with_tools(|directory| {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let bin = directory.join("fake-bin");
+        std::fs::create_dir(&bin).unwrap();
+        let executable = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|path| path.join("git"))
+            .find(|path| path.is_file())
+            .unwrap();
+        symlink(executable, bin.join("real-git")).unwrap();
+        let wrapper = bin.join("git");
+        std::fs::write(
+            &wrapper,
+            r#"#!/bin/sh
+case "$1" in
+  fetch|pull)
+    [ "$GIT_ALLOW_PROTOCOL" = https ] || exit 3
+    printf '%s\n' "$*" >> "${0%/*}/network.log"
+    ;;
+esac
+case "$1 $2 $3" in
+  'fetch --prune origin') printf '%s\n' 'fixture fetched'; exit 0 ;;
+  'pull --ff-only origin') exec "${0%/*}/real-git" merge --ff-only refs/remotes/origin/feature ;;
+esac
+case "$1" in fetch|pull|push) exit 2 ;; esac
+exec "${0%/*}/real-git" "$@"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
+        Some(bin)
+    });
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let registered: Value = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let api = Api {
+        client,
+        base: gateway.base.clone(),
+        token: registered["access_token"].as_str().unwrap().to_owned(),
+    };
+    let repo = gateway.directory.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    git_cli(&repo, &["init", "-q", "-b", "feature"]);
+    git_cli(&repo, &["config", "user.name", "Fixture"]);
+    git_cli(&repo, &["config", "user.email", "fixture@example.test"]);
+    for message in ["base", "upstream"] {
+        git_cli(&repo, &["commit", "-q", "--allow-empty", "-m", message]);
+    }
+    let upstream = git_cli(&repo, &["rev-parse", "HEAD"]);
+    register_project(&api, "repo", &repo).await;
+    let payload = json!({"cwd": repo});
+    assert_eq!(
+        api.post("/api/git/fetch", payload.clone()).await,
+        (
+            200,
+            json!({"status":"skipped_no_remote", "remote":null, "allRemotes":false})
+        )
+    );
+    assert_eq!(
+        api.post("/api/git/pull", payload.clone()).await,
+        (200, json!({"status":"skipped_no_upstream"}))
+    );
+
+    git_cli(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.test/fixture/repo.git",
+        ],
+    );
+    git_cli(
+        &repo,
+        &["update-ref", "refs/remotes/origin/feature", upstream.trim()],
+    );
+    git_cli(
+        &repo,
+        &["branch", "--set-upstream-to=origin/feature", "feature"],
+    );
+    git_cli(&repo, &["reset", "--hard", "HEAD^"]);
+    let log = gateway.directory.join("fake-bin/network.log");
+    let approve = async {
+        assert!(!log.exists());
+        approve_next_consent(&api, "git.fetch").await;
+    };
+    let (fetched, ()) = tokio::join!(api.post("/api/git/fetch", payload.clone()), approve);
+    assert_eq!(
+        fetched,
+        (200, json!({"ok":true, "output":"fixture fetched"}))
+    );
+    assert_eq!(
+        api.post("/api/git/pull", payload.clone()).await,
+        (200, json!({"status":"pulled", "commits":1}))
+    );
+    assert_eq!(git_cli(&repo, &["rev-parse", "HEAD"]), upstream);
+    assert_eq!(
+        api.post("/api/git/pull", payload).await,
+        (200, json!({"status":"skipped_up_to_date"}))
+    );
+    assert_eq!(
+        std::fs::read_to_string(log).unwrap(),
+        "fetch --prune origin\npull --ff-only origin\n"
     );
 }

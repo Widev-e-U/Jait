@@ -11,7 +11,7 @@ import { uuidv7 } from "../db/uuidv7.js";
 import { AcpProvider, type AcpProviderConfig } from "../providers/acp-provider.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { ClaudeRateLimitInfo, ProviderUsageService } from "./provider-usage.js";
-import { fetchClaudeUsage, fetchCodexRateLimits } from "./provider-quota-fetchers.js";
+import { fetchAntigravityUsage, fetchClaudeUsage, fetchCodexRateLimits } from "./provider-quota-fetchers.js";
 
 export interface ProviderAccountRecord {
   id: string;
@@ -126,6 +126,15 @@ export class ProviderAccountService {
         if (key) this.usageService?.recordOpenCodeGoUsage(account.id, await fetchOpenCodeGoUsage(key));
       } catch (error) {
         errors[account.id] = error instanceof Error ? error.message : "OpenCode Go usage refresh failed";
+      }
+    }));
+    await Promise.all(this.list(userId).filter(account => account.providerType === "antigravity-acp").map(async account => {
+      if (account.nodeId !== "gateway") return;
+      try {
+        const response = await fetchAntigravityUsage(this.accountHome(account.id));
+        this.usageService?.recordAntigravityUsage(account.id, response);
+      } catch (error) {
+        errors[account.id] = error instanceof Error ? error.message : "Antigravity usage refresh failed";
       }
     }));
     return errors;

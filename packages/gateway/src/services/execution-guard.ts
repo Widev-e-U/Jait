@@ -40,7 +40,10 @@ export class ExecutionGuard {
     if (this.stopReason) return this.stopReason;
     const data = result.data as Record<string, unknown> | undefined;
     const output = `${result.message}\n${typeof data?.output === "string" ? data.output : ""}`;
-    const canonicalTool = tool.replace(/^(?:functions\.)?mcp__.+?__/, "").replace(/_/g, ".");
+    const canonicalTool = tool
+      .replace(/^(?:functions[._]|default_api:)/i, "")
+      .replace(/^(?:mcp__.+?__|mcp_(?:jait_core|jait)_|mcp\.(?:jait_core|jait)\.|(?:jait_core|jait)[:/])/i, "")
+      .replace(/_/g, ".");
     const commandTool = /^(?:execute|terminal\.run|jait\.terminal)$/.test(canonicalTool);
     // Missing optional files and guessed artifact paths do not mean that the
     // project is unavailable. Keep their individual failures bounded, but never

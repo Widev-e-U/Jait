@@ -985,13 +985,11 @@ async fn streamable_post(
     )
     .await;
 
-    if !has_id {
-        return StatusCode::ACCEPTED.into_response();
-    }
-    if response.is_null() {
-        return StatusCode::ACCEPTED.into_response();
-    }
-    let mut response = axum::Json(response).into_response();
+    let mut response = if !has_id || response.is_null() {
+        StatusCode::ACCEPTED.into_response()
+    } else {
+        axum::Json(response).into_response()
+    };
     if let Ok(value) = negotiated.parse::<axum::http::HeaderValue>() {
         response.headers_mut().insert(PROTOCOL_HEADER, value);
     }

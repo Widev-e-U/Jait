@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { Network } from 'lucide-react'
 import {
   AnthropicIcon,
+  AntigravityIcon,
   ClaudeCodeIcon,
   ClaudeIcon,
   CodexIcon,
@@ -55,6 +56,10 @@ describe('providerBrandIcon', () => {
       ['qwen', QwenIcon],
       ['zhipu', ZhipuIcon],
       ['chatglm', ZhipuIcon],
+      ['antigravity', AntigravityIcon],
+      ['antigravity-acp', AntigravityIcon],
+      ['antigravity-acp-01a2378e-a65b-71ff-a4b7-1e7334f6be5b', AntigravityIcon],
+      ['Google Antigravity', AntigravityIcon],
       ['gemini', GeminiIcon],
       ['vertex', GeminiIcon],
       ['deepagents', DeepAgentsIcon],

@@ -7,8 +7,7 @@ export function loadLegacyCliModelsByProvider(currentProvider: ProviderId): Part
     const raw = localStorage.getItem('cliModelsByProvider')
     if (raw) {
       const parsed = JSON.parse(raw) as Record<string, unknown>
-      for (const providerId of ['jait', 'codex', 'claude-code'] as const) {
-        const value = parsed[providerId]
+      for (const [providerId, value] of Object.entries(parsed)) {
         if (typeof value === 'string' && value.trim()) {
           models[providerId] = value
         }

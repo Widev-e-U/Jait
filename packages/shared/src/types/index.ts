@@ -87,7 +87,7 @@ export type {
   ScreenShareStopRequest,
 } from "./screen-share.js";
 
-export { providerTypeFromId, JAIT_BACKENDS, isJaitBackend } from "./thread.js";
+export { providerTypeFromId, formatProviderLabel, JAIT_BACKENDS, isJaitBackend } from "./thread.js";
 
 export type {
   JaitBackend,

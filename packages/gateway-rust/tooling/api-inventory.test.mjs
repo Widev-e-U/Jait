@@ -164,26 +164,23 @@ test('commented, ignored and string-contained tests do not count as evidence', (
   assert.equal(check('#[test]\nfn requests_one() {}').tested, 1);
 });
 
-test('mobile and reminder routes expose missing composed collaborators', () => {
+test('mobile and reminder routes use their composed collaborators', () => {
   const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   const status = (method, path) => inventory.http.find((entry) => entry.method === method && entry.path === path)?.status;
-  for (const [method, path] of [
-    ['POST', '/api/mobile/devices/register'],
-    ['GET', '/api/mobile/push-devices'],
-    ['GET', '/api/mobile/routines'],
-    ['GET', '/api/mobile/os-tool/sessions'],
-    ['GET', '/api/reminders'],
-    ['DELETE', '/api/reminders/:id'],
-  ]) assert.equal(status(method, path), 'mounted-incomplete', `${method} ${path}`);
-  for (const [method, path] of [
-    ['DELETE', '/api/mobile/push-devices/:deviceId'],
-    ['POST', '/api/mobile/push-devices/test'],
-    ['PUT', '/api/mobile/routines/:kind'],
-  ]) assert.equal(status(method, path), 'mounted-fail-closed', `${method} ${path}`);
-  // Complete routes are native; binary evidence promotes them to native-tested.
+  // Push registrations, scheduler routines, engine memories and owned sessions are composed, so these are native;
+  // binary evidence promotes them to native-tested.
   for (const [method, path] of [
     ['POST', '/api/reminders'],
+    ['GET', '/api/reminders'],
+    ['DELETE', '/api/reminders/:id'],
     ['GET', '/api/mobile/discovery'],
+    ['POST', '/api/mobile/devices/register'],
+    ['GET', '/api/mobile/push-devices'],
+    ['DELETE', '/api/mobile/push-devices/:deviceId'],
+    ['POST', '/api/mobile/push-devices/test'],
+    ['GET', '/api/mobile/routines'],
+    ['PUT', '/api/mobile/routines/:kind'],
+    ['GET', '/api/mobile/os-tool/sessions'],
   ]) assert.match(status(method, path), /^native-(?:un)?tested$/, `${method} ${path}`);
 });
 
@@ -196,4 +193,13 @@ test('the scoped webhook comes from the AST route scan, and every non-literal cl
   assert.equal(inventory.summary.clientReviewedRequestSites, inventory.clientRequestReviews.length);
   assert.ok(inventory.clientRequestReviews.some((entry) => entry.key === 'packages/cli/src/commands/resources.ts|runSurfacesList'));
   assert.match(readFileSync(join(here, '..', 'docs', 'api-inventory.md'), 'utf8'), /## Client request reviews \(non-literal request paths\)/);
+});
+
+test('disabled skill installation and gateway activation receive no native credit', () => {
+  const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
+  for (const path of ['/api/skills/:id/install-tool', '/api/update/apply']) {
+    const route = inventory.http.find((entry) => entry.method === 'POST' && entry.path === path);
+    assert.equal(route?.status, 'mounted-fail-closed', path);
+    assert.equal(route.rustStatus, 'missing', path);
+  }
 });

@@ -56,8 +56,20 @@ interface AppPageOutletProps {
   voiceTranscribing: boolean
 }
 
-function PageFrame({ children, isMobile }: { children: React.ReactNode; isMobile: boolean }) {
-  return <div className={`flex-1 overflow-y-auto ${isMobile ? 'pt-12' : ''}`}>{children}</div>
+function PageFrame({
+  children,
+  isMobile,
+  mobileOffset = 'padding',
+}: {
+  children: React.ReactNode
+  isMobile: boolean
+  mobileOffset?: 'padding' | 'margin'
+}) {
+  return (
+    <div className={`flex-1 overflow-y-auto ${isMobile ? (mobileOffset === 'margin' ? 'mt-12' : 'pt-12') : ''}`}>
+      {children}
+    </div>
+  )
 }
 
 export function AppPageOutlet({
@@ -193,7 +205,7 @@ export function AppPageOutlet({
   void settingsView
 
   return (
-    <PageFrame isMobile={isMobile}>
+    <PageFrame isMobile={isMobile} mobileOffset="margin">
       <ErrorBoundary name="Settings" variant="section" className="min-h-full" resetKeys={[currentView, token]}>
         <SettingsPage
           focusNodeId={nodeSettingsTargetId}

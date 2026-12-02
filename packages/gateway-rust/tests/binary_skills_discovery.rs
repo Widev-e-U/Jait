@@ -219,3 +219,19 @@ async fn skill_toggle_updates_the_discovered_registry_through_the_binary() {
         json!({"error": "Skill not found"})
     );
 }
+
+#[tokio::test]
+async fn discovered_skill_installation_is_disabled_through_the_binary() {
+    let gateway = start_gateway("directory");
+    let (client, token) = authenticated_client(&gateway).await;
+    let url = format!("{}/api/skills/example/install-tool", gateway.base);
+    let request = || client.post(&url).json(&json!({}));
+    assert_eq!(request().send().await.unwrap().status(), 401);
+
+    let response = request().bearer_auth(token).send().await.unwrap();
+    assert_eq!(response.status(), 500);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"error": "Skill tool installation is not enabled in the Rust gateway; install the required tools manually"})
+    );
+}

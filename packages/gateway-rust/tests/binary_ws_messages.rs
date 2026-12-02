@@ -501,6 +501,22 @@ async fn paired_node_hello_reserves_names_and_fences_replacement_teardown() {
     let updated = monitor.until("node.updated", WAIT).await.unwrap();
     assert_eq!(updated["payload"]["name"], "Replacement");
     assert!(monitor.until("nodes.permissions", WAIT).await.is_some());
+    let subscribe_nodes = json!({"type":"resource.subscribe","payload":{"resource":"root:/nodes"}});
+    replacement.send(subscribe_nodes.clone()).await;
+    assert_eq!(
+        replacement.until("error", WAIT).await.unwrap()["payload"]["code"],
+        "FORBIDDEN"
+    );
+    monitor.send(subscribe_nodes.clone()).await;
+    let registry = monitor.until("node.registry", WAIT).await.unwrap();
+    assert_eq!(registry["sessionId"], "");
+    assert_eq!(registry["payload"]["version"], 1);
+    chrono::DateTime::parse_from_rfc3339(registry["payload"]["serverTime"].as_str().unwrap())
+        .unwrap();
+    let nodes = registry["payload"]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 2);
+    assert_eq!(nodes[0]["id"], "gateway");
+    assert_eq!(nodes[1], updated["payload"]);
     write_client_frame(
         &mut first.0,
         OpCode::Close,
@@ -540,6 +556,11 @@ async fn paired_node_hello_reserves_names_and_fences_replacement_teardown() {
     let disconnected = monitor.until("node.disconnected", WAIT).await.unwrap();
     assert_eq!(disconnected["payload"]["nodeId"], "paired");
     assert_eq!(disconnected["payload"]["node"]["name"], "Replacement");
+    monitor.send(subscribe_nodes).await;
+    let registry = monitor.until("node.registry", WAIT).await.unwrap();
+    let nodes = registry["payload"]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["id"], "gateway");
     monitor.send(json!({"type":"nodes.list"})).await;
     let event = monitor.until("nodes.permissions", WAIT).await.unwrap();
     let node = event["payload"]["nodes"]
@@ -1905,4 +1926,192 @@ async fn project_activity_reaches_only_current_members_through_the_binary() {
             .await
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn repository_lifecycle_events_are_owner_scoped_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = http_client();
+    let base = &gateway.base;
+    let owner = register(&client, base, "owner", None).await;
+    let other = register_invited(&client, base, &owner).await;
+    let mut owner_socket = WsClient::connect(base, &owner).await;
+    let mut other_socket = WsClient::connect(base, &other).await;
+    for socket in [&mut owner_socket, &mut other_socket] {
+        socket.until("session.created", WAIT).await.unwrap();
+    }
+
+    let created = post_json(
+        &client,
+        base,
+        "/api/repos",
+        &owner,
+        json!({"name":"First", "localPath":gateway.directory.join("first")}),
+    )
+    .await;
+    let repo = &created["repo"];
+    let id = repo["id"].as_str().unwrap();
+    let frame = owner_socket.until("repo.created", WAIT).await.unwrap();
+    assert_eq!(frame["payload"], json!({"repo": repo}));
+
+    let response = client
+        .delete(format!("{base}/api/repos/{id}"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let frame = owner_socket.until("repo.deleted", WAIT).await.unwrap();
+    assert_eq!(frame["payload"], json!({"repoId": id}));
+
+    // Any leaked lifecycle frame would precede the second account's own creation.
+    let other_created = post_json(
+        &client,
+        base,
+        "/api/repos",
+        &other,
+        json!({"name":"Second", "localPath":gateway.directory.join("second")}),
+    )
+    .await;
+    let next = other_socket
+        .until_where(WAIT, |frame| {
+            matches!(
+                frame["type"].as_str(),
+                Some("repo.created" | "repo.deleted")
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(next["type"], "repo.created");
+    assert_eq!(next["payload"], json!({"repo": other_created["repo"]}));
+}
+
+#[tokio::test]
+async fn thread_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary() {
+    let gateway = Gateway::start();
+    let base = &gateway.base;
+    let client = reqwest::Client::new();
+    let owner = register(&client, base, "owner", None).await;
+    let other = register_invited(&client, base, &owner).await;
+    let mut owner_socket = WsClient::connect(base, &owner).await;
+    let mut other_socket = WsClient::connect(base, &other).await;
+    for socket in [&mut owner_socket, &mut other_socket] {
+        socket.until("session.created", WAIT).await.unwrap();
+    }
+
+    let created = post_json(
+        &client,
+        base,
+        "/api/threads",
+        &owner,
+        json!({"title": "First thread", "providerId": "jait"}),
+    )
+    .await;
+    let id = created["id"].as_str().unwrap();
+    let url = format!("{base}/api/threads/{id}");
+    let response = client
+        .patch(&url)
+        .bearer_auth(&other)
+        .json(&json!({"title": "Foreign update"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 404);
+    let updated = client
+        .patch(&url)
+        .bearer_auth(&owner)
+        .json(&json!({"title": "Renamed thread"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(updated["title"], "Renamed thread");
+    let response = client
+        .delete(&url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 204);
+
+    let is_lifecycle = |frame: &Value| {
+        matches!(
+            frame["type"].as_str(),
+            Some("thread.created" | "thread.updated" | "thread.deleted")
+        )
+    };
+    for (kind, payload) in [
+        ("thread.created", json!({"threadId": id, "thread": created})),
+        ("thread.updated", json!({"threadId": id, "thread": updated})),
+        ("thread.deleted", json!({"threadId": id})),
+    ] {
+        let event = owner_socket.until_where(WAIT, is_lifecycle).await.unwrap();
+        assert_eq!(event["type"], kind);
+        assert_eq!(event["sessionId"], "");
+        assert_eq!(event["payload"], payload);
+    }
+
+    let other_thread = post_json(
+        &client,
+        base,
+        "/api/threads",
+        &other,
+        json!({"providerId": "jait"}),
+    )
+    .await;
+    let event = other_socket.until_where(WAIT, is_lifecycle).await.unwrap();
+    assert_eq!(event["type"], "thread.created");
+    assert_eq!(
+        event["payload"],
+        json!({"threadId": other_thread["id"], "thread": other_thread})
+    );
+}
+
+/// The composed hub runs the server-side keepalive (`ws.ts` 30 s ping sweep): an idle,
+/// authenticated socket receives a Ping from the gateway, and after it answers with the
+/// matching Pong the socket keeps serving messages.
+#[tokio::test]
+async fn hub_heartbeat_pings_idle_sockets_through_the_binary() {
+    use jait_gateway::ws::{OpCode, read_frame, write_client_frame};
+    let gateway = Gateway::start();
+    let client = http_client();
+    let owner = register(&client, &gateway.base, "owner", None).await;
+    let mut ws = WsClient::connect(&gateway.base, &owner).await;
+    let connected = std::time::Instant::now();
+    let ping = tokio::time::timeout(Duration::from_secs(45), async {
+        loop {
+            let frame = read_frame(&mut ws.0, 1 << 20)
+                .await
+                .unwrap()
+                .expect("socket stayed open until the heartbeat");
+            match frame.opcode {
+                OpCode::Ping => return frame,
+                OpCode::Text | OpCode::Pong => {}
+                other => panic!("unexpected frame before heartbeat: {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("the gateway pings an idle socket");
+    let waited = connected.elapsed();
+    assert!(
+        waited >= Duration::from_secs(25),
+        "heartbeat fired after {waited:?}, before its 30 s sweep"
+    );
+    write_client_frame(&mut ws.0, OpCode::Pong, &ping.payload, [9, 8, 7, 6])
+        .await
+        .unwrap();
+    ws.send(
+        json!({"type": "resource.subscribe", "payload": {"resource": "root:/pending-consents"}}),
+    )
+    .await;
+    let snapshot = ws
+        .until("consent.pending-snapshot", WAIT)
+        .await
+        .expect("the socket still serves messages after the heartbeat");
+    assert!(snapshot["payload"]["requests"].is_array(), "{snapshot}");
 }

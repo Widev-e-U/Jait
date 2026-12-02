@@ -95,6 +95,36 @@ impl ReminderRoutes {
         }));
         self
     }
+    /// Engine memories come from the same `memories` table the Node gateway's
+    /// `MemoryEngine(SqliteMemoryBackend(db))` uses: `list` returns every unexpired
+    /// entry (expired ones are pruned first) and `forget` deletes one by id.
+    pub fn with_native_memory(mut self) -> Self {
+        let auth = self.auth.clone();
+        self.memory = Some(Arc::new(move |method, args| {
+            let auth = auth.clone();
+            let method = method.to_owned();
+            Box::pin(async move {
+                auth.with_database(move |db| {
+                    let engine = crate::memory::engine::MemoryEngine::new(
+                        crate::memory::sqlite_backend::SqliteMemoryBackend::new(db),
+                        None,
+                    );
+                    match method.as_str() {
+                        "list" => Ok(serde_json::to_value(engine.list(None)?)
+                            .map_err(|_| rusqlite::Error::InvalidQuery)?),
+                        "forget" => {
+                            let id = args.first().and_then(Value::as_str).unwrap_or("");
+                            Ok(json!(engine.forget(id)?))
+                        }
+                        _ => Err(rusqlite::Error::InvalidQuery.into()),
+                    }
+                })
+                .await
+                .map_err(|_| "Memory service unavailable".to_owned())
+            })
+        }));
+        self
+    }
     pub fn router(self) -> Router {
         Router::new()
             .route("/api/reminders", get(handle).post(handle))

@@ -130,7 +130,7 @@ export function SessionRow({
   const waitIcon = sessionWaitIcon(wait)
   const unread = isSessionUnread(session)
   const branchToggleLabel = branchCollapsed ? 'Expand subchats' : 'Collapse subchats'
-  const statusIcon = wait && waitIcon ? (
+  const waitStatusIcon = wait && waitIcon ? (
     <SessionWaitIcon wait={wait} Icon={waitIcon} />
   ) : isAwaitingAnswer ? (
     <TooltipHint content="Waiting for your answer">
@@ -144,7 +144,9 @@ export function SessionRow({
     <TooltipHint content="Waiting for approval">
       <ShieldQuestion className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-label="Waiting for approval" />
     </TooltipHint>
-  ) : loop?.status === 'running' ? (
+  ) : null
+  const showRunningLoop = !waitStatusIcon && loop?.status === 'running'
+  const statusIcon = waitStatusIcon ?? (showRunningLoop ? (
     <TooltipHint content="Goal loop running">
       <span className="relative flex size-3.5 shrink-0 items-center justify-center" role="status" aria-label="Goal loop running" data-testid="session-row-loop">
         <span className="absolute inset-[-2px] rounded-full border border-primary/25 border-t-primary animate-spin motion-reduce:animate-none" />
@@ -164,7 +166,7 @@ export function SessionRow({
     </TooltipHint>
   ) : (
     <MessageSquare className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-primary' : 'text-muted-foreground'}`} />
-  )
+  ))
   return (
     <div
       className={`group flex items-center gap-1.5 rounded-md px-1.5 py-1.5 text-sm transition-colors select-none [-webkit-touch-callout:none] ${
@@ -174,7 +176,7 @@ export function SessionRow({
       onContextMenu={onRowContextMenu}
       data-dnd-key={dndKey}
       {...dragProps}
-      style={branchDepth ? { ...dragProps?.style, marginInlineStart: `${Math.min(branchDepth, 4) * 0.75}rem` } : dragProps?.style}
+      style={branchDepth ? { ...dragProps?.style, marginInlineStart: `${Math.min(branchDepth, 4) * 1.25}rem` } : dragProps?.style}
       {...longPressProps}
     >
       {branchDepth > 0 && (
@@ -183,7 +185,7 @@ export function SessionRow({
           <span className="sr-only">Subchat</span>
         </>
       )}
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex shrink-0 items-center gap-1.5">
         {dragHandle}
         {onToggleBranch ? (
           <TooltipHint content={branchToggleLabel}>
@@ -202,13 +204,14 @@ export function SessionRow({
             </button>
           </TooltipHint>
         ) : statusIcon}
+        {onToggleBranch && showRunningLoop && statusIcon}
       </div>
       <div className="min-w-0 flex-1">
         <div className={`truncate text-xs ${unread ? 'font-bold text-foreground' : 'font-normal'}`}>
           {session.name || fallbackLabel}
         </div>
       </div>
-      {onToggleBranch && statusIcon}
+      {onToggleBranch && !showRunningLoop && statusIcon}
       <SessionChatIcon metadata={session.metadata ?? null} unread={unread} />
       <span className="shrink-0 text-2xs text-muted-foreground">
         {formatAgo(session.lastActiveAt || session.createdAt || '')}

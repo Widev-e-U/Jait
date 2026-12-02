@@ -225,6 +225,204 @@ async fn network_security_codegraph_through_the_binary() {
         "{b}"
     );
 
+    // An authorized loopback scope runs real TCP-connect checks against a
+    // listener this test owns, stays private to its operator and can be
+    // cancelled while it is still probing.
+    let open = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let open_port = open.local_addr().unwrap().port();
+    // Hold every reservation until all ports are chosen so they are distinct,
+    // then release them so each refuses connections.
+    let reserved: Vec<_> = (0..15)
+        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+        .collect();
+    let closed_ports: Vec<u16> = reserved
+        .iter()
+        .map(|listener| listener.local_addr().unwrap().port())
+        .collect();
+    drop(reserved);
+    let expires_at = (chrono::Utc::now() + chrono::Duration::minutes(30))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let scope_body = |ports: Vec<u16>| {
+        json!({
+            "authorized": true,
+            "targets": ["127.0.0.1"],
+            "exclusions": [],
+            "ports": ports,
+            "expiresAt": expires_at,
+            "methods": ["tcp"],
+        })
+    };
+    let (st, scope) = call(
+        M::POST,
+        "/api/security/scopes".into(),
+        o.clone(),
+        Some(scope_body(vec![open_port, closed_ports[0]])),
+    )
+    .await;
+    assert_eq!(st, 200, "{scope}");
+    assert_eq!(scope["targets"], json!(["127.0.0.1"]), "{scope}");
+    assert_eq!(scope["profile"], "tcp-connect-v1", "{scope}");
+    assert_eq!(scope["nodeId"], "gateway", "{scope}");
+    let scope_id = scope["id"].as_str().unwrap().to_owned();
+
+    // Another account can neither use nor see the owner's scope.
+    let (st, b) = call(
+        M::POST,
+        "/api/security/assessments".into(),
+        x.clone(),
+        Some(json!({"scopeId": scope_id})),
+    )
+    .await;
+    assert!(st == 400 && b["error"] == "Scope not found", "{b}");
+
+    let (st, run) = call(
+        M::POST,
+        "/api/security/assessments".into(),
+        o.clone(),
+        Some(json!({"scopeId": scope_id})),
+    )
+    .await;
+    assert_eq!(st, 202, "{run}");
+    assert_eq!(run["scopeId"], scope_id.as_str(), "{run}");
+    assert_eq!(run["plannedChecks"], 2, "{run}");
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    let run_path = format!("/api/security/assessments/{run_id}");
+
+    let wait_for = |path: String, status: &'static str| {
+        let call = &call;
+        let o = o.clone();
+        async move {
+            let deadline = std::time::Instant::now() + Duration::from_secs(30);
+            loop {
+                let (st, body) = call(M::GET, path.clone(), o.clone(), None).await;
+                assert_eq!(st, 200, "{body}");
+                if body["status"] != "running" {
+                    assert_eq!(body["status"], status, "{body}");
+                    return body;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "assessment did not finish: {body}"
+                );
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    };
+    let finished = wait_for(run_path.clone(), "completed").await;
+    let states: Vec<(u64, String)> = finished["observations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|observation| {
+            assert_eq!(observation["target"], "127.0.0.1", "{observation}");
+            (
+                observation["port"].as_u64().unwrap(),
+                observation["state"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        states,
+        vec![
+            (u64::from(open_port), "open".to_owned()),
+            (u64::from(closed_ports[0]), "refused".to_owned()),
+        ],
+        "{finished}"
+    );
+    assert!(finished["completedAt"].is_string(), "{finished}");
+
+    for (method, path, body) in [
+        (M::GET, run_path.clone(), None),
+        (M::POST, format!("{run_path}/cancel"), Some(json!({}))),
+    ] {
+        let (st, b) = call(method.clone(), path.clone(), x.clone(), body).await;
+        assert!(
+            st == 404 && b["error"] == "Assessment not found",
+            "{method} {path} {b}"
+        );
+    }
+    let (st, b) = call(M::GET, "/api/security/assessments".into(), x.clone(), None).await;
+    assert!(
+        st == 200 && b["scopes"] == json!([]) && b["runs"] == json!([]),
+        "{b}"
+    );
+    let (st, b) = call(M::GET, "/api/security/assessments".into(), o.clone(), None).await;
+    assert_eq!(st, 200, "{b}");
+    assert_eq!(b["scopes"][0]["id"], scope_id.as_str(), "{b}");
+    assert_eq!(b["runs"][0]["id"], run_id.as_str(), "{b}");
+    assert_eq!(b["runs"][0]["status"], "completed", "{b}");
+
+    // The scan entry point uses the same authorized scope and keeps its latest result per owner.
+    let scan_path = "/api/network/scan";
+    for (token, body, expected) in [
+        (&x, json!({"scopeId": scope_id}), "Scope not found"),
+        (
+            &o,
+            json!({"scopeId": scope_id, "subnet": "127.0.0.0/8"}),
+            "An existing explicitly authorized scopeId is required; subnet discovery is not authorized by this route",
+        ),
+    ] {
+        let (st, rejected) = call(M::POST, scan_path.into(), token.clone(), Some(body)).await;
+        assert_eq!(st, 400, "{rejected}");
+        assert_eq!(rejected["error"], expected, "{rejected}");
+    }
+    let (st, scan) = call(
+        M::POST,
+        scan_path.into(),
+        o.clone(),
+        Some(json!({"scopeId": scope_id})),
+    )
+    .await;
+    assert_eq!(st, 202, "{scan}");
+    assert_eq!(scan["scopeId"], scope_id, "{scan}");
+    let scan_id = scan["id"].as_str().unwrap();
+    assert_ne!(scan_id, run_id);
+    wait_for(format!("/api/security/assessments/{scan_id}"), "completed").await;
+    let latest_path = "/api/network/scan/latest";
+    let (st, latest) = call(M::GET, latest_path.into(), o.clone(), None).await;
+    assert_eq!(st, 200, "{latest}");
+    assert_eq!(latest["assessment"]["id"], scan_id, "{latest}");
+    assert_eq!(latest["hosts"][0]["ip"], "127.0.0.1", "{latest}");
+    assert_eq!(
+        latest["hosts"][0]["openPorts"],
+        json!([open_port]),
+        "{latest}"
+    );
+    let (st, other_latest) = call(M::GET, latest_path.into(), x.clone(), None).await;
+    assert_eq!(st, 200, "{other_latest}");
+    assert_eq!(other_latest["ok"], false, "{other_latest}");
+
+    // A long scope (15 ports at the 200 ms pacing) is cancelled mid-run.
+    let (st, scope) = call(
+        M::POST,
+        "/api/security/scopes".into(),
+        o.clone(),
+        Some(scope_body(closed_ports.clone())),
+    )
+    .await;
+    assert_eq!(st, 200, "{scope}");
+    let (st, run) = call(
+        M::POST,
+        "/api/security/assessments".into(),
+        o.clone(),
+        Some(json!({"scopeId": scope["id"]})),
+    )
+    .await;
+    assert_eq!(st, 202, "{run}");
+    let run_path = format!("/api/security/assessments/{}", run["id"].as_str().unwrap());
+    let (st, b) = call(
+        M::POST,
+        format!("{run_path}/cancel"),
+        o.clone(),
+        Some(json!({})),
+    )
+    .await;
+    assert!(st == 200 && b == json!({"ok": true}), "{b}");
+    let cancelled = wait_for(run_path, "cancelled").await;
+    let observed = cancelled["observations"].as_array().unwrap().len();
+    assert!(observed < closed_ports.len(), "{cancelled}");
+    drop(open);
+
     // The composed code-graph service resolves real, owner-scoped projects.
     let project_directory = gateway.directory.join("project");
     std::fs::create_dir(&project_directory).unwrap();

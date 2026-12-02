@@ -17,7 +17,8 @@ use crate::{
         },
         node_state_manager::{
             CapabilityUpdate, FilesystemRegistration, NODE_PROTOCOL_VERSION, NodeLifecycle,
-            NodePlatform, NodeRole, NodeState, NodeStateManager, NodeSurfaceType, UpsertNodeInput,
+            NodePlatform, NodeRegistrySnapshot, NodeRole, NodeState, NodeStateManager,
+            NodeSurfaceType, UpsertNodeInput,
         },
         users::UserService,
     },
@@ -211,6 +212,13 @@ impl WsNodeControl for ComposedNodes {
             registry.register_filesystem(&node.id, registration);
         }
         Some(node)
+    }
+
+    fn live_registry_snapshot(&self) -> Option<NodeRegistrySnapshot> {
+        self.registry
+            .lock()
+            .ok()
+            .map(|mut registry| registry.get_snapshot())
     }
 
     fn paired_node(&self, node_id: &str, client_id: &str) -> Option<NodeState> {

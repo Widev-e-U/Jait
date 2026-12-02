@@ -1,20 +1,20 @@
 {
   "summary": {
     "httpTotal": 473,
-    "mounted-fail-closed": 131,
-    "native-tested": 271,
+    "mounted-fail-closed": 125,
+    "native-tested": 299,
     "missing": 34,
-    "mounted-incomplete": 18,
-    "native-untested": 19,
-    "nativeRouteReferencePct": 61.3,
-    "nativeTested": 327,
+    "mounted-incomplete": 14,
+    "native-untested": 1,
+    "nativeRouteReferencePct": 63.4,
+    "nativeTested": 382,
     "nativeTestedDenominator": 671,
-    "nativeTestedPct": 48.73,
+    "nativeTestedPct": 56.93,
     "wsTotal": 164,
     "wsUpgrades": 6,
     "wsInbound": 44,
     "wsOutboundCandidates": 114,
-    "wsWithoutDirectionalRustReference": 65,
+    "wsWithoutDirectionalRustReference": 57,
     "clientPathCandidates": 269,
     "clientOnlyRoutes": 6,
     "rustOnlyRoutes": 18,
@@ -22,21 +22,21 @@
     "clientNonLiteralRequestCalls": 89,
     "clientReviewedRequestSites": 74,
     "backgroundServices": 34,
-    "backgroundServicesMissing": 31,
+    "backgroundServicesMissing": 28,
     "httpRustStatus": {
-      "native-tested": 271,
-      "native-untested": 19,
-      "missing": 183
+      "native-tested": 299,
+      "native-untested": 1,
+      "missing": 173
     },
     "wsRustStatus": {
-      "native-tested": 53,
-      "native-untested": 46,
-      "missing": 65
+      "native-tested": 77,
+      "native-untested": 30,
+      "missing": 57
     },
     "serviceRustStatus": {
-      "native-tested": 3,
+      "native-tested": 6,
       "native-untested": 0,
-      "missing": 31
+      "missing": 28
     }
   },
   "http": [
@@ -274,11 +274,16 @@
       "nodeFiles": [
         "routes/mobile.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/mobile.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_mobile_routes.rs",
+          "name": "push_devices_and_routines_are_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "DELETE",
@@ -424,11 +429,16 @@
       "nodeFiles": [
         "routes/reminders.ts"
       ],
-      "status": "mounted-incomplete",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/reminders.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_reminders.rs",
+          "name": "engine_memories_are_listed_and_forgotten_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "DELETE",
@@ -591,11 +601,16 @@
       "nodeFiles": [
         "routes/agent-control.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/agent_control.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "agent_control_reports_unavailable_stop_and_isolates_owners"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -1486,11 +1501,16 @@
       "nodeFiles": [
         "routes/update.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/update.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "release_routes_report_upstream_failures_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -1549,11 +1569,16 @@
       "nodeFiles": [
         "routes/mobile.ts"
       ],
-      "status": "mounted-incomplete",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/mobile.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_mobile_routes.rs",
+          "name": "mobile_routes_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -1561,11 +1586,16 @@
       "nodeFiles": [
         "routes/mobile.ts"
       ],
-      "status": "mounted-incomplete",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/mobile.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_mobile_routes.rs",
+          "name": "push_devices_and_routines_are_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -1573,11 +1603,16 @@
       "nodeFiles": [
         "routes/mobile.ts"
       ],
-      "status": "mounted-incomplete",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/mobile.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_mobile_routes.rs",
+          "name": "push_devices_and_routines_are_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -2236,11 +2271,16 @@
       "nodeFiles": [
         "routes/reminders.ts"
       ],
-      "status": "mounted-incomplete",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/reminders.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_reminders.rs",
+          "name": "engine_memories_are_listed_and_forgotten_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -2473,11 +2513,16 @@
       "nodeFiles": [
         "routes/security-assessments.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/security_assessments.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -3137,11 +3182,16 @@
       "nodeFiles": [
         "routes/update.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/update.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "release_routes_report_upstream_failures_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -3691,7 +3741,7 @@
       "nodeFiles": [
         "routes/agent-control.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "mounted-incomplete",
       "testPathReference": true,
       "rustFile": "routes/agent_control.rs",
       "binaryTests": [],
@@ -3703,11 +3753,16 @@
       "nodeFiles": [
         "routes/agent-control.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/agent_control.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "agent_control_reports_unavailable_stop_and_isolates_owners"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4026,11 +4081,16 @@
       "nodeFiles": [
         "routes/code-graph.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/code_graph.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_code_graph.rs",
+          "name": "owner_index_builds_the_graph_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4347,11 +4407,16 @@
       "nodeFiles": [
         "routes/git.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/git.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "git_fetch_and_pull_require_destination_consent_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4376,11 +4441,16 @@
       "nodeFiles": [
         "routes/git.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/git.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4388,11 +4458,16 @@
       "nodeFiles": [
         "routes/git.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/git.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4400,11 +4475,16 @@
       "nodeFiles": [
         "routes/git.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/git.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4429,11 +4509,16 @@
       "nodeFiles": [
         "routes/git.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/git.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4441,11 +4526,16 @@
       "nodeFiles": [
         "routes/git.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/git.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4487,11 +4577,16 @@
       "nodeFiles": [
         "routes/git.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/git.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4499,11 +4594,16 @@
       "nodeFiles": [
         "routes/git.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/git.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "git_fetch_and_pull_require_destination_consent_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4534,11 +4634,11 @@
       "nodeFiles": [
         "routes/git.ts"
       ],
-      "status": "native-untested",
+      "status": "mounted-incomplete",
       "testPathReference": true,
       "rustFile": "routes/git.rs",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "method": "POST",
@@ -4584,11 +4684,16 @@
       "nodeFiles": [
         "routes/git.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/git.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "git_routes_operate_on_owned_repositories_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4923,11 +5028,16 @@
       "nodeFiles": [
         "routes/mobile.ts"
       ],
-      "status": "mounted-incomplete",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/mobile.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_mobile_routes.rs",
+          "name": "push_devices_and_routines_are_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4935,11 +5045,16 @@
       "nodeFiles": [
         "routes/mobile.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/mobile.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_mobile_routes.rs",
+          "name": "push_devices_and_routines_are_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4975,11 +5090,16 @@
       "nodeFiles": [
         "routes/network.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/network.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6100,11 +6220,16 @@
       "nodeFiles": [
         "routes/security-assessments.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/security_assessments.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6112,11 +6237,16 @@
       "nodeFiles": [
         "routes/security-assessments.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/security_assessments.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6196,11 +6326,16 @@
       "nodeFiles": [
         "routes/security-assessments.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/security_assessments.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6435,11 +6570,11 @@
       "nodeFiles": [
         "routes/skills.ts"
       ],
-      "status": "native-untested",
+      "status": "mounted-fail-closed",
       "testPathReference": true,
       "rustFile": "routes/skills.rs",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "method": "POST",
@@ -6742,11 +6877,11 @@
       "nodeFiles": [
         "routes/update.ts"
       ],
-      "status": "native-untested",
+      "status": "mounted-fail-closed",
       "testPathReference": true,
       "rustFile": "routes/update.rs",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "method": "POST",
@@ -7011,11 +7146,16 @@
       "nodeFiles": [
         "routes/mobile.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/mobile.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_mobile_routes.rs",
+          "name": "push_devices_and_routines_are_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "PUT",
@@ -7232,9 +7372,14 @@
       "type": "fs.op-response",
       "direction": "client-to-server-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "fs.register-node",
@@ -7859,9 +8004,14 @@
       "type": "fs.browse-response",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "fs.changes",
@@ -7875,9 +8025,14 @@
       "type": "fs.node-disconnected",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "fs.node-registered",
@@ -7896,25 +8051,40 @@
       "type": "fs.op-request",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "fs.op-response",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "fs.register-node",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "fs.roots-request",
@@ -7933,17 +8103,27 @@
       "type": "fs.roots-response",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "message.complete",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "message.delta",
@@ -7960,10 +8140,15 @@
     {
       "type": "message.started",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "messenger.request",
@@ -7985,17 +8170,27 @@
       "type": "node.disconnected",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "node.hello",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "node.registration",
@@ -8013,10 +8208,15 @@
     {
       "type": "node.registry",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "paired_node_hello_reserves_names_and_fences_replacement_teardown"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "node.update-request",
@@ -8233,17 +8433,27 @@
       "type": "repo.created",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "repository_lifecycle_events_are_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "repo.deleted",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "repository_lifecycle_events_are_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "repo.updated",
@@ -8406,18 +8616,28 @@
     {
       "type": "session.streaming",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "session.streaming-snapshot",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "status",
@@ -8500,33 +8720,53 @@
       "type": "terminal.output",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "terminal_controls_are_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "thread.activity",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "thread_activity_reaches_only_the_owner_in_the_route_order"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "thread.created",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "thread_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "thread.deleted",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "thread_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "thread.status",
@@ -8544,10 +8784,15 @@
     {
       "type": "thread.updated",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "thread_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "tool_call",
@@ -8687,25 +8932,40 @@
       "type": "user-question.pending-snapshot",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "user_question_frames_are_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "user-question.requested",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "user_question_frames_are_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "user-question.resolved",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "user_question_frames_are_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "direction": "upgrade",
@@ -8799,9 +9059,15 @@
         "index.ts:1606 primaryLink.start"
       ],
       "rustKeywordHint": true,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "main.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "threadRestartRecovery",
@@ -8810,9 +9076,15 @@
         "index.ts:211 threadService.queueRestartRecovery"
       ],
       "rustKeywordHint": true,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "gateway_restart_claims_and_runs_the_saved_local_thread"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "emailInboxRefresh",
@@ -8931,9 +9203,15 @@
         "ws.ts:273 setInterval"
       ],
       "rustKeywordHint": true,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "hub_heartbeat_pings_idle_sockets_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "databaseRetention",

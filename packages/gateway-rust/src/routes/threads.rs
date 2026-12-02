@@ -58,6 +58,8 @@ pub type ProviderCheck = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
 /// Broadcasts a thread event to every authorized WebSocket client, as Node's `broadcastAll` does.
 pub type ThreadEventSink = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
+pub type ThreadLifecycleSink = Arc<dyn Fn(&str, &str, Value) + Send + Sync>;
+
 /// Cancels the native turn that an owner runs on a chat session. The receiver resolves once that
 /// turn has released the session; `None` means no such turn was active.
 pub type TurnCancel =
@@ -68,6 +70,7 @@ pub struct ThreadRoutes {
     auth: AuthState,
     provider_check: Option<ProviderCheck>,
     events: Option<ThreadEventSink>,
+    lifecycle: Option<ThreadLifecycleSink>,
     cancel_turn: Option<TurnCancel>,
 }
 
@@ -77,6 +80,7 @@ impl ThreadRoutes {
             auth,
             provider_check: None,
             events: None,
+            lifecycle: None,
             cancel_turn: None,
         }
     }
@@ -86,6 +90,7 @@ impl ThreadRoutes {
             auth,
             provider_check: Some(check),
             events: None,
+            lifecycle: None,
             cancel_turn: None,
         }
     }
@@ -93,6 +98,12 @@ impl ThreadRoutes {
     /// Broadcasts `thread.status` when a thread is stopped, so every socket sees the interruption.
     pub fn with_thread_events(mut self, events: ThreadEventSink) -> Self {
         self.events = Some(events);
+        self
+    }
+
+    /// Publishes committed thread mutations to the owning account.
+    pub fn with_thread_lifecycle(mut self, sink: ThreadLifecycleSink) -> Self {
+        self.lifecycle = Some(sink);
         self
     }
 
@@ -911,6 +922,7 @@ async fn create_thread(State(state): State<ThreadRoutes>, request: Request) -> R
         SqlValue::Text(now),
     ];
     let lookup = id.clone();
+    let lifecycle = state.lifecycle.clone();
     let created = run(&state, move |conn| {
         let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
         let control = crate::services::agent_control::AgentControlService::new(&tx, &String::new)
@@ -931,6 +943,9 @@ async fn create_thread(State(state): State<ThreadRoutes>, request: Request) -> R
             thread_json,
         )?;
         tx.commit()?;
+        if let Some(publish) = lifecycle {
+            publish(&user_id, "thread.created", json!({"threadId": lookup, "thread": thread}));
+        }
         Ok(Ok(thread))
     })
     .await;
@@ -1271,22 +1286,36 @@ async fn patch_thread(
         }
     }
 
+    let lifecycle = state.lifecycle.clone();
     let updated = run(&state, move |conn| {
-        let updated = update_thread(conn, &id, &assignments)?;
+        let tx =
+            rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+        if select_owned_thread(&tx, &id, &user_id)?.is_none() {
+            return Ok(None);
+        }
+        let updated = update_thread(&tx, &id, &assignments)?;
         if let Some(pr_state) = pr_state_change {
             // Port of the PR-state branch: activity + provider session reset.
             add_activity(
-                conn,
+                &tx,
                 &id,
                 "pr_state",
                 &format!("PR state changed to {}", pr_state),
                 None,
             )?;
-            conn.execute(
+            tx.execute(
                 "UPDATE agent_threads SET provider_session_id = NULL, working_directory = NULL, \
                  updated_at = ?2 WHERE id = ?1",
                 params![id, now_iso()],
             )?;
+        }
+        tx.commit()?;
+        if let (Some(publish), Some(thread)) = (lifecycle, &updated) {
+            publish(
+                &user_id,
+                "thread.updated",
+                json!({"threadId": id, "thread": thread}),
+            );
         }
         Ok(updated)
     })
@@ -1327,6 +1356,7 @@ async fn delete_thread(
 
     // Deferred relative to threads.ts: stopping the provider subscription and
     // removing the git worktree require services that have no native port yet.
+    let lifecycle = state.lifecycle.clone();
     let removed = run(&state, move |conn| {
         conn.execute_batch("SAVEPOINT delete_owned_thread")?;
         let result = (|| {
@@ -1347,6 +1377,11 @@ async fn delete_thread(
         match result {
             Ok(count) => {
                 conn.execute_batch("RELEASE delete_owned_thread")?;
+                if count > 0
+                    && let Some(publish) = lifecycle
+                {
+                    publish(&user_id, "thread.deleted", json!({"threadId": id}));
+                }
                 Ok(count)
             }
             Err(error) => {

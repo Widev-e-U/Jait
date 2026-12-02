@@ -1437,11 +1437,54 @@ async fn outbound_primary_link_reconnects_with_saved_credential_after_registrati
             .await
             .unwrap();
     }
-    assert_eq!(
-        next_message(&mut first).await["payload"]["requestId"],
-        "active"
+    let roots = next_message(&mut first).await;
+    assert_eq!(roots["type"], "fs.roots-response");
+    assert_eq!(roots["payload"]["requestId"], "active");
+    assert!(
+        roots["payload"]["roots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| { entry["path"] == json!(gateway.directory) })
     );
     assert!(!gateway.directory.join("unexpected").exists());
+
+    let marker = gateway.directory.join("filesystem-wire-marker");
+    std::fs::write(&marker, "fixture").unwrap();
+    for (request_id, path, exists) in [
+        ("present", marker, true),
+        ("missing", gateway.directory.join("unexpected"), false),
+    ] {
+        let request = json!({
+            "type":"fs.op-request", "payload":{"requestId":request_id,"op":"exists","path":path},
+        });
+        first
+            .send(Message::Text(request.to_string().into()))
+            .await
+            .unwrap();
+        assert_eq!(
+            next_message(&mut first).await,
+            json!({"type":"fs.op-response","payload":{"requestId":request_id,"result":exists}}),
+        );
+    }
+    let request = json!({
+        "type":"fs.browse-request", "payload":{"requestId":"browse","path":"~"},
+    });
+    first
+        .send(Message::Text(request.to_string().into()))
+        .await
+        .unwrap();
+    let browse = next_message(&mut first).await;
+    assert_eq!(browse["type"], "fs.browse-response");
+    assert_eq!(browse["payload"]["requestId"], "browse");
+    assert_eq!(browse["payload"]["path"], json!(gateway.directory));
+    assert!(
+        browse["payload"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| { entry["name"] == "filesystem-wire-marker" })
+    );
     let path = credential_path(&state, &endpoint);
     assert_eq!(
         serde_json::from_str::<Value>(&std::fs::read_to_string(&path).unwrap()).unwrap(),

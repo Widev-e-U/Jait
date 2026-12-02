@@ -449,7 +449,7 @@ function getWrappedJaitMcpToolName(args?: Record<string, unknown>): string | nul
 
 export function getJaitMcpToolArgs(args: Record<string, unknown>): Record<string, unknown> {
   if (!getWrappedJaitMcpToolName(args)) return args
-  return parseStructuredRecord(args.arguments) ?? {}
+  return parseStructuredRecord(args.arguments ?? args.args ?? args.input) ?? {}
 }
 
 export function getJaitMcpToolName(
@@ -463,11 +463,11 @@ export function getJaitMcpToolName(
   for (const candidate of [toolName, title]) {
     if (!candidate) continue
     const normalized = candidate
-      .replace(/^functions[._]/, '')
+      .replace(/^(?:functions[._]|default_api:)/i, '')
       // normalizeToolName may already have changed the first underscore to
       // a dot (mcp__jait -> mcp._jait). Collapse mixed separators too.
       .replace(/[._]{2,}/g, '.')
-    const match = normalized.match(/^mcp[._]jait(?:_core)?[._](.+)$/i)
+    const match = normalized.match(/^(?:mcp[._](?:jait_core|jait)[._]|(?:jait_core|jait)[:/])(.+)$/i)
     if (!match?.[1]) continue
     return match[1].replace(/_/g, '.')
   }
@@ -534,7 +534,7 @@ function getMcpDisplayLabel(innerName: string | null): { label: string; icon: ty
     const nativeMeta = toolMeta[jaitToolName]
     if (nativeMeta) return nativeMeta
   }
-  const n = innerName.toLowerCase().replace(/^mcp__/, '').replace(/__/g, '.')
+  const n = innerName.toLowerCase().replace(/^(?:functions[._]|default_api:)/, '').replace(/^mcp(?:__|[_./])/, '').replace(/__/g, '.')
   if (n.startsWith('ssh')) return { label: 'SSH', icon: Terminal, color: 'text-yellow-500' }
   if (n.startsWith('git')) return { label: 'Git', icon: Terminal, color: 'text-orange-500' }
   if (n.startsWith('docker') || n.startsWith('container')) return { label: 'Docker', icon: Server, color: 'text-blue-500' }

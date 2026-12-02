@@ -408,4 +408,118 @@ describe("ProviderUsageService", () => {
     });
   });
 
+  it("records Antigravity quota groups, converts remaining_fraction to utilization, and prunes removed buckets", async () => {
+    const { parseAntigravityUsage } = await import("./provider-quota-fetchers.js");
+    const parsed = parseAntigravityUsage({
+      status: "SUCCESS",
+      command: {
+        name: "usage",
+        data: {
+          description: "Shared limits per group.",
+          groups: [
+            {
+              name: "Gemini Models",
+              description: "Models within this group: Gemini 4 Neon, Gemini 4 Carbon",
+              buckets: [
+                {
+                  id: "gemini-weekly",
+                  name: "Weekly Limit Remaining",
+                  window: "weekly",
+                  remaining_fraction: 0.92,
+                  reset_time: "2026-12-09T16:08:54Z",
+                },
+                {
+                  id: "gemini-5h",
+                  name: "Five Hour Limit Remaining",
+                  window: "5h",
+                  remaining_fraction: 0.05,
+                  reset_time: "2026-12-02T21:08:54Z",
+                },
+              ],
+            },
+            {
+              name: "Claude and GPT models",
+              description: "Models within this group: Claude Opus 5.5",
+              buckets: [
+                {
+                  id: "3p-5h",
+                  name: "Five Hour Limit Remaining",
+                  window: "5h",
+                  remaining_fraction: 1,
+                  reset_time: "1970-01-01T00:00:00Z",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+
+    // 5h should be sorted before weekly inside each group.
+    expect(parsed.groups[0]?.buckets.map((b) => b.id)).toEqual(["gemini-5h", "gemini-weekly"]);
+    // Epoch 0 reset time must be normalized to null.
+    expect(parsed.groups[1]?.buckets[0]?.resetsAt).toBeNull();
+
+    const service = new ProviderUsageService(db);
+    service.recordAntigravityUsage("antigravity-1", parsed);
+    const snapshots = service.listForUser(["antigravity-1"]);
+    expect(snapshots).toHaveLength(3);
+    expect(snapshots).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          rateLimitType: "gemini-5h",
+          providerType: "antigravity-acp",
+          status: "allowed_warning",
+          utilization: expect.closeTo(0.95, 5),
+          resetsAt: "2026-12-02T21:08:54.000Z",
+          resetSource: "provider-reported",
+          windowDurationMins: 300,
+          label: "5-hour limit",
+          groupName: "Gemini Models",
+          groupDescription: "Models within this group: Gemini 4 Neon, Gemini 4 Carbon",
+        }),
+        expect.objectContaining({
+          rateLimitType: "gemini-weekly",
+          providerType: "antigravity-acp",
+          status: "allowed",
+          utilization: expect.closeTo(0.08, 5),
+          resetsAt: "2026-12-09T16:08:54.000Z",
+          windowDurationMins: 10_080,
+          label: "Weekly limit",
+          groupName: "Gemini Models",
+        }),
+        expect.objectContaining({
+          rateLimitType: "3p-5h",
+          providerType: "antigravity-acp",
+          status: "allowed",
+          utilization: 0,
+          resetsAt: null,
+          resetSource: null,
+          label: "5-hour limit",
+          groupName: "Claude and GPT models",
+        }),
+      ]),
+    );
+
+    // Pruning stale buckets when a later response omits one.
+    service.recordAntigravityUsage("antigravity-1", {
+      description: null,
+      groups: [{
+        name: "Gemini Models",
+        description: null,
+        buckets: [{
+          id: "gemini-5h",
+          name: "Five Hour Limit Remaining",
+          description: null,
+          window: "5h",
+          remainingFraction: 0,
+          resetsAt: "2026-12-02T21:08:54.000Z",
+        }],
+      }],
+    });
+    const pruned = service.listForUser(["antigravity-1"]);
+    expect(pruned).toHaveLength(1);
+    expect(pruned[0]).toMatchObject({ rateLimitType: "gemini-5h", status: "rejected", utilization: 1 });
+  });
+
 });

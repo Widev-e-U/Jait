@@ -1,6 +1,6 @@
 import { ExecutionGuard } from "../services/execution-guard.js";
 import { agentHaltedBody, type AgentStopResult, type AgentControlService } from "../services/agent-control.js";
-import { personaAgentProfileSchema } from "@jait/shared";
+import { personaAgentProfileSchema, providerTypeFromId } from "@jait/shared";
 
 /**
  * Agent Thread REST + WS routes.
@@ -941,8 +941,9 @@ export function registerThreadRoutes(
       // Match platform if we can detect it from the path
       if (expectedPlatform && node.platform !== expectedPlatform) continue;
       // If we can't detect platform from path, accept any remote node
-      // Check that the node has the requested provider
-      if (!node.providers?.includes(provId === "claude-code" ? "claude-code" : provId)) continue;
+      // Check that the node has the requested provider (either exact id or provider type)
+      const normalizedProvType = providerTypeFromId(provId);
+      if (!node.providers?.includes(provId) && !node.providers?.includes(normalizedProvType)) continue;
       return node;
     }
     return null;

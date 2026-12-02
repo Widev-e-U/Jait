@@ -566,14 +566,49 @@ pub struct JaitMcpCall {
     pub args: Map<String, Value>,
 }
 
-/// Strip `mcp__jait_core__` / `mcp__jait__`, mirroring
-/// `/^mcp__(?:jait_core|jait)__(.+)$/`.
-fn strip_qualified_mcp_title(title: &str) -> Option<String> {
-    for prefix in ["mcp__jait_core__", "mcp__jait__"] {
-        if let Some(rest) = title.strip_prefix(prefix)
-            && !rest.is_empty()
-        {
-            return Some(rest.to_string());
+/// Extract a normalized Jait MCP tool name from any common ACP / MCP provider
+/// title convention:
+/// - Claude Code / Codex:  `mcp__jait__file_read`, `mcp__jait_core__user_ask`
+/// - Antigravity / Gemini: `mcp_jait_file_read`, `mcp_jait_core_todo`
+/// - Dotted / namespaced:  `mcp.jait.file_read`, `jait:file_read`, `jait/file_read`
+/// - Optional prefixes:    `functions.`, `functions_`, `default_api:`
+///
+/// Mirrors `extractJaitMcpToolNameFromTitle` in `acp-provider.ts`.
+fn extract_jait_mcp_tool_name_from_title(title: &str) -> Option<String> {
+    let trimmed = js_trim(title);
+    let lower = trimmed.to_ascii_lowercase();
+    let without_ns = if lower.starts_with("functions.") || lower.starts_with("functions_") {
+        &trimmed["functions.".len()..]
+    } else if lower.starts_with("default_api:") {
+        &trimmed["default_api:".len()..]
+    } else {
+        trimmed
+    };
+    let cleaned = js_trim(without_ns);
+    if cleaned.is_empty() {
+        return None;
+    }
+
+    let cleaned_lower = cleaned.to_ascii_lowercase();
+    let prefixes = [
+        "mcp__jait_core__",
+        "mcp__jait__",
+        "mcp_jait_core_",
+        "mcp_jait_",
+        "mcp.jait_core.",
+        "mcp.jait.",
+        "jait_core:",
+        "jait:",
+        "jait_core/",
+        "jait/",
+    ];
+    for prefix in prefixes {
+        if cleaned_lower.starts_with(prefix) {
+            let rest = js_trim(&cleaned[prefix.len()..]);
+            if rest.is_empty() || rest.eq_ignore_ascii_case("startup") {
+                return None;
+            }
+            return Some(rest.replace('_', "."));
         }
     }
     None
@@ -591,21 +626,28 @@ pub fn get_acp_jait_mcp_call(update: &Value) -> Option<JaitMcpCall> {
     let Value::Object(record) = update else {
         return None;
     };
-    let wrapper = record_to_map(record.get("rawInput")?)?;
 
     let title = match record.get("title") {
         Some(Value::String(title)) => js_trim(title).to_string(),
         _ => String::new(),
     };
 
-    // Shape 3 first: Claude Code calling an already-loaded Jait MCP tool
-    // directly. Falling through would overwrite the tool's own `title` argument.
-    if let Some(qualified) = strip_qualified_mcp_title(&title) {
+    // Direct Jait MCP tool calls (not wrapped in a deferred-tool dispatcher):
+    // ACP reports the qualified name as `title` and `rawInput` IS the tool's
+    // real arguments already, completely unwrapped. Checked first so falling
+    // through cannot overwrite a tool's own `title` argument (e.g. user.ask's).
+    if let Some(qualified_tool) = extract_jait_mcp_tool_name_from_title(&title) {
+        let args = record
+            .get("rawInput")
+            .and_then(record_to_map)
+            .unwrap_or_default();
         return Some(JaitMcpCall {
-            tool: qualified.replace('_', "."),
-            args: wrapper,
+            tool: qualified_tool,
+            args,
         });
     }
+
+    let wrapper = record_to_map(record.get("rawInput")?)?;
 
     let server = wrapper
         .get("server")
@@ -615,8 +657,8 @@ pub fn get_acp_jait_mcp_call(update: &Value) -> Option<JaitMcpCall> {
     let has_jait_server =
         server == JAIT_CORE_MCP_SERVER_NAME || server == JAIT_DEFERRED_MCP_SERVER_NAME;
 
-    // Codex's code-mode wrapper carries `server`; Claude Code's bridge omits it
-    // and reports the outer title as the literal string "mcp".
+    // Some ACP adapters (e.g. Codex) wrap MCP calls with an explicit `server`
+    // field, while others (e.g. Claude Code) omit `server` and report `title: "mcp"`.
     if !has_jait_server && title != "mcp" {
         return None;
     }
@@ -638,7 +680,10 @@ pub fn get_acp_jait_mcp_call(update: &Value) -> Option<JaitMcpCall> {
     }
     let normalized_tool = raw_tool.replace('_', ".");
 
-    let raw_args = wrapper.get("arguments").or_else(|| wrapper.get("args"));
+    let raw_args = wrapper
+        .get("arguments")
+        .or_else(|| wrapper.get("args"))
+        .or_else(|| wrapper.get("input"));
     match raw_args {
         Some(Value::Object(args)) => {
             return Some(JaitMcpCall {
@@ -673,7 +718,10 @@ pub fn get_acp_tool_name(update: &Value) -> String {
     };
 
     let kind = record.get("kind").and_then(Value::as_str);
-    if matches!(kind, Some("read") | Some("edit") | Some("search")) {
+    if matches!(
+        kind,
+        Some("read" | "edit" | "search" | "execute" | "delete" | "move" | "fetch")
+    ) {
         return kind.unwrap_or_default().to_string();
     }
 
@@ -4006,7 +4054,163 @@ mod tests {
         assert_eq!(get_acp_jait_mcp_call(&json!({ "rawInput": [] })), None);
     }
 
+    #[test]
+    fn unwraps_jait_mcp_calls_across_all_acp_naming_conventions() {
+        let cases = [
+            (
+                "mcp_jait_file_read",
+                json!({ "path": "README.md" }),
+                "file.read",
+            ),
+            ("mcp_jait_core_todo", json!({ "todoList": [] }), "todo"),
+            (
+                "default_api:mcp_jait_browser_navigate",
+                json!({ "url": "https://example.com" }),
+                "browser.navigate",
+            ),
+            (
+                "functions.mcp__jait__file_read",
+                json!({ "path": "src/lib.rs" }),
+                "file.read",
+            ),
+            (
+                "functions_mcp_jait_core_user_ask",
+                json!({ "title": "Confirm" }),
+                "user.ask",
+            ),
+            (
+                "mcp.jait.file_patch",
+                json!({ "path": "a.rs" }),
+                "file.patch",
+            ),
+            (
+                "mcp.jait_core.tools_search",
+                json!({ "query": "browser" }),
+                "tools.search",
+            ),
+            ("jait:web_search", json!({ "query": "acp" }), "web.search"),
+            (
+                "jait_core/user_ask",
+                json!({ "title": "Pick one" }),
+                "user.ask",
+            ),
+            (
+                "DEFAULT_API:MCP_JAIT_file_read",
+                json!({ "path": "Cargo.toml" }),
+                "file.read",
+            ),
+        ];
+
+        for (title, raw_input, expected_tool) in cases {
+            let call = get_acp_jait_mcp_call(&json!({
+                "title": title,
+                "kind": "other",
+                "rawInput": raw_input,
+            }))
+            .unwrap_or_else(|| panic!("expected Jait MCP call for title `{title}`"));
+            assert_eq!(call.tool, expected_tool, "for title `{title}`");
+            assert_eq!(Value::Object(call.args), raw_input, "for title `{title}`");
+        }
+
+        // Direct Jait MCP title with missing or non-object rawInput still unwraps with empty args.
+        let without_input = get_acp_jait_mcp_call(&json!({
+            "title": "mcp_jait_file_read",
+        }))
+        .expect("recognized without rawInput");
+        assert_eq!(without_input.tool, "file.read");
+        assert!(without_input.args.is_empty());
+
+        // Wrapped MCP dispatch accepting `input` alongside `arguments` and `args`.
+        let wrapped_input = get_acp_jait_mcp_call(&json!({
+            "title": "mcp",
+            "rawInput": { "tool": "jait_file_read", "input": { "path": "a.rs" } },
+        }))
+        .expect("recognized wrapped input");
+        assert_eq!(wrapped_input.tool, "file.read");
+        assert_eq!(wrapped_input.args.get("path"), Some(&json!("a.rs")));
+    }
+
+    #[test]
+    fn startup_mcp_titles_are_not_unwrapped_as_jait_tools() {
+        for title in [
+            "mcp__jait__startup",
+            "mcp__jait_core__startup",
+            "mcp_jait_startup",
+            "default_api:mcp_jait_core_startup",
+            "jait:startup",
+        ] {
+            assert_eq!(
+                get_acp_jait_mcp_call(&json!({ "title": title, "rawInput": {} })),
+                None,
+                "startup title `{title}` must not unwrap as a regular tool"
+            );
+        }
+    }
+
     // -- tool name / args ---------------------------------------------------
+
+    #[test]
+    fn tool_name_normalizes_all_standard_acp_tool_kinds() {
+        for kind in [
+            "read", "edit", "search", "execute", "delete", "move", "fetch",
+        ] {
+            assert_eq!(
+                get_acp_tool_name(&json!({ "kind": kind, "title": "provider_specific_name" })),
+                kind
+            );
+        }
+    }
+
+    #[test]
+    fn session_update_mapper_normalizes_execute_and_acp_mcp_calls() {
+        let mut mapper = SessionUpdateMapper::for_provider("antigravity-acp");
+
+        let exec_events = mapper.map(
+            "s1",
+            &json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "exec-1",
+                "title": "run_command",
+                "kind": "execute",
+                "status": "in_progress",
+                "rawInput": { "CommandLine": "git status" },
+            }),
+        );
+        assert_eq!(
+            exec_events,
+            vec![AcpEvent::Provider(ProviderEvent::ToolStart {
+                session_id: "s1".to_string(),
+                tool: "execute".to_string(),
+                call_id: "exec-1".to_string(),
+                args: json!({
+                    "CommandLine": "git status",
+                    "title": "run_command",
+                    "kind": "execute",
+                }),
+            })]
+        );
+
+        let mcp_events = mapper.map(
+            "s1",
+            &json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "mcp-1",
+                "title": "default_api:mcp_jait_file_read",
+                "kind": "other",
+                "status": "in_progress",
+                "rawInput": { "path": "README.md" },
+            }),
+        );
+        assert_eq!(
+            mcp_events,
+            vec![AcpEvent::Provider(ProviderEvent::ToolStart {
+                session_id: "s1".to_string(),
+                tool: "file.read".to_string(),
+                call_id: "mcp-1".to_string(),
+                args: json!({ "path": "README.md" }),
+            })]
+        );
+    }
 
     #[test]
     fn tool_name_falls_back_kind_then_call_id() {

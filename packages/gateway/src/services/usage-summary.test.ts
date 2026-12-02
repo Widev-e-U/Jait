@@ -40,6 +40,12 @@ describe("summarizeProviderUsage", () => {
           label: "Work",
           nodeId: "desktop",
         },
+        {
+          id: "antigravity-1",
+          providerType: "antigravity-acp",
+          label: "Privat",
+          nodeId: "gateway",
+        },
       ],
       [codexQuota, ollamaQuota],
       {
@@ -69,6 +75,13 @@ describe("summarizeProviderUsage", () => {
         locationLabel: "Remote profile",
         quotas: [],
         error: "No live snapshot",
+      }),
+      expect.objectContaining({
+        id: "antigravity-1",
+        providerLabel: "Google Antigravity",
+        profileLabel: "Privat",
+        locationLabel: "Gateway profile",
+        quotas: [],
       }),
       expect.objectContaining({
         id: "jait-backend:ollama",

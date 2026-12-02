@@ -38,7 +38,7 @@ import {
   type RepositoryRuntimeInfo,
 } from '@/lib/automation-repositories'
 import type { AgentThread } from '@/lib/agents-api'
-import { providerTypeFromId } from '@jait/shared'
+import { formatProviderLabel, providerTypeFromId } from '@jait/shared'
 import { TooltipHint } from '@/components/ui/tooltip'
 
 const TITLE_PLACEHOLDER_SUFFIX = 'Generating title…'
@@ -116,11 +116,6 @@ export function ThreadKindBadge({ kind }: { kind: 'delivery' | 'delegation' }) {
   )
 }
 
-const REPO_RUNTIME_PROVIDER_LABELS: Record<'codex' | 'claude-code', string> = {
-  codex: 'Codex',
-  'claude-code': 'Claude',
-}
-
 export function ManagerRepoRuntimeMeta({
   runtime,
   className = '',
@@ -128,10 +123,11 @@ export function ManagerRepoRuntimeMeta({
   runtime: RepositoryRuntimeInfo
   className?: string
 }) {
-  // `availableProviders` holds provider account ids ("codex-01J…"); the badge
-  // shows one chip per underlying CLI, so map ids back to their type first.
+  // `availableProviders` holds provider account ids ("codex-01J…",
+  // "antigravity-acp-01J…"); the badge shows one chip per underlying CLI, so
+  // map ids back to their type first and exclude the native Jait loop.
   const cliProviders = [...new Set(runtime.availableProviders.map(providerTypeFromId))].filter(
-    (provider): provider is 'codex' | 'claude-code' => provider === 'codex' || provider === 'claude-code',
+    (provider) => Boolean(provider) && provider !== 'jait',
   )
 
   return (
@@ -149,7 +145,7 @@ export function ManagerRepoRuntimeMeta({
       )}
       {cliProviders.map((provider) => (
         <Badge key={provider} variant="outline" className="h-4 px-1 py-0 text-2xs">
-          {REPO_RUNTIME_PROVIDER_LABELS[provider]}
+          {formatProviderLabel(provider)}
         </Badge>
       ))}
     </div>

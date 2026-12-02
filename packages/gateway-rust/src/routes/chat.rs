@@ -139,6 +139,7 @@ impl ChatLimits {
 struct ActiveTurn {
     owner: String,
     thread: bool,
+    streaming: bool,
     cancellation: ProcessCancellation,
     done: watch::Sender<bool>,
 }
@@ -509,6 +510,7 @@ impl ChatRoutes {
             ActiveTurn {
                 owner: owner.into(),
                 thread,
+                streaming: false,
                 cancellation: cancellation.clone(),
                 done: done.clone(),
             },
@@ -566,12 +568,48 @@ struct TurnLease {
     cancellation: ProcessCancellation,
     done: watch::Sender<bool>,
 }
+impl TurnLease {
+    fn start_streaming(&self, admission: Admission) {
+        let mut turns = self.routes.active.turns.lock().unwrap();
+        let turn = turns.get_mut(&self.session).expect("admitted chat lease");
+        turn.streaming = true;
+        self.publish_streaming(&turn.owner, true);
+        if admission == Admission::Drained
+            && let Some(events) = &self.routes.session_events
+        {
+            events(
+                &turn.owner,
+                &self.session,
+                "message.started",
+                json!({"source":"queued_messages"}),
+            );
+        }
+    }
+
+    fn publish_streaming(&self, owner: &str, streaming: bool) {
+        if let Some(events) = &self.routes.session_events {
+            events(
+                owner,
+                &self.session,
+                "session.streaming",
+                json!({"sessionId": self.session, "streaming": streaming}),
+            );
+        }
+    }
+}
 impl Drop for TurnLease {
     fn drop(&mut self) {
         self.cancellation.cancel();
         let waiters = {
             let mut turns = self.routes.active.turns.lock().unwrap();
-            turns.remove(&self.session);
+            if let Some(turn) = turns.remove(&self.session)
+                && turn.streaming
+            {
+                self.publish_streaming(&turn.owner, false);
+                if let Some(events) = &self.routes.session_events {
+                    events(&turn.owner, &self.session, "message.complete", json!({}));
+                }
+            }
             self.routes.active.changed(&self.session);
             std::mem::take(&mut *self.routes.active.queue_waiters.lock().unwrap())
         };
@@ -1052,6 +1090,7 @@ async fn start_turn(
     }
     // Keep the previous failure visible if preparation or capacity checks fail.
     state.events.clear_failure(&input.session_id);
+    lease.start_streaming(admission);
     let (sender, receiver) = mpsc::channel(state.limits.channel_capacity);
     // The terminal frame has its own bounded slot, so a full token channel
     // cannot discard completion/error after cancellation.
@@ -2820,6 +2859,41 @@ fn send_now_target(value: &Value) -> Result<Option<String>, Box<Response>> {
         ))),
     }
 }
+impl ChatRoutes {
+    pub(crate) async fn owned_active_sessions(
+        &self,
+        owner: String,
+    ) -> Result<Vec<String>, Box<dyn std::error::Error + Send + Sync>> {
+        self.auth
+            .with_database(move |db| {
+                let sessions = SessionService::new(db).list(SessionFilter {
+                    status: Some("active"),
+                    user_id: Some(&owner),
+                    ..Default::default()
+                })?;
+                Ok(sessions.into_iter().map(|session| session.id).collect())
+            })
+            .await
+    }
+
+    /// Enqueue the snapshot while holding the same lock as streaming transitions,
+    /// so a delayed snapshot cannot overwrite a more recent state on the socket.
+    pub(crate) fn with_streaming_snapshot(
+        &self,
+        owner: &str,
+        mut sessions: Vec<String>,
+        enqueue: impl FnOnce(Vec<String>),
+    ) {
+        let turns = self.active.turns.lock().unwrap();
+        sessions.retain(|session| {
+            turns
+                .get(session)
+                .is_some_and(|turn| turn.streaming && turn.owner == owner)
+        });
+        enqueue(sessions);
+    }
+}
+
 /// List live turns only while their sessions remain active and owned by the caller.
 async fn streaming_sessions(
     State(state): State<ChatRoutes>,
@@ -2840,24 +2914,11 @@ async fn streaming_sessions(
         .filter(|(_, turn)| turn.owner == user.id)
         .map(|(id, _)| id.clone())
         .collect();
-    let owner = user.id;
-    match state
-        .auth
-        .with_database(move |db| {
-            let sessions = SessionService::new(db).list(SessionFilter {
-                status: Some("active"),
-                user_id: Some(&owner),
-                ..Default::default()
-            })?;
-            Ok(sessions
-                .into_iter()
-                .filter(|session| ids.contains(&session.id))
-                .map(|session| session.id)
-                .collect::<Vec<_>>())
-        })
-        .await
-    {
-        Ok(ids) => response(200, json!({"sessionIds": ids})),
+    match state.owned_active_sessions(user.id).await {
+        Ok(mut sessions) => {
+            sessions.retain(|id| ids.contains(id));
+            response(200, json!({"sessionIds": sessions}))
+        }
         Err(_) => auth::internal_error(),
     }
 }

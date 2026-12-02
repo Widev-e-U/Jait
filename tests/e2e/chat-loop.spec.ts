@@ -90,7 +90,13 @@ for (const width of [390, 1280]) {
     }
     const card = page.getByRole('region', { name: 'Chat loop goal' })
     await expect(card).toContainText('Fix the failing network inventory check')
-    await expect(page.getByTestId('session-row-loop')).toBeVisible()
+    const loopIndicator = page.getByTestId('session-row-loop')
+    const chatTitle = page.getByText('Network inventory', { exact: true })
+    await expect(page.getByRole('button', { name: 'Collapse subchats' })).toBeVisible()
+    await expect(loopIndicator).toBeVisible()
+    const indicatorBounds = (await loopIndicator.boundingBox())!
+    const titleBounds = (await chatTitle.boundingBox())!
+    expect(indicatorBounds.x + indicatorBounds.width).toBeLessThan(titleBounds.x)
     await card.getByRole('button', { name: 'Pause goal loop' }).click()
     await expect(card.getByRole('status')).toHaveText('paused')
     await expect(page.getByTestId('session-row-loop')).toHaveCount(0)

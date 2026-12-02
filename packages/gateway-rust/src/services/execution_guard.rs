@@ -116,9 +116,13 @@ impl ExecutionGuard {
             message,
             data.and_then(|d| d["output"].as_str()).unwrap_or("")
         );
-        let canonical = regex(r"^(?:functions\.)?mcp__[^\n\r\u{2028}\u{2029}]+?__", false)
-            .replace(tool, "")
-            .replace('_', ".");
+        let stripped_ns = regex(r"(?i)^(?:functions[._]|default_api:)", false).replace(tool, "");
+        let canonical = regex(
+            r"(?i)^(?:mcp__[^\n\r\u{2028}\u{2029}]+?__|mcp_(?:jait_core|jait)_|mcp\.(?:jait_core|jait)\.|(?:jait_core|jait)[:/])",
+            false,
+        )
+        .replace(&stripped_ns, "")
+        .replace('_', ".");
         let command = matches(r"^(?:execute|terminal\.run|jait\.terminal)$", &canonical);
         let family = if matches_ci("ENOENT|no such file or directory", &output)
             && !matches_ci("not a git repository|invalid gitfile", &output)
@@ -271,4 +275,97 @@ fn failure_family(message: &str) -> Option<&'static str> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn canonicalizes_acp_command_tool_names_for_hidden_shell_failures() {
+        for tool in [
+            "execute",
+            "mcp__jait__jait_terminal",
+            "mcp_jait_jait_terminal",
+            "default_api:mcp_jait_terminal_run",
+            "DEFAULT_API:MCP_JAIT_jait_terminal",
+            "functions_mcp_jait_jait_terminal",
+            "mcp.jait.jait_terminal",
+            "jait:jait_terminal",
+            "jait/terminal_run",
+        ] {
+            let mut guard = ExecutionGuard::new(None, 20, 20);
+            let mut stopped = None;
+            for _ in 0..3 {
+                assert_eq!(guard.before_call(), None);
+                stopped = guard.record(
+                    tool,
+                    true,
+                    "ok",
+                    Some(&json!({ "output": "bash: missing-bin: command not found" })),
+                );
+            }
+            assert!(
+                stopped
+                    .as_deref()
+                    .is_some_and(|reason| reason.contains("Required executable unavailable")),
+                "expected hidden shell failure stop for tool `{tool}`, got {stopped:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn canonicalizes_acp_meta_tools_as_non_progress_and_file_reads_as_progress() {
+        let mut meta_guard = ExecutionGuard::new(None, 20, 4);
+        for (index, tool) in [
+            "mcp_jait_core_todo",
+            "default_api:mcp_jait_core_tools_search",
+            "jait_core/todo",
+            "mcp.jait.memory_search",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(meta_guard.before_call(), None);
+            let stopped = meta_guard.record(
+                tool,
+                true,
+                "ok",
+                Some(&json!({ "output": format!("unique-{index}") })),
+            );
+            if index < 3 {
+                assert_eq!(stopped, None, "unexpected early stop on `{tool}`");
+            } else {
+                assert!(
+                    stopped
+                        .as_deref()
+                        .is_some_and(|reason| reason.contains("no new evidence")),
+                    "expected no-progress stop after meta-only window, got {stopped:?}"
+                );
+            }
+        }
+
+        let mut progress_guard = ExecutionGuard::new(None, 20, 2);
+        assert_eq!(progress_guard.before_call(), None);
+        assert_eq!(
+            progress_guard.record(
+                "default_api:mcp_jait_file_read",
+                true,
+                "ok",
+                Some(&json!({ "content": "fn main() {}" })),
+            ),
+            None
+        );
+        assert_eq!(progress_guard.before_call(), None);
+        assert_eq!(
+            progress_guard.record(
+                "mcp_jait_core_todo",
+                true,
+                "ok",
+                Some(&json!({ "output": "list updated" })),
+            ),
+            None
+        );
+    }
 }

@@ -1,5 +1,43 @@
 # Gateway migration to Rust
 
+## Node registry and additional composed-binary evidence — 2026-12-02
+
+An authenticated user can subscribe to `root:/nodes` and receive the live
+`node.registry` snapshot. It uses the TypeScript payload shape the web client
+reads, including version, server time and the ordered live nodes. The Rust
+hub queues the snapshot in the same order as registration and disconnect
+updates. The binary test checks the replacement node's payload, confirms
+that paired credentials cannot request the snapshot, and verifies that a
+revoked node disappears from the snapshot while its stored grants remain in
+`nodes.list`.
+
+The inventory also records nine directional paired-node frames, owner-scoped
+`thread.activity`, and gateway startup thread recovery. The filesystem evidence
+covers correlated existence results, roots and browse payloads on the outbound
+primary link. The recovery test checks that gateway-local work resumes, paired
+work remains pending, and repeated failures hit the retry limit. This adds 12
+verified entries to the composed API inventory, reaching 346 of 671 (51.56%).
+
+## GraphRAG preparation through the gateway — 2026-12-02
+
+An authenticated project owner can prepare a GraphRAG export after indexing.
+The composed code-graph test uses a local Graphify fixture with two symbols in
+one file and one relationship. It checks the export counts, compares the stored
+manifest with the HTTP response, and reads back the prepared status and manifest
+path through the project’s code-graph endpoint. Both composed code-graph tests
+and all six TypeScript code-graph reference tests passed.
+
+## Repository WebSocket delivery — 2026-12-02
+
+The repository owner receives `repo.created` with the repository returned by
+POST and `repo.deleted` with its ID in `repoId`. The TypeScript route sends
+both through `broadcastAll`. Rust limits delivery to the repository owner so
+other accounts cannot receive repository metadata. The web client in
+`useAutomation.ts` consumes `payload.repo` and `payload.repoId` directly.
+The composed test `repository_lifecycle_events_are_owner_scoped_through_the_binary`
+checks both payloads and verifies that the second account receives its own
+creation as its first repository lifecycle event.
+
 ## Chat lifecycle WebSocket evidence — 2026-12-02
 
 Two tests against the composed Rust binary exercise chat creation, rename,

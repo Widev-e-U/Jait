@@ -42,6 +42,7 @@ import { importVsCodeThemeFromText, removeVsCodeTheme, setActiveVsCodeTheme, use
 import { agentsApi, type ProviderAccount, type ProviderAccountType, type ProviderId } from '@/lib/agents-api'
 import { copyTextToClipboard } from '@/lib/clipboard'
 import {
+  formatProviderLabel,
   JAIT_BACKEND_DEFAULT_URLS,
   parseJaitBackendInstances,
   serializeJaitBackendInstances,
@@ -404,12 +405,6 @@ function isSecretField(field: string): boolean {
 }
 
 const API_URL = getApiUrl()
-
-const PROVIDER_LABELS: Record<string, string> = {
-  jait: 'Jait',
-  codex: 'Codex',
-  'claude-code': 'Claude Code',
-}
 
 export interface UpdateInfo {
   currentVersion: string
@@ -905,9 +900,8 @@ export function SettingsPage({
   const handleProviderLogout = async (providerId: ProviderId) => {
     const configuredAccount = configuredProviderAccounts.find((account) => account.id === providerId)
     const label = providerAccounts.find((provider) => provider.id === providerId)?.name
-      ?? (configuredAccount ? `${PROVIDER_LABELS[configuredAccount.providerType] ?? configuredAccount.providerType} — ${configuredAccount.label}` : undefined)
-      ?? PROVIDER_LABELS[providerId]
-      ?? providerId
+      ?? (configuredAccount ? `${formatProviderLabel(configuredAccount.providerType)} — ${configuredAccount.label}` : undefined)
+      ?? formatProviderLabel(providerId)
     setProviderLogoutBusy(providerId)
     setError(null)
     setStatus(null)
@@ -925,9 +919,8 @@ export function SettingsPage({
   const handleProviderLogin = async (providerId: ProviderId) => {
     const configuredAccount = configuredProviderAccounts.find((account) => account.id === providerId)
     const label = providerAccounts.find((provider) => provider.id === providerId)?.name
-      ?? (configuredAccount ? `${PROVIDER_LABELS[configuredAccount.providerType] ?? configuredAccount.providerType} — ${configuredAccount.label}` : undefined)
-      ?? PROVIDER_LABELS[providerId]
-      ?? providerId
+      ?? (configuredAccount ? `${formatProviderLabel(configuredAccount.providerType)} — ${configuredAccount.label}` : undefined)
+      ?? formatProviderLabel(providerId)
     let loginWindow: Window | null = null
     try {
       loginWindow = window.open('about:blank', '_blank')
@@ -1462,7 +1455,7 @@ const providerAccountsCard = (
           <div key={provider.id} className="flex flex-col gap-3 rounded-lg border px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-sm font-medium">{PROVIDER_LABELS[providerId] ?? provider.name}</p>
+                <p className="text-sm font-medium">{provider.name || formatProviderLabel(provider.providerType ?? providerId)}</p>
                 <Badge variant={isSignedIn ? 'success' : 'outline'} className="text-2xs">
                   {isSignedIn ? 'signed in' : auth?.authenticated === false ? 'signed out' : 'unknown'}
                 </Badge>
@@ -1564,7 +1557,7 @@ const providerAccountsCard = (
           <div key={`${node.nodeId}:${provider.id}`} className="flex flex-col gap-2 rounded-lg border px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-sm font-medium">{provider.name ?? PROVIDER_LABELS[provider.providerType ?? provider.id] ?? provider.id}</p>
+                <p className="text-sm font-medium">{provider.name ?? formatProviderLabel(provider.providerType ?? provider.id)}</p>
                 <Badge variant={isSignedIn ? 'success' : 'outline'} className="text-2xs">
                   {isSignedIn ? 'signed in' : provider.authenticated === false ? 'signed out' : 'unknown'}
                 </Badge>
@@ -1629,54 +1622,64 @@ const providerAccountsCard = (
   )
 
   return (
-    <div ref={settingsRootRef} className="mx-auto w-full max-w-5xl space-y-6 p-4 sm:p-6">
-      <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Signed in as <span className="font-medium text-foreground">{username}</span>
-          </p>
+    <div ref={settingsRootRef} className="flex min-h-full w-full flex-col">
+      <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as SettingsTab)} className="flex min-h-full flex-1 flex-col">
+        <div className="mx-auto w-full max-w-5xl px-4 pt-4 pb-2 sm:px-6 sm:pt-6">
+          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+            <div>
+              <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Signed in as <span className="font-medium text-foreground">{username}</span>
+              </p>
+            </div>
+            <div className="relative w-full md:max-w-sm">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={search}
+                onChange={(event) => { linkedTabRef.current = null; setSearch(event.target.value) }}
+                placeholder="Search settings..."
+                className="pl-9"
+              />
+            </div>
+          </div>
         </div>
-        <div className="relative w-full md:max-w-sm">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(event) => { linkedTabRef.current = null; setSearch(event.target.value) }}
-            placeholder="Search settings..."
-            className="pl-9"
-          />
-        </div>
-      </div>
 
-      <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as SettingsTab)} className="space-y-4">
-        <div className="sm:hidden">
-          <Select value={activeTab} onValueChange={(value) => setActiveTab(value as SettingsTab)}>
-            <SelectTrigger aria-label="Settings page" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {(Object.entries(SETTINGS_TAB_LABELS) as [SettingsTab, string][]).map(([value, label]) => (
-                <SelectItem key={value} value={value}>{label}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <TabsList className="hidden h-auto w-full flex-wrap justify-start gap-1 rounded-xl bg-muted/70 p-1 sm:flex">
-          <TabsTrigger value="general" className="flex-1 sm:flex-none">General</TabsTrigger>
-          <TabsTrigger value="api" className="flex-1 sm:flex-none">API</TabsTrigger>
-          <TabsTrigger value="tools" className="flex-1 sm:flex-none">Tools</TabsTrigger>
-          <TabsTrigger value="extensions" className="flex-1 sm:flex-none">Extensions</TabsTrigger>
-          <TabsTrigger value="skills" className="flex-1 sm:flex-none">Skills</TabsTrigger>
-          <TabsTrigger value="email" className="flex-1 sm:flex-none">Mail & Calendar</TabsTrigger>
-          <TabsTrigger value="channels" className="flex-1 sm:flex-none">Channels</TabsTrigger>
-          <TabsTrigger value="nodes" className="flex-1 sm:flex-none">Nodes</TabsTrigger>
-          <TabsTrigger value="shortcuts" className="flex-1 sm:flex-none">Shortcuts</TabsTrigger>
-          <TabsTrigger value="usage" className="flex-1 sm:flex-none">Usage</TabsTrigger>
-          <TabsTrigger value="activity" className="flex-1 sm:flex-none">Activity</TabsTrigger>
-          <TabsTrigger value="changelog" className="flex-1 sm:flex-none">Changelog</TabsTrigger>
+        <nav
+          data-settings-header
+          aria-label="Settings sections"
+          className="sticky top-0 z-20 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
+        >
+          <div className="mx-auto w-full max-w-5xl px-4 py-2 sm:px-6 sm:py-3">
+            <div className="sm:hidden">
+              <Select value={activeTab} onValueChange={(value) => setActiveTab(value as SettingsTab)}>
+                <SelectTrigger aria-label="Settings page" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(Object.entries(SETTINGS_TAB_LABELS) as [SettingsTab, string][]).map(([value, label]) => (
+                    <SelectItem key={value} value={value}>{label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <TabsList className="hidden h-auto w-full flex-nowrap justify-start gap-1 overflow-x-auto scrollbar-none rounded-xl bg-muted/70 p-1 sm:flex">
+              <TabsTrigger value="general" className="shrink-0">General</TabsTrigger>
+              <TabsTrigger value="api" className="shrink-0">API</TabsTrigger>
+              <TabsTrigger value="tools" className="shrink-0">Tools</TabsTrigger>
+              <TabsTrigger value="extensions" className="shrink-0">Extensions</TabsTrigger>
+              <TabsTrigger value="skills" className="shrink-0">Skills</TabsTrigger>
+              <TabsTrigger value="email" className="shrink-0">Mail & Calendar</TabsTrigger>
+              <TabsTrigger value="channels" className="shrink-0">Channels</TabsTrigger>
+              <TabsTrigger value="nodes" className="shrink-0">Nodes</TabsTrigger>
+              <TabsTrigger value="shortcuts" className="shrink-0">Shortcuts</TabsTrigger>
+              <TabsTrigger value="usage" className="shrink-0">Usage</TabsTrigger>
+              <TabsTrigger value="activity" className="shrink-0">Activity</TabsTrigger>
+              <TabsTrigger value="changelog" className="shrink-0">Changelog</TabsTrigger>
+            </TabsList>
+          </div>
+        </nav>
 
-        </TabsList>
-
+        <div className="mx-auto w-full max-w-5xl flex-1 px-4 pt-2 pb-4 sm:px-6 sm:pt-2 sm:pb-6">
         <TabsContent value="general" className="space-y-6">
           <AccountInvitations token={token} />
           {showAndroidPermissionsSection && (
@@ -2121,7 +2124,7 @@ const providerAccountsCard = (
           {!showThemeSection && !showUpdateSection && !showDesktopSection && !showGatewaySection && !showArchiveSection && !showProjectArchiveSection && !showSpeechSection && !showChatBehaviorSection && emptyState}
         </TabsContent>
 
-        <TabsContent value="api" className="space-y-6 pb-20">
+        <TabsContent value="api" className="space-y-6">
           {(showJaitBackendSection || filteredApiFields.some((field) => field.startsWith('SYSTEM_ONE_') || field.startsWith('JEV_'))) && (
             <Card className="space-y-3 p-5">
               <div>
@@ -2439,25 +2442,6 @@ const providerAccountsCard = (
             </Collapsible>
           )
         })}
-        <div className="fixed bottom-0 left-0 right-0 z-30 border-t bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-          <div className="mx-auto flex max-w-5xl items-center gap-3 px-4 py-3 sm:px-6">
-            <Button onClick={() => { void handleSave() }} disabled={saving || !isDirty || saveBlockedByJaitModels}>
-              {saving ? 'Saving...' : 'Save API settings'}
-            </Button>
-            <Button variant="ghost" onClick={handleDiscard} disabled={!isDirty}>
-              Discard
-            </Button>
-            {saveBlockedByJaitModels && (
-              <span className="text-sm text-amber-600 dark:text-amber-500">
-                {systemOneInvalid
-                  ? 'Finish the System One Model first'
-                  : 'Finish the System Two Model first'}
-              </span>
-            )}
-            {status && <span className="text-sm text-muted-foreground">{status}</span>}
-            {error && <span className="text-sm text-destructive">{error}</span>}
-          </div>
-        </div>
       </>) : null}
       {showProviderAccountsSection && providerAccountsCard}
       {filteredApiFields.length === 0 && !showJaitBackendSection && !showProviderAccountsSection && emptyState}
@@ -2590,6 +2574,31 @@ const providerAccountsCard = (
             </Card>
           )}
         </TabsContent>
+        </div>
+        {activeTab === 'api' && filteredApiFields.length > 0 && (
+          <div
+            data-settings-api-footer
+            className="sticky bottom-0 z-30 border-t bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
+          >
+            <div className="mx-auto flex max-w-5xl items-center gap-3 px-4 py-3 sm:px-6">
+              <Button onClick={() => { void handleSave() }} disabled={saving || !isDirty || saveBlockedByJaitModels}>
+                {saving ? 'Saving...' : 'Save API settings'}
+              </Button>
+              <Button variant="ghost" onClick={handleDiscard} disabled={!isDirty}>
+                Discard
+              </Button>
+              {saveBlockedByJaitModels && (
+                <span className="text-sm text-amber-600 dark:text-amber-500">
+                  {systemOneInvalid
+                    ? 'Finish the System One Model first'
+                    : 'Finish the System Two Model first'}
+                </span>
+              )}
+              {status && <span className="text-sm text-muted-foreground">{status}</span>}
+              {error && <span className="text-sm text-destructive">{error}</span>}
+            </div>
+          </div>
+        )}
       </Tabs>
     </div>
   )

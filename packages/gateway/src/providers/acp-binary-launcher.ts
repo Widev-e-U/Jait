@@ -1,6 +1,7 @@
 import { getStateDirectory } from "../state-directory.js";
 import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
+import { rmSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -18,30 +19,65 @@ interface BinarySpec {
   sha256?: string;
 }
 
+interface InstallCleanupState {
+  abortController: AbortController;
+  lockDir?: string;
+  temporaryRoot?: string;
+}
+
+function cleanupInstallStateSync(state: InstallCleanupState): void {
+  state.abortController.abort();
+  if (state.temporaryRoot) {
+    try { rmSync(state.temporaryRoot, { recursive: true, force: true }); } catch {}
+    state.temporaryRoot = undefined;
+  }
+  if (state.lockDir) {
+    try { rmSync(state.lockDir, { recursive: true, force: true }); } catch {}
+    state.lockDir = undefined;
+  }
+}
+
 async function main(): Promise<void> {
   const spec = parseSpec(process.argv[2]);
   const forwardedArgs = process.argv.slice(3);
-  const command = await ensureInstalled(spec);
-  // Install handlers before spawning: the child can become ready and receive a
-  // signal while the parent is descheduled immediately after spawn.
+  const installState: InstallCleanupState = { abortController: new AbortController() };
+  // Install signal handlers before ensureInstalled so an interrupted download
+  // or extraction cleans up its lock and temporary directory instead of
+  // stranding them on disk.
   let child: ReturnType<typeof spawn> | undefined;
+  let installing = true;
   let pendingSignal: NodeJS.Signals | undefined;
   const signals = ["SIGINT", "SIGTERM"] as const;
-  const handlers = signals.map((signal) => {
-    const handler = () => {
-      if (child) child.kill(signal);
-      else pendingSignal = signal;
-    };
-    process.on(signal, handler);
-    return handler;
+  const handlers: Array<() => void> = [];
+  const removeSignalHandlers = () => signals.forEach((name, index) => {
+    const handler = handlers[index];
+    if (handler) process.off(name, handler);
   });
+  for (const signal of signals) {
+    const handler = () => {
+      if (child) {
+        child.kill(signal);
+        return;
+      }
+      if (installing) {
+        cleanupInstallStateSync(installState);
+        removeSignalHandlers();
+        process.kill(process.pid, signal);
+        return;
+      }
+      pendingSignal = signal;
+    };
+    handlers.push(handler);
+    process.on(signal, handler);
+  }
+  const command = await ensureInstalled(spec, installState);
+  installing = false;
   child = spawn(command, [...spec.args, ...forwardedArgs], {
     stdio: "inherit",
     env: { ...process.env, ...spec.env },
     windowsHide: true,
   });
   if (pendingSignal) child.kill(pendingSignal);
-  const removeSignalHandlers = () => signals.forEach((name, index) => process.off(name, handlers[index]!));
   child.once("error", (error) => {
     removeSignalHandlers();
     console.error(error instanceof Error ? error.message : String(error));
@@ -54,7 +90,7 @@ async function main(): Promise<void> {
   });
 }
 
-async function ensureInstalled(spec: BinarySpec): Promise<string> {
+async function ensureInstalled(spec: BinarySpec, installState: InstallCleanupState): Promise<string> {
   const root = process.env.JAIT_ACP_BINARY_ROOT?.trim() || join(getStateDirectory(), "acp-agents");
   const installDir = join(root, spec.id, spec.version, spec.target);
   const command = resolveArchiveCommand(installDir, spec.cmd);
@@ -63,20 +99,24 @@ async function ensureInstalled(spec: BinarySpec): Promise<string> {
 
   await mkdir(dirname(installDir), { recursive: true, mode: 0o700 });
   const lockDir = `${installDir}.lock`;
-  const ownsLock = await acquireLock(lockDir);
+  const ownsLock = await acquireLock(lockDir, installState.abortController.signal);
   if (!ownsLock) {
     if (await isCurrentInstall(marker, command, spec)) return command;
     throw new Error(`Timed out installing ACP agent ${spec.id}`);
   }
+  installState.lockDir = lockDir;
 
   try {
     if (await isCurrentInstall(marker, command, spec)) return command;
     const temporaryRoot = await mkdtemp(join(dirname(installDir), ".install-"));
+    installState.temporaryRoot = temporaryRoot;
     try {
       const archivePath = join(temporaryRoot, archiveFileName(spec.archive));
       const extractDir = join(temporaryRoot, "files");
       await mkdir(extractDir, { recursive: true, mode: 0o700 });
-      const response = await fetch(spec.archive, { signal: AbortSignal.timeout(120_000) });
+      const response = await fetch(spec.archive, {
+        signal: AbortSignal.any([AbortSignal.timeout(120_000), installState.abortController.signal]),
+      });
       if (!response.ok) throw new Error(`Download failed with HTTP ${response.status}`);
       const archive = Buffer.from(await response.arrayBuffer());
       if (spec.sha256) {
@@ -99,17 +139,20 @@ async function ensureInstalled(spec: BinarySpec): Promise<string> {
       }), { encoding: "utf8", mode: 0o600 });
     } finally {
       await rm(temporaryRoot, { recursive: true, force: true });
+      installState.temporaryRoot = undefined;
     }
   } finally {
     await rm(lockDir, { recursive: true, force: true });
+    installState.lockDir = undefined;
   }
 
   return command;
 }
 
-async function acquireLock(lockDir: string): Promise<boolean> {
+async function acquireLock(lockDir: string, signal?: AbortSignal): Promise<boolean> {
   const startedAt = Date.now();
   while (Date.now() - startedAt < 60_000) {
+    if (signal?.aborted) return false;
     try {
       await mkdir(lockDir);
       return true;

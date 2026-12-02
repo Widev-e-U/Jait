@@ -18,6 +18,7 @@
  * provider look unavailable depending on which message arrived last.
  */
 
+import { providerTypeFromId } from '@jait/shared'
 import type { ProviderId, ProviderInfo } from './agents-api'
 
 export const GATEWAY_NODE_ID = 'gateway'
@@ -79,10 +80,7 @@ function isGatewayNativeProvider(provider: ProviderInfo): boolean {
 }
 
 function inferAdvertisedProviderType(providerId: ProviderId): string {
-  const providerTypes = ['claude-code', 'pi-gemini', 'deepagents', 'codex', 'cursor', 'pi']
-  return providerTypes.find((providerType) =>
-    providerId === providerType || providerId.startsWith(`${providerType}-`),
-  ) ?? providerId
+  return providerTypeFromId(providerId)
 }
 
 export function scopeProviders({

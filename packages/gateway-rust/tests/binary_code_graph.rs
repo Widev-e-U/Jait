@@ -249,7 +249,7 @@ case "$1" in
       shift
     done
     mkdir -p "$out/graphify-out" || exit 1
-    printf '%s' '{"nodes":[{"id":"main","label":"main"},{"id":"helper","label":"helper"}],"links":[{"source":"main","target":"helper"}]}' > "$out/graphify-out/graph.json" || exit 1
+    printf '%s' '{"nodes":[{"id":"main","label":"main","source_file":"main.rs"},{"id":"helper","label":"helper","source_file":"main.rs"}],"links":[{"source":"main","target":"helper"}]}' > "$out/graphify-out/graph.json" || exit 1
     ;;
   *) exit 2 ;;
 esac
@@ -378,4 +378,46 @@ async fn owner_index_builds_the_graph_through_the_binary() {
     assert_eq!(path.status(), 200);
     let path = path.json::<Value>().await.unwrap();
     assert!(!path["result"].is_null(), "{path}");
+
+    let prepared = client
+        .post(url("/api/code-graph/graphrag/prepare"))
+        .bearer_auth(token)
+        .json(&json!({"projectRoot":root}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let index = &prepared["index"];
+    assert_eq!(index["graphRagStatus"], "prepared");
+    let manifest = &prepared["manifest"];
+    assert_eq!(manifest["entityCount"], 2);
+    assert_eq!(manifest["relationshipCount"], 1);
+    assert_eq!(manifest["textUnitCount"], 1);
+    let manifest_path = PathBuf::from(index["graphRagPath"].as_str().unwrap());
+    assert!(
+        manifest_path
+            .canonicalize()
+            .unwrap()
+            .starts_with(&gateway.directory)
+    );
+    let stored: Value = serde_json::from_slice(&std::fs::read(manifest_path).unwrap()).unwrap();
+    assert_eq!(&stored, manifest);
+
+    let status = client
+        .get(url(&format!("/api/code-graph?{query}")))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(status["index"]["graphRagStatus"], "prepared");
+    assert_eq!(status["index"]["graphRagPath"], index["graphRagPath"]);
 }

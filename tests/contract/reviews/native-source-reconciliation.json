@@ -3315,43 +3315,6 @@
           "target": "gateway_rust_provider_auth"
         }
       ]
-    },
-    {
-      "path": "packages/gateway/src/providers/pi-mcp-provision.ts",
-      "sha256": "ec19bb8ac1e707d9f212b6af0148eb435b5194c164aef918299da60404dd337a",
-      "review": "Native owned per-session Pi config/wrappers, provider filtering, HTTP/SSE/stdio maps, private directories and cleanup. Actual wrapper execution with literal arguments, exact config/text comparisons, partial-write cleanup, ten component/transport executions plus a native unit test, gateway TypeScript check, strict Clippy, three restored mutations and three fail-then-pass production reference regressions. Windows wrapper text only; live Pi adapter and provider dispatch remain separate. Bounded reference review follows tests/contract/reviews/native-pi-mcp.md; live authentication/provider connectivity, Windows process execution and production composition remain separate.",
-      "cases": [
-        {
-          "id": "provider_filtering_empty_servers_default_command_and_command_trimming",
-          "source": "tests/contract/tests/gateway_rust_pi_mcp.rs",
-          "target": "gateway_rust_pi_mcp"
-        },
-        {
-          "id": "stdio_http_sse_names_defaults_env_duplicates_and_numeric_key_order",
-          "source": "tests/contract/tests/gateway_rust_pi_mcp.rs",
-          "target": "gateway_rust_pi_mcp"
-        },
-        {
-          "id": "wrapper_exec_preserves_literal_paths_arguments_and_session_config",
-          "source": "tests/contract/tests/gateway_rust_pi_mcp.rs",
-          "target": "gateway_rust_pi_mcp"
-        },
-        {
-          "id": "windows_wrapper_text_retains_crlf_percent_forwarding_and_stdio_config",
-          "source": "tests/contract/tests/gateway_rust_pi_mcp.rs",
-          "target": "gateway_rust_pi_mcp"
-        },
-        {
-          "id": "invalid_roots_and_session_paths_are_best_effort_without_leaked_files",
-          "source": "tests/contract/tests/gateway_rust_pi_mcp.rs",
-          "target": "gateway_rust_pi_mcp"
-        },
-        {
-          "id": "concurrent_session_configs_are_distinct_and_last_owner_cleanup_is_idempotent",
-          "source": "tests/contract/tests/gateway_rust_pi_mcp.rs",
-          "target": "gateway_rust_pi_mcp"
-        }
-      ]
     }
   ],
   "deferred_reason": "Historical reviews retained for sources whose native status or fingerprint requires re-review before reconciliation.",
@@ -4199,6 +4162,43 @@
           "id": "global_instruction_file_precedence_tilde_errors_and_utf8_match",
           "source": "tests/contract/tests/gateway_rust_prompts.rs",
           "target": "gateway_rust_prompts"
+        }
+      ]
+    },
+    {
+      "path": "packages/gateway/src/providers/pi-mcp-provision.ts",
+      "sha256": "ec19bb8ac1e707d9f212b6af0148eb435b5194c164aef918299da60404dd337a",
+      "review": "Native owned per-session Pi config/wrappers, provider filtering, HTTP/SSE/stdio maps, private directories and cleanup. Actual wrapper execution with literal arguments, exact config/text comparisons, partial-write cleanup, ten component/transport executions plus a native unit test, gateway TypeScript check, strict Clippy, three restored mutations and three fail-then-pass production reference regressions. Windows wrapper text only; live Pi adapter and provider dispatch remain separate. Bounded reference review follows tests/contract/reviews/native-pi-mcp.md; live authentication/provider connectivity, Windows process execution and production composition remain separate.",
+      "cases": [
+        {
+          "id": "provider_filtering_empty_servers_default_command_and_command_trimming",
+          "source": "tests/contract/tests/gateway_rust_pi_mcp.rs",
+          "target": "gateway_rust_pi_mcp"
+        },
+        {
+          "id": "stdio_http_sse_names_defaults_env_duplicates_and_numeric_key_order",
+          "source": "tests/contract/tests/gateway_rust_pi_mcp.rs",
+          "target": "gateway_rust_pi_mcp"
+        },
+        {
+          "id": "wrapper_exec_preserves_literal_paths_arguments_and_session_config",
+          "source": "tests/contract/tests/gateway_rust_pi_mcp.rs",
+          "target": "gateway_rust_pi_mcp"
+        },
+        {
+          "id": "windows_wrapper_text_retains_crlf_percent_forwarding_and_stdio_config",
+          "source": "tests/contract/tests/gateway_rust_pi_mcp.rs",
+          "target": "gateway_rust_pi_mcp"
+        },
+        {
+          "id": "invalid_roots_and_session_paths_are_best_effort_without_leaked_files",
+          "source": "tests/contract/tests/gateway_rust_pi_mcp.rs",
+          "target": "gateway_rust_pi_mcp"
+        },
+        {
+          "id": "concurrent_session_configs_are_distinct_and_last_owner_cleanup_is_idempotent",
+          "source": "tests/contract/tests/gateway_rust_pi_mcp.rs",
+          "target": "gateway_rust_pi_mcp"
         }
       ]
     }

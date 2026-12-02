@@ -7,7 +7,7 @@ const API_URL = getApiUrl()
 
 export type ThemeMode = 'light' | 'dark' | 'system'
 export type SttProvider = 'wyoming' | 'whisper' | 'gpt' | 'elevenlabs'
-export type ChatProvider = 'jait' | 'codex' | 'claude-code'
+export type ChatProvider = string
 /** Default composer action while the agent is streaming — set in Settings → General. */
 export type ChatStreamingAction = 'steer' | 'queue' | 'thread'
 /** Single source of truth lives in @jait/shared — re-exported so the UI can never drift from the gateway's validation. */

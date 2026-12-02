@@ -32,11 +32,14 @@ interface ProviderUsageSnapshot {
   updatedAt: string
   accountLabel?: string | null
   quotaRefreshMissing?: boolean
+  label?: string | null
+  groupName?: string | null
 }
 
 const PROVIDER_LABELS: Record<string, string> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
+  'antigravity-acp': 'Google Antigravity',
   'opencode-go': 'OpenCode Go',
   ollama: 'Ollama',
 }
@@ -44,6 +47,7 @@ const PROVIDER_LABELS: Record<string, string> = {
 const PROVIDER_HINTS: Record<string, string> = {
   'claude-code': 'Session and weekly subscription limits, reported live by Claude Code during a chat.',
   codex: 'Session and weekly subscription limits, read from the Codex app server when you open or refresh the Usage modal.',
+  'antigravity-acp': '5-hour and weekly quota limits per model group, read from the Antigravity CLI when you open or refresh the Usage modal.',
   'opencode-go': 'Rolling, weekly, and monthly limits reported by OpenCode Go.',
   ollama: 'Session, weekly, and monthly quota from your Ollama Cloud server.',
 }
@@ -173,7 +177,9 @@ function UsageRow({ row }: { row: ProviderUsageSnapshot }) {
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between text-xs">
-        <span className="text-muted-foreground">{quotaLabel(row.rateLimitType)}</span>
+        <span className="text-muted-foreground">
+          {row.groupName && row.label ? `${row.groupName} · ${row.label}` : row.label ?? quotaLabel(row.rateLimitType)}
+        </span>
         <span className="tabular-nums text-muted-foreground">
           {pct !== null ? `${pct}% used` : row.status ?? '—'}
           {reset && (

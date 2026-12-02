@@ -536,8 +536,40 @@ it('routes security aliases to their own result body and keeps pending/running s
 
 
 describe('Mermaid chat tool names', () => {
-  it.each(['diagram.render', 'diagram_render', 'mcp__jait__diagram_render', 'functions.mcp__jait_core__diagram_render'])('routes %s into inline diagrams', tool => {
+  it.each([
+    'diagram.render',
+    'diagram_render',
+    'mcp__jait__diagram_render',
+    'mcp_jait_diagram_render',
+    'jait:diagram_render',
+    'functions.mcp__jait_core__diagram_render',
+  ])('routes %s into inline diagrams', tool => {
     expect(getToolCallBodyKind({ tool, args: {}, status: 'success', displayOutput: 'result', snapshotText: null, screenshotPath: null })).toBe('mermaidDiagram')
     expect(getToolCallBodyKind({ tool, args: {}, status: 'error', displayOutput: 'failed', snapshotText: null, screenshotPath: null })).toBe('output')
+  })
+})
+
+describe('ACP provider built-in tool parity', () => {
+  it('normalizes built-in tool names from Antigravity and other ACP providers', () => {
+    expect(normalizeToolName('run_command')).toBe('execute')
+    expect(normalizeToolName('edit_file')).toBe('edit')
+    expect(normalizeToolName('view_file')).toBe('file.read')
+    expect(normalizeToolName('write_to_file')).toBe('file.write')
+    expect(normalizeToolName('list_dir')).toBe('file.list')
+    expect(normalizeToolName('grep_search')).toBe('search')
+    expect(normalizeToolName('search_web')).toBe('web.search')
+    expect(normalizeToolName('invoke_subagent')).toBe('agent.spawn')
+    expect(normalizeToolName('update_steps')).toBe('todo')
+  })
+
+  it('normalizes PascalCase ACP tool arguments for paths, diffs, commands, and queries', () => {
+    expect(normalizeToolArgs('run_command', { CommandLine: 'bun test' })).toMatchObject({ command: 'bun test' })
+    expect(normalizeToolArgs('edit_file', { Path: '/repo/a.ts', Target: 'old', Replacement: 'new' })).toMatchObject({
+      path: '/repo/a.ts',
+      search: 'old',
+      replace: 'new',
+    })
+    expect(normalizeToolArgs('search_web', { Query: 'jait acp' })).toMatchObject({ query: 'jait acp' })
+    expect(normalizeToolArgs('grep_search', { Pattern: 'providerTypeFromId' })).toMatchObject({ query: 'providerTypeFromId' })
   })
 })

@@ -59,10 +59,61 @@ export function isJaitBackend(value: unknown): value is JaitBackend {
   return typeof value === "string" && (JAIT_BACKENDS as readonly string[]).includes(value);
 }
 
+const PROVIDER_ACCOUNT_UUID_SUFFIX = /-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function providerTypeFromId(providerId: ProviderId): ProviderId {
+  const withoutUuid = providerId.replace(PROVIDER_ACCOUNT_UUID_SUFFIX, "");
+  if (withoutUuid !== providerId && withoutUuid.length > 0) return withoutUuid;
   if (providerId.startsWith("codex-")) return "codex";
   if (providerId.startsWith("claude-code-")) return "claude-code";
   return providerId;
+}
+
+const KNOWN_PROVIDER_LABELS: Record<string, string> = {
+  jait: "Jait",
+  codex: "Codex",
+  "claude-code": "Claude Code",
+  "antigravity-acp": "Antigravity",
+  antigravity: "Antigravity",
+  cursor: "Cursor",
+  "github-copilot-cli": "GitHub Copilot CLI",
+  opencode: "OpenCode",
+  gemini: "Gemini",
+  "gemini-cli": "Gemini CLI",
+  pi: "Pi",
+  "pi-gemini": "Pi Gemini",
+  deepagents: "DeepAgents",
+  cline: "Cline",
+  goose: "Goose",
+  auggie: "Auggie",
+  amp: "Amp",
+  kiro: "Kiro",
+  qwen: "Qwen",
+  droid: "Droid",
+};
+
+const PROVIDER_LABEL_ACRONYMS: Record<string, string> = {
+  cli: "CLI",
+  acp: "ACP",
+  ai: "AI",
+  api: "API",
+  llm: "LLM",
+  ide: "IDE",
+};
+
+export function formatProviderLabel(providerIdOrType: string): string {
+  const type = providerTypeFromId(providerIdOrType.trim());
+  if (!type) return "";
+  const key = type.toLowerCase();
+  const known = KNOWN_PROVIDER_LABELS[key];
+  if (known) return known;
+  // Strip trailing "-acp" suffix for human display (e.g. "foo-acp" -> "Foo")
+  const cleaned = type.replace(/-acp$/i, "");
+  return cleaned
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((word) => PROVIDER_LABEL_ACRONYMS[word.toLowerCase()] ?? `${word.charAt(0).toUpperCase()}${word.slice(1)}`)
+    .join(" ");
 }
 
 export interface ProviderInfo {

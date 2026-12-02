@@ -442,6 +442,12 @@ async fn body_of(request: Request) -> Result<Value, Box<Response>> {
     Ok(if body.is_null() { json!({}) } else { body })
 }
 
+/// Runs a synchronous collaborator call on the blocking pool, as the consent handlers do,
+/// so an adapter may wait on the database worker. `None` means the call panicked.
+async fn blocking<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    tokio::task::spawn_blocking(call).await.ok()
+}
+
 async fn discovery(State(state): State<MobileRoutes>, request: Request) -> Response {
     if !state.auth.origin_allowed(request.headers()) {
         return auth::response(403, json!({"error":"ORIGIN_FORBIDDEN"}));
@@ -469,9 +475,15 @@ async fn register(State(state): State<MobileRoutes>, request: Request) -> Respon
     let push_token = field(&body, "pushToken");
     let device = state.devices.register(registration.clone());
     if !push_token.is_empty()
-        && let Some(push) = &state.push
+        && let Some(push) = state.push.clone()
     {
-        push.register(&registration.id, &user.id, &push_token);
+        let device_id = registration.id.clone();
+        if blocking(move || push.register(&device_id, &user.id, &push_token))
+            .await
+            .is_none()
+        {
+            return error(500, PUSH_UNAVAILABLE);
+        }
     }
     auth::response(200, json!({ "ok": true, "device": device }))
 }
@@ -500,11 +512,13 @@ async fn push_devices(State(state): State<MobileRoutes>, request: Request) -> Re
         Ok(user) => user,
         Err(response) => return *response,
     };
-    let ids = state
-        .push
-        .as_ref()
-        .map(|push| push.list(&user.id))
-        .unwrap_or_default();
+    let ids = match state.push.clone() {
+        Some(push) => match blocking(move || push.list(&user.id)).await {
+            Some(ids) => ids,
+            None => return error(500, PUSH_UNAVAILABLE),
+        },
+        None => Vec::new(),
+    };
     auth::response(200, push_devices_payload(ids))
 }
 
@@ -519,10 +533,12 @@ async fn push_device_delete(
     };
     // `!deps.mobilePush?.unregister(...)` is true when the service is absent,
     // so a missing service fails closed with the same 404.
-    let removed = state
-        .push
-        .as_ref()
-        .is_some_and(|push| push.unregister(&device_id, &user.id));
+    let removed = match state.push.clone() {
+        Some(push) => blocking(move || push.unregister(&device_id, &user.id))
+            .await
+            .unwrap_or(false),
+        None => false,
+    };
     if !removed {
         return error(404, PUSH_DEVICE_NOT_FOUND);
     }
@@ -537,7 +553,11 @@ async fn push_device_test(State(state): State<MobileRoutes>, request: Request) -
     let Some(push) = state.push.clone() else {
         return error(503, PUSH_UNAVAILABLE);
     };
-    let device_count = push.list(&user.id).len();
+    let lister = push.clone();
+    let owner = user.id.clone();
+    let Some(device_count) = blocking(move || lister.list(&owner).len()).await else {
+        return error(500, PUSH_UNAVAILABLE);
+    };
     if device_count == 0 {
         return error(404, NO_PUSH_DEVICES);
     }
@@ -548,7 +568,7 @@ async fn push_device_test(State(state): State<MobileRoutes>, request: Request) -
     let message = push_test_message(&body);
     let now = chrono::Utc::now();
     let request_id = crate::identifiers::uuidv7();
-    push.send_attention(json!({
+    let attention = json!({
         "key": crate::services::attention::attention_key(
             crate::services::attention::AttentionKind::Question,
             &request_id,
@@ -564,7 +584,13 @@ async fn push_device_test(State(state): State<MobileRoutes>, request: Request) -
         "link": "/",
         "createdAt": now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         "expiresAt": iso_after(now, 5),
-    }));
+    });
+    if blocking(move || push.send_attention(attention))
+        .await
+        .is_none()
+    {
+        return error(500, PUSH_UNAVAILABLE);
+    }
     auth::response(200, json!({ "ok": true, "devices": device_count }))
 }
 
@@ -573,11 +599,13 @@ async fn routines(State(state): State<MobileRoutes>, request: Request) -> Respon
         Ok(user) => user,
         Err(response) => return *response,
     };
-    let jobs = state
-        .routines
-        .as_ref()
-        .map(|store| store.list(&user.id))
-        .unwrap_or_default();
+    let jobs = match state.routines.clone() {
+        Some(store) => match blocking(move || store.list(&user.id)).await {
+            Some(jobs) => jobs,
+            None => return error(500, SCHEDULER_UNAVAILABLE),
+        },
+        None => Vec::new(),
+    };
     let routines = jobs.into_iter().filter(is_routine).collect::<Vec<_>>();
     auth::response(200, json!({ "routines": routines }))
 }
@@ -617,11 +645,11 @@ async fn routine_put(
         input,
         routine_enabled(&body),
     );
-    let existing = store
-        .list(&user.id)
-        .into_iter()
-        .find(|job| routine_matches_kind(job, kind, &user.id));
-    let routine =
+    let routine = blocking(move || {
+        let existing = store
+            .list(&user.id)
+            .into_iter()
+            .find(|job| routine_matches_kind(job, kind, &user.id));
         match existing.and_then(|job| job.get("id").and_then(Value::as_str).map(str::to_string)) {
             Some(id) => store.update(&id, patch, &user.id),
             None => {
@@ -634,8 +662,13 @@ async fn routine_put(
                 job.insert("projectRoot".to_string(), json!(working_directory()));
                 store.create(Value::Object(job))
             }
-        };
-    auth::response(200, json!({ "routine": routine }))
+        }
+    })
+    .await;
+    match routine {
+        Some(routine) => auth::response(200, json!({ "routine": routine })),
+        None => error(500, SCHEDULER_UNAVAILABLE),
+    }
 }
 
 async fn os_tool_sessions(State(state): State<MobileRoutes>, request: Request) -> Response {

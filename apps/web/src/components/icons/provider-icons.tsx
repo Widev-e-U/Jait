@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
 import { Network } from 'lucide-react'
 import Anthropic from '@lobehub/icons/es/Anthropic'
+import Antigravity from '@lobehub/icons/es/Antigravity'
 import Claude from '@lobehub/icons/es/Claude'
 import ClaudeCode from '@lobehub/icons/es/ClaudeCode'
 import Codex from '@lobehub/icons/es/Codex'
@@ -88,6 +89,7 @@ export const CursorIcon = brand(Cursor)
 export const GeminiIcon = brand(Gemini)
 export const GithubCopilotIcon = brand(GithubCopilot)
 export const AnthropicIcon = brand(Anthropic)
+export const AntigravityIcon = brand(Antigravity)
 export const DeepSeekIcon = brand(DeepSeek)
 export const GrokIcon = brand(Grok)
 export const KimiIcon = brand(Kimi)
@@ -104,7 +106,7 @@ const BRAND_ACCENT_CLASSES: Array<{ test: RegExp; className: string }> = [
   { test: /claude[-_]?code|claudecode|claude|anthropic/, className: 'text-orange-600 dark:text-orange-400' },
   { test: /codex/, className: 'text-indigo-600 dark:text-indigo-400' },
   { test: /deepseek/, className: 'text-blue-700 dark:text-blue-400' },
-  { test: /gemini|google|vertex|pi[-_]?gemini/, className: 'text-blue-600 dark:text-blue-400' },
+  { test: /gemini|google|vertex|antigravity|pi[-_]?gemini/, className: 'text-blue-600 dark:text-blue-400' },
   { test: /kimi|moonshot/, className: 'text-violet-600 dark:text-violet-400' },
   { test: /mistral/, className: 'text-amber-600 dark:text-amber-400' },
   { test: /perplexity/, className: 'text-teal-600 dark:text-teal-400' },
@@ -144,6 +146,7 @@ const MATCHERS: Array<{ test: RegExp; icon: ProviderIconComponent }> = [
   { test: /openrouter/, icon: OpenRouterIcon },
   { test: /qwen|tongyi/, icon: QwenIcon },
   { test: /zhipu|chatglm|glm/, icon: ZhipuIcon },
+  { test: /antigravity/, icon: AntigravityIcon },
   { test: /gemini|google|vertex/, icon: GeminiIcon },
   { test: /deepagents|deep[-_]?agents/, icon: DeepAgentsIcon },
   { test: /pi[-_]?gemini/, icon: GeminiIcon },

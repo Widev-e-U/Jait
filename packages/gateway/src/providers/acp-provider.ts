@@ -7,9 +7,9 @@ import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import { hasOpenCodeGoCredential, setOpenCodeGoCredential } from "./opencode-credentials.js";
-import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { accessSync, constants as fsConstants, existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import {
@@ -76,6 +76,13 @@ type AcpProviderAuthKind = "acp";
 const execFileAsync = promisify(execFile);
 
 const ACP_PROBE_TIMEOUT_MS = process.platform === "win32" ? 30_000 : 20_000;
+/**
+ * Binary-distributed registry agents (such as Google Antigravity's 274 MB
+ * archive) download, verify, and unpack on first launch through
+ * `acp-binary-launcher`. Give that probe enough time to finish installing
+ * instead of killing the launcher mid-download at 20s.
+ */
+const ACP_BINARY_INSTALL_PROBE_TIMEOUT_MS = 180_000;
 const ACP_PROBE_CLOSE_TIMEOUT_MS = 1_000;
 /** Timeout for the `<command> --version` availability probe. */
 const AVAILABILITY_PROBE_TIMEOUT_MS = 5_000;
@@ -417,8 +424,48 @@ function findCodexInStore(store: string): string | undefined {
   return undefined;
 }
 
+/** Locate an executable on PATH (or ~/.local/bin) without spawning a shell. */
+export function resolveLocalBinaryOnPath(
+  binaryName: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH";
+  const entries = (env[pathKey] ?? "").split(delimiter).filter(Boolean);
+  const home = env.HOME?.trim() || (env === process.env ? homedir() : "");
+  if (home) {
+    const localBin = join(home, ".local", "bin");
+    if (!entries.includes(localBin)) entries.push(localBin);
+  }
+  const candidates = process.platform === "win32"
+    ? [`${binaryName}.exe`, `${binaryName}.cmd`, `${binaryName}.bat`, binaryName]
+    : [binaryName];
+  for (const dir of entries) {
+    for (const name of candidates) {
+      const candidate = join(dir, name);
+      try {
+        if (!statSync(candidate).isFile()) continue;
+        if (process.platform !== "win32") accessSync(candidate, fsConstants.X_OK);
+        return candidate;
+      } catch {
+        continue;
+      }
+    }
+  }
+  return undefined;
+}
+
 /** Built-in adapters are installed with the gateway, so a session never runs npm. */
 function resolveBundledAdapter(config: AcpProviderConfig, providerType: string): Pick<AcpProviderConfig, "command" | "args"> | null {
+  if (
+    (providerType === "antigravity-acp" || config.registry?.id === "antigravity-acp")
+    && config.registry?.distribution === "binary"
+  ) {
+    const localAgy = resolveLocalBinaryOnPath("agy");
+    if (localAgy) {
+      return { command: localAgy, args: ["acp"] };
+    }
+    return null;
+  }
   const packageName = providerType === "codex"
     ? "@agentclientprotocol/codex-acp"
     : providerType === "claude-code"
@@ -841,6 +888,12 @@ export class AcpProvider implements CliProviderAdapter {
       const status = await runAuthCommand(this.id, "claude", ["auth", "status"], 10_000, this.config.env, this.inheritedEnvToStrip()).catch(() => null);
       return this.hasEnvironmentCredential("ANTHROPIC_API_KEY") || Boolean(status?.ok);
     }
+    if (this.providerType === "antigravity-acp") {
+      if (this.hasEnvironmentCredential("GEMINI_API_KEY") || checkAntigravityAuthFile(this.config.env)) {
+        return true;
+      }
+      return this.authenticatedHint === true ? true : false;
+    }
     return null;
   }
 
@@ -872,6 +925,9 @@ export class AcpProvider implements CliProviderAdapter {
   private hasLocalProviderCredential(): boolean {
     if (this.providerType === "codex") return checkCodexAuthFile(this.config.env);
     if (this.providerType === "claude-code") return this.hasEnvironmentCredential("ANTHROPIC_API_KEY");
+    if (this.providerType === "antigravity-acp") {
+      return this.hasEnvironmentCredential("GEMINI_API_KEY") || checkAntigravityAuthFile(this.config.env);
+    }
     return this.cachedAuthStatus?.status.authenticated === true;
   }
 
@@ -955,6 +1011,9 @@ export class AcpProvider implements CliProviderAdapter {
             : result;
         }
         return unsupportedLogout(this.id, "ACP agent did not advertise logout support.");
+      }
+      if (this.providerType === "antigravity-acp") {
+        removeAntigravityAuthFiles(this.config.env);
       }
       this.authenticatedHint = false;
       this.cachedAuthStatus = null;
@@ -1569,6 +1628,7 @@ export class AcpProvider implements CliProviderAdapter {
       async sessionUpdate(): Promise<void> {},
     }), stream);
 
+    const timeoutMs = this.probeTimeoutMs();
     try {
       const initialized = await Promise.race([
         connection.initialize({
@@ -1582,7 +1642,7 @@ export class AcpProvider implements CliProviderAdapter {
         }),
         spawnError,
         new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error(`ACP auth probe timed out after ${ACP_PROBE_TIMEOUT_MS / 1000}s`)), ACP_PROBE_TIMEOUT_MS)
+          setTimeout(() => reject(new Error(`ACP auth probe timed out after ${timeoutMs / 1000}s`)), timeoutMs)
         ),
       ]);
       return { child, connection, initialized, authMethods: initialized.authMethods ?? [] };
@@ -1590,6 +1650,18 @@ export class AcpProvider implements CliProviderAdapter {
       child.kill();
       throw error;
     }
+  }
+
+  private probeTimeoutMs(): number {
+    return this.usesBinaryLauncher() ? ACP_BINARY_INSTALL_PROBE_TIMEOUT_MS : ACP_PROBE_TIMEOUT_MS;
+  }
+
+  private usesBinaryLauncher(): boolean {
+    const launcherArg = this.config.args[0];
+    return this.config.registry?.distribution === "binary"
+      && this.config.command === process.execPath
+      && typeof launcherArg === "string"
+      && /[\\/]acp-binary-launcher\.[cm]?[jt]s$/i.test(launcherArg);
   }
 }
 
@@ -1767,6 +1839,35 @@ function removeCodexAuthFiles(env?: Record<string, string>): void {
   }
 }
 
+function getAntigravityAuthPaths(env?: Record<string, string>): string[] {
+  const configuredHome = env?.HOME ?? env?.USERPROFILE;
+  if (configuredHome) {
+    return [join(configuredHome, ".gemini", "antigravity-cli", "antigravity-oauth-token")];
+  }
+  return [
+    join(homedir(), ".gemini", "antigravity-cli", "antigravity-oauth-token"),
+    process.env.USERPROFILE ? join(process.env.USERPROFILE, ".gemini", "antigravity-cli", "antigravity-oauth-token") : undefined,
+    process.env.HOME ? join(process.env.HOME, ".gemini", "antigravity-cli", "antigravity-oauth-token") : undefined,
+  ].filter((path, index, paths): path is string => Boolean(path) && paths.indexOf(path) === index);
+}
+
+function checkAntigravityAuthFile(env?: Record<string, string>): boolean {
+  for (const authPath of getAntigravityAuthPaths(env)) {
+    try {
+      if (existsSync(authPath) && statSync(authPath).size > 0) return true;
+    } catch {
+      continue;
+    }
+  }
+  return false;
+}
+
+function removeAntigravityAuthFiles(env?: Record<string, string>): void {
+  for (const authPath of getAntigravityAuthPaths(env)) {
+    if (existsSync(authPath)) rmSync(authPath, { force: true });
+  }
+}
+
 function toAcpMcpServer(server: McpServerRef): McpServer {
   if (server.transport === "stdio") {
     return {
@@ -1845,47 +1946,61 @@ function hasToolCallMetadata(update: unknown): boolean {
   return false;
 }
 
+function extractJaitMcpToolNameFromTitle(title: string): string | null {
+  const cleaned = title.replace(/^(?:functions[._]|default_api:)/i, "").trim();
+  if (!cleaned) return null;
+
+  // Match all common ACP / MCP provider naming conventions for Jait MCP tools:
+  // - Claude Code / Codex:  mcp__jait__file_read, mcp__jait_core__user_ask
+  // - Antigravity / Gemini: mcp_jait_file_read, mcp_jait_core_todo
+  // - Dotted / namespaced:  mcp.jait.file_read, jait:file_read, jait/file_read
+  const match = cleaned.match(
+    /^(?:mcp__(?:jait_core|jait)__|mcp_(?:jait_core|jait)_|mcp\.(?:jait_core|jait)\.|(?:jait_core|jait)[:/])(.+)$/i,
+  );
+  if (!match?.[1]) return null;
+  const tool = match[1].trim();
+  if (!tool || tool.toLowerCase() === "startup") return null;
+  return tool.replace(/_/g, ".");
+}
+
 function getAcpJaitMcpCall(update: unknown): { tool: string; args: Record<string, unknown> } | null {
   if (!update || typeof update !== "object") return null;
   const record = update as Record<string, unknown>;
   const rawInput = record["rawInput"];
-  if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput)) return null;
-
-  const wrapper = rawInput as Record<string, unknown>;
   const title = typeof record["title"] === "string" ? record["title"].trim() : "";
 
-  // Shape 3: Claude Code calling an already-loaded Jait MCP tool directly (not
-  // through the deferred-tool dispatcher) — ACP reports the fully-qualified
-  // name as `title` ("mcp__<server>__<tool>") and `rawInput` IS the tool's real
-  // arguments already, completely unwrapped. Must be checked first: falling
-  // through to the generic-dispatcher logic below would blindly overwrite a
-  // tool's own `title` argument (e.g. user.ask's) with this identity string.
-  const qualifiedMatch = title.match(/^mcp__(?:jait_core|jait)__(.+)$/);
-  if (qualifiedMatch) {
-    return { tool: qualifiedMatch[1]!.replace(/_/g, "."), args: wrapper };
+  // Direct Jait MCP tool calls (not wrapped in a deferred-tool dispatcher):
+  // ACP reports the qualified name as `title` (e.g. "mcp__jait__<tool>",
+  // "mcp_jait_<tool>", "mcp.jait.<tool>", "jait:<tool>", "jait/<tool>") and
+  // `rawInput` IS the tool's real arguments already, completely unwrapped.
+  // Checked first so falling through to generic logic cannot overwrite a tool's
+  // own `title` argument (e.g. user.ask's) with this identity string.
+  const qualifiedTool = extractJaitMcpToolNameFromTitle(title);
+  if (qualifiedTool) {
+    const args = rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)
+      ? (rawInput as Record<string, unknown>)
+      : {};
+    return { tool: qualifiedTool, args };
   }
+
+  if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput)) return null;
+  const wrapper = rawInput as Record<string, unknown>;
 
   const server = typeof wrapper["server"] === "string" ? wrapper["server"].trim() : "";
   const hasJaitServer = server === JAIT_CORE_MCP_SERVER_NAME || server === JAIT_DEFERRED_MCP_SERVER_NAME;
-  // Codex's code-mode wrapper carries an explicit `server` field. Claude Code's ACP
-  // bridge omits `server` entirely and nests args under `args` instead of `arguments`,
-  // but still reports the outer tool_call `title` as the literal string "mcp" — use
-  // that as the fallback signal that this is a Jait deferred-tool dispatch call.
+  // Some ACP adapters (e.g. Codex) wrap MCP calls with an explicit `server` field,
+  // while others (e.g. Claude Code) omit `server` and report `title: "mcp"`.
   if (!hasJaitServer && title !== "mcp") return null;
 
   let rawTool = typeof wrapper["tool"] === "string" ? wrapper["tool"].trim() : "";
   if (!rawTool) return null;
-  // Codex's `tool` field is already bare (server is a separate field), but Claude
-  // Code's collapsed naming folds the server name into `tool` itself
-  // (e.g. "jait_agent_spawn" for server "jait", tool "agent_spawn") — strip it so
-  // both shapes resolve to the same normalized identity ("agent.spawn").
   if (!hasJaitServer) {
     if (rawTool.startsWith("jait_core_")) rawTool = rawTool.slice("jait_core_".length);
     else if (rawTool.startsWith("jait_")) rawTool = rawTool.slice("jait_".length);
   }
   const normalizedTool = rawTool.replace(/_/g, ".");
 
-  const rawArgs = wrapper["arguments"] ?? wrapper["args"];
+  const rawArgs = wrapper["arguments"] ?? wrapper["args"] ?? wrapper["input"];
   if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
     return { tool: normalizedTool, args: rawArgs as Record<string, unknown> };
   }
@@ -1928,7 +2043,17 @@ function getAcpToolName(update: unknown): string {
   if (!update || typeof update !== "object") return "tool";
   const record = update as Record<string, unknown>;
   const kind = typeof record["kind"] === "string" ? record["kind"] : null;
-  if (kind === "read" || kind === "edit" || kind === "search") return kind;
+  if (
+    kind === "read"
+    || kind === "edit"
+    || kind === "search"
+    || kind === "execute"
+    || kind === "delete"
+    || kind === "move"
+    || kind === "fetch"
+  ) {
+    return kind;
+  }
   const title = typeof record["title"] === "string" && record["title"].trim()
     ? record["title"]
     : null;

@@ -475,10 +475,11 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
     try {
       let generatedTitle = "";
       const providerType = provider.providerType ?? providerId;
-      if (providerType === "codex" || providerType === "claude-code") {
+      if (providerType !== "jait") {
         const raw = await generateTitleViaTurn(provider, providerSessionId, titleTask);
         generatedTitle = normalizeGeneratedThreadTitle(raw, "");
-      } else if (deps.config) {
+      }
+      if (!generatedTitle && deps.config) {
         const settings = context.userId ? deps.userService?.getSettings(context.userId) : undefined;
         generatedTitle = await generateTitleViaApi({
           task: titleTask,

@@ -38,6 +38,36 @@ describe('session chat selection', () => {
     expect(markup).not.toContain('title="Codex · GPT 5.4 · High effort"')
     expect(markup).toContain('aria-label="Codex · GPT 5.4 · High effort"')
   })
+
+  it('formats UUID-backed ACP provider account ids cleanly across all ACP providers', () => {
+    const metadata = JSON.stringify({
+      chat: {
+        provider: 'antigravity-acp-01a2378e-a65b-71ff-a4b7-1e7334f6be5b',
+        model: 'gemini-4-neon',
+        reasoningEffort: 'medium',
+      },
+    })
+    const selection = parseSessionChatSelection(metadata)
+
+    expect(selection).not.toBeNull()
+    expect(formatSessionChatSelectionLabel(selection!)).toBe('Antigravity · Gemini 4 Neon · Medium effort')
+
+    const markup = renderToStaticMarkup(createElement(SessionChatIcon, { metadata }))
+    expect(markup).toContain('<title>Antigravity</title>')
+    expect(markup).not.toContain('lucide-network')
+
+    expect(formatSessionChatSelectionLabel({
+      provider: 'github-copilot-cli-01a2378e-a65b-71ff-a4b7-1e7334f6be5b',
+      model: null,
+      reasoningEffort: null,
+    })).toBe('GitHub Copilot CLI')
+
+    expect(formatSessionChatSelectionLabel({
+      provider: 'opencode-01a2378e-a65b-71ff-a4b7-1e7334f6be5b',
+      model: null,
+      reasoningEffort: null,
+    })).toBe('OpenCode')
+  })
 })
 
 describe('session chat error', () => {

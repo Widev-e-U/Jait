@@ -699,7 +699,7 @@ async fn title(state: SessionRoutes, user: AuthUser, id: String, body: Value) ->
             let updated = sessions.get(&id, Some(&user.id))?;
             worker.event(
                 &user.id,
-                "updated",
+                "chat.updated",
                 json!({"projectId":session.project_id,"session":updated}),
                 &now,
             );

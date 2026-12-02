@@ -36,6 +36,10 @@ export const QUOTA_LABELS: Record<string, string> = {
   overage: 'Extra usage',
   primary: 'Primary limit',
   secondary: 'Secondary limit',
+  'gemini-5h': 'Gemini 5-hour limit',
+  'gemini-weekly': 'Gemini weekly limit',
+  '3p-5h': 'Claude & GPT 5-hour limit',
+  '3p-weekly': 'Claude & GPT weekly limit',
 }
 
 export function quotaLabel(rateLimitType: string | null | undefined): string {

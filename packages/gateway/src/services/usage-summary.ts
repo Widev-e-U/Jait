@@ -56,7 +56,9 @@ export function summarizeProviderUsage(
           ? "Claude Code"
           : account.providerType === "codex"
             ? "Codex"
-            : account.providerType,
+            : account.providerType === "antigravity-acp"
+              ? "Google Antigravity"
+              : account.providerType,
       profileLabel: account.label,
       locationLabel: account.nodeId === "gateway" ? "Gateway profile" : "Remote profile",
       // The plan (e.g. Codex "plus") is only known from the rate-limit payload,

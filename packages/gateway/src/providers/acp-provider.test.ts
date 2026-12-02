@@ -783,6 +783,87 @@ describe("AcpProvider Codex ACP tool payloads", () => {
     });
   });
 
+  it("unwraps Jait MCP tool calls from any ACP naming convention (Antigravity, Gemini, dotted, colon, slash)", () => {
+    const provider = new AcpProvider({
+      id: "antigravity-acp",
+      name: "Antigravity",
+      description: "Antigravity via ACP",
+      command: process.execPath,
+      args: ["-e", fakeAcpAgentScript],
+    });
+    const events: ProviderEvent[] = [];
+    const unsubscribe = provider.onEvent((event) => events.push(event));
+
+    const cases = [
+      { id: "c1", title: "mcp_jait_file_read", rawInput: { path: "README.md" }, expectedTool: "file.read" },
+      { id: "c2", title: "mcp_jait_core_todo", rawInput: { todoList: [] }, expectedTool: "todo" },
+      { id: "c3", title: "default_api:mcp_jait_browser_navigate", rawInput: { url: "https://example.com" }, expectedTool: "browser.navigate" },
+      { id: "c4", title: "mcp.jait.file_patch", rawInput: { path: "a.ts" }, expectedTool: "file.patch" },
+      { id: "c5", title: "jait:web_search", rawInput: { query: "acp" }, expectedTool: "web.search" },
+      { id: "c6", title: "jait_core/user_ask", rawInput: { title: "Pick one" }, expectedTool: "user.ask" },
+    ];
+
+    for (const c of cases) {
+      provider.handleSessionUpdate("provider-session-1", {
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: c.id,
+          title: c.title,
+          kind: "other",
+          status: "in_progress",
+          rawInput: c.rawInput,
+        },
+      } as any);
+    }
+    unsubscribe();
+
+    for (const c of cases) {
+      expect(events).toContainEqual({
+        type: "tool.start",
+        sessionId: "provider-session-1",
+        tool: c.expectedTool,
+        callId: c.id,
+        args: c.rawInput,
+      });
+    }
+  });
+
+  it("normalizes ACP execute tool kind to execute for any ACP provider", () => {
+    const provider = new AcpProvider({
+      id: "antigravity-acp",
+      name: "Antigravity",
+      description: "Antigravity via ACP",
+      command: process.execPath,
+      args: ["-e", fakeAcpAgentScript],
+    });
+    const events: ProviderEvent[] = [];
+    const unsubscribe = provider.onEvent((event) => events.push(event));
+
+    provider.handleSessionUpdate("provider-session-1", {
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "exec-1",
+        title: "run_command",
+        kind: "execute",
+        status: "in_progress",
+        rawInput: { CommandLine: "git status" },
+      },
+    } as any);
+    unsubscribe();
+
+    expect(events).toContainEqual({
+      type: "tool.start",
+      sessionId: "provider-session-1",
+      tool: "execute",
+      callId: "exec-1",
+      args: {
+        CommandLine: "git status",
+        title: "run_command",
+        kind: "execute",
+      },
+    });
+  });
+
   it("emits read file paths from ACP locations instead of empty rawInput", () => {
     const provider = new AcpProvider({
       id: "codex",

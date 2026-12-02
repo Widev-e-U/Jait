@@ -1071,7 +1071,7 @@ export function SessionSelector({
                       }}
                       {...projectRowMenuHandlers(project.id)}
                     >
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1.5">
                         {touchHandle({ kind: 'project', id: project.id, parentId: project.parentId ?? null, label: project.title || (isFolder ? 'folder' : 'project') })}
                         {!normalizedSearchQuery && (hasChildren || project.sessions.length > 0) ? (
                           <button

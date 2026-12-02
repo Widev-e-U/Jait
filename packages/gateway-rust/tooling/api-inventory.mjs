@@ -267,16 +267,16 @@ const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/termina
 // yet). They are served and are NOT counted native.
 // main.rs denies all store operations at the host consent authority.
 // preview_proxy.rs: production passes empty port registries, so every proxied request is refused.
-const FAIL_CLOSED = new Set(['routes/store.rs', 'routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/hooks.rs', 'routes/email.rs', 'routes/agent_github_apps.rs', 'routes/agent_control.rs', 'routes/preview.rs', 'routes/security_workbench.rs', 'routes/mcp_server.rs', 'routes/browser_devtools.rs', 'routes/preview_proxy.rs']);
+const FAIL_CLOSED = new Set(['routes/store.rs', 'routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/hooks.rs', 'routes/email.rs', 'routes/agent_github_apps.rs', 'routes/preview.rs', 'routes/security_workbench.rs', 'routes/mcp_server.rs', 'routes/browser_devtools.rs', 'routes/preview_proxy.rs']);
 // Individual routes inside an otherwise native file whose effect the production authority refuses.
 const FAIL_CLOSED_ROUTES = new Set([
+  // The composed skill installer refuses installation and the update backend is read-only.
+  'POST /api/skills/{}/install-tool', 'POST /api/update/apply',
   // The composed PR port permits reads only. Conflict workspaces and outward writes lack effect authority.
   'PATCH /api/repos/{}/pull-requests/{}', 'POST /api/repos/{}/pull-requests/{}/comments',
   'POST /api/repos/{}/pull-requests/{}/reviews', 'POST /api/repos/{}/pull-requests/{}/merge',
   'POST /api/repos/{}/pull-requests/{}/resolve-conflicts',
-  'POST /api/git/fetch', 'POST /api/git/pull', 'POST /api/git/create-worktree', 'POST /api/git/remove-worktree',
-  // The composed mobile router has no push or scheduler adapter.
-  'DELETE /api/mobile/push-devices/{}', 'POST /api/mobile/push-devices/test', 'PUT /api/mobile/routines/{}',
+  'POST /api/git/create-worktree', 'POST /api/git/remove-worktree',
   // The production maintenance authority (ReadOnlyAuthority) refuses every repository, so no run starts.
   'POST /api/maintenance/run',
   // Generation routes share one generate() helper that answers 503 when no generator is wired. The composed
@@ -295,15 +295,14 @@ const FAIL_CLOSED_ROUTES = new Set([
 // Mounted endpoints with a working subset and missing production collaborators. An empty
 // success is not evidence that the omitted backend has no data. Keys use normalized paths.
 const INCOMPLETE_ROUTES = new Set([
+  // The halt state is persisted, but the general stop-running collaborator is unavailable.
+  'POST /api/agent-control/halt',
+  // Local stacked commits work; the commit_push_pr action still returns 501.
+  'POST /api/git/run-stacked-action',
   // Reads require a local active project root. Node also reads PRs for other owned repository records.
   'GET /api/repos/{}/pull-requests', 'GET /api/repos/{}/pull-requests/{}', 'GET /api/repos/{}/pull-requests/{}/diff',
-  // Push registration is silently omitted; these list endpoints have no backing adapter.
-  'POST /api/mobile/devices/register', 'GET /api/mobile/push-devices',
-  'GET /api/mobile/routines', 'GET /api/mobile/os-tool/sessions',
   // Plan dispatch handles one tool-free task. Dependency graphs, workspaces and verification remain missing.
   'POST /api/plans/{}/runs', 'POST /api/plan-runs/{}/resume', 'GET /api/plan-runs', 'GET /api/plan-runs/{}',
-  // The composed reminder router lacks the engine memory integration.
-  'GET /api/reminders', 'DELETE /api/reminders/{}',
   // Plan mode and the executed-call log are not native: a session never holds a pending plan or a retryable
   // call, so these only ever answer their 404 after the ownership checks (routes/chat.rs session_plan and
   // session_retry_tool). Their success paths do not exist, so a 404 test is not evidence of the feature.
@@ -539,6 +538,11 @@ const composedServices = new Map([
   ['scheduler', 'runtime/application.rs'],
   ['meetingJobs', 'runtime/application.rs'],
   ['planRunRecovery', 'runtime/application.rs'],
+  ['threadRestartRecovery', 'runtime/application.rs'],
+  // Application::mount_websocket builds the hub; each socket runs the 30 s heartbeat in ws.rs.
+  ['wsHub', 'runtime/application.rs'],
+  // main.rs runs PrimaryLink::run beside the gateway when JAIT_PRIMARY_GATEWAY is set.
+  ['primaryLink', 'main.rs'],
 ]);
 const services = background.services.map((service) => {
   const rustFile = composedServices.get(service.name);

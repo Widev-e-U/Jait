@@ -18,7 +18,12 @@ import { and, eq } from "drizzle-orm";
 import type { JaitDB } from "../db/connection.js";
 import { providerUsage } from "../db/schema.js";
 import type { NotificationService } from "./notifications.js";
-import type { CodexRateLimitResetCredits, CodexRateLimitsResponse, OllamaUsageResponse } from "./provider-quota-fetchers.js";
+import type {
+  AntigravityUsageResponse,
+  CodexRateLimitResetCredits,
+  CodexRateLimitsResponse,
+  OllamaUsageResponse,
+} from "./provider-quota-fetchers.js";
 import { isOllamaQuotaUsageResponse } from "./provider-quota-fetchers.js";
 import { deriveOllamaResetWindow, parseOllamaResetSource, type OllamaResetSource } from "./provider-reset-windows.js";
 
@@ -63,6 +68,12 @@ export interface ProviderUsageSnapshot {
   usagePeriod?: { from: string; until: string; range: string } | null;
   /** Signed-in provider account behind this snapshot (e.g. an Ollama Cloud email). */
   accountLabel: string | null;
+  /** Optional human-readable label for provider-specific buckets (e.g. Antigravity). */
+  label?: string | null;
+  /** Optional model-group heading for grouped provider quotas (e.g. "Gemini Models"). */
+  groupName?: string | null;
+  /** Optional model-group description (e.g. models sharing this quota group). */
+  groupDescription?: string | null;
 }
 
 const WARNING_THRESHOLD = 0.9;
@@ -310,6 +321,51 @@ export class ProviderUsageService {
     }
   }
 
+  recordAntigravityUsage(accountId: string, response: AntigravityUsageResponse): void {
+    const activeTypes = new Set<string>();
+    for (const group of response.groups) {
+      for (const bucket of group.buckets) {
+        activeTypes.add(bucket.id);
+        const utilization = Math.min(1, Math.max(0, 1 - bucket.remainingFraction));
+        const windowDurationMins = bucket.window === "5h" ? 300 : bucket.window === "weekly" ? 10_080 : null;
+        const label = bucket.window === "5h"
+          ? "5-hour limit"
+          : bucket.window === "weekly"
+            ? "Weekly limit"
+            : bucket.name;
+        this.recordSnapshot({
+          accountId,
+          rateLimitType: bucket.id,
+          providerType: "antigravity-acp",
+          status: utilization >= 1 ? "rejected" : utilization >= WARNING_THRESHOLD ? "allowed_warning" : "allowed",
+          utilization,
+          resetsAt: bucket.resetsAt,
+          isUsingOverage: false,
+          raw: {
+            windowDurationMins,
+            resetSource: bucket.resetsAt ? "provider-reported" : null,
+            label,
+            groupName: group.name,
+            groupDescription: group.description,
+          },
+        });
+      }
+    }
+    const existingRows = this.db
+      .select()
+      .from(providerUsage)
+      .where(eq(providerUsage.accountId, accountId))
+      .all();
+    for (const row of existingRows) {
+      if (!activeTypes.has(row.rateLimitType)) {
+        this.db
+          .delete(providerUsage)
+          .where(and(eq(providerUsage.accountId, accountId), eq(providerUsage.rateLimitType, row.rateLimitType)))
+          .run();
+      }
+    }
+  }
+
   private recordSnapshot(input: {
     accountId: string;
     rateLimitType: string;
@@ -389,6 +445,9 @@ export class ProviderUsageService {
           usagePeriod: raw.usagePeriod && typeof raw.usagePeriod === "object" ? raw.usagePeriod as { from: string; until: string; range: string } : null,
           activityCost: typeof raw.activityCost === "string" ? raw.activityCost : null,
           accountLabel: typeof raw.accountLabel === "string" ? raw.accountLabel : null,
+          ...(typeof raw.label === "string" ? { label: raw.label } : {}),
+          ...(typeof raw.groupName === "string" ? { groupName: raw.groupName } : {}),
+          ...(typeof raw.groupDescription === "string" ? { groupDescription: raw.groupDescription } : {}),
         };
       });
   }

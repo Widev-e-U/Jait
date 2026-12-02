@@ -24,9 +24,23 @@ export function findUsageProfile(summary: UsageSummary | null, provider: string,
   return matching.length === 1 ? matching[0] : undefined
 }
 
-function percentFor(quotas: Array<{ rateLimitType: string; utilization: number | null }>, type: string): number | null {
-  const quota = quotas.find((q) => q.rateLimitType === type && q.utilization != null)
-  return quota ? Math.round(Math.min(1, Math.max(0, quota.utilization!)) * 100) : null
+function percentFor(
+  quotas: Array<{ rateLimitType: string; utilization: number | null; windowDurationMins?: number | null }>,
+  types: string[],
+  windowDurationMins?: number,
+): number | null {
+  for (const type of types) {
+    const quota = quotas.find((q) => q.rateLimitType === type && q.utilization != null)
+    if (quota) return Math.round(Math.min(1, Math.max(0, quota.utilization!)) * 100)
+  }
+  if (windowDurationMins != null) {
+    const matching = quotas.filter((q) => q.windowDurationMins === windowDurationMins && q.utilization != null)
+    if (matching.length > 0) {
+      const worst = Math.max(...matching.map((q) => q.utilization!))
+      return Math.round(Math.min(1, Math.max(0, worst)) * 100)
+    }
+  }
+  return null
 }
 
 function tone(percent: number): string {
@@ -38,10 +52,19 @@ export function ProviderUsageBadge({ provider, model }: { provider: string; mode
   useEffect(() => { if (provider) void refreshUsageSummary().catch(() => {}) }, [provider])
   const [modalOpen, setModalOpen] = useState(false)
   const profile = findUsageProfile(summary, provider, model)
-  const daily = percentFor(profile?.quotas ?? [], 'five_hour')
-  const weekly = percentFor(profile?.quotas ?? [], 'seven_day')
+  const isThirdPartyModel = Boolean(model && /\b(claude|opus|sonnet|gpt|o[1-9])\b/i.test(model))
+  const daily = percentFor(
+    profile?.quotas ?? [],
+    isThirdPartyModel ? ['five_hour', '3p-5h', 'gemini-5h'] : ['five_hour', 'gemini-5h', '3p-5h'],
+    300,
+  )
+  const weekly = percentFor(
+    profile?.quotas ?? [],
+    isThirdPartyModel ? ['seven_day', '3p-weekly', 'gemini-weekly'] : ['seven_day', 'gemini-weekly', '3p-weekly'],
+    10_080,
+  )
   // Ollama accounts on a balance plan report only a monthly allowance.
-  const monthly = percentFor(profile?.quotas ?? [], 'monthly')
+  const monthly = percentFor(profile?.quotas ?? [], ['monthly'])
   if (daily == null && weekly == null && monthly == null) return null
 
   return (

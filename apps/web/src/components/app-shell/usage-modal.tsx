@@ -38,6 +38,9 @@ interface UsageQuotaSnapshot {
   requestCount?: number | null
   quotaRefreshMissing?: boolean
   usagePeriod?: { from: string; until: string; range: string } | null
+  label?: string | null
+  groupName?: string | null
+  groupDescription?: string | null
 }
 
 interface UsageProfile {
@@ -81,7 +84,9 @@ function UsageBar({ quota }: { quota: UsageQuotaSnapshot }) {
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-3 text-sm">
-        <span>{quota.providerType === 'ollama' && quota.rateLimitType === 'five_hour' ? 'Session usage (5-hour limit)' : quotaLabel(quota.rateLimitType)}</span>
+        <span>
+          {quota.label ?? (quota.providerType === 'ollama' && quota.rateLimitType === 'five_hour' ? 'Session usage (5-hour limit)' : quotaLabel(quota.rateLimitType))}
+        </span>
         <span className="shrink-0 tabular-nums font-medium">
           {quota.requestCount != null ? `${quota.requestCount.toLocaleString()} requests` : percent == null ? (quota.status ?? 'Unavailable') : `${percent}% used${quota.status === 'rejected' && percent < 100 ? ' · limit reached' : ''}${quota.quotaRefreshMissing ? ' (last reported)' : ''}`}
         </span>
@@ -125,10 +130,34 @@ function UsageBar({ quota }: { quota: UsageQuotaSnapshot }) {
   )
 }
 
+function groupQuotas(quotas: UsageQuotaSnapshot[]): Array<{
+  name: string | null
+  description: string | null
+  items: UsageQuotaSnapshot[]
+}> {
+  const groups: Array<{ name: string | null; description: string | null; items: UsageQuotaSnapshot[] }> = []
+  const byName = new Map<string | null, { name: string | null; description: string | null; items: UsageQuotaSnapshot[] }>()
+  for (const quota of quotas) {
+    const key = quota.groupName ?? null
+    let group = byName.get(key)
+    if (!group) {
+      group = { name: key, description: quota.groupDescription ?? null, items: [] }
+      byName.set(key, group)
+      groups.push(group)
+    } else if (!group.description && quota.groupDescription) {
+      group.description = quota.groupDescription
+    }
+    group.items.push(quota)
+  }
+  return groups
+}
+
 function ProfileUsage({ profile, retry, loading }: { profile: UsageProfile; retry: () => Promise<void>; loading: boolean }) {
   const plan = profile.planType ?? profile.quotas.find((quota) => quota.planType)?.planType
   const credits = profile.quotas.find((quota) => quota.credits)?.credits
   const resetCredits = describeResetCredits(profile.quotas.find((quota) => quota.resetCredits)?.resetCredits)
+  const hasGroups = profile.quotas.some((quota) => Boolean(quota.groupName))
+  const groupedQuotas = hasGroups ? groupQuotas(profile.quotas) : null
 
   return (
     <div className="space-y-4">
@@ -174,9 +203,27 @@ function ProfileUsage({ profile, retry, loading }: { profile: UsageProfile; retr
 
       {profile.quotas.length > 0 ? (
         <div className="space-y-4 rounded-lg border p-4">
-          {profile.quotas.map((quota) => (
-            <UsageBar key={quota.rateLimitType} quota={quota} />
-          ))}
+          {groupedQuotas ? (
+            groupedQuotas.map((group, index) => (
+              <div key={group.name ?? `group-${index}`} className={index > 0 ? 'space-y-3 border-t pt-4' : 'space-y-3'}>
+                {group.name && (
+                  <div className="space-y-0.5">
+                    <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{group.name}</h4>
+                    {group.description && (
+                      <p className="text-xs text-muted-foreground">{group.description}</p>
+                    )}
+                  </div>
+                )}
+                {group.items.map((quota) => (
+                  <UsageBar key={quota.rateLimitType} quota={quota} />
+                ))}
+              </div>
+            ))
+          ) : (
+            profile.quotas.map((quota) => (
+              <UsageBar key={quota.rateLimitType} quota={quota} />
+            ))
+          )}
           {credits && (
             <p className="border-t pt-3 text-xs text-muted-foreground">
               Credits: {credits.unlimited ? 'Unlimited' : (credits.balance ?? (credits.hasCredits ? 'Available' : 'None'))}
