@@ -164,9 +164,12 @@ async fn handle(State(state): State<FilesystemRoutes>, request: Request) -> Resp
         .lane
         .run(move || {
             if roots {
-                local_roots(&environment)
+                response(200, json!({"roots":local_roots(&environment)}))
             } else {
-                local_browse(&environment, &query["path"])
+                match local_browse(&environment, &query["path"]) {
+                    Ok(result) => response(200, Value::Object(result)),
+                    Err((code, message)) => response(400, json!({"error":code,"message":message})),
+                }
             }
         })
         .await
@@ -175,7 +178,7 @@ async fn handle(State(state): State<FilesystemRoutes>, request: Request) -> Resp
         Err(_) => response(503, json!({"error":"BROWSE_BUSY"})),
     }
 }
-fn local_roots(env: &BrowseEnvironment) -> Response {
+pub(crate) fn local_roots(env: &BrowseEnvironment) -> Vec<Value> {
     let mut roots = vec![];
     if env.platform == "win32" {
         match (env.drives)() {
@@ -193,7 +196,7 @@ fn local_roots(env: &BrowseEnvironment) -> Response {
         roots.push(json!({"name":"/","path":"/","type":"dir"}));
     }
     roots.push(json!({"name":"Home","path":env.home,"type":"dir"}));
-    response(200, json!({"roots":roots}))
+    roots
 }
 fn absolute(cwd: &Path, value: &str) -> PathBuf {
     let target = Path::new(value);
@@ -216,28 +219,34 @@ fn absolute(cwd: &Path, value: &str) -> PathBuf {
     }
     result
 }
-fn local_browse(env: &BrowseEnvironment, path: &Value) -> Response {
+pub(crate) fn local_browse(
+    env: &BrowseEnvironment,
+    path: &Value,
+) -> Result<serde_json::Map<String, Value>, (&'static str, String)> {
     let target = if !truthy(path) {
         env.home.clone()
     } else if let Some(s) = path.as_str() {
         absolute(&env.cwd, s)
     } else {
-        return response(
-            400,
-            json!({"error":"BROWSE_FAILED","message":"The \"paths[0]\" property must be of type string, got array"}),
-        );
+        return Err((
+            "BROWSE_FAILED",
+            "The \"paths[0]\" property must be of type string, got array".into(),
+        ));
     };
     if target.as_os_str().as_encoded_bytes().contains(&0) {
-        return response(
-            400,
-            json!({"error":"BROWSE_FAILED","message":format!("The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received {}",serde_json::to_string(&target).unwrap())}),
-        );
+        return Err((
+            "BROWSE_FAILED",
+            format!(
+                "The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received {}",
+                serde_json::to_string(&target).unwrap()
+            ),
+        ));
     }
     let failure = |error, syscall| {
-        response(
-            400,
-            json!({"error":"BROWSE_FAILED","message":FileSystemError::io(error,syscall,Some(&target),None).to_string()}),
-        )
+        Err((
+            "BROWSE_FAILED",
+            FileSystemError::io(error, syscall, Some(&target), None).to_string(),
+        ))
     };
     // The reference reports the Node `stat` syscall label on every platform.
     let metadata = match fs::metadata(&target) {
@@ -245,10 +254,7 @@ fn local_browse(env: &BrowseEnvironment, path: &Value) -> Response {
         Err(e) => return failure(e, "stat"),
     };
     if !metadata.is_dir() {
-        return response(
-            400,
-            json!({"error":"NOT_A_DIRECTORY","message":"Path is not a directory"}),
-        );
+        return Err(("NOT_A_DIRECTORY", "Path is not a directory".into()));
     }
     let raw = match fs::read_dir(&target) {
         Ok(v) => v,
@@ -301,8 +307,9 @@ fn local_browse(env: &BrowseEnvironment, path: &Value) -> Response {
         collator.compare(a["name"].as_str().unwrap(), b["name"].as_str().unwrap())
     });
     let parent = target.parent().filter(|p| *p != target);
-    response(
-        200,
-        json!({"path":target,"parent":parent,"entries":entries}),
-    )
+    Ok(serde_json::Map::from_iter([
+        ("path".into(), json!(target)),
+        ("parent".into(), json!(parent)),
+        ("entries".into(), json!(entries)),
+    ]))
 }

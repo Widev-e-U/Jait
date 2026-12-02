@@ -362,10 +362,17 @@ fn composed_filesystem_routes(
     project_root: &std::path::Path,
     nodes: Arc<GatewayFilesystemNodes>,
 ) -> FilesystemRoutes {
-    let environment = BrowseEnvironment {
-        home: std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| project_root.to_path_buf()),
+    FilesystemRoutes::new(
+        auth,
+        local_filesystem_environment(project_root),
+        Some(nodes),
+        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    )
+}
+
+pub(crate) fn local_filesystem_environment(project_root: &std::path::Path) -> BrowseEnvironment {
+    BrowseEnvironment {
+        home: std::env::home_dir().unwrap_or_else(|| project_root.to_path_buf()),
         cwd: project_root.to_path_buf(),
         hostname: gateway_hostname(),
         platform: match std::env::consts::OS {
@@ -375,13 +382,7 @@ fn composed_filesystem_routes(
         }
         .to_owned(),
         drives: Arc::new(|| Err("drive discovery is unavailable".to_owned())),
-    };
-    FilesystemRoutes::new(
-        auth,
-        environment,
-        Some(nodes),
-        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-    )
+    }
 }
 
 struct EnvironmentNodes {

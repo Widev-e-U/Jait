@@ -20,7 +20,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "wsUpgrades": 6,
   "wsInbound": 44,
   "wsOutboundCandidates": 114,
-  "wsWithoutDirectionalRustReference": 71,
+  "wsWithoutDirectionalRustReference": 68,
   "clientPathCandidates": 264,
   "clientOnlyRoutes": 6,
   "rustOnlyRoutes": 18,
@@ -36,8 +36,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   },
   "wsRustStatus": {
     "native-tested": 40,
-    "native-untested": 53,
-    "missing": 71
+    "native-untested": 56,
+    "missing": 68
   },
   "serviceRustStatus": {
     "native-tested": 3,
@@ -1021,16 +1021,16 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `fs.node-registered` — native-untested — no binary test
 - server-to-client-candidate: `fs.op-request` — native-untested — no binary test
 - server-to-client-candidate: `fs.op-response` — native-untested — no binary test
-- server-to-client-candidate: `fs.register-node` — missing — no binary test
+- server-to-client-candidate: `fs.register-node` — native-untested — no binary test
 - server-to-client-candidate: `fs.roots-request` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - server-to-client-candidate: `fs.roots-response` — native-untested — no binary test
 - server-to-client-candidate: `message.complete` — missing — no binary test
 - server-to-client-candidate: `message.delta` — missing — no binary test — clientOnly
 - server-to-client-candidate: `message.started` — missing — no binary test
 - server-to-client-candidate: `messenger.request` — native-untested — no binary test
-- server-to-client-candidate: `node.credential` — missing — no binary test
+- server-to-client-candidate: `node.credential` — native-untested — no binary test
 - server-to-client-candidate: `node.disconnected` — native-untested — no binary test
-- server-to-client-candidate: `node.hello` — missing — no binary test
+- server-to-client-candidate: `node.hello` — native-untested — no binary test
 - server-to-client-candidate: `node.registration` — native-untested — no binary test
 - server-to-client-candidate: `node.registry` — missing — no binary test
 - server-to-client-candidate: `node.update-request` — native-untested — no binary test

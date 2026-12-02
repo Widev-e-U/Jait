@@ -107,6 +107,17 @@ pending reads. The existing HTTP `NODE_BROWSE_FAILED` envelope carries remote
 errors. Pairing from a user socket and generic remote filesystem operations
 remain open.
 
+The Rust entrypoint starts an outbound primary link when `JAIT_PRIMARY_GATEWAY`
+is set. The link starts alone when `JAIT_NODE_ONLY` is enabled. A gateway URL
+with a root path uses `/ws`; an explicit path is preserved. The link uses the
+existing `JAIT_PRIMARY_TOKEN` fallback, node ID, and pairing file layouts, with
+native certificate validation for `wss`. It advertises only the filesystem
+surface and serves roots and directory browse after the primary confirms
+registration. The primary continues to enforce its owner and filesystem grant
+checks. The outbound link currently has no generic filesystem operation, tool,
+terminal, or update host adapter. It retries the configured primary after a
+disconnect, and process shutdown drops the socket and cancels reconnect.
+
 `GET /api/update/nodes` lists the caller's connected nodes that advertise
 `gatewayUpdate`. The response includes the live app version when supplied and
 reads the persisted update grant. The composed-binary test checks owner

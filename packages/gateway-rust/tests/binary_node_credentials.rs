@@ -901,3 +901,321 @@ async fn node_ws_send(socket: &mut tokio::net::TcpStream, value: Value) {
     .await
     .unwrap();
 }
+
+#[cfg(unix)]
+struct Remote(Child);
+
+#[cfg(unix)]
+impl Drop for Remote {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn outbound_primary_link_serves_granted_filesystem_and_shuts_down() {
+    use jait_gateway::services::primary_link::{credential_path, node_id_path};
+
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+    let owner = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = owner["access_token"].as_str().unwrap();
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let owner_id: String = db
+        .query_row("SELECT id FROM users WHERE username='owner'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    db.execute("INSERT INTO nodes(node_id, user_id, first_seen_at, last_seen_at, created_at, updated_at) VALUES('remote-binary', ?1, 'now', 'now', 'now', 'now')", [&owner_id]).unwrap();
+    let pairing = client
+        .post(format!(
+            "{}/api/nodes/remote-binary/credential",
+            gateway.base
+        ))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let credential = pairing["credential"].as_str().unwrap();
+
+    let home = gateway.directory.join("remote-home");
+    let state = home.join("state");
+    let pair_path = credential_path(&state, &gateway.base);
+    std::fs::create_dir_all(pair_path.parent().unwrap()).unwrap();
+    std::fs::write(node_id_path(&state), "remote-binary\n").unwrap();
+    std::fs::write(
+        pair_path,
+        json!({"nodeId":"remote-binary", "credential":credential}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(home.join("remote-marker.txt"), "only on the remote").unwrap();
+    std::fs::write(home.join(".hidden-marker"), "hidden").unwrap();
+
+    let mut observer = node_ws_connect(&gateway.base, Some(token)).await;
+    assert_eq!(
+        node_ws_read(&mut observer).await["payload"]["authenticated"],
+        true
+    );
+    let child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+        .env_clear()
+        .env("HOME", &home)
+        .env("JAIT_STATE_DIR", &state)
+        .env("JAIT_PRIMARY_GATEWAY", &gateway.base)
+        .env("JAIT_PRIMARY_TOKEN", "unused-when-paired")
+        .env("JAIT_NODE_NAME", "Remote Binary")
+        .env("JAIT_RUST_PORT", "invalid-for-http")
+        .current_dir(&home)
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut remote = Remote(child);
+    for event in [
+        "node.updated",
+        "nodes.permissions",
+        "fs.node-registered",
+        "node.updated",
+        "nodes.permissions",
+    ] {
+        let event_body = node_ws_read(&mut observer).await;
+        assert_eq!(event_body["type"], event);
+        if event == "node.updated" {
+            assert_eq!(
+                event_body["payload"]["capabilities"]["surfaces"],
+                json!(["filesystem"])
+            );
+            assert_eq!(event_body["payload"]["capabilities"]["tools"], json!([]));
+        }
+    }
+    let read = |operation: &str| {
+        client
+            .get(format!(
+                "{}/api/filesystem/{operation}?nodeId=remote-binary",
+                gateway.base
+            ))
+            .bearer_auth(token)
+    };
+    assert_eq!(read("roots").send().await.unwrap().status(), 502);
+    node_ws_send(
+        &mut observer,
+        json!({
+            "type":"nodes.update-permissions",
+            "payload":{"nodeId":"remote-binary", "grants":{"filesystem":true}}
+        }),
+    )
+    .await;
+    assert_eq!(
+        node_ws_read(&mut observer).await["type"],
+        "nodes.permissions"
+    );
+    let roots = read("roots")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(
+        roots["roots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|root| root["path"] == json!(home))
+    );
+    let browse = read("browse")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(browse["path"], json!(home));
+    let entries = browse["entries"].as_array().unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry["name"] == "remote-marker.txt")
+    );
+    assert!(
+        entries
+            .iter()
+            .all(|entry| entry["name"] != ".hidden-marker")
+    );
+
+    // SAFETY: this test owns the child returned by spawn.
+    assert_eq!(
+        unsafe { libc::kill(remote.0.id() as i32, libc::SIGTERM) },
+        0
+    );
+    assert_eq!(
+        node_ws_read(&mut observer).await["type"],
+        "node.disconnected"
+    );
+    assert_eq!(
+        node_ws_read(&mut observer).await["type"],
+        "fs.node-disconnected"
+    );
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            if let Some(status) = remote.0.try_wait().unwrap() {
+                assert!(status.success());
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(read("roots").send().await.unwrap().status(), 502);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn outbound_primary_link_reconnects_with_saved_credential_after_registration() {
+    use futures_util::{SinkExt, StreamExt};
+    use jait_gateway::services::primary_link::credential_path;
+    use tokio::{
+        net::{TcpListener, TcpStream},
+        time::timeout,
+    };
+    use tokio_tungstenite::{
+        WebSocketStream, accept_hdr_async,
+        tungstenite::{
+            Message,
+            handshake::server::{Request, Response},
+        },
+    };
+
+    #[expect(
+        clippy::result_large_err,
+        reason = "Tungstenite fixes the handshake callback error type"
+    )]
+    async fn accept(listener: &TcpListener, token: &str) -> WebSocketStream<TcpStream> {
+        let (stream, _) = timeout(Duration::from_secs(8), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        timeout(
+            Duration::from_secs(8),
+            accept_hdr_async(stream, |request: &Request, response: Response| {
+                assert_eq!(request.uri().path(), "/ws");
+                assert!(
+                    request
+                        .uri()
+                        .query()
+                        .is_some_and(|query| query == format!("token={token}"))
+                );
+                Ok(response)
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    }
+    async fn next_message(socket: &mut WebSocketStream<TcpStream>) -> Value {
+        let frame = timeout(Duration::from_secs(8), socket.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        serde_json::from_str(frame.to_text().unwrap()).unwrap()
+    }
+
+    let gateway = Gateway::start();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("ws://{}", listener.local_addr().unwrap());
+    let state = gateway.directory.join("second-gateway");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+        .env_clear()
+        .env("HOME", &gateway.directory)
+        .env("JAIT_STATE_DIR", &state)
+        .env("JAIT_PRIMARY_GATEWAY", &endpoint)
+        .env("JAIT_PRIMARY_TOKEN", "bootstrap")
+        .env("JAIT_NODE_ONLY", "0")
+        .env("JAIT_RUST_PORT", "0")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let _remote = Remote(child);
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let ready = BufReader::new(stdout)
+            .lines()
+            .map_while(Result::ok)
+            .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
+            .find(|event| event["event"] == "gateway.ready");
+        let _ = ready_tx.send(ready);
+    });
+    assert!(
+        timeout(Duration::from_secs(8), ready_rx)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_some()
+    );
+
+    let mut first = accept(&listener, "bootstrap").await;
+    let hello = next_message(&mut first).await;
+    assert_eq!(hello["type"], "node.hello");
+    let id = hello["payload"]["id"].as_str().unwrap();
+    let registration = next_message(&mut first).await;
+    assert_eq!(registration["type"], "fs.register-node");
+    let credential = json!({"nodeId":id,"credential":"jait-node-rotated"});
+    for message in [
+        json!({"type":"fs.roots-request","payload":{"requestId":"early"}}),
+        json!({"type":"node.credential","payload":credential}),
+        json!({"type":"node.registration","payload":{"id":id,"ok":true}}),
+        json!({"type":"fs.op-request","payload":{"requestId":"unsupported","op":"write","path":gateway.directory.join("unexpected")}}),
+        json!({"type":"fs.roots-request","payload":{"requestId":"active"}}),
+    ] {
+        first
+            .send(Message::Text(message.to_string().into()))
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        next_message(&mut first).await["payload"]["requestId"],
+        "active"
+    );
+    assert!(!gateway.directory.join("unexpected").exists());
+    let path = credential_path(&state, &endpoint);
+    assert_eq!(
+        serde_json::from_str::<Value>(&std::fs::read_to_string(&path).unwrap()).unwrap(),
+        credential
+    );
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    first.close(None).await.unwrap();
+    let mut second = accept(&listener, "jait-node-rotated").await;
+    assert_eq!(next_message(&mut second).await["payload"]["id"], id);
+    assert_eq!(next_message(&mut second).await["type"], "fs.register-node");
+}

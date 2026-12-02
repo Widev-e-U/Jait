@@ -1,4 +1,7 @@
-use jait_gateway::runtime::application::{Application, ApplicationConfig};
+use jait_gateway::runtime::{
+    application::{Application, ApplicationConfig},
+    primary_link::PrimaryLink,
+};
 use jait_gateway::ws::WsHubConfig;
 use jait_gateway::{Gateway, config::GatewayConfig, health::HealthState};
 use std::num::NonZeroUsize;
@@ -61,17 +64,11 @@ fn mount_store(
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let config = GatewayConfig::from_lookup(|key| std::env::var(key).ok())?;
     // Install signals before announcing readiness.
     #[cfg(unix)]
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     #[cfg(unix)]
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-    let application = ApplicationConfig::from_lookup(|key| std::env::var(key).ok())?;
-    let chat = jait_gateway::runtime::chat_config::ChatConfiguration::from_lookup(|key| {
-        std::env::var(key).ok()
-    })?;
-    let chat_enabled = chat.is_some();
     let shutdown = async move {
         #[cfg(unix)]
         tokio::select! { _ = terminate.recv() => {}, _ = interrupt.recv() => {} }
@@ -80,6 +77,33 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             eprintln!("{}", serde_json::json!({"event":"gateway.signal-error"}));
         }
     };
+    let config = jait_gateway::app_config::load();
+    let node_only = config.node_only;
+    let link = PrimaryLink::from_config(config)?;
+    if node_only {
+        let link = link.expect("node-only config requires a primary link");
+        tokio::select! { _ = shutdown => {}, _ = link.run() => {} }
+    } else {
+        let gateway = serve_gateway(shutdown);
+        if let Some(link) = link {
+            tokio::select! { result = gateway => result?, _ = link.run() => {} }
+        } else {
+            gateway.await?;
+        }
+    }
+    println!("{}", serde_json::json!({"event":"gateway.stopped"}));
+    Ok(())
+}
+
+async fn serve_gateway(
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let config = GatewayConfig::from_lookup(|key| std::env::var(key).ok())?;
+    let application = ApplicationConfig::from_lookup(|key| std::env::var(key).ok())?;
+    let chat = jait_gateway::runtime::chat_config::ChatConfiguration::from_lookup(|key| {
+        std::env::var(key).ok()
+    })?;
+    let chat_enabled = chat.is_some();
     if let Some(application) = application {
         let mut application = match chat {
             Some(chat) => {
@@ -114,6 +138,5 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         );
         gateway.serve(shutdown).await?;
     }
-    println!("{}", serde_json::json!({"event":"gateway.stopped"}));
     Ok(())
 }

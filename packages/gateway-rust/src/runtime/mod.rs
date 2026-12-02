@@ -24,6 +24,7 @@ pub mod consent_ws;
 pub mod maintenance_mount;
 pub mod mobile_mount;
 pub mod node_ws;
+pub mod primary_link;
 pub mod terminal_ws;
 
 pub mod chat_turn;

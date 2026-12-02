@@ -1,5 +1,18 @@
 # Native Rust gateway
 
+## Outbound primary link
+
+Set `JAIT_PRIMARY_GATEWAY` to start the link alongside the HTTP gateway. Enable
+`JAIT_NODE_ONLY` to run the link by itself. A root URL uses `/ws`. The link reuses
+the stored node ID and pairing credential, with `JAIT_PRIMARY_TOKEN` as a
+fallback, and reconnects after disconnects until shutdown.
+
+The advertised filesystem capability serves roots and directory browsing after
+registration is acknowledged. The primary enforces ownership and the filesystem
+grant. Generic filesystem operations, tools, terminals, and updates still need
+outbound adapters. The binary regressions cover both startup modes, filesystem
+grant checks, shutdown, and reconnect using the saved credential.
+
 ## Saved plan runs and meeting recording — 2026-11-29
 
 The production router reads saved plan runs, their task summaries, and ordered
