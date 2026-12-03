@@ -74,10 +74,106 @@ describe("ACP steering negotiation", () => {
     } finally { await provider.dispose(); }
   });
 
-  it("does not send steering when the provider did not negotiate it", async () => {
-    const provider = new AcpProvider({ id: "codex", name: "Codex", description: "Test", command: process.execPath, args: ["-e", agentScript(false, "unknown")] });
+  it("does not send concurrent prompts to an unrecognized busy ACP agent", async () => {
+    const provider = new AcpProvider({ id: "custom", name: "Custom", description: "Test", command: process.execPath, args: ["-e", agentScript(false, "unknown")] });
     try {
       const session = await provider.startSession({ threadId: "unsupported-steering", workingDirectory: process.cwd() });
+      const ready = new Promise<void>(resolve => {
+        provider.onEvent(event => { if (event.type === "token") resolve(); });
+      });
+      const turn = provider.sendTurn(session.id, "original message");
+      await ready;
+      expect(await provider.steerTurn(session.id, "steer message")).toBe(false);
+      await provider.interruptTurn(session.id);
+      await turn;
+    } finally { await provider.dispose(); }
+  });
+
+  it.each([
+    { id: "codex", agentName: "codex-acp", extension: true },
+    { id: "claude-code", agentName: "claude-agent-acp", extension: true },
+    { id: "custom-extension", agentName: "Custom agent", extension: true, concurrentPromptSteering: true },
+    { id: "custom-concurrent", agentName: "Custom agent", extension: false, concurrentPromptSteering: true },
+    { id: "custom-agy-account", agentName: "Antigravity ACP Server", extension: false },
+  ])("keeps the turn open for $id until steering settles", async ({ id, agentName, extension, concurrentPromptSteering }) => {
+    const steeringMethod = extension ? "_session/steering" : "session/prompt";
+    const steeringResult = extension ? { outcome: "injected" } : { stopReason: "end_turn" };
+    const script = `
+      const readline = require("node:readline");
+      const write = (value) => console.log(JSON.stringify({ jsonrpc: "2.0", ...value }));
+      const send = (id, result) => write({ id, result });
+      const token = (text) => write({ method: "session/update", params: {
+        sessionId: "fake-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+      } });
+      let original;
+      let steer;
+      readline.createInterface({ input: process.stdin }).on("line", line => {
+        const request = JSON.parse(line);
+        if (request.method === "initialize") {
+          send(request.id, ${JSON.stringify({
+            protocolVersion: 1,
+            agentInfo: { name: agentName, version: "1.0.0" },
+            ...(extension ? { _meta: { steering: { supported: true } } } : {}),
+          })});
+        } else if (request.method === "session/new") {
+          send(request.id, { sessionId: "fake-session" });
+        } else if (request.method === "session/prompt" && request.params.prompt[0].text === "original message") {
+          original = request.id;
+          token("ready");
+        } else if (request.method === ${JSON.stringify(steeringMethod)} && original !== undefined && steer === undefined
+          && request.params.sessionId === "fake-session" && request.params.prompt[0].text === "steer message"
+          && request.params.prompt[1]?.type === "image" && request.params.prompt[1].data === "AAAA") {
+          steer = request.id;
+          send(original, { stopReason: "end_turn" });
+          write({ id: "permission", method: "session/request_permission", params: {
+            sessionId: "fake-session", toolCall: { toolCallId: "checkpoint", title: "Wait before responding" },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          } });
+        } else if (request.id === "permission" && request.result?.outcome?.optionId === "allow") {
+          token("steered output");
+          send(steer, ${JSON.stringify(steeringResult)});
+        } else { send(request.id, {}); }
+      });
+    `;
+    const provider = new AcpProvider({
+      id,
+      name: agentName,
+      description: "Test",
+      command: process.execPath,
+      args: ["-e", script],
+      concurrentPromptSteering,
+    });
+    try {
+      const session = await provider.startSession({ threadId: "concurrent-steering", workingDirectory: process.cwd() });
+      expect(await provider.steerTurn(session.id, "steer message")).toBe(false);
+      let ready!: () => void;
+      let approve!: (requestId: string) => void;
+      const started = new Promise<void>(resolve => { ready = resolve; });
+      const approval = new Promise<string>(resolve => { approve = resolve; });
+      const events: string[] = [];
+      provider.onEvent(event => {
+        if (event.type === "token") {
+          events.push(event.content);
+          if (event.content === "ready") ready();
+        } else if (event.type === "tool.approval-required") {
+          approve(event.requestId);
+        } else if (event.type === "turn.completed") {
+          events.push(event.type);
+        }
+      });
+      const turn = provider.sendTurn(session.id, "original message");
+      await started;
+      const steered = provider.steerTurn(session.id, "steer message", undefined, [
+        { name: "shot.png", mimeType: "image/png", data: "AAAA" },
+      ]);
+      const requestId = await approval;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(events).toEqual(["ready"]);
+      expect(await provider.steerTurn(session.id, "extra message")).toBe(false);
+      await provider.respondToApproval(session.id, requestId, true);
+      expect(await steered).toBe(true);
+      await turn;
+      expect(events).toEqual(["ready", "steered output", "turn.completed"]);
       expect(await provider.steerTurn(session.id, "steer message")).toBe(false);
     } finally { await provider.dispose(); }
   });

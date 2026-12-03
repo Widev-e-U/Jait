@@ -3,6 +3,9 @@ import type { VoiceService } from "../voice/service.js";
 import type { ConsentManager } from "../security/consent-manager.js";
 import type { AppConfig } from "../config.js";
 import type { UserService } from "../services/users.js";
+import type { UserSecretService } from "../services/user-secrets.js";
+import { readMeetingConfiguration } from "../meetings/configuration.js";
+import { MeetingEndpoints } from "../meetings/endpoints.js";
 import { requireAuth } from "../security/http-auth.js";
 import { isWakeCandidate } from "../voice/wake-candidate.js";
 
@@ -12,7 +15,9 @@ export function registerVoiceRoutes(
   consentManager: ConsentManager,
   config?: AppConfig,
   users?: UserService,
+  secrets?: UserSecretService,
 ) {
+  let dictatingWithParakeet = false;
   // Only final ambiguous addresses reach the model; rate-limit per user.
   const lastWakeCandidate = new Map<string, number>();
   app.post("/api/voice/wake-candidate", { bodyLimit: 4096 }, async (request, reply) => {
@@ -88,6 +93,28 @@ export function registerVoiceRoutes(
 
     const settings = users.getSettings(authUser.id);
     const sttProvider = typeof body["provider"] === "string" ? body["provider"] : settings.sttProvider;
+    const meeting = body["chatDictation"] === true && secrets && users.isOwner(authUser.id)
+      ? readMeetingConfiguration(secrets, authUser.id)
+      : undefined;
+
+    if (meeting?.parakeetUrl) {
+      // Five minutes of 16 kHz, 16-bit mono plus the WAV header.
+      const maxAudioBytes = 5 * 60 * 16_000 * 2 + 44;
+      if (audioBase64.length > Math.ceil(maxAudioBytes / 3) * 4 || audioBase64.length % 4 !== 0
+        || !/^[A-Za-z0-9+/]+={0,2}$/.test(audioBase64) || Buffer.byteLength(audioBase64, "base64") > maxAudioBytes) {
+        return reply.status(400).send({ error: "VALIDATION_ERROR", details: "Parakeet dictation requires valid audio up to five minutes long" });
+      }
+      if (dictatingWithParakeet) return reply.status(429).send({ error: "TRANSCRIPTION_BUSY", details: "Parakeet is transcribing another dictation" });
+      dictatingWithParakeet = true;
+      try {
+        const segments = await new MeetingEndpoints(meeting).speech(Buffer.from(audioBase64, "base64"), "audio/wav", false, 30_000);
+        return { text: segments.map(({ text }) => text).join(" ") };
+      } catch {
+        return reply.status(502).send({ error: "TRANSCRIPTION_FAILED", details: "Parakeet could not transcribe this dictation" });
+      } finally {
+        dictatingWithParakeet = false;
+      }
+    }
 
     if (sttProvider === "whisper") {
       // ── Local Faster Whisper server transcription ─────────────

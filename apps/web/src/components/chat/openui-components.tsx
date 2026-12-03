@@ -10,9 +10,14 @@ import {
   useSetFieldValue,
   useTriggerAction,
 } from '@openuidev/react-lang'
-import { AlertCircle, AlertTriangle, Check, CheckCircle2, Info, Send } from 'lucide-react'
+import { AlertCircle, AlertTriangle, ArrowRight, Check, CheckCircle2, Info } from 'lucide-react'
 import { z } from 'zod/v4'
 import { cn } from '@/lib/utils'
+import { Badge as UIBadge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input as UIInput } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { TooltipHint } from '@/components/ui/tooltip'
 
 export interface OpenUIActionContextValue {
@@ -68,12 +73,9 @@ const CALLOUT_STYLES: Record<string, { box: string; icon: typeof Info; iconClass
   },
 }
 
-const ACTION_BUTTON_STYLES: Record<string, string> = {
-  default: 'border-primary bg-primary text-primary-foreground hover:bg-primary/90',
-  secondary: 'border-border bg-secondary text-secondary-foreground hover:bg-secondary/80',
-  outline: 'border-border bg-background text-foreground hover:bg-muted',
-  destructive: 'border-red-500/40 bg-red-500/10 text-red-700 hover:bg-red-500/20 dark:text-red-300',
-}
+const ACTION_BUTTON_VARIANTS = ['default', 'secondary', 'outline', 'destructive'] as const
+
+const ACTION_BUTTON_CLASS = 'h-auto min-h-9 max-w-full gap-1.5 whitespace-normal px-3 py-1.5 text-left text-xs [&_svg]:size-3.5'
 
 function formatNumber(n: number, unit?: string): string {
   const formatted = Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, '')
@@ -100,13 +102,13 @@ const Metric = defineComponent({
     detail: z.string().optional(),
   }),
   component: ({ props }) => (
-    <div className="min-w-0 rounded-lg border border-border bg-background/90 p-3 shadow-2xs">
+    <Card className="min-w-0 rounded-lg bg-background p-3">
       <div className="truncate text-xs font-medium text-muted-foreground">{props.label}</div>
       <div className="mt-0.5 truncate text-xl font-semibold tracking-tight text-foreground">{props.value}</div>
       {props.detail ? (
         <div className="mt-0.5 truncate text-xs text-muted-foreground">{props.detail}</div>
       ) : null}
-    </div>
+    </Card>
   ),
 })
 
@@ -120,9 +122,7 @@ const Badge = defineComponent({
   component: ({ props }) => {
     const style = VARIANT_BADGE_STYLES[props.variant ?? 'default'] ?? VARIANT_BADGE_STYLES.default
     return (
-      <span className={cn('inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium', style)}>
-        {props.label}
-      </span>
+      <UIBadge variant="outline" className={style}>{props.label}</UIBadge>
     )
   },
 })
@@ -139,8 +139,8 @@ const Callout = defineComponent({
     const cfg = CALLOUT_STYLES[props.variant] ?? CALLOUT_STYLES.info
     const Icon = cfg.icon
     return (
-      <div className={cn('flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-sm', cfg.box)}>
-        <Icon className={cn('mt-0.5 h-4 w-4 shrink-0', cfg.iconClass)} aria-hidden="true" />
+      <div className={cn('flex items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-sm', cfg.box)}>
+        <Icon className={cn('size-4 shrink-0', cfg.iconClass)} aria-hidden="true" />
         <div className="min-w-0 flex-1 space-y-0.5">
           {props.title ? <div className="font-medium leading-snug">{props.title}</div> : null}
           {props.text ? <p className="whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">{props.text}</p> : null}
@@ -482,7 +482,7 @@ function ActionButtonView({
 
   const messageToSend = (props.prompt?.trim() || props.label || '').trim()
   const canSend = Boolean(onSendReply) && !disabled && !isStreaming && !sent && messageToSend.length > 0
-  const style = ACTION_BUTTON_STYLES[props.variant ?? 'outline'] ?? ACTION_BUTTON_STYLES.outline
+  const variant = ACTION_BUTTON_VARIANTS.find((variant) => variant === props.variant) ?? 'outline'
 
   const tooltipContent = !onSendReply
     ? 'Interactive replies are unavailable in read-only view'
@@ -493,24 +493,21 @@ function ActionButtonView({
         : undefined
 
   const button = (
-    <button
+    <Button
       type="button"
+      size="sm"
+      variant={variant}
+      className={ACTION_BUTTON_CLASS}
       disabled={!canSend}
       onClick={() => {
         if (!canSend) return
         setSent(true)
         void triggerAction(messageToSend)
       }}
-      className={cn(
-        'inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
-        'disabled:cursor-not-allowed disabled:opacity-55',
-        style,
-      )}
     >
-      {sent ? <Check className="h-3.5 w-3.5 shrink-0" /> : <Send className="h-3 w-3 shrink-0 opacity-75" />}
-      <span>{sent ? `${props.label} (Sent)` : props.label}</span>
-    </button>
+      {sent ? <Check aria-hidden="true" /> : <ArrowRight aria-hidden="true" />}
+      <span className="min-w-0 [overflow-wrap:anywhere]">{sent ? `${props.label} (Sent)` : props.label}</span>
+    </Button>
   )
 
   return tooltipContent ? <TooltipHint content={tooltipContent}>{button}</TooltipHint> : button
@@ -555,14 +552,13 @@ function InputView({
       <label htmlFor={inputId} className="block text-xs font-medium text-foreground">
         {props.label}
       </label>
-      <input
+      <UIInput
         id={inputId}
         type="text"
         disabled={isStreaming}
         value={value}
         placeholder={props.placeholder}
         onChange={(e) => setFieldValue(formName, 'Input', props.name, e.target.value, false)}
-        className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
       />
     </div>
   )
@@ -608,14 +604,13 @@ function TextAreaView({
       <label htmlFor={inputId} className="block text-xs font-medium text-foreground">
         {props.label}
       </label>
-      <textarea
+      <Textarea
         id={inputId}
         rows={3}
         disabled={isStreaming}
         value={value}
         placeholder={props.placeholder}
         onChange={(e) => setFieldValue(formName, 'TextArea', props.name, e.target.value, false)}
-        className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
       />
     </div>
   )
@@ -811,18 +806,10 @@ function FormView({
                   ? 'Sent as a chat reply'
                   : 'Submitting sends your answers as a chat message.'}
             </span>
-            <button
-              type="submit"
-              disabled={!canSubmit}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-md border border-primary bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
-                'disabled:cursor-not-allowed disabled:opacity-55',
-              )}
-            >
-              {submitted ? <Check className="h-3.5 w-3.5" /> : <Send className="h-3 w-3" />}
-              <span>{submitted ? 'Submitted' : (props.submitLabel || 'Send reply')}</span>
-            </button>
+            <Button type="submit" size="sm" disabled={!canSubmit} className={ACTION_BUTTON_CLASS}>
+              {submitted ? <Check aria-hidden="true" /> : <ArrowRight aria-hidden="true" />}
+              <span className="min-w-0 [overflow-wrap:anywhere]">{submitted ? 'Submitted' : (props.submitLabel || 'Send reply')}</span>
+            </Button>
           </div>
         </form>
       </FormFieldLabelsContext.Provider>
@@ -964,7 +951,7 @@ const Panel = defineComponent({
     children: z.array(z.union([leafNodeSchema, Row.ref, Grid.ref, Section.ref, Tabs.ref, Form.ref])),
   }),
   component: ({ props, renderNode }) => (
-    <section className="not-prose my-3 space-y-3 rounded-xl border border-border bg-muted/20 p-4 text-foreground">
+    <section className="not-prose my-2 space-y-3 rounded-xl border border-border bg-card p-3 text-card-foreground sm:p-4">
       {props.title ? <h3 className="text-base font-semibold tracking-tight">{props.title}</h3> : null}
       <div className="space-y-3">{renderNode(props.children)}</div>
     </section>

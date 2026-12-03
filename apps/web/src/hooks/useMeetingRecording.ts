@@ -3,6 +3,7 @@ import { MEETING_MAX_BYTES, MEETING_MAX_SECONDS, MEETING_UPLOAD_CHUNK, type Meet
 import { createContext, useCallback, useEffect, useRef, useState } from 'react'
 import { audioBase64, meetingAudioStore, meetingRecordingApi, type LocalMeetingAudio } from '@/lib/meeting-recording'
 import { mixWindowsMeetingPlayback } from '@/lib/meeting-playback'
+import { updateMeetingSpeakers, useMeetingSpeakers } from '@/lib/meeting-speakers'
 import { getApiUrl } from '@/lib/gateway-url'
 import { androidPreviewFrames, startMeetingAudioPreview } from '@/lib/meeting-live-audio'
 import { emptyMeetingTranscript, LiveMeetingTranscript, type LiveMeetingLine } from '@/lib/meeting-live-transcript'
@@ -22,6 +23,8 @@ const activeStages = ['transcribing', 'summarizing', 'saving']
 
 export function useMeetingRecording(userId: string | undefined, platform: 'web' | 'desktop' | 'capacitor') {
   const owner = userId ? `${getApiUrl()}:${userId}` : ''
+  const speakerLabels = useMeetingSpeakers(userId)
+  const [speakerMessage, setSpeakerMessage] = useState<{ owner: string; text: string; failed?: boolean }>()
   const native = platform === 'capacitor' && Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('MeetingRecorder')
   const [setup, setSetup] = useState<MeetingSetup>()
   const [job, setJob] = useState<MeetingJob | null>(null)
@@ -210,6 +213,7 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
   async function start() {
     if (!setup?.configured || !owner || operation.current || phase !== 'idle' || pending || (job && job.stage !== 'complete')) return
     setError(''); setPhase('starting'); setSeconds(0); setOpen(true)
+    setSpeakerMessage(undefined)
     const id = crypto.randomUUID()
     const startedAt = new Date().toISOString()
     const draft = getDraft(id, true)
@@ -319,7 +323,20 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
     }
   }
 
+  function rememberSpeakers() {
+    if (!userId || phase !== 'recording') return
+    const names = transcript.lines.map(line => line.speaker)
+    if (!names.some(name => name.trim())) return
+    try {
+      updateMeetingSpeakers(userId, current => ({ ...current, participants: [...current.participants, ...names] }))
+      setSpeakerMessage({ owner, text: 'Speaker labels saved.' })
+    } catch {
+      setSpeakerMessage({ owner, text: 'Speaker labels could not be saved on this device.', failed: true })
+    }
+  }
+
   function editLine(id: string, change: Partial<Pick<LiveMeetingLine, 'speaker' | 'text'>>, splitAt?: number) {
+    if (change.speaker !== undefined || splitAt !== undefined) setSpeakerMessage(undefined)
     live.current?.edit(id, change, splitAt)
   }
 
@@ -336,7 +353,8 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
     catch { if (liveOwner.current === owner) setError('Obsidian could not open this note on this device.') }
   }
 
-  return { setup, setSetup, job, phase, seconds, pending: !!pending, error, open, setOpen, transcript, saving, review, start, stop, retry, discard, editReview, saveTranscript, editLine, openNote, nativeApp: platform !== 'web' }
+  const suggestedSpeakerLabels = [speakerLabels.self, ...speakerLabels.participants].filter(Boolean)
+  return { suggestedSpeakerLabels, speakerMessage: phase === 'recording' && speakerMessage?.owner === owner ? speakerMessage : undefined, rememberSpeakers, setup, setSetup, job, phase, seconds, pending: !!pending, error, open, setOpen, transcript, saving, review, start, stop, retry, discard, editReview, saveTranscript, editLine, openNote, nativeApp: platform !== 'web' }
 }
 
 export const MeetingRecordingContext = createContext<ReturnType<typeof useMeetingRecording> | null>(null)

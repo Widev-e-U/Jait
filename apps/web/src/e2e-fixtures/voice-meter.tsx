@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PromptInput } from '@/components/chat/prompt-input'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { useVoiceRecording } from '@/hooks/useVoiceRecording'
+import { userMessageTextFromSegments } from '@/lib/user-message-segments'
 import { appendVoiceLevel, createSilentVoiceLevels, VOICE_LEVEL_SAMPLE_INTERVAL_MS } from '@/lib/voice-levels'
 import '@/index.css'
 
@@ -18,6 +20,45 @@ function Harness() {
   }, [])
   return <TooltipProvider><main className="flex min-h-screen items-end bg-background p-3 text-foreground"><PromptInput value="" onChange={() => {}} onSubmit={() => {}} onVoiceStop={() => {}} voiceRecording voiceLevels={levels} variant={new URLSearchParams(location.search).has('messenger') ? 'messenger' : 'assistant'} /></main></TooltipProvider>
 }
+function DictationHarness() {
+  const [value, setValue] = useState('')
+  const [sent, setSent] = useState<string[]>([])
+  const [error, setError] = useState('')
+  const voice = useVoiceRecording({
+    token: 'fixture-dictation-token',
+    activeSessionId: 'fixture-chat',
+    chatDictationScope: 'fixture-project',
+    sttProvider: 'whisper',
+    setInputValue: setValue,
+    onAuthRequired: () => setError('Sign in required'),
+    onTranscriptionError: setError,
+  })
+  return (
+    <TooltipProvider>
+      <main className="mx-auto flex min-h-screen max-w-3xl flex-col justify-end gap-3 bg-background p-4 text-foreground">
+        <section aria-label="Sent messages">
+          {sent.map((message, index) => <p key={index}>{message}</p>)}
+        </section>
+        {error && <p role="alert">{error}</p>}
+        <PromptInput
+          value={value}
+          onChange={setValue}
+          onSubmit={(_files, _attachments, segments) => {
+            setSent((messages) => [...messages, userMessageTextFromSegments(segments ?? [])])
+            setValue('')
+          }}
+          onVoiceInput={() => { setError(''); void voice.handleVoiceInput() }}
+          onVoiceStop={() => { void voice.stopRecordingAndTranscribe() }}
+          onVoiceSend={voice.stopRecordingAndTranscribe}
+          voiceRecording={voice.voiceRecording}
+          voiceTranscribing={voice.voiceTranscribing}
+          voiceLevels={voice.voiceLevels}
+        />
+      </main>
+    </TooltipProvider>
+  )
+}
+
 const mount = document.createElement('div')
 document.body.replaceChildren(mount)
-createRoot(mount).render(<Harness />)
+createRoot(mount).render(new URLSearchParams(location.search).has('dictation') ? <DictationHarness /> : <Harness />)

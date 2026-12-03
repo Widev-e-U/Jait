@@ -17,6 +17,10 @@ keys → Meeting recording** on the gateway owner's account. Jait stores it in
 encrypted storage. **Test connections** checks the transcription service, the
 configured summary model, and authenticated access to the `Meetings/` endpoint.
 
+The gateway owner's chat microphone also uses the saved Parakeet URL when one
+is set. Chat dictation only needs Parakeet. Press **Done** to keep the cleaned
+transcript in the draft or use the send arrow to stop and submit in one action.
+
 On Linux, create a virtual environment with `sherpa-onnx==2.0.3` and `numpy`.
 Install FFmpeg with the `fd` protocol enabled. Download and extract the
 [Parakeet TDT v3 INT8 model](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-transducer/nemo-transducer-models.html).

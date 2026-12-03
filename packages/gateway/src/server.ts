@@ -533,7 +533,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
     registerUserQuestionRoutes(app, config, deps.userQuestionService);
   }
   if (deps.voiceService && deps.consentManager) {
-    registerVoiceRoutes(app, deps.voiceService, deps.consentManager, config, deps.userService);
+    registerVoiceRoutes(app, deps.voiceService, deps.consentManager, config, deps.userService, deps.userSecretService);
   }
 
   if (deps.trustEngine) {

@@ -7,7 +7,7 @@
 
 import type { SessionService } from "../services/sessions.js";
 import type { SessionStateService } from "../services/session-state.js";
-import type { ThreadService } from "../services/threads.js";
+import type { ThreadRow, ThreadService } from "../services/threads.js";
 import { resolveThreadSelectionDefaults } from "../services/thread-defaults.js";
 import type { UserService } from "../services/users.js";
 import type { ProjectService } from "../services/projects.js";
@@ -119,6 +119,8 @@ export interface VoiceToolDeps {
   backgroundTasks?: BackgroundTaskManager;
   /** Called when a background task finishes (completed/error/cancelled). */
   onBackgroundTaskComplete?: (task: BackgroundTask) => void;
+  getVoiceChatId?: () => string | undefined;
+  recordHandoff?: (text: string) => void;
 }
 
 /** OpenAI function-calling tool schema */
@@ -619,9 +621,11 @@ const askAgentAboutRequest: VoiceTool = {
       : process.cwd();
     const timeoutMs = clampVoiceTimeout(args["timeoutMs"]);
 
+    const agent = model ? `${resolvedProviderId} / ${model}` : resolvedProviderId;
+    deps.recordHandoff?.(`**GPT Live handed this request to ${agent}**\n\n${question}`);
     const thread = deps.threadService.create({
       userId: deps.userId,
-      sessionId: "voice-assistant",
+      sessionId: deps.getVoiceChatId?.() ?? "voice-assistant",
       title: `Voice helper: ${question.slice(0, 60)}`,
       providerId: resolvedProviderId,
       model,
@@ -710,9 +714,11 @@ const askAgentAboutRequest: VoiceTool = {
         content: answer,
       });
       deps.threadService.markCompletedAndClearSession(thread.id);
+      deps.recordHandoff?.(`**${agent} replied**\n\n${answer}`);
       return answer.slice(0, 4000);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      deps.recordHandoff?.(`**${agent} handoff failed**\n\n${message}`);
       deps.threadService.markError(thread.id, message);
       return `Agent handoff failed: ${message}`;
     } finally {
@@ -744,7 +750,7 @@ async function runBackgroundDelegation(
   deps: VoiceToolDeps,
   provider: CliProviderAdapter,
   providerId: ProviderId,
-  thread: { id: string },
+  thread: Pick<ThreadRow, "id" | "model">,
   sessionId: string,
   question: string,
   timeoutMs: number,
@@ -753,6 +759,7 @@ async function runBackgroundDelegation(
   const manager = deps.backgroundTasks!;
   const onBackgroundTaskComplete = deps.onBackgroundTaskComplete!;
   const threadService = deps.threadService!;
+  const agent = thread.model ? `${providerId} / ${thread.model}` : providerId;
 
   const task: BackgroundTask = {
     id: `voice-task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -765,6 +772,7 @@ async function runBackgroundDelegation(
   };
 
   manager.register(task, async () => {
+    deps.recordHandoff?.(`**${agent} handoff cancelled**`);
     try {
       await provider.stopSession(sessionId);
     } catch {
@@ -788,6 +796,7 @@ async function runBackgroundDelegation(
         });
         threadService.markCompletedAndClearSession(thread.id);
         manager.update(task.id, { status: "completed", result: answer });
+        deps.recordHandoff?.(`**${agent} replied**\n\n${answer}`);
         onBackgroundTaskComplete({ ...task, status: "completed", result: answer });
       }
     } catch (error) {
@@ -795,6 +804,7 @@ async function runBackgroundDelegation(
       if (!task.cancelled) {
         threadService.markError(thread.id, message);
         manager.update(task.id, { status: "error", error: message });
+        deps.recordHandoff?.(`**${agent} handoff failed**\n\n${message}`);
         onBackgroundTaskComplete({ ...task, status: "error", error: message });
       }
     } finally {
@@ -1058,19 +1068,35 @@ const toolMap = new Map<string, VoiceTool>(ALL_TOOLS.map((t) => [t.schema.name, 
  * has full access to the Jait environment. Built-in voice tools win on name
  * collisions.
  */
-export function getVoiceToolSchemas(registry?: ToolRegistry): RealtimeToolDef[] {
-  const schemas: RealtimeToolDef[] = ALL_TOOLS.map((t) => t.schema);
-  if (registry) {
-    for (const tool of registry.list()) {
-      if (tool.tier === "external") continue;
-      if (toolMap.has(tool.name)) continue;
-      schemas.push({
-        type: "function",
-        name: tool.name,
-        description: tool.description,
-        parameters: tool.parameters as unknown as Record<string, unknown>,
-      });
+export function getVoiceToolSchemas(
+  registry?: ToolRegistry,
+  canonicalNames?: Map<string, string>,
+): RealtimeToolDef[] {
+  const schemas = ALL_TOOLS.map((tool) => tool.schema);
+  for (const { name } of schemas) canonicalNames?.set(name, name);
+
+  const registryTools = registry?.list().filter((tool) => tool.tier !== "external" && !toolMap.has(tool.name)) ?? [];
+  // Reserve original names before assigning aliases so the registry order cannot
+  // make an alias shadow an existing tool.
+  const reservedNames = new Set([...toolMap.keys(), ...registryTools.map((tool) => tool.name)]);
+  for (const tool of registryTools) {
+    let name = tool.name;
+    if (!/^[a-zA-Z0-9_-]+$/.test(name)) {
+      const base = name.replace(/[^a-zA-Z0-9_-]/g, "_") || "tool";
+      name = base;
+      for (let suffix = 2; reservedNames.has(name); suffix++) name = `${base}_${suffix}`;
+      reservedNames.add(name);
     }
+    canonicalNames?.set(name, tool.name);
+    // Realtime requires a plain object at the schema root. The executor
+    // still validates input against the original registry schema.
+    const { type, properties, required } = tool.parameters;
+    schemas.push({
+      type: "function",
+      name,
+      description: tool.description,
+      parameters: { type, properties, required },
+    });
   }
   return schemas;
 }

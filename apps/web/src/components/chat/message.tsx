@@ -14,6 +14,7 @@ import {
   MessageAction,
   MessageActions,
   MessageContent as AIMessageContent,
+  MessageToolbar,
 } from '@/components/ai-elements/message'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -708,6 +709,9 @@ function MessageInner({
   ) : null
 
 
+  const memoryProvenanceEntries = !isUser ? getInjectedMemoryProvenanceEntries(effectiveContextFlow) : []
+  const showMemoryBadge = !isUser && (memoryProvenanceEntries.length > 0 || (hasMemoryProvenance && !effectiveContextFlow))
+
   const renderActions = (outsideBubble?: boolean) => {
     if (isEditing || !canCopyMessage || messageActionItems.length === 0) return null
 
@@ -717,27 +721,39 @@ function MessageInner({
       return (
         <div
           className={cn(
-            isUser ? 'absolute z-10' : 'relative z-10 flex justify-end',
+            isUser ? 'absolute z-10' : 'ml-auto',
             isUser && getMobileMessageActionsPositionClassName(isUser, outsideBubble),
             compactMobileActions && 'right-0 bottom-[2.67px]',
           )}
         >
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                aria-label="Message actions"
-                className={cn(
-                  'relative flex h-6 w-6 shrink-0 items-center justify-center text-muted-foreground transition-colors active:text-foreground',
-                  compactMobileActions && 'w-[29.33px]',
-                )}
-              >
-                <MoreVertical className={cn('absolute right-0 h-4 w-4', compactMobileActions ? 'bottom-0' : 'bottom-[4.67px]')} />
-                {/* Keep the painted gaps while sharing the menu's full touch target. */}
-                {compactMobileActions && sendStatus && (
-                  <span className="absolute bottom-0 right-[13.33px]">{sendStatus}</span>
-                )}
-              </button>
+              {isUser ? (
+                <button
+                  type="button"
+                  aria-label="Message actions"
+                  className={cn(
+                    'relative flex h-6 w-6 shrink-0 items-center justify-center text-muted-foreground transition-colors active:text-foreground',
+                    compactMobileActions && 'w-[29.33px]',
+                  )}
+                >
+                  <MoreVertical className={cn('absolute right-0 h-4 w-4', compactMobileActions ? 'bottom-0' : 'bottom-[4.67px]')} />
+                  {/* Keep the painted gaps while sharing the menu's full touch target. */}
+                  {compactMobileActions && sendStatus && (
+                    <span className="absolute bottom-0 right-[13.33px]">{sendStatus}</span>
+                  )}
+                </button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Message actions"
+                  className="size-8 text-muted-foreground"
+                >
+                  <MoreVertical aria-hidden="true" />
+                </Button>
+              )}
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" side="top" className="min-w-[10rem]">
               {messageActionItems.map((item) => (
@@ -760,13 +776,15 @@ function MessageInner({
       )
     }
 
+    const inline = !isUser && showMemoryBadge
     return (
       <div
         className={cn(
-          'absolute z-10 rounded-md border border-border/60 bg-background/95 p-0.5 shadow-sm',
+          'rounded-md border border-border/60 bg-background/95 p-0.5 shadow-sm',
           // Toolbar sits below the bubble, bottom-right: overlaying the message
           // text made it unclickable (click-to-edit / lightbox regressions).
-          showSendStatus ? 'right-1 -bottom-8' : outsideBubble ? 'right-1 -bottom-6' : 'right-1 -bottom-5',
+          inline ? 'ml-auto' : 'absolute z-10 right-1',
+          !inline && (showSendStatus ? '-bottom-8' : outsideBubble ? '-bottom-6' : '-bottom-5'),
           'pointer-events-none opacity-0 transition-opacity group-hover/message:pointer-events-auto group-hover/message:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
           copied && 'pointer-events-auto opacity-100',
         )}
@@ -795,14 +813,13 @@ function MessageInner({
 
   const assistantActions = !messenger && !isUser ? renderActions() : null
   const hasThinkingSegment = !isUser && segments?.some((segment) => segment.type === 'thinking' && segment.content.trim())
-  const memoryProvenanceEntries = !isUser ? getInjectedMemoryProvenanceEntries(effectiveContextFlow) : []
-  const showMemoryBadge = !isUser && (memoryProvenanceEntries.length > 0 || (hasMemoryProvenance && !effectiveContextFlow))
-  const memoryProvenance = showMemoryBadge ? (
-    <div className="not-prose mt-2 flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-      <TooltipHint content={memoryExpanded ? 'Hide injected memories' : 'Show memories injected for this answer'}>
-      <button
+  const memoryButton = showMemoryBadge ? (
+    <TooltipHint content={memoryExpanded ? 'Hide injected memories' : 'Show memories injected for this answer'}>
+      <Button
         type="button"
-        className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 font-medium text-amber-700 transition-colors hover:bg-amber-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 dark:text-amber-200"
+        variant="outline"
+        size="sm"
+        className="h-8 gap-1.5 border-amber-500/30 bg-amber-500/10 px-2 text-xs text-amber-700 hover:bg-amber-500/15 hover:text-amber-700 dark:text-amber-200 dark:hover:text-amber-200 [&_svg]:size-3.5"
         onClick={(event) => {
           event.preventDefault()
           event.stopPropagation()
@@ -811,45 +828,58 @@ function MessageInner({
         }}
         aria-expanded={memoryExpanded}
       >
-        <Brain className="h-3.5 w-3.5 shrink-0" />
+        <Brain aria-hidden="true" />
         <span>Memory</span>
         {memoryProvenanceEntries.length > 0
           ? <span className="rounded bg-background/75 px-1 text-2xs">{memoryProvenanceEntries.length}</span>
-          : (contextFlowLoading
-              ? <Loader2 className="h-3 w-3 animate-spin" />
-              : <span className="rounded bg-background/75 px-1 text-2xs">•</span>)}
-      </button>
-      </TooltipHint>
-      {memoryExpanded && memoryProvenanceEntries.slice(0, 3).map((entry) => {
-        const source: MemoryProvenanceSource = {
-          memoryId: entry.id,
-          sourceType: entry.sourceType,
-          sourceId: entry.sourceId,
-          sourceSurface: entry.sourceSurface,
-        }
-        const canOpenSource = Boolean(onOpenMemorySource && entry.sourceSurface === 'chat' && entry.sourceId)
-        return (
-          <TooltipHint key={entry.id} content={canOpenSource
-              ? `Open source chat for injected memory: ${entry.source || entry.id}`
-              : `View injected memory source: ${entry.source || entry.id}`}>
-          <button
-            type="button"
-            className="inline-flex max-w-[220px] items-center gap-1.5 rounded-md border border-border/70 bg-muted/45 px-2 py-1 text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-            onClick={(event) => {
-              event.preventDefault()
-              event.stopPropagation()
-              if (canOpenSource) onOpenMemorySource?.(source)
-              else setContextOpen(true)
-            }}
-          >
-            {canOpenSource ? <MessageSquare className="h-3.5 w-3.5 shrink-0" /> : <Brain className="h-3.5 w-3.5 shrink-0" />}
-            <span className="truncate">{entry.source || entry.id}</span>
-          </button>
-          </TooltipHint>
-        )
-      })}
-    </div>
+          : contextFlowLoading
+            ? <Loader2 className="animate-spin" aria-hidden="true" />
+            : <span aria-hidden="true" className="rounded bg-background/75 px-1 text-2xs">•</span>}
+      </Button>
+    </TooltipHint>
   ) : null
+
+  const showAssistantToolbar = Boolean(memoryButton || (isMobile && assistantActions))
+  const assistantFooter = showAssistantToolbar ? (
+    <div className="not-prose mt-1 min-w-0">
+      <MessageToolbar className="mt-0 gap-2">
+        {memoryButton}
+        {assistantActions}
+      </MessageToolbar>
+      {showMemoryBadge && memoryExpanded && memoryProvenanceEntries.length > 0 && (
+        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+          {memoryProvenanceEntries.slice(0, 3).map((entry) => {
+            const source: MemoryProvenanceSource = {
+              memoryId: entry.id,
+              sourceType: entry.sourceType,
+              sourceId: entry.sourceId,
+              sourceSurface: entry.sourceSurface,
+            }
+            const canOpenSource = Boolean(onOpenMemorySource && entry.sourceSurface === 'chat' && entry.sourceId)
+            return (
+              <TooltipHint key={entry.id} content={canOpenSource
+                  ? `Open source chat for injected memory: ${entry.source || entry.id}`
+                  : `View injected memory source: ${entry.source || entry.id}`}>
+                <button
+                  type="button"
+                  className="inline-flex max-w-[220px] items-center gap-1.5 rounded-md border border-border/70 bg-muted/45 px-2 py-1 text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                  onClick={(event) => {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    if (canOpenSource) onOpenMemorySource?.(source)
+                    else setContextOpen(true)
+                  }}
+                >
+                  {canOpenSource ? <MessageSquare className="h-3.5 w-3.5 shrink-0" /> : <Brain className="h-3.5 w-3.5 shrink-0" />}
+                  <span className="truncate">{entry.source || entry.id}</span>
+                </button>
+              </TooltipHint>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  ) : assistantActions
 
   // Visible system notices (e.g. a background terminal command finishing) are
   // rendered as a small right-aligned gray line, not a full message bubble.
@@ -903,10 +933,7 @@ function MessageInner({
                 isContinuing={isContinuing}
               />
 
-              <div className="min-w-0">
-                {assistantActions}
-                {memoryProvenance}
-              </div>
+              {assistantFooter}
             </div>
           </SubAgentAuthProvider>
         ) : (
@@ -1132,8 +1159,7 @@ function MessageInner({
                       onOpenPath={onOpenPath}
                     />
                   </AIMessageContent>
-                  {assistantActions}
-                  {memoryProvenance}
+                  {assistantFooter}
                 </div>
               )
             ) : showStreamingIndicator ? (

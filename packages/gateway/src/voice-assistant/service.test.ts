@@ -32,6 +32,8 @@ describe("VoiceAssistantService", () => {
 
     const update = (service as any).buildSessionUpdate("Alice");
 
+    expect(update.session.instructions).toContain("Avoid titles, honorifics, and nicknames.");
+    expect(update.session.instructions).not.toMatch(/\b(boss|sir|jarvis)\b/i);
     expect(update.session.output_modalities).toEqual(["audio"]);
     expect(update.session.audio.output).toEqual({
       format: { type: "audio/pcm", rate: 24000 },

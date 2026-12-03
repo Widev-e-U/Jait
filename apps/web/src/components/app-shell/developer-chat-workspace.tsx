@@ -170,6 +170,7 @@ interface DeveloperChatWorkspaceProps {
   onSteerQueuedMessage?: (id: string) => void
   onStopAndSteerQueuedMessage?: (id: string) => void
   onStopRecording: () => void
+  onVoiceSend?: (onTranscript: (text: string) => void) => void
   onSubmit: () => void
   onToggleHoldQueueItem: (id: string) => void
   onUpdateQueueItem: (...args: any[]) => void
@@ -289,6 +290,7 @@ export function DeveloperChatWorkspace({
   onSteerQueuedMessage,
   onStopAndSteerQueuedMessage,
   onStopRecording,
+  onVoiceSend,
   onSubmit,
   onToggleHoldQueueItem,
   onUpdateQueueItem,
@@ -574,6 +576,7 @@ export function DeveloperChatWorkspace({
                 voiceLevels={voiceLevels}
                 voiceTranscribing={voiceTranscribing}
                 onVoiceStop={onStopRecording}
+                onVoiceSend={onVoiceSend}
                 ref={promptInputRef}
                 draftStateKey={getChatComposerDraftKey(activeSessionId)}
                 value={inputValueRef.current}
@@ -920,6 +923,7 @@ export function DeveloperChatWorkspace({
                   voiceLevels={voiceLevels}
                   voiceTranscribing={voiceTranscribing}
                   onVoiceStop={onStopRecording}
+                  onVoiceSend={onVoiceSend}
                   ref={promptInputRef}
                   draftStateKey={getChatComposerDraftKey(activeSessionId)}
                   value={inputValueRef.current}

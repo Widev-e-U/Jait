@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { MeetingRecordingContext } from '@/hooks/useMeetingRecording'
 import { MeetingRecordingDialog, MeetingRecordingPanel, type MeetingPanelActions, type MeetingPanelState } from './MeetingRecordingDialog'
 
-type SimpleAction = 'start' | 'stop' | 'retry' | 'discard' | 'openNote' | 'hide'
+type SimpleAction = 'start' | 'stop' | 'retry' | 'discard' | 'openNote' | 'hide' | 'rememberSpeakers'
 type MeetingWindowAction = { name: SimpleAction }
   | { name: 'editLine'; args: Parameters<MeetingPanelActions['editLine']> }
   | { name: 'editReview' | 'saveTranscript'; text: string }
@@ -32,6 +32,7 @@ export function MeetingRecordingSurface() {
   const state: MeetingPanelState | undefined = recording && recording.nativeApp ? {
     configured: !!recording.setup?.configured,
     phase: recording.phase, seconds: recording.seconds, transcript: recording.transcript,
+    suggestedSpeakerLabels: recording.suggestedSpeakerLabels, speakerMessage: recording.speakerMessage,
     job: recording.job, pending: recording.pending, error: recording.error, saving: recording.saving, review: recording.review,
   } : undefined
   const actions: MeetingPanelActions | undefined = recording ? { ...recording, hide: () => recording.setOpen(false) } : undefined
@@ -64,7 +65,7 @@ export function MeetingRecordingSurface() {
           case 'editLine': handle.editLine(...action.args); break
           case 'editReview': handle.editReview(action.text); break
           case 'saveTranscript': handle.saveTranscript(action.text); break
-          case 'start': case 'stop': case 'retry': case 'discard': case 'openNote': case 'hide': handle[action.name](); break
+          case 'start': case 'stop': case 'retry': case 'discard': case 'openNote': case 'hide': case 'rememberSpeakers': handle[action.name](); break
         }
       }
     })
@@ -114,6 +115,7 @@ export function MeetingRecordingWindow({ send, startDrag }: NonNullable<Window['
     start: () => invoke({ name: 'start' }), stop: () => invoke({ name: 'stop' }),
     retry: () => invoke({ name: 'retry' }), discard: () => invoke({ name: 'discard' }),
     hide: () => invoke({ name: 'hide' }), openNote: () => invoke({ name: 'openNote' }),
+    rememberSpeakers: () => invoke({ name: 'rememberSpeakers' }),
     editLine: (...args) => invoke({ name: 'editLine', args }),
     editReview: text => invoke({ name: 'editReview', text }),
     saveTranscript: text => invoke({ name: 'saveTranscript', text }),

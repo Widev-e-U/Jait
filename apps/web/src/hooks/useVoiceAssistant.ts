@@ -332,13 +332,12 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
             stopPlayback()
             setState(prev => prev.assistantSpeaking ? { ...prev, assistantSpeaking: false } : prev)
             for (const [itemId, item] of interruptedItems) {
-              const truncate: VoiceClientMessage = {
+              ws.send(JSON.stringify({
                 type: 'audio.truncate',
                 itemId,
                 contentIndex: item.contentIndex,
                 audioEndMs: Math.max(0, Math.floor((item.duration - (item.endTime - now)) * 1000)),
-              }
-              ws.send(JSON.stringify(truncate))
+              } satisfies VoiceClientMessage))
             }
             break
           }

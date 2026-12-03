@@ -10,8 +10,8 @@ import { meetingTimestamp, type LiveMeetingLine } from '@/lib/meeting-live-trans
 const inputStyle = 'min-w-0 rounded-md border border-input bg-background px-2.5 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70'
 
 type Recorder = ReturnType<typeof useMeetingRecording>
-export type MeetingPanelState = Pick<Recorder, 'phase' | 'seconds' | 'transcript' | 'job' | 'pending' | 'error' | 'saving' | 'review'> & { configured: boolean }
-export type MeetingPanelActions = Pick<Recorder, 'editLine' | 'editReview'> & {
+export type MeetingPanelState = Pick<Recorder, 'phase' | 'seconds' | 'transcript' | 'job' | 'pending' | 'error' | 'saving' | 'review' | 'suggestedSpeakerLabels' | 'speakerMessage'> & { configured: boolean }
+export type MeetingPanelActions = Pick<Recorder, 'editLine' | 'editReview' | 'rememberSpeakers'> & {
   start: () => void
   stop: () => void
   retry: () => void
@@ -110,7 +110,8 @@ export function MeetingRecordingPanel({ state, actions, heading, startDrag }: {
   const completed = !active && !starting && !uploading && job?.stage === 'complete'
   const failure = error || job?.error
   const canDiscard = !active && !processing && !starting && (pending || reviewing || job?.stage === 'failed' || job?.stage === 'uploading')
-  const suggestedSpeakers = [...new Set(transcript.lines.map(line => line.speaker.trim()).filter(Boolean))]
+  const labeledSpeakers = transcript.lines.map(line => line.speaker.trim()).filter(Boolean)
+  const suggestedSpeakers = [...new Set([...state.suggestedSpeakerLabels, ...labeledSpeakers])]
   const status = active ? 'Recording' : starting ? 'Starting microphone' : uploading ? 'Preparing transcript'
     : reviewing ? 'Ready for review' : job?.stage === 'transcribing' ? 'Transcribing recording'
       : job?.stage === 'summarizing' ? 'Summarizing with Nemotron' : job?.stage === 'saving' ? 'Saving to Obsidian'
@@ -178,6 +179,8 @@ export function MeetingRecordingPanel({ state, actions, heading, startDrag }: {
           <Button variant="destructive" size="sm" onClick={() => { setConfirmDiscard(false); void discard() }}>Discard recording</Button>
         </> : <>
           {canDiscard && <Button variant="ghost" size="sm" className="mr-auto" disabled={saving} onClick={() => setConfirmDiscard(true)}>Discard</Button>}
+          {active && state.speakerMessage && <p role={state.speakerMessage.failed ? 'alert' : 'status'} className="text-sm text-muted-foreground">{state.speakerMessage.text}</p>}
+          {active && labeledSpeakers.length > 0 && <Button variant="outline" size="sm" onClick={actions.rememberSpeakers}>Remember speakers</Button>}
           {active && <Button variant="destructive" size="sm" onClick={stop}><Square className="mr-2 h-3 w-3 fill-current" aria-hidden="true" />Stop recording</Button>}
           {reviewing && <Button size="sm" disabled={saving} onClick={() => void saveTranscript(review.trim())}>Save to Obsidian</Button>}
           {completed && configured && <Button size="sm" variant="outline" onClick={() => void start()}>New recording</Button>}

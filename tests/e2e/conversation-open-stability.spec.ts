@@ -7,9 +7,10 @@ const fixture = `/@fs${path.resolve(__dirname, 'fixtures/conversation-open-stabi
 
 type Sample = {
   t: number
-  lastBottom: number
+  lastBottom: number | null
+  chat: string
+  animated: boolean
   visible: boolean
-  skeleton: boolean
   st: number
   sh: number
   n: number
@@ -22,24 +23,23 @@ async function installSampler(page: Page) {
     ;(window as unknown as { __samples: Sample[] }).__samples = samples
     const start = performance.now()
     const sample = () => {
-      const scroll = document.querySelector<HTMLElement>('[data-conversation-scroll]')
-      const skeleton = !!document.querySelector('[data-testid="conversation-positioning-skeleton"]')
-      if (scroll) {
-        const rows = scroll.querySelectorAll<HTMLElement>('[data-row]')
-        const last = rows[rows.length - 1]
-        const visible = getComputedStyle(scroll).visibility === 'visible'
-        if (last) {
-          samples.push({
-            t: Math.round(performance.now() - start),
-            lastBottom: Math.round(last.getBoundingClientRect().bottom - scroll.getBoundingClientRect().top),
-            visible,
-            skeleton,
-            st: Math.round(scroll.scrollTop),
-            sh: scroll.scrollHeight,
-            n: rows.length,
-            sizer: Math.round(last.parentElement?.parentElement?.getBoundingClientRect().height ?? 0),
-          })
-        }
+      const chat = document.querySelector<HTMLElement>('[data-open-chat]')
+      const viewport = chat?.querySelector<HTMLElement>('[data-conversation-viewport]')
+      if (chat && viewport) {
+        const scroll = viewport.querySelector<HTMLElement>('[data-conversation-scroll]')
+        const rows = scroll?.querySelectorAll<HTMLElement>('[data-row]')
+        const last = rows?.item(rows.length - 1)
+        samples.push({
+          t: Math.round(performance.now() - start),
+          chat: chat.dataset.openChat!,
+          animated: viewport.getAnimations({ subtree: true }).some(animation => animation.playState === 'running'),
+          lastBottom: last && scroll ? Math.round(last.getBoundingClientRect().bottom - scroll.getBoundingClientRect().top) : null,
+          visible: Boolean(last && getComputedStyle(last).visibility === 'visible'),
+          st: Math.round(scroll?.scrollTop ?? 0),
+          sh: scroll?.scrollHeight ?? 0,
+          n: rows?.length ?? 0,
+          sizer: Math.round(last?.parentElement?.parentElement?.getBoundingClientRect().height ?? 0),
+        })
       }
       requestAnimationFrame(sample)
     }
@@ -61,12 +61,19 @@ async function assertStableOpen(page: Page, query: string, expectBackfill: boole
   }
 
   const samples = await page.evaluate(() => (window as unknown as { __samples: Sample[] }).__samples)
-  const shown = samples.filter((s) => s.visible && !s.skeleton)
-  expect(shown.length).toBeGreaterThan(10)
+  assertStableFrames(samples)
+}
 
-  const finalBottom = shown[shown.length - 1]!.lastBottom
-  const moved = shown.filter((s) => Math.abs(s.lastBottom - finalBottom) > 1)
-  expect(moved, JSON.stringify(samples.slice(0, 80))).toEqual([])
+function assertStableFrames(samples: Sample[]) {
+  const firstVisible = samples.findIndex(sample => sample.visible)
+  expect(firstVisible).toBeGreaterThan(0)
+  const shown = samples.slice(firstVisible)
+  expect(shown.length).toBeGreaterThan(10)
+  expect(samples.some(sample => sample.animated), 'The viewport animates while opening').toBe(false)
+
+  const finalBottom = shown.at(-1)!.lastBottom!
+  const unstable = shown.filter(sample => !sample.visible || sample.lastBottom === null || Math.abs(sample.lastBottom - finalBottom) > 1)
+  expect(unstable, JSON.stringify(shown.slice(0, 15))).toEqual([])
 }
 
 /**
@@ -88,4 +95,18 @@ test('opening a chat with a short initial window backfills before reveal without
 test('opening a chat near the top threshold backfills older messages without moving the newest message', async ({ page }) => {
   test.setTimeout(90_000)
   await assertStableOpen(page, '?mode=near-top', true)
+})
+
+
+test('switching chats on a narrow screen shows the new history without an animated intermediate frame', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 851 })
+  await installSampler(page)
+  await page.goto(`${fixture}?mode=short`)
+  await expect(page.locator('[data-row="m-39"]')).toBeVisible()
+  await page.getByRole('button', { name: 'Open another chat' }).click()
+  await expect(page.locator('[data-row="another-m-39"]')).toBeVisible()
+  await page.waitForTimeout(500)
+
+  const samples = await page.evaluate(() => (window as unknown as { __samples: Sample[] }).__samples)
+  assertStableFrames(samples.filter(sample => sample.chat === 'another'))
 })

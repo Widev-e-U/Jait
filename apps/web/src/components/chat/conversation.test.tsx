@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 import {
-  CONVERSATION_SKELETON_TURNS,
   Conversation,
   groupTerminalReceipts,
   TerminalReceiptGroup,
@@ -161,33 +160,24 @@ describe('Conversation', () => {
     expect(scrollElement.scrollTop).toBe(640)
   })
 
-  it('shows a chat skeleton until bottom positioning completes', () => {
+  it('keeps the first render quiet while the transcript scroll position is set', () => {
     const markup = renderToStaticMarkup(
       <Conversation messageContents={['Latest message']}>
         <div>Latest message</div>
       </Conversation>,
     )
 
-    expect(markup).toContain('data-testid="conversation-positioning-skeleton"')
-    expect(markup).toContain('Preparing conversation')
-    expect(markup).toContain('animate-pulse')
+    expect(markup).toContain('<span role="status" class="sr-only">Preparing conversation</span>')
     expect(markup).toContain('visibility:hidden')
+    expect(markup).not.toContain('animate-pulse')
   })
 
-  it('renders every skeleton turn so the placeholder fills the viewport height', () => {
-    const markup = renderToStaticMarkup(
-      <Conversation messageContents={['Latest message']}>
-        <div>Latest message</div>
-      </Conversation>,
-    )
+  it('announces waiting for history without showing a placeholder transcript', () => {
+    const markup = renderToStaticMarkup(<Conversation loading loadingLabel="Loading chat" />)
 
-    // One pulse wrapper per turn — too few and the skeleton leaves dead space
-    // above it on a tall screen.
-    const pulses = markup.match(/animate-pulse/g) ?? []
-    expect(pulses).toHaveLength(CONVERSATION_SKELETON_TURNS.length)
-    // The first and last user turns pin the skeleton to both viewport edges.
-    expect(markup).toContain('justify-between')
-    expect(markup).toContain('overflow-hidden')
+    expect(markup).toContain('<span role="status" class="sr-only">Loading chat</span>')
+    expect(markup).not.toContain('data-conversation-scroll')
+    expect(markup).not.toContain('animate-pulse')
   })
 })
 
@@ -226,31 +216,7 @@ describe('shouldLoadOlderMessages', () => {
   })
 })
 
-describe('conversation skeleton proportions', () => {
-  it('gives assistant turns more lines than user turns', () => {
-    const user = CONVERSATION_SKELETON_TURNS.filter((t) => t.role === 'user')
-    const assistant = CONVERSATION_SKELETON_TURNS.filter((t) => t.role === 'assistant')
-
-    // A prompt is a line or two; a reply is several. Equal blocks read as a
-    // generic loading list and visibly reflow once real messages arrive.
-    expect(Math.max(...user.map((t) => t.lines)))
-      .toBeLessThan(Math.min(...assistant.map((t) => t.lines)))
-  })
-
-  it('fills the viewport with alternating turns bounded by user messages', () => {
-    const roles = CONVERSATION_SKELETON_TURNS.map((turn) => turn.role)
-
-    expect(roles.length).toBeGreaterThanOrEqual(7)
-    expect(roles[0]).toBe('user')
-    expect(roles.at(-1)).toBe('user')
-    expect(roles.every((role, index) => index === 0 || role !== roles[index - 1])).toBe(true)
-  })
-
-  it('ends on a user turn (the most recent prompt sits next to the composer)', () => {
-    // Bottom-anchored, so the last entry is the one next to the composer.
-    expect(CONVERSATION_SKELETON_TURNS.at(-1)?.role).toBe('user')
-  })
-
+describe('conversation scroll container', () => {
   it('renders a scroll container that keeps mobile pull-to-refresh out of the chat surface', () => {
     const markup = renderToStaticMarkup(
       <Conversation messageContents={['hello']}>
@@ -266,7 +232,7 @@ describe('conversation skeleton proportions', () => {
     expect(markup).toContain('touch-action:pan-y')
   })
 
-  it('keeps the chat surface mounted and shows a sticky loader while loading more chat state', () => {
+  it('keeps the chat surface mounted while the initial history is still loading', () => {
     const markup = renderToStaticMarkup(
       <Conversation loading loadingLabel="Loading chat" messageContents={['hello']}>
         <div>hello</div>
@@ -277,9 +243,8 @@ describe('conversation skeleton proportions', () => {
     expect(markup).toContain('overflow-y-auto')
     // ...a reserved sizer slot for the message is rendered...
     expect(markup).toContain('height:120px')
-    // ...and the sticky loading indicator is shown.
-    expect(markup).toContain('Loading chat')
-    expect(markup).toContain('sticky top-3')
+    expect(markup).toContain('<span role="status" class="sr-only">Loading chat</span>')
+    expect(markup).not.toContain('sticky top-3')
   })
 
 })

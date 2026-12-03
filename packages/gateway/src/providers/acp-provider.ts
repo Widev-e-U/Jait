@@ -19,6 +19,7 @@ import {
   type Agent,
   type AuthMethod,
   type Client,
+  type ContentBlock,
   type CreateTerminalRequest,
   type CreateTerminalResponse,
   type InitializeResponse,
@@ -201,6 +202,8 @@ export interface AcpProviderConfig {
   stripEnv?: string[];
   modes?: RuntimeMode[];
   auth?: AcpProviderAuthKind | false;
+  /** Opt in when this agent supports steering via a second session/prompt. */
+  concurrentPromptSteering?: boolean;
   registry?: AcpProviderRegistryMetadata;
 }
 
@@ -269,6 +272,22 @@ interface PendingApproval {
   resolve: (response: RequestPermissionResponse) => void;
 }
 
+type AcpSteeringTransport = "extension" | "concurrent-prompt";
+
+function resolveAcpSteeringTransport(
+  initialized: InitializeResponse,
+  concurrentPromptSteering?: boolean,
+): AcpSteeringTransport | undefined {
+  const capability = initialized._meta?.["steering"] as { supported?: boolean } | undefined;
+  if (capability?.supported === true) return "extension";
+
+  // Compatibility for agy acp, which supports concurrent prompts but does not
+  // advertise steering. Match the wire identity so existing account aliases work.
+  const supportsConcurrentPrompt = concurrentPromptSteering
+    ?? (initialized.agentInfo?.name === "Antigravity ACP Server");
+  return supportsConcurrentPrompt ? "concurrent-prompt" : undefined;
+}
+
 interface AcpSessionState {
   contextControl?: ProviderContextState;
   session: ProviderSession;
@@ -280,10 +299,12 @@ interface AcpSessionState {
   /** Provider failures may arrive as notifications before the prompt resolves. */
   turnError?: string;
   promptInFlight?: boolean;
+  acceptingSteering?: boolean;
+  steeringTransport?: AcpSteeringTransport;
+  pendingSteering?: Promise<boolean>;
   turnInterrupted?: boolean;
   pendingCompaction?: Promise<unknown>;
   approvals: Map<string, PendingApproval>;
-  initialized: InitializeResponse;
   /**
    * Accumulated raw tool-call objects keyed by toolCallId. ACP lets agents send
    * a skeleton `tool_call` and progressively enrich it via `tool_call_update`
@@ -487,7 +508,7 @@ export class AcpProvider implements CliProviderAdapter {
   readonly executionNodeId?: string;
   readonly info: ProviderInfo;
 
-  private readonly config: Required<Omit<AcpProviderConfig, "env" | "stripEnv" | "providerType" | "ownerUserId" | "executionNodeId" | "registry" | "availabilityCommand">> & { env?: Record<string, string>; stripEnv?: string[]; registry?: AcpProviderRegistryMetadata; availabilityCommand?: string };
+  private readonly config: AcpProviderConfig & Required<Pick<AcpProviderConfig, "args" | "modes" | "auth">>;
   private readonly authKind: AcpProviderAuthKind | null;
   private readonly sessions = new Map<string, AcpSessionState>();
   private readonly emitter = new EventEmitter();
@@ -1218,7 +1239,7 @@ export class AcpProvider implements CliProviderAdapter {
       contextControl: this.contextControls.get(sessionId),
       acpSessionId: newSession.sessionId,
       approvals,
-      initialized,
+      steeringTransport: resolveAcpSteeringTransport(initialized, this.config.concurrentPromptSteering),
       toolCalls: new Map(),
       piProvisionCleanup,
     };
@@ -1239,7 +1260,6 @@ export class AcpProvider implements CliProviderAdapter {
     state.session.error = undefined;
     state.session.status = "running";
     state.promptInFlight = true;
-    this.emitEvent({ type: "turn.started", sessionId });
     const prompt = [
       { type: "text" as const, text: message },
       ...(attachments ?? []).map((attachment) => typeof attachment === "string" ? ({
@@ -1291,12 +1311,20 @@ export class AcpProvider implements CliProviderAdapter {
         }
       }
       if (state.turnInterrupted) throw new Error("Turn cancelled");
-      const result = await state.connection.prompt({
-        sessionId: state.acpSessionId,
-        prompt,
-      });
-      const usage = parseAcpUsage(result.usage, uuidv7());
-      if (usage) this.emitEvent({ type: "usage", sessionId, usage });
+      const primaryPrompt = state.connection.prompt({ sessionId: state.acpSessionId, prompt });
+      state.acceptingSteering = true;
+      this.emitEvent({ type: "turn.started", sessionId });
+      let result: Awaited<typeof primaryPrompt>;
+      try {
+        result = await primaryPrompt;
+        const usage = parseAcpUsage(result.usage, uuidv7());
+        if (usage) this.emitEvent({ type: "usage", sessionId, usage });
+      } finally {
+        state.acceptingSteering = false;
+        // A steer can still be awaiting acknowledgment or streaming updates
+        // after the original prompt resolves. Keep its owning turn open.
+        await state.pendingSteering?.catch(() => undefined);
+      }
       const failure = state.turnError ?? readAcpSessionFailure(result._meta);
       if (failure) throw new Error(failure);
       if (result.stopReason === "cancelled") {
@@ -1344,19 +1372,41 @@ export class AcpProvider implements CliProviderAdapter {
 
   async steerTurn(sessionId: string, message: string, _expectedTurnId?: string, attachments?: ProviderTurnAttachment[]): Promise<boolean> {
     const state = this.getSession(sessionId);
-    // Steering is a negotiated extension, advertised beside agentCapabilities.
-    const capability = state.initialized._meta?.["steering"] as { supported?: boolean } | undefined;
-    if (capability?.supported !== true || !state.promptInFlight) return false;
+    const transport = state.steeringTransport;
+    if (!transport || !state.acceptingSteering || state.turnInterrupted || state.pendingSteering) return false;
+    const prompt = [
+      { type: "text" as const, text: message },
+      ...(attachments ?? []).flatMap((attachment) => typeof attachment === "string" ? [] : [{
+        type: "image" as const,
+        mimeType: attachment.mimeType,
+        data: attachment.data.startsWith("data:") ? attachment.data.split(",")[1] ?? "" : attachment.data,
+      }]),
+    ];
+    const pending = this.deliverSteering(state, transport, prompt);
+    state.pendingSteering = pending;
+    try {
+      return await pending;
+    } finally {
+      state.pendingSteering = undefined;
+    }
+  }
+
+  private async deliverSteering(
+    state: AcpSessionState,
+    transport: AcpSteeringTransport,
+    prompt: ContentBlock[],
+  ): Promise<boolean> {
+    if (transport === "concurrent-prompt") {
+      const result = await state.connection.prompt({ sessionId: state.acpSessionId, prompt });
+      const usage = parseAcpUsage(result.usage, uuidv7());
+      if (usage) this.emitEvent({ type: "usage", sessionId: state.session.id, usage });
+      state.turnError ??= readAcpSessionFailure(result._meta);
+      return result.stopReason !== "cancelled" && !state.turnInterrupted;
+    }
+
     const result = await state.connection.extMethod("_session/steering", {
       sessionId: state.acpSessionId,
-      prompt: [
-        { type: "text", text: message },
-        ...(attachments ?? []).flatMap((attachment) => typeof attachment === "string" ? [] : [{
-          type: "image" as const,
-          mimeType: attachment.mimeType,
-          data: attachment.data.startsWith("data:") ? attachment.data.split(",")[1] ?? "" : attachment.data,
-        }]),
-      ],
+      prompt,
       // Keep ownership of idle fallback: never launch an untracked detached turn.
       _meta: { steering: { idleBehavior: "promptRequired" } },
     });
