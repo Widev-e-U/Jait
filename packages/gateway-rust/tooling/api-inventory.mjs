@@ -427,13 +427,17 @@ const wsClientFiles = WS_CLIENT_ROOTS.flatMap((root) => {
     .map((file) => ({ path: relative(join(pkgs, '..'), file), text: readFileSync(file, 'utf8') }));
 });
 wsClientFiles.push({ path: WS_CLIENT_EVENT_TYPES, text: readFileSync(join(pkgs, '..', WS_CLIENT_EVENT_TYPES), 'utf8') });
+const RUST_PRIMARY_LINK_SOURCES = new Set([join('runtime', 'primary_link.rs'), join('services', 'primary_link.rs')]);
 const wsEntries = websocketInventory(
   readFileSync(join(nodeSrc, 'ws.ts'), 'utf8'),
   nodeSources,
   {
     ws: [join(rustSrc, 'ws.rs'), ...walk(join(rustSrc, 'ws'), ['.rs'])]
       .map((file) => readFileSync(file, 'utf8')).join('\n'),
-    all: walk(rustSrc, ['.rs']).map((f) => readFileSync(f, 'utf8')).join('\n'),
+    // These modules implement the paired node's side of the connection to a primary gateway.
+    all: walk(rustSrc, ['.rs'])
+      .filter((file) => !RUST_PRIMARY_LINK_SOURCES.has(relative(rustSrc, file)))
+      .map((file) => readFileSync(file, 'utf8')).join('\n'),
   },
   wsClientFiles,
 );

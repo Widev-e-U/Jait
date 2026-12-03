@@ -157,6 +157,14 @@ test('the generated inventory lists the voice, relay and client frames, and no D
 });
 
 
+test('the inventory requires gateway senders for frames received by the Rust primary link', () => {
+  const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
+  for (const type of ['node.credential', 'terminal.op-request', 'tool.op-request']) {
+    const entry = inventory.ws.find((row) => row.type === type && row.direction === 'server-to-client-candidate');
+    assert.equal(entry?.rustStatus, 'missing', type);
+  }
+});
+
 test('a direct Rust dispatch guard establishes inbound evidence only', () => {
   const nodeHub = 'switch (msg.type) { case "node.hello": break; }';
   const nodeFiles = [{ path: 'services/primary-link.ts', text: 'send({ type: "node.hello" });' }];

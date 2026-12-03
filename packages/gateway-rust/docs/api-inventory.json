@@ -13,7 +13,7 @@
     "wsUpgrades": 6,
     "wsInbound": 45,
     "wsOutboundCandidates": 110,
-    "wsWithoutDirectionalRustReference": 46,
+    "wsWithoutDirectionalRustReference": 54,
     "clientPathCandidates": 267,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 18,
@@ -29,8 +29,8 @@
     },
     "wsRustStatus": {
       "native-tested": 111,
-      "native-untested": 11,
-      "missing": 39
+      "native-untested": 5,
+      "missing": 45
     },
     "serviceRustStatus": {
       "native-tested": 6,
@@ -8144,7 +8144,7 @@
     {
       "type": "fs.register-node",
       "direction": "server-to-client-candidate",
-      "rustReference": true,
+      "rustReference": false,
       "status": "native-tested",
       "binaryTests": [
         {
@@ -8229,10 +8229,10 @@
     {
       "type": "node.credential",
       "direction": "server-to-client-candidate",
-      "rustReference": true,
-      "status": "native-untested",
+      "rustReference": false,
+      "status": "missing",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "type": "node.disconnected",
@@ -8250,7 +8250,7 @@
     {
       "type": "node.hello",
       "direction": "server-to-client-candidate",
-      "rustReference": true,
+      "rustReference": false,
       "status": "native-tested",
       "binaryTests": [
         {
@@ -8828,18 +8828,18 @@
     {
       "type": "terminal.op-request",
       "direction": "server-to-client-candidate",
-      "rustReference": true,
-      "status": "native-untested",
+      "rustReference": false,
+      "status": "missing",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "type": "terminal.op-response",
       "direction": "server-to-client-candidate",
-      "rustReference": true,
-      "status": "native-untested",
+      "rustReference": false,
+      "status": "missing",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "type": "terminal.output",
@@ -8956,10 +8956,10 @@
     {
       "type": "tool.background-complete",
       "direction": "server-to-client-candidate",
-      "rustReference": true,
-      "status": "native-untested",
+      "rustReference": false,
+      "status": "missing",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "type": "tool.call",
@@ -8976,18 +8976,18 @@
     {
       "type": "tool.op-request",
       "direction": "server-to-client-candidate",
-      "rustReference": true,
-      "status": "native-untested",
+      "rustReference": false,
+      "status": "missing",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "type": "tool.op-response",
       "direction": "server-to-client-candidate",
-      "rustReference": true,
-      "status": "native-untested",
+      "rustReference": false,
+      "status": "missing",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "type": "tool.output",
