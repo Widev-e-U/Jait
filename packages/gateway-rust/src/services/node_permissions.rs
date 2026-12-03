@@ -1,5 +1,8 @@
 //! Deny-by-default capability persistence. No node transport or consent bypass is exposed.
-use super::{node_credentials::NodeCredentialsService, storage::Storage};
+use super::{
+    node_credentials::{self, NodeCredentialsService},
+    storage::Storage,
+};
 use icu_normalizer::ComposingNormalizer;
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -80,6 +83,21 @@ pub(crate) enum PairedNodeReservation {
     Registered,
     Forbidden,
     NameTaken,
+}
+
+fn device_name_taken(db: &Connection, hello: &NodeHello, user_id: &str) -> rusqlite::Result<bool> {
+    let Some(name) = &hello.name else {
+        return Ok(false);
+    };
+    let key = name.to_lowercase();
+    let mut query =
+        db.prepare("SELECT name FROM nodes WHERE user_id=? AND node_id<>? AND name IS NOT NULL")?;
+    for name in query.query_map(params![user_id, hello.id], |row| row.get::<_, String>(0))? {
+        if normalize_device_name(&name?).to_lowercase() == key {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) fn normalize_device_name(value: &str) -> String {
@@ -177,18 +195,8 @@ impl<'a> NodePermissionsService<'a> {
         {
             return Ok(PairedNodeReservation::Forbidden);
         }
-        if let Some(name) = &hello.name {
-            let key = name.to_lowercase();
-            let mut query = transaction.prepare(
-                "SELECT name FROM nodes WHERE user_id=? AND node_id<>? AND name IS NOT NULL",
-            )?;
-            for name in
-                query.query_map(params![user_id, hello.id], |row| row.get::<_, String>(0))?
-            {
-                if normalize_device_name(&name?).to_lowercase() == key {
-                    return Ok(PairedNodeReservation::NameTaken);
-                }
-            }
+        if device_name_taken(&transaction, hello, user_id)? {
+            return Ok(PairedNodeReservation::NameTaken);
         }
         let now = storage.now()?;
         transaction.execute(
@@ -197,6 +205,64 @@ impl<'a> NodePermissionsService<'a> {
         )?;
         transaction.commit()?;
         Ok(PairedNodeReservation::Registered)
+    }
+
+    /// Claim a new node or refresh an owned node and issue its credential atomically.
+    pub(crate) fn enroll_node(
+        &self,
+        hello: &NodeHello,
+        user_id: &str,
+        expires_at: u64,
+    ) -> Result<Result<String, &'static str>, node_credentials::Error> {
+        let storage = self.storage.as_ref().ok_or(rusqlite::Error::InvalidQuery)?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            storage.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if !std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .is_ok_and(|now| now.as_secs() < expires_at)
+        {
+            return Ok(Err("NODE_FORBIDDEN"));
+        }
+        let owner: Option<Option<String>> = tx
+            .query_row(
+                "SELECT user_id FROM nodes WHERE node_id=?",
+                [&hello.id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        // Existing unowned records may carry pre-existing grants. Require an explicit binding.
+        if owner
+            .as_ref()
+            .is_some_and(|owner| owner.as_deref() != Some(user_id))
+        {
+            return Ok(Err("NODE_FORBIDDEN"));
+        }
+        if device_name_taken(&tx, hello, user_id)? {
+            return Ok(Err("DEVICE_NAME_TAKEN"));
+        }
+        let now = storage.now()?;
+        if owner.is_none() {
+            tx.execute(
+                "INSERT INTO nodes(node_id,user_id,name,platform,role,first_seen_at,last_seen_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                params![hello.id,user_id,hello.name,hello.platform,hello.role,now,now,now,now],
+            )?;
+            for capability in NODE_CAPABILITIES {
+                tx.execute("INSERT INTO node_permissions(node_id,capability,granted,updated_at) VALUES(?,?,0,?)", params![hello.id,capability.as_str(),now])?;
+            }
+        } else {
+            tx.execute(
+                "UPDATE nodes SET name=?,platform=?,role=?,last_seen_at=?,updated_at=? WHERE node_id=? AND user_id=?",
+                params![hello.name, hello.platform, hello.role, now, now, hello.id, user_id],
+            )?;
+        }
+        let Some(credential) = NodeCredentialsService::issue_for_owner(&tx, &hello.id, user_id)?
+        else {
+            return Ok(Err("NODE_FORBIDDEN"));
+        };
+        tx.commit()?;
+        Ok(Ok(credential))
     }
 
     pub fn is_granted(&self, node: &str, capability: NodeCapability) -> bool {

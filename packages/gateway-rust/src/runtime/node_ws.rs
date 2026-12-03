@@ -22,7 +22,7 @@ use crate::{
         },
         users::UserService,
     },
-    ws::{NodeForget, NodeUpdateError, NodeUpdateTarget, WsNodeControl},
+    ws::{NodeForget, NodeRegistrationAuthority, NodeUpdateError, NodeUpdateTarget, WsNodeControl},
 };
 use futures_util::future::BoxFuture;
 use rusqlite::Connection;
@@ -162,11 +162,10 @@ impl NodeUpdateDirectory for ComposedNodes {
 impl WsNodeControl for ComposedNodes {
     fn register_paired(
         &self,
-        token: String,
-        user_id: String,
+        authority: NodeRegistrationAuthority,
         node: UpsertNodeInput,
         require_registered_socket: bool,
-        publish: Box<dyn FnOnce(UpsertNodeInput) -> bool + Send>,
+        publish: Box<dyn FnOnce(UpsertNodeInput, Option<String>) -> bool + Send>,
     ) -> Result<bool, &'static str> {
         let registry = self.registry.clone();
         self.database(move |db| {
@@ -189,14 +188,26 @@ impl WsNodeControl for ComposedNodes {
                     .ok()
                     .and_then(|v| v.as_str().map(str::to_owned)),
             };
-            let reservation = NodePermissionsService::new(Some(db))
-                .reserve_paired_node(&hello, &token, &user_id)?;
+            let permissions = NodePermissionsService::new(Some(db));
+            let credential = match authority.credential {
+                Some(token) => {
+                    match permissions.reserve_paired_node(&hello, &token, &authority.user_id)? {
+                        PairedNodeReservation::Registered => None,
+                        PairedNodeReservation::Forbidden => return Ok(Err("NODE_FORBIDDEN")),
+                        PairedNodeReservation::NameTaken => return Ok(Err("DEVICE_NAME_TAKEN")),
+                    }
+                }
+                None => match permissions.enroll_node(
+                    &hello,
+                    &authority.user_id,
+                    authority.expires_at,
+                )? {
+                    Ok(credential) => Some(credential),
+                    Err(code) => return Ok(Err(code)),
+                },
+            };
             // Publish before this worker accepts another credential or registry mutation.
-            Ok(match reservation {
-                PairedNodeReservation::Registered => Ok(publish(node)),
-                PairedNodeReservation::Forbidden => Err("NODE_FORBIDDEN"),
-                PairedNodeReservation::NameTaken => Err("DEVICE_NAME_TAKEN"),
-            })
+            Ok(Ok(publish(node, credential)))
         })
         .unwrap_or(Err("DEVICE_REGISTRATION_FAILED"))
     }

@@ -3847,7 +3847,25 @@
       "tests": [
         {
           "file": "tests/binary_node_credentials.rs",
+          "name": "authenticated_node_hello_bootstraps_a_revocable_credential"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
           "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "node.credential",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "authenticated_node_hello_bootstraps_a_revocable_credential"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
         }
       ]
     },
@@ -3968,16 +3986,6 @@
         {
           "file": "tests/binary_thread_turns.rs",
           "name": "thread_activity_reaches_only_the_owner_in_the_route_order"
-        }
-      ]
-    },
-    {
-      "direction": "server-to-client-candidate",
-      "type": "node.credential",
-      "tests": [
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
         }
       ]
     },

@@ -73,6 +73,158 @@ impl Drop for Gateway {
 }
 
 #[tokio::test]
+async fn authenticated_node_hello_bootstraps_a_revocable_credential() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+    let owner = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let owner_token = owner["access_token"].as_str().unwrap();
+    let invitation = client
+        .post(format!("{}/api/auth/invitations", gateway.base))
+        .bearer_auth(owner_token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let foreign = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"foreign", "password":"foreign-pass-123", "invitation":invitation["invitation"]}))
+        .send().await.unwrap().error_for_status().unwrap()
+        .json::<Value>().await.unwrap();
+    let foreign_token = foreign["access_token"].as_str().unwrap();
+    let mut issuer = node_ws_connect(&gateway.base, Some(owner_token)).await;
+    assert_eq!(
+        node_ws_read(&mut issuer).await["payload"]["authenticated"],
+        true
+    );
+    let mut observer = node_ws_connect(&gateway.base, Some(owner_token)).await;
+    assert_eq!(
+        node_ws_read(&mut observer).await["payload"]["authenticated"],
+        true
+    );
+    let mut foreign_socket = node_ws_connect(&gateway.base, Some(foreign_token)).await;
+    assert_eq!(
+        node_ws_read(&mut foreign_socket).await["payload"]["authenticated"],
+        true
+    );
+    let mut guest = node_ws_connect(&gateway.base, None).await;
+    assert_eq!(
+        node_ws_read(&mut guest).await["payload"]["authenticated"],
+        false
+    );
+
+    let hello = json!({"type":"node.hello", "payload":{
+        "id":"bootstrap-node", "name":"Bootstrap Node", "platform":"linux",
+        "role":"remote", "pairCredential":true
+    }});
+    node_ws_send(&mut guest, hello.clone()).await;
+    assert_eq!(
+        node_ws_read(&mut guest).await["payload"]["code"],
+        "UNAUTHORIZED"
+    );
+    for (field, value) in [("id", "gateway"), ("role", "gateway")] {
+        let mut reserved = hello.clone();
+        reserved["payload"][field] = json!(value);
+        node_ws_send(&mut issuer, reserved).await;
+        assert_eq!(
+            node_ws_read(&mut issuer).await["payload"]["code"],
+            "NODE_FORBIDDEN"
+        );
+    }
+    node_ws_send(&mut issuer, hello.clone()).await;
+    let response = node_ws_read(&mut issuer).await;
+    assert_eq!(
+        response["type"], "node.credential",
+        "payload error: {:?}",
+        response["payload"]["message"]
+    );
+    assert_eq!(response["sessionId"], "");
+    assert_eq!(response["payload"]["nodeId"], "bootstrap-node");
+    let credential = response["payload"]["credential"].as_str().unwrap();
+    assert!(credential.starts_with("jait-node-"));
+
+    assert_eq!(node_ws_read(&mut observer).await["type"], "node.updated");
+    assert_eq!(
+        node_ws_read(&mut observer).await["type"],
+        "nodes.permissions"
+    );
+    assert_eq!(
+        node_ws_read(&mut foreign_socket).await["type"],
+        "node.updated"
+    );
+    assert_eq!(
+        node_ws_read(&mut foreign_socket).await["type"],
+        "nodes.permissions"
+    );
+    node_ws_send(&mut foreign_socket, hello).await;
+    assert_eq!(
+        node_ws_read(&mut foreign_socket).await["payload"]["code"],
+        "NODE_FORBIDDEN"
+    );
+
+    node_ws_send(&mut issuer, json!({"type":"nodes.list"})).await;
+    assert_eq!(
+        node_ws_read(&mut issuer).await["payload"]["code"],
+        "FORBIDDEN"
+    );
+    node_ws_send(
+        &mut issuer,
+        json!({"type":"fs.register-node", "payload":{
+            "id":"bootstrap-node", "name":"Bootstrap Node", "platform":"linux",
+            "providers":[], "confirmRegistration":true
+        }}),
+    )
+    .await;
+    let registration = node_ws_read(&mut issuer).await;
+    assert_eq!(registration["type"], "node.registration");
+    assert_eq!(registration["payload"]["ok"], true);
+
+    let mut paired = node_ws_connect(&gateway.base, Some(credential)).await;
+    assert_eq!(
+        node_ws_read(&mut paired).await["payload"]["authenticated"],
+        true
+    );
+    assert_eq!(
+        client
+            .delete(format!(
+                "{}/api/nodes/bootstrap-node/credential",
+                gateway.base
+            ))
+            .bearer_auth(owner_token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    for socket in [&mut issuer, &mut paired] {
+        assert_eq!(node_ws_read_frame(socket).await.close_code(), Some(4001));
+    }
+    let mut revoked = node_ws_connect(&gateway.base, Some(credential)).await;
+    assert_eq!(
+        node_ws_read(&mut revoked).await["payload"]["code"],
+        "UNAUTHORIZED"
+    );
+}
+
+#[tokio::test]
 async fn credential_issuance_and_revocation_are_owner_scoped() {
     use jait_gateway::services::node_credentials::NodeCredentialsService;
     let gateway = Gateway::start();
