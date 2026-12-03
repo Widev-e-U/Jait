@@ -346,8 +346,10 @@ transition, while `routes/chat.ts` uses it to start steering. `tool.output` is
 chat SSE; `services/threads.ts` skips its per-delta activity. The provider
 `session.completed` event carries substantive thread behavior. It is nested
 inside `thread.activity` and followed by `thread.status` after the route clears
-the provider session. The ACP chat history test provides no evidence for that
-thread lifecycle transition.
+the provider session. The composed ACP thread test covers `turn.completed`.
+Provider `session.completed` and provider-session cleanup still need a composed
+binary test through the thread route. The generated WebSocket inventory counts
+the outer gateway envelopes. Chat SSE remains covered by the ACP binary tests.
 
 ## Scheduled job triggers through the composed binary — 2026-11-20
 

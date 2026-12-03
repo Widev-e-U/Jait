@@ -31,6 +31,8 @@ const WS_UPSTREAM_TYPES = new Set([
   'conversation.item.create', 'input_audio_buffer.append', 'input_audio_buffer.clear', 'input_audio_buffer.commit',
   'response.cancel', 'response.create', 'session.update',
 ]);
+// These provider callbacks reach clients through thread.activity, thread.status or chat SSE.
+const PROVIDER_EVENT_TYPES = new Set(['session.completed', 'tool.output', 'turn.started']);
 // Dynamic `type` values inside a send path are reviewed here by file and expression, with the reason. A send path is a
 // call that sends, broadcasts or relays the frame (ws.send, this.send, broadcastToUser, relay*). Any other dynamic value
 // in a send path throws, so a new unreviewed frame type cannot silently drop out of the inventory.
@@ -56,7 +58,10 @@ export function nodeWsOutboundTypes(allFiles, wsSource = '') {
   for (const { path, text } of files) {
     const sf = parseTs(path, text);
     const found = objectTypeValues(sf);
-    for (const { value } of found.literals) if (DOTTED_FRAME.test(value)) types.add(value);
+    for (const { value, calls } of found.literals) {
+      if (path.startsWith('providers/') && PROVIDER_EVENT_TYPES.has(value) && !calls.some((call) => SEND_PATH.test(call))) continue;
+      if (DOTTED_FRAME.test(value)) types.add(value);
+    }
     for (const { prefix, variable, pos } of found.templates) templates.push({ prefix, variable, pos, text });
     for (const { text: expression, calls } of found.dynamic) {
       if (!calls.some((call) => SEND_PATH.test(call))) continue;

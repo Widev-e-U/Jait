@@ -71,6 +71,28 @@ test('upstream protocols are not gateway WS frames, but client frames of the sam
   assert.equal(types.has('audio.done'), true);
 });
 
+test('provider events do not count as socket envelopes, while direct gateway sends do', () => {
+  const files = [
+    {
+      path: 'providers/acp-provider.ts',
+      text: 'this.emitEvent({ type: "turn.started" }); this.emitEvent({ type: "tool.output" });'
+        + 'this.emitEvent({ type: "session.completed" });',
+    },
+    {
+      path: 'routes/threads.ts',
+      text: 'function broadcastThreadEvent(event: "activity" | "status", payload: unknown) {'
+        + '  broadcastAll({ type: `thread.${event}`, payload }); }',
+    },
+  ];
+  assert.deepEqual([...nodeWsOutboundTypes(files)].sort(), ['thread.activity', 'thread.status']);
+
+  const providerSocket = {
+    path: 'providers/socket.ts',
+    text: 'broadcastToUser(userId, { type: "session.completed", payload });',
+  };
+  assert.equal(nodeWsOutboundTypes([...files, providerSocket]).has('session.completed'), true);
+});
+
 test('the generated WS inventory lists frames that are sent outside ws.ts', () => {
   const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   const outbound = new Set(
@@ -85,6 +107,9 @@ test('the generated WS inventory lists frames that are sent outside ws.ts', () =
   assert.equal(projectActivity?.status, 'native-tested');
   assert.equal(outbound.has('m.login.password'), false);
   assert.equal(outbound.has('conversation.item.create'), false);
+  for (const type of ['turn.started', 'tool.output', 'session.completed']) {
+    assert.equal(outbound.has(type), false, type);
+  }
 });
 
 test('mobile push payloads do not count as gateway WebSocket frames', () => {
