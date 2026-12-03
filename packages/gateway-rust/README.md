@@ -61,6 +61,11 @@ fields, owner-only listing, that a stranger can neither hear nor answer it, the 
 and that the secret never reaches the model. `chat_terminal_secret_prompt_raises_and_clears_a_session_wait_through_the_binary`
 checks the `secret` session wait and that cancelling the prompt interrupts the command.
 
+## ClawHub skill store and security workbench mounts — 2026-12-03
+
+- **ClawHub skill store** (`src/main.rs`, `src/integrations/clawhub.rs`, `src/integrations/skills/install.rs`): wired all 5 `/api/store/*` routes to `ClawHubClient`, `SkillRegistry`, and `SkillStore` over the user's private skills directory (`$JAIT_STATE_DIR/skills` or `$HOME/.jait/skills`) with a request-bound, origin-pinned `AuthenticatedStoreAuthority`. Production enforces `SsrfGuard::default()` (public HTTPS, no redirects/proxies, DNS pinning); an explicitly configured loopback `CLAWHUB_REGISTRY` is permitted for local testing while remaining pinned to loopback addresses. Tested in `tests/binary_store_routes.rs` (`store_routes_work_natively_through_the_binary`).
+- **Security workbench** (`src/assessments/native_engines.rs`, `src/runtime/channels_mount.rs`, `src/runtime/application.rs`): wired all 12 `/api/security/*` workbench routes to `SqliteWorkbenchStore`, native bounded `http`/`https`/`ssh`/`tls`/`nmap`/`telemetry` engines, local version inspection (`nmap`, `nuclei`, `trivy` without downloading), and `POST /api/security/monitors` via `SecurityWorkbenchTools` + `SchedulerService`. Tested in `tests/binary_security_workbench.rs` (`security_workbench_routes_work_natively_through_the_binary`), including issue-present -> fix -> verified-absent verification, baseline comparison, redacted report export, remediation plan, disposition decision, cancel, delete, and monitor scheduling.
+
 ## Chat completion notifications — 2026-12-03
 
 A web chat turn that finishes normally now publishes the reference's completion `notification`

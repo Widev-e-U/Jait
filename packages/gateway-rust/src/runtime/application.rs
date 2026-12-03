@@ -1261,9 +1261,15 @@ impl Application {
                     .router(),
             )
             .merge(
-                super::channels_mount::security_workbench_routes(&auth, &assessments, &config.project_root)
-                    .await
-                    .router(),
+                super::channels_mount::security_workbench_routes(
+                    &auth,
+                    &assessments,
+                    scheduler.clone(),
+                    &config.project_root,
+                )
+                .await
+                .map_err(std::io::Error::other)?
+                .router(),
             )
             .merge(
                 super::channels_mount::mcp_routes(

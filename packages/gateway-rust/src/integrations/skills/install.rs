@@ -154,6 +154,18 @@ pub struct Origin {
     pub installed_at: u64,
 }
 
+fn validate_origin_registry(registry_url: &str) -> SkillResult<()> {
+    let configured_loopback = std::env::var("CLAWHUB_REGISTRY")
+        .ok()
+        .is_some_and(|env| env.trim().trim_end_matches('/') == registry_url.trim_end_matches('/'));
+    if configured_loopback {
+        ClawHubClient::from_configured_registry(Some(registry_url))?;
+    } else {
+        ClawHubClient::new(Some(registry_url))?;
+    }
+    Ok(())
+}
+
 pub struct SkillStore {
     root: PathBuf,
     directory: Directory,
@@ -240,7 +252,7 @@ impl SkillStore {
         if version.is_empty() || version.len() > 256 || version.chars().any(char::is_control) {
             return Err("Invalid ClawHub version".into());
         }
-        ClawHubClient::new(Some(&registry_url))?;
+        validate_origin_registry(&registry_url)?;
         cancelled(cancel)?;
         authorize_install()?;
         if self.directory.exists(&slug).map_err(|e| e.to_string())? {
@@ -365,7 +377,7 @@ impl SkillStore {
         if origin.slug != slug || origin.version.is_empty() || origin.version.len() > 256 {
             return Err("ClawHub origin does not match installed skill".into());
         }
-        ClawHubClient::new(Some(&origin.registry))?;
+        validate_origin_registry(&origin.registry)?;
         cancelled(cancel)?;
         authority.authorize(SkillEffect::Uninstall {
             root: &self.root,

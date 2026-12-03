@@ -370,36 +370,131 @@ pub fn github_app_routes(
     Ok((routes, port_owner))
 }
 
-/// Security workbench on the shared assessment registry. No scanner engine is ported yet:
-/// the engine inventory is empty and every check run is refused as unavailable, so nothing
-/// is probed. History, comparison, decision and report endpoints work on the in-memory
-/// store. The monitor route is not mounted.
+/// Security workbench on the shared assessment registry, SQLite persistence,
+/// native bounded engines (`http`, `https`, `ssh`, `tls`, `nmap`, `telemetry`,
+/// and local engine version inspection), and scheduled monitor creation.
 pub async fn security_workbench_routes(
     auth: &crate::routes::auth::AuthState,
     assessments: &crate::assessments::service::AssessmentRegistry,
+    scheduler: crate::scheduler::service::SchedulerService,
     project_root: &std::path::Path,
-) -> crate::routes::security_workbench::SecurityWorkbenchRoutes {
-    use crate::assessments::workbench::{EngineError, WorkbenchOptions, WorkbenchRegistry};
-    let adapter: crate::assessments::workbench::CheckAdapter = std::sync::Arc::new(|_, _| {
-        Box::pin(async {
-            Err(EngineError::Unavailable(
-                "No security scanner engines are available in the Rust gateway yet".into(),
-            ))
-        })
-    });
+) -> Result<crate::routes::security_workbench::SecurityWorkbenchRoutes, String> {
+    use crate::assessments::{
+        native_engines::{engine_status, native_workbench_engines},
+        workbench::{EngineError, WorkbenchOptions, WorkbenchRegistry},
+        workbench_store::SqliteWorkbenchStore,
+    };
+    use crate::tools::{
+        core_io::HostError,
+        security_dispatch::{SecurityPort, SecurityService},
+        security_workbench_tools::SecurityWorkbenchTools,
+    };
+    let fallback_adapter: crate::assessments::workbench::CheckAdapter =
+        std::sync::Arc::new(|_, _| {
+            Box::pin(async { Err(EngineError::Failed("Engine dispatch unavailable".into())) })
+        });
     let engines: crate::assessments::workbench::EngineStatus =
-        std::sync::Arc::new(|_| Box::pin(async { Ok(serde_json::json!([])) }));
-    let registry = WorkbenchRegistry::new(
-        assessments.get().await,
-        WorkbenchOptions::new(adapter, engines),
-    );
-    crate::routes::security_workbench::SecurityWorkbenchRoutes {
+        std::sync::Arc::new(|abort| Box::pin(engine_status(abort)));
+    let mut options = WorkbenchOptions::new(fallback_adapter, engines);
+    options.engine_dispatch = Some(native_workbench_engines());
+    let registry = WorkbenchRegistry::new(assessments.get().await, options);
+    registry
+        .set_database(std::sync::Arc::new(SqliteWorkbenchStore::new(
+            auth.worker(),
+        )))
+        .await?;
+
+    let monitor_wb = registry.clone();
+    let monitor_assessments = assessments.clone();
+    let monitor_scheduler = scheduler;
+    let security_port: SecurityPort<()> =
+        std::sync::Arc::new(move |service, method, args, _signal, _ctx| {
+            let wb = monitor_wb.clone();
+            let assessments = monitor_assessments.clone();
+            let scheduler = monitor_scheduler.clone();
+            Box::pin(async move {
+                match (service, method) {
+                    (SecurityService::Workbench, "authorize") => {
+                        let input = args.first().cloned().unwrap_or(Value::Null);
+                        let owner = args.get(1).and_then(Value::as_str).unwrap_or("");
+                        let node = args.get(2).and_then(Value::as_str).unwrap_or("gateway");
+                        wb.get()
+                            .await
+                            .authorize(&input, owner, node)
+                            .await
+                            .map(|permit| permit.scope().clone())
+                            .map_err(HostError::Error)
+                    }
+                    (SecurityService::Assessment, "getScope") => {
+                        let id = args.first().and_then(Value::as_str).unwrap_or("");
+                        let owner = args.get(1).and_then(Value::as_str).unwrap_or("");
+                        assessments
+                            .get()
+                            .await
+                            .get_scope(id, owner)
+                            .await
+                            .map_err(HostError::Error)
+                    }
+                    (SecurityService::Scheduler, "create") => {
+                        let req: crate::scheduler::service::CreateJob =
+                            serde_json::from_value(args.first().cloned().unwrap_or(Value::Null))
+                                .map_err(|e| HostError::Error(e.to_string()))?;
+                        let job = scheduler.create(req).await.map_err(HostError::Error)?;
+                        serde_json::to_value(job).map_err(|e| HostError::Error(e.to_string()))
+                    }
+                    (SecurityService::Scheduler, "update") => {
+                        let id = args
+                            .first()
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned();
+                        let patch = args.get(1).cloned().unwrap_or(Value::Null);
+                        let owner = args.get(2).and_then(Value::as_str).map(str::to_owned);
+                        let job = scheduler
+                            .update(id, patch, owner)
+                            .await
+                            .map_err(HostError::Error)?;
+                        serde_json::to_value(job).map_err(|e| HostError::Error(e.to_string()))
+                    }
+                    (SecurityService::Scheduler, "get") => {
+                        let id = args
+                            .first()
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned();
+                        let owner = args.get(1).and_then(Value::as_str).map(str::to_owned);
+                        let job = scheduler.get(id, owner).await.map_err(HostError::Error)?;
+                        serde_json::to_value(job).map_err(|e| HostError::Error(e.to_string()))
+                    }
+                    _ => Err(HostError::Error(format!(
+                        "Unsupported security dispatch {}.{method}",
+                        service.name()
+                    ))),
+                }
+            })
+        });
+    let monitor_tools = std::sync::Arc::new(SecurityWorkbenchTools {
+        port: security_port,
+        clock: crate::time::default_clock(),
+        scheduler: true,
+    });
+    let monitor: crate::routes::security_workbench::MonitorRoutePort =
+        std::sync::Arc::new(move |input, ctx| {
+            let tools = monitor_tools.clone();
+            Box::pin(async move {
+                Ok(tools
+                    .execute("security.monitor.schedule", &input, &ctx)
+                    .await)
+            })
+        });
+
+    Ok(crate::routes::security_workbench::SecurityWorkbenchRoutes {
         auth: auth.clone(),
         service: crate::routes::security_workbench::registry_port(registry),
-        monitor: None,
+        monitor: Some(monitor),
         project_root: project_root.display().to_string(),
         request_id: std::sync::Arc::new(|| uuid::Uuid::new_v4().to_string()),
-    }
+    })
 }
 
 /// MCP caller resolution on the gateway's own bearer auth and origin policy. Anonymous

@@ -3282,6 +3282,176 @@
           "name": "agent_github_app_routes_and_intake_work_through_the_binary"
         }
       ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/store/skills",
+      "tests": [
+        {
+          "file": "tests/binary_store_routes.rs",
+          "name": "store_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/store/skills/:slug",
+      "tests": [
+        {
+          "file": "tests/binary_store_routes.rs",
+          "name": "store_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/store/skills/:slug/install",
+      "tests": [
+        {
+          "file": "tests/binary_store_routes.rs",
+          "name": "store_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/store/skills/:slug",
+      "tests": [
+        {
+          "file": "tests/binary_store_routes.rs",
+          "name": "store_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/store/packages",
+      "tests": [
+        {
+          "file": "tests/binary_store_routes.rs",
+          "name": "store_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/security/workbench",
+      "tests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/security/comparisons",
+      "tests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/security/engines",
+      "tests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/security/checks",
+      "tests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/security/checks/:id",
+      "tests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/security/checks/:id",
+      "tests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/security/checks/:id/cancel",
+      "tests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/security/checks/:id/report",
+      "tests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/security/findings/:id/plan",
+      "tests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/security/findings/:id/verify",
+      "tests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/security/findings/:id/decision",
+      "tests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/security/monitors",
+      "tests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        }
+      ]
     }
   ],
   "ws": [

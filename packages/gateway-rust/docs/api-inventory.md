@@ -7,14 +7,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 471,
-  "mounted-fail-closed": 105,
-  "native-tested": 319,
+  "mounted-fail-closed": 88,
+  "native-tested": 336,
   "missing": 33,
   "mounted-incomplete": 14,
-  "nativeRouteReferencePct": 67.7,
-  "nativeTested": 436,
+  "nativeRouteReferencePct": 71.3,
+  "nativeTested": 453,
   "nativeTestedDenominator": 654,
-  "nativeTestedPct": 66.67,
+  "nativeTestedPct": 69.27,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -29,9 +29,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 27,
   "httpRustStatus": {
-    "native-tested": 319,
+    "native-tested": 336,
     "native-untested": 0,
-    "missing": 152
+    "missing": 135
   },
   "wsRustStatus": {
     "native-tested": 110,
@@ -80,9 +80,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | DELETE | `/api/repo-proposals/:id` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` | routes/repo-proposals.ts |
 | DELETE | `/api/repos/:id` | native-tested | native-tested | `tests/binary_repos.rs::repository_crud_and_strategy_are_owned_through_the_binary` | routes/repositories.ts |
 | DELETE | `/api/secrets/:id` | native-tested | native-tested | `tests/binary_secrets_routes.rs::secrets_routes_through_the_binary` | routes/secrets.ts |
-| DELETE | `/api/security/checks/:id` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
+| DELETE | `/api/security/checks/:id` | native-tested | native-tested | `tests/binary_security_workbench.rs::security_workbench_routes_work_natively_through_the_binary` | routes/security-workbench.ts |
 | DELETE | `/api/sessions/:id` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/sessions.ts |
-| DELETE | `/api/store/skills/:slug` | missing | mounted-fail-closed |  | routes/store.ts |
+| DELETE | `/api/store/skills/:slug` | native-tested | native-tested | `tests/binary_store_routes.rs::store_routes_work_natively_through_the_binary` | routes/store.ts |
 | DELETE | `/api/terminals/:id` | native-tested | native-tested | `tests/binary_terminal.rs::explicit_gateway_terminal_is_local_and_remote_ids_are_denied` | routes/terminals.ts |
 | DELETE | `/api/threads/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | DELETE | `/mcp` | native-tested | native-tested | `tests/binary_misc_routes.rs::mcp_event_streams_route_requests_only_to_the_open_owner_connection` | routes/mcp-server.ts |
@@ -210,11 +210,11 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/secrets/requests` | native-tested | native-tested | `tests/binary_secrets_routes.rs::secrets_routes_through_the_binary` | routes/secrets.ts |
 | GET | `/api/security/assessments` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-assessments.ts |
 | GET | `/api/security/assessments/:id` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-assessments.ts |
-| GET | `/api/security/checks/:id` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
-| GET | `/api/security/checks/:id/report` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
-| GET | `/api/security/engines` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
-| GET | `/api/security/findings/:id/plan` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
-| GET | `/api/security/workbench` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
+| GET | `/api/security/checks/:id` | native-tested | native-tested | `tests/binary_security_workbench.rs::security_workbench_routes_work_natively_through_the_binary` | routes/security-workbench.ts |
+| GET | `/api/security/checks/:id/report` | native-tested | native-tested | `tests/binary_security_workbench.rs::security_workbench_routes_work_natively_through_the_binary` | routes/security-workbench.ts |
+| GET | `/api/security/engines` | native-tested | native-tested | `tests/binary_security_workbench.rs::security_workbench_routes_work_natively_through_the_binary` | routes/security-workbench.ts |
+| GET | `/api/security/findings/:id/plan` | native-tested | native-tested | `tests/binary_security_workbench.rs::security_workbench_routes_work_natively_through_the_binary` | routes/security-workbench.ts |
+| GET | `/api/security/workbench` | native-tested | native-tested | `tests/binary_security_workbench.rs::security_workbench_routes_work_natively_through_the_binary` | routes/security-workbench.ts |
 | GET | `/api/sessions` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/sessions.ts |
 | GET | `/api/sessions/:id` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/sessions.ts |
 | GET | `/api/sessions/:sessionId/events` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/chat.ts |
@@ -232,9 +232,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/sessions/streaming` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/chat.ts |
 | GET | `/api/sessions/unread-count` | native-tested | native-tested | `tests/session_unread_count.rs::unread_count_is_owner_scoped_and_clears_when_viewed` | routes/sessions.ts |
 | GET | `/api/skills` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary` | routes/skills.ts |
-| GET | `/api/store/packages` | missing | mounted-fail-closed |  | routes/store.ts |
-| GET | `/api/store/skills` | missing | mounted-fail-closed |  | routes/store.ts |
-| GET | `/api/store/skills/:slug` | missing | mounted-fail-closed |  | routes/store.ts |
+| GET | `/api/store/packages` | native-tested | native-tested | `tests/binary_store_routes.rs::store_routes_work_natively_through_the_binary` | routes/store.ts |
+| GET | `/api/store/skills` | native-tested | native-tested | `tests/binary_store_routes.rs::store_routes_work_natively_through_the_binary` | routes/store.ts |
+| GET | `/api/store/skills/:slug` | native-tested | native-tested | `tests/binary_store_routes.rs::store_routes_work_natively_through_the_binary` | routes/store.ts |
 | GET | `/api/surfaces` | native-tested | native-tested | `tests/binary_terminals_routes.rs::terminal_routes_through_the_binary` | routes/terminals.ts |
 | GET | `/api/team-rooms` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages` | routes/team-chat.ts |
 | GET | `/api/team-rooms/:id` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages` | routes/team-chat.ts |
@@ -455,12 +455,12 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/secrets/requests/:id/submit` | native-tested | native-tested | `tests/secret_input_requests.rs::secret_prompts_are_answered_and_cancelled_by_their_owner_only` | routes/secrets.ts |
 | POST | `/api/security/assessments` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-assessments.ts |
 | POST | `/api/security/assessments/:id/cancel` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-assessments.ts |
-| POST | `/api/security/checks` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
-| POST | `/api/security/checks/:id/cancel` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
-| POST | `/api/security/comparisons` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
-| POST | `/api/security/findings/:id/decision` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
-| POST | `/api/security/findings/:id/verify` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
-| POST | `/api/security/monitors` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
+| POST | `/api/security/checks` | native-tested | native-tested | `tests/binary_security_workbench.rs::security_workbench_routes_work_natively_through_the_binary` | routes/security-workbench.ts |
+| POST | `/api/security/checks/:id/cancel` | native-tested | native-tested | `tests/binary_security_workbench.rs::security_workbench_routes_work_natively_through_the_binary` | routes/security-workbench.ts |
+| POST | `/api/security/comparisons` | native-tested | native-tested | `tests/binary_security_workbench.rs::security_workbench_routes_work_natively_through_the_binary` | routes/security-workbench.ts |
+| POST | `/api/security/findings/:id/decision` | native-tested | native-tested | `tests/binary_security_workbench.rs::security_workbench_routes_work_natively_through_the_binary` | routes/security-workbench.ts |
+| POST | `/api/security/findings/:id/verify` | native-tested | native-tested | `tests/binary_security_workbench.rs::security_workbench_routes_work_natively_through_the_binary` | routes/security-workbench.ts |
+| POST | `/api/security/monitors` | native-tested | native-tested | `tests/binary_security_workbench.rs::security_workbench_routes_work_natively_through_the_binary` | routes/security-workbench.ts |
 | POST | `/api/security/scopes` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-assessments.ts |
 | POST | `/api/sessions` | native-tested | native-tested | `tests/binary_tool_policy.rs::direct_execution_tracks_live_disabled_tool_settings` | routes/sessions.ts |
 | POST | `/api/sessions/:sessionId/approve` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/chat.ts |
@@ -477,7 +477,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/sessions/:sessionId/steer` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/chat.ts |
 | POST | `/api/sessions/:id/viewed` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/sessions.ts |
 | POST | `/api/skills/:id/install-tool` | missing | mounted-fail-closed |  | routes/skills.ts |
-| POST | `/api/store/skills/:slug/install` | missing | mounted-fail-closed |  | routes/store.ts |
+| POST | `/api/store/skills/:slug/install` | native-tested | native-tested | `tests/binary_store_routes.rs::store_routes_work_natively_through_the_binary` | routes/store.ts |
 | POST | `/api/team-rooms` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages` | routes/team-chat.ts |
 | POST | `/api/team-rooms/:id/messages` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages` | routes/team-chat.ts |
 | POST | `/api/terminals` | native-tested | native-tested | `tests/binary_terminal.rs::explicit_gateway_terminal_is_local_and_remote_ids_are_denied` | routes/terminals.ts |
@@ -534,7 +534,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `meetingJobs` (service) — native-tested; Rust keyword hint present; Node: routes/meeting-recordings.ts:44 jobs.start; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary
 - `planRunRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: server.ts:424 orchestration.recoverAfterRestart; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary
 - `teamChatRecovery` (service) — missing; Rust keyword hint absent; Node: routes/team-chat.ts:139 service.recover
-- `chatLoopRecovery` (service) — missing; Rust keyword hint absent; Node: routes/chat.ts:2977 wakeLoop
+- `chatLoopRecovery` (service) — missing; Rust keyword hint absent; Node: routes/chat.ts:2997 wakeLoop
 - `threadReviewSync` (service) — missing; Rust keyword hint present; Node: index.ts:889 threadReviewSync.start, services/thread-review-sync.ts:37 setInterval
 - `wsHub` (service) — native-tested; Rust keyword hint present; Node: index.ts:1561 ws.start, ws.ts:273 setInterval; Rust: runtime/application.rs; tests: tests/binary_ws_messages.rs::hub_heartbeat_pings_idle_sockets_through_the_binary
 - `databaseRetention` (service) — missing; Rust keyword hint present; Node: index.ts:1583 databaseRetention.start, services/database-retention.ts:623 setTimeout
@@ -567,12 +567,12 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `routes/plan-runs-crash.fixture.ts|(top level)` — routes/plan-runs-crash.fixture.ts:40 setInterval — test-only child process stays alive until the restart regression kills it
 - `channels/telegram/connector.ts|TelegramConnector.startTyping` — channels/telegram/connector.ts:578 setInterval — typing indicator while one chat reply is pending
 - `routes/browser-devtools.ts|registerBrowserDevToolsRoutes.upgrade` — routes/browser-devtools.ts:133 setInterval — validity check on one devtools transport, cleared with that transport
-- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:4623 setInterval, routes/chat.ts:6651 setInterval, routes/chat.ts:6765 setInterval, routes/chat.ts:6773 setInterval, routes/chat.ts:6861 setInterval, routes/chat.ts:6895 setInterval, routes/chat.ts:6958 setInterval, routes/chat.ts:6985 setInterval — per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close
+- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:4643 setInterval, routes/chat.ts:6671 setInterval, routes/chat.ts:6785 setInterval, routes/chat.ts:6793 setInterval, routes/chat.ts:6881 setInterval, routes/chat.ts:6915 setInterval, routes/chat.ts:6978 setInterval, routes/chat.ts:7005 setInterval — per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close
 - `routes/mcp-server.ts|registerMcpRoutes` — routes/mcp-server.ts:469 setInterval, routes/mcp-server.ts:590 setInterval — keepalive on one MCP connection
 - `tools/browser-handoff.ts|createBrowserHandoffTool.wait` — tools/browser-handoff.ts:25 setInterval — poll inside one browser handoff tool call
 - `tools/terminal-tools.ts|executeInTerminal` — tools/terminal-tools.ts:1029 setInterval — poll inside one terminal tool execution
 - `evaluation/agent-eval.ts|runEvaluation` — evaluation/agent-eval.ts:363 while (!options.signal?.aborted) — isolated evaluation runner cancelled by the evaluation job
-- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:5415 while (!streamAbort.signal.aborted && !sessionError) — bridge for one SSE response, cancelled on disconnect
+- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:5435 while (!streamAbort.signal.aborted && !sessionError) — bridge for one SSE response, cancelled on disconnect
 - `routes/team-chat.ts|registerTeamChatRoutes` — routes/team-chat.ts:60 while (!service.isClosed()) — SSE loop scoped to one request and closed with the connection
 - `tools/thread-tools.ts|createThreadControlTool.waitForThreadCompletion` — tools/thread-tools.ts:417 while (!context.signal?.aborted) — waits for one thread tool call, bounded by deadline and cancellation
 - `index.ts|listenWithRetryOnConflict` — index.ts:154 for (;;) — startup bind retry, bounded by maxWaitMs
