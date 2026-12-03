@@ -2818,7 +2818,10 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
           <DelegatedTooltip containerRef={editableRef} side="bottom" />
         </div>
         {isMessenger && (
-          <div className="flex max-w-[60%] shrink-0 items-center justify-end gap-0.5 pb-0.5">
+          <div className={cn(
+            'flex shrink-0 items-center justify-end gap-0.5 pb-0.5',
+            voiceRecording ? 'max-w-[70%]' : 'max-w-[60%]',
+          )}>
             {composerTrailingControls}
           </div>
         )}
