@@ -3823,16 +3823,6 @@
     },
     {
       "direction": "server-to-client-candidate",
-      "type": "fs.browse-response",
-      "tests": [
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
-        }
-      ]
-    },
-    {
-      "direction": "server-to-client-candidate",
       "type": "fs.node-disconnected",
       "tests": [
         {
@@ -3853,51 +3843,11 @@
     },
     {
       "direction": "server-to-client-candidate",
-      "type": "fs.op-response",
-      "tests": [
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
-        }
-      ]
-    },
-    {
-      "direction": "server-to-client-candidate",
-      "type": "fs.register-node",
-      "tests": [
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
-        }
-      ]
-    },
-    {
-      "direction": "server-to-client-candidate",
-      "type": "fs.roots-response",
-      "tests": [
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
-        }
-      ]
-    },
-    {
-      "direction": "server-to-client-candidate",
       "type": "node.disconnected",
       "tests": [
         {
           "file": "tests/binary_node_credentials.rs",
           "name": "credential_issuance_and_revocation_are_owner_scoped"
-        }
-      ]
-    },
-    {
-      "direction": "server-to-client-candidate",
-      "type": "node.hello",
-      "tests": [
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
         }
       ]
     },
@@ -4003,16 +3953,6 @@
           "file": "tests/binary_ws_messages.rs",
           "name": "terminal_controls_are_owner_scoped_through_the_binary"
         },
-        {
-          "file": "tests/binary_ws_messages.rs",
-          "name": "terminal_subscribe_replays_buffered_output_in_stream_order"
-        }
-      ]
-    },
-    {
-      "direction": "server-to-client-candidate",
-      "type": "terminal.exit",
-      "tests": [
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "terminal_subscribe_replays_buffered_output_in_stream_order"

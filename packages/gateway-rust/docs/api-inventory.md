@@ -12,14 +12,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "missing": 33,
   "mounted-incomplete": 14,
   "nativeRouteReferencePct": 64.8,
-  "nativeTested": 422,
-  "nativeTestedDenominator": 666,
-  "nativeTestedPct": 63.36,
-  "wsTotal": 161,
+  "nativeTested": 416,
+  "nativeTestedDenominator": 656,
+  "nativeTestedPct": 63.41,
+  "wsTotal": 151,
   "wsUpgrades": 6,
   "wsInbound": 45,
-  "wsOutboundCandidates": 110,
-  "wsWithoutDirectionalRustReference": 54,
+  "wsOutboundCandidates": 100,
+  "wsWithoutDirectionalRustReference": 48,
   "clientPathCandidates": 267,
   "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 18,
@@ -34,9 +34,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 166
   },
   "wsRustStatus": {
-    "native-tested": 111,
+    "native-tested": 105,
     "native-untested": 5,
-    "missing": 45
+    "missing": 41
   },
   "serviceRustStatus": {
     "native-tested": 6,
@@ -1020,26 +1020,20 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `conversation.item.truncate` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
 - server-to-client-candidate: `error` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`
 - server-to-client-candidate: `fs.browse-request` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
-- server-to-client-candidate: `fs.browse-response` — native-tested — `tests/binary_node_credentials.rs::outbound_primary_link_reconnects_with_saved_credential_after_registration`
 - server-to-client-candidate: `fs.changes` — missing — no binary test
 - server-to-client-candidate: `fs.node-disconnected` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - server-to-client-candidate: `fs.node-registered` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - server-to-client-candidate: `fs.op-request` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
-- server-to-client-candidate: `fs.op-response` — native-tested — `tests/binary_node_credentials.rs::outbound_primary_link_reconnects_with_saved_credential_after_registration`
-- server-to-client-candidate: `fs.register-node` — native-tested — `tests/binary_node_credentials.rs::outbound_primary_link_reconnects_with_saved_credential_after_registration`
 - server-to-client-candidate: `fs.roots-request` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
-- server-to-client-candidate: `fs.roots-response` — native-tested — `tests/binary_node_credentials.rs::outbound_primary_link_reconnects_with_saved_credential_after_registration`
 - server-to-client-candidate: `message.complete` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
 - server-to-client-candidate: `message.delta` — missing — no binary test — clientOnly
 - server-to-client-candidate: `message.started` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
 - server-to-client-candidate: `messenger.request` — native-untested — no binary test
 - server-to-client-candidate: `node.credential` — missing — no binary test
 - server-to-client-candidate: `node.disconnected` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
-- server-to-client-candidate: `node.hello` — native-tested — `tests/binary_node_credentials.rs::outbound_primary_link_reconnects_with_saved_credential_after_registration`
 - server-to-client-candidate: `node.registration` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - server-to-client-candidate: `node.registry` — native-tested — `tests/binary_ws_messages.rs::paired_node_hello_reserves_names_and_fences_replacement_teardown`
 - server-to-client-candidate: `node.update-request` — native-tested — `tests/binary_ws_messages.rs::node_update_apply_checks_authority_and_correlates_replies_through_the_binary`
-- server-to-client-candidate: `node.update-response` — missing — no binary test
 - server-to-client-candidate: `node.updated` — native-tested — `tests/binary_ws_messages.rs::paired_node_hello_reserves_names_and_fences_replacement_teardown`
 - server-to-client-candidate: `nodes.permissions` — native-tested — `tests/binary_ws_messages.rs::node_grants_over_ws_are_owner_scoped_through_the_binary`
 - server-to-client-candidate: `notification` — native-tested — `tests/binary_thread_turns.rs::completed_chat_turn_notifies_and_notification_read_clears_it_through_the_binary`
@@ -1083,9 +1077,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `surface.registry` — native-tested — `tests/binary_ws_messages.rs::surface_registry_snapshot_lists_only_owned_live_surfaces`
 - server-to-client-candidate: `surface.updated` — native-tested — `tests/binary_ws_messages.rs::surface_lifecycle_events_reach_only_the_owner_through_the_binary`
 - server-to-client-candidate: `terminal.execution` — native-tested — `tests/binary_thread_turns.rs::chat_terminal_run_uses_a_session_terminal_and_announces_executions_through_the_binary`
-- server-to-client-candidate: `terminal.exit` — native-tested — `tests/binary_ws_messages.rs::terminal_subscribe_replays_buffered_output_in_stream_order`
 - server-to-client-candidate: `terminal.op-request` — missing — no binary test
-- server-to-client-candidate: `terminal.op-response` — missing — no binary test
 - server-to-client-candidate: `terminal.output` — native-tested — `tests/binary_ws_messages.rs::terminal_controls_are_owner_scoped_through_the_binary`, `tests/binary_ws_messages.rs::terminal_subscribe_replays_buffered_output_in_stream_order`
 - server-to-client-candidate: `thread.activity` — native-tested — `tests/binary_thread_turns.rs::thread_activity_reaches_only_the_owner_in_the_route_order`
 - server-to-client-candidate: `thread.created` — native-tested — `tests/binary_ws_messages.rs::thread_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`
@@ -1094,10 +1086,8 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `thread.updated` — native-tested — `tests/binary_ws_messages.rs::thread_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`, `tests/binary_ws_messages.rs::thread_registry_reconnect_snapshot_is_bounded_and_owner_scoped`
 - server-to-client-candidate: `tool_call` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
 - server-to-client-candidate: `tool.approval-required` — native-tested — `tests/binary_thread_turns.rs::acp_thread_saves_approval_before_consent_and_fences_stopped_requests`
-- server-to-client-candidate: `tool.background-complete` — missing — no binary test
 - server-to-client-candidate: `tool.call` — missing — no binary test — clientOnly
 - server-to-client-candidate: `tool.op-request` — missing — no binary test
-- server-to-client-candidate: `tool.op-response` — missing — no binary test
 - server-to-client-candidate: `tool.output` — native-untested — no binary test
 - server-to-client-candidate: `tool.result` — native-tested — `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`
 - server-to-client-candidate: `tool.start` — native-tested — `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`

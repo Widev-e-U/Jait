@@ -6,14 +6,14 @@
     "missing": 33,
     "mounted-incomplete": 14,
     "nativeRouteReferencePct": 64.8,
-    "nativeTested": 422,
-    "nativeTestedDenominator": 666,
-    "nativeTestedPct": 63.36,
-    "wsTotal": 161,
+    "nativeTested": 416,
+    "nativeTestedDenominator": 656,
+    "nativeTestedPct": 63.41,
+    "wsTotal": 151,
     "wsUpgrades": 6,
     "wsInbound": 45,
-    "wsOutboundCandidates": 110,
-    "wsWithoutDirectionalRustReference": 54,
+    "wsOutboundCandidates": 100,
+    "wsWithoutDirectionalRustReference": 48,
     "clientPathCandidates": 267,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 18,
@@ -28,9 +28,9 @@
       "missing": 166
     },
     "wsRustStatus": {
-      "native-tested": 111,
+      "native-tested": 105,
       "native-untested": 5,
-      "missing": 45
+      "missing": 41
     },
     "serviceRustStatus": {
       "native-tested": 6,
@@ -8069,19 +8069,6 @@
       "rustStatus": "native-tested"
     },
     {
-      "type": "fs.browse-response",
-      "direction": "server-to-client-candidate",
-      "rustReference": true,
-      "status": "native-tested",
-      "binaryTests": [
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
-        }
-      ],
-      "rustStatus": "native-tested"
-    },
-    {
       "type": "fs.changes",
       "direction": "server-to-client-candidate",
       "rustReference": false,
@@ -8129,32 +8116,6 @@
       "rustStatus": "native-tested"
     },
     {
-      "type": "fs.op-response",
-      "direction": "server-to-client-candidate",
-      "rustReference": true,
-      "status": "native-tested",
-      "binaryTests": [
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
-        }
-      ],
-      "rustStatus": "native-tested"
-    },
-    {
-      "type": "fs.register-node",
-      "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "native-tested",
-      "binaryTests": [
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
-        }
-      ],
-      "rustStatus": "native-tested"
-    },
-    {
       "type": "fs.roots-request",
       "direction": "server-to-client-candidate",
       "rustReference": true,
@@ -8163,19 +8124,6 @@
         {
           "file": "tests/binary_node_credentials.rs",
           "name": "credential_issuance_and_revocation_are_owner_scoped"
-        }
-      ],
-      "rustStatus": "native-tested"
-    },
-    {
-      "type": "fs.roots-response",
-      "direction": "server-to-client-candidate",
-      "rustReference": true,
-      "status": "native-tested",
-      "binaryTests": [
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
         }
       ],
       "rustStatus": "native-tested"
@@ -8248,19 +8196,6 @@
       "rustStatus": "native-tested"
     },
     {
-      "type": "node.hello",
-      "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "native-tested",
-      "binaryTests": [
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
-        }
-      ],
-      "rustStatus": "native-tested"
-    },
-    {
       "type": "node.registration",
       "direction": "server-to-client-candidate",
       "rustReference": true,
@@ -8298,14 +8233,6 @@
         }
       ],
       "rustStatus": "native-tested"
-    },
-    {
-      "type": "node.update-response",
-      "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
     },
     {
       "type": "node.updated",
@@ -8813,28 +8740,7 @@
       "rustStatus": "native-tested"
     },
     {
-      "type": "terminal.exit",
-      "direction": "server-to-client-candidate",
-      "rustReference": true,
-      "status": "native-tested",
-      "binaryTests": [
-        {
-          "file": "tests/binary_ws_messages.rs",
-          "name": "terminal_subscribe_replays_buffered_output_in_stream_order"
-        }
-      ],
-      "rustStatus": "native-tested"
-    },
-    {
       "type": "terminal.op-request",
-      "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
-    },
-    {
-      "type": "terminal.op-response",
       "direction": "server-to-client-candidate",
       "rustReference": false,
       "status": "missing",
@@ -8954,14 +8860,6 @@
       "rustStatus": "native-tested"
     },
     {
-      "type": "tool.background-complete",
-      "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
-    },
-    {
       "type": "tool.call",
       "direction": "server-to-client-candidate",
       "rustReference": false,
@@ -8975,14 +8873,6 @@
     },
     {
       "type": "tool.op-request",
-      "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
-    },
-    {
-      "type": "tool.op-response",
       "direction": "server-to-client-candidate",
       "rustReference": false,
       "status": "missing",

@@ -165,9 +165,25 @@ test('the inventory requires gateway senders for frames received by the Rust pri
   }
 });
 
+test('the inventory lists paired-node frames in their actual direction', () => {
+  const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
+  const directionsFor = (type) => inventory.ws.filter((row) => row.type === type).map((row) => row.direction);
+  for (const type of [
+    'node.hello', 'node.update-response', 'fs.register-node', 'fs.browse-response',
+    'fs.roots-response', 'fs.op-response', 'terminal.op-response', 'terminal.exit',
+    'tool.op-response', 'tool.background-complete',
+  ]) {
+    assert.deepEqual(directionsFor(type), ['client-to-server-candidate'], type);
+  }
+  assert.deepEqual(directionsFor('terminal.output'), ['client-to-server-candidate', 'server-to-client-candidate']);
+  for (const type of ['terminal.op-request', 'tool.op-request']) {
+    assert.deepEqual(directionsFor(type), ['server-to-client-candidate'], type);
+  }
+});
+
 test('a direct Rust dispatch guard establishes inbound evidence only', () => {
   const nodeHub = 'switch (msg.type) { case "node.hello": break; }';
-  const nodeFiles = [{ path: 'services/primary-link.ts', text: 'send({ type: "node.hello" });' }];
+  const nodeFiles = [{ path: 'ws.ts', text: 'send({ type: "node.hello" });' }];
   const guard = 'if current && kind == Some("node.hello") { handle_hello(); }';
   const rust = { ws: guard, all: guard };
   const lookup = (entries, direction) => entries.find((entry) => entry.type === 'node.hello' && entry.direction === `${direction}-candidate`);
