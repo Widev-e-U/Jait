@@ -5,10 +5,11 @@
 //! escape and denied-name policy), then goes through `ScopedFileRoot` (openat2 beneath the project
 //! root, no symlinks), so the model cannot leave the project or reach denied entries such as
 //! `.ssh`. `file.read` needs no consent; `file.write` creates or replaces a file, creating missing
-//! parent directories, and `terminal.run` runs a one-shot command in the project root; both wait
-//! for approval on the shared `ConsentManager` (served at /api/consent).
+//! parent directories, and `terminal.run` runs a command in the session's terminal (see
+//! `chat_terminal`), or as a one-shot in the project root where no terminal runtime is wired; both
+//! wait for approval on the shared `ConsentManager` (served at /api/consent).
 //! `file.list` needs no consent; `file.patch` replaces the first match in an existing file and
-//! waits for approval like `file.write`. Persistent-terminal tools are not mounted.
+//! waits for approval like `file.write`. Background and sudo commands are refused.
 use super::chat_turn::TurnTool;
 use crate::{
     contracts::bounded_json::Utf16Text,
@@ -171,11 +172,13 @@ impl Drop for ProcessGroupGuard {
     }
 }
 
-/// One-shot `sh -c` in the project root: bounded output, hard timeout, and cancellation through
-/// the effect token. There is no persistent terminal behind the chat tool, so a command that
-/// is cancelled or outlives its timeout is stopped with its process group.
-fn terminal_port() -> JaitPort<Ctx> {
-    Arc::new(|method, args, ctx| {
+/// Runs a chat command in the session's terminal when the gateway has a terminal runtime, so the
+/// owner sees it live. Without one it is a one-shot `sh -c` in the project root: bounded output,
+/// hard timeout, and cancellation through the effect token. Either way a command that is
+/// cancelled or outlives its timeout is stopped.
+fn terminal_port(terminals: Option<super::chat_terminal::ChatTerminals>) -> JaitPort<Ctx> {
+    Arc::new(move |method, args, ctx| {
+        let terminals = terminals.clone();
         Box::pin(async move {
             if method != "terminalRun" {
                 return Err(HostError::Error("Operation is not available".into()));
@@ -190,6 +193,14 @@ fn terminal_port() -> JaitPort<Ctx> {
             let timeout = std::time::Duration::from_millis(
                 spec["timeoutMs"].as_u64().unwrap_or(60_000).min(120_000),
             );
+            if let Some(terminals) = terminals {
+                let preferred = spec["terminalId"].as_str().filter(|id| !id.is_empty());
+                return terminals
+                    .run(ctx.capabilities.execution(), &command, preferred, timeout)
+                    .await
+                    .map(Some)
+                    .map_err(HostError::Error);
+            }
             let root = ctx.capabilities.execution().project_root.clone();
             let cancellation = ctx.capabilities.execution().cancellation.clone();
             let mut process = tokio::process::Command::new("sh");
@@ -356,6 +367,25 @@ pub fn project_tools_with_policy(
     questions: Option<crate::services::input_requests::UserQuestionService>,
     disabled_tools: HashSet<String>,
 ) -> Result<(Vec<TurnTool>, Arc<ConsentAwareExecutor>), String> {
+    project_tools_with_terminals(
+        user_id,
+        session_id,
+        consent,
+        questions,
+        disabled_tools,
+        None,
+    )
+}
+
+/// The project tools, with `terminal.run` in the session's terminal when `terminals` is set.
+pub(crate) fn project_tools_with_terminals(
+    user_id: &str,
+    session_id: &str,
+    consent: ConsentManager,
+    questions: Option<crate::services::input_requests::UserQuestionService>,
+    disabled_tools: HashSet<String>,
+    terminals: Option<super::chat_terminal::ChatTerminals>,
+) -> Result<(Vec<TurnTool>, Arc<ConsentAwareExecutor>), String> {
     let read_definition = metadata("read")
         .ok_or("file.read definition missing")?
         .clone();
@@ -422,7 +452,7 @@ pub fn project_tools_with_policy(
                     patch_definition,
                     execute_port(Rc::new(create_file_patch_tool(host_port()))),
                 );
-                let terminal = Rc::new(TerminalTools::new(terminal_port()));
+                let terminal = Rc::new(TerminalTools::new(terminal_port(terminals)));
                 registry.register(
                     terminal_definition_for_registry,
                     Rc::new(move |_definition, input, ctx| {

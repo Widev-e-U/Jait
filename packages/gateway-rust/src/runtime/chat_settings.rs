@@ -3,7 +3,8 @@
 //! Credentials come only from the user's stored `api_keys` (never from the environment or the
 //! request), and the model is exactly the one the user selected: a turn without a selected model
 //! fails instead of falling back to a backend default. The turn mounts the project tools in chat_tools
-//! (file read, list and patch, and one-shot terminal commands); writes and commands wait for consent.
+//! (file read, list and patch, and commands in the session's terminal); writes and commands wait
+//! for consent.
 //!
 //! A request may name a model, an effort or a registered provider. Each choice is checked against
 //! this owner's configuration, and a choice that cannot be honored is refused, never replaced.
@@ -52,9 +53,20 @@ pub struct SettingsChatFactory {
     questions: Option<crate::services::input_requests::UserQuestionService>,
     providers: Option<ProviderRegistry>,
     acp_definitions: Vec<AcpDefinition>,
+    terminals: Option<super::chat_terminal::ChatTerminals>,
 }
 
 impl SettingsChatFactory {
+    /// Run `terminal.run` in the session's terminal instead of a hidden one-shot shell. `None`
+    /// keeps the one-shot runner, for builds without a local terminal runtime.
+    pub(crate) fn with_terminals(
+        mut self,
+        terminals: Option<super::chat_terminal::ChatTerminals>,
+    ) -> Self {
+        self.terminals = terminals;
+        self
+    }
+
     /// `consent` is the queue the consent routes serve, so approvals reach waiting tool calls.
     pub fn new(auth: AuthState, consent: ConsentManager, project_root: std::path::PathBuf) -> Self {
         Self {
@@ -65,6 +77,7 @@ impl SettingsChatFactory {
             questions: None,
             providers: None,
             acp_definitions: Vec::new(),
+            terminals: None,
         }
     }
 
@@ -127,12 +140,13 @@ impl SettingsChatFactory {
             .map(std::path::PathBuf::from)
             .filter(|p| p.is_absolute())
             .unwrap_or_else(|| self.project_root.clone());
-        let (tools, mut executor) = super::chat_tools::project_tools_with_policy(
+        let (tools, mut executor) = super::chat_tools::project_tools_with_terminals(
             &user.id,
             &session.id,
             self.consent.clone(),
             self.questions.clone(),
             disabled_tools,
+            self.terminals.clone(),
         )?;
         super::chat_tools::enforce_session_authority(
             &mut executor,
@@ -273,12 +287,13 @@ impl ChatFactory for SettingsChatFactory {
                     PrepareError::from(error)
                 }
             })?;
-            let (tools, mut executor) = super::chat_tools::project_tools_with_policy(
+            let (tools, mut executor) = super::chat_tools::project_tools_with_terminals(
                 &user.id,
                 &session.id,
                 self.consent.clone(),
                 self.questions.clone(),
                 disabled_tools,
+                self.terminals.clone(),
             )?;
             super::chat_tools::enforce_session_authority(
                 &mut executor,

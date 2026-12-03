@@ -965,6 +965,9 @@ pub struct WsHubConfig {
     /// unset the reads are ignored and the two mutations are denied, as the reference does
     /// without `canAccessNode`.
     pub nodes: Option<Arc<dyn WsNodeControl>>,
+    /// Told `(userId, state)` after `notification.read` cleared a completion notification,
+    /// like the reference's `onChatNotificationRead` (mobile push dismissal).
+    pub chat_notification_read: Option<Arc<dyn Fn(String, Value) + Send + Sync>>,
 }
 
 /// Terminal input over the socket. Implementations must refuse terminals the user does
@@ -1171,6 +1174,7 @@ impl Default for WsHubConfig {
             terminal_replay: None,
             surfaces: None,
             nodes: None,
+            chat_notification_read: None,
         }
     }
 }
@@ -3111,6 +3115,121 @@ fn error_message(session_id: Option<&str>, message: &str) -> Value {
     )
 }
 
+/// The authenticated user and connection generation of a client whose credential is current.
+fn current_identity(hub: &WsHub, client_id: &str) -> Option<(String, u64)> {
+    let inner = hub.inner.lock().expect("hub state");
+    inner.clients.get(client_id).and_then(|client| {
+        if WsHub::credential_current(client) {
+            client.user_id.clone().map(|user| (user, client.generation))
+        } else {
+            None
+        }
+    })
+}
+
+/// Queue `value` for `client_id` only while it is still the same authenticated connection.
+fn send_to_identity(
+    hub: &WsHub,
+    client_id: &str,
+    user: &str,
+    generation: u64,
+    value: Value,
+    scope: DeliveryScope,
+) {
+    let mut inner = hub.inner.lock().expect("hub state");
+    if let Some(client) = inner.clients.get_mut(client_id)
+        && client.generation == generation
+        && WsHub::credential_current(client)
+        && client.user_id.as_deref() == Some(user)
+        && client
+            .outbound
+            .try_send(OutboundMessage { value, scope })
+            .is_err()
+    {
+        inner.clients.remove(client_id);
+    }
+}
+
+/// `resource.subscribe` of `root:/chat-notifications`: the user's completion-notification
+/// read states for chats they can still open (`ws.ts` `notification.snapshot`).
+async fn send_chat_notification_snapshot(
+    hub: &WsHub,
+    client_id: &str,
+    authority: &crate::ws_user_authority::WsUserAuthority,
+) {
+    let Some((user, generation)) = current_identity(hub, client_id) else {
+        return;
+    };
+    // A failed lookup sends nothing rather than an empty list that would clear the client.
+    let Some(notifications) = authority.chat_notifications(&user).await else {
+        return;
+    };
+    let session_ids = notifications
+        .iter()
+        .filter_map(|state| state["sessionId"].as_str().map(str::to_owned))
+        .collect();
+    send_to_identity(
+        hub,
+        client_id,
+        &user,
+        generation,
+        envelope(
+            "notification.snapshot",
+            Some(""),
+            json!({ "notifications": notifications }),
+        ),
+        DeliveryScope::OwnerSessions {
+            user_id: user.clone(),
+            session_ids,
+            generation,
+        },
+    );
+}
+
+/// `notification.read`: clear the user's stored completion notification for one chat and
+/// tell every client of that user (`ws.ts` `notification.cleared`).
+async fn read_chat_notification(
+    hub: &WsHub,
+    client_id: &str,
+    session: Option<&str>,
+    payload: &Value,
+) {
+    let deny = |code: &str| {
+        let bound = hub.session_binding(client_id);
+        let _ = hub.send_to_client(
+            client_id,
+            error_envelope(Some(bound.as_deref().unwrap_or("")), code, ACCESS_REQUIRED),
+        );
+    };
+    let utf16 = |value: &str| value.encode_utf16().count();
+    let session = session.filter(|id| utf16(id) <= 256);
+    let id = payload
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty() && utf16(id) <= 512);
+    let (Some(session), Some(id)) = (session, id) else {
+        deny("BAD_REQUEST");
+        return;
+    };
+    let (Some((user, _)), Some(authority)) = (
+        current_identity(hub, client_id),
+        hub.config.session_authority.clone(),
+    ) else {
+        deny("SESSION_FORBIDDEN");
+        return;
+    };
+    match authority.read_chat_notification(&user, session, id).await {
+        crate::ws_user_authority::ChatNotificationRead::Forbidden => deny("SESSION_FORBIDDEN"),
+        crate::ws_user_authority::ChatNotificationRead::Unchanged => {}
+        crate::ws_user_authority::ChatNotificationRead::Cleared(state) => {
+            hub.broadcast_to_user_session(&user, session, "notification.cleared", state.clone());
+            if let Some(read) = &hub.config.chat_notification_read {
+                read(user, state);
+            }
+        }
+    }
+}
+
 async fn update_ui_state(hub: &WsHub, client_id: &str, payload: Value) {
     let binding = {
         let inner = hub.inner.lock().expect("hub state");
@@ -3397,12 +3516,19 @@ async fn handle_message(
             }
         }
         "ui.state" => update_ui_state(hub, client_id, payload).await,
+        "notification.read" => {
+            read_chat_notification(hub, client_id, session.as_deref(), &payload).await;
+        }
         "resource.subscribe" => {
             let resource = payload
                 .get("resource")
                 .and_then(Value::as_str)
                 .unwrap_or("undefined");
-            if resource == "root:/nodes" {
+            if resource == "root:/chat-notifications"
+                && let Some(authority) = hub.config.session_authority.clone()
+            {
+                send_chat_notification_snapshot(hub, client_id, &authority).await;
+            } else if resource == "root:/nodes" {
                 hub.send_node_registry_snapshot(client_id);
             } else if resource == "root:/threads" {
                 hub.send_thread_registry_snapshot(client_id).await;

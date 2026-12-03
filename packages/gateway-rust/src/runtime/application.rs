@@ -692,6 +692,8 @@ impl Application {
             Some(question_observer("user-question.requested")),
             Some(question_observer("user-question.resolved")),
         );
+        // Chat commands run in the same terminal registry the terminal routes and sockets serve.
+        let terminals = composed_terminal_routes(auth.clone(), &config.project_root);
         // The settings factory needs the opened auth state, so it is built here on request.
         let factory = match (factory, settings_chat) {
             (Some(factory), _) => Some(factory),
@@ -703,7 +705,11 @@ impl Application {
                 )
                 .with_acp(super::chat_settings::SettingsChatFactory::acp_from_env())
                 .with_registered_acp(provider_registry.clone(), acp_definitions.clone())
-                .with_questions(questions.clone()),
+                .with_questions(questions.clone())
+                // Only Unix builds attach a local terminal runtime to the routes.
+                .with_terminals(cfg!(unix).then(|| {
+                    super::chat_terminal::ChatTerminals::new(terminals.clone(), ws_hub.clone())
+                })),
             ) as Arc<dyn ChatFactory>),
             (None, false) => None,
         };
@@ -778,6 +784,11 @@ impl Application {
                 )
                 .map(|mut chat| {
                     chat.project_activity = Some(project_activity.clone());
+                    chat.completion = Some(super::chat_completion::completion_sink(
+                        auth.worker(),
+                        ws_hub.clone(),
+                        super::mobile_mount::mobile_push_service(&auth),
+                    ));
                     chat.with_database_owner(database_owner.clone())
                         .with_user_events(repository_events.clone())
                         .with_thread_events(thread_events.clone())
@@ -802,7 +813,6 @@ impl Application {
             hub: ws_hub.clone(),
         });
         let health = HealthState::new(config.health, HealthSnapshot::default());
-        let terminals = composed_terminal_routes(auth.clone(), &config.project_root);
         let terminal_routes = terminals.clone();
         // Project roots come from the project records the same store confirms, so the
         // router needs no separately configured root and cannot be pointed elsewhere.
@@ -1354,6 +1364,8 @@ impl Application {
         tokio::runtime::Handle::try_current()
             .map_err(|_| "websocket hub requires a tokio runtime")?;
         config.nodes = Some(self.nodes.clone());
+        config.chat_notification_read = super::mobile_mount::mobile_push_service(&self.auth)
+            .map(super::chat_completion::read_sink);
         let hub = Arc::new(crate::ws::WsHub::new(config));
         crate::runtime::terminal_ws::spawn_output_pump(terminal_streams, &hub);
         let transport = crate::runtime::ws_transport::WsTransport::with_origin_policy(

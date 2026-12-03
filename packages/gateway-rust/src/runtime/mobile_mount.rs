@@ -186,6 +186,17 @@ impl PushDevices for NativePush {
 }
 
 fn native_push(auth: &AuthState) -> Option<NativePush> {
+    Some(NativePush {
+        service: mobile_push_service(auth)?,
+        runtime: tokio::runtime::Handle::current(),
+    })
+}
+
+/// The production push sender over the runtime database. Without
+/// `JAIT_FIREBASE_SERVICE_ACCOUNT_JSON` its sends are no-ops, as in the Node gateway.
+pub(crate) fn mobile_push_service(
+    auth: &AuthState,
+) -> Option<Arc<crate::services::mobile_push::MobilePushService>> {
     use crate::services::mobile_push::{
         FirebaseServiceAccount, MobilePushService, native_push_transport,
     };
@@ -195,16 +206,13 @@ fn native_push(auth: &AuthState) -> Option<NativePush> {
             .as_deref(),
     );
     let transport = native_push_transport().ok()?;
-    Some(NativePush {
-        service: Arc::new(MobilePushService::new(
-            auth.worker(),
-            account,
-            transport,
-            Arc::new(|| chrono::Utc::now().timestamp_millis()),
-            crate::runtime::blocking::BlockingLane::new(std::num::NonZeroU16::new(1)?),
-        )),
-        runtime: tokio::runtime::Handle::current(),
-    })
+    Some(Arc::new(MobilePushService::new(
+        auth.worker(),
+        account,
+        transport,
+        Arc::new(|| chrono::Utc::now().timestamp_millis()),
+        crate::runtime::blocking::BlockingLane::new(std::num::NonZeroU16::new(1)?),
+    )))
 }
 
 /// Morning and evening routines are the caller's own scheduler jobs.

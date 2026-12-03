@@ -34,6 +34,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_TIMEOUT_MS: f64 = 86_400_000.0;
 /// Largest chunk pulled from the PTY per read.
 const READ_CHUNK: usize = 8 * 1024;
+/// How long an interrupted job may take to exit before it is killed.
+const INTERRUPT_GRACE: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 struct OutputBuffer {
@@ -195,6 +197,35 @@ impl TerminalHandle for LocalTerminalHandle {
             closed,
             exit_code,
         }
+    }
+
+    /// Ctrl+C, then SIGKILL for a job that ignores it. Ctrl+C interrupts the foreground job,
+    /// makes the shell abandon the rest of the command line and discards the queued input. A job
+    /// that is still in the foreground after [`INTERRUPT_GRACE`] is killed. A terminal's
+    /// foreground process group always belongs to that terminal's own session, which the shell
+    /// leads, so this cannot reach another process tree, and the shell itself is never killed.
+    fn interrupt(&self) -> Result<(), String> {
+        let shell = self
+            .child
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(Child::id))
+            .and_then(|pid| i32::try_from(pid).ok());
+        let master = self.master.clone();
+        // SAFETY: reads the foreground process group of the PTY this handle owns.
+        let job = unsafe { libc::tcgetpgrp(master.as_raw_fd()) };
+        self.write_all(b"\x03")?;
+        if job > 0 && Some(job) != shell {
+            std::thread::spawn(move || {
+                std::thread::sleep(INTERRUPT_GRACE);
+                // SAFETY: as above; the job is killed only while it is still the foreground job.
+                if unsafe { libc::tcgetpgrp(master.as_raw_fd()) } == job {
+                    // SAFETY: `job` is a job in this terminal's session other than the shell.
+                    unsafe { libc::killpg(job, libc::SIGKILL) };
+                }
+            });
+        }
+        Ok(())
     }
 
     fn run(

@@ -125,6 +125,10 @@ pub trait TerminalHandle: Send + Sync {
             ..TerminalOutput::default()
         }
     }
+    /// Stop the command running in the foreground. The default sends Ctrl+C.
+    fn interrupt(&self) -> Result<(), String> {
+        self.write("\u{3}")
+    }
 }
 
 /// Process-control plane. Implementations are expected to register a
@@ -267,6 +271,103 @@ impl TerminalRoutes {
             .route("/api/terminals/{id}/resize", post(resize_terminal))
             .route("/api/terminals/{id}/execute", post(execute_in_terminal))
             .with_state(self)
+    }
+
+    /// Spawn a terminal owned by `user_id` and register it. Callers authorize the session and the
+    /// node first. The error is the `details` text of the reference `TERMINAL_ERROR` response.
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_registered(
+        &self,
+        user_id: &str,
+        session_id: &str,
+        project_root: &str,
+        cols: u16,
+        rows: u16,
+        shell: Option<&str>,
+        node_id: &str,
+    ) -> Result<(String, crate::surfaces::registry::SurfaceSnapshot), String> {
+        let term_id = format!("term-{}", uuidv7());
+        let Some(reservation) = self.registry.reserve_owner(&term_id, user_id) else {
+            return Err("Terminal ID already in use".to_string());
+        };
+        let spawn = TerminalSpawn {
+            id: &term_id,
+            reservation: &reservation,
+            session_id,
+            project_root,
+            cols,
+            rows,
+            shell,
+            node_id,
+        };
+        if let Err(details) = self.control.spawn(&self.registry, &spawn) {
+            self.registry
+                .finish_reservation(&term_id, &reservation, true);
+            return Err(if details.trim().is_empty() {
+                "Failed to create terminal".to_string()
+            } else {
+                details
+            });
+        }
+        let surface = self.registry.reserved_surface(&term_id, &reservation);
+        let snapshot = match surface.as_ref().map(|surface| surface.snapshot()) {
+            Some(Ok(snapshot)) => snapshot,
+            Some(Err(error)) => {
+                self.registry
+                    .finish_reservation(&term_id, &reservation, true);
+                return Err(error.to_string());
+            }
+            None => {
+                let cleaned = self
+                    .registry
+                    .finish_reservation(&term_id, &reservation, true);
+                return Err(if cleaned {
+                    "Failed to create terminal"
+                } else {
+                    "Terminal registration was replaced"
+                }
+                .to_string());
+            }
+        };
+        if !self
+            .registry
+            .finish_reservation(&term_id, &reservation, false)
+        {
+            return Err("Terminal registration was replaced".to_string());
+        }
+        Ok((term_id, snapshot))
+    }
+
+    /// Spawn a local terminal for a chat tool call. The caller has already confirmed that
+    /// `user_id` owns the session and that `project_root` is that session's current root.
+    pub(crate) fn spawn_for_tool(
+        &self,
+        user_id: &str,
+        session_id: &str,
+        project_root: &str,
+    ) -> Result<String, String> {
+        self.spawn_registered(
+            user_id,
+            session_id,
+            project_root,
+            DEFAULT_COLS,
+            DEFAULT_ROWS,
+            None,
+            "",
+        )
+        .map(|(id, _)| id)
+    }
+
+    /// The attached handle of a terminal `user_id` owns right now.
+    pub(crate) fn owned_handle(
+        &self,
+        user_id: &str,
+        terminal_id: &str,
+    ) -> Option<Arc<dyn TerminalHandle>> {
+        match self.lookup_for(user_id, terminal_id) {
+            Lookup::Found(surface) => self.control.handle_for_surface(&surface),
+            _ => None,
+        }
     }
 
     fn lookup(&self, user: &AuthUser, id: &str) -> Lookup {
@@ -514,76 +615,23 @@ async fn create_terminal(
         return auth::response(404, json!({ "error": "Node not found" }));
     }
 
-    let term_id = format!("term-{}", uuidv7());
-    let Some(reservation) = state.registry.reserve_owner(&term_id, &user.id) else {
-        return auth::response(
-            500,
-            json!({ "error": "TERMINAL_ERROR", "details": "Terminal ID already in use" }),
-        );
-    };
-
-    let spawn = TerminalSpawn {
-        id: &term_id,
-        reservation: &reservation,
-        session_id: &session_id,
-        project_root: &project_root,
+    let (term_id, snapshot) = match state.spawn_registered(
+        &user.id,
+        &session_id,
+        &project_root,
         cols,
         rows,
-        shell: shell.as_deref(),
-        node_id: &node_id,
-    };
-    if let Err(details) = state.control.spawn(&state.registry, &spawn) {
-        state
-            .registry
-            .finish_reservation(&term_id, &reservation, true);
-        let details = if details.trim().is_empty() {
-            "Failed to create terminal".to_string()
-        } else {
-            details
-        };
-        return auth::response(
-            500,
-            json!({ "error": "TERMINAL_ERROR", "details": details }),
-        );
-    }
-
-    let surface = state.registry.reserved_surface(&term_id, &reservation);
-    let snapshot = match surface.as_ref().map(|surface| surface.snapshot()) {
-        Some(Ok(snapshot)) => snapshot,
-        Some(Err(error)) => {
-            state
-                .registry
-                .finish_reservation(&term_id, &reservation, true);
-            return auth::response(
-                500,
-                json!({ "error": "TERMINAL_ERROR", "details": error.to_string() }),
-            );
-        }
-        None => {
-            let cleaned = state
-                .registry
-                .finish_reservation(&term_id, &reservation, true);
-            let details = if cleaned {
-                "Failed to create terminal"
-            } else {
-                "Terminal registration was replaced"
-            };
+        shell.as_deref(),
+        &node_id,
+    ) {
+        Ok(spawned) => spawned,
+        Err(details) => {
             return auth::response(
                 500,
                 json!({ "error": "TERMINAL_ERROR", "details": details }),
             );
         }
     };
-
-    if !state
-        .registry
-        .finish_reservation(&term_id, &reservation, false)
-    {
-        return auth::response(
-            500,
-            json!({ "error": "TERMINAL_ERROR", "details": "Terminal registration was replaced" }),
-        );
-    }
     state
         .audit(
             &session_id,
@@ -777,7 +825,7 @@ async fn execute_in_terminal(
 
 /// Synthetic marker echoed by the shell after the command finishes. It only
 /// contains an epoch millisecond stamp and a random suffix.
-fn exit_marker() -> String {
+pub(crate) fn exit_marker() -> String {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis())
@@ -920,7 +968,7 @@ fn looks_like_prompt(line: &str) -> bool {
 /// Port of the TS `finish()` pipeline: strip OSC 633 + ANSI, drop `\r`, remove
 /// the exit marker, drop echoed command lines, trim trailing blank lines and
 /// drop the trailing prompt line, then rejoin.
-fn finish_output(raw: &str, command: &str, marker: &str) -> String {
+pub(crate) fn finish_output(raw: &str, command: &str, marker: &str) -> String {
     let cleaned = strip_ansi(&strip_osc633(raw));
     let without_marker = remove_marker(&cleaned, marker);
     let normalized = without_marker.replace('\r', "");

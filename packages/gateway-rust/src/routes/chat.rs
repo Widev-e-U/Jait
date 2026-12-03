@@ -225,6 +225,8 @@ pub struct ChatRoutes {
     /// Carries `ui.state-sync` for the queue to the owner's sockets; absent when no hub is mounted.
     pub(crate) session_events: Option<SessionEventSink>,
     pub(crate) project_activity: Option<crate::services::projects::ProjectActivitySink>,
+    /// Publishes the completion notification of a chat turn that finished normally.
+    pub(crate) completion: Option<crate::runtime::chat_completion::CompletionSink>,
 }
 impl ChatRoutes {
     /// Resolve access before joining the event bus; the projection and delivery
@@ -287,6 +289,7 @@ impl ChatRoutes {
             thread_events: None,
             session_events: None,
             project_activity: None,
+            completion: None,
         })
     }
     pub(crate) fn device_change_lease(&self, session: &str) -> Option<Box<dyn Send>> {
@@ -1134,17 +1137,22 @@ async fn start_turn(
         let event = if flags.stream_failed.load(Ordering::Acquire) {
             json!({"type":"error","message":"Chat stream could not be persisted"})
         } else {
-            match result {
+            match &result {
                 Ok(outcome) => {
                     json!({"type":"done","session_id":session_id,"prompt_count":null,"remaining_prompts":null,"rounds":outcome.rounds})
                 }
                 Err(SessionTurnError::Turn(TurnError::Cancelled)) => {
                     json!({"type":"done","session_id":session_id,"cancelled":true,"prompt_count":null,"remaining_prompts":null})
                 }
-                Err(error) => json!({"type":"error","message":public_error(&error)}),
+                Err(error) => json!({"type":"error","message":public_error(error)}),
             }
         };
         let persisted = store.append_stream_terminal(event.clone()).await.is_ok();
+        // Only a turn that finished normally notifies; a cancelled turn also ends in `done`.
+        let completed = match result {
+            Ok(outcome) if persisted && event["type"] == "done" => Some(outcome.content),
+            _ => None,
+        };
         let terminal = if !persisted {
             let failure = json!({"type":"error","message":"Chat stream could not be persisted"});
             events.publish_failure(&session_id, &context.user_id, failure.to_string());
@@ -1158,6 +1166,16 @@ async fn start_turn(
         drop(sender);
         // Release the session before draining, so the next queued message can start in its place.
         drop(_lease);
+        // As in the reference, the notification decision reads the queue before the drain
+        // takes the next message from it.
+        if let (Some(content), Some(completion)) = (completed, &drain.completion) {
+            completion(crate::runtime::chat_completion::CompletedChatTurn {
+                owner: owner.clone(),
+                session: session_id.clone(),
+                content,
+            })
+            .await;
+        }
         drain.drain_queued_soon(&owner, &session_id);
     });
     let stream = ChatStream {

@@ -118,6 +118,84 @@ impl WsUserAuthority {
         .ok()?
     }
 
+    /// The owner's completion-notification read states, for the
+    /// `root:/chat-notifications` snapshot. As in the reference, a state is listed
+    /// only while its chat is still accessible: owned by `user` and not deleted.
+    /// `None` when the lookup fails or exceeds the deadline.
+    pub(crate) async fn chat_notifications(&self, user: &str) -> Option<Vec<serde_json::Value>> {
+        if user.is_empty() || self.timeout.is_zero() {
+            return None;
+        }
+        let user = user.to_owned();
+        tokio::time::timeout(
+            self.timeout,
+            self.database.run(move |db| {
+                let states = crate::services::chat_notifications::ChatNotificationsService::new(
+                    Some(crate::services::json_state::SessionStateService::new(db)),
+                )
+                .list(&user)?;
+                let mut visible = Vec::with_capacity(states.len());
+                for state in states {
+                    let Some(session) = state["sessionId"].as_str() else {
+                        continue;
+                    };
+                    if chat_accessible(db, &user, session)? {
+                        visible.push(state);
+                    }
+                }
+                Ok(visible)
+            }),
+        )
+        .await
+        .ok()?
+        .ok()
+    }
+
+    /// Mark the stored completion notification `id` of chat `session` read, as
+    /// `notification.read` does in the reference. Only the notification's own user
+    /// may clear it, and only its current id clears it.
+    pub(crate) async fn read_chat_notification(
+        &self,
+        user: &str,
+        session: &str,
+        id: &str,
+    ) -> ChatNotificationRead {
+        if user.is_empty() || session.is_empty() || self.timeout.is_zero() {
+            return ChatNotificationRead::Forbidden;
+        }
+        let (user, session, id) = (user.to_owned(), session.to_owned(), id.to_owned());
+        let result = tokio::time::timeout(
+            self.timeout,
+            self.database.run(move |db| {
+                if !chat_accessible(db, &user, &session)? {
+                    return Ok(ChatNotificationRead::Forbidden);
+                }
+                let mut store = crate::services::chat_notifications::ChatNotificationsService::new(
+                    Some(crate::services::json_state::SessionStateService::new(db)),
+                );
+                let Some(entry) = store.get(&session)? else {
+                    return Ok(ChatNotificationRead::Unchanged);
+                };
+                let mut state = entry["state"].clone();
+                if entry["userId"].as_str() != Some(user.as_str())
+                    || state["id"].as_str() != Some(id.as_str())
+                    || state["read"].as_bool() != Some(false)
+                {
+                    return Ok(ChatNotificationRead::Unchanged);
+                }
+                state["read"] = serde_json::Value::Bool(true);
+                store.set(&user, &state)?;
+                Ok(ChatNotificationRead::Cleared(state))
+            }),
+        )
+        .await;
+        match result {
+            Ok(Ok(read)) => read,
+            // A failed lookup clears nothing and reports nothing, like a stale id.
+            _ => ChatNotificationRead::Unchanged,
+        }
+    }
+
     /// Check current ownership through the same sessions table used by HTTP routes.
     pub async fn session_owned(&self, user_id: &str, session_id: &str) -> bool {
         if user_id.is_empty() || session_id.is_empty() || self.timeout.is_zero() {
@@ -177,6 +255,24 @@ impl WsUserAuthority {
             Ok(Ok(true))
         )
     }
+}
+
+/// Outcome of a `notification.read` request.
+#[derive(Debug, PartialEq)]
+pub(crate) enum ChatNotificationRead {
+    /// The chat is not the reader's, or no longer exists.
+    Forbidden,
+    /// Nothing to clear: unknown, stale, foreign or already read.
+    Unchanged,
+    /// The stored state, now read.
+    Cleared(serde_json::Value),
+}
+
+/// The reference's `canAccessSession`: the chat exists, is the user's, and is not deleted.
+fn chat_accessible(db: &rusqlite::Connection, user: &str, session: &str) -> rusqlite::Result<bool> {
+    Ok(crate::services::sessions::SessionService::new(db)
+        .get(session, Some(user))?
+        .is_some_and(|record| record.status.as_deref() != Some("deleted")))
 }
 
 #[cfg(test)]

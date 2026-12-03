@@ -13,6 +13,51 @@ grant. Generic filesystem operations, tools, terminals, and updates still need
 outbound adapters. The binary regressions cover both startup modes, filesystem
 grant checks, shutdown, and reconnect using the saved credential.
 
+## Chat commands in a live terminal — 2026-12-02
+
+In web chat and thread turns, `terminal.run` now runs in a real PTY terminal from the same registry that
+`/api/terminals` and `/ws` serve (`runtime/chat_terminal.rs`), instead of a hidden one-shot `sh -c`. Each owner,
+session and project root keeps one terminal that later commands reuse, so `cd` and exported variables carry over. A
+command claims its terminal while it runs. A second command that arrives meanwhile gets a terminal of its own, and a
+`terminalId` argument must name an idle terminal the caller owns.
+
+Before the command reaches the PTY, the owner's sockets get `terminal.execution` with the terminal id and the byte
+offset where its output starts. The completion carries the end offset, and `terminal.subscribe` with that range
+replays the command's output. A cancelled, stopped or timed-out command sends Ctrl+C, so the shell drops the rest of
+the command line. A job that ignores it is killed after 500 ms. The terminal is released with `execution: null` and is
+not reused. Only the owner receives these frames.
+
+Not covered: background (`background: true`) and `sudo` commands are still refused in chat. The timeout is still capped
+at 120 s, with no yield-and-continue. The reference's 10-terminal limit (which evicts the oldest terminal) is not
+enforced; chat reuses one terminal per session instead. Scheduled jobs and channel replies still use the one-shot
+runner.
+
+Test: `chat_terminal_run_uses_a_session_terminal_and_announces_executions_through_the_binary` in
+`tests/binary_thread_turns.rs` checks the claim and completion frames, the replayed slice, project-root cwd, shell
+reuse, owner-only delivery, and that stopping the turn kills the running job and releases the terminal.
+
+## Chat completion notifications — 2026-12-03
+
+A web chat turn that finishes normally now publishes the reference's completion `notification`
+(`runtime/chat_completion.rs`, called from the chat route before the queue drain). The notification has the id
+`chat-complete:<session>:<uuid>`, the replace id `chat-complete:<session>`, a `/chat?sessionId=…&projectId=…` link,
+the title `Response ready · <chat name>`, and a body of `<project> · <preview>`. It goes to the owner's sockets and,
+when `JAIT_FIREBASE_SERVICE_ACCOUNT_JSON` is set, to the owner's phones. As in the reference, a cancelled or failed
+turn, a running goal-loop chat and a chat with queued messages get none, and only the id and read state are stored
+(`notification.completion` session state).
+
+On `/ws`, `resource.subscribe` of `root:/chat-notifications` returns `notification.snapshot` with the stored states
+of chats the user can still open. `notification.read` marks the current id read and sends `notification.cleared` to
+every socket of the owner, then dismisses it on the phones. A malformed request gets `BAD_REQUEST`, and another user's
+chat gets `SESSION_FORBIDDEN`. A stale id or an already-read notification changes nothing.
+
+Not covered: the reference first asks the chat model for a one-line outcome summary. This binary always uses the
+reference's fallback (the cleaned response preview). Persona identity (agent name and avatar) is not added, and loop
+attention notifications (`Loop stopped`, `Loop verification paused`) are not sent.
+
+Test: `completed_chat_turn_notifies_and_notification_read_clears_it_through_the_binary` in
+`tests/binary_thread_turns.rs`.
+
 ## Saved plan runs and meeting recording — 2026-11-29
 
 The production router reads saved plan runs, their task summaries, and ordered

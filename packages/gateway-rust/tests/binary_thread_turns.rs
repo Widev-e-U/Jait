@@ -143,11 +143,44 @@ impl Model {
                 content if content.contains("read the key") => {
                     tool_call_for("call_3", "file_read", json!({"path": ".ssh/id_rsa"}))
                 }
+                content if content.contains("run the marker") => tool_call_for(
+                    "call_term_1",
+                    "terminal_run",
+                    json!({"command": TERMINAL_FIRST_COMMAND}),
+                ),
+                content if content.contains("run it again") => tool_call_for(
+                    "call_term_2",
+                    "terminal_run",
+                    json!({"command": TERMINAL_SECOND_COMMAND}),
+                ),
+                content if content.contains("run the sleeper") => tool_call_for(
+                    "call_term_3",
+                    "terminal_run",
+                    json!({"command": TERMINAL_SLEEP_COMMAND}),
+                ),
                 _ => text_event("Unexpected request."),
             }
         };
         format!("data: {event}\n\ndata: [DONE]\n\n")
     }
+}
+
+/// Prints a computed marker, so the echoed command line never contains the printed text, and
+/// leaves a variable behind in the shell.
+const TERMINAL_FIRST_COMMAND: &str = "export JAIT_KEPT=kept-$((40+2)); echo first-$((20+3)); pwd";
+/// Reads the variable the first command left, which only a reused shell still has.
+const TERMINAL_SECOND_COMMAND: &str = "echo again-${JAIT_KEPT:-lost}";
+/// Runs until the turn is stopped. Its unusual duration lets the test find the process.
+const TERMINAL_SLEEP_COMMAND: &str = "sleep 30.4375; touch woke-up.txt";
+
+/// Whether the sleeper of [`TERMINAL_SLEEP_COMMAND`] is running anywhere on this machine.
+fn sleeper_running() -> bool {
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| std::fs::read(entry.path().join("cmdline")).ok())
+        .any(|cmdline| cmdline == b"sleep\x0030.4375\x00")
 }
 
 fn text_event(text: &str) -> Value {
@@ -1428,6 +1461,219 @@ async fn thread_file_tools_create_files_and_refuse_secret_paths_through_the_bina
     model_task.abort();
 }
 
+/// Starts `message` as a turn of `thread`, approves the `terminal.run` it asks for, and returns
+/// the claim the owner's socket receives on `terminal.execution`.
+async fn approved_terminal_claim(
+    client: &reqwest::Client,
+    base: &str,
+    token: &str,
+    thread: &str,
+    action: &str,
+    message: &str,
+    ws: &mut WsClient,
+) -> Value {
+    let (status, body) = post_json(
+        client,
+        base,
+        token,
+        &format!("/api/threads/{thread}/{action}"),
+        json!({ "message": message }),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let required = ws
+        .until("consent.required", WAIT)
+        .await
+        .expect("the command waits for the owner's consent");
+    assert_eq!(
+        required["payload"]["toolName"], "terminal.run",
+        "{required}"
+    );
+    let consent_id = required["payload"]["id"].as_str().unwrap().to_owned();
+    let (status, body) = post_json(
+        client,
+        base,
+        token,
+        &format!("/api/consent/{consent_id}/approve"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    ws.until("terminal.execution", WAIT)
+        .await
+        .expect("the claim is pushed while the command runs")
+}
+
+/// Chat `terminal.run` runs in a real terminal the owner can watch, as in Node. Before the command
+/// reaches the PTY the owner's sockets get a `terminal.execution` claim with the terminal id and
+/// the output offset the tool card attaches at, then the completion with the end offset, and that
+/// slice replays exactly the command's output. The next command reuses the session's shell. A
+/// stopped turn kills the running job and releases the terminal with `execution: null`. Another
+/// account hears none of it.
+#[tokio::test]
+async fn chat_terminal_run_uses_a_session_terminal_and_announces_executions_through_the_binary() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = gateway.base.clone();
+    let owner = register(&client, &base).await;
+    configure_model(&client, &base, &owner, &model_base).await;
+    let (thread, session) = new_thread(&client, &base, &owner, &gateway.directory).await;
+    let stranger = register_stranger(&client, &base, &owner).await;
+    let mut ws = WsClient::connect(&base, &owner).await;
+    let mut stranger_ws = WsClient::connect(&base, &stranger).await;
+
+    let claim = approved_terminal_claim(
+        &client,
+        &base,
+        &owner,
+        &thread,
+        "start",
+        "run the marker",
+        &mut ws,
+    )
+    .await;
+    assert_eq!(claim["sessionId"], session.as_str(), "{claim}");
+    let terminal = claim["payload"]["terminalId"].as_str().unwrap().to_owned();
+    assert!(terminal.starts_with("term-"), "{claim}");
+    let execution = &claim["payload"]["execution"];
+    assert_eq!(execution["command"], TERMINAL_FIRST_COMMAND, "{claim}");
+    assert!(
+        execution["actionId"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty()),
+        "{claim}"
+    );
+    assert!(execution["startedAt"].is_string(), "{claim}");
+    assert!(execution["completedAt"].is_null(), "{claim}");
+    assert!(execution["outputEndOffset"].is_null(), "{claim}");
+    assert_eq!(execution["isBackground"], false, "{claim}");
+    let start = execution["outputOffset"].as_u64().expect("start offset");
+
+    let done = ws
+        .until("terminal.execution", WAIT)
+        .await
+        .expect("the completion is pushed");
+    assert_eq!(done["payload"]["terminalId"], terminal.as_str(), "{done}");
+    let finished = &done["payload"]["execution"];
+    assert_eq!(finished["actionId"], execution["actionId"], "{done}");
+    assert_eq!(finished["outputOffset"], start, "{done}");
+    assert!(finished["completedAt"].is_string(), "{done}");
+    let end = finished["outputEndOffset"].as_u64().expect("end offset");
+    assert!(end > start, "{done}");
+    wait_for_status(&client, &base, &owner, &thread, "completed").await;
+    let results = model.tool_results().to_string();
+    assert!(results.contains("first-23"), "{results}");
+    assert!(
+        results.contains(&gateway.directory.to_string_lossy().into_owned()),
+        "the command runs in the project root: {results}"
+    );
+
+    // The owner sees the terminal, and its claimed slice replays the command's output.
+    let (status, listed) = send_json(
+        client
+            .get(format!("{base}/api/terminals"))
+            .bearer_auth(&owner),
+    )
+    .await;
+    assert_eq!(status, 200, "{listed}");
+    assert!(listed.to_string().contains(&terminal), "{listed}");
+    ws.send(json!({"type":"terminal.subscribe","terminalId":terminal,
+        "outputOffset":start,"outputEndOffset":end}))
+        .await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let replay = loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let frame = ws
+            .next(left, "the replayed command slice")
+            .await
+            .expect("the slice is replayed");
+        if frame["payload"]["type"] == "terminal.output" && frame["payload"]["replay"] == true {
+            break frame;
+        }
+    };
+    assert_eq!(replay["payload"]["terminalId"], terminal.as_str());
+    assert_eq!(replay["payload"]["outputOffset"], end, "{replay}");
+    assert!(
+        replay["payload"]["data"]
+            .as_str()
+            .is_some_and(|data| data.contains("first-23")),
+        "{replay}"
+    );
+
+    // The next command reuses the session's shell, so the variable is still set.
+    let claim = approved_terminal_claim(
+        &client,
+        &base,
+        &owner,
+        &thread,
+        "send",
+        "run it again",
+        &mut ws,
+    )
+    .await;
+    assert_eq!(claim["payload"]["terminalId"], terminal.as_str(), "{claim}");
+    wait_for_status(&client, &base, &owner, &thread, "completed").await;
+    let results = model.tool_results().to_string();
+    assert!(results.contains("again-kept-42"), "{results}");
+
+    // Stopping the turn kills the job and releases the terminal.
+    let claim = approved_terminal_claim(
+        &client,
+        &base,
+        &owner,
+        &thread,
+        "send",
+        "run the sleeper",
+        &mut ws,
+    )
+    .await;
+    assert_eq!(claim["payload"]["terminalId"], terminal.as_str(), "{claim}");
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !sleeper_running() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the sleeper never started"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (status, body) = post_json(
+        &client,
+        &base,
+        &owner,
+        &format!("/api/threads/{thread}/stop"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let released = ws
+        .until("terminal.execution", WAIT)
+        .await
+        .expect("the stopped command releases its terminal");
+    assert_eq!(released["payload"]["terminalId"], terminal.as_str());
+    assert!(released["payload"]["execution"].is_null(), "{released}");
+    wait_for_status(&client, &base, &owner, &thread, "interrupted").await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while sleeper_running() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the stopped job must not keep running"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!gateway.directory.join("woke-up.txt").exists());
+
+    assert!(
+        stranger_ws
+            .until("terminal.execution", Duration::from_millis(250))
+            .await
+            .is_none(),
+        "another account must not hear terminal executions"
+    );
+    model_task.abort();
+}
+
 /// `POST /api/consent/:id/approve-all` is the notification bulk approval. Through the binary it approves the pending
 /// request in the owner's session, which runs the write and completes the turn. A stranger gets the 404 that Node
 /// returns and leaves the request pending. A second bulk approval finds nothing pending.
@@ -1815,6 +2061,132 @@ async fn busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binar
         }),
         "the queued message must reach the model"
     );
+    model_task.abort();
+}
+
+/// A finished chat turn publishes its completion `notification` to the owner's sockets. Its read
+/// state backs the `root:/chat-notifications` snapshot, and `notification.read` clears it for
+/// every socket of the owner, never for another user.
+#[tokio::test]
+async fn completed_chat_turn_notifies_and_notification_read_clears_it_through_the_binary() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = gateway.base.clone();
+    let owner = register(&client, &base).await;
+    configure_model(&client, &base, &owner, &model_base).await;
+    let session = new_chat_session(&client, &base, &owner, &gateway.directory).await;
+    let stranger = register_stranger(&client, &base, &owner).await;
+    let mut ws = WsClient::connect(&base, &owner).await;
+    let mut other = WsClient::connect(&base, &owner).await;
+    let mut stranger_ws = WsClient::connect(&base, &stranger).await;
+    for socket in [&mut ws, &mut other, &mut stranger_ws] {
+        socket.until("session.created", WAIT).await.unwrap();
+    }
+    let snapshot_request =
+        json!({"type":"resource.subscribe","payload":{"resource":"root:/chat-notifications"}});
+    ws.send(snapshot_request.clone()).await;
+    let empty = ws.until("notification.snapshot", WAIT).await.unwrap();
+    assert_eq!(empty["payload"], json!({"notifications": []}));
+
+    let (status, events) = chat_send(&client, &base, &owner, &session, "follow up please").await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    let notification = ws
+        .until("notification", WAIT)
+        .await
+        .expect("the owner's socket receives the completion notification");
+    assert_eq!(notification["sessionId"], session);
+    let payload = &notification["payload"];
+    let id = payload["id"].as_str().unwrap().to_owned();
+    let replace_id = format!("chat-complete:{session}");
+    assert!(id.starts_with(&format!("{replace_id}:")), "{payload}");
+    assert_eq!(payload["replaceId"], replace_id);
+    assert_eq!(payload["kind"], "completion");
+    assert_eq!(payload["sessionId"], session);
+    assert_eq!(payload["level"], "success");
+    assert_eq!(payload["includeToast"], false);
+    assert!(
+        payload["title"]
+            .as_str()
+            .unwrap()
+            .starts_with("Response ready"),
+        "{payload}"
+    );
+    assert_eq!(payload["body"], "chat queue · Follow-up answered.");
+    assert!(
+        payload["link"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("/chat?sessionId={session}&projectId=")),
+        "{payload}"
+    );
+    assert!(
+        stranger_ws
+            .until("notification", Duration::from_millis(250))
+            .await
+            .is_none(),
+        "another user must not see the notification"
+    );
+
+    let unread = json!({"id": id, "sessionId": session, "replaceId": replace_id, "read": false});
+    ws.send(snapshot_request.clone()).await;
+    let snapshot = ws.until("notification.snapshot", WAIT).await.unwrap();
+    assert_eq!(snapshot["sessionId"], "");
+    assert_eq!(snapshot["payload"], json!({"notifications": [unread]}));
+    stranger_ws.send(snapshot_request.clone()).await;
+    let foreign = stranger_ws
+        .until("notification.snapshot", WAIT)
+        .await
+        .unwrap();
+    assert_eq!(foreign["payload"], json!({"notifications": []}));
+
+    // Another user cannot clear it, and a malformed request is refused.
+    stranger_ws
+        .send(json!({"type":"notification.read","sessionId":session,"payload":{"id":id}}))
+        .await;
+    let denied = stranger_ws.until("error", WAIT).await.unwrap();
+    assert_eq!(denied["payload"]["code"], "SESSION_FORBIDDEN", "{denied}");
+    ws.send(json!({"type":"notification.read","sessionId":session,"payload":{}}))
+        .await;
+    let malformed = ws.until("error", WAIT).await.unwrap();
+    assert_eq!(malformed["payload"]["code"], "BAD_REQUEST", "{malformed}");
+    // A stale id clears nothing.
+    ws.send(json!({"type":"notification.read","sessionId":session,"payload":{"id":format!("{replace_id}:stale")}}))
+        .await;
+    assert!(
+        ws.until("notification.cleared", Duration::from_millis(250))
+            .await
+            .is_none()
+    );
+
+    ws.send(json!({"type":"notification.read","sessionId":session,"payload":{"id":id}}))
+        .await;
+    let read = json!({"id": id, "sessionId": session, "replaceId": replace_id, "read": true});
+    for socket in [&mut ws, &mut other] {
+        let cleared = socket.until("notification.cleared", WAIT).await.unwrap();
+        assert_eq!(cleared["sessionId"], session);
+        assert_eq!(cleared["payload"], read);
+    }
+    assert!(
+        stranger_ws
+            .until("notification.cleared", Duration::from_millis(250))
+            .await
+            .is_none()
+    );
+    // Reading it again changes nothing.
+    ws.send(json!({"type":"notification.read","sessionId":session,"payload":{"id":id}}))
+        .await;
+    assert!(
+        ws.until("notification.cleared", Duration::from_millis(250))
+            .await
+            .is_none()
+    );
+    let mut fresh = WsClient::connect(&base, &owner).await;
+    fresh.send(snapshot_request).await;
+    let snapshot = fresh.until("notification.snapshot", WAIT).await.unwrap();
+    assert_eq!(snapshot["payload"], json!({"notifications": [read]}));
     model_task.abort();
 }
 
