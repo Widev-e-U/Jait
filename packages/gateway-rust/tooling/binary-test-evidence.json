@@ -3,6 +3,16 @@
   "http": [
     {
       "method": "GET",
+      "path": "/api/channels/:id/setup",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "telegram_setup_guide_is_available_locally_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/repos/:id/pull-requests",
       "tests": [
         {

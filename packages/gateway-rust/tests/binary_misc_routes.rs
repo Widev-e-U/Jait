@@ -1676,6 +1676,60 @@ async fn maintenance_existing_repository_fails_closed_without_shell_consent() {
 }
 
 #[tokio::test]
+async fn telegram_setup_guide_is_available_locally_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let setup = url("/api/channels/telegram/setup");
+    assert_eq!(client.get(&setup).send().await.unwrap().status(), 401);
+
+    let registration = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(registration.status(), 200);
+    let registration = registration.json::<Value>().await.unwrap();
+    let token = registration["access_token"].as_str().unwrap();
+
+    let response = client.get(&setup).bearer_auth(token).send().await.unwrap();
+    let status = response.status();
+    let guide = response.json::<Value>().await.unwrap();
+    assert_eq!(status, 200, "{guide}");
+    assert_eq!(guide["link"], "https://t.me/BotFather?text=%2Fnewbot");
+    assert_eq!(guide["suggestedName"], "Jait Assistant");
+    assert!(
+        guide["qr"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,iVBORw0KGgo")
+    );
+    let username = guide["suggestedUsername"].as_str().unwrap();
+    let slug = username
+        .strip_prefix("jait_")
+        .unwrap()
+        .strip_suffix("_bot")
+        .unwrap();
+    assert_eq!(slug.len(), 16);
+    assert!(
+        slug.bytes()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'2'..=b'7'))
+    );
+
+    let response = client
+        .get(url("/api/channels/unknown/setup"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 404);
+}
+
+#[tokio::test]
 async fn unavailable_integrations_are_authenticated_and_fail_closed_through_binary() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()

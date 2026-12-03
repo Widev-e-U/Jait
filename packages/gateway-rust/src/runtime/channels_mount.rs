@@ -1,10 +1,14 @@
 //! Production channel host with no connectors. Telegram and the other chat
 //! connectors are network effects that are not ported yet, so the registry is
-//! empty: the list is empty, every id is unknown and nothing can be started.
+//! empty. The Telegram setup guide is static and needs no connector.
 use crate::{
-    integrations::channel_contracts::ChannelPairOptions,
+    integrations::{
+        channel_contracts::ChannelPairOptions,
+        telegram::{bot_father_setup_link, build_setup_guide},
+    },
     routes::channels::{ChannelError, ChannelFields, ChannelHost, ChannelRecord, ChannelResult},
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 
@@ -32,8 +36,21 @@ impl ChannelHost for NoConnectors {
     fn current_qr(&self, _: &str) -> ChannelResult<Value> {
         Ok(Value::Null)
     }
-    fn setup(&self, _: String) -> BoxFuture<'_, ChannelResult<Option<Value>>> {
-        Box::pin(async { Ok(None) })
+    fn setup(&self, id: String) -> BoxFuture<'_, ChannelResult<Option<Value>>> {
+        Box::pin(async move {
+            if id != "telegram" {
+                return Ok(None);
+            }
+            // Generated from bot_father_setup_link with the TypeScript encoder
+            // (qrcode, 512px, margin 2). The deep link is the same for every user.
+            let png = include_bytes!("../integrations/telegram-botfather-setup.png");
+            let qr = format!("data:image/png;base64,{}", STANDARD.encode(png));
+            let guide = build_setup_guide(bot_father_setup_link(), Some(qr))
+                .map_err(|error| ChannelError::Message(error.to_string()))?;
+            serde_json::to_value(guide)
+                .map(Some)
+                .map_err(|error| ChannelError::Message(error.to_string()))
+        })
     }
     fn start(&self, _: String, _: ChannelPairOptions) -> BoxFuture<'_, ChannelResult<()>> {
         Box::pin(async { unavailable() })

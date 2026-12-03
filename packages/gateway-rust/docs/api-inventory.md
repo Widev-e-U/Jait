@@ -7,14 +7,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 471,
-  "mounted-fail-closed": 76,
-  "native-tested": 348,
+  "mounted-fail-closed": 75,
+  "native-tested": 349,
   "missing": 30,
   "mounted-incomplete": 17,
-  "nativeRouteReferencePct": 73.9,
-  "nativeTested": 475,
+  "nativeRouteReferencePct": 74.1,
+  "nativeTested": 476,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 72.74,
+  "nativeTestedPct": 72.89,
   "wsTotal": 148,
   "wsUpgrades": 6,
   "wsInbound": 45,
@@ -29,9 +29,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 26,
   "httpRustStatus": {
-    "native-tested": 348,
+    "native-tested": 349,
     "native-untested": 0,
-    "missing": 123
+    "missing": 122
   },
   "wsRustStatus": {
     "native-tested": 119,
@@ -105,7 +105,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/calendar/events` | native-tested | native-tested | `tests/binary_calendar_routes.rs::calendar_routes_through_the_binary` | routes/calendar.ts |
 | GET | `/api/calendar/oauth/callback` | native-tested | native-tested | `tests/binary_calendar_routes.rs::calendar_routes_through_the_binary` | routes/calendar.ts |
 | GET | `/api/channels` | missing | mounted-fail-closed |  | routes/channels.ts |
-| GET | `/api/channels/:id/setup` | missing | mounted-fail-closed |  | routes/channels.ts |
+| GET | `/api/channels/:id/setup` | native-tested | native-tested | `tests/binary_misc_routes.rs::telegram_setup_guide_is_available_locally_through_the_binary` | routes/channels.ts |
 | GET | `/api/channels/:id/status` | missing | mounted-fail-closed |  | routes/channels.ts |
 | GET | `/api/code-graph` | native-tested | native-tested | `tests/binary_code_graph.rs::code_graph_routes_enforce_owned_project_boundaries` | routes/code-graph.ts |
 | GET | `/api/code-graph/snapshot` | native-tested | native-tested | `tests/binary_code_graph.rs::code_graph_routes_enforce_owned_project_boundaries`, `tests/binary_code_graph.rs::owner_index_builds_the_graph_through_the_binary` | routes/code-graph.ts |

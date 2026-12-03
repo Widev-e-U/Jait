@@ -234,6 +234,17 @@ pub fn generate_username_slug(length: usize) -> Result<String, TelegramError> {
         .map(|b| b"abcdefghijklmnopqrstuvwxyz234567"[(b % 32) as usize] as char)
         .collect())
 }
+pub(crate) fn build_setup_guide(
+    link: String,
+    qr: Option<String>,
+) -> Result<ChannelSetupGuide, TelegramError> {
+    Ok(ChannelSetupGuide {
+        link,
+        qr,
+        suggested_name: "Jait Assistant".into(),
+        suggested_username: suggest_bot_username(&generate_username_slug(16)?),
+    })
+}
 fn id_string(value: &Value) -> Option<String> {
     match value {
         Value::String(s) => Some(s.clone()),
@@ -549,12 +560,7 @@ impl TelegramConnector {
         } else {
             None
         };
-        Ok(ChannelSetupGuide {
-            link,
-            qr,
-            suggested_name: "Jait Assistant".into(),
-            suggested_username: suggest_bot_username(&generate_username_slug(16)?),
-        })
+        build_setup_guide(link, qr)
     }
 }
 async fn cancelled(rx: &mut watch::Receiver<bool>) {

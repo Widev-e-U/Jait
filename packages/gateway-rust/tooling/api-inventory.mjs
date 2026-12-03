@@ -280,9 +280,12 @@ const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/termina
 // yet). They are served and are NOT counted native.
 // main.rs denies all store operations at the host consent authority.
 // preview_proxy.rs: production passes empty port registries, so every proxied request is refused.
-const FAIL_CLOSED = new Set(['routes/store.rs', 'routes/channels.rs', 'routes/hooks.rs', 'routes/preview.rs', 'routes/browser_devtools.rs', 'routes/preview_proxy.rs']);
+const FAIL_CLOSED = new Set(['routes/store.rs', 'routes/hooks.rs', 'routes/preview.rs', 'routes/browser_devtools.rs', 'routes/preview_proxy.rs']);
 // Individual routes inside an otherwise native file whose effect the production authority refuses.
 const FAIL_CLOSED_ROUTES = new Set([
+  // The channels mount serves the offline Telegram setup guide. Other operations need a connector host.
+  'GET /api/channels', 'GET /api/channels/{}/status', 'PATCH /api/channels/{}/config',
+  'POST /api/channels/{}/pair', 'POST /api/channels/{}/start', 'POST /api/channels/{}/stop',
   // The workbench mounts stored history, check detail, and reports. The scanner, scheduler,
   // and collaborators for using stored records in other operations remain unavailable.
   'GET /api/security/engines', 'GET /api/security/findings/{}/plan',

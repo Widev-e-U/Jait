@@ -1,14 +1,14 @@
 {
   "summary": {
     "httpTotal": 471,
-    "mounted-fail-closed": 76,
-    "native-tested": 348,
+    "mounted-fail-closed": 75,
+    "native-tested": 349,
     "missing": 30,
     "mounted-incomplete": 17,
-    "nativeRouteReferencePct": 73.9,
-    "nativeTested": 475,
+    "nativeRouteReferencePct": 74.1,
+    "nativeTested": 476,
     "nativeTestedDenominator": 653,
-    "nativeTestedPct": 72.74,
+    "nativeTestedPct": 72.89,
     "wsTotal": 148,
     "wsUpgrades": 6,
     "wsInbound": 45,
@@ -23,9 +23,9 @@
     "backgroundServices": 34,
     "backgroundServicesMissing": 26,
     "httpRustStatus": {
-      "native-tested": 348,
+      "native-tested": 349,
       "native-untested": 0,
-      "missing": 123
+      "missing": 122
     },
     "wsRustStatus": {
       "native-tested": 119,
@@ -929,11 +929,16 @@
       "nodeFiles": [
         "routes/channels.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/channels.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "telegram_setup_guide_is_available_locally_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
