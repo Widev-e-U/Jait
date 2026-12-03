@@ -133,6 +133,15 @@ The two binary tests timed out on `ffcac47e` waiting for `attention.raised` and 
 The same assertions passed with the runtime wiring above. These four WebSocket entries bring the composed API
 inventory to 422 of 671 entries native and tested (62.89%).
 
+## Webhooks and Agent GitHub Apps — 2026-12-03
+
+`runtime/channels_mount.rs` now wires two previously fail-closed route groups natively in `Application`:
+
+- **Webhooks (`routes/hooks.rs`)**: `POST /hooks/wake` triggers `SchedulerService::tick` and `POST /hooks/agent` emits `agent.webhook` on `HookBus` (with built-in hooks registered for `project_root`) behind `HOOK_SECRET` and origin checks. Covered through the composed binary by `tests/binary_hooks_routes.rs`.
+- **Agent GitHub Apps (`routes/agent_github_apps.rs`)**: wired to `AgentGithubAppService`, `NativeGithubPort`, owner-scoped async assistant checks (`AssistantProfileService`), observe-only intake (`github_intake_port`), and a bounded, no-redirect, no-proxy `reqwest` transport restricted to the configured GitHub API base (`https://api.github.com` or `GITHUB_API_URL`). Covered through the composed binary by `tests/binary_agent_github_apps.rs`.
+
+These 14 HTTP entries bring the composed API inventory to 436 of 654 entries native and tested (66.67%).
+
 ## Unix terminal idle cleanup
 
 The application sweeps local PTYs once per minute and stops published terminals

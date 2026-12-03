@@ -3142,6 +3142,146 @@
           "name": "git_fetch_and_pull_require_destination_consent_through_the_binary"
         }
       ]
+    },
+    {
+      "method": "POST",
+      "path": "/hooks/wake",
+      "tests": [
+        {
+          "file": "tests/binary_hooks_routes.rs",
+          "name": "hook_routes_authenticate_and_dispatch_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/hooks/agent",
+      "tests": [
+        {
+          "file": "tests/binary_hooks_routes.rs",
+          "name": "hook_routes_authenticate_and_dispatch_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/github-apps",
+      "tests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/agents/:agentId/github-app",
+      "tests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/agents/:agentId/github-app",
+      "tests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/agents/:agentId/github-app/intake",
+      "tests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/agents/:agentId/github-app/intake",
+      "tests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/agents/:agentId/github-app/setup",
+      "tests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/agents/:agentId/github-app/manual",
+      "tests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/agents/:agentId/github-app/installation",
+      "tests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/agents/:agentId/github-app/verify",
+      "tests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/agents/:agentId/github-app/test",
+      "tests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/github/apps/callback",
+      "tests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/github/apps/webhook",
+      "tests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ]
     }
   ],
   "ws": [

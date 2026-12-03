@@ -24,6 +24,8 @@ use std::{collections::BTreeMap, sync::Arc};
 use subtle::ConstantTimeEq;
 
 pub type AgentExists = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
+pub type AsyncAgentExists =
+    Arc<dyn Fn(String, String) -> BoxFuture<'static, Result<bool, String>> + Send + Sync>;
 pub type WebhookSink =
     Arc<dyn Fn(Value) -> BoxFuture<'static, Result<(), HostError>> + Send + Sync>;
 #[derive(Debug)]
@@ -49,6 +51,7 @@ pub struct GithubAppRoutes {
     pub auth: AuthState,
     pub port: GithubPort,
     pub agent_exists: Option<AgentExists>,
+    pub agent_exists_async: Option<AsyncAgentExists>,
     pub on_webhook: Option<WebhookSink>,
     pub intake: Option<GithubIntakePort>,
 }
@@ -474,13 +477,20 @@ async fn handle(State(state): State<GithubAppRoutes>, request: Request) -> Respo
         Err(_) => return response(400, json!({"detail":"invalid_agent_id"})),
     };
     let action = parts.get(5).copied().unwrap_or("");
-    if method != Method::DELETE
-        && state
+    if method != Method::DELETE {
+        if let Some(check) = &state.agent_exists_async {
+            match check(user.clone(), agent.clone()).await {
+                Ok(true) => {}
+                Ok(false) => return response(404, json!({"detail":"agent_not_found"})),
+                Err(error) => return failure(HostError::Error(error)),
+            }
+        } else if state
             .agent_exists
             .as_ref()
             .is_some_and(|f| !f(&user, &agent))
-    {
-        return response(404, json!({"detail":"agent_not_found"}));
+        {
+            return response(404, json!({"detail":"agent_not_found"}));
+        }
     }
     if action == "intake" {
         let Some(intake) = &state.intake else {
@@ -648,6 +658,7 @@ mod intake_tests {
             auth,
             port,
             agent_exists: Some(exists),
+            agent_exists_async: None,
             on_webhook: None,
             intake: Some(intake),
         };
@@ -783,6 +794,7 @@ mod intake_tests {
             auth,
             port,
             agent_exists: Some(exists),
+            agent_exists_async: None,
             on_webhook: None,
             intake: Some(github_intake_port(worker.clone())),
         }
@@ -937,6 +949,7 @@ mod intake_tests {
             auth,
             port,
             agent_exists: None,
+            agent_exists_async: None,
             on_webhook: None,
             intake: Some(intake),
         };

@@ -127,9 +127,13 @@ pub fn screen_share_routes(
 }
 
 /// Webhook endpoints behind the `HOOK_SECRET` token (a random per-process secret when
-/// unset, which no caller can know). No agent runtime is wired to wake or run yet, so a
-/// correctly authenticated hook is acknowledged by the emitter and then fails closed.
-pub fn hook_routes(auth: &crate::routes::auth::AuthState) -> crate::routes::hooks::HookRoutes {
+/// unset, which no caller can know). Authenticated wake hooks tick the scheduler and
+/// agent hooks emit `agent.webhook` on the native hook bus.
+pub fn hook_routes(
+    auth: &crate::routes::auth::AuthState,
+    scheduler: crate::scheduler::service::SchedulerService,
+    project_root: &std::path::Path,
+) -> crate::routes::hooks::HookRoutes {
     let hook_secret = std::env::var("HOOK_SECRET")
         .ok()
         .map(|s| s.trim().to_owned())
@@ -141,17 +145,36 @@ pub fn hook_routes(auth: &crate::routes::auth::AuthState) -> crate::routes::hook
                 uuid::Uuid::new_v4().simple()
             )
         });
-    let unavailable: crate::routes::hooks::HookCallback = std::sync::Arc::new(|_| {
-        Box::pin(async {
-            Err("Hook handling is not available in the Rust gateway yet".to_string())
-        })
-    });
+    let hooks = crate::scheduler::hooks::HookBus::new();
+    crate::scheduler::hooks::register_built_in_hooks(&hooks, Some(project_root.to_path_buf()));
+    let emit_hooks = hooks.clone();
+    let agent_hooks = hooks;
+    let clock = crate::time::default_clock();
     crate::routes::hooks::HookRoutes {
         auth: auth.clone(),
         hook_secret,
-        emit: std::sync::Arc::new(|_, _| Ok(())),
-        on_wake: unavailable.clone(),
-        on_agent: unavailable,
+        emit: std::sync::Arc::new(move |event, payload| {
+            emit_hooks
+                .emit(event, payload.clone())
+                .map_err(|error| error.to_string())
+        }),
+        on_wake: std::sync::Arc::new(move |_| {
+            let scheduler = scheduler.clone();
+            let clock = clock.clone();
+            Box::pin(async move {
+                scheduler.tick(clock()).await?;
+                Ok(None)
+            })
+        }),
+        on_agent: std::sync::Arc::new(move |payload| {
+            let hooks = agent_hooks.clone();
+            Box::pin(async move {
+                hooks
+                    .emit("agent.webhook", payload)
+                    .map_err(|error| error.to_string())?;
+                Ok(Some(serde_json::json!({"accepted": true})))
+            })
+        }),
     }
 }
 
@@ -208,30 +231,143 @@ pub fn email_routes(
     })
 }
 
-/// GitHub App credentials, signed state and installation effects have no native host yet.
-/// The listing is empty, every agent is unknown and every other operation is refused,
-/// so a webhook can never be verified against a secret and is rejected.
+fn github_api_effect(
+    allowed_base: String,
+) -> Result<crate::services::agent_github_apps::GithubEffect, String> {
+    use crate::services::agent_github_apps::{GithubRequest, GithubResponse};
+    use futures_util::StreamExt;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .map_err(|error| format!("Could not build GitHub HTTP client: {error}"))?;
+    let base = allowed_base.trim_end_matches('/').to_owned();
+    let base_parsed =
+        url::Url::parse(&base).map_err(|error| format!("Invalid GitHub API base URL: {error}"))?;
+    let is_loopback = matches!(
+        base_parsed.host_str(),
+        Some("127.0.0.1" | "localhost" | "[::1]")
+    );
+    if base_parsed.scheme() != "https" && !(base_parsed.scheme() == "http" && is_loopback) {
+        return Err(
+            "GitHub API base URL must use HTTPS (or loopback HTTP for local testing)".into(),
+        );
+    }
+    Ok(std::sync::Arc::new(move |request: GithubRequest| {
+        let client = client.clone();
+        let base = base.clone();
+        Box::pin(async move {
+            if request.follow_redirects {
+                return Err("Redirects are not permitted for GitHub API requests".into());
+            }
+            let allowed = request.url == base
+                || request
+                    .url
+                    .strip_prefix(&base)
+                    .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('?'));
+            if !allowed {
+                return Err("GitHub request URL escapes the configured API base".into());
+            }
+            let method = reqwest::Method::from_bytes(request.method.as_bytes())
+                .map_err(|error| format!("Invalid HTTP method: {error}"))?;
+            let mut builder = client
+                .request(method, &request.url)
+                .timeout(request.timeout);
+            for (name, value) in &request.headers {
+                builder = builder.header(name.as_str(), value.as_str());
+            }
+            let response = builder.send().await.map_err(|error| error.to_string())?;
+            let status = response.status().as_u16();
+            let mut body = Vec::new();
+            let mut stream = response.bytes_stream();
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk.map_err(|error| error.to_string())?;
+                if body.len().saturating_add(chunk.len()) > request.max_response_bytes {
+                    return Err("response exceeds byte limit".into());
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Ok(GithubResponse { status, body })
+        })
+    }))
+}
+
+/// Native GitHub App routes wired to `AgentGithubAppService`, `NativeGithubPort`,
+/// bounded GitHub API HTTP transport, owner-scoped assistant checks, and observe-only intake.
 pub fn github_app_routes(
     auth: &crate::routes::auth::AuthState,
-) -> crate::routes::agent_github_apps::GithubAppRoutes {
-    use crate::{services::agent_github_port::GithubOperation as Op, tools::core_io::HostError};
-    crate::routes::agent_github_apps::GithubAppRoutes {
-        auth: auth.clone(),
-        port: std::sync::Arc::new(|op| {
+    secrets_key: &str,
+) -> Result<
+    (
+        crate::routes::agent_github_apps::GithubAppRoutes,
+        std::sync::Arc<crate::services::agent_github_port::NativeGithubPort>,
+    ),
+    String,
+> {
+    use crate::services::{
+        agent_github_apps::AgentGithubAppService,
+        agent_github_port::{GithubHost, NativeGithubPort},
+        assistant_profiles::AssistantProfileService,
+        github_intake::github_intake_port,
+        user_secrets::UserSecretService,
+    };
+    let api_base = std::env::var("GITHUB_API_URL")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let public_url = std::env::var("JAIT_PUBLIC_URL")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let effective_api_base = api_base
+        .clone()
+        .unwrap_or_else(|| "https://api.github.com".to_owned());
+    let effect = github_api_effect(effective_api_base)?;
+    let state_secret = format!("github-app-state:{secrets_key}");
+    let service = std::sync::Arc::new(
+        AgentGithubAppService::new(
+            Some(UserSecretService::new(secrets_key)),
+            Some(state_secret),
+            crate::time::default_clock(),
+        )
+        .with_api_base(api_base.as_deref())
+        .with_public_url(None, public_url),
+    );
+    let port_owner = NativeGithubPort::new(
+        service,
+        auth.worker(),
+        GithubHost {
+            initialize: std::sync::Arc::new(|| Box::pin(async { Ok(()) })),
+            current_agent: std::sync::Arc::new(|_, _| {
+                Box::pin(async { Ok(serde_json::Value::Null) })
+            }),
+            effect,
+        },
+        std::num::NonZeroU16::new(16).expect("non-zero github port capacity"),
+    );
+    let check_auth = auth.clone();
+    let agent_exists_async: crate::routes::agent_github_apps::AsyncAgentExists =
+        std::sync::Arc::new(move |user, agent| {
+            let auth = check_auth.clone();
             Box::pin(async move {
-                match op {
-                    Op::List(_) => Ok(serde_json::json!([])),
-                    Op::PublicBaseUrl => Ok(serde_json::json!("")),
-                    _ => Err(HostError::Error(
-                        "GitHub Apps are not available in the Rust gateway yet".to_string(),
-                    )),
-                }
+                auth.with_database(move |db| {
+                    Ok(AssistantProfileService::new(db)
+                        .get(&agent, Some(&user))?
+                        .is_some())
+                })
+                .await
+                .map_err(|error| error.to_string())
             })
-        }),
-        agent_exists: Some(std::sync::Arc::new(|_, _| false)),
+        });
+    let routes = crate::routes::agent_github_apps::GithubAppRoutes {
+        auth: auth.clone(),
+        port: port_owner.port(),
+        agent_exists: None,
+        agent_exists_async: Some(agent_exists_async),
         on_webhook: None,
-        intake: None,
-    }
+        intake: Some(github_intake_port(auth.worker())),
+    };
+    Ok((routes, port_owner))
 }
 
 /// Security workbench on the shared assessment registry. No scanner engine is ported yet:
