@@ -11,9 +11,11 @@ use std::collections::HashMap;
 const RUN_COLUMNS: &str = "id, plan_id, title, status, paused, max_workers, error, created_at, updated_at, finished_at, definition";
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Definition {
     order: Vec<String>,
     tasks: Vec<TaskDefinition>,
+    origin_session_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -24,6 +26,55 @@ struct TaskDefinition {
     depends_on: Vec<String>,
     claims: Claims,
     max_attempts: u32,
+    worker: Option<Value>,
+    tools: Option<Vec<String>>,
+}
+
+impl TaskDefinition {
+    fn worker_label(&self) -> String {
+        let Some(worker) = &self.worker else {
+            return "jait".into();
+        };
+        match worker["kind"].as_str() {
+            Some("jait") => worker["model"]
+                .as_str()
+                .filter(|model| !model.is_empty())
+                .map_or_else(|| "jait".into(), |model| format!("jait:{model}")),
+            Some("acp") => format!("acp:{}", worker["providerId"].as_str().unwrap_or_default()),
+            Some("agent") => format!(
+                "agent:{}",
+                worker["name"]
+                    .as_str()
+                    .or_else(|| worker["agentId"].as_str())
+                    .unwrap_or_default(),
+            ),
+            _ => "none".into(),
+        }
+    }
+
+    fn tools(&self) -> Vec<String> {
+        if let Some(tools) = &self.tools {
+            return tools.clone();
+        }
+        // Older definitions used the file tools implied by their path claims.
+        if let Some(worker) = &self.worker {
+            let kind = worker["kind"].as_str();
+            if kind != Some("jait")
+                && !(kind == Some("agent") && worker["base"]["kind"].as_str() == Some("jait"))
+            {
+                return Vec::new();
+            }
+        }
+        let has_path = |claims: &[String]| claims.iter().any(|key| !key.starts_with("name:"));
+        let tools: &[&str] = if has_path(&self.claims.writes) {
+            &["file.read", "file.list", "file.write", "file.patch"]
+        } else if has_path(&self.claims.reads) {
+            &["file.read", "file.list"]
+        } else {
+            &[]
+        };
+        tools.iter().map(|tool| (*tool).to_owned()).collect()
+    }
 }
 
 #[derive(Deserialize)]
@@ -669,7 +720,13 @@ impl PlanRunStore<'_> {
                 Box::new(error),
             )
         })?;
-        let tasks = self.tasks(&id, definition)?;
+        let integration_branch = definition
+            .tasks
+            .iter()
+            .any(|task| !task.claims.reads.is_empty() || !task.claims.writes.is_empty())
+            .then(|| format!("jait/wf/{id}/integration"));
+        let origin_session_id = definition.origin_session_id.as_deref();
+        let tasks = self.tasks(&id, &definition)?;
         Ok(json!({
             "id": id,
             "planId": row.get::<_, Option<String>>("plan_id")?,
@@ -685,11 +742,13 @@ impl PlanRunStore<'_> {
             // A native workflow owner must supply live approvals. A chat
             // session with the same string ID does not grant access.
             "pendingApprovals": [],
+            "originSessionId": origin_session_id,
+            "integrationBranch": integration_branch,
             "tasks": tasks,
         }))
     }
 
-    fn tasks(&self, run: &str, definition: Definition) -> rusqlite::Result<Vec<Value>> {
+    fn tasks(&self, run: &str, definition: &Definition) -> rusqlite::Result<Vec<Value>> {
         let by_id: HashMap<_, _> = definition
             .tasks
             .iter()
@@ -717,6 +776,8 @@ impl PlanRunStore<'_> {
                     "writes": task.claims.writes,
                     "protects": task.claims.protects.as_deref().unwrap_or_default(),
                 },
+                "workerLabel": task.worker_label(),
+                "tools": task.tools(),
                 "attemptCount": row.get::<_, i64>("attempt_count")?,
                 "maxAttempts": task.max_attempts,
                 "currentAttemptId": row.get::<_, Option<String>>("current_attempt_id")?,

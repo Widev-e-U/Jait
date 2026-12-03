@@ -381,8 +381,9 @@ async fn persisted_plan_runs_and_attempts_are_projected_for_the_owner() {
             row.get(0)
         })
         .unwrap();
-    let definition = json!({"order":["second","first"],"tasks":[
-        {"id":"first","title":"First","dependsOn":["second"],"claims":{"reads":["notes.txt"],"writes":[],"protects":["notes.txt"]},"maxAttempts":2},
+    let definition = json!({"order":["second","first"],"originSessionId":"source-chat","tasks":[
+        {"id":"first","title":"First","dependsOn":["second"],"claims":{"reads":["notes.txt"],"writes":[],"protects":["notes.txt"]},"maxAttempts":2,
+         "worker":{"kind":"agent","agentId":"fixture-agent","name":"Reviewer","base":{"kind":"jait"}},"tools":[]},
         {"id":"second","title":"Second","dependsOn":[],"claims":{"reads":[],"writes":["src"]},"maxAttempts":1}
     ]});
     db.execute("INSERT INTO orchestration_runs (id, plan_id, user_id, title, status, paused, max_workers, definition, created_at, updated_at) VALUES ('run', 'source-plan', ?1, 'Saved run', 'failed', 1, 3, ?2, '2026-01-01', '2026-01-02')", rusqlite::params![owner_id, definition.to_string()]).unwrap();
@@ -423,7 +424,16 @@ async fn persisted_plan_runs_and_attempts_are_projected_for_the_owner() {
     assert_eq!(view["paused"], true);
     assert_eq!(view["workerSessionId"], "workflow:run");
     assert_eq!(view["pendingApprovals"], json!([]));
+    assert_eq!(view["originSessionId"], "source-chat");
+    assert_eq!(view["integrationBranch"], "jait/wf/run/integration");
     assert_eq!(view["tasks"][0]["taskId"], "second");
+    assert_eq!(view["tasks"][0]["workerLabel"], "jait");
+    assert_eq!(
+        view["tasks"][0]["tools"],
+        json!(["file.read", "file.list", "file.write", "file.patch"])
+    );
+    assert_eq!(view["tasks"][1]["workerLabel"], "agent:Reviewer");
+    assert_eq!(view["tasks"][1]["tools"], json!([]));
     assert_eq!(view["tasks"][0]["resources"]["protects"], json!([]));
     assert_eq!(
         view["tasks"][1]["resources"]["protects"],
