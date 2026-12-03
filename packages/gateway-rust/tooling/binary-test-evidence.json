@@ -82,6 +82,16 @@
       ]
     },
     {
+      "method": "GET",
+      "path": "/api/plan-templates",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "built_in_plan_templates_are_available_to_signed_in_users_through_the_binary"
+        }
+      ]
+    },
+    {
       "method": "DELETE",
       "path": "/api/assistants/profiles/:id",
       "tests": [

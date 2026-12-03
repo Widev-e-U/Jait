@@ -8,14 +8,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 {
   "httpTotal": 473,
   "mounted-fail-closed": 104,
-  "native-tested": 313,
-  "missing": 34,
+  "native-tested": 314,
+  "missing": 33,
   "native-untested": 2,
   "mounted-incomplete": 20,
-  "nativeRouteReferencePct": 66.6,
-  "nativeTested": 431,
+  "nativeRouteReferencePct": 66.8,
+  "nativeTested": 432,
   "nativeTestedDenominator": 671,
-  "nativeTestedPct": 64.23,
+  "nativeTestedPct": 64.38,
   "wsTotal": 164,
   "wsUpgrades": 6,
   "wsInbound": 45,
@@ -30,9 +30,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 28,
   "httpRustStatus": {
-    "native-tested": 313,
+    "native-tested": 314,
     "native-untested": 2,
-    "missing": 158
+    "missing": 157
   },
   "wsRustStatus": {
     "native-tested": 112,
@@ -163,7 +163,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/plan-runs/:runId` | missing | mounted-incomplete |  | routes/plan-runs.ts |
 | GET | `/api/plan-runs/:runId/integration` | missing | missing |  | routes/plan-runs.ts |
 | GET | `/api/plan-runs/:runId/tasks/:taskId/attempts` | native-tested | native-tested | `tests/binary_plans_routes.rs::persisted_plan_runs_and_attempts_are_projected_for_the_owner` | routes/plan-runs.ts |
-| GET | `/api/plan-templates` | missing | missing |  | routes/plan-runs.ts |
+| GET | `/api/plan-templates` | native-tested | native-tested | `tests/binary_plans_routes.rs::built_in_plan_templates_are_available_to_signed_in_users_through_the_binary` | routes/plan-runs.ts |
 | GET | `/api/plans/:id` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
 | GET | `/api/plugins` | missing | mounted-fail-closed |  | routes/plugins.ts |
 | GET | `/api/plugins/:id` | missing | mounted-fail-closed |  | routes/plugins.ts |

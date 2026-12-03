@@ -367,6 +367,31 @@ async fn plan_routes_through_the_binary() {
 }
 
 #[tokio::test]
+async fn built_in_plan_templates_are_available_to_signed_in_users_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let (owner, other) = gateway.register_users(&client).await;
+    let url = format!("{}/api/plan-templates", gateway.base);
+    assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
+    let expected: Value =
+        serde_json::from_str(include_str!("../src/services/plan-templates.json")).unwrap();
+    for token in [owner, other] {
+        let response = client.get(&url).bearer_auth(token).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["content-type"], "application/json");
+        assert_eq!(response.json::<Value>().await.unwrap(), expected);
+    }
+    let templates = expected["templates"].as_array().unwrap();
+    assert_eq!(templates.len(), 5);
+    assert_eq!(templates[0]["id"], "code-migration");
+    assert_eq!(templates[0]["parameters"][2]["default"], "tests");
+    assert_eq!(templates[0]["tasks"][1]["dependsOn"], json!(["analyze"]));
+}
+
+#[tokio::test]
 async fn persisted_plan_runs_and_attempts_are_projected_for_the_owner() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()

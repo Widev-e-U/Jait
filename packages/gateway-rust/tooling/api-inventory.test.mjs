@@ -9,6 +9,10 @@ import { applyBinaryEvidence } from './binary-test-evidence.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
+test('embedded plan catalog matches the TypeScript catalog', () => {
+  execFileSync(process.execPath, [join(here, 'plan-templates.mjs')]);
+});
+
 test('inventory does not turn path references into tested parity claims', () => {
   const summary = JSON.parse(execFileSync(process.execPath, [join(here, 'api-inventory.mjs')], { encoding: 'utf8' }));
   const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));

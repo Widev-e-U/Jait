@@ -10,8 +10,8 @@ use crate::services::{
 use axum::{
     Json, Router,
     extract::{Path, State, rejection::JsonRejection},
-    http::HeaderMap,
-    response::Response,
+    http::{HeaderMap, header},
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use serde::Deserialize;
@@ -28,6 +28,7 @@ impl PlanRunRoutes {
         Router::new()
             .route("/api/plans/{id}/runs", post(create))
             .route("/api/plan-runs", get(list))
+            .route("/api/plan-templates", get(list_templates))
             .route("/api/plan-runs/{runId}", get(get_run))
             .route(
                 "/api/plan-runs/{runId}/tasks/{taskId}/attempts",
@@ -164,6 +165,17 @@ async fn create(
         Ok(None) => response(409, json!({"error":"orchestration is shutting down"})),
         Err(_) => internal_error(),
     }
+}
+
+async fn list_templates(State(state): State<PlanRunRoutes>, headers: HeaderMap) -> Response {
+    if let Err(response) = auth::require_user(&state.auth, &headers).await {
+        return *response;
+    }
+    (
+        [(header::CONTENT_TYPE, "application/json")],
+        include_str!("../services/plan-templates.json"),
+    )
+        .into_response()
 }
 
 async fn list(State(state): State<PlanRunRoutes>, headers: HeaderMap) -> Response {
