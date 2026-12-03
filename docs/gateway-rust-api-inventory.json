@@ -6547,7 +6547,9 @@
         "line": 127
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_network_security_routes.rs"
+      ],
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs",
         "packages/gateway-rust/tests/fail_closed_mounts.rs"

@@ -1,14 +1,14 @@
 {
   "summary": {
     "httpTotal": 471,
-    "mounted-fail-closed": 79,
-    "native-tested": 342,
+    "mounted-fail-closed": 76,
+    "native-tested": 345,
     "missing": 30,
     "mounted-incomplete": 20,
-    "nativeRouteReferencePct": 72.6,
-    "nativeTested": 468,
+    "nativeRouteReferencePct": 73.2,
+    "nativeTested": 471,
     "nativeTestedDenominator": 653,
-    "nativeTestedPct": 71.67,
+    "nativeTestedPct": 72.13,
     "wsTotal": 148,
     "wsUpgrades": 6,
     "wsInbound": 45,
@@ -23,9 +23,9 @@
     "backgroundServices": 34,
     "backgroundServicesMissing": 27,
     "httpRustStatus": {
-      "native-tested": 342,
+      "native-tested": 345,
       "native-untested": 0,
-      "missing": 129
+      "missing": 126
     },
     "wsRustStatus": {
       "native-tested": 119,
@@ -2631,11 +2631,16 @@
       "nodeFiles": [
         "routes/security-workbench.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -2643,11 +2648,16 @@
       "nodeFiles": [
         "routes/security-workbench.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -2679,11 +2689,16 @@
       "nodeFiles": [
         "routes/security-workbench.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",

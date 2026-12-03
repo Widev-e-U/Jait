@@ -2,6 +2,36 @@
   "version": 1,
   "http": [
     {
+      "method": "GET",
+      "path": "/api/security/checks/:id",
+      "tests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/security/checks/:id/report",
+      "tests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/security/workbench",
+      "tests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        }
+      ]
+    },
+    {
       "method": "DELETE",
       "path": "/api/agents/:agentId/github-app",
       "tests": [

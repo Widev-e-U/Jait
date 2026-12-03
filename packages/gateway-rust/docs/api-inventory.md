@@ -7,14 +7,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 471,
-  "mounted-fail-closed": 79,
-  "native-tested": 342,
+  "mounted-fail-closed": 76,
+  "native-tested": 345,
   "missing": 30,
   "mounted-incomplete": 20,
-  "nativeRouteReferencePct": 72.6,
-  "nativeTested": 468,
+  "nativeRouteReferencePct": 73.2,
+  "nativeTested": 471,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 71.67,
+  "nativeTestedPct": 72.13,
   "wsTotal": 148,
   "wsUpgrades": 6,
   "wsInbound": 45,
@@ -29,9 +29,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 27,
   "httpRustStatus": {
-    "native-tested": 342,
+    "native-tested": 345,
     "native-untested": 0,
-    "missing": 129
+    "missing": 126
   },
   "wsRustStatus": {
     "native-tested": 119,
@@ -210,11 +210,11 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/secrets/requests` | native-tested | native-tested | `tests/binary_secrets_routes.rs::secrets_routes_through_the_binary` | routes/secrets.ts |
 | GET | `/api/security/assessments` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-assessments.ts |
 | GET | `/api/security/assessments/:id` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-assessments.ts |
-| GET | `/api/security/checks/:id` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
-| GET | `/api/security/checks/:id/report` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
+| GET | `/api/security/checks/:id` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-workbench.ts |
+| GET | `/api/security/checks/:id/report` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-workbench.ts |
 | GET | `/api/security/engines` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
 | GET | `/api/security/findings/:id/plan` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
-| GET | `/api/security/workbench` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
+| GET | `/api/security/workbench` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-workbench.ts |
 | GET | `/api/sessions` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/sessions.ts |
 | GET | `/api/sessions/:id` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/sessions.ts |
 | GET | `/api/sessions/:sessionId/events` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/chat.ts |

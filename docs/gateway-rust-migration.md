@@ -1,5 +1,15 @@
 # Gateway migration to Rust
 
+## Stored security workbench results — 2026-12-03
+
+The composed gateway reads workbench history, check details and reports from
+its existing SQLite database. The reads use the signed-in operator's identity.
+The report applies the existing target aliases, decision attribution and gap
+redaction. The binary regression seeds synthetic stored results for two users
+and checks history order, cross-owner access, report content and that the
+stored runs cannot be deleted through the Rust workbench. Scanner adapters
+and monitor scheduling remain unavailable.
+
 ## Local GitHub App settings — 2026-12-03
 
 The candidate reads saved connections and observe-only intake rules from the

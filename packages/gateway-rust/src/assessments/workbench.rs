@@ -671,7 +671,9 @@ impl SecurityWorkbench {
         )
     }
     pub async fn report(&self, id: &str, operator: &str) -> Result<Value, String> {
-        let run = self.get(id, operator).await?;
+        Self::report_from_run(self.get(id, operator).await?)
+    }
+    pub(crate) fn report_from_run(run: Value) -> Result<Value, String> {
         let mut targets = run["scope"]["targets"]
             .as_array()
             .ok_or("Invalid scope targets")?

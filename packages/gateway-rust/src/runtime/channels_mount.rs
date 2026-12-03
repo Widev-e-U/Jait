@@ -325,14 +325,22 @@ pub fn github_app_routes(
 
 /// Security workbench on the shared assessment registry. No scanner engine is ported yet:
 /// the engine inventory is empty and every check run is refused as unavailable, so nothing
-/// is probed. History, comparison, decision and report endpoints work on the in-memory
-/// store. The monitor route is not mounted.
+/// is probed. History, detail and report can read results persisted by TypeScript.
+/// The gateway mounts no scheduler for security monitors.
 pub async fn security_workbench_routes(
     auth: &crate::routes::auth::AuthState,
     assessments: &crate::assessments::service::AssessmentRegistry,
     project_root: &std::path::Path,
 ) -> crate::routes::security_workbench::SecurityWorkbenchRoutes {
-    use crate::assessments::workbench::{EngineError, WorkbenchOptions, WorkbenchRegistry};
+    use crate::{
+        assessments::{
+            workbench::{EngineError, SecurityWorkbench, WorkbenchOptions, WorkbenchRegistry},
+            workbench_store::{SqliteWorkbenchStore, WorkbenchStore},
+        },
+        routes::security_workbench::{WorkbenchOperation, WorkbenchRoutePort, registry_port},
+    };
+    use serde_json::json;
+    use std::sync::Arc;
     let adapter: crate::assessments::workbench::CheckAdapter = std::sync::Arc::new(|_, _| {
         Box::pin(async {
             Err(EngineError::Unavailable(
@@ -346,9 +354,42 @@ pub async fn security_workbench_routes(
         assessments.get().await,
         WorkbenchOptions::new(adapter, engines),
     );
+    let live_results = registry_port(registry);
+    let store = SqliteWorkbenchStore::new(auth.worker());
+    let service: WorkbenchRoutePort = Arc::new(move |op, owner| {
+        let live_results = live_results.clone();
+        let store = store.clone();
+        Box::pin(async move {
+            match op {
+                WorkbenchOperation::History => {
+                    let mut history = store.history(owner.clone()).await?;
+                    let mut live_history = live_results(WorkbenchOperation::History, owner).await?;
+                    if let Some(runs) = live_history["runs"].as_array_mut() {
+                        history.runs.append(runs);
+                        history.runs.sort_by(|left, right| {
+                            right["startedAt"].as_str().cmp(&left["startedAt"].as_str())
+                        });
+                        history.runs.truncate(50);
+                    }
+                    Ok(json!({"runs": history.runs, "findings": history.findings}))
+                }
+                WorkbenchOperation::Get(ref id) | WorkbenchOperation::Report(ref id) => {
+                    let run = store.run(id.clone(), owner.clone()).await?;
+                    match run.filter(|run| run["operatorId"] == owner) {
+                        Some(run) if matches!(op, WorkbenchOperation::Report(_)) => {
+                            SecurityWorkbench::report_from_run(run)
+                        }
+                        Some(run) => Ok(run),
+                        None => live_results(op, owner).await,
+                    }
+                }
+                _ => live_results(op, owner).await,
+            }
+        })
+    });
     crate::routes::security_workbench::SecurityWorkbenchRoutes {
         auth: auth.clone(),
-        service: crate::routes::security_workbench::registry_port(registry),
+        service,
         monitor: None,
         project_root: project_root.display().to_string(),
         request_id: std::sync::Arc::new(|| uuid::Uuid::new_v4().to_string()),

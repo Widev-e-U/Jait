@@ -125,6 +125,99 @@ async fn network_security_codegraph_through_the_binary() {
     };
     use reqwest::Method as M;
 
+    let stored_run = {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        let user_id = |name| {
+            db.query_row("SELECT id FROM users WHERE username = ?1", [name], |row| {
+                row.get::<_, String>(0)
+            })
+            .unwrap()
+        };
+        let seed_run = |id, username, started_at| {
+            let operator = user_id(username);
+            let run = json!({
+                "id": id, "operatorId": operator, "scopeId": "stored-scope",
+                "startedAt": started_at, "completedAt": started_at, "status": "completed",
+                "scope": {"targets": ["192.0.2.10"]}, "input": {"profile": "fixture"},
+                "profileRevision": "fixture-revision", "engine": "fixture", "engineVersion": "1",
+                "evidence": [{"target": "192.0.2.10", "summary": "Synthetic record"}],
+                "findings": [{"target": "192.0.2.11", "decisionBy": operator}],
+                "coverageGaps": ["Synthetic gap for 192.0.2.10"]
+            });
+            db.execute(
+                "INSERT INTO security_check_runs (id, operator_id, scope_id, started_at, data)
+                 VALUES (?1, ?2, 'stored-scope', ?3, ?4)",
+                rusqlite::params![id, operator, started_at, run.to_string()],
+            )
+            .unwrap();
+            run
+        };
+        seed_run("older-run", "owner", "2026-01-01T00:00:00.000Z");
+        seed_run("other-run", "other", "2026-01-03T00:00:00.000Z");
+        seed_run("stored-run", "owner", "2026-01-02T00:00:00.000Z")
+    };
+    let (status, body) = call(
+        M::GET,
+        "/api/security/checks/stored-run".into(),
+        owner.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body, stored_run);
+    let (status, history) = call(
+        M::GET,
+        "/api/security/workbench".into(),
+        owner.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(history["runs"].as_array().unwrap().len(), 2);
+    assert_eq!(history["runs"][0], stored_run);
+    assert_eq!(history["runs"][1]["id"], "older-run");
+    let report_path = "/api/security/checks/stored-run/report";
+    let (status, report) = call(M::GET, report_path.into(), owner.clone(), None).await;
+    assert_eq!(status, 200, "{report}");
+    assert_eq!(report["format"], "jait-security-report-v1");
+    assert_eq!(report["redacted"], true);
+    assert_eq!(report["run"]["evidence"][0]["target"], "asset-1");
+    assert_eq!(report["findings"][0]["target"], "asset-2");
+    assert_eq!(report["findings"][0]["decisionBy"], "operator");
+    assert_eq!(
+        report["run"]["coverageGaps"][0],
+        "Synthetic gap for [address]"
+    );
+    for path in [report_path, "/api/security/checks/stored-run"] {
+        let (status, body) = call(M::GET, path.into(), other.clone(), None).await;
+        assert_eq!((status, body), (404, json!({"error": "Check not found"})));
+        assert_eq!(client.get(url(path)).send().await.unwrap().status(), 401);
+    }
+    let (status, history) = call(
+        M::GET,
+        "/api/security/workbench".into(),
+        other.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(history["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(history["runs"][0]["id"], "other-run");
+    let (status, _) = call(
+        M::DELETE,
+        "/api/security/checks/stored-run".into(),
+        owner.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(status, 400);
+    assert_eq!(
+        call(M::GET, report_path.into(), owner.clone(), None)
+            .await
+            .1,
+        report
+    );
+
     let o = owner.clone();
     let x = other.clone();
 
