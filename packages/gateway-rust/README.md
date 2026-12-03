@@ -6,6 +6,9 @@ Set `JAIT_PRIMARY_GATEWAY` to start the link alongside the HTTP gateway. Enable
 `JAIT_NODE_ONLY` to run the link by itself. A root URL uses `/ws`. The link reuses
 the stored node ID and pairing credential, with `JAIT_PRIMARY_TOKEN` as a
 fallback, and reconnects after disconnects until shutdown.
+A Rust primary can enroll a new node using an authenticated user token. It sends
+`node.credential` only to the enrolling socket, which immediately takes on the
+restricted paired-node identity. New nodes start with all capability grants denied.
 
 The advertised filesystem capability serves roots and directory browsing after
 registration is acknowledged. The primary enforces ownership and the filesystem

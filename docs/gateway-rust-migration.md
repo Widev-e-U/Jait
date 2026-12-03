@@ -187,6 +187,15 @@ remains TypeScript.
 
 ## Paired-node registration compatibility — 2026-11-30
 
+An authenticated user can send `node.hello` with `pairCredential: true` to
+register a new node or refresh a node they own. Device-name reservation, node
+ownership and credential issuance share one SQLite write transaction. New nodes
+start with every grant denied. Previously unowned records require explicit
+binding because they can already carry grants. The issuer alone receives
+`node.credential`, and the issuing socket gives up its user subscriptions and
+continues with paired-node authority. The credential can authenticate subsequent
+connections and can be revoked through the owner-scoped HTTP endpoint.
+
 Rust accepts `node.hello` from an active paired credential for its own node ID.
 It applies the Node gateway's device-name normalization and owner-local name
 reservation. Registration refreshes persisted metadata and preserves capability

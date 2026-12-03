@@ -159,7 +159,7 @@ test('the generated inventory lists the voice, relay and client frames, and no D
 
 test('the inventory requires gateway senders for frames received by the Rust primary link', () => {
   const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
-  for (const type of ['node.credential', 'terminal.op-request', 'tool.op-request']) {
+  for (const type of ['terminal.op-request', 'tool.op-request']) {
     const entry = inventory.ws.find((row) => row.type === type && row.direction === 'server-to-client-candidate');
     assert.equal(entry?.rustStatus, 'missing', type);
   }

@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-type Error = Box<dyn std::error::Error + Send + Sync>;
+pub(crate) type Error = Box<dyn std::error::Error + Send + Sync>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +18,12 @@ pub struct NodeCredentialsService<'a> {
     owners: HashMap<String, String>,
     credentials: HashMap<String, NodeIdentity>,
 }
+fn generate_token() -> Result<String, Error> {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes)?;
+    Ok(format!("jait-node-{}", URL_SAFE_NO_PAD.encode(bytes)))
+}
+
 pub(crate) fn digest(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
@@ -67,39 +73,46 @@ impl<'a> NodeCredentialsService<'a> {
         if node_id.is_empty() || user_id.is_empty() {
             return Ok(None);
         }
-        let mut bytes = [0; 32];
-        getrandom::fill(&mut bytes)?;
-        let token = format!("jait-node-{}", URL_SAFE_NO_PAD.encode(bytes));
-        let hash = digest(&token);
         if let Some(db) = self.db {
-            // The live-user and owner checks and insert share one write-locked transaction:
-            // another connection may otherwise transfer the node between them.
+            // Ownership verification and credential insertion share the write lock.
             let tx =
                 rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
-            let owned: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM nodes n JOIN users u ON u.id=n.user_id WHERE n.node_id=? AND n.user_id=?)",
-                params![node_id, user_id],
-                |row| row.get(0),
-            )?;
-            if !owned {
-                return Ok(None);
-            }
-            tx.execute("INSERT INTO node_credentials(token_hash,node_id,user_id,created_at) VALUES(?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",params![hash,node_id,user_id])?;
+            let credential = Self::issue_for_owner(&tx, node_id, user_id)?;
             tx.commit()?;
-        } else {
-            if self.owner(node_id)?.as_deref() != Some(user_id) {
-                return Ok(None);
-            }
-            self.credentials.insert(
-                hash,
-                NodeIdentity {
-                    node_id: node_id.into(),
-                    user_id: user_id.into(),
-                },
-            );
+            return Ok(credential);
         }
+        if self.owner(node_id)?.as_deref() != Some(user_id) {
+            return Ok(None);
+        }
+        let token = generate_token()?;
+        self.credentials.insert(
+            digest(&token),
+            NodeIdentity {
+                node_id: node_id.into(),
+                user_id: user_id.into(),
+            },
+        );
         Ok(Some(token))
     }
+
+    pub(crate) fn issue_for_owner(
+        tx: &rusqlite::Transaction<'_>,
+        node_id: &str,
+        user_id: &str,
+    ) -> Result<Option<String>, Error> {
+        let owned: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM nodes n JOIN users u ON u.id=n.user_id WHERE n.node_id=? AND n.user_id=?)",
+            params![node_id, user_id],
+            |row| row.get(0),
+        )?;
+        if !owned {
+            return Ok(None);
+        }
+        let token = generate_token()?;
+        tx.execute("INSERT INTO node_credentials(token_hash,node_id,user_id,created_at) VALUES(?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",params![digest(&token),node_id,user_id])?;
+        Ok(Some(token))
+    }
+
     pub fn resolve(&self, token: &str) -> rusqlite::Result<Option<NodeIdentity>> {
         let hash = digest(token);
         match self.db {

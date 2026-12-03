@@ -1107,17 +1107,22 @@ impl NodeUpdateError {
     }
 }
 
+pub struct NodeRegistrationAuthority {
+    pub(crate) user_id: String,
+    pub(crate) expires_at: u64,
+    pub(crate) credential: Option<String>,
+}
+
 /// Node registration and capability grants over the socket. Run methods that consult the database
 /// off the runtime.
 pub trait WsNodeControl: Send + Sync {
     /// Validate and persist on the database lane, then publish before the next mutation on that lane.
     fn register_paired(
         &self,
-        token: String,
-        user_id: String,
+        authority: NodeRegistrationAuthority,
         node: UpsertNodeInput,
         require_registered_socket: bool,
-        publish: Box<dyn FnOnce(UpsertNodeInput) -> bool + Send>,
+        publish: Box<dyn FnOnce(UpsertNodeInput, Option<String>) -> bool + Send>,
     ) -> Result<bool, &'static str>;
     /// In-memory registry operations. They must never wait on the database lane.
     fn publish_paired(
@@ -3699,6 +3704,9 @@ async fn handle_message(
     let kind = kind.unwrap_or("undefined");
 
     match kind {
+        "node.hello" if parsed.pointer("/payload/pairCredential") == Some(&Value::Bool(true)) => {
+            handle_paired_node_registration(hub, client_id, false, parsed["payload"].clone()).await;
+        }
         "subscribe" => {
             let permitted = match session.as_deref() {
                 Some(id) => hub.bind_session_with_authority(client_id, id).await,
@@ -4092,7 +4100,7 @@ async fn handle_paired_node_registration(
     let Some(nodes) = hub.config.nodes.clone() else {
         return;
     };
-    let (token, identity, generation) = {
+    let (authority, paired_node_id, generation) = {
         let inner = hub.inner.lock().expect("hub state");
         let Some(client) = inner
             .clients
@@ -4101,10 +4109,29 @@ async fn handle_paired_node_registration(
         else {
             return;
         };
-        let Some((token, identity)) = client.node.clone() else {
-            return;
+        let (user_id, credential, paired_node_id) = match &client.node {
+            Some((token, identity)) => (
+                identity.user_id.clone(),
+                Some(token.clone()),
+                Some(identity.node_id.clone()),
+            ),
+            None if !filesystem && payload["pairCredential"] == true => {
+                let Some(user_id) = client.user_id.clone() else {
+                    return;
+                };
+                (user_id, None, None)
+            }
+            None => return,
         };
-        (token, identity, client.generation)
+        (
+            NodeRegistrationAuthority {
+                user_id,
+                credential,
+                expires_at: client.expires_at,
+            },
+            paired_node_id,
+            client.generation,
+        )
     };
     let forbidden = || {
         let _ = hub.send_to_client(
@@ -4116,7 +4143,12 @@ async fn handle_paired_node_registration(
         .get("id")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if id != identity.node_id || id == GATEWAY_NODE_ID {
+    if id.is_empty()
+        || id == GATEWAY_NODE_ID
+        || paired_node_id
+            .as_deref()
+            .is_some_and(|paired_id| id != paired_id)
+    {
         forbidden();
         return;
     }
@@ -4223,38 +4255,62 @@ async fn handle_paired_node_registration(
         .as_ref()
         .and_then(|registration| registration.confirm_registration)
         .unwrap_or(false);
-    let owner = identity.user_id.clone();
-    let registered_filesystem =
-        filesystem_registration
-            .as_ref()
-            .map(|registration| FilesystemRegistration {
-                owner: owner.clone(),
-                credential_hash: node_credentials::digest(&token),
-                providers: registration.providers.clone(),
-                provider_statuses: registration.provider_statuses.clone(),
-            });
+    let owner = authority.user_id.clone();
+    let registered_filesystem = filesystem_registration
+        .as_ref()
+        .zip(authority.credential.as_ref())
+        .map(|(registration, token)| FilesystemRegistration {
+            owner: owner.clone(),
+            credential_hash: node_credentials::digest(token),
+            providers: registration.providers.clone(),
+            provider_statuses: registration.provider_statuses.clone(),
+        });
     let publication_hub = hub.clone();
     let publication_nodes = nodes.clone();
     let reservation_nodes = nodes.clone();
     let result = tokio::task::spawn_blocking(move || {
         reservation_nodes.register_paired(
-            token,
-            identity.user_id,
+            authority,
             node,
             filesystem,
-            Box::new(move |node| {
+            Box::new(move |node, issued| {
                 let mut inner = publication_hub.inner.lock().expect("hub state");
                 if inner.stopped
                     || !inner.clients.get(&node.client_id).is_some_and(|client| {
                         WsHub::credential_current(client)
                             && client.generation == generation
-                            && client.node.is_some()
+                            && client.node.is_some() == issued.is_none()
                     })
                     || (filesystem && !publication_nodes.is_registered_socket(&node.id, &node.client_id))
                 {
                     return false;
                 }
                 let client_id = node.client_id.clone();
+                if let Some(credential) = issued {
+                    let client = inner.clients.get_mut(&client_id).expect("validated client");
+                    // Fence queued user events and drop every user binding before becoming a node.
+                    client.generation = client.generation.wrapping_add(1);
+                    client.user_id = None;
+                    client.session_id = None;
+                    client.subscriptions.clear();
+                    client.terminals.clear();
+                    client.expires_at = u64::MAX;
+                    client.node = Some((credential.clone(), node_credentials::NodeIdentity {
+                        node_id: node.id.clone(), user_id: owner.clone(),
+                    }));
+                    let scope = DeliveryScope::Unscoped {
+                        generation: client.generation,
+                        requires_auth: true,
+                    };
+                    if !WsHub::enqueue_client(
+                        &mut inner,
+                        &client_id,
+                        envelope("node.credential", Some(""), json!({"nodeId":node.id, "credential":credential})),
+                        scope,
+                    ) {
+                        return false;
+                    }
+                }
                 let Some(node) = publication_nodes.publish_paired(node, registered_filesystem) else {
                     return false;
                 };

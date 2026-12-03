@@ -6,14 +6,14 @@
     "missing": 33,
     "mounted-incomplete": 14,
     "nativeRouteReferencePct": 64.8,
-    "nativeTested": 416,
+    "nativeTested": 417,
     "nativeTestedDenominator": 656,
-    "nativeTestedPct": 63.41,
+    "nativeTestedPct": 63.57,
     "wsTotal": 151,
     "wsUpgrades": 6,
     "wsInbound": 45,
     "wsOutboundCandidates": 100,
-    "wsWithoutDirectionalRustReference": 49,
+    "wsWithoutDirectionalRustReference": 48,
     "clientPathCandidates": 267,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 18,
@@ -28,9 +28,9 @@
       "missing": 166
     },
     "wsRustStatus": {
-      "native-tested": 105,
+      "native-tested": 106,
       "native-untested": 4,
-      "missing": 42
+      "missing": 41
     },
     "serviceRustStatus": {
       "native-tested": 6,
@@ -7487,6 +7487,10 @@
       "binaryTests": [
         {
           "file": "tests/binary_node_credentials.rs",
+          "name": "authenticated_node_hello_bootstraps_a_revocable_credential"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
           "name": "credential_issuance_and_revocation_are_owner_scoped"
         }
       ],
@@ -8177,10 +8181,15 @@
     {
       "type": "node.credential",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "authenticated_node_hello_bootstraps_a_revocable_credential"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "node.disconnected",
