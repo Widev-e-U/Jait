@@ -3294,6 +3294,176 @@
           "name": "git_fetch_and_pull_require_destination_consent_through_the_binary"
         }
       ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugins",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugins/:id",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugins/:id/config",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/plugins/:id/config",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugins/:id/disable",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/plugins/:id",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/screen-share/state",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/screen-share/devices",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/screen-share/devices/register",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/screen-share/start",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/screen-share/chat/:chatId",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/screen-share/approve",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/screen-share/handoff",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/screen-share/join",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/screen-share/leave",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/screen-share/stop",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/screen-share/transfer-control",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
     }
   ],
   "ws": [
@@ -4416,6 +4586,126 @@
         {
           "file": "tests/binary_voice_assistant_ws.rs",
           "name": "voice_assistant_relays_realtime_frames_with_the_owners_settings"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "screen-share:offer",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "screen-share:answer",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "screen-share:ice-candidate",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "screen-share:start-request",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "screen-share:stop-request",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "screen-share:offer",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "screen-share:answer",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "screen-share:ice-candidate",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "screen-share:start-request",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "screen-share:start-error",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "screen-share:state-update",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "screen-share:control-handoff",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
         }
       ]
     }

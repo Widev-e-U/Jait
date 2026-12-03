@@ -477,6 +477,8 @@ pub struct Application {
     store_supervisor: Option<StoreOwner>,
     ws_transport: Option<crate::runtime::ws_transport::WsTransport>,
     ws_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
+    /// Screen-share sessions shared by the REST routes and the socket hub.
+    screen_shares: crate::ws::ScreenShares,
     nodes: Arc<crate::runtime::node_ws::ComposedNodes>,
     consent: Option<crate::security::consent_manager::ConsentManager>,
     /// WebSocket `consent.approve` / `consent.reject` handler: the composed HTTP consent
@@ -713,6 +715,7 @@ impl Application {
             gateway_node_platform(),
         ));
         let ws_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>> = Arc::new(Mutex::new(None));
+        let screen_shares: crate::ws::ScreenShares = Arc::new(Mutex::new(Default::default()));
         let filesystem_nodes = Arc::new(GatewayFilesystemNodes {
             gateway: std::sync::Mutex::new(None),
             registry: nodes.clone(),
@@ -1139,7 +1142,14 @@ impl Application {
                 .router(),
             )
             .merge(pull_requests.router())
-            .merge(super::channels_mount::screen_share_routes(&auth).router())
+            .merge(
+                super::channels_mount::screen_share_routes(
+                    &auth,
+                    screen_shares.clone(),
+                    Arc::downgrade(&ws_hub),
+                )
+                .router(),
+            )
             .merge(super::channels_mount::github_app_routes(&auth).router())
             .merge({
                 // Other agent runtimes remain unavailable, so halt still reports a partial stop.
@@ -1243,7 +1253,7 @@ impl Application {
             .merge(
                 crate::routes::plugins::PluginRoutes {
                     auth: auth.clone(),
-                    manager: super::channels_mount::no_plugins(),
+                    manager: super::channels_mount::native_plugins(&auth),
                 }
                 .router(),
             )
@@ -1366,6 +1376,7 @@ impl Application {
                 store_supervisor: None,
                 ws_transport: None,
                 ws_hub,
+                screen_shares,
                 nodes,
                 consent: settings_chat.then_some(consent),
                 consent_decisions,
@@ -1480,6 +1491,7 @@ impl Application {
         config.chat_notification_read = super::mobile_mount::mobile_push_service(&self.auth)
             .map(super::chat_completion::read_sink);
         config.session_waits = Some(self.session_waits.clone());
+        config.screen_shares = Some(self.screen_shares.clone());
         let hub = Arc::new(crate::ws::WsHub::new(config));
         wire_surface_lifecycle_events(self.terminals.registry(), &hub);
         crate::runtime::terminal_ws::spawn_output_pump(terminal_streams, &hub);

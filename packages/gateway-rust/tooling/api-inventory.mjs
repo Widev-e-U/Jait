@@ -280,7 +280,7 @@ const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/termina
 // yet). They are served and are NOT counted native.
 // main.rs denies all store operations at the host consent authority.
 // preview_proxy.rs: production passes empty port registries, so every proxied request is refused.
-const FAIL_CLOSED = new Set(['routes/store.rs', 'routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/hooks.rs', 'routes/agent_github_apps.rs', 'routes/preview.rs', 'routes/security_workbench.rs', 'routes/browser_devtools.rs', 'routes/preview_proxy.rs']);
+const FAIL_CLOSED = new Set(['routes/store.rs', 'routes/channels.rs', 'routes/hooks.rs', 'routes/agent_github_apps.rs', 'routes/preview.rs', 'routes/security_workbench.rs', 'routes/browser_devtools.rs', 'routes/preview_proxy.rs']);
 // Individual routes inside an otherwise native file whose effect the production authority refuses.
 const FAIL_CLOSED_ROUTES = new Set([
   // Adding a manual mailbox requires the unavailable native IMAP/SMTP host.
@@ -303,6 +303,11 @@ const FAIL_CLOSED_ROUTES = new Set([
   // status and config update keep their unsupported defaults (501/400/503), so no sign-in flow works natively.
   'GET /api/providers/{}/auth/status', 'POST /api/providers/{}/auth/login', 'POST /api/providers/{}/auth/login/input',
   'POST /api/providers/{}/auth/logout', 'POST /api/providers/{}/update',
+  // The native plugin registry (services/plugin_registry.rs) never imports plugin code, so enabling is refused.
+  'POST /api/plugins/{}/enable',
+  // Screen-share state and signaling are relayed through the socket hub, but server-side capture and
+  // recording have no native media host (runtime/channels_mount.rs screen_share_routes).
+  'POST /api/screen-share/capture', 'POST /api/screen-share/record',
 ]);
 // Mounted endpoints with a working subset and missing production collaborators. An empty
 // success is not evidence that the omitted backend has no data. Keys use normalized paths.
@@ -324,6 +329,8 @@ const INCOMPLETE_ROUTES = new Set([
   // session_retry_tool). Their success paths do not exist, so a 404 test is not evidence of the feature.
   'GET /api/sessions/{}/plan', 'POST /api/sessions/{}/plan/reject', 'POST /api/sessions/{}/plan/execute',
   'POST /api/sessions/{}/retry-tool',
+  // A scan records discovered manifests, but enabled plugins are not loaded (no plugin code runs natively).
+  'POST /api/plugins/scan',
 ]);
 
 // --- Rust routes (axum) ---

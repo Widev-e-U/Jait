@@ -59,6 +59,8 @@ pub enum ScreenShareEffect {
         options: Value,
     },
     Handoff {
+        /// The share after the handoff; the host must not reacquire the domain lock.
+        session: Value,
         session_id: String,
         control_owner: String,
     },
@@ -458,6 +460,7 @@ async fn handle(State(state): State<ScreenShareRoutes>, request: Request) -> Res
                     let effect =
                         invoke(ScreenShareEffect::Broadcast(session.clone())).and_then(|_| {
                             invoke(ScreenShareEffect::Handoff {
+                                session: session.clone(),
                                 session_id: id,
                                 control_owner: owner.into(),
                             })

@@ -46,21 +46,22 @@ impl ChannelHost for NoConnectors {
     }
 }
 
-/// Plugin loading executes third-party code, so the Rust gateway lists none and
-/// refuses every other operation until a sandboxed loader exists.
-pub fn no_plugins() -> crate::routes::plugins::PluginManagerPort {
-    use crate::routes::plugins::{PluginError, PluginOperation};
-    std::sync::Arc::new(|op| {
-        Box::pin(async move {
-            match op {
-                PluginOperation::List => Ok(serde_json::json!([])),
-                PluginOperation::Get(_) => Ok(serde_json::Value::Null),
-                _ => Err(PluginError::Message(
-                    "Plugins are not available in the Rust gateway yet".to_string(),
-                )),
-            }
-        })
-    })
+/// Plugin records on the shared `plugins` table, discovered under
+/// `<state directory>/extensions` like Node. Loading executes third-party code, so
+/// the registry never imports a plugin module: enabling is refused and a scan only
+/// records manifests.
+pub fn native_plugins(
+    auth: &crate::routes::auth::AuthState,
+) -> crate::routes::plugins::PluginManagerPort {
+    let extensions = std::env::var_os("HOME").and_then(|home| {
+        crate::state_directory::state_directory(
+            std::path::Path::new(&home),
+            std::env::var("JAIT_STATE_DIR").ok().as_deref(),
+        )
+        .ok()
+        .map(|state| state.join("extensions"))
+    });
+    crate::services::plugin_registry::PluginRegistry::new(auth.worker(), extensions).port()
 }
 
 /// Network routes on the canonical assessment registry and bounded Docker inventory.
@@ -108,20 +109,68 @@ pub fn network_routes(
     ))
 }
 
-/// Screen-share state is tracked in memory. Nothing can reach a host device or capture
-/// the screen yet, so every effect except the broadcast bookkeeping fails closed.
+/// Screen-share state is tracked in memory and shared with the socket hub, which relays
+/// state updates, start requests, control handoffs and WebRTC signaling to the devices
+/// in each share. Before the hub is mounted there is no client to reach, as in Node with
+/// no sockets open. Server-side capture and recording have no native media host, so
+/// those two effects fail closed.
 pub fn screen_share_routes(
     auth: &crate::routes::auth::AuthState,
+    service: crate::ws::ScreenShares,
+    hub: std::sync::Weak<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
 ) -> crate::routes::screen_share::ScreenShareRoutes {
     use crate::routes::screen_share::{ScreenShareEffect, ScreenShareError};
     crate::routes::screen_share::ScreenShareRoutes {
         auth: auth.clone(),
-        service: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
-        port: std::sync::Arc::new(|effect| match effect {
-            ScreenShareEffect::Broadcast(_) => Ok(serde_json::Value::Null),
-            _ => Err(ScreenShareError::Message(
-                "Screen sharing is not available in the Rust gateway yet".into(),
-            )),
+        service,
+        port: std::sync::Arc::new(move |effect| {
+            let hub = hub
+                .upgrade()
+                .and_then(|slot| slot.lock().ok().and_then(|hub| hub.clone()));
+            match effect {
+                ScreenShareEffect::Broadcast(state) => {
+                    if let Some(hub) = hub {
+                        hub.broadcast_screen_share_state(&state);
+                    }
+                    Ok(serde_json::Value::Null)
+                }
+                ScreenShareEffect::StartRequest {
+                    session_id,
+                    host_device_id,
+                    viewer_device_ids,
+                    options,
+                } => {
+                    if let Some(hub) = hub {
+                        hub.send_screen_share_start_request(
+                            &session_id,
+                            &host_device_id,
+                            viewer_device_ids.as_deref(),
+                            &options,
+                        );
+                    }
+                    Ok(serde_json::Value::Null)
+                }
+                ScreenShareEffect::Handoff {
+                    session,
+                    session_id,
+                    control_owner,
+                } => {
+                    if let Some(hub) = hub {
+                        hub.broadcast_screen_share_control_handoff(
+                            &session,
+                            &session_id,
+                            &control_owner,
+                        );
+                    }
+                    Ok(serde_json::Value::Null)
+                }
+                ScreenShareEffect::Capture | ScreenShareEffect::Record => {
+                    Err(ScreenShareError::Message(
+                        "Screen capture and recording are not available in the Rust gateway yet"
+                            .into(),
+                    ))
+                }
+            }
         }),
     }
 }

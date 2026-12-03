@@ -130,6 +130,8 @@ pub mod disk_janitor;
 
 pub mod maintenance;
 
+pub mod plugin_registry;
+
 pub mod mobile_push;
 
 pub mod messenger_service;

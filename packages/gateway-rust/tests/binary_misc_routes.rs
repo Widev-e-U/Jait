@@ -1229,22 +1229,29 @@ async fn agent_control_reports_unavailable_stop_and_isolates_owners() {
 }
 
 #[tokio::test]
-async fn plugin_mount_refuses_loading_without_native_host() {
+async fn plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .build()
         .unwrap();
     let url = |path: &str| format!("{}{path}", gateway.base);
-    assert_eq!(
-        client
-            .get(url("/api/plugins"))
+    for (method, path) in [
+        (reqwest::Method::GET, "/api/plugins"),
+        (reqwest::Method::GET, "/api/plugins/demo"),
+        (reqwest::Method::GET, "/api/plugins/demo/config"),
+        (reqwest::Method::PATCH, "/api/plugins/demo/config"),
+        (reqwest::Method::POST, "/api/plugins/demo/disable"),
+        (reqwest::Method::DELETE, "/api/plugins/demo"),
+    ] {
+        let response = client
+            .request(method.clone(), url(path))
+            .json(&json!({}))
             .send()
             .await
-            .unwrap()
-            .status(),
-        401
-    );
+            .unwrap();
+        assert_eq!(response.status(), 401, "{method} {path}");
+    }
     let registration: Value = client
         .post(url("/api/auth/register"))
         .json(&json!({"username":"owner", "password":"owner-pass-123"}))
@@ -1254,34 +1261,203 @@ async fn plugin_mount_refuses_loading_without_native_host() {
         .json()
         .await
         .unwrap();
-    let token = registration["access_token"].as_str().unwrap();
-    let response = client
-        .get(url("/api/plugins"))
-        .bearer_auth(token)
-        .send()
-        .await
+    let token = registration["access_token"].as_str().unwrap().to_owned();
+    let call = |method: reqwest::Method, path: &str, body: Option<Value>| {
+        let mut request = client.request(method, url(path)).bearer_auth(&token);
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        async move {
+            let response = request.send().await.unwrap();
+            let status = response.status().as_u16();
+            let text = response.text().await.unwrap();
+            (
+                status,
+                serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text)),
+            )
+        }
+    };
+    use reqwest::Method as M;
+    assert_eq!(call(M::GET, "/api/plugins", None).await, (200, json!([])));
+
+    // HOME is the test directory, so Node's default `~/.jait/extensions` is the scan root.
+    let extensions = gateway.directory.join(".jait/extensions");
+    let manifest = |dir: &str, value: Value| {
+        std::fs::create_dir_all(extensions.join(dir)).unwrap();
+        std::fs::write(
+            extensions.join(dir).join("jait.plugin.json"),
+            value.to_string(),
+        )
         .unwrap();
-    assert_eq!(response.status(), 200);
-    assert_eq!(response.json::<Value>().await.unwrap(), json!([]));
-    let response = client
-        .post(url("/api/plugins/example/enable"))
-        .bearer_auth(token)
-        .json(&json!({}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 400);
-    let body: Value = response.json().await.unwrap();
-    assert!(body["error"].as_str().unwrap().contains("not available"));
+    };
+    // The entry module would leave a marker if anything executed it.
+    let marker = gateway.directory.join("plugin-executed");
+    manifest(
+        "demo",
+        json!({"id":"demo","displayName":"Alpha Demo","version":"1.0.0","description":"First","main":"index.js"}),
+    );
+    std::fs::write(
+        extensions.join("demo/index.js"),
+        format!(
+            "require('fs').writeFileSync({:?}, 'ran'); export default {{ setup() {{}} }};",
+            marker.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    manifest(
+        "beta",
+        json!({"id":"@org/beta","displayName":"Beta","version":"2.0.0","author":"Org"}),
+    );
+    manifest(
+        "invalid-id",
+        json!({"id":"bad id","displayName":"Bad","version":"1"}),
+    );
+    manifest(
+        "no-version",
+        json!({"id":"nover","displayName":"No Version"}),
+    );
+    std::fs::create_dir_all(extensions.join("broken")).unwrap();
+    std::fs::write(extensions.join("broken/jait.plugin.json"), "{not json").unwrap();
+    std::fs::write(extensions.join("loose-file"), "not a directory").unwrap();
+
+    let (status, scanned) = call(M::POST, "/api/plugins/scan", None).await;
+    assert_eq!(status, 200, "{scanned}");
+    let scanned = scanned.as_array().unwrap().clone();
+    let ids: Vec<_> = scanned.iter().map(|p| p["id"].as_str().unwrap()).collect();
     assert_eq!(
-        client
-            .get(url("/api/plugins/example"))
-            .bearer_auth(token)
-            .send()
-            .await
+        ids,
+        ["demo", "@org/beta"],
+        "ordered by display name: {scanned:?}"
+    );
+    let demo = &scanned[0];
+    assert_eq!(demo["displayName"], "Alpha Demo");
+    assert_eq!(demo["version"], "1.0.0");
+    assert_eq!(demo["description"], "First");
+    assert!(
+        demo.get("author").is_none(),
+        "absent fields are omitted: {demo}"
+    );
+    assert!(demo.get("error").is_none(), "{demo}");
+    assert_eq!(demo["status"], "installed");
+    assert_eq!(demo["config"], json!({}));
+    assert_eq!(
+        demo["path"],
+        extensions.join("demo").to_string_lossy().as_ref()
+    );
+    assert_eq!(scanned[1]["author"], "Org");
+    let installed_at = demo["installedAt"].as_str().unwrap().to_owned();
+    assert!(
+        installed_at.ends_with('Z') && installed_at.len() == 24,
+        "{installed_at}"
+    );
+
+    let (status, beta) = call(M::GET, "/api/plugins/%40org%2Fbeta", None).await;
+    assert_eq!((status, beta["version"].clone()), (200, json!("2.0.0")));
+    assert_eq!(
+        call(M::GET, "/api/plugins/demo", None).await,
+        (200, demo.clone())
+    );
+
+    // Config PATCH is a shallow merge persisted on the record.
+    let (status, config) = call(
+        M::PATCH,
+        "/api/plugins/demo/config",
+        Some(json!({"token":"t-1","nested":{"a":1}})),
+    )
+    .await;
+    assert_eq!(
+        (status, config),
+        (200, json!({"nested":{"a":1},"token":"t-1"}))
+    );
+    let (status, config) = call(
+        M::PATCH,
+        "/api/plugins/demo/config",
+        Some(json!({"nested":{"b":2},"mode":"fast"})),
+    )
+    .await;
+    assert_eq!(
+        (status, config),
+        (200, json!({"mode":"fast","nested":{"b":2},"token":"t-1"}))
+    );
+    assert_eq!(
+        call(M::GET, "/api/plugins/demo/config", None).await,
+        (200, json!({"mode":"fast","nested":{"b":2},"token":"t-1"}))
+    );
+
+    // Enabling loads plugin code, which this gateway refuses without touching the record.
+    let (status, refused) = call(M::POST, "/api/plugins/demo/enable", Some(json!({}))).await;
+    assert_eq!(status, 400, "{refused}");
+    assert!(
+        refused["error"]
+            .as_str()
             .unwrap()
-            .status(),
+            .contains("does not execute plugin code"),
+        "{refused}"
+    );
+    let (_, after) = call(M::GET, "/api/plugins/demo", None).await;
+    assert_eq!(after["status"], "installed");
+    assert!(!marker.exists(), "plugin code must never run");
+
+    let (status, disabled) = call(M::POST, "/api/plugins/demo/disable", Some(json!({}))).await;
+    assert_eq!(status, 200, "{disabled}");
+    assert_eq!(disabled["status"], "disabled");
+    assert_eq!(disabled["config"]["token"], "t-1");
+
+    // A rescan refreshes changed metadata but keeps status, config and install time.
+    manifest(
+        "demo",
+        json!({"id":"demo","displayName":"Alpha Demo 2","version":"1.1.0","author":"Me"}),
+    );
+    let (status, rescanned) = call(M::POST, "/api/plugins/scan", None).await;
+    assert_eq!(status, 200);
+    let demo = &rescanned[0];
+    assert_eq!(demo["displayName"], "Alpha Demo 2");
+    assert_eq!(demo["version"], "1.1.0");
+    assert_eq!(demo["author"], "Me");
+    assert!(demo.get("description").is_none(), "{demo}");
+    assert_eq!(demo["status"], "disabled");
+    assert_eq!(demo["config"]["mode"], "fast");
+    assert_eq!(demo["installedAt"], installed_at.as_str());
+
+    // Uninstall removes the record only; the extension files stay.
+    assert_eq!(
+        call(M::DELETE, "/api/plugins/%40org%2Fbeta", None).await,
+        (200, json!({"ok":true}))
+    );
+    assert!(extensions.join("beta/jait.plugin.json").exists());
+    let (_, listed) = call(M::GET, "/api/plugins", None).await;
+    let ids: Vec<_> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].clone())
+        .collect();
+    assert_eq!(ids, [json!("demo")]);
+    assert_eq!(
+        call(M::GET, "/api/plugins/%40org%2Fbeta", None).await.0,
         404
+    );
+
+    // Unknown ids: reads are 404, mutations report the Node error, deletion is idempotent.
+    assert_eq!(
+        call(M::GET, "/api/plugins/gone", None).await,
+        (404, json!({"error":"Plugin not found"}))
+    );
+    assert_eq!(call(M::GET, "/api/plugins/gone/config", None).await.0, 404);
+    for (method, path) in [
+        (M::POST, "/api/plugins/gone/disable"),
+        (M::POST, "/api/plugins/gone/enable"),
+        (M::PATCH, "/api/plugins/gone/config"),
+    ] {
+        assert_eq!(
+            call(method.clone(), path, Some(json!({"x":1}))).await,
+            (400, json!({"error":"Plugin 'gone' not found"})),
+            "{method} {path}"
+        );
+    }
+    assert_eq!(
+        call(M::DELETE, "/api/plugins/gone", None).await,
+        (200, json!({"ok":true}))
     );
 }
 
@@ -1529,17 +1705,15 @@ async fn unavailable_integrations_are_authenticated_and_fail_closed_through_bina
         assert_eq!(response.status(), 200);
         assert_eq!(response.json::<Value>().await.unwrap(), json!([]));
     }
+    // With no extensions directory, a scan records nothing.
     let response = client
         .post(url("/api/plugins/scan"))
         .bearer_auth(token)
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 500);
-    assert_eq!(
-        response.json::<Value>().await.unwrap()["message"],
-        "Plugins are not available in the Rust gateway yet"
-    );
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.json::<Value>().await.unwrap(), json!([]));
     let response = client
         .post(url("/api/channels/telegram/start"))
         .bearer_auth(token)

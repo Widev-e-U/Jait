@@ -6005,10 +6005,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 84
+        "line": 86
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_ws_messages.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -6022,10 +6024,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 90
+        "line": 92
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_ws_messages.rs"
+      ],
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"
       ],
@@ -6041,10 +6045,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 83
+        "line": 85
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_ws_messages.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -6072,10 +6078,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 80
+        "line": 82
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_ws_messages.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -6089,10 +6097,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 81
+        "line": 83
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_ws_messages.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -6106,10 +6116,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 85
+        "line": 87
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_ws_messages.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -6123,10 +6135,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 86
+        "line": 88
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_ws_messages.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -6140,10 +6154,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 87
+        "line": 89
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_ws_messages.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -6157,10 +6173,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 91
+        "line": 93
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_ws_messages.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -6174,11 +6192,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 82
+        "line": 84
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
-        "packages/gateway-rust/tests/binary_screen_share_routes.rs"
+        "packages/gateway-rust/tests/binary_screen_share_routes.rs",
+        "packages/gateway-rust/tests/binary_ws_messages.rs"
       ],
       "inProcessTests": [],
       "clients": []
@@ -6193,11 +6212,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 79
+        "line": 81
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
-        "packages/gateway-rust/tests/binary_screen_share_routes.rs"
+        "packages/gateway-rust/tests/binary_screen_share_routes.rs",
+        "packages/gateway-rust/tests/binary_ws_messages.rs"
       ],
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"
@@ -6214,10 +6234,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 88
+        "line": 90
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_ws_messages.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -6231,10 +6253,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 89
+        "line": 91
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_ws_messages.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -8259,7 +8283,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1114
+        "line": 1117
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8404,7 +8428,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1031
+        "line": 1034
       },
       "rustDispatchCandidate": null,
       "binaryTests": [

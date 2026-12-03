@@ -1,19 +1,19 @@
 {
   "summary": {
     "httpTotal": 471,
-    "mounted-fail-closed": 102,
-    "native-tested": 319,
+    "mounted-fail-closed": 84,
+    "native-tested": 336,
     "missing": 31,
-    "mounted-incomplete": 19,
-    "nativeRouteReferencePct": 67.7,
-    "nativeTested": 432,
+    "mounted-incomplete": 20,
+    "nativeRouteReferencePct": 71.3,
+    "nativeTested": 461,
     "nativeTestedDenominator": 653,
-    "nativeTestedPct": 66.16,
+    "nativeTestedPct": 70.6,
     "wsTotal": 148,
     "wsUpgrades": 6,
     "wsInbound": 45,
     "wsOutboundCandidates": 97,
-    "wsWithoutDirectionalRustReference": 48,
+    "wsWithoutDirectionalRustReference": 36,
     "clientPathCandidates": 267,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 18,
@@ -23,14 +23,14 @@
     "backgroundServices": 34,
     "backgroundServicesMissing": 28,
     "httpRustStatus": {
-      "native-tested": 319,
+      "native-tested": 336,
       "native-untested": 0,
-      "missing": 152
+      "missing": 135
     },
     "wsRustStatus": {
-      "native-tested": 107,
+      "native-tested": 119,
       "native-untested": 0,
-      "missing": 41
+      "missing": 29
     },
     "serviceRustStatus": {
       "native-tested": 6,
@@ -346,11 +346,16 @@
       "nodeFiles": [
         "routes/plugins.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/plugins.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "DELETE",
@@ -1842,11 +1847,16 @@
       "nodeFiles": [
         "routes/plugins.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/plugins.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -1854,11 +1864,16 @@
       "nodeFiles": [
         "routes/plugins.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/plugins.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -1866,11 +1881,16 @@
       "nodeFiles": [
         "routes/plugins.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/plugins.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -2466,11 +2486,16 @@
       "nodeFiles": [
         "routes/screen-share.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -2478,11 +2503,16 @@
       "nodeFiles": [
         "routes/screen-share.ts"
       ],
-      "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "status": "native-tested",
+      "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -2490,11 +2520,16 @@
       "nodeFiles": [
         "routes/screen-share.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -3568,11 +3603,16 @@
       "nodeFiles": [
         "routes/plugins.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/plugins.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "PATCH",
@@ -5343,11 +5383,16 @@
       "nodeFiles": [
         "routes/plugins.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/plugins.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -5367,7 +5412,7 @@
       "nodeFiles": [
         "routes/plugins.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "mounted-incomplete",
       "testPathReference": true,
       "rustFile": "routes/plugins.rs",
       "binaryTests": [],
@@ -6136,11 +6181,16 @@
       "nodeFiles": [
         "routes/screen-share.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6171,11 +6221,16 @@
       "nodeFiles": [
         "routes/screen-share.ts"
       ],
-      "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "status": "native-tested",
+      "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6183,11 +6238,16 @@
       "nodeFiles": [
         "routes/screen-share.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6195,11 +6255,16 @@
       "nodeFiles": [
         "routes/screen-share.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6207,11 +6272,16 @@
       "nodeFiles": [
         "routes/screen-share.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6220,7 +6290,7 @@
         "routes/screen-share.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -6231,11 +6301,16 @@
       "nodeFiles": [
         "routes/screen-share.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6243,11 +6318,16 @@
       "nodeFiles": [
         "routes/screen-share.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6255,11 +6335,16 @@
       "nodeFiles": [
         "routes/screen-share.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -7711,42 +7796,67 @@
     {
       "type": "screen-share:answer",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "screen-share:ice-candidate",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "screen-share:offer",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "screen-share:start-request",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "screen-share:stop-request",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "stop",
@@ -8583,58 +8693,93 @@
     {
       "type": "screen-share:answer",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "screen-share:control-handoff",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "screen-share:ice-candidate",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "screen-share:offer",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "screen-share:start-error",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "screen-share:start-request",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "screen-share:state-update",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "secret.requested",

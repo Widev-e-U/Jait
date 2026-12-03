@@ -362,6 +362,24 @@ impl WsNodeControl for ComposedNodes {
         Ok(merge_snapshot(stored, &live, &live_permissions))
     }
 
+    fn permission_denied(&self, node_id: &str, capability: NodeCapability) -> Option<String> {
+        let node_id = node_id.to_owned();
+        self.database(move |db| {
+            let service = NodePermissionsService::new(Some(db));
+            if service.is_granted(&node_id, capability) {
+                return Ok(None);
+            }
+            let message = format!(
+                "permission_denied: node {node_id} not granted {}",
+                capability.as_str()
+            );
+            service.log_denied(&node_id, capability, &message);
+            Ok(Some(message))
+        })
+        // A failed lookup denies.
+        .unwrap_or_else(|error| Some(error))
+    }
+
     fn update_permissions(
         &self,
         node_id: &str,

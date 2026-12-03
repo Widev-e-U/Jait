@@ -2505,3 +2505,379 @@ async fn hub_heartbeat_pings_idle_sockets_through_the_binary() {
         .expect("the socket still serves messages after the heartbeat");
     assert!(snapshot["payload"]["requests"].is_array(), "{snapshot}");
 }
+
+/// Connects and announces `device` through `subscribe`, as the desktop and mobile apps do.
+async fn device_socket(base: &str, token: &str, device: &str) -> WsClient {
+    let mut ws = WsClient::connect(base, token).await;
+    ws.send(json!({"type": "subscribe", "deviceId": device}))
+        .await;
+    ws.until("session.created", WAIT)
+        .await
+        .expect("subscribe is acknowledged");
+    ws
+}
+
+#[tokio::test]
+async fn screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = http_client();
+    let base = gateway.base.as_str();
+    let owner = register(&client, base, "owner", None).await;
+    let other = register_invited(&client, base, &owner).await;
+    let chat = owned_session(&client, base, &owner, &gateway.directory).await;
+    let call = |method: reqwest::Method, path: &str, token: &str, body: Option<Value>| {
+        let mut request = client
+            .request(method, format!("{base}{path}"))
+            .bearer_auth(token);
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        async move {
+            let response = request.send().await.unwrap();
+            let status = response.status().as_u16();
+            let text = response.text().await.unwrap();
+            (
+                status,
+                serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text)),
+            )
+        }
+    };
+    use reqwest::Method as M;
+
+    for path in [
+        "/api/screen-share/state",
+        "/api/screen-share/devices",
+        "/api/screen-share/chat/x",
+    ] {
+        assert_eq!(call(M::GET, path, "", None).await.0, 401, "{path}");
+    }
+    for path in [
+        "/api/screen-share/devices/register",
+        "/api/screen-share/start",
+        "/api/screen-share/approve",
+        "/api/screen-share/handoff",
+        "/api/screen-share/join",
+        "/api/screen-share/leave",
+        "/api/screen-share/stop",
+        "/api/screen-share/transfer-control",
+    ] {
+        assert_eq!(
+            call(M::POST, path, "", Some(json!({}))).await.0,
+            401,
+            "{path}"
+        );
+    }
+
+    // The host is the gateway node, so its `screen` grant can be managed over the socket.
+    for (id, name, platform) in [
+        ("gateway", "Gateway", "desktop"),
+        ("phone", "Phone", "react-native"),
+        ("tablet", "Tablet", "react-native"),
+    ] {
+        let (status, body) = call(
+            M::POST,
+            "/api/screen-share/devices/register",
+            &owner,
+            Some(json!({"id": id, "name": name, "platform": platform})),
+        )
+        .await;
+        assert_eq!((status, &body["device"]["id"]), (200, &json!(id)), "{body}");
+    }
+    let (status, devices) = call(M::GET, "/api/screen-share/devices", &owner, None).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        devices["devices"].as_array().map(Vec::len),
+        Some(3),
+        "{devices}"
+    );
+
+    let mut host = device_socket(base, &owner, "gateway").await;
+    let mut viewer = device_socket(base, &owner, "phone").await;
+    let mut bystander = device_socket(base, &owner, "tablet").await;
+    // Another account announcing the viewer's device id still cannot reach the owner's chat.
+    let mut intruder = device_socket(base, &other, "phone").await;
+
+    // A chat-owned share starts pending approval and asks the host and viewer to begin.
+    let (status, started) = call(
+        M::POST,
+        "/api/screen-share/start",
+        &owner,
+        Some(json!({"hostDeviceId": "gateway", "viewerDeviceIds": ["phone"], "chatId": chat})),
+    )
+    .await;
+    assert_eq!(status, 200, "{started}");
+    let share = started["session"].clone();
+    let id = share["id"].as_str().unwrap().to_owned();
+    assert_eq!(share["pendingApproval"], true, "{share}");
+    for ws in [&mut host, &mut viewer] {
+        let request = ws
+            .until("screen-share:start-request", WAIT)
+            .await
+            .expect("members are asked to start");
+        assert_eq!(request["sessionId"], "", "{request}");
+        let payload = &request["payload"];
+        assert_eq!(payload["sessionId"], id.as_str(), "{request}");
+        assert_eq!(payload["hostDeviceId"], "gateway", "{request}");
+        assert_eq!(payload["viewerDeviceIds"], json!(["phone"]), "{request}");
+        assert_eq!(payload["chatId"], chat.as_str(), "{request}");
+        assert_eq!(payload["requireConsent"], true, "{request}");
+    }
+    let update = bystander
+        .until("screen-share:state-update", WAIT)
+        .await
+        .expect("the chat owner's other surfaces see the share");
+    assert_eq!(update["payload"]["id"], id.as_str(), "{update}");
+    assert!(
+        bystander
+            .until("screen-share:start-request", QUIET)
+            .await
+            .is_none(),
+        "a non-member device is not asked to start"
+    );
+    assert_eq!(
+        call(
+            M::GET,
+            &format!("/api/screen-share/chat/{chat}"),
+            &owner,
+            None
+        )
+        .await
+        .1["session"]["id"],
+        id.as_str()
+    );
+    assert_eq!(
+        call(
+            M::GET,
+            &format!("/api/screen-share/chat/{chat}"),
+            &other,
+            None
+        )
+        .await,
+        (404, json!({"error": "Chat not found."}))
+    );
+    assert_eq!(
+        call(
+            M::POST,
+            "/api/screen-share/approve",
+            &other,
+            Some(json!({"sessionId": id, "approved": true})),
+        )
+        .await,
+        (404, json!({"error": "Chat not found."}))
+    );
+
+    // Signaling is held back until the share is approved.
+    let offer = json!({"sessionId": id, "hostDeviceId": "gateway", "toDeviceId": "phone", "sdp": "v=0 offer"});
+    host.send(json!({"type": "screen-share:offer", "payload": offer}))
+        .await;
+    assert!(
+        viewer.until("screen-share:offer", QUIET).await.is_none(),
+        "no signaling before approval"
+    );
+    let (status, approved) = call(
+        M::POST,
+        "/api/screen-share/approve",
+        &owner,
+        Some(json!({"sessionId": id, "approved": true})),
+    )
+    .await;
+    assert_eq!(status, 200, "{approved}");
+    assert_eq!(approved["session"]["pendingApproval"], false);
+    let update = viewer
+        .until_where(WAIT, |m| {
+            m["type"] == "screen-share:state-update" && m["payload"]["pendingApproval"] == false
+        })
+        .await
+        .expect("approval is broadcast");
+    assert_eq!(update["payload"]["status"], "sharing");
+
+    // Offer, answer and ICE each reach only the peer they address.
+    host.send(json!({"type": "screen-share:offer", "payload": offer}))
+        .await;
+    let relayed = viewer
+        .until("screen-share:offer", WAIT)
+        .await
+        .expect("the viewer receives the host's offer");
+    assert_eq!(relayed["payload"], offer, "{relayed}");
+    let answer = json!({"sessionId": id, "viewerDeviceId": "phone", "sdp": "v=0 answer"});
+    viewer
+        .send(json!({"type": "screen-share:answer", "payload": answer}))
+        .await;
+    let relayed = host
+        .until("screen-share:answer", WAIT)
+        .await
+        .expect("the host receives the viewer's answer");
+    assert_eq!(relayed["payload"], answer, "{relayed}");
+    // A forged sender is dropped; the genuine candidate follows it.
+    viewer
+        .send(json!({"type": "screen-share:ice-candidate", "payload": {"sessionId": id, "fromDeviceId": "gateway", "candidate": "forged"}}))
+        .await;
+    let candidate = json!({"sessionId": id, "fromDeviceId": "phone", "candidate": "candidate:1"});
+    viewer
+        .send(json!({"type": "screen-share:ice-candidate", "payload": candidate}))
+        .await;
+    let relayed = host
+        .until("screen-share:ice-candidate", WAIT)
+        .await
+        .expect("the host receives the viewer's candidate");
+    assert_eq!(relayed["payload"], candidate, "{relayed}");
+    // Another account sees nothing of the chat's share; the owner's non-member device sees
+    // its state but no signaling or start requests.
+    for (ws, label, state_visible) in [
+        (&mut intruder, "another account", false),
+        (&mut bystander, "a non-member", true),
+    ] {
+        let leaked = ws
+            .collect_until(QUIET, |_| false)
+            .await
+            .into_iter()
+            .find(|m| {
+                m["type"].as_str().is_some_and(|kind| {
+                    kind.starts_with("screen-share:")
+                        && !(state_visible && kind == "screen-share:state-update")
+                })
+            });
+        assert!(leaked.is_none(), "{label} received {leaked:?}");
+    }
+
+    // Control handoff and controller transfer are broadcast to the share's audience.
+    let (status, handed) = call(
+        M::POST,
+        "/api/screen-share/handoff",
+        &owner,
+        Some(json!({"sessionId": id, "chatId": chat, "controlOwner": "agent"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{handed}");
+    let handoff = host
+        .until("screen-share:control-handoff", WAIT)
+        .await
+        .expect("the handoff is announced");
+    assert_eq!(
+        handoff["payload"],
+        json!({"sessionId": id, "controlOwner": "agent"})
+    );
+    let (status, transferred) = call(
+        M::POST,
+        "/api/screen-share/transfer-control",
+        &owner,
+        Some(json!({"sessionId": id, "controllerDeviceId": "phone"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{transferred}");
+    assert_eq!(transferred["session"]["controllerDeviceId"], "phone");
+
+    // Joining asks the host to add the new viewer without a second consent prompt.
+    let (status, joined) = call(
+        M::POST,
+        "/api/screen-share/join",
+        &owner,
+        Some(json!({"sessionId": id, "viewerDeviceId": "tablet"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{joined}");
+    for socket in [&mut host, &mut bystander] {
+        let request = socket
+            .until("screen-share:start-request", WAIT)
+            .await
+            .expect("the host and joining viewer are asked to start");
+        assert_eq!(request["payload"]["sessionId"], id.as_str());
+        assert_eq!(request["payload"]["viewerDeviceIds"], json!(["tablet"]));
+        assert_eq!(request["payload"]["requireConsent"], false);
+    }
+    let (status, left) = call(
+        M::POST,
+        "/api/screen-share/leave",
+        &owner,
+        Some(json!({"sessionId": id, "viewerDeviceId": "tablet"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{left}");
+    assert!(
+        !left["session"]["viewers"].to_string().contains("tablet"),
+        "{left}"
+    );
+
+    // A viewer's restart request needs the host node's `screen` grant.
+    let restart = json!({"type": "screen-share:start-request", "payload": {"sessionId": id, "hostDeviceId": "gateway"}});
+    viewer.send(restart.clone()).await;
+    let refused = viewer
+        .until("screen-share:start-error", WAIT)
+        .await
+        .expect("an ungranted host is refused");
+    assert_eq!(refused["sessionId"], id.as_str());
+    assert_eq!(
+        refused["payload"],
+        json!({"error": "permission_denied: node gateway not granted screen", "hostDeviceId": "gateway"})
+    );
+    viewer
+        .send(json!({"type": "nodes.update-permissions", "payload": {"nodeId": "gateway", "grants": {"screen": true}}}))
+        .await;
+    viewer
+        .until("nodes.permissions", WAIT)
+        .await
+        .expect("the grant is applied");
+    viewer.send(restart).await;
+    let relayed = host
+        .until("screen-share:start-request", WAIT)
+        .await
+        .expect("the granted host is asked to restart");
+    assert_eq!(relayed["payload"]["viewerDeviceIds"], json!(["phone"]));
+    assert_eq!(relayed["payload"]["chatId"], chat.as_str());
+    assert_eq!(relayed["payload"]["requireConsent"], true);
+
+    // Only the host device can end the share over the socket.
+    viewer
+        .send(json!({"type": "screen-share:stop-request", "payload": {"sessionId": id}}))
+        .await;
+    assert!(
+        viewer
+            .until_where(QUIET, |m| m["type"] == "screen-share:state-update"
+                && m["payload"]["status"] == "idle")
+            .await
+            .is_none(),
+        "a viewer cannot stop the host's share"
+    );
+    host.send(json!({"type": "screen-share:stop-request", "payload": {"sessionId": id}}))
+        .await;
+    viewer
+        .until_where(WAIT, |m| {
+            m["type"] == "screen-share:state-update" && m["payload"]["status"] == "idle"
+        })
+        .await
+        .expect("the host's stop is broadcast");
+    assert_eq!(
+        call(
+            M::GET,
+            &format!("/api/screen-share/chat/{chat}"),
+            &owner,
+            None
+        )
+        .await,
+        (404, json!({"error": "No active share for this chat."}))
+    );
+    let (status, stopped) = call(
+        M::POST,
+        "/api/screen-share/stop",
+        &owner,
+        Some(json!({"sessionId": id})),
+    )
+    .await;
+    assert_eq!(
+        (status, &stopped["session"]["status"]),
+        (200, &json!("idle"))
+    );
+    let (status, state) = call(M::GET, "/api/screen-share/state", &owner, None).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        state["devices"].as_array().map(Vec::len),
+        Some(3),
+        "{state}"
+    );
+
+    // Server-side capture and recording have no native media host.
+    for path in ["/api/screen-share/capture", "/api/screen-share/record"] {
+        let (status, body) = call(M::POST, path, &owner, Some(json!({}))).await;
+        assert_eq!(status, 500, "{path} {body}");
+    }
+}

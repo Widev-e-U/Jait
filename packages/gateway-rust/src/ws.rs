@@ -988,7 +988,13 @@ pub struct WsHubConfig {
     /// Per-chat waiting state for the `root:/session-wait` snapshot. When unset the
     /// subscription sends nothing.
     pub session_waits: Option<crate::runtime::session_waits_host::SessionWaits>,
+    /// Screen-share sessions shared with the REST routes (`ws.ts` `screenShareSessionLookup`).
+    /// When unset, screen-share signaling and stop requests are ignored.
+    pub screen_shares: Option<ScreenShares>,
 }
+
+/// The screen-share domain state the REST routes and the socket share.
+pub type ScreenShares = Arc<std::sync::Mutex<crate::services::screen_share::ScreenShareService>>;
 
 /// Terminal input over the socket. Implementations must refuse terminals the user does
 /// not own; a refusal is an `Err` and produces no wire response.
@@ -1162,6 +1168,15 @@ pub trait WsNodeControl: Send + Sync {
         on_revoked: Box<dyn FnMut(NodeCapability) + Send>,
     ) -> Result<(), String>;
     fn forget(&self, node_id: &str) -> Result<NodeForget, String>;
+    /// `ws.ts` `permissionDeniedError`: `None` when the node holds the grant, otherwise the
+    /// denial text after it has been logged. Blocking; call off the runtime. Without a
+    /// permission store nothing is granted.
+    fn permission_denied(&self, node_id: &str, capability: NodeCapability) -> Option<String> {
+        Some(format!(
+            "permission_denied: node {node_id} not granted {}",
+            capability.as_str()
+        ))
+    }
 }
 
 impl std::fmt::Debug for WsHubConfig {
@@ -1201,6 +1216,7 @@ impl Default for WsHubConfig {
             nodes: None,
             chat_notification_read: None,
             session_waits: None,
+            screen_shares: None,
         }
     }
 }
@@ -1212,6 +1228,9 @@ struct ClientEntry {
     surface: &'static str,
     user_id: Option<String>,
     session_id: Option<String>,
+    /// Device named by the last accepted `subscribe` (`ws.ts` `client.deviceId`). Screen-share
+    /// signaling is addressed to it; any identity change clears it.
+    device_id: Option<String>,
     authenticated: bool,
     expires_at: u64,
     subscriptions: HashSet<String>,
@@ -2129,6 +2148,113 @@ impl WsHub {
         })
     }
 
+    /// `ws.ts` `canAccessShare` as a delivery scope: an authenticated user client, and for a
+    /// chat-owned share an owner of that chat (rechecked at delivery).
+    fn share_scope(client: &ClientEntry, share: &Value) -> Option<DeliveryScope> {
+        if client.node.is_some() {
+            return None;
+        }
+        let user_id = client.user_id.clone()?;
+        Some(
+            match share
+                .get("chatId")
+                .and_then(Value::as_str)
+                .filter(|chat| !chat.is_empty())
+            {
+                Some(chat) => DeliveryScope::OwnerSessions {
+                    user_id,
+                    session_ids: vec![chat.to_owned()],
+                    generation: client.generation,
+                },
+                None => DeliveryScope::Unscoped {
+                    generation: client.generation,
+                    requires_auth: true,
+                },
+            },
+        )
+    }
+
+    /// `ws.ts` `broadcastScreenShareState`: the share's state to clients that may access it.
+    pub fn broadcast_screen_share_state(&self, share: &Value) -> usize {
+        self.fan_out_scoped(
+            envelope("screen-share:state-update", Some(""), share.clone()),
+            |client| Self::share_scope(client, share),
+        )
+    }
+
+    /// `ws.ts` `broadcastScreenShareControlHandoff`: who is driving the shared screen.
+    pub fn broadcast_screen_share_control_handoff(
+        &self,
+        share: &Value,
+        session_id: &str,
+        control_owner: &str,
+    ) -> usize {
+        self.fan_out_scoped(
+            envelope(
+                "screen-share:control-handoff",
+                Some(""),
+                json!({"sessionId": session_id, "controlOwner": control_owner}),
+            ),
+            |client| Self::share_scope(client, share),
+        )
+    }
+
+    /// `ws.ts` `sendScreenShareStartRequest`: tell the host and viewer devices to begin. A
+    /// chat-owned request reaches only owners of that chat.
+    pub fn send_screen_share_start_request(
+        &self,
+        session_id: &str,
+        host_device_id: &str,
+        viewer_device_ids: Option<&[String]>,
+        extras: &Value,
+    ) -> usize {
+        let mut targets: HashSet<&str> = HashSet::from([host_device_id]);
+        targets.extend(
+            viewer_device_ids
+                .unwrap_or_default()
+                .iter()
+                .map(String::as_str),
+        );
+        let mut payload = json!({"sessionId": session_id, "hostDeviceId": host_device_id});
+        if let Some(viewers) = viewer_device_ids {
+            payload["viewerDeviceIds"] = json!(viewers);
+        }
+        if let Some(extras) = extras.as_object() {
+            for (key, value) in extras {
+                payload[key] = value.clone();
+            }
+        }
+        let scope_share = json!({"chatId": extras.get("chatId").cloned().unwrap_or_default()});
+        self.fan_out_scoped(
+            envelope("screen-share:start-request", Some(""), payload),
+            |client| {
+                let device = client.device_id.as_deref()?;
+                targets
+                    .contains(device)
+                    .then(|| Self::share_scope(client, &scope_share))
+                    .flatten()
+            },
+        )
+    }
+
+    /// Deliver one screen-share message to the clients of `device_id` that may access `share`.
+    fn send_to_share_device(
+        &self,
+        device_id: &str,
+        excluded_device: Option<&str>,
+        share: &Value,
+        kind: &str,
+        payload: Value,
+    ) -> usize {
+        self.fan_out_scoped(envelope(kind, Some(""), payload), |client| {
+            let device = client.device_id.as_deref()?;
+            if device != device_id || excluded_device == Some(device) {
+                return None;
+            }
+            Self::share_scope(client, share)
+        })
+    }
+
     /// Resource key must be supplied by trusted server code, not inferred from payload.
     pub fn broadcast_to_resource(&self, key: &str, kind: &str, payload: Value) -> usize {
         self.fan_out_scoped(envelope(kind, None, payload), |client| {
@@ -2512,6 +2638,20 @@ impl WsHub {
         true
     }
 
+    /// Record the device a subscribed client named, for addressed screen-share signaling.
+    fn set_device(&self, client_id: &str, device_id: Option<String>) {
+        if let Some(client) = self
+            .inner
+            .lock()
+            .expect("hub state")
+            .clients
+            .get_mut(client_id)
+            .filter(|client| Self::credential_current(client))
+        {
+            client.device_id = device_id;
+        }
+    }
+
     pub fn bind_session(&self, client_id: &str, session_id: &str) -> bool {
         self.bind_checked(client_id, session_id, 0, true)
     }
@@ -2611,6 +2751,7 @@ impl WsHub {
         client.authenticated = Self::identity_current(&identity);
         client.expires_at = identity.expires_at;
         client.session_id = None;
+        client.device_id = None;
         client.subscriptions.clear();
         client.terminals.clear();
         client.user_id = Some(identity.user_id.clone());
@@ -2640,6 +2781,7 @@ impl WsHub {
             client.expires_at = 0;
             client.user_id = None;
             client.session_id = None;
+            client.device_id = None;
             client.subscriptions.clear();
             client.terminals.clear();
             (client.generation, client.outbound.clone())
@@ -2696,6 +2838,7 @@ impl WsHub {
             client.expires_at = 0;
             client.user_id = None;
             client.session_id = None;
+            client.device_id = None;
             client.subscriptions.clear();
             client.terminals.clear();
             (client.generation, client.outbound.clone())
@@ -2779,6 +2922,7 @@ impl WsHub {
             client.expires_at = 0;
             client.user_id = None;
             client.session_id = None;
+            client.device_id = None;
             client.subscriptions.clear();
             client.terminals.clear();
         }
@@ -2820,6 +2964,7 @@ impl WsHub {
                 surface,
                 user_id: None,
                 session_id: None,
+                device_id: None,
                 authenticated: false,
                 expires_at: 0,
                 subscriptions: HashSet::new(),
@@ -3447,6 +3592,177 @@ async fn read_chat_notification(
     }
 }
 
+/// The current share for a signaling payload's `sessionId` (`screenShareSessionLookup`).
+fn share_for(hub: &WsHub, payload: &Value) -> Option<Value> {
+    let id = payload
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())?;
+    hub.config.screen_shares.as_ref()?.lock().ok()?.session(id)
+}
+
+/// The sender's user and announced device, if its credential is current.
+fn share_sender(hub: &WsHub, client_id: &str) -> Option<(String, Option<String>)> {
+    let inner = hub.inner.lock().expect("hub state");
+    let client = inner
+        .clients
+        .get(client_id)
+        .filter(|client| WsHub::credential_current(client) && client.node.is_none())?;
+    Some((client.user_id.clone()?, client.device_id.clone()))
+}
+
+/// `ws.ts` `canAccessShare` for a sender: a share without a chat is open to any
+/// authenticated client; a chat-owned share requires that chat. Without an access
+/// authority a chat-owned share is refused, as `canAccessSession?.() === true` is.
+async fn may_access_share(hub: &WsHub, user_id: &str, share: &Value) -> bool {
+    let Some(chat) = share
+        .get("chatId")
+        .and_then(Value::as_str)
+        .filter(|chat| !chat.is_empty())
+    else {
+        return true;
+    };
+    let (authorizer, authority) = (&hub.config.authorizer, &hub.config.session_authority);
+    if authorizer.is_none() && authority.is_none() {
+        return false;
+    }
+    if let Some(authorizer) = authorizer
+        && !authorizer
+            .can_access_session(user_id, chat)
+            .unwrap_or(false)
+    {
+        return false;
+    }
+    match authority {
+        Some(authority) => authority.session_owned(user_id, chat).await,
+        None => true,
+    }
+}
+
+/// `ws.ts` `relayShareSignal`: SDP and ICE only between the approved, active members of
+/// one share, each addressed to exactly the peer it names.
+async fn relay_share_signal(hub: &WsHub, client_id: &str, kind: &str, payload: Value) {
+    use crate::services::screen_share_signaling::{ShareSignalKind, authorize_share_signal};
+    let signal = match kind {
+        "screen-share:offer" => ShareSignalKind::Offer,
+        "screen-share:answer" => ShareSignalKind::Answer,
+        _ => ShareSignalKind::IceCandidate,
+    };
+    let (Some(share), Some((user_id, Some(device)))) =
+        (share_for(hub, &payload), share_sender(hub, client_id))
+    else {
+        return;
+    };
+    if !may_access_share(hub, &user_id, &share).await {
+        return;
+    }
+    let mut members: Vec<String> = share["viewers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|viewer| viewer["deviceId"].as_str().map(str::to_owned))
+        .collect();
+    members.extend(share["hostDeviceId"].as_str().map(str::to_owned));
+    members.sort();
+    members.dedup();
+    for recipient in members {
+        if authorize_share_signal(
+            Some(&share),
+            Some(&device),
+            Some(&recipient),
+            signal,
+            &payload,
+        ) {
+            hub.send_to_share_device(&recipient, None, &share, kind, payload.clone());
+        }
+    }
+}
+
+/// `ws.ts` `screen-share:start-request`: a viewer of an active share asks its host to
+/// (re)start capture. Only the share's own fields are relayed, never the caller's.
+async fn request_share_start(hub: &WsHub, client_id: &str, payload: Value) {
+    let (Some(share), Some((user_id, Some(device)))) =
+        (share_for(hub, &payload), share_sender(hub, client_id))
+    else {
+        return;
+    };
+    let host = share["hostDeviceId"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let is_viewer = share["viewers"]
+        .as_array()
+        .is_some_and(|viewers| viewers.iter().any(|v| v["deviceId"] == device.as_str()));
+    if share["status"] != "sharing"
+        || payload.get("hostDeviceId").and_then(Value::as_str) != Some(host.as_str())
+        || !is_viewer
+        || !may_access_share(hub, &user_id, &share).await
+    {
+        return;
+    }
+    let denied = match hub.config.nodes.clone() {
+        Some(nodes) => {
+            let node = host.clone();
+            tokio::task::spawn_blocking(move || {
+                nodes.permission_denied(&node, NodeCapability::Screen)
+            })
+            .await
+            .unwrap_or_else(|error| Some(error.to_string()))
+        }
+        None => Some(format!("permission_denied: node {host} not granted screen")),
+    };
+    let id = share["id"].as_str().unwrap_or_default();
+    if let Some(error) = denied {
+        let _ = hub.send_to_client(
+            client_id,
+            envelope(
+                "screen-share:start-error",
+                Some(id),
+                json!({"error": error, "hostDeviceId": host}),
+            ),
+        );
+        return;
+    }
+    let require_consent = share["chatId"]
+        .as_str()
+        .is_some_and(|chat| !chat.is_empty())
+        || share["initiatedBy"] == "agent"
+        || share["pendingApproval"] == true;
+    hub.send_to_share_device(
+        &host,
+        Some(&device),
+        &share,
+        "screen-share:start-request",
+        json!({
+            "sessionId": id, "hostDeviceId": host, "viewerDeviceIds": [device],
+            "chatId": share["chatId"], "nodeId": share["nodeId"], "initiatedBy": share["initiatedBy"],
+            "requireConsent": require_consent, "reason": share["reason"],
+        }),
+    );
+}
+
+/// `ws.ts` `screen-share:stop-request`: the host device ends its own share.
+async fn request_share_stop(hub: &WsHub, client_id: &str, payload: Value) {
+    let (Some(share), Some((user_id, Some(device)))) =
+        (share_for(hub, &payload), share_sender(hub, client_id))
+    else {
+        return;
+    };
+    if share["hostDeviceId"] != device.as_str() || !may_access_share(hub, &user_id, &share).await {
+        return;
+    }
+    let Some(shares) = hub.config.screen_shares.as_ref() else {
+        return;
+    };
+    let stopped = match shares.lock() {
+        Ok(mut service) => service.stop_session(share["id"].as_str()),
+        Err(_) => return,
+    };
+    if !stopped.is_null() {
+        hub.broadcast_screen_share_state(&stopped);
+    }
+}
+
 async fn update_ui_state(hub: &WsHub, client_id: &str, payload: Value) {
     let binding = {
         let inner = hub.inner.lock().expect("hub state");
@@ -3713,6 +4029,14 @@ async fn handle_message(
                 None => true,
             };
             if permitted {
+                hub.set_device(
+                    client_id,
+                    parsed
+                        .get("deviceId")
+                        .and_then(Value::as_str)
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_owned),
+                );
                 let _ = hub.send_to_client(
                     client_id,
                     envelope(
@@ -3736,6 +4060,11 @@ async fn handle_message(
             }
         }
         "ui.state" => update_ui_state(hub, client_id, payload).await,
+        "screen-share:offer" | "screen-share:answer" | "screen-share:ice-candidate" => {
+            relay_share_signal(hub, client_id, kind, payload).await;
+        }
+        "screen-share:start-request" => request_share_start(hub, client_id, payload).await,
+        "screen-share:stop-request" => request_share_stop(hub, client_id, payload).await,
         "notification.read" => {
             read_chat_notification(hub, client_id, session.as_deref(), &payload).await;
         }
