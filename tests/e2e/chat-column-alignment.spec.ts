@@ -8,6 +8,7 @@ const COMPOSER_EDITOR_SELECTOR = '[data-testid="chat-composer"] [contenteditable
 const viewports = [
   { name: 'wide', width: 1440, height: 1000 },
   { name: 'standard', width: 900, height: 900 },
+  { name: 'rail-threshold', width: 980, height: 900 },
   { name: 'gutter', width: 1200, height: 900 },
   { name: 'mobile', width: 393, height: 851 },
 ]
@@ -30,7 +31,7 @@ for (const viewport of viewports) {
     await openAlignmentFixture(page)
 
     const rail = page.getByRole('navigation', { name: 'Chat message navigation' })
-    if (viewport.width >= 944) await expect(rail).toBeVisible()
+    if (viewport.width >= 980) await expect(rail).toBeVisible()
     else await expect(rail).toBeHidden()
 
     const assistant = await page.locator(MESSAGE_SELECTOR).first().boundingBox()
@@ -88,10 +89,10 @@ test('message rail previews user prompts and jumps across virtualized history', 
   const tickWidths = () => ticks.locator('span').evaluateAll(lines =>
     lines.map(line => getComputedStyle(line).width),
   )
-  const restingWidth = '12px'
-  const outerWidth = '18px'
-  const innerWidth = '24px'
-  const activeWidth = '30px'
+  const restingWidth = '18px'
+  const outerWidth = '23px'
+  const innerWidth = '28px'
+  const activeWidth = '34px'
   const restingWidths = Array(8).fill(restingWidth)
   await expect.poll(tickWidths).toEqual(restingWidths)
 

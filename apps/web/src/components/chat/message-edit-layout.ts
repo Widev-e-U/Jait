@@ -14,7 +14,7 @@ export function getChatColumnClassName(...extra: Array<string | false | null | u
 
 /** Centered chat column carrying the transcript's message gutter. */
 export function getChatTranscriptColumnClassName(...extra: Array<string | false | null | undefined>): string {
-  return getChatColumnClassName(CHAT_TRANSCRIPT_COLUMN_PADDING_CLASS, ...extra)
+  return getChatColumnClassName(CHAT_TRANSCRIPT_COLUMN_PADDING_CLASS, 'md:max-w-[calc(56rem+2rem)]', ...extra)
 }
 
 export function getChatTranscriptBoundaryClassName(): string {

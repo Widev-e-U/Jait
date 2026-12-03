@@ -727,7 +727,7 @@ html.is-dragging-row-resize {
 }
 .chat-message-rail { display: none; }
 .chat-scroll-latest { right: var(--scroll-control-gap); }
-@container (min-width: 944px) {
+@container (min-width: 980px) {
   .chat-message-rail {
     position: absolute;
     inset: 0 0 0 auto;
@@ -752,16 +752,16 @@ html.is-dragging-row-resize {
   align-items: center;
   width: 100%;
   height: 12px;
-  padding-inline: 4px 8px;
+  padding-inline: 2px 6px;
   border-radius: 4px;
 }
 .chat-message-rail-tick[data-kind="notice"] { --chat-rail-marker: var(--primary); }
 .chat-message-rail-tick[data-kind="error"] { --chat-rail-marker: var(--destructive); }
 .chat-message-rail-tick > span {
-  width: 12px;
-  height: 2px;
-  border-radius: 1px;
-  background: hsl(var(--chat-rail-marker) / 0.4);
+  width: 18px;
+  height: 3px;
+  border-radius: 2px;
+  background: hsl(var(--chat-rail-marker) / 0.65);
   transition: width 120ms ease-out, background-color 120ms ease-out;
 }
 /* Taper the wave across the two ticks on either side. Hover takes priority over focus. */
@@ -769,19 +769,19 @@ html.is-dragging-row-resize {
 .chat-message-rail-tick:hover + button + button > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:has(+ button + button:focus-visible) > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:focus-visible + button + button > span {
-  width: 18px;
-  background: hsl(var(--chat-rail-marker) / 0.55);
+  width: 23px;
+  background: hsl(var(--chat-rail-marker) / 0.75);
 }
 .chat-message-rail-tick:has(+ button:hover) > span,
 .chat-message-rail-tick:hover + button > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:has(+ button:focus-visible) > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:focus-visible + button > span {
-  width: 24px;
-  background: hsl(var(--chat-rail-marker) / 0.75);
+  width: 28px;
+  background: hsl(var(--chat-rail-marker) / 0.9);
 }
 .chat-message-rail-tick:hover > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:focus-visible > span {
-  width: 30px;
+  width: 34px;
   background: hsl(var(--chat-rail-marker));
 }
 .chat-message-rail-tick:focus-visible {
