@@ -1,14 +1,14 @@
 {
   "summary": {
     "httpTotal": 471,
-    "native-tested": 360,
+    "native-tested": 371,
     "missing": 30,
-    "mounted-fail-closed": 64,
+    "mounted-fail-closed": 53,
     "mounted-incomplete": 17,
-    "nativeRouteReferencePct": 76.4,
-    "nativeTested": 492,
+    "nativeRouteReferencePct": 78.8,
+    "nativeTested": 503,
     "nativeTestedDenominator": 653,
-    "nativeTestedPct": 75.34,
+    "nativeTestedPct": 77.03,
     "wsTotal": 148,
     "wsUpgrades": 6,
     "wsInbound": 45,
@@ -23,9 +23,9 @@
     "backgroundServices": 34,
     "backgroundServicesMissing": 25,
     "httpRustStatus": {
-      "native-tested": 360,
+      "native-tested": 371,
       "native-untested": 0,
-      "missing": 111
+      "missing": 100
     },
     "wsRustStatus": {
       "native-tested": 123,
@@ -531,11 +531,16 @@
       "nodeFiles": [
         "routes/security-workbench.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "DELETE",
@@ -2723,11 +2728,16 @@
       "nodeFiles": [
         "routes/security-workbench.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -2735,11 +2745,16 @@
       "nodeFiles": [
         "routes/security-workbench.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -6561,11 +6576,16 @@
       "nodeFiles": [
         "routes/security-workbench.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6573,11 +6593,16 @@
       "nodeFiles": [
         "routes/security-workbench.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6585,11 +6610,16 @@
       "nodeFiles": [
         "routes/security-workbench.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6597,11 +6627,16 @@
       "nodeFiles": [
         "routes/security-workbench.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6609,11 +6644,16 @@
       "nodeFiles": [
         "routes/security-workbench.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6621,11 +6661,16 @@
       "nodeFiles": [
         "routes/security-workbench.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -7315,11 +7360,16 @@
       "nodeFiles": [
         "routes/hooks.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/hooks.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "webhook_routes_require_secret_and_trigger_wake_and_agent_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -7327,11 +7377,16 @@
       "nodeFiles": [
         "routes/hooks.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/hooks.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "webhook_routes_require_secret_and_trigger_wake_and_agent_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",

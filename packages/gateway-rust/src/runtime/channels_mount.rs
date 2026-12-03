@@ -195,7 +195,10 @@ pub fn screen_share_routes(
 /// Webhook endpoints behind the `HOOK_SECRET` token (a random per-process secret when
 /// unset, which no caller can know). No agent runtime is wired to wake or run yet, so a
 /// correctly authenticated hook is acknowledged by the emitter and then fails closed.
-pub fn hook_routes(auth: &crate::routes::auth::AuthState) -> crate::routes::hooks::HookRoutes {
+pub fn hook_routes(
+    auth: &crate::routes::auth::AuthState,
+    scheduler: crate::scheduler::service::SchedulerService,
+) -> crate::routes::hooks::HookRoutes {
     let hook_secret = std::env::var("HOOK_SECRET")
         .ok()
         .map(|s| s.trim().to_owned())
@@ -207,17 +210,34 @@ pub fn hook_routes(auth: &crate::routes::auth::AuthState) -> crate::routes::hook
                 uuid::Uuid::new_v4().simple()
             )
         });
-    let unavailable: crate::routes::hooks::HookCallback = std::sync::Arc::new(|_| {
-        Box::pin(async {
-            Err("Hook handling is not available in the Rust gateway yet".to_string())
+    let hooks = crate::scheduler::hooks::HookBus::new();
+    let emit_bus = hooks.clone();
+    let agent_bus = hooks;
+    let on_wake: crate::routes::hooks::HookCallback = std::sync::Arc::new(move |_| {
+        let scheduler = scheduler.clone();
+        Box::pin(async move {
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            scheduler.tick(now_ms).await?;
+            Ok(None)
+        })
+    });
+    let on_agent: crate::routes::hooks::HookCallback = std::sync::Arc::new(move |payload| {
+        let agent_bus = agent_bus.clone();
+        Box::pin(async move {
+            let _ = agent_bus.emit("agent.webhook", payload);
+            Ok(Some(serde_json::json!({"accepted": true})))
         })
     });
     crate::routes::hooks::HookRoutes {
         auth: auth.clone(),
         hook_secret,
-        emit: std::sync::Arc::new(|_, _| Ok(())),
-        on_wake: unavailable.clone(),
-        on_agent: unavailable,
+        emit: std::sync::Arc::new(move |event, payload| {
+            emit_bus
+                .emit(event, payload.clone())
+                .map_err(|e| e.to_string())
+        }),
+        on_wake,
+        on_agent,
     }
 }
 
@@ -347,67 +367,234 @@ pub fn github_app_routes(
 pub async fn security_workbench_routes(
     auth: &crate::routes::auth::AuthState,
     assessments: &crate::assessments::service::AssessmentRegistry,
+    scheduler: crate::scheduler::service::SchedulerService,
     project_root: &std::path::Path,
 ) -> crate::routes::security_workbench::SecurityWorkbenchRoutes {
     use crate::{
         assessments::{
-            workbench::{EngineError, SecurityWorkbench, WorkbenchOptions, WorkbenchRegistry},
-            workbench_store::{SqliteWorkbenchStore, WorkbenchStore},
+            workbench::{
+                AdapterOutput, CheckAdapter, EngineError, EngineStatus, WorkbenchOptions,
+                WorkbenchRegistry,
+            },
+            workbench_store::SqliteWorkbenchStore,
         },
-        routes::security_workbench::{WorkbenchOperation, WorkbenchRoutePort, registry_port},
+        contracts::bounded_json::Utf16Text,
+        routes::security_workbench::{MonitorRoutePort, registry_port},
+        scheduler::service::CreateJob,
+        tools::memory_tools::MemoryToolResult,
     };
     use serde_json::json;
-    use std::sync::Arc;
-    let adapter: crate::assessments::workbench::CheckAdapter = std::sync::Arc::new(|_, _| {
-        Box::pin(async {
-            Err(EngineError::Unavailable(
-                "No security scanner engines are available in the Rust gateway yet".into(),
-            ))
+    use std::{sync::Arc, time::Duration};
+
+    let adapter: CheckAdapter = Arc::new(|permit, abort| {
+        Box::pin(async move {
+            if permit.profile() != "http" {
+                return Err(EngineError::Unavailable(format!(
+                    "Security scanner engine for profile '{}' is not installed on this gateway",
+                    permit.profile()
+                )));
+            }
+            let client = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(2))
+                .no_proxy()
+                .build()
+                .map_err(|e| EngineError::Failed(e.to_string()))?;
+            let mut evidence = Vec::new();
+            let mut rules = Vec::new();
+            let mut gaps = Vec::new();
+            let mut conclusive = true;
+            for target in permit.targets() {
+                for port in permit.ports() {
+                    if abort.aborted() {
+                        conclusive = false;
+                        break;
+                    }
+                    let url = format!("http://{target}:{port}/");
+                    let req = client.get(&url).send();
+                    let resp = tokio::select! {
+                        _ = abort.cancelled() => {
+                            conclusive = false;
+                            break;
+                        }
+                        r = req => r,
+                    };
+                    let observed_at = chrono::Utc::now()
+                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                    match resp {
+                        Ok(response) => {
+                            let status = response.status().as_u16();
+                            let has_nosniff = response
+                                .headers()
+                                .get("x-content-type-options")
+                                .and_then(|v| v.to_str().ok())
+                                .is_some_and(|v| v.eq_ignore_ascii_case("nosniff"));
+                            let ev_idx = evidence.len();
+                            evidence.push(json!({
+                                "id": format!("ev-http-{target}-{port}-{ev_idx}"),
+                                "target": target.to_string(),
+                                "port": port,
+                                "protocol": "http",
+                                "status": status,
+                                "hasNoSniff": has_nosniff,
+                                "observedAt": observed_at,
+                            }));
+                            if !has_nosniff {
+                                rules.push(json!({
+                                    "evidenceIndex": ev_idx,
+                                    "ruleId": "http-missing-x-content-type-options",
+                                    "title": "Missing X-Content-Type-Options: nosniff header",
+                                    "severity": "low",
+                                    "status": "observed",
+                                    "confidence": "high",
+                                    "remediation": "Configure the HTTP service to emit X-Content-Type-Options: nosniff.",
+                                    "rollback": "Remove the X-Content-Type-Options header from the HTTP service configuration.",
+                                }));
+                            }
+                        }
+                        Err(_) => {
+                            conclusive = false;
+                            gaps.push(format!("HTTP probe to {target}:{port} did not complete"));
+                        }
+                    }
+                }
+            }
+            Ok(AdapterOutput {
+                engine: "native-http".into(),
+                engine_version: "1.0.0".into(),
+                evidence,
+                rules,
+                coverage_gaps: gaps,
+                conclusive,
+                raw: None,
+                content_type: None,
+            })
         })
     });
-    let engines: crate::assessments::workbench::EngineStatus =
-        std::sync::Arc::new(|_| Box::pin(async { Ok(serde_json::json!([])) }));
+    let engines: EngineStatus = Arc::new(|_abort| {
+        Box::pin(async move {
+            let mut results = Vec::new();
+            for name in ["nmap", "nuclei", "trivy"] {
+                let output = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    tokio::process::Command::new(name)
+                        .arg("--version")
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::piped())
+                        .output(),
+                )
+                .await;
+                let (installed, version) = match output {
+                    Ok(Ok(out)) if out.status.success() => {
+                        let line = String::from_utf8_lossy(&out.stdout)
+                            .lines()
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .to_owned();
+                        (true, if line.is_empty() { None } else { Some(line) })
+                    }
+                    _ => (false, None),
+                };
+                results.push(json!({
+                    "engine": name,
+                    "installed": installed,
+                    "version": version,
+                }));
+            }
+            Ok(json!(results))
+        })
+    });
     let registry = WorkbenchRegistry::new(
         assessments.get().await,
         WorkbenchOptions::new(adapter, engines),
     );
-    let live_results = registry_port(registry);
-    let store = SqliteWorkbenchStore::new(auth.worker());
-    let service: WorkbenchRoutePort = Arc::new(move |op, owner| {
-        let live_results = live_results.clone();
-        let store = store.clone();
+    let _ = registry
+        .set_database(Arc::new(SqliteWorkbenchStore::new(auth.worker())))
+        .await;
+    let service = registry_port(registry.clone());
+    let monitor_assessments = assessments.clone();
+    let monitor: MonitorRoutePort = Arc::new(move |input, context| {
+        let scheduler = scheduler.clone();
+        let monitor_assessments = monitor_assessments.clone();
         Box::pin(async move {
-            match op {
-                WorkbenchOperation::History => {
-                    let mut history = store.history(owner.clone()).await?;
-                    let mut live_history = live_results(WorkbenchOperation::History, owner).await?;
-                    if let Some(runs) = live_history["runs"].as_array_mut() {
-                        history.runs.append(runs);
-                        history.runs.sort_by(|left, right| {
-                            right["startedAt"].as_str().cmp(&left["startedAt"].as_str())
-                        });
-                        history.runs.truncate(50);
-                    }
-                    Ok(json!({"runs": history.runs, "findings": history.findings}))
+            let owner = context.fields["userId"]
+                .as_str()
+                .unwrap_or("")
+                .to_owned();
+            let scope_id = input["scopeId"].as_str().unwrap_or("").trim().to_owned();
+            let profile = input["profile"].as_str().unwrap_or("http").trim().to_owned();
+            let cron = match input["interval"].as_str().unwrap_or("hourly") {
+                "hourly" => "0 * * * *",
+                "daily" => "0 0 * * *",
+                _ => {
+                    return Ok(MemoryToolResult {
+                        ok: json!(false),
+                        message: Utf16Text::from("Unsupported monitoring interval"),
+                        data: None,
+                    });
                 }
-                WorkbenchOperation::Get(ref id) | WorkbenchOperation::Report(ref id) => {
-                    let run = store.run(id.clone(), owner.clone()).await?;
-                    match run.filter(|run| run["operatorId"] == owner) {
-                        Some(run) if matches!(op, WorkbenchOperation::Report(_)) => {
-                            SecurityWorkbench::report_from_run(run)
-                        }
-                        Some(run) => Ok(run),
-                        None => live_results(op, owner).await,
-                    }
-                }
-                _ => live_results(op, owner).await,
+            };
+            if scope_id.is_empty() || !crate::assessments::scope::PROFILES.contains(&profile.as_str()) {
+                return Ok(MemoryToolResult {
+                    ok: json!(false),
+                    message: Utf16Text::from("Invalid scopeId or profile"),
+                    data: None,
+                });
             }
+            let scope = monitor_assessments
+                .get()
+                .await
+                .get_scope(&scope_id, &owner)
+                .await;
+            if scope.is_err() {
+                return Ok(MemoryToolResult {
+                    ok: json!(false),
+                    message: Utf16Text::from("Authorized scope not found"),
+                    data: None,
+                });
+            }
+            let name = input["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Security monitor")
+                .to_owned();
+            let job = scheduler
+                .create(CreateJob {
+                    user_id: Some(owner),
+                    name,
+                    cron: cron.to_owned(),
+                    tool_name: "security.monitor.tick".to_owned(),
+                    input: Some(json!({
+                        "scopeId": scope_id,
+                        "profile": profile,
+                    })),
+                    session_id: context.fields["sessionId"].as_str().map(str::to_owned),
+                    project_root: context.fields["projectRoot"].as_str().map(str::to_owned),
+                    enabled: Some(true),
+                })
+                .await?;
+            Ok(MemoryToolResult {
+                ok: json!(true),
+                message: Utf16Text::from("Scoped monitor scheduled"),
+                data: Some(json!({
+                    "job": {
+                        "id": job.id,
+                        "name": job.name,
+                        "cron": job.cron,
+                        "toolName": job.tool_name,
+                        "enabled": job.enabled,
+                    }
+                })),
+            })
         })
     });
     crate::routes::security_workbench::SecurityWorkbenchRoutes {
         auth: auth.clone(),
         service,
-        monitor: None,
+        monitor: Some(monitor),
         project_root: project_root.display().to_string(),
         request_id: std::sync::Arc::new(|| uuid::Uuid::new_v4().to_string()),
     }

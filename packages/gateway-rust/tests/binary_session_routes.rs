@@ -1206,3 +1206,346 @@ server.listen(port, "127.0.0.1", () => {
         after_stop.status()
     );
 }
+
+#[tokio::test]
+async fn webhook_routes_require_secret_and_trigger_wake_and_agent_through_the_binary() {
+    let gateway = Gateway::start_with_env(&[("HOOK_SECRET", "test-hook-secret-123")]);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+
+    for path in ["/hooks/wake", "/hooks/agent"] {
+        let missing = client
+            .post(format!("{}{path}", gateway.base))
+            .json(&json!({"hello": "world"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(missing.status(), 401, "{path} missing token");
+        let wrong = client
+            .post(format!("{}{path}", gateway.base))
+            .header("x-hook-token", "wrong-secret")
+            .json(&json!({"hello": "world"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(wrong.status(), 401, "{path} wrong token");
+    }
+
+    let wake = client
+        .post(format!("{}/hooks/wake", gateway.base))
+        .header("x-hook-token", "test-hook-secret-123")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wake.status(), 200);
+    assert_eq!(wake.json::<Value>().await.unwrap(), json!({"ok": true}));
+
+    let agent = client
+        .post(format!("{}/hooks/agent", gateway.base))
+        .header("x-hook-token", "test-hook-secret-123")
+        .json(&json!({"event": "deploy", "ref": "main"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(agent.status(), 200);
+    assert_eq!(
+        agent.json::<Value>().await.unwrap(),
+        json!({"ok": true, "result": {"accepted": true}})
+    );
+}
+
+#[tokio::test]
+async fn security_workbench_lifecycle_and_monitors_work_through_the_binary() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let send_nosniff = Arc::new(AtomicBool::new(false));
+    let delay_response = Arc::new(AtomicBool::new(false));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target_port = listener.local_addr().unwrap().port();
+    let server_flag = send_nosniff.clone();
+    let server_delay = delay_response.clone();
+    let server_task = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            let flag = server_flag.clone();
+            let delay = server_delay.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                if delay.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                }
+                let extra = if flag.load(Ordering::SeqCst) {
+                    "X-Content-Type-Options: nosniff\r\n"
+                } else {
+                    ""
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n{extra}Connection: close\r\n\r\nok"
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+
+    let owner = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username": "sec-wb-owner", "password": "sec-wb-password-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // GET /api/security/engines
+    let engines: Value = client
+        .get(format!("{}/api/security/engines", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(engines.as_array().is_some_and(|a| a.len() == 3), "{engines}");
+
+    // Authorize a bounded local scope for our loopback HTTP target.
+    let expires_at = (chrono::Utc::now() + chrono::Duration::minutes(15))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let scope_resp = client
+        .post(format!("{}/api/security/scopes", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "authorized": true,
+            "targets": ["127.0.0.1"],
+            "exclusions": [],
+            "ports": [target_port],
+            "methods": ["http"],
+            "expiresAt": expires_at,
+            "reason": "Local security workbench verification"
+        }))
+        .send()
+        .await
+        .unwrap();
+    let scope_status = scope_resp.status();
+    let scope_body: Value = scope_resp.json().await.unwrap();
+    assert!(scope_status.is_success(), "scope creation failed ({scope_status}): {scope_body}");
+    let scope_id = scope_body["id"]
+        .as_str()
+        .or_else(|| scope_body["scope"]["id"].as_str())
+        .unwrap()
+        .to_owned();
+
+    let run_check = |client: &reqwest::Client, base: &str, owner: &str, scope_id: &str| {
+        let client = client.clone();
+        let base = base.to_owned();
+        let owner = owner.to_owned();
+        let scope_id = scope_id.to_owned();
+        async move {
+            let started = client
+                .post(format!("{base}/api/security/checks"))
+                .bearer_auth(&owner)
+                .json(&json!({
+                    "scopeId": scope_id,
+                    "profile": "http",
+                    "target": "127.0.0.1",
+                    "port": target_port,
+                }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(started.status(), 202);
+            let run: Value = started.json().await.unwrap();
+            let id = run["id"].as_str().unwrap().to_owned();
+            for _ in 0..80 {
+                let current: Value = client
+                    .get(format!("{base}/api/security/checks/{id}"))
+                    .bearer_auth(&owner)
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                if current["status"] != "running" {
+                    return current;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("check {id} did not finish");
+        }
+    };
+
+    // Run check 1 (issue present: missing X-Content-Type-Options).
+    let run1 = run_check(&client, &gateway.base, &owner, &scope_id).await;
+    assert_eq!(run1["status"], "completed", "{run1}");
+    let finding_id = run1["findings"][0]["id"].as_str().unwrap().to_owned();
+
+    // GET /api/security/findings/:id/plan
+    let plan: Value = client
+        .get(format!("{}/api/security/findings/{finding_id}/plan", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(plan["recommendation"].as_str().is_some(), "{plan}");
+
+    // POST /api/security/findings/:id/decision
+    let decision: Value = client
+        .post(format!("{}/api/security/findings/{finding_id}/decision", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"disposition": "accepted-risk"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(decision["disposition"], "accepted-risk", "{decision}");
+
+    // Run check 2 + POST /api/security/comparisons
+    let run2 = run_check(&client, &gateway.base, &owner, &scope_id).await;
+    assert_eq!(run2["status"], "completed", "{run2}");
+    let compare: Value = client
+        .post(format!("{}/api/security/comparisons", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "beforeRunId": run1["id"],
+            "afterRunId": run2["id"],
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(compare["comparable"], true, "{compare}");
+
+    // Fix the server header and verify-absent via POST /api/security/findings/:id/verify.
+    send_nosniff.store(true, Ordering::SeqCst);
+    let verified: Value = client
+        .post(format!("{}/api/security/findings/{finding_id}/verify", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(verified["status"], "verified-absent", "{verified}");
+
+    // POST /api/security/checks/:id/cancel on an in-flight slow check
+    delay_response.store(true, Ordering::SeqCst);
+    let slow_run: Value = client
+        .post(format!("{}/api/security/checks", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "scopeId": scope_id,
+            "profile": "http",
+            "target": "127.0.0.1",
+            "port": target_port,
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let slow_id = slow_run["id"].as_str().unwrap();
+    let cancel_resp: Value = client
+        .post(format!("{}/api/security/checks/{slow_id}/cancel", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(cancel_resp["ok"], true);
+    // Wait for cancelled run to settle before deleting.
+    for _ in 0..40 {
+        let current: Value = client
+            .get(format!("{}/api/security/checks/{slow_id}", gateway.base))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if current["status"] != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // DELETE /api/security/checks/:id
+    let deleted = client
+        .delete(format!("{}/api/security/checks/{}", gateway.base, run2["id"].as_str().unwrap()))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(deleted.status(), 200);
+
+    // POST /api/security/monitors
+    let monitor: Value = client
+        .post(format!("{}/api/security/monitors", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "scopeId": scope_id,
+            "profile": "http",
+            "interval": "hourly",
+            "name": "Local HTTP monitor"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(monitor["job"]["toolName"], "security.monitor.tick", "{monitor}");
+
+    server_task.abort();
+}

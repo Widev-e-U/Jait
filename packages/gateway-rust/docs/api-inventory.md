@@ -7,14 +7,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 471,
-  "native-tested": 360,
+  "native-tested": 371,
   "missing": 30,
-  "mounted-fail-closed": 64,
+  "mounted-fail-closed": 53,
   "mounted-incomplete": 17,
-  "nativeRouteReferencePct": 76.4,
-  "nativeTested": 492,
+  "nativeRouteReferencePct": 78.8,
+  "nativeTested": 503,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 75.34,
+  "nativeTestedPct": 77.03,
   "wsTotal": 148,
   "wsUpgrades": 6,
   "wsInbound": 45,
@@ -29,9 +29,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 25,
   "httpRustStatus": {
-    "native-tested": 360,
+    "native-tested": 371,
     "native-untested": 0,
-    "missing": 111
+    "missing": 100
   },
   "wsRustStatus": {
     "native-tested": 123,
@@ -80,7 +80,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | DELETE | `/api/repo-proposals/:id` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` | routes/repo-proposals.ts |
 | DELETE | `/api/repos/:id` | native-tested | native-tested | `tests/binary_repos.rs::repository_crud_and_strategy_are_owned_through_the_binary` | routes/repositories.ts |
 | DELETE | `/api/secrets/:id` | native-tested | native-tested | `tests/binary_secrets_routes.rs::secrets_routes_through_the_binary` | routes/secrets.ts |
-| DELETE | `/api/security/checks/:id` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
+| DELETE | `/api/security/checks/:id` | native-tested | native-tested | `tests/binary_session_routes.rs::security_workbench_lifecycle_and_monitors_work_through_the_binary` | routes/security-workbench.ts |
 | DELETE | `/api/sessions/:id` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/sessions.ts |
 | DELETE | `/api/store/skills/:slug` | missing | mounted-fail-closed |  | routes/store.ts |
 | DELETE | `/api/terminals/:id` | native-tested | native-tested | `tests/binary_terminal.rs::explicit_gateway_terminal_is_local_and_remote_ids_are_denied` | routes/terminals.ts |
@@ -212,8 +212,8 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/security/assessments/:id` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-assessments.ts |
 | GET | `/api/security/checks/:id` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-workbench.ts |
 | GET | `/api/security/checks/:id/report` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-workbench.ts |
-| GET | `/api/security/engines` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
-| GET | `/api/security/findings/:id/plan` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
+| GET | `/api/security/engines` | native-tested | native-tested | `tests/binary_session_routes.rs::security_workbench_lifecycle_and_monitors_work_through_the_binary` | routes/security-workbench.ts |
+| GET | `/api/security/findings/:id/plan` | native-tested | native-tested | `tests/binary_session_routes.rs::security_workbench_lifecycle_and_monitors_work_through_the_binary` | routes/security-workbench.ts |
 | GET | `/api/security/workbench` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-workbench.ts |
 | GET | `/api/sessions` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/sessions.ts |
 | GET | `/api/sessions/:id` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/sessions.ts |
@@ -455,12 +455,12 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/secrets/requests/:id/submit` | native-tested | native-tested | `tests/secret_input_requests.rs::secret_prompts_are_answered_and_cancelled_by_their_owner_only` | routes/secrets.ts |
 | POST | `/api/security/assessments` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-assessments.ts |
 | POST | `/api/security/assessments/:id/cancel` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-assessments.ts |
-| POST | `/api/security/checks` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
-| POST | `/api/security/checks/:id/cancel` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
-| POST | `/api/security/comparisons` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
-| POST | `/api/security/findings/:id/decision` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
-| POST | `/api/security/findings/:id/verify` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
-| POST | `/api/security/monitors` | missing | mounted-fail-closed |  | routes/security-workbench.ts |
+| POST | `/api/security/checks` | native-tested | native-tested | `tests/binary_session_routes.rs::security_workbench_lifecycle_and_monitors_work_through_the_binary` | routes/security-workbench.ts |
+| POST | `/api/security/checks/:id/cancel` | native-tested | native-tested | `tests/binary_session_routes.rs::security_workbench_lifecycle_and_monitors_work_through_the_binary` | routes/security-workbench.ts |
+| POST | `/api/security/comparisons` | native-tested | native-tested | `tests/binary_session_routes.rs::security_workbench_lifecycle_and_monitors_work_through_the_binary` | routes/security-workbench.ts |
+| POST | `/api/security/findings/:id/decision` | native-tested | native-tested | `tests/binary_session_routes.rs::security_workbench_lifecycle_and_monitors_work_through_the_binary` | routes/security-workbench.ts |
+| POST | `/api/security/findings/:id/verify` | native-tested | native-tested | `tests/binary_session_routes.rs::security_workbench_lifecycle_and_monitors_work_through_the_binary` | routes/security-workbench.ts |
+| POST | `/api/security/monitors` | native-tested | native-tested | `tests/binary_session_routes.rs::security_workbench_lifecycle_and_monitors_work_through_the_binary` | routes/security-workbench.ts |
 | POST | `/api/security/scopes` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-assessments.ts |
 | POST | `/api/sessions` | native-tested | native-tested | `tests/binary_tool_policy.rs::direct_execution_tracks_live_disabled_tool_settings` | routes/sessions.ts |
 | POST | `/api/sessions/:sessionId/approve` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/chat.ts |
@@ -503,8 +503,8 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/voice/transcribe` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | routes/voice.ts |
 | POST | `/api/voice/transcribe-audio` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | routes/voice.ts |
 | POST | `/api/voice/wake-candidate` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | routes/voice.ts |
-| POST | `/hooks/agent` | missing | mounted-fail-closed |  | routes/hooks.ts |
-| POST | `/hooks/wake` | missing | mounted-fail-closed |  | routes/hooks.ts |
+| POST | `/hooks/agent` | native-tested | native-tested | `tests/binary_session_routes.rs::webhook_routes_require_secret_and_trigger_wake_and_agent_through_the_binary` | routes/hooks.ts |
+| POST | `/hooks/wake` | native-tested | native-tested | `tests/binary_session_routes.rs::webhook_routes_require_secret_and_trigger_wake_and_agent_through_the_binary` | routes/hooks.ts |
 | POST | `/mcp` | native-tested | native-tested | `tests/binary_misc_routes.rs::streamable_mcp_routes_advertise_the_same_server_metadata` | routes/mcp-server.ts |
 | POST | `/mcp/messages` | native-tested | native-tested | `tests/binary_misc_routes.rs::mcp_event_streams_route_requests_only_to_the_open_owner_connection` | routes/mcp-server.ts |
 | POST | `/mcp/sse` | native-tested | native-tested | `tests/binary_misc_routes.rs::streamable_mcp_routes_advertise_the_same_server_metadata` | routes/mcp-server.ts |

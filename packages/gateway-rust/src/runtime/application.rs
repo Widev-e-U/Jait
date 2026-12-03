@@ -1335,7 +1335,7 @@ impl Application {
                 }
                 .router(),
             )
-            .merge(super::channels_mount::hook_routes(&auth).router())
+            .merge(super::channels_mount::hook_routes(&auth, scheduler.clone()).router())
             .merge(
                 super::channels_mount::email_routes(&auth, &secrets_key)
                     .map_err(std::io::Error::other)?
@@ -1369,7 +1369,12 @@ impl Application {
                     .router(),
             )
             .merge(
-                super::channels_mount::security_workbench_routes(&auth, &assessments, &config.project_root)
+                super::channels_mount::security_workbench_routes(
+                    &auth,
+                    &assessments,
+                    scheduler.clone(),
+                    &config.project_root,
+                )
                     .await
                     .router(),
             )

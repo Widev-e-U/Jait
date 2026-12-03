@@ -3712,6 +3712,116 @@
           "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
         }
       ]
+    },
+    {
+      "method": "POST",
+      "path": "/hooks/wake",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "webhook_routes_require_secret_and_trigger_wake_and_agent_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/hooks/agent",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "webhook_routes_require_secret_and_trigger_wake_and_agent_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/security/engines",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/security/findings/:id/plan",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/security/checks",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/security/checks/:id/cancel",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/security/checks/:id",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/security/comparisons",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/security/findings/:id/decision",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/security/findings/:id/verify",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/security/monitors",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ]
     }
   ],
   "ws": [

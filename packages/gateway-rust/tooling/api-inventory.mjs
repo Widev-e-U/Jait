@@ -279,7 +279,7 @@ const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/termina
 // Mounted, but the production host behind them refuses the effect (no connector, loader, device or backend
 // yet). They are served and are NOT counted native.
 // main.rs denies all store operations at the host consent authority.
-const FAIL_CLOSED = new Set(['routes/store.rs', 'routes/hooks.rs', 'routes/browser_devtools.rs']);
+const FAIL_CLOSED = new Set(['routes/store.rs', 'routes/browser_devtools.rs']);
 // Individual routes inside an otherwise native file whose effect the production authority refuses.
 const FAIL_CLOSED_ROUTES = new Set([
   // Preview process lifecycle and dev-proxy forwarding are native; browser and live-view routes
@@ -291,12 +291,6 @@ const FAIL_CLOSED_ROUTES = new Set([
   // The channels mount serves the offline Telegram setup guide. Other operations need a connector host.
   'GET /api/channels', 'GET /api/channels/{}/status', 'PATCH /api/channels/{}/config',
   'POST /api/channels/{}/pair', 'POST /api/channels/{}/start', 'POST /api/channels/{}/stop',
-  // The workbench mounts stored history, check detail, and reports. The scanner, scheduler,
-  // and collaborators for using stored records in other operations remain unavailable.
-  'GET /api/security/engines', 'GET /api/security/findings/{}/plan',
-  'POST /api/security/checks', 'POST /api/security/checks/{}/cancel', 'DELETE /api/security/checks/{}',
-  'POST /api/security/comparisons', 'POST /api/security/findings/{}/decision',
-  'POST /api/security/findings/{}/verify', 'POST /api/security/monitors',
   // The composed GitHub App port exposes local settings only.
   'GET /api/github/apps/callback', 'POST /api/github/apps/webhook',
   'POST /api/agents/{}/github-app/setup', 'POST /api/agents/{}/github-app/manual',
