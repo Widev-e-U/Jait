@@ -1,7 +1,7 @@
 //! Explicit development turn log on the existing bounded SQLite worker.
 //! Ownership is checked in every transaction, including after transfer/deletion.
 //! This log is separate from the production UI message/tool projection.
-use super::chat_events::EventBus;
+use super::chat_events::{EventBus, provider_tool_frame};
 use super::chat_turn::{TurnEvent, TurnPersistence};
 use crate::execution::process_runner::ProcessCancellation;
 use crate::providers::todo_result::extract_todo_result_items;
@@ -424,6 +424,7 @@ impl SqliteTurnStore {
             }
             _ => None,
         };
+        let client_data = provider_tool_frame(&event).map(|frame| frame.to_string());
         let thread_activity = self.thread_activity.clone().zip(thread_event_type);
         let project_activity = if terminal {
             self.project_activity.clone()
@@ -481,7 +482,7 @@ impl SqliteTurnStore {
             if turn_started && let Some(sink) = project_activity.as_ref() {
                 record_project_activity(db, &owner, &session, sink);
             }
-            let _ = events.publish_serialized(&session, next, data);
+            let _ = events.publish_serialized(&session, next, client_data.unwrap_or(data));
             if let Some((publish, activity, todo)) = activity {
                 publish(&owner, "thread.activity", activity);
                 if let Some(todo) = todo {

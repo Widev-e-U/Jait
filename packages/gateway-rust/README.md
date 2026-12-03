@@ -320,6 +320,19 @@ Not covered: a real agent (Claude Code or Codex) advertising a thought-level opt
 one tested. The consent round trip for an agent's permission request is covered by
 `acp_chat_turn_routes_agent_permission_through_consent` in `tests/application_mounts.rs`, which sends no choice.
 
+## ACP tool events in web chat — 2026-12-03
+
+The chat POST and the live and resumed session streams deliver `tool_start`,
+`tool_output`, `tool_result`, and `approval_required` with the field names the
+web client reads. An approval frame carries the consent action ID as
+`request_id` and `approval-<request_id>` as `call_id`. Thread activity retains the
+provider event envelope. The session stream also translates previously stored
+ACP events during replay, with their original log IDs.
+
+The composed-binary ACP tests in `tests/binary_thread_turns.rs` check frame order,
+tool call correlation, live and replay delivery, and the approval round trip
+through the owner's WebSocket and consent endpoint. They use a local agent fixture.
+
 ## Scheduled job triggers through the composed binary — 2026-11-20
 
 `POST /api/jobs/:id/trigger` runs the job's tool through `scheduled_tool_executor` in `runtime/tools_mount.rs`. The run

@@ -3407,6 +3407,15 @@ async fn web_shaped_acp_turn_runs_the_registered_provider_through_the_binary() {
     let owner = register(&client, &base).await;
     let session = new_chat_session(&client, &base, &owner, &gateway.directory).await;
 
+    let stream_url = format!("{base}/api/sessions/{session}/stream");
+    let live_stream = client
+        .get(&stream_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(live_stream.status(), 200);
+
     let (status, events) = acp_turn(
         &client,
         &base,
@@ -3425,25 +3434,48 @@ async fn web_shaped_acp_turn_runs_the_registered_provider_through_the_binary() {
             .any(|event| event.to_string().contains("ACP answered.")),
         "{events:?}"
     );
-    for kind in ["tool.start", "tool.result"] {
-        assert!(
-            events
-                .iter()
-                .any(|event| event["type"] == kind && event["callId"] == "inspect-1")
+    let tool_frames = |events: &[Value]| -> Vec<Value> {
+        events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event["type"].as_str(),
+                    Some("tool_start" | "tool_output" | "tool_result")
+                )
+            })
+            .cloned()
+            .collect()
+    };
+    let tools = tool_frames(&events);
+    assert_eq!(tools.len(), 6, "{events:?}");
+    assert_eq!(tools[1]["type"], "tool_start");
+    assert_eq!(tools[1]["call_id"], "inspect-1");
+    assert_eq!(
+        tools[2],
+        json!({"type":"tool_output","call_id":"inspect-1","content":"Inspecting fixture"})
+    );
+    assert_eq!(tools[3]["type"], "tool_result");
+    assert_eq!(tools[3]["call_id"], "inspect-1");
+    assert_eq!(tools[3]["data"]["found"], true);
+
+    let live_events = read_chat_sse_turn(live_stream).await;
+    assert_eq!(tool_frames(&live_events), tools);
+    let replay_stream = client
+        .get(&stream_url)
+        .header("Last-Event-ID", "0")
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replay_stream.status(), 200);
+    let mut replayed_tools = tool_frames(&read_chat_sse_turn(replay_stream).await);
+    for event in &mut replayed_tools {
+        assert_eq!(
+            event.as_object_mut().unwrap().remove("replay"),
+            Some(json!(true))
         );
     }
-    let output_index = events
-        .iter()
-        .position(|event| {
-            event["type"] == "tool.output"
-                && event["callId"] == "inspect-1"
-                && event["content"] == "Inspecting fixture"
-        })
-        .expect("Missing streamed tool output");
-    assert_eq!(events[output_index - 1]["type"], "tool.start");
-    assert_eq!(events[output_index - 1]["callId"], "inspect-1");
-    assert_eq!(events[output_index + 1]["type"], "tool.result");
-    assert_eq!(events[output_index + 1]["callId"], "inspect-1");
+    assert_eq!(replayed_tools, tools);
     let requests = acp_requests(&gateway.directory);
     assert_eq!(
         acp_methods(&requests),
@@ -3504,6 +3536,73 @@ async fn web_shaped_acp_turn_runs_the_registered_provider_through_the_binary() {
     .await;
     assert_eq!(status, 409, "{body}");
     assert_eq!(body["error"], "MESSAGE_ID_ALREADY_EXISTS", "{body}");
+}
+
+async fn read_chat_sse_turn(mut response: reqwest::Response) -> Vec<Value> {
+    let mut events = Vec::new();
+    let mut pending = Vec::new();
+    while let Some(chunk) = response.chunk().await.unwrap() {
+        pending.extend_from_slice(&chunk);
+        while let Some(end) = pending.windows(2).position(|bytes| bytes == b"\n\n") {
+            let frame = std::str::from_utf8(&pending[..end]).unwrap();
+            events.extend(stream_events(frame));
+            pending.drain(..end + 2);
+            if events.last().is_some_and(|event| event["type"] == "done") {
+                return events;
+            }
+        }
+    }
+    panic!("Chat stream ended before done: {events:?}");
+}
+
+#[tokio::test]
+async fn web_acp_chat_correlates_streamed_approval_with_owner_consent() {
+    let gateway = Gateway::start_with(&[(
+        "JAIT_ACP_PROVIDERS",
+        fake_acp_providers("approval").to_string(),
+    )]);
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let mut ws = WsClient::connect(base, &owner).await;
+    let turn = acp_turn(
+        &client,
+        base,
+        &owner,
+        &session,
+        "inspect fixture",
+        "user-acpapprove01",
+        json!({}),
+    );
+    let approve = async {
+        let event = ws
+            .until("consent.required", WAIT)
+            .await
+            .expect("ACP consent request");
+        let request = &event["payload"];
+        let consent_id = request["id"].as_str().unwrap();
+        let (status, body) = post_json(
+            &client,
+            base,
+            &owner,
+            &format!("/api/consent/{consent_id}/approve"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        request["actionId"].as_str().unwrap().to_owned()
+    };
+    let ((status, events), action_id) = tokio::join!(turn, approve);
+    assert_eq!(status, 200);
+    assert!(events.contains(&json!({"type":"approval_required","request_id":action_id,
+        "call_id":format!("approval-{action_id}"),"tool":"Inspect fixture","args":{"fixture":"sample"}})), "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|event| event["type"] == "token" && event["content"] == "ACP approved.")
+    );
 }
 
 /// An agent that refuses the model the user chose fails that turn with a fixed message. The effort

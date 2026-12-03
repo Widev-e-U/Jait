@@ -10,7 +10,7 @@
 //! An event committed during the gap is therefore delivered exactly once.
 use super::auth;
 use super::chat::{ChatRoutes, owned_session};
-use crate::runtime::chat_events::{Frame, Message};
+use crate::runtime::chat_events::{Frame, Message, provider_tool_frame};
 use axum::{
     body::Body,
     extract::{Path, State},
@@ -93,7 +93,7 @@ fn replay(
             break;
         }
         let (log_id, payload) = row?;
-        let mut event: Value = match serde_json::from_str(&payload) {
+        let event: Value = match serde_json::from_str(&payload) {
             Ok(event) => event,
             Err(_) => {
                 complete = false;
@@ -104,6 +104,7 @@ fn replay(
             complete = false;
             break;
         }
+        let mut event = provider_tool_frame(&event).unwrap_or(event);
         // The UI avoids repeating turn-end effects for historical frames.
         if let Some(object) = event.as_object_mut() {
             object.insert("replay".into(), Value::Bool(true));
