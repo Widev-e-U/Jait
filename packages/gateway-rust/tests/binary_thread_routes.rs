@@ -763,8 +763,8 @@ read keep"#;
     }
     (gateway.child, gateway.base) = Gateway::spawn(&gateway.directory, Some(script));
     let prompt_path = gateway.directory.join("recovery-prompt");
-    let wait_for_prompt = || async {
-        tokio::time::timeout(Duration::from_secs(8), async {
+    let wait_for_prompt = async |timeout| {
+        tokio::time::timeout(timeout, async {
             loop {
                 if let Ok(prompt) = std::fs::read_to_string(&prompt_path)
                     && !prompt.is_empty()
@@ -777,7 +777,7 @@ read keep"#;
         .await
         .expect("gateway-local recovery should reach the configured provider")
     };
-    let prompt = wait_for_prompt().await;
+    let prompt = wait_for_prompt(Duration::from_secs(8)).await;
     assert!(prompt.contains("verify side effects before repeating actions"));
     let db = rusqlite::Connection::open(&db_path).unwrap();
     let recover = |id: &str| {
@@ -809,7 +809,7 @@ read keep"#;
     gateway.child.wait().unwrap();
     std::fs::remove_file(&prompt_path).unwrap();
     (gateway.child, gateway.base) = Gateway::spawn(&gateway.directory, Some(script));
-    wait_for_prompt().await;
+    wait_for_prompt(Duration::from_secs(8)).await;
     assert_eq!(recover(local).unwrap(), (false, 2, "stale".to_owned()));
 
     client
@@ -824,6 +824,20 @@ read keep"#;
         recover(local),
         Err(rusqlite::Error::QueryReturnedNoRows)
     ));
+
+    // Requeue the same key after the first sweep consumed it. Its key is at or
+    // before that sweep's cursor, so only a later sweep can claim the new row.
+    std::fs::remove_file(&prompt_path).unwrap();
+    db.execute(
+        "INSERT INTO thread_recovery (thread_id, attempts, pending, stale_provider_session_id) \
+         VALUES (?1, 0, 1, 'stale')",
+        [local],
+    )
+    .unwrap();
+    let prompt = wait_for_prompt(Duration::from_secs(25)).await;
+    assert!(prompt.contains("verify side effects before repeating actions"));
+    assert_eq!(recover(local).unwrap(), (false, 1, "stale".to_owned()));
+    assert_eq!(recover(paired).unwrap(), (true, 0, "stale".to_owned()));
 }
 
 #[tokio::test]
