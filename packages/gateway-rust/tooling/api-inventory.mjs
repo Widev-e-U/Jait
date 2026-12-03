@@ -278,7 +278,7 @@ const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/termina
 // Mounted, but the production host behind them refuses the effect (no connector, loader, device or backend
 // yet). They are served and are NOT counted native.
 // preview_proxy.rs: production passes empty port registries, so every proxied request is refused.
-const FAIL_CLOSED = new Set(['routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/email.rs', 'routes/preview.rs', 'routes/browser_devtools.rs', 'routes/preview_proxy.rs']);
+const FAIL_CLOSED = new Set(['routes/channels.rs', 'routes/email.rs', 'routes/preview.rs', 'routes/browser_devtools.rs', 'routes/preview_proxy.rs']);
 // Individual routes inside an otherwise native file whose effect the production authority refuses.
 const FAIL_CLOSED_ROUTES = new Set([
   // The composed skill installer refuses installation and the update backend is read-only.

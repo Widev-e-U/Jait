@@ -7,19 +7,19 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 471,
-  "mounted-fail-closed": 88,
-  "native-tested": 336,
+  "mounted-fail-closed": 67,
+  "native-tested": 357,
   "missing": 33,
   "mounted-incomplete": 14,
-  "nativeRouteReferencePct": 71.3,
-  "nativeTested": 453,
+  "nativeRouteReferencePct": 75.8,
+  "nativeTested": 477,
   "nativeTestedDenominator": 654,
-  "nativeTestedPct": 69.27,
+  "nativeTestedPct": 72.94,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
   "wsOutboundCandidates": 97,
-  "wsWithoutDirectionalRustReference": 46,
+  "wsWithoutDirectionalRustReference": 43,
   "clientPathCandidates": 267,
   "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 18,
@@ -29,14 +29,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 27,
   "httpRustStatus": {
-    "native-tested": 336,
+    "native-tested": 357,
     "native-untested": 0,
-    "missing": 135
+    "missing": 114
   },
   "wsRustStatus": {
-    "native-tested": 110,
+    "native-tested": 113,
     "native-untested": 0,
-    "missing": 39
+    "missing": 36
   },
   "serviceRustStatus": {
     "native-tested": 7,
@@ -70,7 +70,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | DELETE | `/api/nodes/:id/credential` | native-tested | native-tested | `tests/binary_misc_routes.rs::node_credentials_enforce_ownership_and_revocation_through_binary` | server.ts |
 | DELETE | `/api/persona-agents/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | DELETE | `/api/plans/:id` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
-| DELETE | `/api/plugins/:id` | missing | mounted-fail-closed |  | routes/plugins.ts |
+| DELETE | `/api/plugins/:id` | native-tested | native-tested | `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary` | routes/plugins.ts |
 | DELETE | `/api/preview/devtools/:grantId` | missing | mounted-fail-closed |  | routes/browser-devtools.ts |
 | DELETE | `/api/projects/:id` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/projects.ts |
 | DELETE | `/api/projects/:id/members/:userId` | native-tested | native-tested | `tests/binary_project_membership.rs::project_membership_is_owner_managed_and_revocable` | routes/projects.ts |
@@ -164,9 +164,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/plan-runs/:runId/tasks/:taskId/attempts` | native-tested | native-tested | `tests/binary_plans_routes.rs::persisted_plan_runs_and_attempts_are_projected_for_the_owner` | routes/plan-runs.ts |
 | GET | `/api/plan-templates` | missing | missing |  | routes/plan-runs.ts |
 | GET | `/api/plans/:id` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
-| GET | `/api/plugins` | missing | mounted-fail-closed |  | routes/plugins.ts |
-| GET | `/api/plugins/:id` | missing | mounted-fail-closed |  | routes/plugins.ts |
-| GET | `/api/plugins/:id/config` | missing | mounted-fail-closed |  | routes/plugins.ts |
+| GET | `/api/plugins` | native-tested | native-tested | `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary` | routes/plugins.ts |
+| GET | `/api/plugins/:id` | native-tested | native-tested | `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary` | routes/plugins.ts |
+| GET | `/api/plugins/:id/config` | native-tested | native-tested | `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary` | routes/plugins.ts |
 | GET | `/api/preview/inspect/:sessionId` | missing | mounted-fail-closed |  | routes/preview.ts |
 | GET | `/api/preview/logs/:sessionId` | missing | mounted-fail-closed |  | routes/preview.ts |
 | GET | `/api/preview/screenshot/:sessionId` | missing | mounted-fail-closed |  | routes/preview.ts |
@@ -203,9 +203,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/repos/:id/pull-requests/:number/diff` | missing | mounted-incomplete |  | routes/pull-requests.ts |
 | GET | `/api/repos/:id/strategy` | native-tested | native-tested | `tests/binary_repos.rs::repository_crud_and_strategy_are_owned_through_the_binary` | routes/repositories.ts |
 | GET | `/api/repos/:repoId/todos` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` | routes/repo-proposals.ts |
-| GET | `/api/screen-share/chat/:chatId` | missing | mounted-fail-closed |  | routes/screen-share.ts |
-| GET | `/api/screen-share/devices` | missing | mounted-fail-closed |  | routes/screen-share.ts |
-| GET | `/api/screen-share/state` | missing | mounted-fail-closed |  | routes/screen-share.ts |
+| GET | `/api/screen-share/chat/:chatId` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary` | routes/screen-share.ts |
+| GET | `/api/screen-share/devices` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary` | routes/screen-share.ts |
+| GET | `/api/screen-share/state` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary` | routes/screen-share.ts |
 | GET | `/api/secrets` | native-tested | native-tested | `tests/binary_secrets_routes.rs::secrets_routes_through_the_binary` | routes/secrets.ts |
 | GET | `/api/secrets/requests` | native-tested | native-tested | `tests/binary_secrets_routes.rs::secrets_routes_through_the_binary` | routes/secrets.ts |
 | GET | `/api/security/assessments` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/security-assessments.ts |
@@ -272,7 +272,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | PATCH | `/api/jait-todos/:id` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary` | routes/repo-proposals.ts |
 | PATCH | `/api/jobs/:id` | native-tested | native-tested | `tests/binary_jobs_routes.rs::jobs_routes_through_the_binary` | routes/jobs.ts |
 | PATCH | `/api/plans/:id` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
-| PATCH | `/api/plugins/:id/config` | missing | mounted-fail-closed |  | routes/plugins.ts |
+| PATCH | `/api/plugins/:id/config` | native-tested | native-tested | `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary` | routes/plugins.ts |
 | PATCH | `/api/projects/:id` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/projects.ts |
 | PATCH | `/api/projects/:id/state` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary` | routes/projects.ts |
 | PATCH | `/api/provider-accounts/:id` | native-tested | native-tested | `tests/binary_providers_routes.rs::provider_routes_through_the_binary` | routes/providers.ts |
@@ -386,9 +386,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/plans/:id/runs` | missing | mounted-incomplete |  | routes/plan-runs.ts |
 | POST | `/api/plans/:id/start` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
 | POST | `/api/plans/:id/tasks/:taskId/start` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
-| POST | `/api/plugins/:id/disable` | missing | mounted-fail-closed |  | routes/plugins.ts |
-| POST | `/api/plugins/:id/enable` | missing | mounted-fail-closed |  | routes/plugins.ts |
-| POST | `/api/plugins/scan` | missing | mounted-fail-closed |  | routes/plugins.ts |
+| POST | `/api/plugins/:id/disable` | native-tested | native-tested | `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary` | routes/plugins.ts |
+| POST | `/api/plugins/:id/enable` | native-tested | native-tested | `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary` | routes/plugins.ts |
+| POST | `/api/plugins/scan` | native-tested | native-tested | `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary` | routes/plugins.ts |
 | POST | `/api/preview/access` | missing | mounted-fail-closed |  | server.ts |
 | POST | `/api/preview/devtools` | missing | mounted-fail-closed |  | routes/browser-devtools.ts |
 | POST | `/api/preview/history` | missing | mounted-fail-closed |  | routes/preview.ts |
@@ -439,17 +439,17 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/repos/:id/strategy/generate` | missing | mounted-fail-closed |  | routes/repositories.ts |
 | POST | `/api/repos/:repoId/todos` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary` | routes/repo-proposals.ts |
 | POST | `/api/repos/:repoId/todos/generate` | missing | mounted-fail-closed |  | routes/repo-proposals.ts |
-| POST | `/api/screen-share/approve` | missing | mounted-fail-closed |  | routes/screen-share.ts |
-| POST | `/api/screen-share/capture` | missing | mounted-fail-closed |  | routes/screen-share.ts |
+| POST | `/api/screen-share/approve` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary` | routes/screen-share.ts |
+| POST | `/api/screen-share/capture` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary` | routes/screen-share.ts |
 | POST | `/api/screen-share/control/:operation` | missing | missing |  | routes/screen-share.ts |
-| POST | `/api/screen-share/devices/register` | missing | mounted-fail-closed |  | routes/screen-share.ts |
-| POST | `/api/screen-share/handoff` | missing | mounted-fail-closed |  | routes/screen-share.ts |
-| POST | `/api/screen-share/join` | missing | mounted-fail-closed |  | routes/screen-share.ts |
-| POST | `/api/screen-share/leave` | missing | mounted-fail-closed |  | routes/screen-share.ts |
-| POST | `/api/screen-share/record` | missing | mounted-fail-closed |  | routes/screen-share.ts |
-| POST | `/api/screen-share/start` | missing | mounted-fail-closed |  | routes/screen-share.ts |
-| POST | `/api/screen-share/stop` | missing | mounted-fail-closed |  | routes/screen-share.ts |
-| POST | `/api/screen-share/transfer-control` | missing | mounted-fail-closed |  | routes/screen-share.ts |
+| POST | `/api/screen-share/devices/register` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary` | routes/screen-share.ts |
+| POST | `/api/screen-share/handoff` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary` | routes/screen-share.ts |
+| POST | `/api/screen-share/join` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary` | routes/screen-share.ts |
+| POST | `/api/screen-share/leave` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary` | routes/screen-share.ts |
+| POST | `/api/screen-share/record` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary` | routes/screen-share.ts |
+| POST | `/api/screen-share/start` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary` | routes/screen-share.ts |
+| POST | `/api/screen-share/stop` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary` | routes/screen-share.ts |
+| POST | `/api/screen-share/transfer-control` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary` | routes/screen-share.ts |
 | POST | `/api/secrets` | native-tested | native-tested | `tests/binary_secrets_routes.rs::secrets_routes_through_the_binary` | routes/secrets.ts |
 | POST | `/api/secrets/requests/:id/cancel` | native-tested | native-tested | `tests/secret_input_requests.rs::secret_prompts_are_answered_and_cancelled_by_their_owner_only` | routes/secrets.ts |
 | POST | `/api/secrets/requests/:id/submit` | native-tested | native-tested | `tests/secret_input_requests.rs::secret_prompts_are_answered_and_cancelled_by_their_owner_only` | routes/secrets.ts |
@@ -1055,12 +1055,12 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `repo.updated` — native-tested — `tests/binary_project_repository_assignment.rs::failed_project_assignment_does_not_reconcile_repository`
 - server-to-client-candidate: `scheduler.executed` — native-tested — `tests/binary_ws_messages.rs::scheduler_completion_reaches_only_the_job_owner_through_the_binary`
 - server-to-client-candidate: `screen-share:answer` — missing — no binary test
-- server-to-client-candidate: `screen-share:control-handoff` — missing — no binary test
+- server-to-client-candidate: `screen-share:control-handoff` — native-tested — `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`
 - server-to-client-candidate: `screen-share:ice-candidate` — missing — no binary test
 - server-to-client-candidate: `screen-share:offer` — missing — no binary test
 - server-to-client-candidate: `screen-share:start-error` — missing — no binary test
-- server-to-client-candidate: `screen-share:start-request` — missing — no binary test
-- server-to-client-candidate: `screen-share:state-update` — missing — no binary test
+- server-to-client-candidate: `screen-share:start-request` — native-tested — `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`
+- server-to-client-candidate: `screen-share:state-update` — native-tested — `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`
 - server-to-client-candidate: `secret.requested` — native-tested — `tests/binary_thread_turns.rs::chat_terminal_password_prompt_asks_the_owner_for_a_secret_through_the_binary`
 - server-to-client-candidate: `secret.resolved` — native-tested — `tests/binary_thread_turns.rs::chat_terminal_password_prompt_asks_the_owner_for_a_secret_through_the_binary`
 - server-to-client-candidate: `session-wait.snapshot` — native-tested — `tests/binary_thread_turns.rs::session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary`

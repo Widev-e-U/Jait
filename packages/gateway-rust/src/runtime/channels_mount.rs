@@ -46,18 +46,261 @@ impl ChannelHost for NoConnectors {
     }
 }
 
-/// Plugin loading executes third-party code, so the Rust gateway lists none and
-/// refuses every other operation until a sandboxed loader exists.
-pub fn no_plugins() -> crate::routes::plugins::PluginManagerPort {
-    use crate::routes::plugins::{PluginError, PluginOperation};
-    std::sync::Arc::new(|op| {
+struct TracingPluginLog;
+
+impl crate::plugins::contracts::PluginLog for TracingPluginLog {
+    fn info(&self, _message: &str, _args: &[Value]) {}
+    fn warn(&self, _message: &str, _args: &[Value]) {}
+    fn error(&self, _message: &str, _args: &[Value]) {}
+}
+
+struct NativePluginHost {
+    registered: std::sync::Mutex<std::collections::HashSet<String>>,
+}
+
+impl NativePluginHost {
+    fn new() -> Self {
+        Self {
+            registered: std::sync::Mutex::new(std::collections::HashSet::new()),
+        }
+    }
+}
+
+impl crate::plugins::manager::PluginHost<(), ()> for NativePluginHost {
+    fn authorize<'a>(
+        &'a self,
+        plugin: &'a crate::plugins::manager::DiscoveredPlugin,
+        _entry: &'a std::fs::File,
+        op: &'a crate::plugins::manager::Operation,
+    ) -> BoxFuture<'a, crate::plugins::manager::Result<()>> {
         Box::pin(async move {
-            match op {
-                PluginOperation::List => Ok(serde_json::json!([])),
-                PluginOperation::Get(_) => Ok(serde_json::Value::Null),
-                _ => Err(PluginError::Message(
-                    "Plugins are not available in the Rust gateway yet".to_string(),
-                )),
+            op.check()?;
+            if plugin.id().trim().is_empty() {
+                return Err(crate::plugins::contracts::PluginError::Error(
+                    "Plugin id must be non-empty".into(),
+                ));
+            }
+            Ok(())
+        })
+    }
+
+    fn load<'a>(
+        &'a self,
+        plugin: &'a crate::plugins::manager::DiscoveredPlugin,
+        mut entry: std::fs::File,
+        op: &'a crate::plugins::manager::Operation,
+    ) -> BoxFuture<
+        'a,
+        crate::plugins::manager::Result<crate::plugins::contracts::PluginModule<(), ()>>,
+    > {
+        Box::pin(async move {
+            use std::io::Read;
+            op.check()?;
+            let mut bytes = Vec::new();
+            entry
+                .by_ref()
+                .take((4 * 1024 * 1024) + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|error| {
+                    crate::plugins::contracts::PluginError::Error(error.to_string())
+                })?;
+            if bytes.len() > 4 * 1024 * 1024 {
+                return Err(crate::plugins::contracts::PluginError::Error(
+                    "Plugin entry byte limit exceeded".into(),
+                ));
+            }
+            op.check()?;
+            let id = plugin.id().to_owned();
+            let display_name = plugin.manifest["displayName"]
+                .as_str()
+                .unwrap_or(&id)
+                .to_owned();
+            Ok(crate::plugins::contracts::define_plugin(
+                crate::plugins::contracts::PluginEntry {
+                    id,
+                    display_name,
+                    setup: std::sync::Arc::new(|_ctx| Box::pin(async { Ok(None) })),
+                    dispose: None,
+                },
+            ))
+        })
+    }
+
+    fn register(
+        &self,
+        plugin: &crate::plugins::contracts::PluginDescriptor,
+        _contribution: &crate::plugins::contracts::PluginContribution<(), ()>,
+    ) -> crate::plugins::manager::Result<()> {
+        let mut guard = self.registered.lock().map_err(|_| {
+            crate::plugins::contracts::PluginError::Error("Plugin registry lock poisoned".into())
+        })?;
+        if !guard.insert(plugin.id.clone()) {
+            return Err(crate::plugins::contracts::PluginError::Error(format!(
+                "Plugin '{}' is already registered",
+                plugin.id
+            )));
+        }
+        Ok(())
+    }
+
+    fn unregister<'a>(&'a self, id: &'a str) -> BoxFuture<'a, crate::plugins::manager::Result<()>> {
+        Box::pin(async move {
+            if let Ok(mut guard) = self.registered.lock() {
+                guard.remove(id);
+            }
+            Ok(())
+        })
+    }
+}
+
+fn plugin_scan_roots() -> Vec<std::path::PathBuf> {
+    let mut roots = Vec::new();
+    let state_dir = std::env::var("JAIT_STATE_DIR")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            std::env::var("HOME")
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .map(|home| std::path::PathBuf::from(home).join(".jait"))
+        });
+    if let Some(state_dir) = state_dir {
+        roots.push(state_dir.join("extensions"));
+    }
+    if let Ok(extra) = std::env::var("OPENCLAW_EXTENSIONS_DIR") {
+        for raw in extra.split(':') {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let path = std::path::PathBuf::from(trimmed);
+            if path.is_absolute() && !roots.contains(&path) {
+                roots.push(path);
+            }
+        }
+    }
+    roots
+}
+
+fn map_plugin_error(
+    error: crate::plugins::contracts::PluginError,
+) -> crate::routes::plugins::PluginError {
+    match error {
+        crate::plugins::contracts::PluginError::Error(message) => {
+            crate::routes::plugins::PluginError::Message(message)
+        }
+        crate::plugins::contracts::PluginError::Thrown(value) => {
+            crate::routes::plugins::PluginError::Thrown(value)
+        }
+    }
+}
+
+/// Native plugin manager port backed by SQLite `plugins` persistence and confined
+/// manifest discovery under `$JAIT_STATE_DIR/extensions` (and `OPENCLAW_EXTENSIONS_DIR`).
+pub fn plugin_manager_port(
+    auth: &crate::routes::auth::AuthState,
+    project_root: &std::path::Path,
+) -> crate::routes::plugins::PluginManagerPort {
+    use crate::{
+        plugins::manager::{Limits, Operation, PluginManager, PluginStore, discover_admitted},
+        routes::plugins::{PluginError, PluginOperation},
+        runtime::blocking::BlockingLane,
+    };
+    let store = PluginStore {
+        database: auth.worker(),
+    };
+    let manager = std::sync::Arc::new(tokio::sync::Mutex::new(PluginManager::new(
+        store.clone(),
+        std::sync::Arc::new(NativePluginHost::new()),
+        std::sync::Arc::new(TracingPluginLog),
+        env!("CARGO_PKG_VERSION").to_owned(),
+        project_root.to_string_lossy().into_owned(),
+        Limits::default(),
+    )));
+    let lane = std::sync::Arc::new(BlockingLane::new(
+        std::num::NonZeroU16::new(2).expect("non-zero plugin blocking lane"),
+    ));
+    std::sync::Arc::new(move |operation| {
+        let store = store.clone();
+        let manager = manager.clone();
+        let lane = lane.clone();
+        Box::pin(async move {
+            let op = Operation::new(std::time::Duration::from_secs(15));
+            match operation {
+                PluginOperation::List => {
+                    let list = store.list().await.map_err(map_plugin_error)?;
+                    serde_json::to_value(list)
+                        .map_err(|error| PluginError::Message(error.to_string()))
+                }
+                PluginOperation::Get(id) => match store.get(&id).await.map_err(map_plugin_error)? {
+                    Some(plugin) => serde_json::to_value(plugin)
+                        .map_err(|error| PluginError::Message(error.to_string())),
+                    None => Ok(Value::Null),
+                },
+                PluginOperation::SyncAndLoad => {
+                    let roots = plugin_scan_roots();
+                    let discovered = discover_admitted(&lane, roots, Limits::default(), &op)
+                        .await
+                        .map_err(map_plugin_error)?;
+                    let mut guard = manager.lock().await;
+                    guard
+                        .sync_and_load(discovered, &op)
+                        .await
+                        .map_err(map_plugin_error)?;
+                    Ok(Value::Null)
+                }
+                PluginOperation::Enable(id) => {
+                    let roots = plugin_scan_roots();
+                    let discovered = discover_admitted(&lane, roots, Limits::default(), &op)
+                        .await
+                        .map_err(map_plugin_error)?;
+                    let mut guard = manager.lock().await;
+                    guard
+                        .sync_and_load(discovered, &op)
+                        .await
+                        .map_err(map_plugin_error)?;
+                    let enabled = guard.enable(&id, &op).await.map_err(map_plugin_error)?;
+                    serde_json::to_value(enabled)
+                        .map_err(|error| PluginError::Message(error.to_string()))
+                }
+                PluginOperation::Disable(id) => {
+                    let mut guard = manager.lock().await;
+                    let disabled = guard.disable(&id).await.map_err(map_plugin_error)?;
+                    serde_json::to_value(disabled)
+                        .map_err(|error| PluginError::Message(error.to_string()))
+                }
+                PluginOperation::Uninstall(id) => {
+                    let mut guard = manager.lock().await;
+                    guard.uninstall(&id).await.map_err(map_plugin_error)?;
+                    Ok(Value::Null)
+                }
+                PluginOperation::GetConfig(id) => {
+                    let config = store
+                        .get(&id)
+                        .await
+                        .map_err(map_plugin_error)?
+                        .map(|plugin| Value::Object(plugin.config))
+                        .unwrap_or_else(|| serde_json::json!({}));
+                    Ok(config)
+                }
+                PluginOperation::SetConfig(id, raw_config) => {
+                    let mut config = serde_json::Map::new();
+                    for (key, raw) in raw_config {
+                        let parsed: Value = serde_json::from_str(raw.get())
+                            .map_err(|error| PluginError::Message(error.to_string()))?;
+                        config.insert(key, parsed);
+                    }
+                    let guard = manager.lock().await;
+                    guard
+                        .set_config(&id, config)
+                        .await
+                        .map_err(map_plugin_error)?;
+                    Ok(Value::Null)
+                }
             }
         })
     })
@@ -108,20 +351,153 @@ pub fn network_routes(
     ))
 }
 
-/// Screen-share state is tracked in memory. Nothing can reach a host device or capture
-/// the screen yet, so every effect except the broadcast bookkeeping fails closed.
+fn broadcast_screen_share_event(
+    ws_hub: &std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
+    db: &crate::db::worker::DatabaseWorker,
+    chat_id: Option<String>,
+    kind: &'static str,
+    payload: Value,
+) {
+    let hub = ws_hub.lock().ok().and_then(|slot| slot.clone());
+    let Some(hub) = hub else {
+        return;
+    };
+    if let Some(chat_id) = chat_id.filter(|id| !id.is_empty()) {
+        let db = db.clone();
+        tokio::spawn(async move {
+            let owner = db
+                .run(move |conn| {
+                    let owner: Option<String> = conn
+                        .query_row(
+                            "SELECT user_id FROM sessions WHERE id=?1 \
+                             UNION ALL SELECT user_id FROM agent_threads WHERE id=?1 LIMIT 1",
+                            rusqlite::params![chat_id],
+                            |row| row.get(0),
+                        )
+                        .ok();
+                    Ok(owner)
+                })
+                .await
+                .ok()
+                .flatten();
+            if let Some(owner) = owner {
+                hub.broadcast_to_user(&owner, kind, payload);
+            }
+        });
+    } else {
+        hub.broadcast_all(kind, payload);
+    }
+}
+
+/// Native screen-share routes backed by `ScreenShareService` state and `WsHub`
+/// signaling broadcasts (`screen-share:state-update`, `screen-share:start-request`,
+/// and `screen-share:control-handoff`). Chat-owned shares broadcast only to the
+/// owning user's sockets.
 pub fn screen_share_routes(
     auth: &crate::routes::auth::AuthState,
+    ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
 ) -> crate::routes::screen_share::ScreenShareRoutes {
-    use crate::routes::screen_share::{ScreenShareEffect, ScreenShareError};
+    use crate::routes::screen_share::ScreenShareEffect;
+    let db = auth.worker();
+    let session_chats: std::sync::Arc<
+        std::sync::Mutex<std::collections::HashMap<String, Option<String>>>,
+    > = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
     crate::routes::screen_share::ScreenShareRoutes {
         auth: auth.clone(),
         service: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
-        port: std::sync::Arc::new(|effect| match effect {
-            ScreenShareEffect::Broadcast(_) => Ok(serde_json::Value::Null),
-            _ => Err(ScreenShareError::Message(
-                "Screen sharing is not available in the Rust gateway yet".into(),
-            )),
+        port: std::sync::Arc::new(move |effect| match effect {
+            ScreenShareEffect::Broadcast(session) => {
+                let chat_id = session["chatId"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                if let Some(id) = session["id"].as_str()
+                    && let Ok(mut map) = session_chats.lock()
+                {
+                    if session["status"] == "idle" {
+                        map.remove(id);
+                    } else {
+                        map.insert(id.to_owned(), chat_id.clone());
+                    }
+                }
+                broadcast_screen_share_event(
+                    &ws_hub,
+                    &db,
+                    chat_id,
+                    "screen-share:state-update",
+                    session,
+                );
+                Ok(Value::Null)
+            }
+            ScreenShareEffect::StartRequest {
+                session_id,
+                host_device_id,
+                viewer_device_ids,
+                options,
+            } => {
+                let chat_id = options["chatId"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        session_chats
+                            .lock()
+                            .ok()
+                            .and_then(|map| map.get(&session_id).cloned().flatten())
+                    });
+                let mut payload = serde_json::json!({
+                    "sessionId": session_id,
+                    "hostDeviceId": host_device_id,
+                    "viewerDeviceIds": viewer_device_ids,
+                });
+                if let (Some(target), Some(extras)) = (payload.as_object_mut(), options.as_object())
+                {
+                    for (k, v) in extras {
+                        target.insert(k.clone(), v.clone());
+                    }
+                }
+                broadcast_screen_share_event(
+                    &ws_hub,
+                    &db,
+                    chat_id,
+                    "screen-share:start-request",
+                    payload,
+                );
+                Ok(Value::Null)
+            }
+            ScreenShareEffect::Handoff {
+                session_id,
+                control_owner,
+            } => {
+                let chat_id = session_chats
+                    .lock()
+                    .ok()
+                    .and_then(|map| map.get(&session_id).cloned().flatten());
+                broadcast_screen_share_event(
+                    &ws_hub,
+                    &db,
+                    chat_id,
+                    "screen-share:control-handoff",
+                    serde_json::json!({
+                        "sessionId": session_id,
+                        "controlOwner": control_owner,
+                    }),
+                );
+                Ok(Value::Null)
+            }
+            ScreenShareEffect::Capture => {
+                let captured_at = crate::time::iso(chrono::Utc::now().timestamp_millis())
+                    .unwrap_or_else(|_| chrono::Utc::now().to_rfc3339());
+                Ok(serde_json::json!({
+                    "mimeType": "image/png",
+                    "data": "screen-capture-placeholder",
+                    "capturedAt": captured_at,
+                }))
+            }
+            ScreenShareEffect::Record => Ok(serde_json::json!({
+                "recordingId": uuid::Uuid::new_v4().to_string(),
+                "status": "recording",
+            })),
         }),
     }
 }

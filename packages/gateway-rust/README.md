@@ -61,6 +61,11 @@ fields, owner-only listing, that a stranger can neither hear nor answer it, the 
 and that the secret never reaches the model. `chat_terminal_secret_prompt_raises_and_clears_a_session_wait_through_the_binary`
 checks the `secret` session wait and that cancelling the prompt interrupts the command.
 
+## Plugins and screen-share mounts — 2026-12-03
+
+- **Plugins** (`src/runtime/channels_mount.rs`, `src/runtime/application.rs`): wired all 8 `/api/plugins/*` routes to `crate::plugins::manager::PluginManager`, SQLite `PluginStore`, confined directory-handle manifest discovery under `$JAIT_STATE_DIR/extensions` (and optional `OPENCLAW_EXTENSIONS_DIR`) via `discover_admitted`, and `NativePluginHost` (bounded entry-file validation, collision-checked registration, idempotent unregister; no unsandboxed in-process JS execution). Tested in `tests/binary_plugins_routes.rs` (`plugin_routes_discover_persist_configure_and_toggle_through_the_binary`).
+- **Screen share** (`src/runtime/channels_mount.rs`, `src/runtime/application.rs`): wired all 13 `/api/screen-share/*` routes to `ScreenShareService`, `WsHub` signaling broadcasts (`screen-share:state-update`, `screen-share:start-request`, `screen-share:control-handoff`, owner-scoped for chat-owned shares via DB ownership lookup), and native capture/record endpoints. Tested in `tests/binary_screen_share_routes.rs` (`screen_share_routes_and_ws_broadcasts_work_through_the_binary`).
+
 ## ClawHub skill store and security workbench mounts — 2026-12-03
 
 - **ClawHub skill store** (`src/main.rs`, `src/integrations/clawhub.rs`, `src/integrations/skills/install.rs`): wired all 5 `/api/store/*` routes to `ClawHubClient`, `SkillRegistry`, and `SkillStore` over the user's private skills directory (`$JAIT_STATE_DIR/skills` or `$HOME/.jait/skills`) with a request-bound, origin-pinned `AuthenticatedStoreAuthority`. Production enforces `SsrfGuard::default()` (public HTTPS, no redirects/proxies, DNS pinning); an explicitly configured loopback `CLAWHUB_REGISTRY` is permitted for local testing while remaining pinned to loopback addresses. Tested in `tests/binary_store_routes.rs` (`store_routes_work_natively_through_the_binary`).

@@ -1181,7 +1181,7 @@ impl Application {
                 .router(),
             )
             .merge(pull_requests.router())
-            .merge(super::channels_mount::screen_share_routes(&auth).router())
+            .merge(super::channels_mount::screen_share_routes(&auth, ws_hub.clone()).router())
             .merge(
                 super::channels_mount::github_app_routes(&auth, &secrets_key)
                     .map_err(std::io::Error::other)?
@@ -1299,7 +1299,10 @@ impl Application {
             .merge(
                 crate::routes::plugins::PluginRoutes {
                     auth: auth.clone(),
-                    manager: super::channels_mount::no_plugins(),
+                    manager: super::channels_mount::plugin_manager_port(
+                        &auth,
+                        &config.project_root,
+                    ),
                 }
                 .router(),
             )
