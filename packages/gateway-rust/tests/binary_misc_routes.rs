@@ -1789,11 +1789,8 @@ async fn unavailable_integrations_are_authenticated_and_fail_closed_through_bina
             .send()
             .await
             .unwrap();
-        assert_eq!(response.status(), 500);
-        assert_eq!(
-            response.json::<Value>().await.unwrap()["message"],
-            "Hook handling is not available in the Rust gateway yet"
-        );
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.json::<Value>().await.unwrap()["ok"], true);
     }
 }
 

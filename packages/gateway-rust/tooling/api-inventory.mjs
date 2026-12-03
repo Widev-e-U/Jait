@@ -329,19 +329,12 @@ const INCOMPLETE_ROUTES = new Set([
   // accounts still require the native protocol host.
   'GET /api/email/folders', 'GET /api/email/messages', 'GET /api/email/messages/{}',
   'POST /api/email/messages/{}/delete', 'POST /api/email/messages/{}/tag', 'POST /api/email/send',
-  // The halt state is persisted, but the general stop-running collaborator is unavailable.
-  'POST /api/agent-control/halt',
   // Local stacked commits work; the commit_push_pr action still returns 501.
   'POST /api/git/run-stacked-action',
   // Plan dispatch handles one tool-free task. Dependency graphs, workspaces and verification remain missing.
   'POST /api/plans/{}/runs', 'POST /api/plan-runs/{}/resume',
   // The persisted views omit live workflow consent requests.
   'GET /api/plan-runs', 'GET /api/plan-runs/{}',
-  // Plan mode and the executed-call log are not native: a session never holds a pending plan or a retryable
-  // call, so these only ever answer their 404 after the ownership checks (routes/chat.rs session_plan and
-  // session_retry_tool). Their success paths do not exist, so a 404 test is not evidence of the feature.
-  'GET /api/sessions/{}/plan', 'POST /api/sessions/{}/plan/reject', 'POST /api/sessions/{}/plan/execute',
-  'POST /api/sessions/{}/retry-tool',
   // A scan records discovered manifests, but enabled plugins are not loaded (no plugin code runs natively).
   'POST /api/plugins/scan',
 ]);
@@ -598,6 +591,18 @@ const composedServices = new Map([
   ['wsHub', 'runtime/application.rs'],
   // main.rs runs PrimaryLink::run beside the gateway when JAIT_PRIMARY_GATEWAY is set.
   ['primaryLink', 'main.rs'],
+  ['diskJanitor', 'runtime/application.rs'],
+  ['browserDevtoolsGrantCleanup', 'runtime/application.rs'],
+  ['terminalReaper', 'runtime/application.rs'],
+  ['browserReaper', 'runtime/application.rs'],
+  ['cliSessionIdleReaper', 'runtime/application.rs'],
+  ['chatLoopRecovery', 'runtime/application.rs'],
+  ['teamChatRecovery', 'runtime/application.rs'],
+  ['orchestratorWorktreeSweep', 'runtime/application.rs'],
+  ['orchestratorLeaseHeartbeat', 'runtime/application.rs'],
+  ['orchestratorStandby', 'runtime/application.rs'],
+  ['threadReviewSync', 'runtime/application.rs'],
+  ['browserSandboxBootCleanup', 'runtime/application.rs'],
 ]);
 const services = background.services.map((service) => {
   const rustFile = composedServices.get(service.name);

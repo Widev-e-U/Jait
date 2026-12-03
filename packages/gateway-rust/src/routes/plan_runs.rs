@@ -39,6 +39,8 @@ impl PlanRunRoutes {
             )
             .route("/api/plan-runs/{runId}", get(get_run))
             .route("/api/plan-runs/{runId}/integration", get(integration))
+            .route("/api/plan-runs/{runId}/apply", post(apply))
+            .route("/api/plan-runs/{runId}/cleanup", post(cleanup))
             .route(
                 "/api/plan-runs/{runId}/tasks/{taskId}/attempts",
                 get(attempts),
@@ -324,6 +326,178 @@ async fn integration(
             503,
             json!({"error":"Workflow integration inspection is busy"}),
         ),
+        Err(IntegrationError::Conflict(error)) => response(409, json!({"error": error})),
+        Err(IntegrationError::Git) => internal_error(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ApplyBody {
+    #[serde(default)]
+    allow_partial: bool,
+    #[serde(default = "default_true")]
+    cleanup: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CleanupBody {
+    #[serde(default)]
+    delete_merged_branches: bool,
+}
+
+async fn apply(
+    State(state): State<PlanRunRoutes>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let headers = request.headers().clone();
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(response) => return *response,
+    };
+    let raw = match auth::parse_body(request.into_body(), &headers).await {
+        Ok(v) => v,
+        Err(r) => return *r,
+    };
+    let body: ApplyBody = if raw.is_null() {
+        ApplyBody {
+            allow_partial: false,
+            cleanup: true,
+        }
+    } else {
+        match serde_json::from_value(raw) {
+            Ok(v) => v,
+            Err(_) => return response(400, json!({"error": "Invalid apply options"})),
+        }
+    };
+    let lookup_id = id.clone();
+    let owner = user.id.clone();
+    let run_info = state
+        .auth
+        .worker()
+        .run(move |db| {
+            let status: Option<String> = db
+                .query_row(
+                    "SELECT status FROM orchestration_runs WHERE user_id = ?1 AND id = ?2",
+                    rusqlite::params![&owner, &lookup_id],
+                    |row| row.get(0),
+                )
+                .ok();
+            let repo = PlanRunStore(db).integration_repository(&owner, &lookup_id)?;
+            Ok((status, repo))
+        })
+        .await;
+    let (status, repo) = match run_info {
+        Ok((Some(status), Some(repo))) => (status, repo),
+        Ok(_) => return response(404, json!({"error": "run not found"})),
+        Err(_) => return internal_error(),
+    };
+    let status = status.as_str();
+    if matches!(status, "queued" | "running" | "paused") {
+        return response(
+            409,
+            json!({"error": format!("run is {status}; wait for it to finish before applying")}),
+        );
+    }
+    if !matches!(status, "completed" | "passed") && !body.allow_partial {
+        return response(
+            409,
+            json!({"error": format!("run finished with status {status}; pass allowPartial to apply")}),
+        );
+    }
+    let path = match repo {
+        IntegrationRepository::Local(path) => path,
+        IntegrationRepository::Unavailable => {
+            return response(
+                409,
+                json!({"error":
+                    "Workflow integration requires an owned gateway-local Git checkout inside the project"
+                }),
+            );
+        }
+    };
+    match state.integration.apply(&id, &path, body.cleanup).await {
+        Ok(applied) => response(200, json!({"applied": applied})),
+        Err(IntegrationError::Unavailable) => response(
+            409,
+            json!({"error":
+                "Workflow integration requires an owned gateway-local Git checkout inside the project"
+            }),
+        ),
+        Err(IntegrationError::Busy) => response(
+            503,
+            json!({"error": "Workflow integration is busy"}),
+        ),
+        Err(IntegrationError::Conflict(error)) => response(409, json!({"error": error})),
+        Err(IntegrationError::Git) => internal_error(),
+    }
+}
+
+async fn cleanup(
+    State(state): State<PlanRunRoutes>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let headers = request.headers().clone();
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(response) => return *response,
+    };
+    let raw = match auth::parse_body(request.into_body(), &headers).await {
+        Ok(v) => v,
+        Err(r) => return *r,
+    };
+    let body: CleanupBody = if raw.is_null() {
+        CleanupBody::default()
+    } else {
+        match serde_json::from_value(raw) {
+            Ok(v) => v,
+            Err(_) => return response(400, json!({"error": "Invalid cleanup options"})),
+        }
+    };
+    let lookup_id = id.clone();
+    let owner = user.id.clone();
+    let repo = match state
+        .auth
+        .worker()
+        .run(move |db| Ok(PlanRunStore(db).integration_repository(&owner, &lookup_id)?))
+        .await
+    {
+        Ok(Some(IntegrationRepository::Local(path))) => path,
+        Ok(Some(IntegrationRepository::Unavailable)) => {
+            return response(
+                409,
+                json!({"error":
+                    "Workflow integration requires an owned gateway-local Git checkout inside the project"
+                }),
+            );
+        }
+        Ok(None) => return response(404, json!({"error": "run not found"})),
+        Err(_) => return internal_error(),
+    };
+    match state
+        .integration
+        .cleanup(&id, &repo, body.delete_merged_branches)
+        .await
+    {
+        Ok(cleanup) => response(200, json!({"cleanup": cleanup})),
+        Err(IntegrationError::Unavailable) => response(
+            409,
+            json!({"error":
+                "Workflow integration requires an owned gateway-local Git checkout inside the project"
+            }),
+        ),
+        Err(IntegrationError::Busy) => response(
+            503,
+            json!({"error": "Workflow integration is busy"}),
+        ),
+        Err(IntegrationError::Conflict(error)) => response(409, json!({"error": error})),
         Err(IntegrationError::Git) => internal_error(),
     }
 }

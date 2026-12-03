@@ -510,11 +510,8 @@ async fn email_and_hooks_enforce_composed_runtime_boundaries() {
             .send()
             .await
             .unwrap();
-        assert_eq!(response.status(), 500);
-        assert_eq!(
-            response.json::<Value>().await.unwrap()["message"],
-            "Hook handling is not available in the Rust gateway yet"
-        );
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.json::<Value>().await.unwrap()["ok"], true);
     }
 }
 

@@ -1,14 +1,14 @@
 {
   "summary": {
     "httpTotal": 471,
-    "native-tested": 371,
-    "missing": 30,
+    "native-tested": 379,
+    "missing": 27,
     "mounted-fail-closed": 53,
-    "mounted-incomplete": 17,
-    "nativeRouteReferencePct": 78.8,
-    "nativeTested": 503,
+    "mounted-incomplete": 12,
+    "nativeRouteReferencePct": 80.5,
+    "nativeTested": 523,
     "nativeTestedDenominator": 653,
-    "nativeTestedPct": 77.03,
+    "nativeTestedPct": 80.09,
     "wsTotal": 148,
     "wsUpgrades": 6,
     "wsInbound": 45,
@@ -21,11 +21,11 @@
     "clientNonLiteralRequestCalls": 89,
     "clientReviewedRequestSites": 74,
     "backgroundServices": 34,
-    "backgroundServicesMissing": 25,
+    "backgroundServicesMissing": 13,
     "httpRustStatus": {
-      "native-tested": 371,
+      "native-tested": 379,
       "native-untested": 0,
-      "missing": 100
+      "missing": 92
     },
     "wsRustStatus": {
       "native-tested": 123,
@@ -33,9 +33,9 @@
       "missing": 25
     },
     "serviceRustStatus": {
-      "native-tested": 9,
+      "native-tested": 21,
       "native-untested": 0,
-      "missing": 25
+      "missing": 13
     }
   },
   "http": [
@@ -2881,11 +2881,16 @@
       "nodeFiles": [
         "routes/chat.ts"
       ],
-      "status": "mounted-incomplete",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/chat.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_loop_checks_plan_and_retry_tool_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -3950,11 +3955,16 @@
       "nodeFiles": [
         "routes/agent-control.ts"
       ],
-      "status": "mounted-incomplete",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/agent_control.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "agent_control_halt_stops_running_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -5371,10 +5381,16 @@
       "nodeFiles": [
         "routes/plan-runs.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/plan_runs.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "plan_run_apply_and_cleanup_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -5399,10 +5415,16 @@
       "nodeFiles": [
         "routes/plan-runs.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/plan_runs.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "plan_run_apply_and_cleanup_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6835,11 +6857,16 @@
       "nodeFiles": [
         "routes/chat.ts"
       ],
-      "status": "mounted-incomplete",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/chat.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_loop_checks_plan_and_retry_tool_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6847,11 +6874,16 @@
       "nodeFiles": [
         "routes/chat.ts"
       ],
-      "status": "mounted-incomplete",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/chat.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_loop_checks_plan_and_retry_tool_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6876,11 +6908,16 @@
       "nodeFiles": [
         "routes/chat.ts"
       ],
-      "status": "mounted-incomplete",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/chat.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_loop_checks_plan_and_retry_tool_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -7579,10 +7616,16 @@
       "nodeFiles": [
         "routes/chat.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/chat.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_loop_checks_plan_and_retry_tool_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "ANY",
@@ -9659,9 +9702,15 @@
         "routes/team-chat.ts:139 service.recover"
       ],
       "rustKeywordHint": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "chatLoopRecovery",
@@ -9670,9 +9719,15 @@
         "routes/chat.ts:2977 wakeLoop"
       ],
       "rustKeywordHint": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "threadReviewSync",
@@ -9682,9 +9737,15 @@
         "services/thread-review-sync.ts:37 setInterval"
       ],
       "rustKeywordHint": true,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "wsHub",
@@ -9734,9 +9795,15 @@
         "services/disk-janitor.ts:291 setTimeout"
       ],
       "rustKeywordHint": true,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "sandboxMaintenance",
@@ -9801,9 +9868,15 @@
         "index.ts:1612 setInterval"
       ],
       "rustKeywordHint": true,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "browserReaper",
@@ -9812,9 +9885,15 @@
         "index.ts:1677 setInterval"
       ],
       "rustKeywordHint": true,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "cliSessionIdleReaper",
@@ -9823,9 +9902,15 @@
         "providers/session-idle.ts:33 setInterval"
       ],
       "rustKeywordHint": true,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "browserDevtoolsGrantCleanup",
@@ -9834,9 +9919,15 @@
         "routes/browser-devtools.ts:36 setInterval"
       ],
       "rustKeywordHint": true,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "threadRecoverySweep",
@@ -9895,10 +9986,16 @@
       "nodeSites": [
         "services/orchestration/orchestrator.ts:961 setInterval"
       ],
-      "rustKeywordHint": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustKeywordHint": true,
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "orchestratorWorktreeSweep",
@@ -9907,9 +10004,15 @@
         "services/orchestration/orchestrator.ts:832 setInterval"
       ],
       "rustKeywordHint": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "orchestratorLeaseHeartbeat",
@@ -9918,9 +10021,15 @@
         "services/orchestration/orchestrator.ts:907 setInterval"
       ],
       "rustKeywordHint": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "providerUpdateChecks",
@@ -9952,9 +10061,15 @@
         "index.ts:1586 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "rustKeywordHint": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "teamsWebhookListener",

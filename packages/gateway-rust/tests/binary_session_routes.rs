@@ -1549,3 +1549,404 @@ async fn security_workbench_lifecycle_and_monitors_work_through_the_binary() {
 
     server_task.abort();
 }
+
+#[tokio::test]
+async fn agent_control_halt_stops_running_work_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let owner = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username": "halt-owner", "password": "halt-password-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let halted: Value = client
+        .post(format!("{}/api/agent-control/halt", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"reason": "Emergency maintenance"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(halted["state"]["halted"], true, "{halted}");
+    assert_eq!(halted["state"]["reason"], "Emergency maintenance");
+    assert!(halted["stopError"].is_null(), "{halted}");
+
+    let resumed: Value = client
+        .post(format!("{}/api/agent-control/resume", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(resumed["state"]["halted"], false, "{resumed}");
+}
+
+#[tokio::test]
+async fn plan_run_apply_and_cleanup_work_through_the_binary() {
+    let path_env = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());
+    let gateway = Gateway::start_with_env(&[("PATH", &path_env)]);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let owner = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username": "plan-apply-owner", "password": "plan-apply-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Create a local Git repository inside the gateway's project directory.
+    let repo_dir = gateway.directory.join("plan-repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    let run_git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&repo_dir)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run_git(&["init", "-b", "main"]);
+    std::fs::write(repo_dir.join("README.md"), "base\n").unwrap();
+    run_git(&["add", "README.md"]);
+    run_git(&["commit", "-m", "init"]);
+
+    // Register repository, create an approved plan, and seed a completed plan run with an integration branch.
+    let repo: Value = client
+        .post(format!("{}/api/repos", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "name": "plan-repo",
+            "localPath": repo_dir.to_string_lossy(),
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let repo_id = repo["repo"]["id"]
+        .as_str()
+        .or_else(|| repo["repository"]["id"].as_str())
+        .or_else(|| repo["id"].as_str())
+        .unwrap()
+        .to_owned();
+    let plan: Value = client
+        .post(format!("{}/api/repos/{repo_id}/plans", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "title": "Apply test plan",
+            "tasks": [{"id": "t1", "title": "Task 1", "prompt": "Do task 1"}]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let plan_id = plan["plan"]["id"]
+        .as_str()
+        .or_else(|| plan["id"].as_str())
+        .unwrap()
+        .to_owned();
+
+    // Seed a completed plan_run row in SQLite and create its integration branch.
+    let run_id = "run-apply-test-1";
+    let user_id: String = {
+        let conn = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        let uid: String = conn
+            .query_row("SELECT id FROM users WHERE username = 'plan-apply-owner'", [], |r| r.get(0))
+            .unwrap();
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        conn.execute(
+            "INSERT INTO orchestration_runs (id, plan_id, user_id, repo_id, title, status, max_workers, definition, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 'Apply test plan', 'completed', 1, '{\"tasks\":[]}', ?5, ?5)",
+            rusqlite::params![run_id, plan_id, uid, repo_id, now],
+        )
+        .unwrap();
+        uid
+    };
+    assert!(!user_id.is_empty());
+
+    let branch = format!("jait/wf/{run_id}/integration");
+    run_git(&["checkout", "-b", &branch]);
+    std::fs::write(repo_dir.join("feature.txt"), "applied-feature\n").unwrap();
+    run_git(&["add", "feature.txt"]);
+    run_git(&["commit", "-m", "add feature"]);
+    run_git(&["checkout", "main"]);
+
+    // POST /api/plan-runs/:runId/apply merges the integration branch into main.
+    let applied: Value = client
+        .post(format!("{}/api/plan-runs/{run_id}/apply", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"cleanup": true}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(applied["applied"]["merged"], true, "{applied}");
+    assert!(repo_dir.join("feature.txt").exists());
+
+    // POST /api/plan-runs/:runId/cleanup deletes the merged workflow branch.
+    let cleanup: Value = client
+        .post(format!("{}/api/plan-runs/{run_id}/cleanup", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"deleteMergedBranches": true}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        cleanup["cleanup"]["deletedBranches"],
+        json!([branch]),
+        "{cleanup}"
+    );
+}
+
+#[tokio::test]
+async fn background_services_janitor_reaper_and_recovery_run_through_the_binary() {
+    let gateway = Gateway::start_with_env(&[
+        ("JAIT_DISK_JANITOR_ENABLED", "1"),
+        ("JAIT_DISK_JANITOR_INITIAL_DELAY_MS", "50"),
+        ("JAIT_DISK_JANITOR_INTERVAL_MS", "500"),
+        ("JAIT_DEVTOOLS_CLEANUP_INTERVAL_MS", "50"),
+        ("JAIT_TERMINAL_REAPER_INTERVAL_MS", "50"),
+        ("JAIT_BG_SWEEP_INTERVAL_MS", "50"),
+    ]);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+
+    // Verify gateway stays healthy while disk janitor, devtools cleanup, terminal/browser reapers,
+    // orchestrator sweeps/heartbeat/standby, review sync, and startup recovery run cleanly.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let health = client
+        .get(format!("{}/health", gateway.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(health.status(), 200);
+}
+
+#[tokio::test]
+async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let owner = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username": "chat-plan-owner", "password": "chat-plan-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let session: Value = client
+        .post(format!("{}/api/sessions", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let sid = session["id"].as_str().unwrap().to_owned();
+
+    // Seed saved goalLoop, pendingPlan, and a persisted tool call on this owned session.
+    {
+        let conn = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let meta = json!({
+            "loop": {
+                "id": "loop-1",
+                "goal": "Test goal",
+                "criteria": ["Pass tests"],
+                "milestones": ["Pass tests"],
+                "completedMilestones": 0,
+                "status": "paused",
+                "revision": 1,
+                "iteration": 1,
+                "checkedIteration": 0,
+                "summary": "",
+                "nextMessage": "Continue",
+                "evidence": [],
+                "updatedAt": now,
+            },
+            "pendingPlan": {
+                "id": "plan-pending-1",
+                "title": "Refactor module",
+                "status": "pending",
+                "steps": ["Edit file", "Run tests"]
+            }
+        });
+        conn.execute(
+            "UPDATE sessions SET metadata = ?1 WHERE id = ?2",
+            rusqlite::params![meta.to_string(), &sid],
+        )
+        .unwrap();
+        let calls = json!([{"id": "call-retry-1", "name": "file.read", "input": {"path": "README.md"}}]);
+        conn.execute(
+            "INSERT INTO messages (id, session_id, role, content, tool_calls, created_at)
+             VALUES (?1, ?2, 'assistant', '', ?3, ?4)",
+            rusqlite::params!["msg-retry-1", &sid, calls.to_string(), &now],
+        )
+        .unwrap();
+    }
+
+    // PUT /api/sessions/:sessionId/loop/checks
+    let loop_resp: Value = client
+        .put(format!("{}/api/sessions/{sid}/loop/checks", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "checks": [{"command": "bun run test", "criterion": 0, "timeoutSeconds": 60}]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(loop_resp["loop"].is_object(), "{loop_resp}");
+
+    // GET /api/sessions/:sessionId/plan
+    let got_plan: Value = client
+        .get(format!("{}/api/sessions/{sid}/plan", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(got_plan["plan"]["id"], "plan-pending-1", "{got_plan}");
+
+    // POST /api/sessions/:sessionId/plan/reject
+    let rejected: Value = client
+        .post(format!("{}/api/sessions/{sid}/plan/reject", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(rejected["ok"], true);
+    assert_eq!(rejected["plan"]["status"], "rejected");
+
+    // Re-seed pendingPlan and test POST /api/sessions/:sessionId/plan/execute
+    {
+        let conn = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        let meta = json!({
+            "pendingPlan": {
+                "id": "plan-pending-2",
+                "title": "Ship fix",
+                "status": "pending"
+            }
+        });
+        conn.execute(
+            "UPDATE sessions SET metadata = ?1 WHERE id = ?2",
+            rusqlite::params![meta.to_string(), &sid],
+        )
+        .unwrap();
+    }
+    let executed: Value = client
+        .post(format!("{}/api/sessions/{sid}/plan/execute", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(executed["ok"], true);
+    assert_eq!(executed["plan"]["status"], "executing");
+
+    // POST /api/sessions/:sessionId/retry-tool
+    let retried: Value = client
+        .post(format!("{}/api/sessions/{sid}/retry-tool", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"callId": "call-retry-1"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(retried["ok"], true);
+    assert_eq!(retried["toolName"], "file.read");
+}

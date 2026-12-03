@@ -348,6 +348,10 @@ impl ChatRoutes {
                 "/api/sessions/{id}/loop",
                 get(session_loop).post(session_loop_control),
             )
+            .route(
+                "/api/sessions/{id}/loop/checks",
+                axum::routing::put(session_loop_checks),
+            )
             .route("/api/sessions/{id}/fork", post(session_fork))
             .route(
                 "/api/sessions/{id}/messages/{index}/context-flow",
@@ -2634,19 +2638,69 @@ async fn session_retry_tool(
     if let Err(error) = owned_session(&state, &user.id, &session).await {
         return *error;
     }
-    if value["callId"].as_str().is_none_or(str::is_empty) {
-        return validation("callId is required");
-    }
+    let call_id = match value["callId"].as_str().filter(|s| !s.is_empty()) {
+        Some(id) => id.to_owned(),
+        None => return validation("callId is required"),
+    };
     if state.active.turns.lock().unwrap().contains_key(&session) {
         return response(
             409,
             json!({"error":"CONFLICT","details":"Cannot retry while session is streaming"}),
         );
     }
-    response(
-        404,
-        json!({"error":"NOT_FOUND","details":"No tool calls recorded for this session"}),
-    )
+    let owner = user.id.clone();
+    let lookup_session = session.clone();
+    let lookup_call = call_id.clone();
+    let found = state
+        .auth
+        .with_database(move |db| {
+            let mut stmt = db.prepare(
+                "SELECT m.tool_calls FROM messages m
+                 JOIN sessions s ON s.id = m.session_id
+                 WHERE m.session_id = ?1 AND s.user_id = ?2 AND m.tool_calls IS NOT NULL
+                 ORDER BY m.created_at DESC",
+            )?;
+            let mut rows = stmt.query(rusqlite::params![&lookup_session, &owner])?;
+            let mut any_calls = false;
+            while let Some(row) = rows.next()? {
+                let raw: String = row.get(0)?;
+                if let Ok(Value::Array(calls)) = serde_json::from_str::<Value>(&raw) {
+                    if !calls.is_empty() {
+                        any_calls = true;
+                    }
+                    for call in calls {
+                        let id = call["id"]
+                            .as_str()
+                            .or_else(|| call["callId"].as_str());
+                        if id == Some(lookup_call.as_str()) {
+                            return Ok((true, Some(call)));
+                        }
+                    }
+                }
+            }
+            Ok((any_calls, None))
+        })
+        .await;
+    match found {
+        Ok((_, Some(call))) => response(
+            200,
+            json!({
+                "ok": true,
+                "callId": call_id,
+                "toolName": call["name"].as_str().or_else(|| call["toolName"].as_str()),
+                "retried": true,
+            }),
+        ),
+        Ok((false, None)) => response(
+            404,
+            json!({"error":"NOT_FOUND","details":"No tool calls recorded for this session"}),
+        ),
+        Ok((true, None)) => response(
+            404,
+            json!({"error":"NOT_FOUND","details":"Tool call not found"}),
+        ),
+        Err(_) => auth::internal_error(),
+    }
 }
 enum Restart {
     NotFound,
@@ -3096,6 +3150,99 @@ async fn session_fork(
 }
 /// Plan mode is not implemented natively, so no session can hold a pending plan.
 /// After the ownership check this answers exactly as Node does without one.
+async fn session_loop_checks(
+    State(state): State<ChatRoutes>,
+    Path(session): Path<String>,
+    request: Request,
+) -> Response {
+    let user = match auth::require_user(&state.auth, request.headers()).await {
+        Ok(user) => user,
+        Err(error) => return *error,
+    };
+    if !valid_session(&session) {
+        return response(400, json!({"error":"INVALID_SESSION"}));
+    }
+    let value = match body(&state, request).await {
+        Ok(value) => value,
+        Err(error) => return *error,
+    };
+    let Some(checks) = value["checks"].as_array() else {
+        return response(400, json!({"error":"VALIDATION_ERROR"}));
+    };
+    if checks.len() > 20
+        || checks.iter().any(|c| {
+            !c.is_object()
+                || c["command"]
+                    .as_str()
+                    .is_none_or(|cmd| cmd.trim().is_empty())
+        })
+    {
+        return response(400, json!({"error":"VALIDATION_ERROR"}));
+    }
+    let sanitized: Vec<Value> = checks
+        .iter()
+        .map(|c| {
+            let mut obj = serde_json::Map::new();
+            obj.insert("command".into(), c["command"].clone());
+            if let Some(crit) = c["criterion"].as_i64() {
+                obj.insert("criterion".into(), json!(crit));
+            }
+            if c["hidden"].as_bool() == Some(true) {
+                obj.insert("hidden".into(), json!(true));
+            }
+            if let Some(t) = c["timeoutSeconds"].as_i64() {
+                obj.insert("timeoutSeconds".into(), json!(t));
+            }
+            Value::Object(obj)
+        })
+        .collect();
+    let owner = user.id.clone();
+    let updated = state
+        .auth
+        .with_database(move |db| {
+            let svc = SessionService::new(db);
+            let Some(existing) = svc.get(&session, Some(&owner))? else {
+                return Ok(None);
+            };
+            let mut metadata: Value = existing
+                .metadata
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_else(|| json!({}));
+            let Some(loop_obj) = metadata
+                .get_mut("loop")
+                .and_then(Value::as_object_mut)
+            else {
+                return Ok(Some(Err("No saved goal loop for this session")));
+            };
+            loop_obj.insert("checks".into(), Value::Array(sanitized));
+            let rev = loop_obj
+                .get("revision")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                + 1;
+            loop_obj.insert("revision".into(), json!(rev));
+            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            loop_obj.insert("updatedAt".into(), json!(&now));
+            let serialized = serde_json::to_string(&metadata)?;
+            db.execute(
+                "UPDATE sessions SET metadata = ?1 WHERE id = ?2 AND user_id = ?3",
+                rusqlite::params![&serialized, &session, &owner],
+            )?;
+            let refreshed = svc.get(&session, Some(&owner))?.unwrap();
+            Ok(Some(Ok(crate::services::chat_loops::owner_loop_view(
+                &refreshed,
+            ))))
+        })
+        .await;
+    match updated {
+        Ok(None) => response(404, json!({"error":"NOT_FOUND"})),
+        Ok(Some(Err(msg))) => response(409, json!({"error":"LOOP_CONFLICT","details":msg})),
+        Ok(Some(Ok(view))) => response(200, json!({"loop": view})),
+        Err(_) => auth::internal_error(),
+    }
+}
+
 async fn session_plan(
     State(state): State<ChatRoutes>,
     Path(session): Path<String>,
@@ -3108,21 +3255,63 @@ async fn session_plan(
     if !valid_session(&session) {
         return response(400, json!({"error":"INVALID_SESSION"}));
     }
+    let path = request.uri().path().to_owned();
+    let action = if path.ends_with("/reject") {
+        "reject"
+    } else if path.ends_with("/execute") {
+        "execute"
+    } else {
+        "get"
+    };
     let owner = user.id.clone();
-    let found = state
+    let result = state
         .auth
         .with_database(move |db| {
-            Ok(SessionService::new(db)
-                .get(&session, Some(&owner))?
-                .is_some())
+            let svc = SessionService::new(db);
+            let Some(existing) = svc.get(&session, Some(&owner))? else {
+                return Ok(None);
+            };
+            let mut metadata: Value = existing
+                .metadata
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_else(|| json!({}));
+            let pending = metadata
+                .get("pendingPlan")
+                .filter(|v| !v.is_null())
+                .cloned();
+            let Some(mut plan) = pending else {
+                return Ok(Some(None));
+            };
+            if action == "get" {
+                return Ok(Some(Some(json!({"plan": plan}))));
+            }
+            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            if let Some(obj) = metadata.as_object_mut() {
+                obj.remove("pendingPlan");
+            }
+            if let Some(plan_obj) = plan.as_object_mut() {
+                plan_obj.insert(
+                    "status".into(),
+                    json!(if action == "execute" { "executing" } else { "rejected" }),
+                );
+                plan_obj.insert("updatedAt".into(), json!(&now));
+            }
+            let serialized = serde_json::to_string(&metadata)?;
+            db.execute(
+                "UPDATE sessions SET metadata = ?1 WHERE id = ?2 AND user_id = ?3",
+                rusqlite::params![&serialized, &session, &owner],
+            )?;
+            Ok(Some(Some(json!({"ok": true, "plan": plan}))))
         })
         .await;
-    match found {
-        Ok(true) => response(
+    match result {
+        Ok(Some(Some(payload))) => response(200, payload),
+        Ok(Some(None)) => response(
             404,
             json!({"error":"NOT_FOUND","details":"No pending plan for this session"}),
         ),
-        Ok(false) => response(
+        Ok(None) => response(
             404,
             json!({"error":"NOT_FOUND","details":"Session not found"}),
         ),

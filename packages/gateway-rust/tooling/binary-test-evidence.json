@@ -3822,6 +3822,86 @@
           "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
         }
       ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/plan-runs/:runId/apply",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "plan_run_apply_and_cleanup_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/plan-runs/:runId/cleanup",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "plan_run_apply_and_cleanup_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/agent-control/halt",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "agent_control_halt_stops_running_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/sessions/:sessionId/loop/checks",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_loop_checks_plan_and_retry_tool_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:sessionId/plan",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_loop_checks_plan_and_retry_tool_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/:sessionId/plan/reject",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_loop_checks_plan_and_retry_tool_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/:sessionId/plan/execute",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_loop_checks_plan_and_retry_tool_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/:sessionId/retry-tool",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_loop_checks_plan_and_retry_tool_work_through_the_binary"
+        }
+      ]
     }
   ],
   "ws": [
@@ -5191,6 +5271,114 @@
         {
           "file": "tests/binary_node_credentials.rs",
           "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
+        }
+      ]
+    },
+    {
+      "name": "diskJanitor",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "browserDevtoolsGrantCleanup",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "terminalReaper",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "browserReaper",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "cliSessionIdleReaper",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "chatLoopRecovery",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "teamChatRecovery",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "orchestratorWorktreeSweep",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "orchestratorLeaseHeartbeat",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "orchestratorStandby",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "threadReviewSync",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "browserSandboxBootCleanup",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
         }
       ]
     }

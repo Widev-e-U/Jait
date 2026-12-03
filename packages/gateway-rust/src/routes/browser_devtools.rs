@@ -340,6 +340,14 @@ impl BrowserDevToolsState {
         self
     }
 
+    pub fn purge_expired_grants(&self) -> usize {
+        let now = (self.clock)();
+        let mut grants = self.grants.lock().unwrap_or_else(|e| e.into_inner());
+        let before = grants.entries.len();
+        grants.entries.retain(|_, grant| grant.expires_at > now);
+        before.saturating_sub(grants.entries.len())
+    }
+
     pub fn router(self) -> Router {
         Router::new()
             .route("/api/preview/devtools", post(Self::create))

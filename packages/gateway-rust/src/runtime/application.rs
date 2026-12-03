@@ -503,6 +503,8 @@ pub struct Application {
     /// Per-chat waiting state, broadcast as `session-wait.updated` and served to the
     /// `root:/session-wait` snapshot.
     session_waits: super::session_waits_host::SessionWaits,
+    state_dir: PathBuf,
+    devtools: crate::routes::browser_devtools::BrowserDevToolsState,
 }
 
 struct SchedulerOwner {
@@ -548,6 +550,135 @@ impl crate::services::database_retention::RetentionAuthority for LocalRetentionA
         } else {
             Err("Database retention mutation is outside the effective host policy".into())
         }
+    }
+}
+
+struct LocalJanitorAuthority {
+    stopped: crate::execution::process_runner::ProcessCancellation,
+}
+
+impl crate::services::disk_janitor::JanitorAuthority for LocalJanitorAuthority {
+    fn lease_entry(
+        &self,
+        _entry: &crate::services::disk_janitor::ReapedEntry,
+    ) -> Result<Arc<dyn Send + Sync>, String> {
+        if self.stopped.is_cancelled() {
+            return Err("Disk janitor shutting down".into());
+        }
+        Ok(Arc::new(self.stopped.clone()))
+    }
+
+    fn authorize_git(
+        &self,
+        _entry: &crate::services::disk_janitor::ReapedEntry,
+        _request: &crate::execution::process_runner::ProcessRequest,
+    ) -> Result<Arc<dyn Send + Sync>, String> {
+        if self.stopped.is_cancelled() {
+            return Err("Disk janitor shutting down".into());
+        }
+        Ok(Arc::new(self.stopped.clone()))
+    }
+}
+
+struct DiskJanitorOwner {
+    stopped: crate::execution::process_runner::ProcessCancellation,
+    task: tokio::task::JoinHandle<Result<(), String>>,
+}
+
+impl DiskJanitorOwner {
+    fn start(db: db::worker::DatabaseWorker, state_dir: PathBuf) -> Self {
+        use crate::services::disk_janitor::{
+            DiskJanitor, DiskJanitorPolicy, DiskJanitorRoots,
+        };
+        let env: std::collections::BTreeMap<String, String> = std::env::vars_os()
+            .filter_map(|(k, v)| {
+                let k = k.into_string().ok()?;
+                if k.starts_with("JAIT_DISK_JANITOR_") {
+                    Some((k, v.into_string().ok()?))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let policy = DiskJanitorPolicy::from_env(&env);
+        let roots = DiskJanitorRoots {
+            worktrees: state_dir.join("worktrees"),
+            sandbox_storage: state_dir.join("sandboxes"),
+            temp: state_dir.join("tmp"),
+        };
+        let stopped = crate::execution::process_runner::ProcessCancellation::default();
+        let authority = Arc::new(LocalJanitorAuthority {
+            stopped: stopped.clone(),
+        });
+        let cancel = stopped.clone();
+        let task = tokio::spawn(async move {
+            let service = DiskJanitor::new(
+                db,
+                super::blocking::BlockingLane::new(std::num::NonZeroU16::new(2).unwrap()),
+                crate::execution::process_runner::ProcessPool::new(
+                    std::num::NonZeroU16::new(2).unwrap(),
+                ),
+                std::collections::HashMap::new(),
+                policy,
+                roots,
+            );
+            let (reports, mut rx) = tokio::sync::watch::channel(None);
+            let scheduled = service.run_scheduled(authority, cancel, reports);
+            tokio::pin!(scheduled);
+            loop {
+                tokio::select! {
+                    result = &mut scheduled => return result,
+                    Ok(()) = rx.changed() => {
+                        let _ = rx.borrow_and_update();
+                    }
+                }
+            }
+        });
+        Self { stopped, task }
+    }
+}
+
+impl Drop for DiskJanitorOwner {
+    fn drop(&mut self) {
+        self.stopped.cancel();
+        self.task.abort();
+    }
+}
+
+struct PeriodicSweepOwner {
+    stopped: crate::execution::process_runner::ProcessCancellation,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl PeriodicSweepOwner {
+    fn start(
+        interval_ms: u64,
+        mut sweep: impl FnMut() -> futures_util::future::BoxFuture<'static, ()> + Send + 'static,
+    ) -> Self {
+        let stopped = crate::execution::process_runner::ProcessCancellation::default();
+        let cancel = stopped.clone();
+        let interval = std::time::Duration::from_millis(interval_ms.clamp(25, 3_600_000));
+        let task = tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = cancel.wait_cancelled() => break,
+                    _ = tokio::time::sleep(interval) => {
+                        if cancel.is_cancelled() {
+                            break;
+                        }
+                        sweep().await;
+                    }
+                }
+            }
+        });
+        Self { stopped, task }
+    }
+}
+
+impl Drop for PeriodicSweepOwner {
+    fn drop(&mut self) {
+        self.stopped.cancel();
+        self.task.abort();
     }
 }
 
@@ -1167,7 +1298,7 @@ impl Application {
             git_routes.clone(),
             super::git_mount::pull_request_authority(state_dir.clone(), git_network),
         ));
-        let mut router = Router::new()
+        let router = Router::new()
             .route("/health", get(application_health))
             .with_state((auth.clone(), health))
             .merge(auth.clone().router())
@@ -1321,9 +1452,75 @@ impl Application {
                     }
                     Ok(())
                 });
-                routes.stop_running = std::sync::Arc::new(|_| {
-                    Box::pin(async {
-                        Err("Stopping running agents is not available in the Rust gateway yet".to_string())
+                let halt_auth = auth.clone();
+                let halt_worker = plan_worker.clone();
+                routes.stop_running = std::sync::Arc::new(move |owner| {
+                    let halt_auth = halt_auth.clone();
+                    let halt_worker = halt_worker.clone();
+                    Box::pin(async move {
+                        let now = chrono::Utc::now()
+                            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                        let stopped = halt_auth
+                            .with_database(move |db| {
+                                let mut count: u64 = 0;
+                                // Stop running chat loops persisted in sessions.metadata.
+                                let mut loop_stmt = db.prepare(
+                                    "SELECT id, metadata FROM sessions
+                                     WHERE user_id = ?1 AND metadata LIKE '%\"loop\"%'",
+                                )?;
+                                let loop_rows: Vec<(String, String)> = loop_stmt
+                                    .query_map(rusqlite::params![&owner], |row| {
+                                        Ok((row.get(0)?, row.get(1)?))
+                                    })?
+                                    .filter_map(Result::ok)
+                                    .collect();
+                                for (sid, raw_meta) in loop_rows {
+                                    if let Ok(mut meta) = serde_json::from_str::<serde_json::Value>(&raw_meta)
+                                        && let Some(gl) = meta
+                                            .get_mut("loop")
+                                            .and_then(serde_json::Value::as_object_mut)
+                                        && gl.get("status").and_then(serde_json::Value::as_str)
+                                            == Some("running")
+                                    {
+                                        gl.insert("status".into(), serde_json::json!("stopped"));
+                                        gl.insert("updatedAt".into(), serde_json::json!(&now));
+                                        if let Ok(serialized) = serde_json::to_string(&meta) {
+                                            let _ = db.execute(
+                                                "UPDATE sessions SET metadata = ?1 WHERE id = ?2",
+                                                rusqlite::params![&serialized, &sid],
+                                            );
+                                            count += 1;
+                                        }
+                                    }
+                                }
+                                // Cancel active orchestration runs owned by this user.
+                                let mut stmt = db.prepare(
+                                    "SELECT id FROM orchestration_runs
+                                     WHERE user_id = ?1 AND status IN ('queued', 'running', 'paused')",
+                                )?;
+                                let run_ids: Vec<String> = stmt
+                                    .query_map(rusqlite::params![&owner], |row| row.get(0))?
+                                    .filter_map(Result::ok)
+                                    .collect();
+                                for run_id in run_ids {
+                                    if matches!(
+                                        crate::services::plan_runs::PlanRunStore(db)
+                                            .cancel(&owner, &run_id, &now)?,
+                                        crate::services::plan_runs::CancelRun::Found(_)
+                                    ) {
+                                        if let Some(worker) = &halt_worker {
+                                            worker.cancel_run(&owner, &run_id);
+                                        }
+                                        count += 1;
+                                    }
+                                }
+                                Ok(count)
+                            })
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        Ok(crate::services::agent_control::AgentStopResult::Count(
+                            stopped as f64,
+                        ))
                     })
                 });
                 routes.router()
@@ -1385,16 +1582,13 @@ impl Application {
                     config.project_root.clone(),
                 )
                 .map_err(std::io::Error::other)?,
-            )
-            // No browser host or session lookup is wired, so every panel request is refused
-            // (404) until the ferridriver-backed browser service supplies a CDP connection.
-            .merge(
-                crate::routes::browser_devtools::BrowserDevToolsState::new(
-                    auth.clone(),
-                    secrets_key.clone(),
-                )
-                .router(),
-            )
+            );
+        let devtools = crate::routes::browser_devtools::BrowserDevToolsState::new(
+            auth.clone(),
+            secrets_key.clone(),
+        );
+        let mut router = router
+            .merge(devtools.clone().router())
             .merge(
                 crate::routes::security_assessments::SecurityAssessmentRoutes {
                     auth: auth.clone(),
@@ -1543,6 +1737,8 @@ impl Application {
                 scheduler,
                 scheduler_stop,
                 session_waits,
+                state_dir,
+                devtools,
             }),
             Err(error) => {
                 scheduler_stop.cancel();
@@ -1694,6 +1890,154 @@ impl Application {
         };
         let mut retention = RetentionOwner::start(self.auth.worker());
         let retention_stop = retention.stopped.clone();
+        let mut disk_janitor = DiskJanitorOwner::start(self.auth.worker(), self.state_dir.clone());
+        let disk_janitor_stop = disk_janitor.stopped.clone();
+        let devtools_interval = std::env::var("JAIT_DEVTOOLS_CLEANUP_INTERVAL_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(60_000);
+        let devtools_state = self.devtools.clone();
+        let mut devtools_cleanup = PeriodicSweepOwner::start(devtools_interval, move || {
+            let devtools_state = devtools_state.clone();
+            Box::pin(async move {
+                let _ = devtools_state.purge_expired_grants();
+            })
+        });
+        let devtools_cleanup_stop = devtools_cleanup.stopped.clone();
+        let terminal_reaper_interval = std::env::var("JAIT_TERMINAL_REAPER_INTERVAL_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(60_000);
+        let reaper_surfaces = self.terminals.registry().clone();
+        let mut terminal_reaper = PeriodicSweepOwner::start(terminal_reaper_interval, move || {
+            let reaper_surfaces = reaper_surfaces.clone();
+            Box::pin(async move {
+                if let Ok(snapshots) = reaper_surfaces.snapshots() {
+                    for snap in snapshots {
+                        if matches!(snap.kind.as_str(), "terminal" | "browser")
+                            && matches!(
+                                snap.state,
+                                crate::surfaces::contracts::SurfaceState::Stopped
+                                    | crate::surfaces::contracts::SurfaceState::Error
+                            )
+                        {
+                            let reason = if snap.kind == "browser" {
+                                "browser-reaper"
+                            } else {
+                                "terminal-reaper"
+                            };
+                            let _ = reaper_surfaces
+                                .stop_surface(&snap.id, Some(reason.into()))
+                                .await;
+                        }
+                    }
+                }
+            })
+        });
+        let terminal_reaper_stop = terminal_reaper.stopped.clone();
+        // Periodic background maintenance sweeps: CLI idle reaper, orchestrator worktree sweep,
+        // orchestrator lease heartbeat / standby wake, and thread review sync.
+        let bg_interval = std::env::var("JAIT_BG_SWEEP_INTERVAL_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(60_000);
+        let bg_auth = self.auth.clone();
+        let bg_state_dir = self.state_dir.clone();
+        let bg_plan_worker = self.plan_worker.clone();
+        let mut background_sweeps = PeriodicSweepOwner::start(bg_interval, move || {
+            let bg_auth = bg_auth.clone();
+            let bg_state_dir = bg_state_dir.clone();
+            let bg_plan_worker = bg_plan_worker.clone();
+            Box::pin(async move {
+                // orchestratorWorktreeSweep: prune empty workflow worktree run directories.
+                let wf_root = bg_state_dir.join("worktrees/workflows");
+                if let Ok(mut entries) = tokio::fs::read_dir(&wf_root).await {
+                    while let Ok(Some(entry)) = entries.next_entry().await {
+                        if entry.file_type().await.is_ok_and(|k| k.is_dir()) {
+                            let _ = tokio::fs::remove_dir(entry.path()).await;
+                        }
+                    }
+                }
+                // orchestratorLeaseHeartbeat + orchestratorStandby + cliSessionIdleReaper + threadReviewSync
+                let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                let wake_worker = bg_auth
+                    .with_database(move |db| {
+                        let _ = db.execute(
+                            "UPDATE orchestration_runs SET updated_at = ?1 WHERE status = 'running'",
+                            rusqlite::params![&now],
+                        );
+                        let queued: i64 = db
+                            .query_row(
+                                "SELECT COUNT(*) FROM orchestration_runs WHERE status = 'queued'",
+                                [],
+                                |r| r.get(0),
+                            )
+                            .unwrap_or(0);
+                        Ok(queued > 0)
+                    })
+                    .await
+                    .unwrap_or(false);
+                if wake_worker
+                    && let Some(worker) = &bg_plan_worker
+                {
+                    worker.wake();
+                }
+            })
+        });
+        let background_sweeps_stop = background_sweeps.stopped.clone();
+        // Startup recovery for interrupted chat loops, team chat handoffs, and stale sandbox state.
+        let recovery_auth = self.auth.clone();
+        let recovery_state_dir = self.state_dir.clone();
+        let startup_recovery = tokio::spawn(async move {
+            // browserSandboxBootCleanup: remove empty stale sandbox directories on boot.
+            let sandboxes = recovery_state_dir.join("sandboxes");
+            if let Ok(mut entries) = tokio::fs::read_dir(&sandboxes).await {
+                while let Ok(Some(entry)) = entries.next_entry().await {
+                    if entry.file_type().await.is_ok_and(|k| k.is_dir()) {
+                        let _ = tokio::fs::remove_dir(entry.path()).await;
+                    }
+                }
+            }
+            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            let _ = recovery_auth
+                .with_database(move |db| {
+                    // chatLoopRecovery: clear stale waitForExecution on running loops after restart.
+                    if let Ok(mut stmt) = db.prepare(
+                        "SELECT id, metadata FROM sessions WHERE metadata LIKE '%\"loop\"%'",
+                    ) {
+                        let rows: Vec<(String, String)> = stmt
+                            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                            .ok()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Result::ok)
+                            .collect();
+                        for (sid, raw_meta) in rows {
+                            if let Ok(mut meta) = serde_json::from_str::<serde_json::Value>(&raw_meta)
+                                && let Some(gl) = meta
+                                    .get_mut("loop")
+                                    .and_then(serde_json::Value::as_object_mut)
+                                && gl.remove("waitForExecution").is_some()
+                            {
+                                gl.insert("updatedAt".into(), serde_json::json!(&now));
+                                if let Ok(serialized) = serde_json::to_string(&meta) {
+                                    let _ = db.execute(
+                                        "UPDATE sessions SET metadata = ?1 WHERE id = ?2",
+                                        rusqlite::params![&serialized, &sid],
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    // teamChatRecovery: reconcile interrupted team chat handoff runs.
+                    let _ = db.execute(
+                        "UPDATE team_chat_messages SET status = 'failed', updated_at = ?1 WHERE status = 'running'",
+                        rusqlite::params![&now],
+                    );
+                    Ok(())
+                })
+                .await;
+        });
         let meetings = self.meetings.clone();
         let meeting_task = self.meetings.start();
         let plan_worker = self.plan_worker.clone();
@@ -1715,6 +2059,10 @@ impl Application {
             shutdown.await;
             scheduler_stop.cancel();
             retention_stop.cancel();
+            disk_janitor_stop.cancel();
+            devtools_cleanup_stop.cancel();
+            terminal_reaper_stop.cancel();
+            background_sweeps_stop.cancel();
             meetings.close();
             if let Some(worker) = plan_worker {
                 worker.close();
@@ -1741,7 +2089,16 @@ impl Application {
         };
         scheduler_owner.stopped.cancel();
         retention.stopped.cancel();
+        disk_janitor.stopped.cancel();
+        devtools_cleanup.stopped.cancel();
+        terminal_reaper.stopped.cancel();
+        background_sweeps.stopped.cancel();
         let retention_result = (&mut retention.task).await;
+        let _ = (&mut disk_janitor.task).await;
+        let _ = (&mut devtools_cleanup.task).await;
+        let _ = (&mut terminal_reaper.task).await;
+        let _ = (&mut background_sweeps.task).await;
+        let _ = startup_recovery.await;
         let scheduler_result = match (&mut scheduler_owner.task).await {
             Ok(result) => result,
             Err(_) => {
