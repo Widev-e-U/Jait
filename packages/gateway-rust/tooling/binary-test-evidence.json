@@ -4868,6 +4868,19 @@
       ]
     },
     {
+      "name": "databaseRetention",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "gateway_schedules_database_retention_using_host_policy"
+        },
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "gateway_skips_disabled_retention_and_cancels_the_initial_delay_on_shutdown"
+        }
+      ]
+    },
+    {
       "name": "threadRecoverySweep",
       "tests": [
         {

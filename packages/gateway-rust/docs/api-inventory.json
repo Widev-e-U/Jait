@@ -6,9 +6,9 @@
     "missing": 30,
     "mounted-incomplete": 17,
     "nativeRouteReferencePct": 73.9,
-    "nativeTested": 474,
+    "nativeTested": 475,
     "nativeTestedDenominator": 653,
-    "nativeTestedPct": 72.59,
+    "nativeTestedPct": 72.74,
     "wsTotal": 148,
     "wsUpgrades": 6,
     "wsInbound": 45,
@@ -21,7 +21,7 @@
     "clientNonLiteralRequestCalls": 89,
     "clientReviewedRequestSites": 74,
     "backgroundServices": 34,
-    "backgroundServicesMissing": 27,
+    "backgroundServicesMissing": 26,
     "httpRustStatus": {
       "native-tested": 348,
       "native-untested": 0,
@@ -33,9 +33,9 @@
       "missing": 29
     },
     "serviceRustStatus": {
-      "native-tested": 7,
+      "native-tested": 8,
       "native-untested": 0,
-      "missing": 27
+      "missing": 26
     }
   },
   "http": [
@@ -9563,9 +9563,19 @@
         "services/database-retention.ts:623 setTimeout"
       ],
       "rustKeywordHint": true,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "gateway_schedules_database_retention_using_host_policy"
+        },
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "gateway_skips_disabled_retention_and_cancels_the_initial_delay_on_shutdown"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "diskJanitor",

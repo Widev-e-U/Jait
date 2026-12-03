@@ -16,6 +16,10 @@ struct Gateway {
 
 impl Gateway {
     fn start() -> Self {
+        Self::start_with_env(&[])
+    }
+
+    fn start_with_env(env: &[(&str, &str)]) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/binary-session-routes-tests")
             .join(uuid::Uuid::new_v4().to_string());
@@ -30,6 +34,7 @@ impl Gateway {
             .env("JAIT_RUST_PROJECT_ROOT", &directory)
             .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
             .env("JWT_SECRET", "isolated-repos-secret")
+            .envs(env.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
@@ -37,12 +42,14 @@ impl Gateway {
         let stdout = child.stdout.take().unwrap();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
+            let mut ready = Some(tx);
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(value) = serde_json::from_str::<Value>(&line)
+                if ready.is_some()
+                    && let Ok(value) = serde_json::from_str::<Value>(&line)
                     && value["event"] == "gateway.ready"
+                    && let Some(sender) = ready.take()
                 {
-                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                    return;
+                    let _ = sender.send(value["address"].as_str().unwrap_or("").to_owned());
                 }
             }
         });
@@ -70,6 +77,85 @@ impl Drop for Gateway {
         let _ = std::fs::remove_dir_all(&self.directory);
     }
 }
+#[tokio::test]
+async fn gateway_schedules_database_retention_using_host_policy() {
+    let gateway = Gateway::start_with_env(&[
+        ("JAIT_SEARCH_INDEX_CLEANUP_ENABLED", "false"),
+        ("JAIT_RETENTION_STALE_SESSION_DAYS", "30"),
+        ("JAIT_RETENTION_INITIAL_DELAY_MS", "25"),
+        ("JAIT_RETENTION_INTERVAL_MS", "25"),
+    ]);
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.execute_batch(
+        "INSERT INTO sessions (id, created_at, last_active_at, viewed_at) VALUES
+         ('stale', '2000-01-01', '2000-01-01', NULL),
+         ('recently-viewed', '2000-01-01', '2000-01-01', '9999-01-01');",
+    )
+    .unwrap();
+    let status = |session: &str| -> String {
+        db.query_row(
+            "SELECT status FROM sessions WHERE id = ?",
+            [session],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while status("stale") != "archived" {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the scheduled retention worker should archive the stale session");
+    assert_eq!(status("recently-viewed"), "active");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn gateway_skips_disabled_retention_and_cancels_the_initial_delay_on_shutdown() {
+    for (enabled, initial_delay) in [("false", "25"), ("true", "60000")] {
+        let mut gateway = Gateway::start_with_env(&[
+            ("JAIT_RETENTION_ENABLED", enabled),
+            ("JAIT_SEARCH_INDEX_CLEANUP_ENABLED", "false"),
+            ("JAIT_RETENTION_INITIAL_DELAY_MS", initial_delay),
+            ("JAIT_RETENTION_INTERVAL_MS", "25"),
+        ]);
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        db.execute_batch(
+            "INSERT INTO sessions (id, created_at, last_active_at)
+             VALUES ('stale', '2000-01-01', '2000-01-01');",
+        )
+        .unwrap();
+        if enabled == "false" {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        // SAFETY: this test owns the child and has not reaped it.
+        assert_eq!(
+            unsafe { libc::kill(gateway.child.id() as i32, libc::SIGTERM) },
+            0
+        );
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                if let Some(status) = gateway.child.try_wait().unwrap() {
+                    assert!(status.success(), "gateway shutdown returned {status}");
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("retention must not hold shutdown open until the scheduled time");
+        let status: String = db
+            .query_row(
+                "SELECT status FROM sessions WHERE id = 'stale'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "active");
+    }
+}
+
 #[tokio::test]
 async fn session_sub_routes_are_owned_through_the_binary() {
     let gateway = Gateway::start();

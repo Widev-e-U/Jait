@@ -510,6 +510,97 @@ impl Drop for SchedulerOwner {
     }
 }
 
+// The application grants maintenance authority only to the scheduled worker on
+// its own database. Each batch checks the captured operator policy and cancellation.
+struct LocalRetentionAuthority {
+    policy: crate::services::database_retention::DatabaseRetentionPolicy,
+    stopped: crate::execution::process_runner::ProcessCancellation,
+}
+
+impl crate::services::database_retention::RetentionAuthority for LocalRetentionAuthority {
+    fn authorize(
+        &self,
+        step: &crate::services::database_retention::RetentionStep,
+    ) -> Result<Arc<dyn Send + Sync>, String> {
+        use crate::services::database_retention::RetentionMutation::*;
+
+        let policy = &self.policy;
+        let enabled = match step.mutation {
+            SearchIndexRowsRemoved => policy.search_index_cleanup_enabled,
+            ContextFlowsCompacted | ToolCallsCompacted | ActivityPayloadsCompacted => {
+                policy.enabled
+            }
+            TransientActivitiesDeleted => {
+                policy.enabled && policy.transient_activity_days.is_some()
+            }
+            AuditPayloadsCleared => policy.enabled && policy.audit_payload_days.is_some(),
+            AuditRowsDeleted => policy.enabled && policy.audit_row_days.is_some(),
+            StaleSessionsArchived => policy.enabled && policy.stale_session_days.is_some(),
+        };
+        if enabled && !self.stopped.is_cancelled() {
+            Ok(Arc::new(self.stopped.clone()))
+        } else {
+            Err("Database retention mutation is outside the effective host policy".into())
+        }
+    }
+}
+
+struct RetentionOwner {
+    stopped: crate::execution::process_runner::ProcessCancellation,
+    task: tokio::task::JoinHandle<Result<(), db::worker::DatabaseError>>,
+}
+
+impl RetentionOwner {
+    fn start(db: db::worker::DatabaseWorker) -> Self {
+        use crate::services::database_retention::{
+            DatabaseRetentionPolicy, DatabaseRetentionService,
+        };
+
+        let env = std::env::vars_os()
+            .filter_map(|(key, value)| {
+                let key = key.into_string().ok()?;
+                if key.starts_with("JAIT_RETENTION_") || key == "JAIT_SEARCH_INDEX_CLEANUP_ENABLED"
+                {
+                    return Some((key, value.into_string().ok()?));
+                }
+                None
+            })
+            .collect();
+        let policy = DatabaseRetentionPolicy::from_env(&env);
+        let stopped = crate::execution::process_runner::ProcessCancellation::default();
+        let authority = Arc::new(LocalRetentionAuthority {
+            policy: policy.clone(),
+            stopped: stopped.clone(),
+        });
+        let cancellation = stopped.clone();
+        let task = tokio::spawn(async move {
+            let retention = DatabaseRetentionService::new(db, policy);
+            let (reports, mut receiver) = tokio::sync::watch::channel(None);
+            let scheduled = retention.run_scheduled(authority, cancellation, reports);
+            tokio::pin!(scheduled);
+            loop {
+                tokio::select! {
+                    result = &mut scheduled => return result,
+                    Ok(()) = receiver.changed() => {
+                        if let Some(report) = receiver.borrow_and_update().as_ref() {
+                            for error in &report.errors {
+                                eprintln!("[retention] Batch failed: {error}");
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        Self { stopped, task }
+    }
+}
+
+impl Drop for RetentionOwner {
+    fn drop(&mut self) {
+        self.stopped.cancel();
+    }
+}
+
 struct SessionRuntimeAdapter {
     chat: Option<ChatRoutes>,
     hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
@@ -1537,6 +1628,8 @@ impl Application {
             stopped: scheduler_stop.clone(),
             task: tokio::spawn(async move { poller.run_until_stopped(stopped, 30_000).await }),
         };
+        let mut retention = RetentionOwner::start(self.auth.worker());
+        let retention_stop = retention.stopped.clone();
         let meetings = self.meetings.clone();
         let meeting_task = self.meetings.start();
         let plan_worker = self.plan_worker.clone();
@@ -1557,6 +1650,7 @@ impl Application {
         let shutdown = async move {
             shutdown.await;
             scheduler_stop.cancel();
+            retention_stop.cancel();
             meetings.close();
             if let Some(worker) = plan_worker {
                 worker.close();
@@ -1582,6 +1676,8 @@ impl Application {
             self.gateway.serve(shutdown).await
         };
         scheduler_owner.stopped.cancel();
+        retention.stopped.cancel();
+        let retention_result = (&mut retention.task).await;
         let scheduler_result = match (&mut scheduler_owner.task).await {
             Ok(result) => result,
             Err(_) => {
@@ -1603,6 +1699,7 @@ impl Application {
         let cleanup = self.auth.shutdown().await;
         result?;
         scheduler_result?;
+        retention_result.map_err(|_| "Database retention task failed".to_owned())??;
         meeting_result
             .map_err(|_| ApplicationError::from("Meeting worker task failed".to_owned()))?;
         plan_result.map_err(|_| ApplicationError::from("Plan worker task failed".to_owned()))?;

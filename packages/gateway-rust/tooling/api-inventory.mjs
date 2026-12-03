@@ -585,6 +585,7 @@ const reviewedTimers = background.excluded;
 // Reviewed composition points for native background behavior. A test reference alone cannot make a service native.
 const composedServices = new Map([
   ['scheduler', 'runtime/application.rs'],
+  ['databaseRetention', 'runtime/application.rs'],
   ['meetingJobs', 'runtime/application.rs'],
   ['planRunRecovery', 'runtime/application.rs'],
   ['threadRestartRecovery', 'runtime/application.rs'],

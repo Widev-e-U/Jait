@@ -12,9 +12,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "missing": 30,
   "mounted-incomplete": 17,
   "nativeRouteReferencePct": 73.9,
-  "nativeTested": 474,
+  "nativeTested": 475,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 72.59,
+  "nativeTestedPct": 72.74,
   "wsTotal": 148,
   "wsUpgrades": 6,
   "wsInbound": 45,
@@ -27,7 +27,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "clientNonLiteralRequestCalls": 89,
   "clientReviewedRequestSites": 74,
   "backgroundServices": 34,
-  "backgroundServicesMissing": 27,
+  "backgroundServicesMissing": 26,
   "httpRustStatus": {
     "native-tested": 348,
     "native-untested": 0,
@@ -39,9 +39,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 29
   },
   "serviceRustStatus": {
-    "native-tested": 7,
+    "native-tested": 8,
     "native-untested": 0,
-    "missing": 27
+    "missing": 26
   }
 }
 ```
@@ -537,7 +537,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `chatLoopRecovery` (service) — missing; Rust keyword hint absent; Node: routes/chat.ts:2977 wakeLoop
 - `threadReviewSync` (service) — missing; Rust keyword hint present; Node: index.ts:886 threadReviewSync.start, services/thread-review-sync.ts:37 setInterval
 - `wsHub` (service) — native-tested; Rust keyword hint present; Node: index.ts:1558 ws.start, ws.ts:273 setInterval; Rust: runtime/application.rs; tests: tests/binary_ws_messages.rs::hub_heartbeat_pings_idle_sockets_through_the_binary
-- `databaseRetention` (service) — missing; Rust keyword hint present; Node: index.ts:1580 databaseRetention.start, services/database-retention.ts:623 setTimeout
+- `databaseRetention` (service) — native-tested; Rust keyword hint present; Node: index.ts:1580 databaseRetention.start, services/database-retention.ts:623 setTimeout; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::gateway_schedules_database_retention_using_host_policy, tests/binary_session_routes.rs::gateway_skips_disabled_retention_and_cancels_the_initial_delay_on_shutdown
 - `diskJanitor` (service) — missing; Rust keyword hint present; Node: index.ts:1581 diskJanitor.start, services/disk-janitor.ts:291 setTimeout
 - `sandboxMaintenance` (service) — missing; Rust keyword hint absent; Node: index.ts:1585 jaitProvider.startSandboxMaintenance, providers/jait-provider.ts:194 setInterval
 - `channelAutoStart` (service) — missing; Rust keyword hint present; Node: index.ts:1595 channelManager.startEnabled
