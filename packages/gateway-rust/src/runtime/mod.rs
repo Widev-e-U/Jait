@@ -27,6 +27,7 @@ pub mod maintenance_mount;
 pub mod mobile_mount;
 pub mod node_ws;
 pub mod primary_link;
+mod project_watch;
 /// Per-chat waiting state (`session-wait.updated` / `session-wait.snapshot`).
 pub mod session_waits_host;
 pub mod terminal_ws;

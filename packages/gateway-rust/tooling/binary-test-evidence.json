@@ -3971,6 +3971,16 @@
     },
     {
       "direction": "server-to-client-candidate",
+      "type": "fs.changes",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "filesystem_changes_follow_the_owned_surface_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
       "type": "surface.registry",
       "tests": [
         {
@@ -4285,6 +4295,15 @@
     }
   ],
   "services": [
+    {
+      "name": "projectWatcher",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "filesystem_changes_follow_the_owned_surface_through_the_binary"
+        }
+      ]
+    },
     {
       "name": "scheduler",
       "tests": [

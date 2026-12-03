@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     future::Future,
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
 };
 pub type SurfaceResult<T> = Result<T, String>;
 pub type SurfaceFuture<'a, T> = Pin<Box<dyn Future<Output = SurfaceResult<T>> + Send + 'a>>;
@@ -76,6 +76,14 @@ struct State {
 #[derive(Clone, Default)]
 pub struct SurfaceRegistry {
     inner: Arc<Mutex<State>>,
+}
+
+pub(crate) struct WeakSurfaceRegistry(Weak<Mutex<State>>);
+
+impl WeakSurfaceRegistry {
+    pub(crate) fn upgrade(&self) -> Option<SurfaceRegistry> {
+        self.0.upgrade().map(|inner| SurfaceRegistry { inner })
+    }
 }
 // Prevent an owner reservation from claiming an ID while a factory is creating it.
 // Drop also releases the claim on factory errors or panics.
@@ -162,6 +170,10 @@ impl Surface for FrozenSnapshot {
     }
 }
 impl SurfaceRegistry {
+    pub(crate) fn downgrade(&self) -> WeakSurfaceRegistry {
+        WeakSurfaceRegistry(Arc::downgrade(&self.inner))
+    }
+
     /// Set ownership only outside an active registration attempt.
     pub fn set_owner(&self, id: &str, user: &str) {
         let mut state = self.inner.lock().expect("surface registry");

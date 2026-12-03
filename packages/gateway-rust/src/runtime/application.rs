@@ -281,6 +281,7 @@ fn composed_terminal_routes(auth: AuthState, project_root: &std::path::Path) -> 
 fn wire_surface_lifecycle_events(
     registry: &crate::surfaces::registry::SurfaceRegistry,
     hub: &Arc<crate::ws::WsHub>,
+    watches: super::project_watch::ProjectWatches,
 ) {
     use crate::surfaces::registry::{StartedCallback, StoppedCallback, SurfaceRef};
     let announce = {
@@ -294,8 +295,13 @@ fn wire_surface_lifecycle_events(
     };
     let started: StartedCallback = {
         let announce = announce.clone();
+        let hub = Arc::downgrade(hub);
+        let registry = registry.downgrade();
         Arc::new(move |_: &str, surface: &SurfaceRef, owner: Option<&str>| {
             if let Ok(snapshot) = surface.snapshot() {
+                if let (Some(registry), Some(owner)) = (registry.upgrade(), owner) {
+                    watches.start(&registry, hub.clone(), surface, &snapshot, owner);
+                }
                 announce(
                     owner,
                     surface,
@@ -1511,14 +1517,23 @@ impl Application {
         // Node grants run on this runtime's own database, like the HTTP node routes, so an
         // embedder cannot substitute its own permission store. The output pump below also
         // needs a runtime; retain the explicit error instead of panicking without one.
-        tokio::runtime::Handle::try_current()
+        let runtime = tokio::runtime::Handle::try_current()
             .map_err(|_| "websocket hub requires a tokio runtime")?;
         config.nodes = Some(self.nodes.clone());
         config.chat_notification_read = super::mobile_mount::mobile_push_service(&self.auth)
             .map(super::chat_completion::read_sink);
         config.session_waits = Some(self.session_waits.clone());
         let hub = Arc::new(crate::ws::WsHub::new(config));
-        wire_surface_lifecycle_events(self.terminals.registry(), &hub);
+        let generated_root = std::env::var_os("JAIT_RUST_WATCH_GENERATED_ROOT")
+            .map(std::path::PathBuf::from)
+            .filter(|root| {
+                root.is_absolute() && root.components().any(|part| part.as_os_str() == ".jait")
+            });
+        wire_surface_lifecycle_events(
+            self.terminals.registry(),
+            &hub,
+            super::project_watch::ProjectWatches::new(runtime, generated_root),
+        );
         crate::runtime::terminal_ws::spawn_output_pump(terminal_streams, &hub);
         let transport = crate::runtime::ws_transport::WsTransport::with_origin_policy(
             hub,

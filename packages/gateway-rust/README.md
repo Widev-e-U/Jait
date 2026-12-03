@@ -2847,6 +2847,21 @@ Composed application (`JAIT_RUST_APPLICATION=1`) options:
 - `JAIT_RUST_ALLOW_NON_LOOPBACK=1` allows `JAIT_RUST_HOST` to be a non-loopback
   address. Default is off and the bind stays loopback-only.
 
+Composed local filesystem surfaces start a bounded project watcher and emit
+`fs.changes` to authenticated subscribers of the owning session. Closing or
+replacing the surface stops its watch. The gateway admits up to 32 simultaneous
+watches, each with a one-hour lease. Remote filesystems are outside this watch
+path. Windows host watching is still unavailable.
+
+Project roots under `.jait` are skipped by default. For isolated fixtures, set
+`JAIT_RUST_WATCH_GENERATED_ROOT` to an absolute directory inside `.jait`. Only
+otherwise authorized local project roots at or below that directory can opt in.
+
+The composed-binary regression `filesystem_changes_follow_the_owned_surface_through_the_binary`
+failed before watcher wiring because it received no event for `first.txt`. With
+watcher wiring and the fixture directory opted in, the same assertions passed
+for event delivery, surface replacement, and subscriber scoping.
+
 ## Verified components
 
 The historical 141-component frozen-source checkpoint covers 141 of the then-364 gateway
