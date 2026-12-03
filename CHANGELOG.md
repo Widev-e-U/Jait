@@ -4,6 +4,18 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.1.991](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.991) — 2026-12-03
+
+- fix(messenger): reserve room for the mobile recording meter — efc29620
+- feat: improve GPT Live, dictation, and chat interactions — db3e9105
+- fix(chat): make message navigation markers easier to see — 87fbee10
+- feat(gateway-rust): deliver scoped session and surface events — c2e00676
+- fix(gateway-rust): inventory reads const-bound client frames; refresh stale voice tooling expectations — ffcac47e
+- fix(gateway-rust): order-independent consent bridge test; scope inventory template unions; session-wait evidence — 5ecc97f1
+- feat(gateway-rust): serve GPT Live relay at /ws/voice-assistant and session-wait host — 4c5cb829
+- feat(gateway-rust): chat terminal.run in session terminals and chat completion notifications — 238d4247
+- feat(gateway-rust): replay buffered terminal output on terminal.subscribe — bc9b6126
+
 ## [v0.1.990](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.990) — 2026-12-02
 
 - test(web): align tool header expectations with display labels — d2cb2c10
