@@ -203,6 +203,14 @@ async fn network_security_codegraph_through_the_binary() {
     assert_eq!(status, 200);
     assert_eq!(history["runs"].as_array().unwrap().len(), 1);
     assert_eq!(history["runs"][0]["id"], "other-run");
+    let (other_delete, _) = call(
+        M::DELETE,
+        "/api/security/checks/stored-run".into(),
+        other.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(other_delete, 400);
     let (status, _) = call(
         M::DELETE,
         "/api/security/checks/stored-run".into(),
@@ -210,12 +218,12 @@ async fn network_security_codegraph_through_the_binary() {
         None,
     )
     .await;
-    assert_eq!(status, 400);
+    assert_eq!(status, 200);
     assert_eq!(
         call(M::GET, report_path.into(), owner.clone(), None)
             .await
-            .1,
-        report
+            .0,
+        404
     );
 
     let o = owner.clone();
