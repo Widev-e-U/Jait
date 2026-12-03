@@ -119,3 +119,26 @@ test('client scanner requires review for computed sends and stale frame builders
     /review WebSocket frame builder buildFrame/,
   );
 });
+
+test('a const bound to an object literal reads like an inline frame; other bindings stay unreviewed', () => {
+  const source = parseTs('voice.ts', `
+    switch (msg.type) {
+      case 'audio.interrupt': {
+        for (const item of items) {
+          const truncate: VoiceClientMessage = { type: 'audio.truncate', itemId: item.id };
+          ws.send(JSON.stringify(truncate));
+        }
+        break;
+      }
+    }
+  `);
+  assert.deepEqual(clientFrameLiterals(source), { consumed: ['audio.interrupt'], sent: ['audio.truncate'] });
+  for (const text of [
+    'let frame = { type: "a.b" }; ws.send(JSON.stringify(frame));',
+    'const frame = build(); ws.send(JSON.stringify(frame));',
+    'ws.send(JSON.stringify(frame)); const frame = { type: "a.b" };',
+    'const frame = { type: kind }; ws.send(JSON.stringify(frame));',
+  ]) {
+    assert.throws(() => clientFrameLiterals(parseTs('socket.ts', text)), /unreviewed serialized/, text);
+  }
+});

@@ -59,6 +59,25 @@ function classifyTypeValue(expression, sf, calls, out) {
 const isTypeKey = (name) => (ts.isIdentifier(name) || ts.isStringLiteral(name)) && name.text === 'type';
 const calleeText = (call, sf) => call.expression.getText(sf).slice(0, 60);
 
+// The object literal a `const` in an enclosing block binds to `id`, declared before the use.
+// `let`/`var`, destructuring and non-literal initializers stay unresolved (and fail closed).
+function constObjectBinding(id) {
+  for (let scope = id.parent; scope; scope = scope.parent) {
+    if (!ts.isBlock(scope) && !ts.isSourceFile(scope) && !ts.isCaseClause(scope)) continue;
+    for (const statement of scope.statements) {
+      if (statement.pos >= id.pos) break;
+      if (!ts.isVariableStatement(statement)
+        || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+      for (const declaration of statement.declarationList.declarations) {
+        if (!ts.isIdentifier(declaration.name) || declaration.name.text !== id.text) continue;
+        const init = declaration.initializer && unwrap(declaration.initializer);
+        return init && ts.isObjectLiteralExpression(init) ? init : undefined;
+      }
+    }
+  }
+  return undefined;
+}
+
 // Every `type` property of an object literal in one source file (`{ type: ... }`, `{ "type": ... }`, `{ type }`).
 // Each dynamic site carries `calls`, the callee text of every call that encloses it, so a frame sent by
 // `this.send(ws, { type: x })` or `ws.send(JSON.stringify({ type: x }))` is recognisable.
@@ -124,8 +143,12 @@ export function clientFrameLiterals(sf, frameBuilders = []) {
         && ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression)
         && parent.expression.name.text === 'send' && parent.arguments[0] === node) {
         const arg = unwrap(node.arguments[0]);
+        const bound = ts.isIdentifier(arg) ? constObjectBinding(arg) : undefined;
         if (ts.isObjectLiteralExpression(arg)) {
           readObject(arg, sent);
+        } else if (bound) {
+          // `const frame: T = { type: '…', … }; ws.send(JSON.stringify(frame))` reads like the inline form.
+          readObject(bound, sent);
         } else {
           const helper = ts.isCallExpression(arg) && ts.isIdentifier(arg.expression) && arg.expression.text;
           if (!frameBuilders.includes(helper)) {

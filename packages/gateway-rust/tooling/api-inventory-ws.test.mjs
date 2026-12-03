@@ -93,7 +93,7 @@ test('the voice-assistant socket frames are read from the service in both direct
   for (const type of ['audio', 'status', 'transcript', 'tool_call', 'audio.done', 'audio.interrupt', 'session.started', 'error']) {
     assert.ok(frames.emitted.includes(type), `emitted ${type}`);
   }
-  assert.deepEqual([...frames.handled].sort(), ['announce', 'audio', 'commit', 'initial_text', 'interrupt', 'stop']);
+  assert.deepEqual([...frames.handled].sort(), ['announce', 'audio', 'audio.truncate', 'commit', 'initial_text', 'interrupt', 'stop']);
 });
 
 test('a voice-assistant send without a literal type fails closed', () => {

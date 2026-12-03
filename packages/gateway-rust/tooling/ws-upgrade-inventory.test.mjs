@@ -15,7 +15,7 @@ test('generated upgrade inventory includes actual client paths and opaque transp
   assert.deepEqual(upgrades.map((entry) => [entry.type, entry.protocol, entry.rustStatus]), [
     ['/', 'hub', 'native-tested'],
     ['/ws', 'hub', 'native-tested'],
-    ['/ws/voice-assistant', 'voice assistant JSON', 'missing'],
+    ['/ws/voice-assistant', 'voice assistant JSON', 'native-tested'],
     ['/api/live-view/:port/websockify', 'opaque RFB relay', 'missing'],
     ['/preview/:previewToken/live/:port/websockify', 'opaque RFB relay', 'missing'],
     ['/preview/:previewToken/devtools/:grantId/socket', 'opaque CDP relay', 'missing'],
