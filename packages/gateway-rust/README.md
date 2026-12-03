@@ -30,6 +30,24 @@ replays the command's output. A cancelled, stopped or timed-out command sends Ct
 the command line. A job that ignores it is killed after 500 ms. The terminal is released with `execution: null` and is
 not reused. Only the owner receives these frames.
 
+The local terminal now frames each command as a `{ … }` group whose closing line carries the exit-status trailer
+(`surfaces/local_terminal.rs`). Before, the trailer followed on separate lines, so a command that read the terminal
+(`read`, `sudo`, `ssh`) consumed the queued `__jait_s=$?` line as its input. The group runs in the shell itself, so `cd`
+and exported variables still carry over. A newline separates the shell continuation prompt from command output.
+This applies to every local terminal run, including the REST route.
+
+A command that stops at a secret prompt (the reference's `[sudo] password for …:`, `password:`, `Enter passphrase
+for key` and `verification code:` patterns on the last output line) asks the owner once per command through the secret
+prompt, as `executeInTerminal` does. The request has the title `Terminal input required` (`SSH password` for an `ssh`
+password prompt), the prompt line, the command and `requestedBy: "terminal.run"`, and expires after 120 s. The owner's
+sockets get `secret.requested`, and the answer submitted on `/api/secrets/requests/:id/submit` is typed into the
+terminal. The command result returned to the model redacts literal copies of the answer. A cancelled or expired
+request interrupts the command, which ends 500 ms later
+with `exitCode: null`, as in the reference. `secret.resolved` follows with
+`{id, sessionId, status}`. A command that ends or is stopped while the prompt is open withdraws the request. Unlike the
+reference, which sends secret events to every socket, they go only to the owner's sockets. The run timeout keeps
+counting while the prompt is open; the reference pauses it.
+
 Not covered: background (`background: true`) and `sudo` commands are still refused in chat. The timeout is still capped
 at 120 s, with no yield-and-continue. The reference's 10-terminal limit (which evicts the oldest terminal) is not
 enforced; chat reuses one terminal per session instead. Scheduled jobs and channel replies still use the one-shot
@@ -38,6 +56,10 @@ runner.
 Test: `chat_terminal_run_uses_a_session_terminal_and_announces_executions_through_the_binary` in
 `tests/binary_thread_turns.rs` checks the claim and completion frames, the replayed slice, project-root cwd, shell
 reuse, owner-only delivery, and that stopping the turn kills the running job and releases the terminal.
+`chat_terminal_password_prompt_asks_the_owner_for_a_secret_through_the_binary` checks the secret request and its
+fields, owner-only listing, that a stranger can neither hear nor answer it, the submitted answer reaching the command,
+and that the secret never reaches the model. `chat_terminal_secret_prompt_raises_and_clears_a_session_wait_through_the_binary`
+checks the `secret` session wait and that cancelling the prompt interrupts the command.
 
 ## Chat completion notifications — 2026-12-03
 
@@ -71,9 +93,11 @@ sends `session-wait.updated` with the chat's full list to the sockets of the cha
 loses a transition, the bridge resubscribes and rebuilds the consent waits from the still-pending requests. On `/ws`,
 `resource.subscribe` of `root:/session-wait` returns `session-wait.snapshot` with the open waits of chats the user owns.
 
-Not covered: secret prompts (`Waiting for a secret`), browser takeover, interactive terminal input and background
-command waits are not raised yet. The binary sends no `secret.requested` events and has no browser-takeover or
-interactive-terminal wait states to mirror.
+A chat terminal's secret prompt raises `Waiting for a secret` with the request title, keyed `question:<id>` as in the
+reference, and its resolution clears it.
+
+Not covered: browser takeover, interactive terminal input and background command waits are not raised yet. The binary
+has no browser-takeover or interactive-terminal wait states to mirror.
 
 Test: `session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary` in
 `tests/binary_thread_turns.rs`.

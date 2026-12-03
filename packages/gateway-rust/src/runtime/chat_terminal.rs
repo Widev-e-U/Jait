@@ -12,20 +12,102 @@
 //! failed) releases the terminal with `execution: null`. Only the owner's clients receive these
 //! frames. Cancellation and timeouts kill the terminal's foreground job, and that terminal is not
 //! reused afterwards.
+//!
+//! A command that stops at a password, passphrase or verification-code prompt asks the owner
+//! through the secret prompt, and the answer is typed into the terminal without reaching the
+//! model. A cancelled or expired prompt interrupts the command.
 use crate::{
-    routes::terminals::{TerminalHandle, TerminalRoutes, TerminalRun, exit_marker, finish_output},
+    routes::terminals::{
+        TerminalHandle, TerminalRoutes, TerminalRun, TerminalRunOutcome, exit_marker,
+        finish_output, strip_ansi,
+    },
     security::consent_executor::ToolExecutionContext,
+    services::input_requests::{SecretInput, SecretInputService},
     ws::WsHub,
 };
+use regex::Regex;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
 
 /// The composed hub, filled in once the WebSocket transport exists.
 pub(crate) type HubSlot = Arc<Mutex<Option<Arc<WsHub>>>>;
+
+/// How often a running command's output is checked for a secret prompt.
+const PROMPT_POLL: Duration = Duration::from_millis(100);
+/// `terminal-tools.ts` gives the owner two minutes to answer.
+const SECRET_TIMEOUT_MS: f64 = 120_000.0;
+/// How long a command interrupted at a declined prompt may print before its result is taken.
+const DECLINED_SETTLE: Duration = Duration::from_millis(500);
+/// Output kept for prompt detection; only the last line matters.
+const PROMPT_TAIL_BYTES: usize = 4096;
+
+/// `SECRET_INPUT_PROMPT_PATTERNS`: the interactive prompts that take a secret, matched against
+/// the last output line.
+static SECRET_PROMPTS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    [
+        r"(?i)\[sudo\]\s+password\s+for\s+[^:]+:",
+        r"(?im)password:\s*$",
+        r"(?i)enter\s+passphrase\s+for\s+key",
+        r"(?im)verification\s+code:\s*$",
+    ]
+    .iter()
+    .map(|pattern| Regex::new(pattern).expect("secret prompt pattern"))
+    .collect()
+});
+static SSH_COMMAND: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*ssh(?:\s|$)").expect("ssh command pattern"));
+static SSH_PROMPT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:password|passphrase).*:\s*$").expect("ssh prompt pattern")
+});
+
+/// `getInteractivePromptLabel`: the trimmed last output line when it is a secret prompt.
+fn secret_prompt(output: &str) -> Option<String> {
+    let cleaned = strip_ansi(output).replace('\r', "");
+    let line = cleaned.rsplit('\n').next().unwrap_or_default().trim();
+    (!line.is_empty() && SECRET_PROMPTS.iter().any(|pattern| pattern.is_match(line)))
+        .then(|| line.to_owned())
+}
+
+/// The prompt title Node picks for a non-elevated command.
+fn secret_title(command: &str, prompt: &str) -> &'static str {
+    if SSH_COMMAND.is_match(command) && SSH_PROMPT.is_match(prompt) {
+        "SSH password"
+    } else {
+        "Terminal input required"
+    }
+}
+
+/// The recent output of one command, read incrementally from its start offset.
+struct PromptTail {
+    next: usize,
+    bytes: Vec<u8>,
+}
+
+impl PromptTail {
+    fn new(start: usize) -> Self {
+        Self {
+            next: start,
+            bytes: Vec::new(),
+        }
+    }
+
+    /// Reads new output and returns the prompt when the output now ends at one.
+    fn read(&mut self, handle: &dyn TerminalHandle) -> Option<String> {
+        let output = handle.output_since(self.next);
+        if output.bytes.is_empty() {
+            return None;
+        }
+        self.next = output.next;
+        self.bytes.extend_from_slice(&output.bytes);
+        let excess = self.bytes.len().saturating_sub(PROMPT_TAIL_BYTES);
+        self.bytes.drain(..excess);
+        secret_prompt(&String::from_utf8_lossy(&self.bytes))
+    }
+}
 
 /// Owner, session and project root of one session terminal.
 type SessionKey = (String, String, String);
@@ -41,6 +123,7 @@ pub struct ChatTerminals {
     routes: TerminalRoutes,
     hub: HubSlot,
     state: Arc<Mutex<State>>,
+    secrets: Option<SecretInputService>,
 }
 
 /// Releases a terminal claim when the command ends, however it ends.
@@ -67,7 +150,14 @@ impl ChatTerminals {
             routes,
             hub,
             state: Arc::default(),
+            secrets: None,
         }
+    }
+
+    /// Answers password prompts through the owner's secret prompt.
+    pub(crate) fn with_secrets(mut self, secrets: SecretInputService) -> Self {
+        self.secrets = Some(secrets);
+        self
     }
 
     /// Run one command and return the host result `TerminalTools` shapes: `output`, `exitCode`,
@@ -93,15 +183,79 @@ impl ChatTerminals {
         });
         self.announce(context, &terminal_id, execution.clone());
         let marker = exit_marker();
-        let run = handle.run(TerminalRun {
+        let mut run = std::pin::pin!(handle.run(TerminalRun {
             command,
             marker: &marker,
             timeout_ms: timeout.as_millis() as f64,
-        });
-        let outcome = tokio::select! {
-            biased;
-            _ = context.cancellation.wait_cancelled() => None,
-            outcome = run => Some(outcome),
+        }));
+        // As in `executeInTerminal`, one prompt per command is answered through the secret prompt.
+        let mut watch = self
+            .secrets
+            .clone()
+            .map(|secrets| (secrets, PromptTail::new(output_offset)));
+        let mut submitted_answer = None;
+        let outcome = loop {
+            tokio::select! {
+                biased;
+                _ = context.cancellation.wait_cancelled() => break None,
+                outcome = &mut run => break Some(outcome),
+                _ = tokio::time::sleep(PROMPT_POLL), if watch.is_some() => {
+                    let Some((secrets, tail)) = watch.as_mut() else { continue };
+                    let Some(prompt) = tail.read(handle.as_ref()) else { continue };
+                    let secrets = secrets.clone();
+                    watch = None;
+                    let request = secrets.request_secret(SecretInput {
+                        session_id: context.session_id.clone(),
+                        user_id: Some(context.user_id.clone()),
+                        requested_by: Some("terminal.run".into()),
+                        title: secret_title(command, &prompt).into(),
+                        prompt,
+                        command: Some(command.into()),
+                        timeout_ms: Some(SECRET_TIMEOUT_MS),
+                        ..SecretInput::default()
+                    });
+                    let Ok(request) = request else {
+                        let _ = handle.write("\u{3}\r");
+                        continue;
+                    };
+                    // A command that ends while the prompt is open withdraws the request.
+                    let withdraw = |secrets: &SecretInputService| {
+                        secrets.cancel(&request.id, Some(&context.user_id));
+                    };
+                    let answer = tokio::select! {
+                        biased;
+                        _ = context.cancellation.wait_cancelled() => {
+                            withdraw(&secrets);
+                            break None;
+                        }
+                        outcome = &mut run => {
+                            withdraw(&secrets);
+                            break Some(outcome);
+                        }
+                        answer = request.result => answer.ok().flatten(),
+                    };
+                    match answer.as_ref().and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                        Some(secret) => {
+                            if let Err(error) = handle.write(&format!("{secret}\r")) {
+                                break Some(Err(error));
+                            }
+                            submitted_answer = Some(secret.to_owned());
+                        }
+                        // Cancelled or timed out: interrupt the command. Ctrl+C also drops the
+                        // status trailer, so, as in Node, the run ends 500 ms later with no exit code.
+                        None => {
+                            let _ = handle.interrupt();
+                            tokio::time::sleep(DECLINED_SETTLE).await;
+                            let output = handle.output_since(output_offset);
+                            break Some(Ok(TerminalRunOutcome {
+                                raw_output: String::from_utf8_lossy(&output.bytes).into_owned(),
+                                exit_code: None,
+                                timed_out: false,
+                            }));
+                        }
+                    }
+                }
+            }
         };
         let stopped = |error: String| {
             let _ = handle.interrupt();
@@ -128,8 +282,12 @@ impl ChatTerminals {
         execution["completedAt"] = json!(now());
         execution["outputEndOffset"] = json!(end.next);
         self.announce(context, &terminal_id, execution);
+        let mut output = finish_output(&outcome.raw_output, command, &marker);
+        if let Some(answer) = submitted_answer {
+            output = output.replace(&answer, "[redacted]");
+        }
         Ok(json!({
-            "output": finish_output(&outcome.raw_output, command, &marker),
+            "output": output,
             "exitCode": outcome.exit_code,
             "timedOut": false,
             "terminalId": terminal_id,
@@ -223,5 +381,51 @@ impl ChatTerminals {
                 json!({ "terminalId": terminal_id, "execution": execution }),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secret_prompts_match_only_the_last_line() {
+        assert_eq!(
+            secret_prompt("$ sudo ls\r\n[sudo] password for jakob: ").as_deref(),
+            Some("[sudo] password for jakob:")
+        );
+        assert_eq!(
+            secret_prompt("\u{1b}[1mPassword:\u{1b}[0m ").as_deref(),
+            Some("Password:")
+        );
+        assert_eq!(
+            secret_prompt("Enter passphrase for key '/k': ").as_deref(),
+            Some("Enter passphrase for key '/k':")
+        );
+        assert_eq!(
+            secret_prompt("Verification code:").as_deref(),
+            Some("Verification code:")
+        );
+        // An earlier prompt that already got its answer, or plain output, is not a prompt.
+        assert_eq!(secret_prompt("Password:\r\nok\r\n$ "), None);
+        assert_eq!(secret_prompt("echo password is set"), None);
+        // `press enter` is interactive but takes no secret.
+        assert_eq!(secret_prompt("Press Enter to continue"), None);
+    }
+
+    #[test]
+    fn ssh_password_prompts_get_the_ssh_title() {
+        assert_eq!(
+            secret_title("ssh me@host", "me@host's password:"),
+            "SSH password"
+        );
+        assert_eq!(
+            secret_title("sshfs me@host:/ m", "Password:"),
+            "Terminal input required"
+        );
+        assert_eq!(
+            secret_title("git push", "Password:"),
+            "Terminal input required"
+        );
     }
 }

@@ -3461,6 +3461,26 @@
     },
     {
       "direction": "server-to-client-candidate",
+      "type": "secret.requested",
+      "tests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "chat_terminal_password_prompt_asks_the_owner_for_a_secret_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "secret.resolved",
+      "tests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "chat_terminal_password_prompt_asks_the_owner_for_a_secret_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
       "type": "user-question.requested",
       "tests": [
         {
