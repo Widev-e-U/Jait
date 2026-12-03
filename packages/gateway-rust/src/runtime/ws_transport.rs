@@ -137,7 +137,9 @@ async fn upgrade_on_path(transport: WsTransport, request: Request, path: &str) -
         request,
         path,
         move |io, handshake, _stop| async move {
-            let _ = hub.serve_upgraded(io, handshake.bearer_token()).await;
+            let _ = hub
+                .serve_upgraded_from(io, handshake.bearer_token(), handshake.client_surface())
+                .await;
         },
     )
     .await

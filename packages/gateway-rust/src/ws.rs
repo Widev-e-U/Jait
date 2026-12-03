@@ -149,6 +149,23 @@ impl HandshakeRequest {
             .or_else(cookie_token)
             .filter(|token| !token.is_empty())
     }
+
+    /// The first `surface` query value when it names a known client app, else `unknown`
+    /// (`ws.ts` `parseClientSurface`). It only tailors notifications and grants nothing.
+    pub fn client_surface(&self) -> &'static str {
+        let value = self.target.split_once('?').and_then(|(_, query)| {
+            query.split('&').find_map(|pair| {
+                let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+                (percent_decode(key) == "surface").then(|| percent_decode(value))
+            })
+        });
+        match value.as_deref() {
+            Some("desktop") => "desktop",
+            Some("web") => "web",
+            Some("mobile") => "mobile",
+            _ => "unknown",
+        }
+    }
 }
 
 fn percent_decode(input: &str) -> String {
@@ -1186,6 +1203,8 @@ impl Default for WsHubConfig {
 struct ClientEntry {
     node: Option<(String, crate::services::node_credentials::NodeIdentity)>,
     id: String,
+    /// The app the socket belongs to (`?surface=`), as `ws.ts` `parseClientSurface` reads it.
+    surface: &'static str,
     user_id: Option<String>,
     session_id: Option<String>,
     authenticated: bool,
@@ -1931,6 +1950,96 @@ impl WsHub {
         self.broadcast_consent_to_owners(session_id, kind, payload)
     }
 
+    /// A surface lifecycle event (`surface.updated` / `surface.disconnected`) for the same
+    /// audience as the `surface.registry` snapshot: the surface's recorded owner, or, for an
+    /// unowned surface, the owners of its session (rechecked at delivery). `index.ts` uses
+    /// `broadcastAll`, which also reaches other users for a surface without a session; such a
+    /// surface reaches nobody here.
+    pub(crate) fn broadcast_surface_event(
+        &self,
+        owner: Option<&str>,
+        session_id: Option<&str>,
+        kind: &str,
+        payload: Value,
+    ) -> usize {
+        match (owner, session_id) {
+            (Some(owner), session_id) => self.fan_out_scoped(
+                envelope(kind, Some(session_id.unwrap_or_default()), payload),
+                |client| {
+                    (client.node.is_none() && client.user_id.as_deref() == Some(owner)).then_some(
+                        DeliveryScope::Unscoped {
+                            generation: client.generation,
+                            requires_auth: true,
+                        },
+                    )
+                },
+            ),
+            (None, Some(session_id)) => self.broadcast_to_session_owners(session_id, kind, payload),
+            (None, None) => 0,
+        }
+    }
+
+    /// Client apps with an open socket for `user_id`, or for anyone when `None`
+    /// (`ws.ts` `liveSurfaces`).
+    pub(crate) fn live_surfaces(&self, user_id: Option<&str>) -> Vec<String> {
+        let inner = self.inner.lock().expect("hub state");
+        let mut surfaces: Vec<String> = inner
+            .clients
+            .values()
+            .filter(|client| user_id.is_none_or(|user| client.user_id.as_deref() == Some(user)))
+            .map(|client| client.surface.to_owned())
+            .collect();
+        surfaces.sort();
+        surfaces.dedup();
+        surfaces
+    }
+
+    /// An attention event built for each receiving client's app (`ws.ts` `broadcastBySurface`).
+    /// It reaches the owners of `session_id` (rechecked at delivery), only `user_id`'s sockets
+    /// when the item names a user; an item with no session reaches only its named user. Where
+    /// `index.ts` falls back to every socket for an item with no user and no session, nobody
+    /// receives it here.
+    pub(crate) fn broadcast_attention(
+        &self,
+        user_id: Option<&str>,
+        session_id: &str,
+        build: &dyn Fn(&str) -> Value,
+    ) -> usize {
+        if session_id.is_empty() {
+            let Some(user_id) = user_id else {
+                return 0;
+            };
+            return self.fan_out_each(|client| {
+                (client.node.is_none() && client.user_id.as_deref() == Some(user_id)).then(|| {
+                    (
+                        DeliveryScope::Unscoped {
+                            generation: client.generation,
+                            requires_auth: true,
+                        },
+                        build(client.surface),
+                    )
+                })
+            });
+        }
+        if self.config.authorizer.is_none() && self.config.session_authority.is_none() {
+            return 0;
+        }
+        self.fan_out_each(|client| {
+            let owner = client.user_id.clone()?;
+            if client.node.is_some() || user_id.is_some_and(|user| user != owner) {
+                return None;
+            }
+            Some((
+                DeliveryScope::OwnerSessions {
+                    user_id: owner,
+                    session_ids: vec![session_id.to_owned()],
+                    generation: client.generation,
+                },
+                build(client.surface),
+            ))
+        })
+    }
+
     /// Force clients to reconnect and reconcile state after an event stream gap.
     pub(crate) fn disconnect_for_reconciliation(&self) {
         self.inner.lock().expect("hub state").clients.clear();
@@ -2210,18 +2319,27 @@ impl WsHub {
         value: Value,
         scope_for: impl Fn(&ClientEntry) -> Option<DeliveryScope>,
     ) -> usize {
+        self.fan_out_each(|client| scope_for(client).map(|scope| (scope, value.clone())))
+    }
+
+    /// `fan_out_scoped` with a message built for each receiving client.
+    fn fan_out_each(
+        &self,
+        message_for: impl Fn(&ClientEntry) -> Option<(DeliveryScope, Value)>,
+    ) -> usize {
         let candidates: Vec<_> = {
             let inner = self.inner.lock().expect("hub state");
             inner
                 .clients
                 .iter()
                 .filter_map(|(id, c)| {
-                    scope_for(c).map(|scope| (id.clone(), c.outbound.clone(), scope))
+                    message_for(c)
+                        .map(|(scope, value)| (id.clone(), c.outbound.clone(), scope, value))
                 })
                 .collect()
         };
         let mut delivered = 0;
-        for (id, sender, scope) in candidates {
+        for (id, sender, scope, value) in candidates {
             if !self.authorized(&scope) {
                 continue;
             }
@@ -2232,10 +2350,7 @@ impl WsHub {
             if !client.outbound.same_channel(&sender) || !Self::matches_scope(client, &scope) {
                 continue;
             }
-            match client.outbound.try_send(OutboundMessage {
-                value: value.clone(),
-                scope,
-            }) {
+            match client.outbound.try_send(OutboundMessage { value, scope }) {
                 Ok(()) => delivered += 1,
                 Err(_) => {
                     client.dropped = client.dropped.saturating_add(1);
@@ -2684,7 +2799,12 @@ impl WsHub {
         self.shutdown.subscribe()
     }
 
-    fn register(&self, id: &str, outbound: mpsc::Sender<OutboundMessage>) -> oneshot::Receiver<()> {
+    fn register(
+        &self,
+        id: &str,
+        surface: &'static str,
+        outbound: mpsc::Sender<OutboundMessage>,
+    ) -> oneshot::Receiver<()> {
         let (disconnect, receiver) = oneshot::channel();
         let mut inner = self.inner.lock().expect("hub state");
         inner.clients.insert(
@@ -2692,6 +2812,7 @@ impl WsHub {
             ClientEntry {
                 node: None,
                 id: id.to_string(),
+                surface,
                 user_id: None,
                 session_id: None,
                 authenticated: false,
@@ -2841,7 +2962,8 @@ impl WsHub {
             }
         }
 
-        self.serve_upgraded(stream, request.bearer_token()).await
+        self.serve_upgraded_from(stream, request.bearer_token(), request.client_surface())
+            .await
     }
 
     /// Drive a socket after the caller has validated and completed the HTTP upgrade.
@@ -2850,6 +2972,19 @@ impl WsHub {
         self: &Arc<Self>,
         stream: S,
         token: Option<String>,
+    ) -> Result<(), WsError>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        self.serve_upgraded_from(stream, token, "unknown").await
+    }
+
+    /// `serve_upgraded` for a socket that named its client app (`HandshakeRequest::client_surface`).
+    pub async fn serve_upgraded_from<S>(
+        self: &Arc<Self>,
+        stream: S,
+        token: Option<String>,
+        surface: &'static str,
     ) -> Result<(), WsError>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -2866,7 +3001,7 @@ impl WsHub {
         let mut reader = reader;
         let client_id = self.next_id();
         let (outbound, mut outbound_rx) = mpsc::channel(self.config.outbound_capacity);
-        let mut disconnected = self.register(&client_id, outbound);
+        let mut disconnected = self.register(&client_id, surface, outbound);
         let guard = ClientGuard {
             hub: Arc::clone(self),
             id: client_id.clone(),
@@ -4438,7 +4573,7 @@ mod tests {
             ..Default::default()
         }));
         let (tx, mut rx) = mpsc::channel(8);
-        let _disconnect = hub.register("node-client", tx);
+        let _disconnect = hub.register("node-client", "unknown", tx);
         assert_eq!(
             hub.admit_node("node-client", &token).await.as_deref(),
             Some("alice")
@@ -4467,8 +4602,8 @@ mod tests {
         let hub = WsHub::new(WsHubConfig::default());
         let (user_tx, mut user_rx) = mpsc::channel(8);
         let (node_tx, mut node_rx) = mpsc::channel(8);
-        let _user_disconnect = hub.register("user", user_tx);
-        let _node_disconnect = hub.register("node", node_tx);
+        let _user_disconnect = hub.register("user", "unknown", user_tx);
+        let _node_disconnect = hub.register("node", "unknown", node_tx);
         hub.authenticate_client(
             "user",
             WsIdentity {
@@ -4537,7 +4672,7 @@ mod tests {
             ..Default::default()
         }));
         let (tx, mut rx) = mpsc::channel(8);
-        hub.register("client", tx);
+        hub.register("client", "unknown", tx);
         hub.authenticate_client(
             "client",
             WsIdentity {
@@ -4611,8 +4746,8 @@ mod tests {
         }));
         let (alice_tx, mut alice_rx) = mpsc::channel(8);
         let (bob_tx, mut bob_rx) = mpsc::channel(8);
-        hub.register("alice-client", alice_tx);
-        hub.register("bob-client", bob_tx);
+        hub.register("alice-client", "unknown", alice_tx);
+        hub.register("bob-client", "unknown", bob_tx);
         for (client, user) in [("alice-client", "alice"), ("bob-client", "bob")] {
             hub.authenticate_client(
                 client,
@@ -4697,8 +4832,8 @@ mod tests {
         }));
         let (tx, _rx) = mpsc::channel(8);
         let (anon_tx, _anon_rx) = mpsc::channel(8);
-        hub.register("alice-client", tx);
-        hub.register("anon-client", anon_tx);
+        hub.register("alice-client", "unknown", tx);
+        hub.register("anon-client", "unknown", anon_tx);
         hub.authenticate_client(
             "alice-client",
             WsIdentity {
@@ -4780,8 +4915,8 @@ mod tests {
         }));
         let (tx, _rx) = mpsc::channel(8);
         let (anon_tx, _anon_rx) = mpsc::channel(8);
-        hub.register("alice-client", tx);
-        hub.register("anon-client", anon_tx);
+        hub.register("alice-client", "unknown", tx);
+        hub.register("anon-client", "unknown", anon_tx);
         hub.authenticate_client(
             "alice-client",
             WsIdentity {
@@ -4858,7 +4993,7 @@ mod tests {
             ..Default::default()
         }));
         let (tx, mut rx) = mpsc::channel(8);
-        hub.register("client", tx);
+        hub.register("client", "unknown", tx);
         hub.authenticate_client(
             "client",
             WsIdentity {
@@ -4924,7 +5059,7 @@ mod tests {
             ..Default::default()
         });
         let (sender, mut receiver) = mpsc::channel(8);
-        hub.register("member-client", sender);
+        hub.register("member-client", "unknown", sender);
         hub.authenticate_client(
             "member-client",
             WsIdentity {
@@ -4985,7 +5120,7 @@ mod tests {
             ..Default::default()
         }));
         let (tx, mut rx) = mpsc::channel(8);
-        hub.register("client", tx);
+        hub.register("client", "unknown", tx);
         hub.authenticate_client(
             "client",
             WsIdentity {
@@ -5050,7 +5185,7 @@ mod tests {
             ..Default::default()
         }));
         let (tx, mut rx) = mpsc::channel(8);
-        hub.register("client", tx);
+        hub.register("client", "unknown", tx);
         let identity = || WsIdentity {
             user_id: "alice".into(),
             session_id: None,
@@ -5140,7 +5275,7 @@ mod tests {
     fn focused_identity_does_not_grant_session_or_resource_access() {
         let hub = WsHub::new(WsHubConfig::default());
         let (tx, _rx) = mpsc::channel(2);
-        hub.register("client", tx);
+        hub.register("client", "unknown", tx);
         hub.authenticate_client(
             "client",
             WsIdentity {
@@ -5344,7 +5479,7 @@ mod tests {
     async fn focused_current_user_lookup_rechecks_expiry_after_await() {
         let hub = Arc::new(WsHub::new(WsHubConfig::default()));
         let (tx, _rx) = mpsc::channel(8);
-        let _disconnect = hub.register("expiry-client", tx);
+        let _disconnect = hub.register("expiry-client", "unknown", tx);
         hub.authenticate_client(
             "expiry-client",
             WsIdentity {
@@ -5381,7 +5516,7 @@ mod tests {
     async fn focused_current_user_lookup_fences_reauthentication() {
         let hub = Arc::new(WsHub::new(WsHubConfig::default()));
         let (tx, _rx) = mpsc::channel(8);
-        hub.register("c", tx);
+        hub.register("c", "unknown", tx);
         hub.authenticate_client(
             "c",
             WsIdentity {
@@ -5425,7 +5560,7 @@ mod tests {
     async fn focused_pending_authentication_cannot_replace_new_identity() {
         let hub = Arc::new(WsHub::new(WsHubConfig::default()));
         let (tx, _rx) = mpsc::channel(8);
-        let _disconnect = hub.register("c", tx);
+        let _disconnect = hub.register("c", "unknown", tx);
         let identity = |user: &str| WsIdentity {
             user_id: user.into(),
             session_id: None,
@@ -5465,7 +5600,7 @@ mod tests {
     async fn focused_pending_authentication_replacement_and_cancellation() {
         let hub = Arc::new(WsHub::new(WsHubConfig::default()));
         let (tx, _rx) = mpsc::channel(8);
-        let _old = hub.register("c", tx);
+        let _old = hub.register("c", "unknown", tx);
         let identity = WsIdentity {
             user_id: "alice".into(),
             session_id: None,
@@ -5486,7 +5621,7 @@ mod tests {
         };
         started_rx.await.unwrap();
         let (tx, _rx2) = mpsc::channel(8);
-        let _new = hub.register("c", tx);
+        let _new = hub.register("c", "unknown", tx);
         hub.authenticate_client("c", identity.clone());
         release_tx.send(true).unwrap();
         assert!(!pending.await.unwrap());
@@ -5513,7 +5648,7 @@ mod tests {
     async fn focused_current_user_lookup_fences_connection_replacement() {
         let hub = Arc::new(WsHub::new(WsHubConfig::default()));
         let (tx, _rx) = mpsc::channel(8);
-        let _old_disconnect = hub.register("c", tx);
+        let _old_disconnect = hub.register("c", "unknown", tx);
         let identity = WsIdentity {
             user_id: "alice".into(),
             session_id: None,
@@ -5534,7 +5669,7 @@ mod tests {
         };
         started_rx.await.unwrap();
         let (replacement_tx, _replacement_rx) = mpsc::channel(8);
-        let _new_disconnect = hub.register("c", replacement_tx);
+        let _new_disconnect = hub.register("c", "unknown", replacement_tx);
         hub.authenticate_client("c", identity);
         release_tx.send(true).unwrap();
         assert!(!checking.await.unwrap());
@@ -5556,7 +5691,7 @@ mod tests {
             ..Default::default()
         }));
         let (tx, mut rx) = mpsc::channel(8);
-        hub.register("c", tx);
+        hub.register("c", "unknown", tx);
         hub.authenticate_client(
             "c",
             WsIdentity {
@@ -5606,7 +5741,7 @@ mod tests {
             ..Default::default()
         });
         let (tx, mut rx) = mpsc::channel(8);
-        hub.register("c", tx);
+        hub.register("c", "unknown", tx);
         hub.authenticate_client(
             "c",
             WsIdentity {
@@ -5656,7 +5791,7 @@ mod tests {
             ..Default::default()
         }));
         let (tx, mut rx) = mpsc::channel(8);
-        hub.register("c", tx);
+        hub.register("c", "unknown", tx);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -5686,7 +5821,7 @@ mod tests {
     fn focused_unauthorized_control_keeps_connection_open() {
         let hub = Arc::new(WsHub::new(WsHubConfig::default()));
         let (tx, mut rx) = mpsc::channel(8);
-        hub.register("c", tx);
+        hub.register("c", "unknown", tx);
         hub.authenticate_client(
             "c",
             WsIdentity {
@@ -5893,7 +6028,7 @@ mod tests {
             ..Default::default()
         }));
         let (tx, mut rx) = mpsc::channel(8);
-        hub.register("c", tx);
+        hub.register("c", "unknown", tx);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -6060,7 +6195,7 @@ mod tests {
     fn focused_rejected_reauth_clears_identity_and_closes_unauthorized() {
         let hub = Arc::new(WsHub::new(WsHubConfig::default()));
         let (tx, mut rx) = mpsc::channel(8);
-        hub.register("c", tx);
+        hub.register("c", "unknown", tx);
         hub.authenticate_client(
             "c",
             WsIdentity {
@@ -6120,7 +6255,7 @@ mod tests {
             ..Default::default()
         });
         let (tx, mut rx) = mpsc::channel(8);
-        hub.register("c", tx);
+        hub.register("c", "unknown", tx);
         hub.authenticate_client(
             "c",
             WsIdentity {
@@ -6195,7 +6330,7 @@ mod tests {
         }));
         *authority.hub.lock().unwrap() = Arc::downgrade(&hub);
         let (tx, mut rx) = mpsc::channel(8);
-        hub.register("c", tx);
+        hub.register("c", "unknown", tx);
         hub.authenticate_client(
             "c",
             WsIdentity {
@@ -6253,7 +6388,7 @@ mod tests {
         futures_lite_block(async {
             let hub = Arc::new(WsHub::new(WsHubConfig::default()));
             let (tx, mut rx) = mpsc::channel(4);
-            hub.register("client", tx);
+            hub.register("client", "unknown", tx);
             hub.authenticate_client(
                 "client",
                 WsIdentity {

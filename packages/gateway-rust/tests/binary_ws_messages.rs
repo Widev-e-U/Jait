@@ -1186,6 +1186,75 @@ fn terminal_output(frames: &[Value], terminal_id: &str) -> String {
         .collect()
 }
 
+/// Starting and stopping a surface (here a REST terminal) announces `surface.updated` and
+/// `surface.disconnected` to the surface's owner, never to another account (`index.ts`
+/// `onSurfaceStarted` / `onSurfaceStopped`).
+#[tokio::test]
+async fn surface_lifecycle_events_reach_only_the_owner_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = http_client();
+    let owner = register(&client, &gateway.base, "owner", None).await;
+    let other = register_invited(&client, &gateway.base, &owner).await;
+    let mut owner_ws = WsClient::connect(&gateway.base, &owner).await;
+    let mut other_ws = WsClient::connect(&gateway.base, &other).await;
+    for socket in [&mut owner_ws, &mut other_ws] {
+        socket
+            .until("session.created", WAIT)
+            .await
+            .expect("socket is authenticated");
+    }
+
+    let terminal = post_json(
+        &client,
+        &gateway.base,
+        "/api/terminals",
+        &owner,
+        json!({"nodeId": "gateway"}),
+    )
+    .await;
+    let terminal_id = terminal["id"].as_str().unwrap().to_owned();
+    let updated = owner_ws
+        .until_where(WAIT, |message| {
+            message["type"] == "surface.updated"
+                && message["payload"]["surface"]["id"] == terminal_id
+        })
+        .await
+        .expect("the owner hears the terminal start");
+    assert_eq!(updated["payload"]["surface"]["type"], "terminal");
+    assert_eq!(updated["payload"]["surface"]["state"], "running");
+
+    let status = client
+        .delete(format!("{}/api/terminals/{terminal_id}", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(status, 200);
+    let disconnected = owner_ws
+        .until_where(WAIT, |message| {
+            message["type"] == "surface.disconnected"
+                && message["payload"]["surfaceId"] == terminal_id
+        })
+        .await
+        .expect("the owner hears the terminal stop");
+    assert_eq!(disconnected["payload"]["reason"], "user request");
+    assert_eq!(disconnected["payload"]["surface"]["id"], terminal_id);
+
+    let leaked = other_ws
+        .until_where(QUIET, |message| {
+            matches!(
+                message["type"].as_str(),
+                Some("surface.updated" | "surface.disconnected")
+            )
+        })
+        .await;
+    assert!(
+        leaked.is_none(),
+        "another account saw a surface event: {leaked:?}"
+    );
+}
+
 /// The composed runtime mounts WebSocket terminal controls under supervision. The owner's
 /// subscribed socket gets the output of its input and resize, while a second account can
 /// neither drive the terminal nor read what it prints.

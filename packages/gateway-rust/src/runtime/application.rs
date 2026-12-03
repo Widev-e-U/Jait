@@ -275,6 +275,54 @@ fn composed_terminal_routes(auth: AuthState, project_root: &std::path::Path) -> 
     routes
 }
 
+/// `index.ts` `surfaceRegistry.onSurfaceStarted` / `onSurfaceStopped`: announce each surface
+/// start and stop as `surface.updated` / `surface.disconnected`. A failed broadcast never fails
+/// the surface operation. The callbacks do not keep the WebSocket hub alive.
+fn wire_surface_lifecycle_events(
+    registry: &crate::surfaces::registry::SurfaceRegistry,
+    hub: &Arc<crate::ws::WsHub>,
+) {
+    use crate::surfaces::registry::{StartedCallback, StoppedCallback, SurfaceRef};
+    let announce = {
+        let hub = Arc::downgrade(hub);
+        move |owner: Option<&str>, surface: &SurfaceRef, kind: &str, payload| {
+            if let Some(hub) = hub.upgrade() {
+                let session = surface.session_id().filter(|session| !session.is_empty());
+                hub.broadcast_surface_event(owner, session.as_deref(), kind, payload);
+            }
+        }
+    };
+    let started: StartedCallback = {
+        let announce = announce.clone();
+        Arc::new(move |_: &str, surface: &SurfaceRef, owner: Option<&str>| {
+            if let Ok(snapshot) = surface.snapshot() {
+                announce(
+                    owner,
+                    surface,
+                    "surface.updated",
+                    serde_json::json!({ "surface": snapshot }),
+                );
+            }
+            Ok(())
+        })
+    };
+    let stopped: StoppedCallback = Arc::new(
+        move |id: &str, surface: &SurfaceRef, owner: Option<&str>, reason: Option<&str>| {
+            if let Ok(snapshot) = surface.snapshot() {
+                announce(
+                    owner,
+                    surface,
+                    "surface.disconnected",
+                    serde_json::json!({ "surfaceId": id, "surface": snapshot, "reason": reason }),
+                );
+            }
+            Ok(())
+        },
+    );
+    registry.on_started(Some(started));
+    registry.on_stopped(Some(stopped));
+}
+
 // Advertisement is independent of permission to dispatch a remote filesystem operation.
 struct GatewayFilesystemNodes {
     gateway: std::sync::Mutex<Option<serde_json::Value>>,
@@ -672,16 +720,22 @@ impl Application {
         });
         // Every raise or clear sends the chat's full wait list to its owners (`index.ts`
         // `sessionWaits.setBroadcaster`).
-        let session_waits = super::session_waits_host::SessionWaits::spawn({
-            let hub = ws_hub.clone();
-            Arc::new(move |session: &str, payload: serde_json::Value| {
-                if let Ok(slot) = hub.lock()
-                    && let Some(hub) = slot.as_ref()
-                {
-                    hub.broadcast_to_session_owners(session, "session-wait.updated", payload);
-                }
-            })
-        });
+        let session_waits = super::session_waits_host::SessionWaits::spawn(
+            {
+                let hub = Arc::downgrade(&ws_hub);
+                Arc::new(move |session: &str, payload: serde_json::Value| {
+                    if let Some(hub) = hub.upgrade()
+                        && let Ok(slot) = hub.lock()
+                        && let Some(hub) = slot.as_ref()
+                    {
+                        hub.broadcast_to_session_owners(session, "session-wait.updated", payload);
+                    }
+                })
+            },
+            Some(Box::new(super::session_waits_host::HubAttention(
+                Arc::downgrade(&ws_hub),
+            ))),
+        );
         let session_waits = match session_waits {
             Ok(waits) => waits,
             Err(error) => {
@@ -708,7 +762,7 @@ impl Application {
                     }
                     // As in `index.ts`, the wait follows the question event.
                     if kind == "user-question.resolved" {
-                        waits.question_resolved(&request.id);
+                        waits.question_resolved(&request.id, request.status == "submitted");
                     } else {
                         waits.question_requested(&request);
                     }
@@ -900,11 +954,30 @@ impl Application {
             },
         });
         let scheduler_stop = crate::execution::process_runner::ProcessCancellation::default();
-        // Consent requests raise "Waiting for approval" on their chat until decided; the
-        // bridge stops with the scheduler at shutdown.
-        if let Err(error) =
-            session_waits.spawn_consent_bridge(consent.clone(), scheduler_stop.clone())
-        {
+        // Consent requests raise "Waiting for approval" and an attention item for the chat's
+        // owner until decided; the bridge stops with the scheduler at shutdown.
+        let session_owner: super::session_waits_host::SessionOwner = {
+            let auth = auth.clone();
+            Arc::new(move |session: String| {
+                let auth = auth.clone();
+                Box::pin(async move {
+                    auth.with_database(move |db| {
+                        Ok(crate::services::sessions::SessionService::new(db)
+                            .get(&session, None)?)
+                    })
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|record| record.user_id)
+                    .filter(|user| !user.is_empty())
+                })
+            })
+        };
+        if let Err(error) = session_waits.spawn_consent_bridge(
+            consent.clone(),
+            Some(session_owner),
+            scheduler_stop.clone(),
+        ) {
             auth.shutdown().await?;
             return Err(error.into());
         }
@@ -1407,6 +1480,7 @@ impl Application {
             .map(super::chat_completion::read_sink);
         config.session_waits = Some(self.session_waits.clone());
         let hub = Arc::new(crate::ws::WsHub::new(config));
+        wire_surface_lifecycle_events(self.terminals.registry(), &hub);
         crate::runtime::terminal_ws::spawn_output_pump(terminal_streams, &hub);
         let transport = crate::runtime::ws_transport::WsTransport::with_origin_policy(
             hub,

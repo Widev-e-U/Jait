@@ -4110,6 +4110,46 @@
       ]
     },
     {
+      "direction": "server-to-client-candidate",
+      "type": "attention.raised",
+      "tests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "attention_follows_consent_and_questions_per_client_app_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "attention.cleared",
+      "tests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "attention_follows_consent_and_questions_per_client_app_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "surface.updated",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "surface_lifecycle_events_reach_only_the_owner_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "surface.disconnected",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "surface_lifecycle_events_reach_only_the_owner_through_the_binary"
+        }
+      ]
+    },
+    {
       "direction": "upgrade",
       "type": "/ws/voice-assistant",
       "tests": [

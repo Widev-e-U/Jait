@@ -303,10 +303,20 @@ impl WsClient {
 
     /// Waits for the next message of `kind`, skipping other traffic.
     async fn until(&mut self, kind: &str, wait: Duration) -> Option<Value> {
+        self.until_where(wait, |message| message["type"] == kind)
+            .await
+    }
+
+    /// Next message accepted by `accept`, skipping the others, or None within `wait`.
+    async fn until_where(
+        &mut self,
+        wait: Duration,
+        accept: impl Fn(&Value) -> bool,
+    ) -> Option<Value> {
         let deadline = tokio::time::Instant::now() + wait;
         while let Some(left) = deadline.checked_duration_since(tokio::time::Instant::now()) {
-            let message = self.next(left, kind).await?;
-            if message["type"] == kind {
+            let message = self.next(left, "a matching frame").await?;
+            if accept(&message) {
                 return Some(message);
             }
         }
@@ -703,6 +713,131 @@ async fn session_waits_follow_consent_and_questions_and_stay_owner_scoped_throug
             .until("session-wait.updated", Duration::from_millis(300))
             .await
             .is_none()
+    );
+    model_task.abort();
+}
+
+/// Every blocking prompt raises one keyed attention item for its owner, tailored per client
+/// app (`native` goes to Desktop when it is connected), and clears it everywhere once answered
+/// (`index.ts` `AttentionService`). Another account receives none of it.
+#[tokio::test]
+async fn attention_follows_consent_and_questions_per_client_app_through_the_binary() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    configure_model(&client, base, &owner, &model_base).await;
+    let stranger = register_stranger(&client, base, &owner).await;
+    // The `surface` query parameter follows the token in the upgrade URL.
+    let mut web = WsClient::connect(base, &format!("{owner}&surface=web")).await;
+    let mut desktop = WsClient::connect(base, &format!("{owner}&surface=desktop")).await;
+    let mut stranger_socket = WsClient::connect(base, &stranger).await;
+
+    let (thread, session) = new_thread(&client, base, &owner, &gateway.directory).await;
+    let (status, body) = post_json(
+        &client,
+        base,
+        &owner,
+        &format!("/api/threads/{thread}/start"),
+        json!({"message": "start the note"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let on_web = web.until("attention.raised", WAIT).await.unwrap();
+    let on_desktop = desktop.until("attention.raised", WAIT).await.unwrap();
+    let consent_id = on_web["payload"]["requestId"].as_str().unwrap().to_owned();
+    let key = format!("consent:{consent_id}");
+    for raised in [&on_web, &on_desktop] {
+        assert_eq!(raised["sessionId"], session);
+        let item = &raised["payload"];
+        assert_eq!(item["key"], key);
+        assert_eq!(item["kind"], "consent");
+        assert_eq!(item["sessionId"], session);
+        assert_eq!(item["title"], "Approval needed");
+        assert!(
+            item["userId"].as_str().is_some_and(|user| !user.is_empty()),
+            "{item}"
+        );
+        assert_eq!(
+            item["link"],
+            format!("/?session={session}&consent={consent_id}")
+        );
+        let actions: Vec<_> = item["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|action| action["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(actions, ["approve", "reject", "approve-all"]);
+        assert_eq!(item["detail"]["toolName"], "file.write");
+    }
+    // With Desktop connected, Desktop shows the OS notification and the tab does not.
+    assert_eq!(on_web["payload"]["native"], false);
+    assert_eq!(on_desktop["payload"]["native"], true);
+
+    let (status, body) = post_json(
+        &client,
+        base,
+        &owner,
+        &format!("/api/consent/{consent_id}/approve"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    for socket in [&mut web, &mut desktop] {
+        let cleared = socket.until("attention.cleared", WAIT).await.unwrap();
+        assert_eq!(cleared["payload"]["key"], key);
+        assert_eq!(cleared["payload"]["reason"], "answered");
+    }
+    wait_for_status(&client, base, &owner, &thread, "completed").await;
+
+    let (thread, session) = new_thread(&client, base, &owner, &gateway.directory).await;
+    let (status, body) = post_json(
+        &client,
+        base,
+        &owner,
+        &format!("/api/threads/{thread}/start"),
+        json!({"message": "ask for a color"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let raised = web.until("attention.raised", WAIT).await.unwrap();
+    let item = &raised["payload"];
+    let question_id = item["requestId"].as_str().unwrap().to_owned();
+    assert_eq!(item["key"], format!("question:{question_id}"));
+    assert_eq!(item["kind"], "question");
+    assert_eq!(item["sessionId"], session);
+    assert_eq!(item["body"], "Which color?");
+    assert_eq!(
+        item["link"],
+        format!("/?session={session}&question={question_id}")
+    );
+    let (status, body) = post_json(
+        &client,
+        base,
+        &owner,
+        &format!("/api/user-questions/requests/{question_id}/submit"),
+        json!({"answers":{"color":{"selected":["Blue"]}}}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let cleared = web.until("attention.cleared", WAIT).await.unwrap();
+    assert_eq!(cleared["payload"]["key"], format!("question:{question_id}"));
+    assert_eq!(cleared["payload"]["reason"], "answered");
+    wait_for_status(&client, base, &owner, &thread, "completed").await;
+
+    let leaked = stranger_socket
+        .until_where(Duration::from_millis(300), |event| {
+            event["type"]
+                .as_str()
+                .is_some_and(|kind| kind.starts_with("attention."))
+        })
+        .await;
+    assert!(
+        leaked.is_none(),
+        "another account saw attention: {leaked:?}"
     );
     model_task.abort();
 }

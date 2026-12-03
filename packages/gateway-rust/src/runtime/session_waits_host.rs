@@ -14,9 +14,14 @@ use tokio::sync::broadcast::error::RecvError;
 use crate::contracts::bounded_json::Utf16Text;
 use crate::execution::process_runner::ProcessCancellation;
 use crate::security::consent_manager::{
-    ConsentManager, ConsentQueueEvent, ConsentStatus, PendingIdentity,
+    ConsentManager, ConsentQueueEvent, ConsentRequest, ConsentStatus, DecisionVia, PendingIdentity,
 };
-use crate::services::attention::{AttentionKind, attention_key};
+use crate::security::contracts::Risk;
+use crate::services::attention::{
+    AttentionClearedReason, AttentionData, AttentionKind, AttentionQuestion, AttentionService,
+    AttentionTransport, RaiseInput, attention_actions_for_question, attention_key,
+    consent_attention_actions,
+};
 use crate::services::session_waits::{
     RaiseSessionWaitInput, SessionWait, SessionWaitKind, SessionWaitService,
 };
@@ -24,12 +29,150 @@ use crate::services::session_waits::{
 /// Receives `(sessionId, {sessionId, waits})` for each committed change, in order.
 pub(crate) type WaitSink = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
+/// The owning user of a chat session, for consent attention items (`index.ts`
+/// `resolveUserId`). `None` when the session has no owner record.
+pub(crate) type SessionOwner =
+    Arc<dyn Fn(String) -> futures_util::future::BoxFuture<'static, Option<String>> + Send + Sync>;
+
 enum Command {
     Raise(RaiseSessionWaitInput),
     Clear(String),
-    /// Replace every consent wait with these pending requests (after a lost transition).
-    SyncConsent(Vec<RaiseSessionWaitInput>),
+    /// Replace every consent wait and consent attention item with these pending requests
+    /// (after a lost transition).
+    SyncConsent(Vec<(RaiseSessionWaitInput, RaiseInput)>),
     Snapshot(tokio::sync::oneshot::Sender<Vec<SessionWait>>),
+    AttentionRaise(Box<RaiseInput>),
+    AttentionClear(AttentionKind, String, AttentionClearedReason),
+}
+
+/// `encodeURIComponent` for attention links.
+const URI_COMPONENT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'!')
+    .remove(b'~')
+    .remove(b'*')
+    .remove(b'\'')
+    .remove(b'(')
+    .remove(b')');
+
+fn attention_link(session: &str, param: &str, request_id: &str) -> String {
+    format!(
+        "/?session={}&{param}={}",
+        percent_encoding::utf8_percent_encode(session, URI_COMPONENT),
+        percent_encoding::utf8_percent_encode(request_id, URI_COMPONENT)
+    )
+}
+
+/// The consent attention item `index.ts` raises in `ConsentManager.onRequest`.
+fn consent_attention(request: &ConsentRequest, user_id: Option<String>) -> RaiseInput {
+    RaiseInput {
+        data: AttentionData {
+            kind: AttentionKind::Consent,
+            request_id: request.id.clone(),
+            session_id: request.session_id.clone(),
+            title: "Approval needed".into(),
+            body: if request.summary.is_empty() {
+                format!("{} wants to run.", request.tool_name)
+            } else {
+                request.summary.clone()
+            },
+            // High-risk actions block the agent on a timer, so they get heads-up treatment.
+            urgent: request.risk == Risk::High,
+            actions: consent_attention_actions(),
+            link: attention_link(&request.session_id, "consent", &request.id),
+            detail: Some(json!(request)),
+            expires_at: Some(request.expires_at.clone()),
+        },
+        user_id,
+        created_at: None,
+    }
+}
+
+/// The question attention item `index.ts` raises in `UserQuestionService.onRequest`.
+fn question_attention(request: &crate::services::input_requests::InputRequest) -> RaiseInput {
+    let questions: Vec<AttentionQuestion> = request
+        .details
+        .get("questions")
+        .cloned()
+        .and_then(|questions| serde_json::from_value(questions).ok())
+        .unwrap_or_default();
+    let body = request
+        .details
+        .get("questions")
+        .and_then(|questions| questions.get(0))
+        .and_then(|first| first.get("question"))
+        .and_then(Value::as_str)
+        .unwrap_or("Jait needs your input to continue.");
+    RaiseInput {
+        data: AttentionData {
+            kind: AttentionKind::Question,
+            request_id: request.id.clone(),
+            session_id: request.session_id.clone(),
+            title: request.title.clone(),
+            body: body.into(),
+            urgent: request.details.get("attention").and_then(Value::as_str) == Some("urgent"),
+            actions: attention_actions_for_question(&questions),
+            link: attention_link(&request.session_id, "question", &request.id),
+            detail: Some(json!(request)),
+            expires_at: request.expires_at.clone(),
+        },
+        user_id: request.user_id.clone().filter(|user| !user.is_empty()),
+        created_at: None,
+    }
+}
+
+/// Delivers attention events through the composed socket hub once it is mounted.
+pub(crate) struct HubAttention(
+    pub(crate) std::sync::Weak<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>,
+);
+
+impl HubAttention {
+    fn hub(&self) -> Option<Arc<crate::ws::WsHub>> {
+        self.0.upgrade()?.lock().ok()?.clone()
+    }
+
+    fn send(&self, user_id: Option<&str>, event: Value) {
+        if let Some(hub) = self.hub() {
+            let session = event["sessionId"].as_str().unwrap_or_default().to_owned();
+            hub.broadcast_attention(user_id, &session, &|_| event.clone());
+        }
+    }
+}
+
+impl AttentionTransport for HubAttention {
+    fn live_surfaces(&self, user_id: Option<&str>) -> Result<Vec<String>, String> {
+        Ok(self
+            .hub()
+            .map(|hub| hub.live_surfaces(user_id))
+            .unwrap_or_default())
+    }
+
+    fn broadcast_by_surface(
+        &self,
+        user_id: Option<&str>,
+        event: &dyn Fn(&str) -> Value,
+    ) -> Result<(), String> {
+        if let Some(hub) = self.hub() {
+            let session = event("unknown")["sessionId"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            hub.broadcast_attention(user_id, &session, event);
+        }
+        Ok(())
+    }
+
+    fn broadcast_to_user(&self, user_id: &str, event: Value) -> Result<(), String> {
+        self.send(Some(user_id), event);
+        Ok(())
+    }
+
+    fn broadcast_all(&self, event: Value) -> Result<(), String> {
+        self.send(None, event);
+        Ok(())
+    }
 }
 
 fn consent_wait(request_id: &str, session: &str, tool: &str) -> RaiseSessionWaitInput {
@@ -61,11 +204,26 @@ fn text(value: &Utf16Text) -> String {
 }
 
 impl SessionWaits {
-    pub(crate) fn spawn(sink: WaitSink) -> std::io::Result<Self> {
+    /// Start the registry thread. With an `attention` transport the same thread also keeps
+    /// the attention layer (`attention.raised` / `attention.cleared`), raised and cleared on
+    /// the same question and consent transitions as the waits, as in `index.ts`.
+    pub(crate) fn spawn(
+        sink: WaitSink,
+        attention: Option<Box<dyn AttentionTransport + Send>>,
+    ) -> std::io::Result<Self> {
         let (commands, receive) = mpsc::channel::<Command>();
         std::thread::Builder::new()
             .name("session-waits".into())
             .spawn(move || {
+                let mut attention = attention.map(|transport| {
+                    AttentionService::new(
+                        transport,
+                        None,
+                        Box::new(crate::security::protocols::now_iso8601),
+                        // No delivery sinks (mobile push) are attached yet.
+                        Box::new(|_| {}),
+                    )
+                });
                 let service = SessionWaitService::new();
                 service.set_broadcaster(Some(std::rc::Rc::new(move |change| {
                     let change = change.borrow();
@@ -86,7 +244,51 @@ impl SessionWaits {
                         Command::Clear(key) => {
                             let _ = service.clear(&Utf16Text::from(key));
                         }
+                        Command::AttentionRaise(input) => {
+                            if let Some(attention) = attention.as_mut() {
+                                let _ = attention.raise(*input);
+                            }
+                        }
+                        Command::AttentionClear(kind, request_id, reason) => {
+                            if let Some(attention) = attention.as_mut() {
+                                let _ = attention.clear(kind, &request_id, reason, None);
+                            }
+                        }
                         Command::SyncConsent(pending) => {
+                            let (pending, items): (Vec<_>, Vec<_>) = pending.into_iter().unzip();
+                            if let Some(attention) = attention.as_mut() {
+                                let keep: std::collections::HashSet<String> = items
+                                    .iter()
+                                    .map(|item: &RaiseInput| item.data.request_id.clone())
+                                    .collect();
+                                let stale: Vec<String> = attention
+                                    .list(None)
+                                    .into_iter()
+                                    .filter(|item| {
+                                        item.data.kind == AttentionKind::Consent
+                                            && !keep.contains(&item.data.request_id)
+                                    })
+                                    .map(|item| item.data.request_id)
+                                    .collect();
+                                for request_id in stale {
+                                    let _ = attention.clear(
+                                        AttentionKind::Consent,
+                                        &request_id,
+                                        AttentionClearedReason::Cancelled,
+                                        None,
+                                    );
+                                }
+                                // An item still open is not raised (and notified) again.
+                                for item in items {
+                                    let key = attention_key(
+                                        AttentionKind::Consent,
+                                        &item.data.request_id,
+                                    );
+                                    if attention.get(&key).is_none() {
+                                        let _ = attention.raise(item);
+                                    }
+                                }
+                            }
                             let keep: std::collections::HashSet<String> =
                                 pending.iter().map(|input| text(&input.key)).collect();
                             let stale: Vec<Utf16Text> = service
@@ -153,10 +355,25 @@ impl SessionWaits {
             &request.session_id,
             Some(question.unwrap_or(&request.title)),
         );
+        let _ = self
+            .commands
+            .send(Command::AttentionRaise(Box::new(question_attention(
+                request,
+            ))));
     }
 
-    pub(crate) fn question_resolved(&self, request_id: &str) {
+    /// The question was answered (`submitted`) or ended otherwise (`onResolved`).
+    pub(crate) fn question_resolved(&self, request_id: &str, submitted: bool) {
         self.clear(attention_key(AttentionKind::Question, request_id));
+        let _ = self.commands.send(Command::AttentionClear(
+            AttentionKind::Question,
+            request_id.into(),
+            if submitted {
+                AttentionClearedReason::Answered
+            } else {
+                AttentionClearedReason::Cancelled
+            },
+        ));
     }
 
     /// A tool waits for consent (`index.ts` `ConsentManager.onRequest`).
@@ -170,31 +387,72 @@ impl SessionWaits {
         self.clear(attention_key(AttentionKind::Consent, request_id));
     }
 
-    /// Rebuild the consent waits from the queue's still-pending requests.
-    fn sync_consent(&self, consent: &ConsentManager, pending: Vec<PendingIdentity>) {
-        let pending = pending
-            .into_iter()
-            .filter_map(|identity| {
-                let request = consent.get_request(&identity.id)?.snapshot();
-                (request.status == ConsentStatus::Pending)
-                    .then(|| consent_wait(&request.id, &request.session_id, &request.tool_name))
-            })
-            .collect();
-        let _ = self.commands.send(Command::SyncConsent(pending));
+    /// Raise the attention item and then the wait for a pending request, as `onRequest` does.
+    fn consent_raised(&self, request: &ConsentRequest, user_id: Option<String>) {
+        let _ = self
+            .commands
+            .send(Command::AttentionRaise(Box::new(consent_attention(
+                request, user_id,
+            ))));
+        self.consent_required(&request.id, &request.session_id, &request.tool_name);
     }
 
-    /// Mirror the consent queue into consent waits (`index.ts` `ConsentManager.onRequest` /
-    /// `onDecision`) until `stop` is cancelled. A lost transition resubscribes and rebuilds
-    /// the consent waits from the pending queue, so no stale "Waiting for approval" remains.
+    /// Clear the wait and the attention item for a decided request (`onDecision`).
+    fn consent_decided(&self, request_id: &str, via: &DecisionVia) {
+        self.consent_resolved(request_id);
+        let _ = self.commands.send(Command::AttentionClear(
+            AttentionKind::Consent,
+            request_id.into(),
+            if *via == DecisionVia::Timeout {
+                AttentionClearedReason::Timeout
+            } else {
+                AttentionClearedReason::Answered
+            },
+        ));
+    }
+
+    /// Rebuild the consent waits and attention items from the queue's still-pending requests.
+    async fn sync_consent(
+        &self,
+        consent: &ConsentManager,
+        owner: Option<&SessionOwner>,
+        pending: Vec<PendingIdentity>,
+    ) {
+        let mut rebuilt = Vec::new();
+        for identity in pending {
+            let Some(request) = consent.get_request(&identity.id) else {
+                continue;
+            };
+            let request = request.snapshot();
+            if request.status != ConsentStatus::Pending {
+                continue;
+            }
+            let user = match owner {
+                Some(owner) => owner(request.session_id.clone()).await,
+                None => None,
+            };
+            rebuilt.push((
+                consent_wait(&request.id, &request.session_id, &request.tool_name),
+                consent_attention(&request, user),
+            ));
+        }
+        let _ = self.commands.send(Command::SyncConsent(rebuilt));
+    }
+
+    /// Mirror the consent queue into consent waits and attention items (`index.ts`
+    /// `ConsentManager.onRequest` / `onDecision`) until `stop` is cancelled. A lost transition
+    /// resubscribes and rebuilds both from the pending queue, so no stale "Waiting for
+    /// approval" or notification remains. `owner` names each item's user.
     pub(crate) fn spawn_consent_bridge(
         &self,
         consent: ConsentManager,
+        owner: Option<SessionOwner>,
         stop: ProcessCancellation,
     ) -> Result<(), &'static str> {
         let (initial, mut events) = consent.try_subscribe_pending_changes()?;
         let waits = self.clone();
         tokio::spawn(async move {
-            waits.sync_consent(&consent, initial);
+            waits.sync_consent(&consent, owner.as_ref(), initial).await;
             loop {
                 let event = tokio::select! {
                     _ = stop.wait_cancelled() => return,
@@ -202,24 +460,24 @@ impl SessionWaits {
                 };
                 match event {
                     Ok(ConsentQueueEvent::Required(request)) => {
+                        let user = match &owner {
+                            Some(owner) => owner(request.session_id.clone()).await,
+                            None => None,
+                        };
                         // A request resolved before this event was read stays cleared.
                         if consent.get_request(&request.id).is_some() {
-                            waits.consent_required(
-                                &request.id,
-                                &request.session_id,
-                                &request.tool_name,
-                            );
+                            waits.consent_raised(&request, user);
                         }
                     }
                     Ok(ConsentQueueEvent::Resolved { decision, .. }) => {
-                        waits.consent_resolved(&decision.request_id);
+                        waits.consent_decided(&decision.request_id, &decision.decided_via);
                     }
                     Ok(ConsentQueueEvent::FinalizationComplete) => {}
                     Ok(ConsentQueueEvent::SnapshotRequired) | Err(RecvError::Lagged(_)) => loop {
                         match consent.try_subscribe_pending_changes() {
                             Ok((pending, receiver)) => {
                                 events = receiver;
-                                waits.sync_consent(&consent, pending);
+                                waits.sync_consent(&consent, owner.as_ref(), pending).await;
                                 break;
                             }
                             Err(_) => tokio::select! {
@@ -258,7 +516,7 @@ mod tests {
                 seen.lock().unwrap().push((session.to_owned(), payload));
             }) as WaitSink
         };
-        let waits = SessionWaits::spawn(sink).unwrap();
+        let waits = SessionWaits::spawn(sink, None).unwrap();
         waits.consent_required("c1", "s1", "file.write");
         // An identical raise does not broadcast again.
         waits.consent_required("c1", "s1", "file.write");
@@ -326,7 +584,7 @@ mod tests {
     async fn consent_bridge_mirrors_the_queue_and_drops_stale_consent_waits() {
         let consent = ConsentManager::default();
         let earlier = consent.request_consent(consent_request("earlier")).unwrap();
-        let waits = SessionWaits::spawn(Arc::new(|_: &str, _: Value| {})).unwrap();
+        let waits = SessionWaits::spawn(Arc::new(|_: &str, _: Value| {}), None).unwrap();
         // A consent wait the queue no longer holds is cleared; other kinds stay.
         waits.consent_required("gone", "s1", "file.write");
         waits.raise(
@@ -337,7 +595,7 @@ mod tests {
         );
         let stop = ProcessCancellation::default();
         waits
-            .spawn_consent_bridge(consent.clone(), stop.clone())
+            .spawn_consent_bridge(consent.clone(), None, stop.clone())
             .unwrap();
         let earlier_key = format!("consent:{}", earlier.id);
         assert_eq!(
