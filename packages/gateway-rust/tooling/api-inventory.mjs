@@ -577,6 +577,8 @@ const composedServices = new Map([
   ['meetingJobs', 'runtime/application.rs'],
   ['planRunRecovery', 'runtime/application.rs'],
   ['threadRestartRecovery', 'runtime/application.rs'],
+  // Application::serve owns the recurring sweep for gateway-local recovery candidates.
+  ['threadRecoverySweep', 'runtime/application.rs'],
   // Application::mount_websocket builds the hub; each socket runs the 30 s heartbeat in ws.rs.
   ['wsHub', 'runtime/application.rs'],
   // main.rs runs PrimaryLink::run beside the gateway when JAIT_PRIMARY_GATEWAY is set.

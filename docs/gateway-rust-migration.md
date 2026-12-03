@@ -1,5 +1,13 @@
 # Gateway migration to Rust
 
+## Recurring gateway-local thread recovery — 2026-12-03
+
+The composed gateway sweeps for interrupted gateway-local threads every 15
+seconds after completing the previous pass. The binary regression requeues a
+thread after its first recovery and observes a second provider prompt and a new
+claim. Paired-node recovery still relies on the existing pending marker. The
+test confirms that the local sweep leaves those rows pending.
+
 ## Repository strategy generation — 2026-12-03
 
 The composed gateway generates a strategy using the authenticated repository

@@ -12,9 +12,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "missing": 31,
   "mounted-incomplete": 20,
   "nativeRouteReferencePct": 71.3,
-  "nativeTested": 461,
+  "nativeTested": 462,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 70.6,
+  "nativeTestedPct": 70.75,
   "wsTotal": 148,
   "wsUpgrades": 6,
   "wsInbound": 45,
@@ -27,7 +27,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "clientNonLiteralRequestCalls": 89,
   "clientReviewedRequestSites": 74,
   "backgroundServices": 34,
-  "backgroundServicesMissing": 28,
+  "backgroundServicesMissing": 27,
   "httpRustStatus": {
     "native-tested": 336,
     "native-untested": 0,
@@ -39,9 +39,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 29
   },
   "serviceRustStatus": {
-    "native-tested": 6,
+    "native-tested": 7,
     "native-untested": 0,
-    "missing": 28
+    "missing": 27
   }
 }
 ```
@@ -548,7 +548,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `browserReaper` (service) — missing; Rust keyword hint present; Node: index.ts:1677 setInterval
 - `cliSessionIdleReaper` (service) — missing; Rust keyword hint present; Node: providers/session-idle.ts:33 setInterval
 - `browserDevtoolsGrantCleanup` (service) — missing; Rust keyword hint present; Node: routes/browser-devtools.ts:36 setInterval
-- `threadRecoverySweep` (service) — missing; Rust keyword hint present; Node: routes/threads.ts:297 setInterval
+- `threadRecoverySweep` (service) — native-tested; Rust keyword hint present; Node: routes/threads.ts:297 setInterval; Rust: runtime/application.rs; tests: tests/binary_thread_routes.rs::gateway_restart_claims_and_runs_the_saved_local_thread
 - `teamsReauthFlowPoll` (flow-poll) — missing; Rust keyword hint present; Node: services/bridge-reauth.ts:111 setInterval
 - `messengerConnection` (service) — missing; Rust keyword hint present; Node: services/messenger-service.ts:881 setTimeout, routes/messenger.ts:100 messenger.restore
 - `messengerPresence` (service) — missing; Rust keyword hint present; Node: services/messenger-service.ts:1488 setInterval
