@@ -287,49 +287,34 @@ fn request_context(
     }
 }
 
-/// Start a Git request scope from a server-selected, owner-authorized repository root.
+/// Enter the forge-only scope granted by the composed pull request authority.
 pub(super) async fn pull_request_scope<T>(
     state: &GitRoutes,
+    authority: &GitAuthority,
     owner: &str,
-    cwd: String,
+    target: String,
     cancel: ProcessCancellation,
     work: impl Future<Output = Result<T, String>>,
 ) -> Result<T, String> {
-    let authority = state
-        .authority
-        .as_ref()
-        .ok_or("Git execution authority is unavailable")?;
     let _permit = state
         .admission
         .clone()
         .try_acquire_owned()
         .map_err(|_| "Git request capacity exhausted")?;
-    if !Path::new(&cwd).is_absolute() {
-        return Err("Repository root is unavailable".into());
-    }
     let grant = tokio::time::timeout(
         Duration::from_secs(5),
         authority(
             GitAuthorizationRequest {
                 owner: owner.to_owned(),
                 operation: "pull-request-read".into(),
-                body: Map::from_iter([("cwd".into(), Value::String(cwd.clone()))]),
+                body: Map::from_iter([("repository".into(), Value::String(target))]),
             },
             cancel.clone(),
         ),
     )
     .await
     .map_err(|_| "Git authorization timed out")??;
-    let root = grant.root.clone();
-    let valid_root = state
-        .blocking
-        .run(move || {
-            Path::new(&cwd).canonicalize().ok().as_ref() == Some(&root)
-                && root.canonicalize().ok().as_ref() == Some(&root)
-        })
-        .await
-        .unwrap_or(false);
-    if grant.owner != owner || !valid_root || cancel.is_cancelled() {
+    if grant.owner != owner || !grant.root.is_absolute() || cancel.is_cancelled() {
         return Err("Git authority owner/root mismatch".into());
     }
     let context = request_context(state, "pull-request-read".into(), grant, cancel);

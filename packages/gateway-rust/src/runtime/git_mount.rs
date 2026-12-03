@@ -153,7 +153,7 @@ fn gh_slug(part: &str) -> bool {
 }
 
 /// `github.com/<owner>/<repo>`, the only repository spelling the forge session produces.
-fn gh_target(target: &str) -> bool {
+pub(super) fn gh_target(target: &str) -> bool {
     let parts: Vec<&str> = target.split('/').collect();
     matches!(parts.as_slice(), ["github.com", owner, repo] if gh_slug(owner) && gh_slug(repo))
 }
@@ -244,6 +244,7 @@ fn gh_request(
     root: &Path,
     request: GitCommandRequest,
     network: Option<&Arc<network::NetworkGuard>>,
+    scope: &str,
 ) -> Result<ProcessRequest, String> {
     let contacts_github =
         gh_permitted(&request.arguments).ok_or("GitHub command is not authorized")?;
@@ -258,12 +259,7 @@ fn gh_request(
     }
     if contacts_github {
         let guard = network.ok_or("Network operations are not authorized")?;
-        if !guard.permits(
-            &request.owner,
-            root,
-            network::FORGE_OPERATION,
-            &network::forge_destination(),
-        ) {
+        if !guard.permits(&request.owner, root, scope, &network::forge_destination()) {
             return Err("Network access to github.com:443 is not approved for this project".into());
         }
     }
@@ -336,6 +332,82 @@ fn network_command(arguments: &[String]) -> Option<(&'static str, &str)> {
     }
 }
 
+pub(super) fn pull_request_authority(
+    state_dir: PathBuf,
+    network: Arc<network::NetworkGuard>,
+) -> GitAuthority {
+    Arc::new(move |request, cancel| {
+        let state_dir = state_dir.clone();
+        let network = network.clone();
+        Box::pin(async move {
+            let target = request
+                .body
+                .get("repository")
+                .and_then(|v| v.as_str())
+                .filter(|target| gh_target(target))
+                .ok_or("A GitHub repository is required")?;
+            if request.operation != "pull-request-read" || cancel.is_cancelled() {
+                return Err("GitHub pull request read is unavailable".into());
+            }
+            let root = state_dir
+                .canonicalize()
+                .map_err(|_| "GitHub execution directory is unavailable")?;
+            let target = target.to_owned();
+            let scope = network::pr_read_scope(&target);
+            let owner = request.owner.clone();
+            let cwd = root.clone();
+            let command_authority: GitCommandAuthority = Arc::new(move |command, cancel| {
+                let root = cwd.clone();
+                let network = network.clone();
+                let scope = scope.clone();
+                let target = target.clone();
+                let owner = owner.clone();
+                Box::pin(async move {
+                    let args: Vec<_> = command.arguments.iter().map(String::as_str).collect();
+                    use crate::services::github_pull_requests::{DETAIL_FIELDS, LIST_FIELDS};
+                    let matches_target = match args.as_slice() {
+                        [
+                            "pr",
+                            "list",
+                            "--repo",
+                            repo,
+                            "--state",
+                            _,
+                            "--limit",
+                            _,
+                            "--json",
+                            LIST_FIELDS,
+                        ]
+                        | ["pr", "view", _, "--repo", repo, "--json", DETAIL_FIELDS]
+                        | ["pr", "diff", _, "--repo", repo, "--patch"] => *repo == target,
+                        _ => false,
+                    };
+                    if !matches_target
+                        || command.program != "gh"
+                        || command.cwd != root
+                        || command.owner != owner
+                        || cancel.is_cancelled()
+                    {
+                        return Err("GitHub pull request command is not authorized".into());
+                    }
+                    let mut process = gh_request(&root, command, Some(&network), &scope)?;
+                    process.environment.insert(
+                        "GIT_CEILING_DIRECTORIES".into(),
+                        root.to_string_lossy().into_owned(),
+                    );
+                    Ok(process)
+                })
+            });
+            Ok(GitGrant {
+                owner: request.owner,
+                root,
+                command_authority,
+                allow_worktree_reads: false,
+            })
+        })
+    })
+}
+
 fn command_authority(
     root: PathBuf,
     network: Option<Arc<network::NetworkGuard>>,
@@ -345,7 +417,7 @@ fn command_authority(
         let network = network.clone();
         Box::pin(async move {
             if request.program == "gh" && request.cwd == root {
-                return gh_request(&root, request, network.as_ref());
+                return gh_request(&root, request, network.as_ref(), network::FORGE_OPERATION);
             }
             if request.program != "git" || request.cwd != root {
                 return Err("Git command is not authorized for this directory".into());

@@ -485,13 +485,23 @@ esac
 case "$1 $2" in
   "api --hostname") printf '%s' '{"login":"octo-owner"}' ;;
   "pr list") printf '%s' '[{"number":7,"url":"https://github.com/acme/widget/pull/7","title":"Feature","state":"OPEN","baseRefName":"main","headRefName":"feature"}]' ;;
-  "pr view") printf '%s' '{"statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-01-01T00:00:00Z","completedAt":"2026-01-01T00:01:00Z"}]}' ;;
+  "pr view")
+    if [ "$6" = "--json" ] && [ "$7" != "statusCheckRollup" ]; then
+      printf '%s' '{"number":7,"url":"https://github.com/acme/widget/pull/7","title":"Feature","state":"OPEN","body":"Description"}'
+      exit
+    fi
+    printf '%s' '{"statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-01-01T00:00:00Z","completedAt":"2026-01-01T00:01:00Z"}]}' ;;
+  "pr diff") printf '%s' 'fixture patch' ;;
   *) exit 2 ;;
 esac
 "#;
 
 /// Approves the caller's next pending consent request, checking that it names `tool`.
 async fn approve_next_consent(api: &Api, tool: &str) {
+    decide_next_consent(api, tool, "approve", None).await;
+}
+
+async fn decide_next_consent(api: &Api, tool: &str, decision: &str, repository: Option<&str>) {
     for _ in 0..200 {
         let listed: Value = api
             .client
@@ -505,10 +515,16 @@ async fn approve_next_consent(api: &Api, tool: &str) {
             .unwrap();
         if let Some(first) = listed["requests"].as_array().and_then(|r| r.first()) {
             assert_eq!(first["toolName"], tool, "{first}");
+            if let Some(repository) = repository {
+                assert!(
+                    first["summary"].as_str().unwrap().contains(repository),
+                    "{first}"
+                );
+            }
             let decided = api
                 .client
                 .post(format!(
-                    "{}/api/consent/{}/approve",
+                    "{}/api/consent/{}/{decision}",
                     api.base,
                     first["id"].as_str().unwrap()
                 ))
@@ -765,6 +781,70 @@ async fn github_forge_routes_use_the_owner_token_after_network_consent_through_t
         )
         .await;
     assert_ne!(status, 200, "{body}");
+    let (status, body) = api
+        .post(
+            "/api/repos",
+            json!({"name":"widget", "localPath":gateway.directory.join("unavailable"),
+                "githubUrl":"https://github.com/acme/widget.git"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let id = body["repo"]["id"].as_str().unwrap();
+    let path = format!("/api/repos/{id}/pull-requests");
+    let get = |api: &Api, path: String| {
+        let request = api
+            .client
+            .get(format!("{}{path}", api.base))
+            .bearer_auth(&api.token);
+        async move {
+            let response = request.send().await.unwrap();
+            (
+                response.status().as_u16(),
+                response.json::<Value>().await.unwrap(),
+            )
+        }
+    };
+    assert_eq!(get(&other, path.clone()).await.0, 404);
+    let ((status, body), ()) = tokio::join!(
+        get(&api, format!("{path}?state=all&limit=1")),
+        decide_next_consent(
+            &api,
+            "git.forge-pr-read",
+            "approve",
+            Some("github.com/acme/widget")
+        ),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["pullRequests"][0]["number"], 7, "{body}");
+    let (status, body) = get(&api, format!("{path}/7")).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["pullRequest"]["body"], "Description", "{body}");
+    let (status, body) = get(&api, format!("{path}/7/diff")).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body, json!({"patch":"fixture patch","truncated":false}));
+
+    let calls = std::fs::read_to_string(&log).unwrap();
+    let (status, body) = api
+        .post(
+            "/api/repos",
+            json!({"name":"other", "localPath":gateway.directory.join("also-unavailable"),
+                "githubUrl":"https://github.com/acme/other.git"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let id = body["repo"]["id"].as_str().unwrap();
+    let ((status, body), ()) = tokio::join!(
+        get(&api, format!("/api/repos/{id}/pull-requests")),
+        decide_next_consent(
+            &api,
+            "git.forge-pr-read",
+            "reject",
+            Some("github.com/acme/other")
+        ),
+    );
+    assert_eq!(status, 502, "{body}");
+    assert_eq!(body["error"], "GitHub network access was not approved");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), calls);
 }
 
 #[tokio::test]

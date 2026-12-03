@@ -1024,12 +1024,15 @@ impl Application {
                 &auth,
                 Some(git_network.clone()),
             ))
-            .with_network(super::git_network::gate(git_network))
+            .with_network(super::git_network::gate(git_network.clone()))
             .with_user_secrets(Some(crate::services::user_secrets::UserSecretService::new(
                 &secrets_key,
             )));
         let mut pull_requests = crate::routes::pull_requests::PullRequestRoutes::new(auth.clone());
-        pull_requests.reads = Some(crate::routes::git::pull_request_reads(git_routes.clone()));
+        pull_requests.reads = Some(crate::routes::git::pull_request_reads(
+            git_routes.clone(),
+            super::git_mount::pull_request_authority(state_dir.clone(), git_network),
+        ));
         let mut router = Router::new()
             .route("/health", get(application_health))
             .with_state((auth.clone(), health))

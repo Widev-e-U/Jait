@@ -431,31 +431,37 @@ async fn stored_github_token(state: &GitRoutes, owner: &str) -> HandlerResult<Op
         .map_err(|_| Box::new(error_response(500, "Secret storage failed")))
 }
 
-pub(crate) fn pull_request_reads(state: GitRoutes) -> super::pull_requests::PullRequestPort {
+pub(crate) fn pull_request_reads(
+    state: GitRoutes,
+    authority: GitAuthority,
+) -> super::pull_requests::PullRequestPort {
     use super::pull_requests::{PullRequestOperation, PullRequestRequest};
     use crate::services::github_pull_requests::{GitHubPullRequestService, ListState};
     use std::sync::Arc;
 
     Arc::new(move |request: PullRequestRequest, cancel| {
         let state = state.clone();
+        let authority = authority.clone();
         Box::pin(async move {
             let PullRequestRequest {
                 owner,
                 repository,
                 operation,
             } = request;
-            if repository.user_id.as_deref() != Some(&owner) || repository.device_id.is_some() {
-                return Err("Pull requests require a local repository".into());
+            if repository.user_id.as_deref() != Some(&owner) {
+                return Err("Repository not found".into());
             }
             let target = repository
                 .github_url
                 .as_deref()
                 .and_then(github_auth_repository)
                 .ok_or("A github.com repository URL is required")?;
+            let repository_target = target.target();
             execution::pull_request_scope(
                 &state,
+                &authority,
                 &owner,
-                repository.local_path,
+                repository_target.clone(),
                 cancel.clone(),
                 async {
                     let token = stored_github_token(&state, &owner)
@@ -467,7 +473,10 @@ pub(crate) fn pull_request_reads(state: GitRoutes) -> super::pull_requests::Pull
                             .map_err(|error| error.to_string())?,
                     );
                     state
-                        .authorize_network(crate::runtime::git_network::FORGE_OPERATION, vec![])
+                        .authorize_network(
+                            crate::runtime::git_network::PR_READ_OPERATION,
+                            vec![repository_target],
+                        )
                         .await
                         .map_err(|_| "GitHub network access was not approved")?;
                     let result = match operation {

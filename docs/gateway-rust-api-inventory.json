@@ -2168,6 +2168,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_git_routes.rs",
         "packages/gateway-rust/tests/binary_repos.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs",
         "packages/gateway-rust/tests/binary_thread_turns.rs"
@@ -2191,6 +2192,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_git_routes.rs",
         "packages/gateway-rust/tests/binary_repos.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs"
       ],
@@ -2260,6 +2262,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_git_routes.rs",
         "packages/gateway-rust/tests/binary_repos.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs"
       ],
@@ -5967,6 +5970,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_git_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_plans_routes.rs",
         "packages/gateway-rust/tests/binary_project_repository_assignment.rs",
@@ -5994,6 +5998,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_git_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_plans_routes.rs",
         "packages/gateway-rust/tests/binary_project_repository_assignment.rs",
@@ -8297,7 +8302,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1121
+        "line": 1124
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8442,7 +8447,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1034
+        "line": 1037
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -9143,7 +9148,7 @@
       "method": "POST",
       "path": "/chat/completions",
       "file": "packages/gateway-rust/src/routes/git_execution.rs",
-      "line": 2649
+      "line": 2634
     }
   ],
   "clientPathsWithoutNodeRoute": [

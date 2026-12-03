@@ -47,6 +47,15 @@ pub(crate) const PINNED_CONFIG: &[(&str, &str)] = &[
 
 /// Operation name for GitHub API calls made through `gh` (status, auth check, PR checks).
 pub(crate) const FORGE_OPERATION: &str = "forge";
+pub(crate) const PR_READ_OPERATION: &str = "forge-pr-read";
+
+pub(super) fn pr_read_scope(target: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!(
+        "{PR_READ_OPERATION}:{:x}",
+        Sha256::digest(target.as_bytes())
+    )
+}
 
 /// The only forge destination: github.com over https.
 pub(crate) fn forge_destination() -> Destination {
@@ -281,7 +290,21 @@ impl NetworkGuard {
         destination: &Destination,
         cancel: &ProcessCancellation,
     ) -> Result<(), String> {
-        if self.permits(owner, root, operation, destination) {
+        self.authorize_scope(owner, root, operation, destination, cancel, None)
+            .await
+    }
+
+    async fn authorize_scope(
+        &self,
+        owner: &str,
+        root: &Path,
+        operation: &str,
+        destination: &Destination,
+        cancel: &ProcessCancellation,
+        repository: Option<&str>,
+    ) -> Result<(), String> {
+        let scope = repository.map_or_else(|| operation.to_owned(), pr_read_scope);
+        if self.permits(owner, root, &scope, destination) {
             return Ok(());
         }
         let label = format!("{}:{}", destination.host, destination.port);
@@ -289,13 +312,20 @@ impl NetworkGuard {
         preview.insert("operation".into(), json!(operation));
         preview.insert("destination".into(), json!(label));
         preview.insert("project".into(), json!(root.to_string_lossy()));
+        let resource = match repository {
+            Some(target) => {
+                preview.insert("repository".into(), json!(target));
+                target.to_owned()
+            }
+            None => root.display().to_string(),
+        };
         let description = format!("Git {operation} over the network");
         let mut handle = self.consent.request_consent(RequestConsent {
             action_id: format!("git-network:{}", uuidv7()),
             tool_name: format!("git.{operation}"),
             summary: format!(
                 "Allow git {operation} to {label} for {} for the next {} minutes",
-                root.display(),
+                resource,
                 GRANT_TTL.as_secs() / 60
             ),
             preview,
@@ -330,7 +360,7 @@ impl NetworkGuard {
             owner.to_owned(),
             NODE.to_owned(),
             root.to_path_buf(),
-            operation.to_owned(),
+            scope,
             destination.host.clone(),
             destination.port,
             Instant::now() + GRANT_TTL,
@@ -362,6 +392,24 @@ pub fn gate(guard: Arc<NetworkGuard>) -> NetworkGate {
                             FORGE_OPERATION,
                             &forge_destination(),
                             &cancel,
+                        )
+                        .await;
+                }
+                if request.operation == PR_READ_OPERATION {
+                    let [target] = request.remotes.as_slice() else {
+                        return Err("A GitHub repository is required".into());
+                    };
+                    if !super::git_mount::gh_target(target) {
+                        return Err("A GitHub repository is required".into());
+                    }
+                    return guard
+                        .authorize_scope(
+                            &request.owner,
+                            &request.root,
+                            PR_READ_OPERATION,
+                            &forge_destination(),
+                            &cancel,
+                            Some(target),
                         )
                         .await;
                 }

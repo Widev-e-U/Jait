@@ -3,6 +3,36 @@
   "http": [
     {
       "method": "GET",
+      "path": "/api/repos/:id/pull-requests",
+      "tests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/repos/:id/pull-requests/:number",
+      "tests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/repos/:id/pull-requests/:number/diff",
+      "tests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/security/checks/:id",
       "tests": [
         {

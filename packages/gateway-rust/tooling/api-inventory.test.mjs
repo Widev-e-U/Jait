@@ -43,16 +43,19 @@ test('inventory does not turn path references into tested parity claims', () => 
   assert.ok(inventory.clientCandidates.every((candidate) => !('status' in candidate)));
 });
 
-test('store and scoped pull request routes retain their incomplete or fail-closed status', () => {
+test('pull request reads have binary evidence and store and pull request mutations fail closed', () => {
   const { http } = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   for (const [prefix, expected] of [['/api/store/', 5], ['/api/repos/:id/pull-requests', 8]]) {
     const routes = http.filter((route) => route.path.startsWith(prefix));
     assert.equal(routes.length, expected, prefix);
     for (const route of routes) {
-      const partialRead = prefix.includes('pull-requests') && route.method === 'GET';
-      assert.equal(route.status, partialRead ? 'mounted-incomplete' : 'mounted-fail-closed', route.path);
-      assert.equal(route.rustStatus, 'missing', route.path);
-      assert.deepEqual(route.binaryTests, []);
+      const supportedRead = prefix.includes('pull-requests') && route.method === 'GET';
+      assert.equal(route.status, supportedRead ? 'native-tested' : 'mounted-fail-closed', route.path);
+      assert.equal(route.rustStatus, supportedRead ? 'native-tested' : 'missing', route.path);
+      assert.deepEqual(route.binaryTests, supportedRead ? [{
+        file: 'tests/binary_git_routes.rs',
+        name: 'github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary',
+      }] : []);
     }
   }
 });

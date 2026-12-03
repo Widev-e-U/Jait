@@ -331,8 +331,6 @@ const INCOMPLETE_ROUTES = new Set([
   'POST /api/agent-control/halt',
   // Local stacked commits work; the commit_push_pr action still returns 501.
   'POST /api/git/run-stacked-action',
-  // Reads require a local active project root. Node also reads PRs for other owned repository records.
-  'GET /api/repos/{}/pull-requests', 'GET /api/repos/{}/pull-requests/{}', 'GET /api/repos/{}/pull-requests/{}/diff',
   // Plan dispatch handles one tool-free task. Dependency graphs, workspaces and verification remain missing.
   'POST /api/plans/{}/runs', 'POST /api/plan-runs/{}/resume',
   // The persisted views omit live workflow consent requests.
