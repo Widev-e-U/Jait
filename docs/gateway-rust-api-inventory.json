@@ -1094,10 +1094,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/agent_github_apps.rs",
-        "line": 59
+        "line": 61
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_github_app_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -1111,10 +1113,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/agent_github_apps.rs",
-        "line": 59
+        "line": 61
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_github_app_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -1128,7 +1132,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/agent_github_apps.rs",
-        "line": 66
+        "line": 68
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -1145,10 +1149,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/agent_github_apps.rs",
-        "line": 60
+        "line": 62
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_github_app_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -1162,10 +1168,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/agent_github_apps.rs",
-        "line": 60
+        "line": 62
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_github_app_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -1179,7 +1187,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/agent_github_apps.rs",
-        "line": 65
+        "line": 67
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -1196,7 +1204,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/agent_github_apps.rs",
-        "line": 64
+        "line": 66
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -1213,7 +1221,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/agent_github_apps.rs",
-        "line": 72
+        "line": 74
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -1230,7 +1238,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/agent_github_apps.rs",
-        "line": 71
+        "line": 73
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -1346,6 +1354,7 @@
         "packages/gateway-rust/tests/binary_code_graph.rs",
         "packages/gateway-rust/tests/binary_git_commit_message.rs",
         "packages/gateway-rust/tests/binary_git_routes.rs",
+        "packages/gateway-rust/tests/binary_github_app_routes.rs",
         "packages/gateway-rust/tests/binary_jobs_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_mobile_routes.rs",
@@ -1489,6 +1498,7 @@
         "packages/gateway-rust/tests/binary_filesystem_routes.rs",
         "packages/gateway-rust/tests/binary_git_commit_message.rs",
         "packages/gateway-rust/tests/binary_git_routes.rs",
+        "packages/gateway-rust/tests/binary_github_app_routes.rs",
         "packages/gateway-rust/tests/binary_jobs_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_mobile.rs",
@@ -3350,10 +3360,11 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/agent_github_apps.rs",
-        "line": 58
+        "line": 60
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_github_app_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs"
       ],
       "inProcessTests": [
@@ -3371,7 +3382,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/agent_github_apps.rs",
-        "line": 73
+        "line": 75
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -3388,10 +3399,11 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/agent_github_apps.rs",
-        "line": 74
+        "line": 76
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_github_app_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs"
       ],
       "inProcessTests": [
@@ -8697,7 +8709,7 @@
       "method": "POST",
       "path": "/api/agents/{}/github-app/installation-url",
       "file": "packages/gateway-rust/src/routes/agent_github_apps.rs",
-      "line": 67
+      "line": 69
     },
     {
       "method": "GET|PATCH|DELETE",

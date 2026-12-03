@@ -3,6 +3,56 @@
   "http": [
     {
       "method": "DELETE",
+      "path": "/api/agents/:agentId/github-app",
+      "tests": [
+        {
+          "file": "tests/binary_github_app_routes.rs",
+          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/agents/:agentId/github-app",
+      "tests": [
+        {
+          "file": "tests/binary_github_app_routes.rs",
+          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/agents/:agentId/github-app/intake",
+      "tests": [
+        {
+          "file": "tests/binary_github_app_routes.rs",
+          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/github-apps",
+      "tests": [
+        {
+          "file": "tests/binary_github_app_routes.rs",
+          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/agents/:agentId/github-app/intake",
+      "tests": [
+        {
+          "file": "tests/binary_github_app_routes.rs",
+          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
       "path": "/api/email/accounts/:id",
       "tests": [
         {

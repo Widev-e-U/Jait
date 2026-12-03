@@ -1,5 +1,5 @@
 //! Observe-only GitHub intake storage. The host authenticates tenant operations
-//! and verifies webhook signatures before invoking this unmounted adapter.
+//! and verifies webhook signatures before passing in a delivery.
 //! SQLite schema and unique indexes must be installed by gateway migrations.
 use crate::{
     db::{
@@ -183,13 +183,36 @@ fn receive(db: &Connection, input: &Value) -> Result<(), OperationError> {
 /// Adapter supplies bounded DB admission; only connect it to authenticated routes
 /// and verified webhook dispatch. A cancelled admitted SQL job may still commit.
 pub fn github_intake_port(db: DatabaseWorker) -> GithubIntakePort {
+    intake_port(db, false)
+}
+
+/// The HTTP settings routes only operate on a current, owned persona.
+pub fn persona_github_intake_port(db: DatabaseWorker) -> GithubIntakePort {
+    intake_port(db, true)
+}
+
+pub(crate) fn persona_exists(db: &Connection, user: &str, agent: &str) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM persona_agents WHERE id=?1 AND user_id=?2)",
+        params![agent, user],
+        |row| row.get(0),
+    )
+}
+
+fn intake_port(db: DatabaseWorker, check_persona: bool) -> GithubIntakePort {
     Arc::new(move |operation| {
         let db = db.clone();
         Box::pin(async move {
             db.run(move |connection| match operation {
                 GithubIntakeOperation::Get { user, agent } => get(connection, &user, &agent),
                 GithubIntakeOperation::Save { user, agent, rules } => {
-                    save(connection, &user, &agent, &rules)?;
+                    let transaction =
+                        Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+                    if check_persona && !persona_exists(&transaction, &user, &agent)? {
+                        return Err(invalid("agent_not_found"));
+                    }
+                    save(&transaction, &user, &agent, &rules)?;
+                    transaction.commit()?;
                     Ok(Value::Null)
                 }
                 GithubIntakeOperation::Receive { event } => {

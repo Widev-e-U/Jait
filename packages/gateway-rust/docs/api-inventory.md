@@ -7,14 +7,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 471,
-  "mounted-fail-closed": 84,
-  "native-tested": 337,
+  "mounted-fail-closed": 79,
+  "native-tested": 342,
   "missing": 30,
   "mounted-incomplete": 20,
-  "nativeRouteReferencePct": 71.5,
-  "nativeTested": 463,
+  "nativeRouteReferencePct": 72.6,
+  "nativeTested": 468,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 70.9,
+  "nativeTestedPct": 71.67,
   "wsTotal": 148,
   "wsUpgrades": 6,
   "wsInbound": 45,
@@ -29,9 +29,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 27,
   "httpRustStatus": {
-    "native-tested": 337,
+    "native-tested": 342,
     "native-untested": 0,
-    "missing": 134
+    "missing": 129
   },
   "wsRustStatus": {
     "native-tested": 119,
@@ -54,7 +54,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | ALL | `/api/dev-proxy/:port/*` | missing | mounted-fail-closed |  | server.ts |
 | ALL | `/preview/:previewToken/proxy/:port` | missing | mounted-fail-closed |  | server.ts |
 | ALL | `/preview/:previewToken/proxy/:port/*` | missing | mounted-fail-closed |  | server.ts |
-| DELETE | `/api/agents/:agentId/github-app` | missing | mounted-fail-closed |  | routes/agent-github-apps.ts |
+| DELETE | `/api/agents/:agentId/github-app` | native-tested | native-tested | `tests/binary_github_app_routes.rs::github_app_connections_and_intake_are_persisted_and_owner_scoped` | routes/agent-github-apps.ts |
 | DELETE | `/api/assistants/profiles/:id` | native-tested | native-tested | `tests/binary_assistant_profiles.rs::assistant_profiles_are_persistent_and_owner_scoped`, `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/assistant-profiles.ts |
 | DELETE | `/api/auth/settings/archive` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | DELETE | `/api/calendar/accounts/:id` | native-tested | native-tested | `tests/binary_calendar_routes.rs::calendar_routes_through_the_binary` | routes/calendar.ts |
@@ -88,8 +88,8 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | DELETE | `/mcp` | native-tested | native-tested | `tests/binary_misc_routes.rs::mcp_event_streams_route_requests_only_to_the_open_owner_connection` | routes/mcp-server.ts |
 | GET | `/` | native-tested | native-tested | `tests/binary_web_ui.rs::composed_binary_serves_the_built_ui_and_keeps_api_paths_json` | server.ts |
 | GET | `/api/agent-control` | native-tested | native-tested | `tests/binary_misc_routes.rs::agent_control_reports_unavailable_stop_and_isolates_owners` | routes/agent-control.ts |
-| GET | `/api/agents/:agentId/github-app` | missing | mounted-fail-closed |  | routes/agent-github-apps.ts |
-| GET | `/api/agents/:agentId/github-app/intake` | missing | mounted-fail-closed |  | routes/agent-github-apps.ts |
+| GET | `/api/agents/:agentId/github-app` | native-tested | native-tested | `tests/binary_github_app_routes.rs::github_app_connections_and_intake_are_persisted_and_owner_scoped` | routes/agent-github-apps.ts |
+| GET | `/api/agents/:agentId/github-app/intake` | native-tested | native-tested | `tests/binary_github_app_routes.rs::github_app_connections_and_intake_are_persisted_and_owner_scoped` | routes/agent-github-apps.ts |
 | GET | `/api/architecture` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/architecture.ts |
 | GET | `/api/assistants/profiles` | native-tested | native-tested | `tests/binary_assistant_profiles.rs::assistant_profiles_are_persistent_and_owner_scoped`, `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/assistant-profiles.ts |
 | GET | `/api/assistants/profiles/:id` | native-tested | native-tested | `tests/binary_assistant_profiles.rs::assistant_profiles_are_persistent_and_owner_scoped`, `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/assistant-profiles.ts |
@@ -129,7 +129,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/filesystem/browse` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/filesystem.ts |
 | GET | `/api/filesystem/nodes` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/filesystem.ts |
 | GET | `/api/filesystem/roots` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/filesystem.ts |
-| GET | `/api/github-apps` | missing | mounted-fail-closed |  | routes/agent-github-apps.ts |
+| GET | `/api/github-apps` | native-tested | native-tested | `tests/binary_github_app_routes.rs::github_app_connections_and_intake_are_persisted_and_owner_scoped` | routes/agent-github-apps.ts |
 | GET | `/api/github/apps/callback` | missing | mounted-fail-closed |  | routes/agent-github-apps.ts |
 | GET | `/api/jobs` | native-tested | native-tested | `tests/binary_jobs_routes.rs::jobs_routes_through_the_binary` | routes/jobs.ts |
 | GET | `/api/jobs/:id` | native-tested | native-tested | `tests/binary_jobs_routes.rs::jobs_routes_through_the_binary` | routes/jobs.ts |
@@ -508,7 +508,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/mcp` | native-tested | native-tested | `tests/binary_misc_routes.rs::streamable_mcp_routes_advertise_the_same_server_metadata` | routes/mcp-server.ts |
 | POST | `/mcp/messages` | native-tested | native-tested | `tests/binary_misc_routes.rs::mcp_event_streams_route_requests_only_to_the_open_owner_connection` | routes/mcp-server.ts |
 | POST | `/mcp/sse` | native-tested | native-tested | `tests/binary_misc_routes.rs::streamable_mcp_routes_advertise_the_same_server_metadata` | routes/mcp-server.ts |
-| PUT | `/api/agents/:agentId/github-app/intake` | missing | mounted-fail-closed |  | routes/agent-github-apps.ts |
+| PUT | `/api/agents/:agentId/github-app/intake` | native-tested | native-tested | `tests/binary_github_app_routes.rs::github_app_connections_and_intake_are_persisted_and_owner_scoped` | routes/agent-github-apps.ts |
 | PUT | `/api/architecture` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary`, `tests/binary_architecture.rs::architecture_refuses_linked_storage_outside_project` | routes/architecture.ts |
 | PUT | `/api/meeting-recordings/jobs/:id/audio` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary` | routes/meeting-recordings.ts |
 | PUT | `/api/meeting-recordings/settings` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_settings_and_live_preview_through_the_binary` | routes/meeting-recordings.ts |

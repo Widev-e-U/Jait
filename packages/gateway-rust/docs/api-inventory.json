@@ -1,14 +1,14 @@
 {
   "summary": {
     "httpTotal": 471,
-    "mounted-fail-closed": 84,
-    "native-tested": 337,
+    "mounted-fail-closed": 79,
+    "native-tested": 342,
     "missing": 30,
     "mounted-incomplete": 20,
-    "nativeRouteReferencePct": 71.5,
-    "nativeTested": 463,
+    "nativeRouteReferencePct": 72.6,
+    "nativeTested": 468,
     "nativeTestedDenominator": 653,
-    "nativeTestedPct": 70.9,
+    "nativeTestedPct": 71.67,
     "wsTotal": 148,
     "wsUpgrades": 6,
     "wsInbound": 45,
@@ -23,9 +23,9 @@
     "backgroundServices": 34,
     "backgroundServicesMissing": 27,
     "httpRustStatus": {
-      "native-tested": 337,
+      "native-tested": 342,
       "native-untested": 0,
-      "missing": 134
+      "missing": 129
     },
     "wsRustStatus": {
       "native-tested": 119,
@@ -93,11 +93,16 @@
       "nodeFiles": [
         "routes/agent-github-apps.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_github_app_routes.rs",
+          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "DELETE",
@@ -632,11 +637,16 @@
       "nodeFiles": [
         "routes/agent-github-apps.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_github_app_routes.rs",
+          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -644,11 +654,16 @@
       "nodeFiles": [
         "routes/agent-github-apps.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_github_app_routes.rs",
+          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -1313,11 +1328,16 @@
       "nodeFiles": [
         "routes/agent-github-apps.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_github_app_routes.rs",
+          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -7272,11 +7292,16 @@
       "nodeFiles": [
         "routes/agent-github-apps.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_github_app_routes.rs",
+          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "PUT",

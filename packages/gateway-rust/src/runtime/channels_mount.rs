@@ -257,29 +257,69 @@ pub fn email_routes(
     })
 }
 
-/// GitHub App credentials, signed state and installation effects have no native host yet.
-/// The listing is empty, every agent is unknown and every other operation is refused,
-/// so a webhook can never be verified against a secret and is rejected.
+/// Persisted GitHub connection and intake settings. Network operations and
+/// unauthenticated callbacks require a separate host with effect authority.
 pub fn github_app_routes(
     auth: &crate::routes::auth::AuthState,
+    secrets_key: &str,
 ) -> crate::routes::agent_github_apps::GithubAppRoutes {
-    use crate::{services::agent_github_port::GithubOperation as Op, tools::core_io::HostError};
-    crate::routes::agent_github_apps::GithubAppRoutes {
-        auth: auth.clone(),
-        port: std::sync::Arc::new(|op| {
-            Box::pin(async move {
-                match op {
-                    Op::List(_) => Ok(serde_json::json!([])),
-                    Op::PublicBaseUrl => Ok(serde_json::json!("")),
-                    _ => Err(HostError::Error(
-                        "GitHub Apps are not available in the Rust gateway yet".to_string(),
-                    )),
-                }
-            })
+    use crate::{
+        routes::agent_github_apps::GithubAppRoutes,
+        services::{
+            agent_github_apps::AgentGithubAppService,
+            agent_github_port::{GithubHost, GithubOperation as Op, NativeGithubPort},
+            github_intake::{persona_exists, persona_github_intake_port},
+            user_secrets::UserSecretService,
+        },
+        time::default_clock,
+        tools::core_io::HostError,
+    };
+    use std::{num::NonZeroU16, sync::Arc};
+
+    const UNAVAILABLE: &str = "GitHub App effects are not available in the Rust gateway yet";
+    let worker = auth.worker();
+    let service = AgentGithubAppService::new(
+        Some(UserSecretService::new(secrets_key)),
+        Some(secrets_key.to_owned()),
+        default_clock(),
+    )
+    .with_public_url(None, std::env::var("JAIT_PUBLIC_URL").ok());
+    let host = GithubHost {
+        initialize: Arc::new(|| Box::pin(async { Ok(()) })),
+        current_agent: Arc::new(|_, _| {
+            Box::pin(async { Err(HostError::Error(UNAVAILABLE.into())) })
         }),
-        agent_exists: Some(std::sync::Arc::new(|_, _| false)),
+        effect: Arc::new(|_| Box::pin(async { Err(UNAVAILABLE.into()) })),
+    };
+    let local = NativeGithubPort::new(
+        Arc::new(service),
+        worker.clone(),
+        host,
+        NonZeroU16::new(8).unwrap(),
+    )
+    .port();
+    GithubAppRoutes {
+        auth: auth.clone(),
+        port: Arc::new(move |op| match op {
+            Op::List(_)
+            | Op::PublicBaseUrl
+            | Op::Get(..)
+            | Op::WebhookSecret(..)
+            | Op::Disconnect(..) => local(op),
+            _ => Box::pin(async { Err(HostError::Error(UNAVAILABLE.into())) }),
+        }),
+        agent_exists: Some(Arc::new(move |user, agent| {
+            let worker = worker.clone();
+            Box::pin(async move {
+                worker
+                    .run(move |db| Ok(persona_exists(db, &user, &agent)?))
+                    .await
+                    .map_err(|error| HostError::Error(error.to_string()))
+            })
+        })),
+        stateful_installation: false,
         on_webhook: None,
-        intake: None,
+        intake: Some(persona_github_intake_port(auth.worker())),
     }
 }
 

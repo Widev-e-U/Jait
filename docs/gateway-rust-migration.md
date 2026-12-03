@@ -1,5 +1,16 @@
 # Gateway migration to Rust
 
+## Local GitHub App settings — 2026-12-03
+
+The candidate reads saved connections and observe-only intake rules from the
+shared database. It verifies persona ownership before serving agent-specific
+reads or saving rules. Disconnect removes the signed-in user's connection and
+credentials even after the persona has been deleted. The composed binary test
+checks legacy rows, tenant isolation, credential redaction and restart durability.
+The web client uses the installation capability header to select the stateful
+flow. The candidate omits it while installation, callbacks and delivery remain
+unavailable.
+
 ## Plan-run integration inspection — 2026-12-03
 
 The candidate reads a saved run's review branch, commit and file summary from

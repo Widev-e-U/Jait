@@ -1154,7 +1154,7 @@ impl Application {
                 )
                 .router(),
             )
-            .merge(super::channels_mount::github_app_routes(&auth).router())
+            .merge(super::channels_mount::github_app_routes(&auth, &secrets_key).router())
             .merge({
                 // Other agent runtimes remain unavailable, so halt still reports a partial stop.
                 let mut routes = crate::routes::agent_control::AgentControlRoutes::new(auth.clone());

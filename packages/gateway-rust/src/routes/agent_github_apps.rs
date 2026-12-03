@@ -23,7 +23,8 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 use subtle::ConstantTimeEq;
 
-pub type AgentExists = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
+pub type AgentExists =
+    Arc<dyn Fn(String, String) -> BoxFuture<'static, Result<bool, HostError>> + Send + Sync>;
 pub type WebhookSink =
     Arc<dyn Fn(Value) -> BoxFuture<'static, Result<(), HostError>> + Send + Sync>;
 #[derive(Debug)]
@@ -49,6 +50,7 @@ pub struct GithubAppRoutes {
     pub auth: AuthState,
     pub port: GithubPort,
     pub agent_exists: Option<AgentExists>,
+    pub stateful_installation: bool,
     pub on_webhook: Option<WebhookSink>,
     pub intake: Option<GithubIntakePort>,
 }
@@ -475,12 +477,13 @@ async fn handle(State(state): State<GithubAppRoutes>, request: Request) -> Respo
     };
     let action = parts.get(5).copied().unwrap_or("");
     if method != Method::DELETE
-        && state
-            .agent_exists
-            .as_ref()
-            .is_some_and(|f| !f(&user, &agent))
+        && let Some(exists) = &state.agent_exists
     {
-        return response(404, json!({"detail":"agent_not_found"}));
+        match exists(user.clone(), agent.clone()).await {
+            Ok(true) => {}
+            Ok(false) => return response(404, json!({"detail":"agent_not_found"})),
+            Err(error) => return failure(error),
+        }
     }
     if action == "intake" {
         let Some(intake) = &state.intake else {
@@ -519,14 +522,16 @@ async fn handle(State(state): State<GithubAppRoutes>, request: Request) -> Respo
                 json!({"connection":connection,"webhookSecretAvailable":truthy(&secret)}),
             );
             // Capability discovery is read-only; issuance requires an authenticated POST.
-            result.headers_mut().insert(
-                "x-jait-github-installation-flow",
-                "stateful".parse().unwrap(),
-            );
-            result.headers_mut().insert(
-                "access-control-expose-headers",
-                "x-jait-github-installation-flow".parse().unwrap(),
-            );
+            if state.stateful_installation {
+                result.headers_mut().insert(
+                    "x-jait-github-installation-flow",
+                    "stateful".parse().unwrap(),
+                );
+                result.headers_mut().insert(
+                    "access-control-expose-headers",
+                    "x-jait-github-installation-flow".parse().unwrap(),
+                );
+            }
             result
                 .headers_mut()
                 .insert("cache-control", "no-store".parse().unwrap());
@@ -643,11 +648,14 @@ mod intake_tests {
             };
             Box::pin(async move { Ok(result) })
         });
-        let exists: AgentExists = Arc::new(|user, agent| user == "owner" && agent == "owned");
+        let exists: AgentExists = Arc::new(|user, agent| {
+            Box::pin(async move { Ok(user == "owner" && agent == "owned") })
+        });
         let state = GithubAppRoutes {
             auth,
             port,
             agent_exists: Some(exists),
+            stateful_installation: true,
             on_webhook: None,
             intake: Some(intake),
         };
@@ -778,11 +786,14 @@ mod intake_tests {
                 })
             })
         });
-        let exists: AgentExists = Arc::new(|user, agent| user == "owner" && agent == "owned");
+        let exists: AgentExists = Arc::new(|user, agent| {
+            Box::pin(async move { Ok(user == "owner" && agent == "owned") })
+        });
         let app = GithubAppRoutes {
             auth,
             port,
             agent_exists: Some(exists),
+            stateful_installation: true,
             on_webhook: None,
             intake: Some(github_intake_port(worker.clone())),
         }
@@ -937,6 +948,7 @@ mod intake_tests {
             auth,
             port,
             agent_exists: None,
+            stateful_installation: true,
             on_webhook: None,
             intake: Some(intake),
         };

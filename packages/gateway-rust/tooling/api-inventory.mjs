@@ -280,9 +280,14 @@ const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/termina
 // yet). They are served and are NOT counted native.
 // main.rs denies all store operations at the host consent authority.
 // preview_proxy.rs: production passes empty port registries, so every proxied request is refused.
-const FAIL_CLOSED = new Set(['routes/store.rs', 'routes/channels.rs', 'routes/hooks.rs', 'routes/agent_github_apps.rs', 'routes/preview.rs', 'routes/security_workbench.rs', 'routes/browser_devtools.rs', 'routes/preview_proxy.rs']);
+const FAIL_CLOSED = new Set(['routes/store.rs', 'routes/channels.rs', 'routes/hooks.rs', 'routes/preview.rs', 'routes/security_workbench.rs', 'routes/browser_devtools.rs', 'routes/preview_proxy.rs']);
 // Individual routes inside an otherwise native file whose effect the production authority refuses.
 const FAIL_CLOSED_ROUTES = new Set([
+  // The composed GitHub App port exposes local settings only.
+  'GET /api/github/apps/callback', 'POST /api/github/apps/webhook',
+  'POST /api/agents/{}/github-app/setup', 'POST /api/agents/{}/github-app/manual',
+  'POST /api/agents/{}/github-app/installation', 'POST /api/agents/{}/github-app/installation-url',
+  'POST /api/agents/{}/github-app/verify', 'POST /api/agents/{}/github-app/test',
   // Adding a manual mailbox requires the unavailable native IMAP/SMTP host.
   'POST /api/email/accounts',
   // The composed skill installer refuses installation and the update backend is read-only.
