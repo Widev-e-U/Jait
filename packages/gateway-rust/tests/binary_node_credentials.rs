@@ -1485,6 +1485,85 @@ async fn outbound_primary_link_serves_granted_filesystem_and_shuts_down() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn outbound_primary_link_enrolls_against_a_composed_rust_gateway() {
+    use jait_gateway::services::primary_link::credential_path;
+
+    let primary = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+    let owner = client
+        .post(format!("{}/api/auth/register", primary.base))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = owner["access_token"].as_str().unwrap();
+    let mut observer = node_ws_connect(&primary.base, Some(token)).await;
+    assert_eq!(
+        node_ws_read(&mut observer).await["payload"]["authenticated"],
+        true
+    );
+
+    let state = primary.directory.join("enrollment-state");
+    let path = credential_path(&state, &primary.base);
+    assert!(!path.exists());
+    let _remote = Remote(
+        Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+            .env_clear()
+            .env("HOME", &primary.directory)
+            .env("JAIT_STATE_DIR", &state)
+            .env("JAIT_PRIMARY_GATEWAY", &primary.base)
+            .env("JAIT_PRIMARY_TOKEN", token)
+            .env("JAIT_NODE_NAME", "Enrollment Fixture")
+            .current_dir(&primary.directory)
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap(),
+    );
+    let registration = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let message = node_ws_read(&mut observer).await;
+            if message["type"] == "fs.node-registered" {
+                break message;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let pairing = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            match std::fs::read_to_string(&path) {
+                Ok(contents) => break serde_json::from_str::<Value>(&contents).unwrap(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Err(error) => panic!("could not read persisted pairing: {error}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let id = pairing["nodeId"].as_str().unwrap();
+    assert_eq!(registration["payload"]["nodeId"], id);
+    let credential = pairing["credential"].as_str().unwrap();
+    assert!(credential.starts_with("jait-node-"));
+    let mut paired = node_ws_connect(&primary.base, Some(credential)).await;
+    assert_eq!(
+        node_ws_read(&mut paired).await["payload"]["authenticated"],
+        true
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn outbound_primary_link_reconnects_with_saved_credential_after_registration() {
     use futures_util::{SinkExt, StreamExt};
     use jait_gateway::services::primary_link::credential_path;
