@@ -22,7 +22,11 @@ import { websocketUpgrades } from './ws-upgrade-inventory.mjs';
 const WS_TEMPLATE_HELPERS = { thread: 'broadcastThreadEvent', plan: 'broadcastPlanEvent', repo: 'broadcastRepoEvent' };
 // Upstream protocols, not gateway frames. messenger-service.ts speaks Matrix and never reaches a socket. The voice
 // assistant sends these OpenAI Realtime frames over its upstream socket (openaiWs.send); its client frames still count.
-const WS_UPSTREAM_SOURCES = new Set(['services/messenger-service.ts']);
+// Mobile push sends notification payloads to Firebase Cloud Messaging. The paired node's primary link
+// sends to the hub. Its frames are already inventoried from the hub's inbound dispatch.
+const WS_UPSTREAM_SOURCES = new Set([
+  'services/messenger-service.ts', 'services/mobile-push.ts', 'services/primary-link.ts',
+]);
 const WS_UPSTREAM_TYPES = new Set([
   'conversation.item.create', 'input_audio_buffer.append', 'input_audio_buffer.clear', 'input_audio_buffer.commit',
   'response.cancel', 'response.create', 'session.update',
@@ -432,13 +436,23 @@ const wsClientFiles = WS_CLIENT_ROOTS.flatMap((root) => {
     .map((file) => ({ path: relative(join(pkgs, '..'), file), text: readFileSync(file, 'utf8') }));
 });
 wsClientFiles.push({ path: WS_CLIENT_EVENT_TYPES, text: readFileSync(join(pkgs, '..', WS_CLIENT_EVENT_TYPES), 'utf8') });
+const RUST_PRIMARY_LINK_SOURCES = new Set([join('runtime', 'primary_link.rs'), join('services', 'primary_link.rs')]);
 const wsEntries = websocketInventory(
   readFileSync(join(nodeSrc, 'ws.ts'), 'utf8'),
   nodeSources,
   {
     ws: [join(rustSrc, 'ws.rs'), ...walk(join(rustSrc, 'ws'), ['.rs'])]
       .map((file) => readFileSync(file, 'utf8')).join('\n'),
-    all: walk(rustSrc, ['.rs']).map((f) => readFileSync(f, 'utf8')).join('\n'),
+    // These modules implement the paired node's side of the connection to a primary gateway.
+    all: walk(rustSrc, ['.rs'])
+      .filter((file) => !RUST_PRIMARY_LINK_SOURCES.has(relative(rustSrc, file)))
+      .map((file) => {
+        const source = readFileSync(file, 'utf8');
+        // The Messenger service calls a request port with this action. The socket bridge must supply its own sender.
+        return relative(rustSrc, file) === join('services', 'messenger_service.rs')
+          ? source.replaceAll('"messenger.request"', '')
+          : source;
+      }).join('\n'),
   },
   wsClientFiles,
 );

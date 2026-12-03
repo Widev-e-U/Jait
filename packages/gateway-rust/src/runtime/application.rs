@@ -2487,6 +2487,22 @@ mod ownership_tests {
                 .unwrap();
             serde_json::from_slice(&frame.payload).unwrap()
         }
+        // The consent queue publishes independently of the attention and wait bridge.
+        async fn next_transition(
+            stream: &mut tokio::net::TcpStream,
+            consent_type: &str,
+            attention_type: &str,
+        ) -> [serde_json::Value; 3] {
+            let expected = [consent_type, attention_type, "session-wait.updated"];
+            let mut frames = [next(stream).await, next(stream).await, next(stream).await];
+            frames.sort_by_key(|frame| expected.iter().position(|kind| frame["type"] == *kind));
+            assert_eq!(
+                frames.each_ref().map(|frame| frame["type"].as_str()),
+                expected.map(Some)
+            );
+            frames
+        }
+
         async fn send(stream: &mut tokio::net::TcpStream, text: &str) {
             write_client_frame(stream, OpCode::Text, text.as_bytes(), [1, 2, 3, 4])
                 .await
@@ -2599,10 +2615,20 @@ mod ownership_tests {
                 timeout_ms: None,
             })
             .unwrap();
-        let required = next(&mut stream).await;
-        assert_eq!(required["type"], "consent.required");
+        let [required, raised, wait] =
+            next_transition(&mut stream, "consent.required", "attention.raised").await;
         let request_id = required["payload"]["id"].as_str().unwrap().to_owned();
         assert_eq!(required["payload"]["toolName"], "terminal.run");
+        assert_eq!(raised["payload"]["requestId"], request_id);
+        assert_eq!(raised["sessionId"], session_id);
+        assert_eq!(wait["sessionId"], session_id);
+        assert_eq!(
+            wait["payload"],
+            serde_json::json!({"sessionId": session_id, "waits": [{
+                "key": format!("consent:{request_id}"), "kind": "consent", "sessionId": session_id,
+                "label": "Waiting for approval", "detail": "terminal.run", "blocking": true,
+            }]}),
+        );
         send(
             &mut stream,
             r#"{"type":"resource.subscribe","payload":{"resource":"root:/pending-consents"}}"#,
@@ -2617,8 +2643,15 @@ mod ownership_tests {
         );
 
         assert!(consent.approve(&request_id, None, None).unwrap());
-        let resolved = next(&mut stream).await;
-        assert_eq!(resolved["type"], "consent.resolved");
+        let [_, cleared, wait] =
+            next_transition(&mut stream, "consent.resolved", "attention.cleared").await;
+        assert_eq!(cleared["payload"]["requestId"], request_id);
+        assert_eq!(cleared["payload"]["reason"], "answered");
+        assert_eq!(wait["sessionId"], session_id);
+        assert_eq!(
+            wait["payload"],
+            serde_json::json!({"sessionId": session_id, "waits": []})
+        );
         send(
             &mut stream,
             r#"{"type":"resource.subscribe","payload":{"resource":"root:/pending-consents"}}"#,

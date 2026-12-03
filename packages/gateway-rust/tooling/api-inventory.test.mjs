@@ -21,7 +21,10 @@ test('inventory does not turn path references into tested parity claims', () => 
   assert.equal(summary.nativeTestedDenominator, inventory.http.length + inventory.ws.length + inventory.services.length);
   assert.equal(summary.nativeTestedPct, +(100 * summary.nativeTested / summary.nativeTestedDenominator).toFixed(2));
   assert.ok([...inventory.http, ...inventory.ws, ...inventory.services].every((entry) => Array.isArray(entry.binaryTests)));
-  assert.ok(inventory.http.some((route) => route.status === 'native-untested' && route.testPathReference));
+  assert.ok(inventory.http.some((route) => route.status !== 'native-tested' && route.testPathReference && route.binaryTests.length === 0));
+  for (const prefix of ['/api/git', '/api/project']) {
+    assert.ok(!inventory.http.some((route) => route.clientOnly && route.path === prefix), `wildcard prefix ${prefix}`);
+  }
   assert.ok(inventory.http.filter((route) => route.status === 'native-tested').every((route) => route.binaryTests.length > 0));
   assert.ok(inventory.http.some((route) => route.status === 'mounted-fail-closed'));
   assert.equal(inventory.http.find((route) => route.method === 'GET' && route.path === '/api/environment/snapshot')?.status, 'native-tested');

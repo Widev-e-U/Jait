@@ -6,6 +6,8 @@ import { enclosingName } from './services-inventory.mjs';
 export function clientPathCandidates(source) {
   const paths = new Set();
   for (const match of source.matchAll(/\/api\/(?:\$\{[^}]*\}|[A-Za-z0-9_.\-/:%?=&])+/g)) {
+    // A wildcard prefix in prose does not name a concrete endpoint.
+    if (match[0].endsWith("/") && source[match.index + match[0].length] === "*") continue;
     const path = match[0].replace(/\$\{[^}]*\}/g, "{}")
       .split("?", 1)[0]
       .replace(/\/+$/, "");

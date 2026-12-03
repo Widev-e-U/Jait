@@ -87,6 +87,13 @@ test('the generated WS inventory lists frames that are sent outside ws.ts', () =
   assert.equal(outbound.has('conversation.item.create'), false);
 });
 
+test('mobile push payloads do not count as gateway WebSocket frames', () => {
+  const path = 'services/mobile-push.ts';
+  const text = readFileSync(join(here, '..', '..', 'gateway', 'src', path), 'utf8');
+  const outbound = nodeWsOutboundTypes([{ path, text }]);
+  assert.deepEqual([...outbound], []);
+});
+
 test('the voice-assistant socket frames are read from the service in both directions', () => {
   const text = readFileSync(join(here, '..', '..', 'gateway', 'src', 'voice-assistant', 'service.ts'), 'utf8');
   const frames = voiceSocketFrames(text);
@@ -150,9 +157,41 @@ test('the generated inventory lists the voice, relay and client frames, and no D
 });
 
 
+test('the inventory requires gateway senders for frames received by the Rust primary link', () => {
+  const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
+  const credential = inventory.ws.find((row) => row.type === 'node.credential' && row.direction === 'server-to-client-candidate');
+  assert.equal(credential?.rustStatus, 'native-tested');
+  for (const type of ['terminal.op-request', 'tool.op-request']) {
+    const entry = inventory.ws.find((row) => row.type === type && row.direction === 'server-to-client-candidate');
+    assert.equal(entry?.rustStatus, 'missing', type);
+  }
+});
+
+test('the inventory lists paired-node frames in their actual direction', () => {
+  const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
+  const directionsFor = (type) => inventory.ws.filter((row) => row.type === type).map((row) => row.direction);
+  for (const type of [
+    'node.hello', 'node.update-response', 'fs.register-node', 'fs.browse-response',
+    'fs.roots-response', 'fs.op-response', 'terminal.op-response', 'terminal.exit',
+    'tool.op-response', 'tool.background-complete',
+  ]) {
+    assert.deepEqual(directionsFor(type), ['client-to-server-candidate'], type);
+  }
+  assert.deepEqual(directionsFor('terminal.output'), ['client-to-server-candidate', 'server-to-client-candidate']);
+  for (const type of ['terminal.op-request', 'tool.op-request']) {
+    assert.deepEqual(directionsFor(type), ['server-to-client-candidate'], type);
+  }
+});
+
+test('the internal Messenger request action does not establish a gateway WebSocket sender', () => {
+  const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
+  const entry = inventory.ws.find((row) => row.type === 'messenger.request' && row.direction === 'server-to-client-candidate');
+  assert.equal(entry?.rustStatus, 'missing');
+});
+
 test('a direct Rust dispatch guard establishes inbound evidence only', () => {
   const nodeHub = 'switch (msg.type) { case "node.hello": break; }';
-  const nodeFiles = [{ path: 'services/primary-link.ts', text: 'send({ type: "node.hello" });' }];
+  const nodeFiles = [{ path: 'ws.ts', text: 'send({ type: "node.hello" });' }];
   const guard = 'if current && kind == Some("node.hello") { handle_hello(); }';
   const rust = { ws: guard, all: guard };
   const lookup = (entries, direction) => entries.find((entry) => entry.type === 'node.hello' && entry.direction === `${direction}-candidate`);

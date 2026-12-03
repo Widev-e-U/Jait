@@ -17,6 +17,14 @@ test('collects lexical API path candidates and normalizes template segments', ()
   assert.equal(normalizeClientPath('/api/sessions/:sessionId/messages'), '/api/sessions/{}/messages');
 });
 
+test('wildcard prefixes do not introduce a concrete HTTP candidate', () => {
+  const source = [
+    '/** Uses /api/project/* endpoints. */',
+    'fetch("/api/project/open")',
+  ].join('\n');
+  assert.deepEqual(clientPathCandidates(source), ['/api/project/open']);
+});
+
 test('client route shapes drop glued suffixes and prose punctuation before matching routes', () => {
   assert.equal(clientRouteShape('/api/providers{}'), '/api/providers');
   assert.equal(clientRouteShape('/api/agents/{}/github-app{}'), '/api/agents/{}/github-app');
