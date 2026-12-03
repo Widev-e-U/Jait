@@ -8,14 +8,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 {
   "httpTotal": 473,
   "mounted-fail-closed": 104,
-  "native-tested": 311,
+  "native-tested": 313,
   "missing": 34,
-  "native-untested": 4,
+  "native-untested": 2,
   "mounted-incomplete": 20,
   "nativeRouteReferencePct": 66.6,
-  "nativeTested": 425,
+  "nativeTested": 427,
   "nativeTestedDenominator": 671,
-  "nativeTestedPct": 63.34,
+  "nativeTestedPct": 63.64,
   "wsTotal": 164,
   "wsUpgrades": 6,
   "wsInbound": 45,
@@ -30,8 +30,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 28,
   "httpRustStatus": {
-    "native-tested": 311,
-    "native-untested": 4,
+    "native-tested": 313,
+    "native-untested": 2,
     "missing": 158
   },
   "wsRustStatus": {
@@ -125,7 +125,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/email/folders` | missing | mounted-incomplete |  | routes/email.ts |
 | GET | `/api/email/messages` | missing | mounted-incomplete |  | routes/email.ts |
 | GET | `/api/email/messages/:id` | missing | mounted-incomplete |  | routes/email.ts |
-| GET | `/api/email/oauth/callback` | native-untested | native-untested |  | routes/email.ts |
+| GET | `/api/email/oauth/callback` | native-tested | native-tested | `tests/binary_state_consent.rs::email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary` | routes/email.ts |
 | GET | `/api/environment/snapshot` | native-tested | native-tested | `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/environment.ts |
 | GET | `/api/filesystem/browse` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/filesystem.ts |
 | GET | `/api/filesystem/nodes` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary`, `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/filesystem.ts |
@@ -318,7 +318,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/consent/pending/:sessionId/approve-all` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/consent.ts |
 | POST | `/api/email/accounts` | missing | mounted-fail-closed |  | routes/email.ts |
 | POST | `/api/email/config/:provider` | native-tested | native-tested | `tests/binary_state_consent.rs::email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary` | routes/email.ts |
-| POST | `/api/email/images` | native-untested | native-untested |  | routes/email.ts |
+| POST | `/api/email/images` | native-tested | native-tested | `tests/binary_state_consent.rs::email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary` | routes/email.ts |
 | POST | `/api/email/messages/:id/delete` | missing | mounted-incomplete |  | routes/email.ts |
 | POST | `/api/email/messages/:id/tag` | missing | mounted-incomplete |  | routes/email.ts |
 | POST | `/api/email/send` | missing | mounted-incomplete |  | routes/email.ts |

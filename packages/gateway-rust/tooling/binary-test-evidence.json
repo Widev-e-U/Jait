@@ -62,6 +62,26 @@
       ]
     },
     {
+      "method": "GET",
+      "path": "/api/email/oauth/callback",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/email/images",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
       "method": "DELETE",
       "path": "/api/assistants/profiles/:id",
       "tests": [

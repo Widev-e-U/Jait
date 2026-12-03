@@ -666,6 +666,56 @@ async fn email_configuration_and_saved_accounts_are_owner_scoped_through_the_bin
     );
     assert_eq!(call(M::GET, config, &owner, None).await, (200, reset));
 
+    let callback = url::Url::parse(&format!("{base}/api/email/oauth/callback")).unwrap();
+    let blocked = client
+        .get(callback.clone())
+        .header("origin", "https://unrelated.example.test")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), 403);
+    let rejected = client
+        .get(
+            url::Url::parse_with_params(
+                callback.as_str(),
+                [
+                    ("error", "access_denied"),
+                    ("error_description", "Review <mail> & retry"),
+                ],
+            )
+            .unwrap(),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), 200);
+    assert_eq!(
+        rejected.headers()["content-type"],
+        "text/html; charset=utf-8"
+    );
+    let html = rejected.text().await.unwrap();
+    assert!(html.contains("Review &lt;mail&gt; &amp; retry"));
+    assert!(html.contains("type:'jait-email-oauth',ok:false"));
+    // With credentials removed, a valid state is consumed without contacting the provider.
+    for message in [
+        "OAuth credentials are no longer configured.",
+        "OAuth state is invalid or expired.",
+    ] {
+        let response = client
+            .get(
+                url::Url::parse_with_params(
+                    callback.as_str(),
+                    [("code", "fixture-code"), ("state", query["state"].as_ref())],
+                )
+                .unwrap(),
+            )
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        assert!(response.text().await.unwrap().contains(message));
+    }
+
     // Exercise account management against an imported record without contacting a mailbox.
     let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
     db.busy_timeout(Duration::from_secs(5)).unwrap();
@@ -682,6 +732,29 @@ async fn email_configuration_and_saved_accounts_are_owner_scoped_through_the_bin
     assert_eq!(
         call(M::GET, accounts, &other, None).await,
         (200, json!({"accounts":[]}))
+    );
+    let images = "/api/email/images";
+    let image_request = json!({
+        "accountId":"fixture-account",
+        "urls":["http://images.example.test/photo.png", "https://127.0.0.1/photo.png"]
+    });
+    assert_eq!(
+        client
+            .post(format!("{base}{images}"))
+            .json(&image_request)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        call(M::POST, images, &other, Some(image_request.clone())).await,
+        (404, json!({"error":"Account not found"}))
+    );
+    assert_eq!(
+        call(M::POST, images, &owner, Some(image_request)).await,
+        (200, json!({"images":{}}))
     );
     let patch =
         Some(json!({"displayName":"My mailbox","signature":"Regards","signatureEnabled":false}));
