@@ -2096,6 +2096,10 @@ function App() {
       if (type.startsWith('project.') || type.startsWith('chat.')) {
         if (type !== 'project.activity') scheduleUnreadChatsRefresh()
         handleProjectEventRef.current(type, payload)
+        if (payload.transcriptUpdated === true && activeSessionId &&
+          (payload.session as { id?: string } | undefined)?.id === activeSessionId) {
+          refreshMessages()
+        }
         return
       }
       automation.handleThreadEvent(type, payload)
@@ -2104,7 +2108,7 @@ function App() {
         refreshFsNodesRef.current()
         fetchProjectsRef.current()
       }
-    }, [automation, scheduleUnreadChatsRefresh],),
+    }, [activeSessionId, automation, refreshMessages, scheduleUnreadChatsRefresh],),
     onConnectionStateChange: handleUiConnectionStateChange,
     onFsChanges: useCallback((payload: FsChangesPayload) => {
       const activeSurfaceId = activeProjectRef.current?.surfaceId ?? null
@@ -4884,6 +4888,8 @@ function App() {
     token,
     activeSessionId,
     sttProvider: settings.stt_provider,
+    chatDictationScope: currentView === 'chat' ? `chat:${activeProjectId ?? ''}` : undefined,
+    onTranscriptionError: (message) => toast.error(message),
     setInputValue,
     onAuthRequired: () => setShowLoginDialog(true),
   })
@@ -5926,6 +5932,7 @@ function App() {
                           void stopRecordingAndTranscribe()
                         }}
                         onSubmit={handleSubmit}
+                        onVoiceSend={stopRecordingAndTranscribe}
                         onToggleHoldQueueItem={toggleHoldQueueItem}
                         onUpdateQueueItem={handleUpdateQueueItem}
                         onVoiceInput={handleVoiceInput}

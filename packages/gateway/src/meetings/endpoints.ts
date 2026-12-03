@@ -93,10 +93,10 @@ export class MeetingEndpoints {
     }
   }
 
-  async speech(audio: Buffer, mimeType: string, preview = false): Promise<MeetingSpeechSegment[]> {
+  async speech(audio: Buffer, mimeType: string, preview = false, timeout = preview ? 15_000 : 45 * 60_000): Promise<MeetingSpeechSegment[]> {
     const response = await this.request(meetingEndpoint(this.configuration.parakeetUrl) + "/transcribe", {
       method: "POST", headers: { "content-type": mimeType }, body: audio as NonNullable<RequestInit["body"]>,
-    }, preview ? 15_000 : 45 * 60_000);
+    }, timeout);
     const { segments } = await this.json<{ segments?: MeetingSpeechSegment[] }>(response);
     if (!Array.isArray(segments) || segments.length > (preview ? 80 : 4000)) throw new Error("Invalid transcription response");
     return segments.flatMap(({ start, text }) => {

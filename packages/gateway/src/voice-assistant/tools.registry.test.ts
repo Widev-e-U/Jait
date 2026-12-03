@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { getVoiceToolSchemas, executeVoiceTool } from "./tools.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import type { ToolDefinition, ToolResult } from "../tools/contracts.js";
+import { createSurfacesStartTool } from "../tools/surface-tools.js";
+import { validateToolInput } from "../tools/validate.js";
+import type { SurfaceRegistry } from "../surfaces/registry.js";
 
 function fakeTool(name: string, tier: "core" | "standard" | "external"): ToolDefinition {
   return {
@@ -28,6 +31,8 @@ describe("getVoiceToolSchemas registry merge", () => {
     const schemas = getVoiceToolSchemas(registry);
     const names = schemas.map((s) => s.name);
 
+    expect(names.filter((name) => !/^[a-zA-Z0-9_-]+$/.test(name))).toEqual([]);
+
     // Built-in voice tools present
     expect(names).toContain("get_time_and_date");
     expect(names).toContain("select_project");
@@ -36,11 +41,20 @@ describe("getVoiceToolSchemas registry merge", () => {
     expect(names).toContain("cancel_background_task");
 
     // Registry tools present (non-external)
-    expect(names).toContain("file.read");
-    expect(names).toContain("terminal.run");
+    expect(names).toContain("file_read");
+    expect(names).toContain("terminal_run");
 
     // External tier excluded
-    expect(names).not.toContain("mcp.external");
+    expect(names).not.toContain("mcp_external");
+  });
+
+  it("exports the surface start schema without unsupported root composition", () => {
+    const tool = createSurfacesStartTool({} as SurfaceRegistry);
+    const schema = getVoiceToolSchemas(fakeRegistry([tool])).find(({ name }) => name === "surfaces_start");
+
+    expect(schema?.parameters).toMatchObject({ type: "object", required: ["type"] });
+    expect(schema?.parameters).not.toHaveProperty("allOf");
+    expect(validateToolInput(tool.parameters, { type: "browser" }).valid).toBe(false);
   });
 
   it("built-in voice tools win on name collisions with registry tools", () => {
@@ -48,6 +62,25 @@ describe("getVoiceToolSchemas registry merge", () => {
     const schemas = getVoiceToolSchemas(registry);
     const matches = schemas.filter((s) => s.name === "get_time_and_date");
     expect(matches).toHaveLength(1);
+  });
+
+  it("maps aliases to the original tools without shadowing valid names or built-ins", () => {
+    const registry = fakeRegistry([
+      fakeTool("file.read", "core"),
+      fakeTool("file/read", "core"),
+      fakeTool("file_read", "core"),
+      fakeTool("stop.voice", "core"),
+      fakeTool("mcp.external", "external"),
+    ]);
+    const canonicalNames = new Map<string, string>();
+    getVoiceToolSchemas(registry, canonicalNames);
+
+    expect(canonicalNames.get("file_read")).toBe("file_read");
+    expect(canonicalNames.get("file_read_2")).toBe("file.read");
+    expect(canonicalNames.get("file_read_3")).toBe("file/read");
+    expect(canonicalNames.get("stop_voice")).toBe("stop_voice");
+    expect(canonicalNames.get("stop_voice_2")).toBe("stop.voice");
+    expect(canonicalNames.has("mcp_external")).toBe(false);
   });
 
   it("returns only built-ins when no registry is provided", () => {

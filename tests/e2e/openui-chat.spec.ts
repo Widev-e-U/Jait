@@ -36,7 +36,41 @@ test('renders streamed OpenUI, then supports local and interactive reply actions
   await expect(page.getByLabel('Sent replies')).toContainText('- Version bump: minor')
   await expect(page.getByLabel('Sent replies')).toContainText('- Run E2E suite: Yes')
 
-  // OpenUI source disclosure
-  await page.getByText('OpenUI source').click()
-  await expect(page.locator('details pre')).toContainText('root = Panel')
+  await expect(page.getByText('OpenUI source')).toHaveCount(0)
 })
+
+for (const layout of ['segmented', 'plain']) {
+  test(`aligns the mobile OpenUI controls and message toolbar (${layout})`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 })
+    await page.goto(`/openui-chat.html?layout=${layout}`)
+    const response = page.locator('.group\\/message[data-message-from="assistant"]')
+    const memory = response.getByRole('button', { name: 'Memory 1' })
+    const menu = response.getByRole('button', { name: 'Message actions' })
+    const action = response.getByRole('button', { name: /Partnerliste aktualisieren/ })
+
+    await expect(memory).toBeVisible()
+    await expect(menu).toBeVisible()
+    const memoryBox = (await memory.boundingBox())!
+    const menuBox = (await menu.boundingBox())!
+    expect(Math.abs(memoryBox.y + memoryBox.height / 2 - (menuBox.y + menuBox.height / 2))).toBeLessThan(1)
+    expect(memoryBox.x + memoryBox.width).toBeLessThan(menuBox.x)
+
+    const iconBox = (await action.locator('svg').boundingBox())!
+    const labelBox = (await action.locator('span').boundingBox())!
+    expect(labelBox.height).toBeGreaterThan(20)
+    expect(Math.abs(iconBox.y + iconBox.height / 2 - (labelBox.y + labelBox.height / 2))).toBeLessThan(1)
+    await expect(response.getByText('OpenUI source')).toHaveCount(0)
+
+    if (layout === 'segmented') {
+      fs.mkdirSync(shotsDir, { recursive: true })
+      await page.screenshot({ path: path.join(shotsDir, 'openui-message-mobile.png') })
+    }
+
+    await memory.click()
+    await expect(response.getByRole('button', { name: 'Projekt-Notiz' })).toBeVisible()
+    await action.click()
+    await expect(page.getByText('Aktualisiere die Partnerliste', { exact: true })).toBeVisible()
+    await menu.click()
+    await expect(page.getByRole('menuitem', { name: 'Copy message' })).toBeVisible()
+  })
+}

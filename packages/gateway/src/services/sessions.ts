@@ -240,6 +240,27 @@ export class SessionService {
       .get();
   }
 
+  appendTranscriptMessage(params: {
+    sessionId: string;
+    userId: string;
+    role: "user" | "assistant";
+    content: string;
+    createdAt: string;
+  }) {
+    const { userId, ...message } = params;
+    return this.db.transaction((tx) => {
+      const session = this.getById(message.sessionId, userId);
+      if (!session || session.status !== "active") return;
+      tx.insert(messages).values({
+        ...message,
+        id: uuidv7(),
+        authorUserId: message.role === "user" ? userId : null,
+      }).run();
+      this.touch(session.id);
+      return this.getById(session.id, userId);
+    });
+  }
+
   /** Touch the session (update last_active_at). */
   touch(id: string) {
     const previous = this.getById(id);

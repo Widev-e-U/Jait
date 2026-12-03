@@ -69,14 +69,6 @@ export function OpenUIBlock({
             onAction={handleAction}
           />
         </OpenUIBoundary>
-        {!isStreaming && (
-          <details className="mt-1 text-xs text-muted-foreground">
-            <summary className="cursor-pointer select-none">OpenUI source</summary>
-            <pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded-md border border-border bg-muted/40 p-2 font-mono text-2xs">
-              {code}
-            </pre>
-          </details>
-        )}
       </div>
     </OpenUIActionContext.Provider>
   )

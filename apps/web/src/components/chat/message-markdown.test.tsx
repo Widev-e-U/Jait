@@ -37,10 +37,10 @@ describe('AssistantMarkdown', () => {
     expect(html).toContain('Count')
   })
 
-  it('keeps malformed OpenUI source available without rendering HTML', () => {
+  it('keeps malformed OpenUI source and HTML out of the response', () => {
     const html = renderToStaticMarkup(<AssistantMarkdown content={'```openui\n<script>alert(1)</script>\n```'} />)
-    expect(html).toContain('OpenUI source')
-    expect(html).toContain('&lt;script&gt;')
+    expect(html).not.toContain('OpenUI source')
+    expect(html).not.toContain('alert(1)')
     expect(html).not.toContain('<script>')
   })
 

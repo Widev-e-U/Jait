@@ -297,11 +297,12 @@ describe("ask_agent_about_request background delegation", () => {
       const base = makeBaseDeps(db, providerRegistry, user);
       const backgroundTasks = new BackgroundTaskManager();
       const onBackgroundTaskComplete = vi.fn();
+      const recordHandoff = vi.fn();
 
       const result = await executeVoiceTool(
         "ask_agent_about_request",
         { question: "What is the gateway node?", background: true },
-        { ...base, backgroundTasks, onBackgroundTaskComplete },
+        { ...base, backgroundTasks, onBackgroundTaskComplete, recordHandoff },
       );
       expect(result.startsWith("Started a background task")).toBe(true);
 
@@ -317,6 +318,10 @@ describe("ask_agent_about_request background delegation", () => {
       expect(completedTask.status).toBe("completed");
       expect(completedTask.result).toBe("That is the deployed gateway node.");
       expect(completedTask.cancelled).toBeFalsy();
+      expect(recordHandoff.mock.calls).toEqual([
+        [expect.stringMatching(/GPT Live handed this request to codex.*gateway node/s)],
+        [expect.stringMatching(/codex.*replied.*That is the deployed gateway node/s)],
+      ]);
 
       // The manager task is updated to completed.
       expect(backgroundTasks.get(completedTask.id)?.status).toBe("completed");

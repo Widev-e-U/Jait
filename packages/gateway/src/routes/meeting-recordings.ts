@@ -5,7 +5,8 @@ import type { SqliteDatabase } from "../db/sqlite-shim.js";
 import { requireAuth } from "../security/http-auth.js";
 import type { UserService } from "../services/users.js";
 import type { UserSecretService } from "../services/user-secrets.js";
-import { emptyMeetingSettings, meetingEndpoint, MeetingEndpoints, meetingServices, type MeetingConfiguration } from "../meetings/endpoints.js";
+import { meetingEndpoint, MeetingEndpoints, meetingServices, type MeetingConfiguration } from "../meetings/endpoints.js";
+import { readMeetingConfiguration, saveMeetingConfiguration } from "../meetings/configuration.js";
 import { MeetingJobs } from "../meetings/jobs.js";
 
 const text = z.string().trim().max(500);
@@ -29,8 +30,6 @@ const chunkSchema = z.object({
   audio: z.string().min(4).max(Math.ceil(MEETING_UPLOAD_CHUNK / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/),
 });
 const prefix = "/api/meeting-recordings";
-const secretType = "meeting-recording";
-const secretKey = "configuration";
 
 function setup({ obsidianToken, ...settings }: MeetingConfiguration): MeetingSetup {
   const hasObsidianToken = !!obsidianToken;
@@ -38,10 +37,7 @@ function setup({ obsidianToken, ...settings }: MeetingConfiguration): MeetingSet
 }
 
 export function registerMeetingRecordingRoutes(app: FastifyInstance, jwtSecret: string, users: UserService, secrets: UserSecretService, sqlite: SqliteDatabase) {
-  const read = (userId: string): MeetingConfiguration => {
-    const value = secrets.getValue(userId, secretType, secretKey);
-    return value ? JSON.parse(value) as MeetingConfiguration : { ...emptyMeetingSettings, obsidianToken: "" };
-  };
+  const read = (userId: string) => readMeetingConfiguration(secrets, userId);
   const jobs = new MeetingJobs(sqlite, read);
   let testing = false;
   let previewing = false;
@@ -71,7 +67,7 @@ export function registerMeetingRecordingRoutes(app: FastifyInstance, jwtSecret: 
         return reply.code(400).send({ error: "Use HTTP(S) endpoint URLs with explicit ports and a private IP or localhost." });
       }
       const configuration = { ...settings, obsidianToken: obsidianToken ?? read(userId).obsidianToken };
-      secrets.save({ userId, type: secretType, key: secretKey, label: "Meeting recording settings", value: JSON.stringify(configuration) });
+      saveMeetingConfiguration(secrets, userId, configuration);
       return setup(configuration);
     });
     routes.post("/test", { bodyLimit: 4096 }, async (request, reply) => {

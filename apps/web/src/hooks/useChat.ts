@@ -975,9 +975,8 @@ export function useChat(
     const runId = ++subscriptionRunIdRef.current
     const isCurrent = () => !cancelled && subscriptionRunIdRef.current === runId
 
-    // Show a skeleton (never cached messages) until the fresh server snapshot
-    // is received, evaluated and merged. Rendering cached messages immediately
-    // caused a stale-then-sudden-update flash once the snapshot arrived.
+    // Wait for the fresh server snapshot before showing history. Rendering
+    // cached messages first makes the transcript jump when fresh data arrives.
     setState(prev => ({
       ...prev,
       readActivity: undefined,

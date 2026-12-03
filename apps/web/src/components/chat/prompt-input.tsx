@@ -130,6 +130,8 @@ interface PromptInputProps {
   voiceTranscribing?: boolean
   /** Called when user clicks "Done" to stop recording */
   onVoiceStop?: () => void
+  /** Stop dictation and deliver its transcript to this composer for submission. */
+  onVoiceSend?: (onTranscript: (text: string) => void) => void
   mode?: ChatMode
   onModeChange?: (mode: ChatMode) => void
   sendTarget?: SendTarget
@@ -1060,6 +1062,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   voiceLevels,
   voiceTranscribing,
   onVoiceStop,
+  onVoiceSend,
   mode,
   onModeChange,
   sendTarget,
@@ -1923,6 +1926,44 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     runSendAction(action, { chips, segments: nextSegments })
   }, [runSendAction, segments])
 
+  const submitDraft = useCallback(() => {
+    const el = editableRef.current
+    const chips = el ? getChipFiles(el) : []
+    const nextSegments = el ? getComposerSegments(el) : normalizeUserMessageSegments(segments)
+    const submittedAttachments = collectAttachments(undefined, nextSegments)
+    if (clearOnSubmit) clearSubmittedAttachments()
+    onSubmit(chips, submittedAttachments, nextSegments)
+    if (clearOnSubmit) resetComposer()
+  }, [clearOnSubmit, clearSubmittedAttachments, onSubmit, resetComposer, segments])
+
+  const canSendDictation = !submitLoading && !composerDisabled && readingAttachments === 0
+    && (!isLoading || sendTarget === 'thread' || submitAction !== 'submit')
+  const voiceSendState = { draftStateKey, sendTarget, canSendDictation, submitAction, submitDraft, handleSendAction }
+  const voiceSendStateRef = useRef(voiceSendState)
+  voiceSendStateRef.current = voiceSendState
+  const handleVoiceSend = useCallback(() => {
+    const el = editableRef.current
+    const source = voiceSendStateRef.current
+    if (!el || !source.canSendDictation || !onVoiceSend) return
+    const draftHtml = el.innerHTML
+    onVoiceSend((transcript) => {
+      const current = voiceSendStateRef.current
+      if (editableRef.current !== el || source.draftStateKey !== current.draftStateKey) return
+      const draftChanged = el.innerHTML !== draftHtml || source.sendTarget !== current.sendTarget
+      pushUndoRef.current(true)
+      const separator = el.hasChildNodes() && !/\s$/.test(el.textContent ?? '') ? ' ' : ''
+      el.append(document.createTextNode(separator + transcript))
+      draftSegmentsRef.current = syncComposerSegments(el)
+      isSyncing.current = true
+      onChangeRef.current(getTextFromEditable(el))
+      isSyncing.current = false
+      setIsEmpty(false)
+      if (draftChanged || !current.canSendDictation) return
+      if (current.submitAction === 'submit') current.submitDraft()
+      else current.handleSendAction(current.submitAction)
+    })
+  }, [onVoiceSend, syncComposerSegments])
+
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing) return
     // Escape must dismiss the suggestion menus even while a send is in flight;
@@ -2065,6 +2106,11 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       return
     }
     if (e.key === 'Enter' && !e.shiftKey) {
+      if (onVoiceSend && (voiceRecording || voiceTranscribing)) {
+        e.preventDefault()
+        if (voiceRecording && !voiceTranscribing) handleVoiceSend()
+        return
+      }
       if (readingAttachments > 0) {
         e.preventDefault()
         return
@@ -2101,7 +2147,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       }
       runSendAction(action, { chips, segments: nextSegments })
     }
-  }, [composerDisabled, submitLoading, isMobile, mentionOpen, searchResults, mentionIndex, insertMention, slashOpen, slashResults, slashIndex, insertSkill, value, isLoading, sendTarget, defaultStreamingAction, onQueue, onSteer, onThreadSubmit, onAskInParallel, onSubmit, clearOnSubmit, attachments, segments, resetComposer, clearSubmittedAttachments, restoreSnapshot, runSendAction, readingAttachments, syncComposerSegments, applyLineBreak])
+  }, [composerDisabled, submitLoading, isMobile, mentionOpen, searchResults, mentionIndex, insertMention, slashOpen, slashResults, slashIndex, insertSkill, value, isLoading, sendTarget, defaultStreamingAction, onQueue, onSteer, onThreadSubmit, onAskInParallel, onSubmit, clearOnSubmit, attachments, segments, resetComposer, clearSubmittedAttachments, restoreSnapshot, runSendAction, readingAttachments, syncComposerSegments, applyLineBreak, onVoiceSend, voiceRecording, voiceTranscribing, handleVoiceSend])
 
   const readFileAsAttachment = useCallback((file: File): Promise<ChatAttachment> => {
     return new Promise((resolve, reject) => {
@@ -2525,7 +2571,20 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
 
   const sendButtonClass = cn('shrink-0', isMessenger ? 'h-9 w-9 rounded-full' : 'rounded-lg')
 
-  const sendRegion = isLoading && sendTarget !== 'thread' ? (
+  const sendRegion = onVoiceSend && (voiceRecording || voiceTranscribing) ? (
+    <TooltipHint side="bottom" content={voiceRecording ? 'Stop recording and send' : 'Transcribing'}>
+      <Button
+        type="button"
+        size="icon"
+        className={sendButtonClass}
+        disabled={!canSendDictation || voiceTranscribing}
+        aria-label={voiceRecording ? 'Stop recording and send' : 'Transcribing dictation'}
+        onClick={handleVoiceSend}
+      >
+        {voiceTranscribing ? <Loader2 className="h-4 w-4 animate-spin" /> : <CornerDownLeft className="h-4 w-4" aria-hidden="true" />}
+      </Button>
+    </TooltipHint>
+  ) : isLoading && sendTarget !== 'thread' ? (
     submitEmpty || !hasStreamingSendAction ? (
       <TooltipHint side="bottom" content="Sending">
         <Button
@@ -2554,15 +2613,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         className={sendButtonClass}
         disabled={Boolean(submitLoading) || submitEmpty || composerDisabled}
         aria-label={submitLabel ?? "Send message"}
-        onClick={() => {
-          const el = editableRef.current
-          const chips = el ? getChipFiles(el) : []
-          const nextSegments = el ? getComposerSegments(el) : normalizeUserMessageSegments(segments)
-          const submittedAttachments = collectAttachments(undefined, nextSegments)
-          if (clearOnSubmit) clearSubmittedAttachments()
-          onSubmit(chips, submittedAttachments, nextSegments)
-          if (clearOnSubmit) resetComposer()
-        }}
+        onClick={submitDraft}
       >
         {submitLoading
           ? <Loader2 className="h-4 w-4 animate-spin" />
@@ -2767,7 +2818,10 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
           <DelegatedTooltip containerRef={editableRef} side="bottom" />
         </div>
         {isMessenger && (
-          <div className="flex max-w-[60%] shrink-0 items-center justify-end gap-0.5 pb-0.5">
+          <div className={cn(
+            'flex shrink-0 items-center justify-end gap-0.5 pb-0.5',
+            voiceRecording ? 'max-w-[70%]' : 'max-w-[60%]',
+          )}>
             {composerTrailingControls}
           </div>
         )}

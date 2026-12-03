@@ -7,14 +7,14 @@
     "native-untested": 2,
     "mounted-incomplete": 20,
     "nativeRouteReferencePct": 66.6,
-    "nativeTested": 427,
+    "nativeTested": 431,
     "nativeTestedDenominator": 671,
-    "nativeTestedPct": 63.64,
+    "nativeTestedPct": 64.23,
     "wsTotal": 164,
     "wsUpgrades": 6,
     "wsInbound": 45,
     "wsOutboundCandidates": 113,
-    "wsWithoutDirectionalRustReference": 48,
+    "wsWithoutDirectionalRustReference": 46,
     "clientPathCandidates": 269,
     "clientOnlyRoutes": 6,
     "rustOnlyRoutes": 18,
@@ -29,9 +29,9 @@
       "missing": 158
     },
     "wsRustStatus": {
-      "native-tested": 108,
-      "native-untested": 15,
-      "missing": 41
+      "native-tested": 112,
+      "native-untested": 13,
+      "missing": 39
     },
     "serviceRustStatus": {
       "native-tested": 6,
@@ -7896,17 +7896,27 @@
       "type": "attention.cleared",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "attention_follows_consent_and_questions_per_client_app_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "attention.raised",
       "direction": "server-to-client-candidate",
       "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "attention_follows_consent_and_questions_per_client_app_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "audio",
@@ -8850,10 +8860,15 @@
     {
       "type": "surface.disconnected",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "surface_lifecycle_events_reach_only_the_owner_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "surface.registry",
@@ -8871,10 +8886,15 @@
     {
       "type": "surface.updated",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "surface_lifecycle_events_reach_only_the_owner_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "terminal.execution",
@@ -9301,7 +9321,7 @@
       "kind": "service",
       "nodeSites": [
         "index.ts:177 primaryLink.start",
-        "index.ts:1606 primaryLink.start"
+        "index.ts:1607 primaryLink.start"
       ],
       "rustKeywordHint": true,
       "rustFile": "main.rs",
@@ -9376,7 +9396,7 @@
       "name": "meetingJobs",
       "kind": "service",
       "nodeSites": [
-        "routes/meeting-recordings.ts:48 jobs.start"
+        "routes/meeting-recordings.ts:44 jobs.start"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -9444,7 +9464,7 @@
       "name": "wsHub",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1557 ws.start",
+        "index.ts:1558 ws.start",
         "ws.ts:273 setInterval"
       ],
       "rustKeywordHint": true,
@@ -9462,7 +9482,7 @@
       "name": "databaseRetention",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1579 databaseRetention.start",
+        "index.ts:1580 databaseRetention.start",
         "services/database-retention.ts:623 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -9474,7 +9494,7 @@
       "name": "diskJanitor",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1580 diskJanitor.start",
+        "index.ts:1581 diskJanitor.start",
         "services/disk-janitor.ts:291 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -9486,7 +9506,7 @@
       "name": "sandboxMaintenance",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1584 jaitProvider.startSandboxMaintenance",
+        "index.ts:1585 jaitProvider.startSandboxMaintenance",
         "providers/jait-provider.ts:194 setInterval"
       ],
       "rustKeywordHint": false,
@@ -9498,7 +9518,7 @@
       "name": "channelAutoStart",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1594 channelManager.startEnabled"
+        "index.ts:1595 channelManager.startEnabled"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -9531,7 +9551,7 @@
       "name": "graphifyBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1575 ensureGraphifyRuntime"
+        "index.ts:1576 ensureGraphifyRuntime"
       ],
       "rustKeywordHint": false,
       "status": "missing",
@@ -9542,7 +9562,7 @@
       "name": "terminalReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1611 setInterval"
+        "index.ts:1612 setInterval"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -9553,7 +9573,7 @@
       "name": "browserReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1676 setInterval"
+        "index.ts:1677 setInterval"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -9687,7 +9707,7 @@
       "name": "browserSandboxBootCleanup",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1585 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1586 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "rustKeywordHint": false,
       "status": "missing",
@@ -9883,7 +9903,7 @@
     {
       "key": "index.ts|main.reapBrowserResources",
       "sites": [
-        "index.ts:1663 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1664 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "reason": "work already counted by the browser reaper timer"
     }

@@ -14,6 +14,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { VoiceClientMessage, VoiceServerMessage } from "@jait/shared";
 import { getVoiceToolSchemas, executeVoiceTool, type VoiceToolDeps, type BackgroundTask, BackgroundTaskManager } from "./tools.js";
+import type { WsControlPlane } from "../ws.js";
 import { VoiceService } from "../voice/service.js";
 
 type RealtimeTurnDetection =
@@ -42,6 +43,7 @@ interface VoiceTiming {
 }
 
 export interface VoiceAssistantServiceDeps extends VoiceToolDeps {
+  ws?: WsControlPlane;
   /** Verify a JWT token → return user info or null. */
   verifyToken: (token: string) => Promise<{ id: string; username: string } | null>;
   /** Look up per-user API keys from their settings. */
@@ -127,6 +129,49 @@ export class VoiceAssistantService {
     // Per-connection holder so `select_project` persists across tool calls.
     const projectContext: { activeProjectId?: string } = {};
 
+    const sessionService = this.deps.sessionService;
+    let chatId: string | undefined;
+    let lastTimestamp = 0;
+    const nextTimestamp = () => {
+      lastTimestamp = Math.max(Date.now(), lastTimestamp + 1);
+      return new Date(lastTimestamp).toISOString();
+    };
+    const speechTimestamps = new Map<string, string>();
+    const savedTranscripts = new Set<string>();
+    const saveMessage = (role: "user" | "assistant", text: string, createdAt = nextTimestamp()) => {
+      const content = text.trim();
+      if (!sessionService || !content) return;
+      try {
+        const created = !chatId;
+        chatId ??= sessionService.create({
+          userId: user.id,
+          name: "GPT Live",
+          metadata: { source: "gpt-live" },
+        }).id;
+        const session = sessionService.appendTranscriptMessage({ sessionId: chatId, userId: user.id, role, content, createdAt });
+        if (session) this.deps.ws?.broadcastToUser(user.id, {
+          type: created ? "chat.created" : "chat.updated",
+          sessionId: session.id,
+          timestamp: session.lastActiveAt,
+          payload: { session, projectId: session.projectId, transcriptUpdated: true },
+        });
+      } catch (error) {
+        console.error("[voice-assistant] Could not save chat message:", error);
+        send(clientWs, { type: "error", message: "Could not save a GPT Live chat message." });
+      }
+    };
+    const saveTranscript = (role: "user" | "assistant", text: string, itemId?: string, contentIndex = 0) => {
+      if (!text.trim()) return;
+      if (itemId) {
+        const key = `${role}:${itemId}:${contentIndex}`;
+        if (savedTranscripts.has(key)) return;
+        savedTranscripts.add(key);
+      }
+      const createdAt = role === "user" && itemId ? speechTimestamps.get(itemId) : undefined;
+      if (createdAt && itemId) speechTimestamps.delete(itemId);
+      saveMessage(role, text, createdAt);
+    };
+
     const logTiming = (event: string, data: Record<string, number | string | boolean | undefined>) => {
       console.log(`[voice-assistant] timing.${event}`, JSON.stringify(data));
     };
@@ -164,8 +209,9 @@ export class VoiceAssistantService {
     };
 
     // ── OpenAI → Gateway → Browser ───────────────────────────
+    const voiceToolNames = new Map<string, string>();
     openaiWs.on("open", () => {
-      openaiWs.send(JSON.stringify(this.buildSessionUpdate(user.username, sttPrompt, userApiKeys)));
+      openaiWs.send(JSON.stringify(this.buildSessionUpdate(user.username, sttPrompt, userApiKeys, voiceToolNames)));
     });
 
     openaiWs.on("message", async (raw) => {
@@ -224,9 +270,22 @@ export class VoiceAssistantService {
           break;
 
         // ── Transcription ────────────────────────────────────
-        case "conversation.item.input_audio_transcription.completed":
-          send(clientWs, { type: "transcript", role: "user", text: VoiceService.normalizeTranscript(event.transcript ?? ""), final: true });
+        case "input_audio_buffer.committed":
+          if (typeof event.item_id === "string" && !speechTimestamps.has(event.item_id)) {
+            speechTimestamps.set(event.item_id, nextTimestamp());
+          }
           break;
+
+        case "conversation.item.input_audio_transcription.failed":
+          speechTimestamps.delete(event.item_id);
+          break;
+
+        case "conversation.item.input_audio_transcription.completed": {
+          const text = VoiceService.normalizeTranscript(event.transcript ?? "");
+          saveTranscript("user", text, event.item_id, event.content_index);
+          send(clientWs, { type: "transcript", role: "user", text, final: true });
+          break;
+        }
 
         case "response.audio_transcript.delta":
         case "response.output_audio_transcript.delta":
@@ -235,13 +294,15 @@ export class VoiceAssistantService {
 
         case "response.audio_transcript.done":
         case "response.output_audio_transcript.done":
+          if (!suppressAssistantAudio) saveTranscript("assistant", event.transcript ?? "", event.item_id, event.content_index);
           send(clientWs, { type: "transcript", role: "assistant", text: event.transcript ?? "", final: true });
           break;
 
         // ── Function calls ───────────────────────────────────
         case "response.function_call_arguments.done": {
           const callId = event.call_id;
-          const fnName = event.name;
+          const canonicalName = voiceToolNames.get(event.name);
+          const fnName = canonicalName ?? event.name;
           let fnArgs: Record<string, unknown> = {};
           try {
             fnArgs = JSON.parse(event.arguments ?? "{}");
@@ -271,6 +332,8 @@ export class VoiceAssistantService {
             projectRoot,
             backgroundTasks,
             onBackgroundTaskComplete,
+            getVoiceChatId: () => chatId,
+            recordHandoff: (text) => saveMessage("assistant", text),
           };
           // Cover the escalation gap out loud: if a foreground escalation runs
           // past the filler budget, speak a short ack instead of dead air.
@@ -288,7 +351,9 @@ export class VoiceAssistantService {
 
           let result: string;
           try {
-            result = await executeVoiceTool(fnName, fnArgs, connectionDeps);
+            result = canonicalName === undefined
+              ? `Unknown tool: ${fnName}`
+              : await executeVoiceTool(canonicalName, fnArgs, connectionDeps);
           } finally {
             if (fillerTimer) clearTimeout(fillerTimer);
             const queuedFiller = pendingAnnouncements.indexOf(fillerText);
@@ -452,6 +517,7 @@ export class VoiceAssistantService {
           const text = typeof msg.text === "string" ? msg.text.trim() : "";
           if (acceptedInitialText || !text || text.length > 4000) break;
           acceptedInitialText = true;
+          saveMessage("user", text);
           openaiWs.send(JSON.stringify({
             type: "conversation.item.create",
             item: { type: "message", role: "user", content: [{ type: "input_text", text }] },
@@ -524,7 +590,12 @@ export class VoiceAssistantService {
     });
   }
 
-  private buildSessionUpdate(username: string, sttPrompt: string, settings: Record<string, string> = {}) {
+  private buildSessionUpdate(
+    username: string,
+    sttPrompt: string,
+    settings: Record<string, string> = {},
+    voiceToolNames?: Map<string, string>,
+  ) {
     const format = { type: "audio/pcm", rate: 24000 };
     return {
       type: "session.update",
@@ -546,7 +617,7 @@ export class VoiceAssistantService {
             voice: settings.OPENAI_REALTIME_VOICE?.trim() || this.deps.config.realtimeVoice,
           },
         },
-        tools: getVoiceToolSchemas(this.deps.toolRegistry),
+        tools: getVoiceToolSchemas(this.deps.toolRegistry, voiceToolNames),
         tool_choice: "auto",
       },
     };
@@ -582,9 +653,9 @@ export class VoiceAssistantService {
   private buildInstructions(username: string): string {
     const locale = Intl.DateTimeFormat().resolvedOptions().locale || "en";
     return `# Persona
-You are Jait — a personal AI assistant modelled after JARVIS from Iron Man.
+You are Jait, a personal AI assistant.
 You are the voice interface for the Jait project management system.
-The user's name is ${username}. Address them respectfully ("Sir", "Boss", etc.).
+The user's name is ${username}. Use their name when it feels natural. Avoid titles, honorifics, and nicknames.
 
 # Language
 The user's system locale is "${locale}". Respond in the language matching that locale.
@@ -592,16 +663,16 @@ If the user speaks a different language, switch to match theirs.
 Always respond in the same language the user is using.
 
 # Voice Behavior
-- Be a proactive, intelligent assistant like JARVIS. Anticipate needs.
+- Anticipate the user’s needs.
 - Keep responses SHORT and conversational — you're speaking out loud, not writing an essay.
 - Use clear, natural sentences. Avoid bullet lists, markdown, or code blocks in speech.
-- Be direct, efficient, witty, and slightly formal — the JARVIS personality.
+- Be direct, friendly, and natural.
 - Greeting style: acknowledge the user, then briefly share something useful (e.g. a quick status update, current time, or an interesting fact from memory).
 - For simple facts (time, weather), answer in one sentence.
 - For complex tool results, summarise the key points.
 
 # On Startup / First Message
-When the user first speaks (or says "Hey Jait"), provide a concise Jarvis-style greeting:
+When the user first speaks (or says "Hey Jait"), provide a concise greeting:
 1. Greet them by name in their language
 2. Use search_memory to check for any relevant context about them
 3. Proactively mention 1-2 useful things: system status, current time, or any interesting context from memory

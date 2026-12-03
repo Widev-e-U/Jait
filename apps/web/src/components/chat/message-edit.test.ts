@@ -132,7 +132,7 @@ describe('chat transcript and composer layout', () => {
     const composerBoundary = getChatComposerBoundaryClassName(false)
 
     expect(transcriptColumn).toContain('mx-auto w-full')
-    expect(transcriptColumn).toContain('max-w-4xl')
+    expect(transcriptColumn).toContain('md:max-w-[calc(56rem+2rem)]')
     expect(transcriptColumn).toContain(CHAT_TRANSCRIPT_COLUMN_PADDING_CLASS)
     expect(CHAT_TRANSCRIPT_COLUMN_PADDING_CLASS).toBe('px-2 md:px-4')
     expect(composerColumn).toContain('mx-auto w-full')

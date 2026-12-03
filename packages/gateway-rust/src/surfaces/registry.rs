@@ -56,9 +56,11 @@ pub trait SurfaceFactory: Send + Sync {
     fn kind(&self) -> &str;
     fn create(&self, id: &str) -> SurfaceResult<SurfaceRef>;
 }
-pub type StartedCallback = Arc<dyn Fn(&str, &SurfaceRef) -> SurfaceResult<()> + Send + Sync>;
-pub type StoppedCallback =
+/// Lifecycle callbacks carry the owner captured with the affected surface instance.
+pub type StartedCallback =
     Arc<dyn Fn(&str, &SurfaceRef, Option<&str>) -> SurfaceResult<()> + Send + Sync>;
+pub type StoppedCallback =
+    Arc<dyn Fn(&str, &SurfaceRef, Option<&str>, Option<&str>) -> SurfaceResult<()> + Send + Sync>;
 #[derive(Default)]
 struct State {
     factories: HashMap<String, Arc<dyn SurfaceFactory>>,
@@ -208,8 +210,23 @@ impl SurfaceRegistry {
         } else {
             None
         };
+        // Committing publishes a surface that was started outside `start_surface` (a reserved
+        // terminal), so it is announced like a factory start. The callback cannot undo it.
+        let committed = (!cleanup)
+            .then(|| {
+                state
+                    .surfaces
+                    .get(id)
+                    .cloned()
+                    .zip(state.on_started.clone())
+                    .map(|(surface, callback)| (surface, callback, state.owners.get(id).cloned()))
+            })
+            .flatten();
         drop(state);
         drop(removed);
+        if let Some((surface, callback, owner)) = committed {
+            let _ = callback(id, &surface, owner.as_deref());
+        }
         true
     }
     pub fn owner(&self, id: &str) -> Option<String> {
@@ -328,7 +345,7 @@ impl SurfaceRegistry {
         let surface = factory.create(id)?;
         // Publish the instance and its owner together so a replacement cannot
         // observe or inherit the previous instance's owner.
-        let displaced = {
+        let (displaced, owner) = {
             let mut state = self.inner.lock().expect("surface registry");
             creation.release(&mut state);
             if state.reservations.contains_key(id) {
@@ -343,7 +360,7 @@ impl SurfaceRegistry {
             if let Some(user) = input.properties.get("userId").and_then(Value::as_str) {
                 state.owners.insert(id.into(), user.into());
             }
-            displaced
+            (displaced, state.owners.get(id).cloned())
         };
         drop(displaced);
         let mut publication = StartupPublication {
@@ -365,7 +382,7 @@ impl SurfaceRegistry {
             .on_started
             .clone();
         if let Some(callback) = callback {
-            callback(id, &surface)?;
+            callback(id, &surface, owner.as_deref())?;
         }
         Ok(surface)
     }
@@ -383,12 +400,12 @@ impl SurfaceRegistry {
         surface: SurfaceRef,
         reason: Option<String>,
     ) -> SurfaceResult<bool> {
-        if !self
+        let Some((_, owner)) = self
             .surface_with_owner(id)
-            .is_some_and(|(current, _)| Arc::ptr_eq(&current, &surface))
-        {
+            .filter(|(current, _)| Arc::ptr_eq(current, &surface))
+        else {
             return Ok(false);
-        }
+        };
         let snapshot = surface.snapshot()?;
         surface.stop(reason.clone()).await?;
         let callback = self
@@ -402,7 +419,7 @@ impl SurfaceRegistry {
                 surface: surface.clone(),
                 snapshot,
             });
-            callback(id, &frozen, reason.as_deref())?;
+            callback(id, &frozen, owner.as_deref(), reason.as_deref())?;
         }
         // A replacement can be registered while stop or the callback awaits/runs.
         // Only remove the instance that this operation actually stopped.
@@ -903,13 +920,13 @@ mod tests {
             assert!(other.register_reserved_instance("same", &token, make()));
             assert!(other.finish_reservation("same", &token, true));
             let capture = Reenter(other.clone());
-            other.on_started(Some(Arc::new(move |_, _| {
+            other.on_started(Some(Arc::new(move |_, _, _| {
                 let _ = &capture;
                 Ok(())
             })));
             other.on_started(None);
             let capture = Reenter(other.clone());
-            other.on_stopped(Some(Arc::new(move |_, _, _| {
+            other.on_stopped(Some(Arc::new(move |_, _, _, _| {
                 let _ = &capture;
                 Ok(())
             })));
@@ -1023,6 +1040,32 @@ mod tests {
         let replacement: SurfaceRef = Arc::new(TestSurface);
         registry.register_instance("same", replacement);
         assert!(registry.reserved_surface("same", &token).is_none());
+    }
+
+    #[test]
+    fn committing_a_reservation_announces_the_start_once_and_cleanup_does_not() {
+        let registry = SurfaceRegistry::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        registry.on_started(Some({
+            let seen = seen.clone();
+            Arc::new(move |id: &str, _: &SurfaceRef, owner: Option<&str>| {
+                seen.lock()
+                    .unwrap()
+                    .push((id.to_owned(), owner.map(str::to_owned)));
+                Ok(())
+            })
+        }));
+        let token = registry.reserve_owner("kept", "alice").unwrap();
+        assert!(registry.register_reserved_instance("kept", &token, Arc::new(TestSurface)));
+        assert!(registry.finish_reservation("kept", &token, false));
+        assert!(!registry.finish_reservation("kept", &token, false));
+        let token = registry.reserve_owner("dropped", "alice").unwrap();
+        assert!(registry.register_reserved_instance("dropped", &token, Arc::new(TestSurface)));
+        assert!(registry.finish_reservation("dropped", &token, true));
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [("kept".to_owned(), Some("alice".to_owned()))]
+        );
     }
 
     #[test]
@@ -1528,6 +1571,14 @@ mod tests {
         let replacement: SurfaceRef = Arc::new(TestSurface);
         registry.register_instance("same", original);
         registry.set_owner("same", "alice");
+        let stopped_owner = Arc::new(Mutex::new(None));
+        registry.on_stopped(Some({
+            let stopped_owner = stopped_owner.clone();
+            Arc::new(move |_, _, owner, _| {
+                *stopped_owner.lock().unwrap() = owner.map(str::to_owned);
+                Ok(())
+            })
+        }));
         let stopping = registry.clone();
         let task = tokio::spawn(async move { stopping.stop_surface("same", None).await });
         entered.notified().await;
@@ -1538,6 +1589,7 @@ mod tests {
         let (current, owner) = registry.surface_with_owner("same").unwrap();
         assert!(Arc::ptr_eq(&current, &replacement));
         assert_eq!(owner.as_deref(), Some("bob"));
+        assert_eq!(stopped_owner.lock().unwrap().as_deref(), Some("alice"));
     }
 
     #[tokio::test]
@@ -1548,7 +1600,7 @@ mod tests {
         registry.register_instance("same", original);
         let callback_registry = registry.clone();
         let callback_replacement = replacement.clone();
-        registry.on_stopped(Some(Arc::new(move |id, _, _| {
+        registry.on_stopped(Some(Arc::new(move |id, _, _, _| {
             callback_registry.register_instance(id, callback_replacement.clone());
             callback_registry.set_owner(id, "replacement-owner");
             Ok(())

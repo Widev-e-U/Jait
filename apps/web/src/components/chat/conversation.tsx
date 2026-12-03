@@ -93,6 +93,9 @@ const BOTTOM_SETTLE_EPSILON_PX = 1
  * routinely followed by the container growing again.
  */
 const BOTTOM_SETTLE_STABLE_FRAMES = 3
+// Before the first paint, leave time for newly mounted rows to finish sizing
+// after the virtualizer fills and measures the visible part of the list.
+const INITIAL_LAYOUT_QUIET_MS = 100
 /** Ignore the message the viewport is already parked on when jumping upward. */
 const PREVIOUS_MESSAGE_EPSILON_PX = 8
 /** Breathing room between the floating scroll controls and the message rail. */
@@ -350,97 +353,6 @@ const CONVERSATION_SCROLL_STYLE: CSSProperties = {
   touchAction: 'pan-y',
 }
 
-/**
- * Placeholder turns, oldest first. The first and last entries are user
- * messages, so the skeleton has the same visible boundaries as the loaded
- * conversation while the intervening exchange fills the full viewport.
- *
- * Line counts are deliberately lopsided: a user prompt is usually a line or
- * two, an assistant reply several. Alternating equal-sized blocks reads as a
- * generic loading list rather than a chat, and then visibly reflows when the
- * real messages arrive.
- */
-export const CONVERSATION_SKELETON_TURNS: ReadonlyArray<{ role: 'user' | 'assistant'; lines: number }> = [
-  { role: 'user', lines: 1 },
-  { role: 'assistant', lines: 5 },
-  { role: 'user', lines: 2 },
-  { role: 'assistant', lines: 6 },
-  { role: 'user', lines: 1 },
-  { role: 'assistant', lines: 4 },
-  { role: 'user', lines: 2 },
-  { role: 'assistant', lines: 5 },
-  { role: 'user', lines: 1 },
-]
-
-/** Ragged line widths so a block reads as prose; the last line runs short. */
-const ASSISTANT_LINE_WIDTHS = ['w-full', 'w-11/12', 'w-4/5', 'w-full', 'w-3/4']
-const USER_LINE_WIDTHS = ['w-5/6', 'w-1/2']
-
-function skeletonLineWidth(role: 'user' | 'assistant', index: number, total: number): string {
-  if (role === 'user') return USER_LINE_WIDTHS[index % USER_LINE_WIDTHS.length]!
-  if (index === total - 1) return 'w-2/5'
-  return ASSISTANT_LINE_WIDTHS[index % ASSISTANT_LINE_WIDTHS.length]!
-}
-
-function ConversationPositioningSkeleton({ label }: { label: string }) {
-  return (
-    <div
-      role="status"
-      aria-label={label}
-      data-testid="conversation-positioning-skeleton"
-      className="pointer-events-none absolute inset-0 z-20 overflow-hidden bg-background"
-    >
-      <span className="sr-only">{label}</span>
-      <div className={getChatTranscriptColumnClassName('flex h-full flex-col justify-between gap-6 pb-8 pt-12')}>
-        {CONVERSATION_SKELETON_TURNS.map((turn, turnIndex) => {
-          // Stagger the pulse, but cycle it so the top of a long list isn't
-          // still waiting to start animating.
-          const delay = `${(turnIndex % 4) * 120}ms`
-          const lines = Array.from({ length: turn.lines }, (_, i) =>
-            skeletonLineWidth(turn.role, i, turn.lines))
-
-          if (turn.role === 'user') {
-            // Right-aligned primary-tinted bubble matching MessageContent.
-            return (
-              <div
-                key={turnIndex}
-                className="flex shrink-0 animate-pulse justify-end"
-                style={{ animationDelay: delay }}
-              >
-                <div className="w-3/5 max-w-md space-y-2.5 rounded-lg border border-primary/20 bg-primary/[0.08] p-4">
-                  {lines.map((width, i) => (
-                    <div key={i} className={cn('ml-auto h-3 rounded-md bg-primary/15', width)} />
-                  ))}
-                </div>
-              </div>
-            )
-          }
-
-          // Assistant turn — transparent, text-only lines like the real layout,
-          // no avatar, and wider/taller than the user bubbles so the agent
-          // output dominates the skeleton.
-          return (
-            <div
-              key={turnIndex}
-              className="flex shrink-0 animate-pulse"
-              style={{ animationDelay: delay }}
-            >
-              <div className="w-full max-w-2xl space-y-3">
-                {lines.map((width, i) => (
-                  <div key={i} className={cn('h-4 rounded-md bg-muted-foreground/10', width)} />
-                ))}
-              </div>
-            </div>
-          )
-        })}
-      </div>
-      {/* Fade both edges where the skeleton meets the surrounding chat chrome. */}
-      <div className="absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-background to-transparent" />
-      <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-background to-transparent" />
-    </div>
-  )
-}
-
 /** Group only consecutive persisted terminal receipts; other notices retain their own rows. */
 export function groupTerminalReceipts(messages: ConversationProps['messageEstimateInputs']): Map<number, string[]> {
   const groups = new Map<number, string[]>()
@@ -473,7 +385,7 @@ export function TerminalReceiptGroup({ receipts }: { receipts: string[] }) {
 
 export function Conversation({ variant = 'assistant', sessionId, authToken, children, className, mobile = false, loading, isStreaming, loadingLabel = 'Loading conversation', messageContents, messageEstimateInputs, hasMore, onLoadMore, onEditPreviousUserMessage, scrollToMessageId, showMinimap = false, elevatedMessageId, onLatestContentViewed }: ConversationProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
-  // The scroll container mounts after the loading skeleton.
+  // The scroll container mounts once there is history to position.
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
   const attachScrollElement = useCallback((el: HTMLDivElement | null) => {
     scrollRef.current = el
@@ -957,7 +869,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
   // is dead weight while the loaded window is too short to overflow the
   // viewport: no overflow means no scroll events, so nothing would ever request
   // the earlier pages. Re-checking here backfills until the list is scrollable,
-  // including while the initial positioning skeleton is still up so a short
+  // including while the initial transcript is still hidden so a short
   // opening window does not reveal at the top and then jump down on backfill.
   useEffect(() => {
     if (loading || !hasContent) return
@@ -1109,8 +1021,10 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
     // the chase gives up on a view that is still short of the end. Track the
     // remaining distance to the bottom instead, and only stop once it has stayed
     // closed for a few consecutive frames.
-    const deadline = Date.now() + BOTTOM_SETTLE_MS
+    let lastLayoutChange = performance.now()
+    const deadline = lastLayoutChange + BOTTOM_SETTLE_MS
     let lastTarget = el.scrollHeight
+    let lastViewportHeight = el.clientHeight
     let stableFrames = 0
     const step = () => {
       bottomSettleFrameRef.current = null
@@ -1121,22 +1035,27 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
         onSettled?.()
         return
       }
+      const now = performance.now()
       const target = current.scrollHeight
-      const remaining = target - current.scrollTop - current.clientHeight
-      const targetMoved = Math.abs(target - lastTarget) > BOTTOM_SETTLE_EPSILON_PX
+      const viewportHeight = current.clientHeight
+      const remaining = target - current.scrollTop - viewportHeight
+      const targetMoved = Math.abs(target - lastTarget) > BOTTOM_SETTLE_EPSILON_PX || viewportHeight !== lastViewportHeight
       const waitingForBackfill = onSettled != null && pendingPrependAnchorRef.current
       if (remaining > BOTTOM_SETTLE_EPSILON_PX || targetMoved || waitingForBackfill) {
         stableFrames = 0
+        lastLayoutChange = now
         // Re-target a smooth scroll only when the destination moves so the
         // animation can finish. Correct instant scrolls whenever they drift.
         lastTarget = target
+        lastViewportHeight = viewportHeight
         if (remaining > BOTTOM_SETTLE_EPSILON_PX && (targetMoved || behavior !== 'smooth')) {
           current.scrollTo({ top: target, behavior })
         }
       } else {
         stableFrames += 1
       }
-      if (stableFrames < BOTTOM_SETTLE_STABLE_FRAMES && Date.now() < deadline) {
+      const waitingForInitialLayout = onSettled != null && now - lastLayoutChange < INITIAL_LAYOUT_QUIET_MS
+      if ((stableFrames < BOTTOM_SETTLE_STABLE_FRAMES || waitingForInitialLayout) && now < deadline) {
         bottomSettleFrameRef.current = requestAnimationFrame(step)
         return
       }
@@ -1505,6 +1424,8 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
   // conversations (or gateway-wide shares) never render here.
   const screenShare = useMemo(() => variant === 'assistant' ? findConversationScreenShare(messageEstimateInputs ?? [], sessionId) : null, [variant, messageEstimateInputs, sessionId])
   const previousMessagePreview = getPreviousMessagePreview(messageContents, previousUserMessageIndex)
+  const waitingForHistory = loading && !hasContent
+  const positioningHistory = hasContent && !initialScrollReady
 
   return (
     <AIConversation className={cn('relative flex min-h-0 flex-1 flex-col overflow-hidden', className)}>
@@ -1513,9 +1434,10 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
         <ChatScreenShareView key={screenShare.sessionId} chatId={sessionId} authToken={authToken} />
       )}
       <div className="chat-conversation-viewport relative flex min-h-0 flex-1 overflow-hidden" data-conversation-viewport>
-        {loading && !hasContent ? (
-          <ConversationPositioningSkeleton label={loadingLabel} />
-        ) : (
+        {(waitingForHistory || positioningHistory) && (
+          <span role="status" className="sr-only">{loading ? loadingLabel : 'Preparing conversation'}</span>
+        )}
+        {!waitingForHistory && (
           <div
             ref={attachScrollElement}
             data-conversation-scroll
@@ -1525,11 +1447,11 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
             className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-none"
             style={{
               ...CONVERSATION_SCROLL_STYLE,
-              visibility: !hasContent || initialScrollReady ? 'visible' : 'hidden',
+              visibility: positioningHistory ? 'hidden' : 'visible',
               ...(variant === 'messenger' ? { scrollBehavior: 'auto' } : {}),
             }}
           >
-            {loading && (
+            {loading && initialScrollReady && (
               <div className="sticky top-3 z-10 flex justify-center">
                 <div className="flex items-center gap-2 rounded-full border border-border/70 bg-background/95 px-3 py-1 text-xs text-muted-foreground shadow-sm backdrop-blur">
                   <span className="h-2 w-2 animate-pulse rounded-full bg-primary/50" />
@@ -1588,10 +1510,6 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
               </div>
             </div>
           </div>
-        )}
-
-        {hasContent && !initialScrollReady && (
-          <ConversationPositioningSkeleton label={loading ? loadingLabel : 'Preparing conversation'} />
         )}
 
         {variant === 'assistant' && initialScrollReady && !loading && canJumpUp && !previousMessagePreviewSuppressed && (

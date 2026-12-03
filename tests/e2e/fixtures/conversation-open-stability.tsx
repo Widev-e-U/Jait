@@ -62,7 +62,7 @@ function Row({ message }: { message: Msg }) {
   )
 }
 
-function Harness() {
+function Chat({ chat }: { chat: string }) {
   const [messages, setMessages] = useState<Msg[]>([])
   const [loading, setLoading] = useState(true)
   useEffect(() => {
@@ -72,6 +72,7 @@ function Harness() {
     }, historyDelay)
     return () => clearTimeout(timer)
   }, [])
+  const chatMessages = chat === 'initial' ? messages : messages.map(message => ({ ...message, id: `${chat}-${message.id}` }))
   const hasMore = messages.length > 0 && messages.length < TOTAL
   const loadMore = () => {
     setTimeout(() => {
@@ -82,7 +83,7 @@ function Harness() {
     }, olderDelay)
   }
   return (
-    <div data-total-messages={messages.length} style={{ height: 600, display: 'flex' }}>
+    <div data-open-chat={chat} data-total-messages={messages.length} style={{ height: 600, display: 'flex' }}>
       <Conversation
         className="h-full w-full"
         loading={loading}
@@ -91,9 +92,19 @@ function Harness() {
         messageContents={messages.map((message) => message.content)}
         messageEstimateInputs={messages}
       >
-        {messages.map((message) => <Row key={message.id} message={message} />)}
+        {chatMessages.map((message) => <Row key={message.id} message={message} />)}
       </Conversation>
     </div>
+  )
+}
+
+function Harness() {
+  const [chat, setChat] = useState('initial')
+  return (
+    <>
+      <button onClick={() => setChat('another')}>Open another chat</button>
+      <Chat key={chat} chat={chat} />
+    </>
   )
 }
 

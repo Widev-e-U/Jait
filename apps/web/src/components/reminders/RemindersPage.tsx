@@ -14,6 +14,9 @@ import { agentsApi, type ReminderRecord, type ReminderSnapshot, type UserSecretR
 import { cn } from '@/lib/utils'
 import { TooltipHint } from '@/components/ui/tooltip'
 
+import { useAuth } from '@/hooks/useAuth'
+import { BiometricData } from './BiometricData'
+
 type ReminderStatusFilter = 'active' | 'archived' | 'all'
 
 const MEMORY_PAGE_SIZE = 20
@@ -46,6 +49,7 @@ function formatDate(value: string | null | undefined): string {
 }
 
 export function MemoryPage() {
+  const { user } = useAuth()
   const [snapshot, setSnapshot] = useState<ReminderSnapshot | null>(null)
   const [statusFilter, setStatusFilter] = useState<ReminderStatusFilter>('active')
   const [projectFilter, setProjectFilter] = useState('all')
@@ -210,19 +214,28 @@ export function MemoryPage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-3"><span className="rounded-xl bg-primary/10 p-2.5 text-primary"><Brain className="h-6 w-6" /></span><h1 className="text-2xl font-semibold tracking-tight">Memory</h1></div>
-          <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground">Things Jait can remember for future conversations. Review what’s saved, update it, or remove it when it’s no longer useful.</p>
+    <Tabs defaultValue="memories" className="min-w-0">
+      <header className="sticky top-0 z-20 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+        <div className="mx-auto w-full max-w-5xl space-y-3 px-4 py-3 sm:px-6">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <span className="rounded-xl bg-primary/10 p-2.5 text-primary"><Brain className="h-6 w-6" /></span>
+              <h1 className="text-2xl font-semibold tracking-tight">Memory</h1>
+            </div>
+            <TooltipHint content="Refresh"><Button variant="outline" size="icon" onClick={() => void loadSnapshot()} disabled={isLoading} aria-label="Refresh"><RefreshCw className={cn('h-4 w-4', isLoading && 'animate-spin')} /></Button></TooltipHint>
+          </div>
+          <TabsList aria-label="Memory sections" className="flex h-auto w-full justify-start overflow-x-auto [&>*]:shrink-0">
+            <TabsTrigger value="memories">Memories</TabsTrigger>
+            <TabsTrigger value="projects">Projects & chats</TabsTrigger>
+            <TabsTrigger value="threads">Threads</TabsTrigger>
+            <TabsTrigger value="secrets">SSH secrets</TabsTrigger>
+            {user && <TabsTrigger value="biometric">Biometric data</TabsTrigger>}
+          </TabsList>
         </div>
-        <TooltipHint content="Refresh"><Button variant="outline" size="icon" onClick={() => void loadSnapshot()} disabled={isLoading} aria-label="Refresh"><RefreshCw className={cn('h-4 w-4', isLoading && 'animate-spin')} /></Button></TooltipHint>
       </header>
-      {error && <div role="alert" className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"><AlertCircle className="h-4 w-4 shrink-0" /><span className="flex-1">{error}</span><Button variant="ghost" size="sm" onClick={() => setError(null)}>Dismiss</Button></div>}
-      <Tabs defaultValue="memories" className="min-w-0">
-        <TabsList className="flex h-auto w-full justify-start overflow-x-auto">
-          <TabsTrigger value="memories">Memories</TabsTrigger><TabsTrigger value="projects">Projects & chats</TabsTrigger><TabsTrigger value="threads">Threads</TabsTrigger><TabsTrigger value="secrets">SSH secrets</TabsTrigger>
-        </TabsList>
+      <div className="mx-auto w-full max-w-5xl px-4 pb-6 sm:px-6 sm:pb-8">
+        {error && <div role="alert" className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"><AlertCircle className="h-4 w-4 shrink-0" /><span className="flex-1">{error}</span><Button variant="ghost" size="sm" onClick={() => setError(null)}>Dismiss</Button></div>}
+        {user && <TabsContent value="biometric" className="mt-6"><BiometricData key={user.id} userId={user.id} /></TabsContent>}
         <TabsContent value="memories" className="mt-6 space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div><h2 className="text-lg font-semibold">Saved memories</h2><p className="mt-1 text-sm text-muted-foreground">{isLoading && !snapshot ? 'Loading memories…' : `${reminders.length} matching${snapshot && snapshot.reminders.length >= 200 ? ' · showing up to 200' : ''}`} · Chat history is separate.</p></div>
@@ -370,7 +383,7 @@ export function MemoryPage() {
                 </CardContent>
               </Card>
             </TabsContent>
-      </Tabs>
-    </div>
+      </div>
+    </Tabs>
   )
 }

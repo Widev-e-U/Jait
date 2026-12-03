@@ -1,7 +1,11 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { ConfirmDialogProvider } from '@/components/ui/confirm-dialog'
+import { Message } from '@/components/chat/message'
+import { OpenUIActionContext } from '@/components/chat/openui-block'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AssistantMarkdown } from '@/components/chat/assistant-markdown'
+import type { LlmContextFlow } from '@/hooks/useChat'
 import '../index.css'
 
 const partial = [
@@ -85,4 +89,59 @@ function Fixture() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(<Fixture />)
+const sampleResponse = [
+  '```openui',
+  'root = Panel("Projektstatus", [sync, notice, actions])',
+  'sync = Metric("Nextcloud-Sync", "Aktiv", "Partnerliste abgeglichen")',
+  'notice = Callout("info", "Änderungen vorbereitet", "Neue Partner sind bereit zur Veröffentlichung.")',
+  'actions = Row([update, review])',
+  'update = ActionButton("Partnerliste aktualisieren und mit Nextcloud synchronisieren", "Aktualisiere die Partnerliste", "default")',
+  'review = ActionButton("E-Mail-Entwurf prüfen", "Zeige den E-Mail-Entwurf", "outline")',
+  '```',
+].join('\n')
+
+const sampleContext: LlmContextFlow = {
+  provider: 'jait',
+  rounds: [],
+  memory: {
+    query: 'Projektstatus',
+    retrieved: [{
+      id: 'sample-memory',
+      scope: 'project',
+      content: 'Die Partnerliste wird mit Nextcloud synchronisiert.',
+      updatedAt: '2026-12-03T00:00:00Z',
+      source: 'Projekt-Notiz',
+    }],
+    injectedIds: ['sample-memory'],
+    ignoredIds: [],
+    savedIds: [],
+  },
+}
+
+function MobileMessageFixture({ segmented }: { segmented: boolean }) {
+  const [reply, setReply] = useState('')
+  return (
+    <TooltipProvider>
+      <ConfirmDialogProvider>
+        <OpenUIActionContext.Provider value={{ onSendReply: setReply }}>
+          <main className="mx-auto w-full max-w-3xl px-3">
+            <Message role="user" content="Wie steht es um die Partnerliste?" />
+            <Message
+              role="assistant"
+              content={sampleResponse}
+              segments={segmented ? [{ type: 'text', content: sampleResponse }] : undefined}
+              contextFlow={sampleContext}
+            />
+            <Message role="user" content={reply || 'Zeig mir bitte auch den E-Mail-Entwurf.'} />
+          </main>
+        </OpenUIActionContext.Provider>
+      </ConfirmDialogProvider>
+    </TooltipProvider>
+  )
+}
+
+const layout = new URLSearchParams(location.search).get('layout')
+if (layout) document.documentElement.classList.add('dark')
+createRoot(document.getElementById('root')!).render(
+  layout ? <MobileMessageFixture segmented={layout === 'segmented'} /> : <Fixture />,
+)

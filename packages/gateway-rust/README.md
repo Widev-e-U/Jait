@@ -75,6 +75,37 @@ interactive-terminal wait states to mirror.
 Test: `session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary` in
 `tests/binary_thread_turns.rs`.
 
+## Attention items and surface lifecycle events — 2026-12-03
+
+Attention: the session-wait thread also runs the existing `services/attention.rs` service. A pending consent request
+raises `attention.raised` ("Approval needed", the request summary, urgent for high risk, approve/reject/approve-all,
+a `/?session=…&consent=…` link, the request as `detail`). A `user.ask` question raises one too (its title and first
+question, urgent when the request asks for it, select or reply actions, a `question=` link). Answering, cancelling or
+timing out sends `attention.cleared` with the reason. The consent item names the chat's owner, looked up from the
+session record. Each socket now records its client app from `?surface=` (`desktop`, `web`, `mobile`, else `unknown`).
+`native` is false for a web tab while a Desktop socket of the same user is open, so only one OS notification appears.
+A lost consent transition rebuilds the consent items together with the consent waits, without notifying again for
+items still open. Delivery is stricter than `index.ts`: events go to the session's owners (rechecked at delivery),
+narrowed to the item's user, and an item with neither user nor session reaches nobody instead of every socket.
+
+Not covered: the mobile push sink (`mobilePush.sendAttention`) is not attached, so attention reaches open sockets only.
+Plan-run worker consent uses the normal action set; the binary has no worker sessions that would drop `approve-all`.
+
+Surface lifecycle: starting or stopping a surface sends `surface.updated` (`{surface}`) or `surface.disconnected`
+(`{surfaceId, surface, reason}`), as `onSurfaceStarted` / `onSurfaceStopped` do. A terminal created through a
+reservation is announced when the reservation is committed. The audience matches the `surface.registry` snapshot:
+the surface's recorded owner, or the owners of its session when the surface has no owner. The registry captures
+ownership with the instance, so a replacement under the same ID cannot inherit the original's lifecycle event.
+Delivery requires an owner or a session.
+
+Tests: `attention_follows_consent_and_questions_per_client_app_through_the_binary` in `tests/binary_thread_turns.rs`,
+`surface_lifecycle_events_reach_only_the_owner_through_the_binary` in `tests/binary_ws_messages.rs`, and
+`committing_a_reservation_announces_the_start_once_and_cleanup_does_not` in `src/surfaces/registry.rs`.
+
+The two binary tests timed out on `ffcac47e` waiting for `attention.raised` and `surface.updated`, respectively.
+The same assertions passed with the runtime wiring above. These four WebSocket entries bring the composed API
+inventory to 422 of 671 entries native and tested (62.89%).
+
 ## GPT Live voice socket — 2026-12-02
 
 `Application::mount_websocket` now mounts `/ws/voice-assistant` on the hub's transport,

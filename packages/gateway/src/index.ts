@@ -1205,6 +1205,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   // Voice assistant (OpenAI Realtime — global session, not project-scoped)
   const voiceAssistantService = new VoiceAssistantService({
     config,
+    ws,
     verifyToken: (token) => verifyAuthToken(token, config.jwtSecret),
     userService,
     sessionService,
