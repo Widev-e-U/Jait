@@ -376,6 +376,22 @@ impl SessionWaits {
         ));
     }
 
+    /// A command waits for a secret (`index.ts` `SecretInputService.onRequest`). Node keys it
+    /// like a question and shows the request title.
+    pub(crate) fn secret_requested(&self, request: &crate::services::input_requests::InputRequest) {
+        self.raise(
+            attention_key(AttentionKind::Question, &request.id),
+            SessionWaitKind::Secret,
+            &request.session_id,
+            Some(&request.title),
+        );
+    }
+
+    /// The secret was submitted, cancelled or timed out (`onResolved`).
+    pub(crate) fn secret_resolved(&self, request_id: &str) {
+        self.clear(attention_key(AttentionKind::Question, request_id));
+    }
+
     /// A tool waits for consent (`index.ts` `ConsentManager.onRequest`).
     pub(crate) fn consent_required(&self, request_id: &str, session: &str, tool: &str) {
         let _ = self

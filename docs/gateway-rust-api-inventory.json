@@ -6347,7 +6347,8 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
-        "packages/gateway-rust/tests/binary_secrets_routes.rs"
+        "packages/gateway-rust/tests/binary_secrets_routes.rs",
+        "packages/gateway-rust/tests/binary_thread_turns.rs"
       ],
       "inProcessTests": [
         "packages/gateway-rust/tests/secret_input_requests.rs"
@@ -6368,7 +6369,8 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
-        "packages/gateway-rust/tests/binary_secrets_routes.rs"
+        "packages/gateway-rust/tests/binary_secrets_routes.rs",
+        "packages/gateway-rust/tests/binary_thread_turns.rs"
       ],
       "inProcessTests": [
         "packages/gateway-rust/tests/secret_input_requests.rs"
@@ -6389,7 +6391,8 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
-        "packages/gateway-rust/tests/binary_secrets_routes.rs"
+        "packages/gateway-rust/tests/binary_secrets_routes.rs",
+        "packages/gateway-rust/tests/binary_thread_turns.rs"
       ],
       "inProcessTests": [
         "packages/gateway-rust/tests/secret_input_requests.rs"
@@ -8312,7 +8315,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1221
+        "line": 1258
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8457,7 +8460,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1134
+        "line": 1171
       },
       "rustDispatchCandidate": null,
       "binaryTests": [

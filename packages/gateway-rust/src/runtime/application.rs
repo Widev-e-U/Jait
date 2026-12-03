@@ -869,7 +869,43 @@ impl Application {
                 },
             ) as crate::services::input_requests::Observer
         };
-        let secret_input = crate::services::input_requests::SecretInputService::default();
+        // Secret prompts reach only the owner's sockets (Node broadcasts them to every socket),
+        // and each raises a `secret` wait that the resolution clears (`index.ts` `SecretInputService`).
+        // The payloads carry the request metadata, never the secret value.
+        let secret_observer = |resolved: bool| {
+            let hub = ws_hub.clone();
+            let waits = session_waits.clone();
+            Arc::new(
+                move |request: crate::services::input_requests::InputRequest| {
+                    if let Some(owner) =
+                        request.user_id.as_deref().filter(|owner| !owner.is_empty())
+                        && let Ok(slot) = hub.lock()
+                        && let Some(hub) = slot.as_ref()
+                    {
+                        let (kind, payload) = if resolved {
+                            (
+                                "secret.resolved",
+                                serde_json::json!({"id": request.id, "sessionId": request.session_id, "status": request.status}),
+                            )
+                        } else {
+                            ("secret.requested", serde_json::json!(request))
+                        };
+                        hub.broadcast_to_user_session(owner, &request.session_id, kind, payload);
+                    }
+                    if resolved {
+                        waits.secret_resolved(&request.id);
+                    } else {
+                        waits.secret_requested(&request);
+                    }
+                },
+            ) as crate::services::input_requests::Observer
+        };
+        let secret_input = crate::services::input_requests::SecretInputService::new(
+            crate::time::default_clock(),
+            120_000.0,
+            Some(secret_observer(false)),
+            Some(secret_observer(true)),
+        );
         let questions = crate::services::input_requests::UserQuestionService::new(
             crate::time::default_clock(),
             Some(question_observer("user-question.requested")),
@@ -892,6 +928,7 @@ impl Application {
                 // Only Unix builds attach a local terminal runtime to the routes.
                 .with_terminals(cfg!(unix).then(|| {
                     super::chat_terminal::ChatTerminals::new(terminals.clone(), ws_hub.clone())
+                        .with_secrets(secret_input.clone())
                 })),
             ) as Arc<dyn ChatFactory>),
             (None, false) => None,

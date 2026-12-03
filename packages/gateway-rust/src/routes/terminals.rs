@@ -879,7 +879,7 @@ fn strip_osc633(input: &str) -> String {
 }
 
 /// Drop every ANSI/CSI/OSC escape sequence.
-fn strip_ansi(input: &str) -> String {
+pub(crate) fn strip_ansi(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
     let mut index = 0usize;

@@ -12,14 +12,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "missing": 30,
   "mounted-incomplete": 17,
   "nativeRouteReferencePct": 74.1,
-  "nativeTested": 478,
+  "nativeTested": 480,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 73.2,
+  "nativeTestedPct": 73.51,
   "wsTotal": 148,
   "wsUpgrades": 6,
   "wsInbound": 45,
   "wsOutboundCandidates": 97,
-  "wsWithoutDirectionalRustReference": 35,
+  "wsWithoutDirectionalRustReference": 33,
   "clientPathCandidates": 267,
   "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 18,
@@ -34,9 +34,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 122
   },
   "wsRustStatus": {
-    "native-tested": 120,
+    "native-tested": 122,
     "native-untested": 0,
-    "missing": 28
+    "missing": 26
   },
   "serviceRustStatus": {
     "native-tested": 9,
@@ -1060,8 +1060,8 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `screen-share:start-error` — native-tested — `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary`
 - server-to-client-candidate: `screen-share:start-request` — native-tested — `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary`
 - server-to-client-candidate: `screen-share:state-update` — native-tested — `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary`
-- server-to-client-candidate: `secret.requested` — missing — no binary test
-- server-to-client-candidate: `secret.resolved` — missing — no binary test
+- server-to-client-candidate: `secret.requested` — native-tested — `tests/binary_thread_turns.rs::chat_terminal_password_prompt_asks_the_owner_for_a_secret_through_the_binary`
+- server-to-client-candidate: `secret.resolved` — native-tested — `tests/binary_thread_turns.rs::chat_terminal_password_prompt_asks_the_owner_for_a_secret_through_the_binary`
 - server-to-client-candidate: `session-wait.snapshot` — native-tested — `tests/binary_thread_turns.rs::session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary`
 - server-to-client-candidate: `session-wait.updated` — native-tested — `tests/binary_thread_turns.rs::session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary`
 - server-to-client-candidate: `session.closed` — missing — no binary test — clientOnly

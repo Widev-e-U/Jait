@@ -158,6 +158,11 @@ impl Model {
                     "terminal_run",
                     json!({"command": TERMINAL_SLEEP_COMMAND}),
                 ),
+                content if content.contains("run the password prompt") => tool_call_for(
+                    "call_term_secret",
+                    "terminal_run",
+                    json!({"command": TERMINAL_SECRET_COMMAND}),
+                ),
                 _ => text_event("Unexpected request."),
             }
         };
@@ -172,6 +177,11 @@ const TERMINAL_FIRST_COMMAND: &str = "export JAIT_KEPT=kept-$((40+2)); echo firs
 const TERMINAL_SECOND_COMMAND: &str = "echo again-${JAIT_KEPT:-lost}";
 /// Runs until the turn is stopped. Its unusual duration lets the test find the process.
 const TERMINAL_SLEEP_COMMAND: &str = "sleep 30.4375; touch woke-up.txt";
+/// Prints a computed `Password:` prompt, so the echoed command line never looks like one, then
+/// reads the answer with echo off and reports only whether it matched.
+const TERMINAL_SECRET_COMMAND: &str = "p=Pass; printf \"${p}word: \"; stty -echo; read -r answer; stty echo; echo; echo \"$answer\"; if [ \"$answer\" = \"$(printf hunter-%s 77)\" ]; then echo accepted-$((7*11)); else echo rejected-$((7*11)); fi";
+/// The secret the owner types. It must never reach the model.
+const TERMINAL_SECRET: &str = "hunter-77";
 
 /// Whether the sleeper of [`TERMINAL_SLEEP_COMMAND`] is running anywhere on this machine.
 fn sleeper_running() -> bool {
@@ -1931,6 +1941,193 @@ async fn chat_terminal_run_uses_a_session_terminal_and_announces_executions_thro
             .is_none(),
         "another account must not hear terminal executions"
     );
+    model_task.abort();
+}
+
+/// A chat command that stops at a password prompt asks the owner through the secret prompt, as
+/// `terminal-tools.ts` does: the owner's sockets get `secret.requested` and a `secret` session wait,
+/// the answer submitted on `/api/secrets/requests/:id/submit` is typed into the terminal, and
+/// `secret.resolved` follows. The secret never reaches the model, and another account hears
+/// none of it and cannot answer.
+#[tokio::test]
+async fn chat_terminal_password_prompt_asks_the_owner_for_a_secret_through_the_binary() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = gateway.base.clone();
+    let owner = register(&client, &base).await;
+    configure_model(&client, &base, &owner, &model_base).await;
+    let (thread, session) = new_thread(&client, &base, &owner, &gateway.directory).await;
+    let stranger = register_stranger(&client, &base, &owner).await;
+    let mut ws = WsClient::connect(&base, &owner).await;
+    let mut stranger_ws = WsClient::connect(&base, &stranger).await;
+
+    approved_terminal_claim(
+        &client,
+        &base,
+        &owner,
+        &thread,
+        "start",
+        "run the password prompt",
+        &mut ws,
+    )
+    .await;
+    let requested = ws
+        .until("secret.requested", WAIT)
+        .await
+        .expect("the password prompt asks the owner for a secret");
+    assert_eq!(requested["sessionId"], session.as_str(), "{requested}");
+    let request = &requested["payload"];
+    assert_eq!(request["sessionId"], session.as_str(), "{requested}");
+    assert_eq!(request["title"], "Terminal input required", "{requested}");
+    assert_eq!(request["prompt"], "Password:", "{requested}");
+    assert_eq!(request["requestedBy"], "terminal.run", "{requested}");
+    assert_eq!(request["command"], TERMINAL_SECRET_COMMAND, "{requested}");
+    assert_eq!(request["status"], "pending", "{requested}");
+    let id = request["id"].as_str().expect("request id").to_owned();
+
+    // The pending request is listed for the owner only, and a stranger cannot answer it.
+    let (status, listed) = send_json(
+        client
+            .get(format!("{base}/api/secrets/requests?sessionId={session}"))
+            .bearer_auth(&owner),
+    )
+    .await;
+    assert_eq!(status, 200, "{listed}");
+    assert_eq!(listed["requests"][0]["id"], id.as_str(), "{listed}");
+    let (status, listed) = send_json(
+        client
+            .get(format!("{base}/api/secrets/requests"))
+            .bearer_auth(&stranger),
+    )
+    .await;
+    assert_eq!(status, 200, "{listed}");
+    assert_eq!(listed["requests"], json!([]), "{listed}");
+    let (status, body) = post_json(
+        &client,
+        &base,
+        &stranger,
+        &format!("/api/secrets/requests/{id}/submit"),
+        json!({ "value": "stranger-guess" }),
+    )
+    .await;
+    assert_eq!(status, 404, "{body}");
+
+    let (status, body) = post_json(
+        &client,
+        &base,
+        &owner,
+        &format!("/api/secrets/requests/{id}/submit"),
+        json!({ "value": TERMINAL_SECRET }),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let resolved = ws
+        .until("secret.resolved", WAIT)
+        .await
+        .expect("the answered request is resolved");
+    assert_eq!(
+        resolved["payload"],
+        json!({"id": id, "sessionId": session, "status": "submitted"}),
+        "{resolved}"
+    );
+    wait_for_status(&client, &base, &owner, &thread, "completed").await;
+    let results = model.tool_results().to_string();
+    assert!(results.contains("accepted-77"), "{results}");
+    assert!(!results.contains(TERMINAL_SECRET), "{results}");
+    assert!(!results.contains("rejected-77"), "{results}");
+
+    assert!(
+        stranger_ws
+            .until_where(Duration::from_millis(250), |frame| {
+                frame["type"]
+                    .as_str()
+                    .is_some_and(|kind| kind.starts_with("secret."))
+            })
+            .await
+            .is_none(),
+        "another account must not hear secret requests"
+    );
+    model_task.abort();
+}
+
+/// The secret wait sits in the owner's session-wait list while the prompt is open.
+#[tokio::test]
+async fn chat_terminal_secret_prompt_raises_and_clears_a_session_wait_through_the_binary() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = gateway.base.clone();
+    let owner = register(&client, &base).await;
+    configure_model(&client, &base, &owner, &model_base).await;
+    let (thread, session) = new_thread(&client, &base, &owner, &gateway.directory).await;
+    let mut ws = WsClient::connect(&base, &owner).await;
+
+    approved_terminal_claim(
+        &client,
+        &base,
+        &owner,
+        &thread,
+        "start",
+        "run the password prompt",
+        &mut ws,
+    )
+    .await;
+    let requested = ws
+        .until("secret.requested", WAIT)
+        .await
+        .expect("the password prompt asks the owner for a secret");
+    let id = requested["payload"]["id"].as_str().unwrap().to_owned();
+    let key = format!("question:{id}");
+    let raised = ws
+        .until_where(WAIT, |frame| {
+            frame["type"] == "session-wait.updated"
+                && frame["payload"]["waits"]
+                    .as_array()
+                    .is_some_and(|waits| waits.iter().any(|wait| wait["key"] == key.as_str()))
+        })
+        .await
+        .expect("the secret raises a session wait");
+    let wait = raised["payload"]["waits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|wait| wait["key"] == key.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(wait["kind"], "secret", "{raised}");
+    assert_eq!(wait["sessionId"], session.as_str(), "{raised}");
+    assert_eq!(wait["detail"], "Terminal input required", "{raised}");
+
+    // Cancelling the prompt interrupts the command and clears the wait.
+    let (status, body) = post_json(
+        &client,
+        &base,
+        &owner,
+        &format!("/api/secrets/requests/{id}/cancel"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let resolved = ws
+        .until("secret.resolved", WAIT)
+        .await
+        .expect("the cancelled request is resolved");
+    assert_eq!(resolved["payload"]["status"], "cancelled", "{resolved}");
+    ws.until_where(WAIT, |frame| {
+        frame["type"] == "session-wait.updated"
+            && frame["payload"]["sessionId"] == session.as_str()
+            && frame["payload"]["waits"]
+                .as_array()
+                .is_some_and(|waits| !waits.iter().any(|wait| wait["key"] == key.as_str()))
+    })
+    .await
+    .expect("the cancelled secret clears its session wait");
+    wait_for_status(&client, &base, &owner, &thread, "completed").await;
+    let results = model.tool_results().to_string();
+    assert!(!results.contains("accepted-77"), "{results}");
     model_task.abort();
 }
 

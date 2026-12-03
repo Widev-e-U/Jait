@@ -58,16 +58,22 @@ impl LocalTerminalHandle {
     /// The marker is assembled from two adjacent quoted literals so the echoed
     /// command line never contains the complete marker; the route strips output
     /// from the first occurrence, which must be the printed one.
+    ///
+    /// The command runs inside a `{ … }` group whose closing line also carries the status
+    /// trailer, so the shell has read every byte of the frame before the command starts. A
+    /// command that reads the terminal (`sudo`, `ssh`, `read`) then waits for real input instead
+    /// of consuming the queued trailer as its answer. The group runs in the shell itself, so `cd`
+    /// and exported variables still carry over.
     fn frame(command: &str, marker: &str) -> String {
         let (head, tail) = split_marker(marker);
         let mut script = String::with_capacity(command.len() + marker.len() + 96);
-        script.push_str(&format!("__jait_m='{head}''{tail}'\n"));
+        // Finish the shell's continuation prompt before the command prints its own output.
+        script.push_str(&format!("__jait_m='{head}''{tail}'; {{ printf '\\n';\n"));
         script.push_str(command);
         if !command.ends_with('\n') {
             script.push('\n');
         }
-        script.push_str("__jait_s=$?\n");
-        script.push_str("printf '\\n%s%d\\n' \"$__jait_m\" \"$__jait_s\"\n");
+        script.push_str("}; __jait_s=$?; printf '\\n%s%d\\n' \"$__jait_m\" \"$__jait_s\"\n");
         script
     }
 
@@ -859,6 +865,9 @@ mod tests {
         );
         assert!(script.contains("__JAIT_EXIT__''test-token__"));
         assert!(script.contains("echo hi\n"));
+        // Nothing follows the line that closes the group, so no input is left queued.
+        assert!(script.ends_with("\"$__jait_s\"\n"), "{script}");
+        assert_eq!(script.lines().count(), 3, "{script}");
     }
 
     #[test]
@@ -925,6 +934,25 @@ mod tests {
             .await
             .expect("run failing command");
         assert_eq!(failed.exit_code, Some(1));
+
+        // A command that reads the terminal waits for real input instead of the frame's trailer.
+        let run = handle.run(TerminalRun {
+            command: "read -r answer; echo got-$answer",
+            marker,
+            timeout_ms: 10_000.0,
+        });
+        let typed = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            handle.write("typed-by-user\r").expect("type the answer");
+        };
+        let (read, ()) = tokio::join!(run, typed);
+        let read = read.expect("run reading command");
+        assert_eq!(read.exit_code, Some(0), "output: {:?}", read.raw_output);
+        assert!(
+            read.raw_output.contains("got-typed-by-user"),
+            "output: {:?}",
+            read.raw_output
+        );
     }
 
     #[test]
