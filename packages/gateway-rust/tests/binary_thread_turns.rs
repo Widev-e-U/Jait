@@ -2934,6 +2934,12 @@ while IFS= read -r line; do
       esac ;;
     *'"method":"session/prompt"'*)
       if [ "$2" = approval ]; then
+        case "$line" in
+          *'after approval'*)
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Follow-up complete."}}}}'
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+            continue ;;
+        esac
         prompt_id=$id
         printf '%s\n' '{"jsonrpc":"2.0","id":"permission","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{"toolCallId":"inspect-1","title":"Inspect fixture","rawInput":{"fixture":"sample"}},"options":[{"optionId":"yes","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}'
         continue
@@ -2946,6 +2952,11 @@ while IFS= read -r line; do
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"usage_update","used":123,"size":456}}}'
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"plan","entries":[{"content":"Inspect fixture","priority":"high","status":"in_progress"},{"content":"Record findings","priority":"low","status":"pending"}]}}}'
       printf '%s%08100d%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"plan","entries":[{"content":"' 0 '","priority":"low","status":"pending"}]}}}'
+      case "$line" in
+        *'plain turn'*) ;;
+        *'hello agent'*)
+          printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Checking. "}}}}' ;;
+      esac
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"inspect-1","kind":"other","title":"Inspect fixture","status":"in_progress","rawInput":{"fixture":"sample"}}}}\n'
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"inspect-1","content":[{"type":"content","content":{"type":"text","text":"Inspecting fixture"}}]}}}'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"inspect-1","status":"completed","rawOutput":{"found":true,"items":[{"id":1,"title":"Inspect fixture","status":"completed","extra":"ignored"}]}}}}\n'
@@ -3496,7 +3507,35 @@ async fn web_shaped_acp_turn_runs_the_registered_provider_through_the_binary() {
         json!([{"type": "text", "text": "hello agent"}]),
         "{messages}"
     );
-    assert!(messages.contains("ACP answered."), "{messages}");
+    let assistant = find_message(&messages, "assistant", "Checking. ACP answered.");
+    let calls = assistant["toolCalls"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{messages}"));
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    let inspect = calls
+        .iter()
+        .find(|call| call["callId"] == "inspect-1")
+        .unwrap();
+    assert_eq!(inspect["tool"], tools[1]["tool"]);
+    assert_eq!(inspect["args"], tools[1]["args"]);
+    assert_eq!(inspect["args"]["fixture"], "sample");
+    assert_eq!(inspect["ok"], true);
+    assert_eq!(inspect["status"], "success");
+    assert_eq!(inspect["data"]["found"], true);
+    let missing = calls
+        .iter()
+        .find(|call| call["callId"] == "inspect-2")
+        .unwrap();
+    assert_eq!(missing["ok"], false);
+    assert_eq!(missing["status"], "error");
+    assert_eq!(
+        assistant["segments"],
+        json!([
+            {"type":"text","content":"Checking. "},
+            {"type":"toolGroup","callIds":["inspect-1","inspect-2"]},
+            {"type":"text","content":"ACP answered."}
+        ])
+    );
 
     // A turn with no model or effort chosen sends no option request.
     let (status, events) = acp_turn(
@@ -3524,6 +3563,24 @@ async fn web_shaped_acp_turn_runs_the_registered_provider_through_the_binary() {
             .count(),
         2,
         "{requests:?}"
+    );
+
+    let messages = session_messages(&client, &base, &owner, &session).await;
+    let body: Value = serde_json::from_str(&messages).unwrap();
+    let messages = body["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 4, "{messages:?}");
+    assert_eq!(messages[1], assistant);
+    assert_eq!(messages[3]["content"], "ACP answered.");
+    assert_eq!(
+        messages[3]["toolCalls"].as_array().unwrap().len(),
+        calls.len()
+    );
+    assert_eq!(
+        messages[3]["segments"],
+        json!([
+            {"type":"toolGroup","callIds":["inspect-1","inspect-2"]},
+            {"type":"text","content":"ACP answered."}
+        ])
     );
 
     // The client's message id is refused on replay rather than stored twice.
@@ -3582,6 +3639,18 @@ async fn web_acp_chat_correlates_streamed_approval_with_owner_consent() {
             .expect("ACP consent request");
         let request = &event["payload"];
         let consent_id = request["id"].as_str().unwrap();
+        let action_id = request["actionId"].as_str().unwrap();
+        let messages = session_messages(&client, base, &owner, &session).await;
+        let pending = find_message(&messages, "assistant", "");
+        assert_eq!(
+            pending["toolCalls"][0]["approvalRequestId"], action_id,
+            "{messages}"
+        );
+        assert_eq!(pending["toolCalls"][0]["approvalState"], "pending");
+        assert_eq!(
+            pending["segments"][0]["callIds"],
+            json!([format!("approval-{action_id}")])
+        );
         let (status, body) = post_json(
             &client,
             base,
@@ -3602,6 +3671,28 @@ async fn web_acp_chat_correlates_streamed_approval_with_owner_consent() {
         events
             .iter()
             .any(|event| event["type"] == "token" && event["content"] == "ACP approved.")
+    );
+    let messages = session_messages(&client, base, &owner, &session).await;
+    let completed = find_message(&messages, "assistant", "ACP approved.");
+    assert_eq!(completed["role"], "assistant", "{messages}");
+    assert!(!completed.to_string().contains(&action_id), "{completed}");
+
+    let (status, events) = acp_turn(
+        &client,
+        base,
+        &owner,
+        &session,
+        "after approval",
+        "user-acpapprove02",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    let messages = session_messages(&client, base, &owner, &session).await;
+    assert_eq!(
+        find_message(&messages, "assistant", "ACP approved."),
+        completed
     );
 }
 

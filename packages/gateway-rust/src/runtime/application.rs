@@ -867,6 +867,7 @@ impl Application {
                 )
                 .map(|mut chat| {
                     chat.project_activity = Some(project_activity.clone());
+                    chat.consent = Some(consent.clone());
                     chat.completion = Some(super::chat_completion::completion_sink(
                         auth.worker(),
                         ws_hub.clone(),

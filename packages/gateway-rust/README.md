@@ -333,6 +333,22 @@ The composed-binary ACP tests in `tests/binary_thread_turns.rs` check frame orde
 tool call correlation, live and replay delivery, and the approval round trip
 through the owner's WebSocket and consent endpoint. They use a local agent fixture.
 
+The same fixture checks that the messages endpoint restores ACP tool groups in
+stream order and keeps results after another turn. It reloads the approval card
+while the consent queue has a matching action for that session. Once consent
+settles, the completed transcript contains the assistant reply and any tool
+results, matching the TypeScript external-provider history. The stored events
+continue to support cursor-based replay.
+
+The TypeScript provider events `turn.started` and `tool.output` are upstream
+inputs. `routes/threads.ts` maps `turn.started` to a conditional `thread.status`
+transition, while `routes/chat.ts` uses it to start steering. `tool.output` is
+chat SSE; `services/threads.ts` skips its per-delta activity. The provider
+`session.completed` event carries substantive thread behavior. It is nested
+inside `thread.activity` and followed by `thread.status` after the route clears
+the provider session. The ACP chat history test provides no evidence for that
+thread lifecycle transition.
+
 ## Scheduled job triggers through the composed binary — 2026-11-20
 
 `POST /api/jobs/:id/trigger` runs the job's tool through `scheduled_tool_executor` in `runtime/tools_mount.rs`. The run
