@@ -925,6 +925,7 @@ impl Application {
         project_collection.project_events = Some(owner_events.clone());
         let mut repository_routes = RepositoryRoutes::new(auth.clone());
         repository_routes.events = Some(repository_events.clone());
+        repository_routes.generator = Some(super::repository_generation::strategy_generator(&auth));
         let provider_runtime = Arc::new(crate::providers::registry_runtime::RegistryRuntime {
             registry: provider_registry.clone(),
             settings: Arc::new(crate::routes::providers::DbSettingsStore::new(&auth)),

@@ -7,14 +7,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 471,
-  "mounted-fail-closed": 103,
-  "native-tested": 318,
+  "mounted-fail-closed": 102,
+  "native-tested": 319,
   "missing": 31,
   "mounted-incomplete": 19,
-  "nativeRouteReferencePct": 67.5,
-  "nativeTested": 431,
+  "nativeRouteReferencePct": 67.7,
+  "nativeTested": 432,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 66,
+  "nativeTestedPct": 66.16,
   "wsTotal": 148,
   "wsUpgrades": 6,
   "wsInbound": 45,
@@ -29,9 +29,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 28,
   "httpRustStatus": {
-    "native-tested": 318,
+    "native-tested": 319,
     "native-untested": 0,
-    "missing": 153
+    "missing": 152
   },
   "wsRustStatus": {
     "native-tested": 107,
@@ -436,7 +436,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/repos/:id/pull-requests/:number/merge` | missing | mounted-fail-closed |  | routes/pull-requests.ts |
 | POST | `/api/repos/:id/pull-requests/:number/resolve-conflicts` | missing | mounted-fail-closed |  | routes/pull-requests.ts |
 | POST | `/api/repos/:id/pull-requests/:number/reviews` | missing | mounted-fail-closed |  | routes/pull-requests.ts |
-| POST | `/api/repos/:id/strategy/generate` | missing | mounted-fail-closed |  | routes/repositories.ts |
+| POST | `/api/repos/:id/strategy/generate` | native-tested | native-tested | `tests/binary_repos.rs::repository_strategy_generation_uses_the_owners_model_and_scoped_context`, `tests/binary_repos.rs::repository_strategy_generation_supports_ollama_and_requires_a_configured_openai_key` | routes/repositories.ts |
 | POST | `/api/repos/:repoId/todos` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary` | routes/repo-proposals.ts |
 | POST | `/api/repos/:repoId/todos/generate` | missing | mounted-fail-closed |  | routes/repo-proposals.ts |
 | POST | `/api/screen-share/approve` | missing | mounted-fail-closed |  | routes/screen-share.ts |

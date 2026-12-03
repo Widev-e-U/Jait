@@ -1,5 +1,17 @@
 # Gateway migration to Rust
 
+## Repository strategy generation — 2026-12-03
+
+The composed gateway generates a strategy using the authenticated repository
+owner's OpenAI-compatible settings or the configured Ollama fallback. The route
+returns a draft. Clients save it through the existing strategy update route.
+The binary tests check the model requests, repository ownership, and the draft
+response. Rust limits repository context to an active gateway project owned by
+that user and reads a capped set of files without following symlinks. When no
+local root is authorized, including for paired-node repositories, it requests a
+generic draft. TypeScript probes a saved repository path directly. The stricter
+Rust read policy keeps repository records from granting filesystem authority.
+
 ## Node registry and additional composed-binary evidence — 2026-12-02
 
 An authenticated user can subscribe to `root:/nodes` and receive the live

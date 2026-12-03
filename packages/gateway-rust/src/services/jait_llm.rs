@@ -373,17 +373,8 @@ pub fn completion_text(data: &Value, model: &str) -> Result<String, String> {
         choice["finish_reason"].as_str().unwrap_or("unknown")
     ))
 }
-/// Only server-resolved configuration may reach this effect boundary.
-pub async fn call_jait_llm_completion(
-    llm: &ResolvedJaitLlmConfig,
-    messages: Vec<Value>,
-    max_tokens: Option<u32>,
-    temperature: Option<f64>,
-    session_id: &str,
-    cancel: &ProcessCancellation,
-) -> Result<String, String> {
-    let url =
-        url::Url::parse(&llm.openai_base_url).map_err(|_| "Invalid configured model endpoint")?;
+pub(crate) fn completion_url(base: &str) -> Result<url::Url, String> {
+    let url = url::Url::parse(base).map_err(|_| "Invalid configured model endpoint")?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
         || !url.username().is_empty()
@@ -393,6 +384,55 @@ pub async fn call_jait_llm_completion(
     {
         return Err("Invalid configured model endpoint".into());
     }
+    Ok(url)
+}
+
+pub(crate) fn completion_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(120))
+        .connect_timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|_| "LLM client initialization failed".into())
+}
+
+pub(crate) async fn bounded_completion_json(
+    request: reqwest::RequestBuilder,
+) -> Result<Value, String> {
+    let mut response = request
+        .send()
+        .await
+        .map_err(|_| "LLM transport failed".to_string())?;
+    let status = response.status();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "LLM response failed".to_string())?
+    {
+        if bytes.len() + chunk.len() > 2 * 1024 * 1024 {
+            return Err("LLM response exceeded byte limit".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let data: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| format!("Invalid LLM response ({})", status.as_u16()))?;
+    if !status.is_success() {
+        return Err(format!("LLM request failed ({})", status.as_u16()));
+    }
+    Ok(data)
+}
+
+/// Only server-resolved configuration may reach this effect boundary.
+pub async fn call_jait_llm_completion(
+    llm: &ResolvedJaitLlmConfig,
+    messages: Vec<Value>,
+    max_tokens: Option<u32>,
+    temperature: Option<f64>,
+    session_id: &str,
+    cancel: &ProcessCancellation,
+) -> Result<String, String> {
+    let url = completion_url(&llm.openai_base_url)?;
     let config:LlmRequestConfig=serde_json::from_value(json!({"backend":llm.backend,"openaiApiKey":llm.openai_api_key,"openaiBaseUrl":llm.openai_base_url})).map_err(|_|"Invalid LLM configuration")?;
     let protocol = if llm.backend == JaitBackend::OpenCodeGo
         || (url.host_str() == Some("opencode.ai") && url.path().starts_with("/zen/go/"))
@@ -416,12 +456,7 @@ pub async fn call_jait_llm_completion(
     {
         return Err("LLM request exceeded byte limit".into());
     }
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(120))
-        .connect_timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|_| "LLM client initialization failed")?;
+    let client = completion_client()?;
     let operation = async {
         let mut headers = config.headers(Some(session_id));
         if protocol == Protocol::Messages {
@@ -439,27 +474,7 @@ pub async fn call_jait_llm_completion(
                 |r, (k, v)| r.header(k, v),
             )
             .json(&body);
-        let mut response = request
-            .send()
-            .await
-            .map_err(|_| "LLM transport failed".to_string())?;
-        let status = response.status();
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| "LLM response failed".to_string())?
-        {
-            if bytes.len() + chunk.len() > 2 * 1024 * 1024 {
-                return Err("LLM response exceeded byte limit".into());
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        let data: Value = serde_json::from_slice(&bytes)
-            .map_err(|_| format!("Invalid LLM response ({})", status.as_u16()))?;
-        if !status.is_success() {
-            return Err(format!("LLM request failed ({})", status.as_u16()));
-        }
+        let data = bounded_completion_json(request).await?;
         // Chat Completions responses already carry `choices`; only the other shapes are translated.
         let data = if protocol == Protocol::ChatCompletions {
             data

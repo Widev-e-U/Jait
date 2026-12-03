@@ -46,10 +46,18 @@ pub enum GenerationPurpose {
     PlanTasks,
     Todos,
 }
+pub enum GenerationError {
+    Configuration(String),
+    Inference(String),
+}
+
 /// Implementations enforce filesystem/node/provider policy and supervise cleanup.
 /// Cancellation fires on HTTP cancellation and the bounded deadline.
 pub type Generator = Arc<
-    dyn Fn(GenerationRequest, EffectCancellation) -> BoxFuture<'static, Result<String, String>>
+    dyn Fn(
+            GenerationRequest,
+            EffectCancellation,
+        ) -> BoxFuture<'static, Result<String, GenerationError>>
         + Send
         + Sync,
 >;
@@ -132,7 +140,10 @@ pub(crate) async fn generate(
     let result = tokio::time::timeout(std::time::Duration::from_secs(120), port(request, cancel))
         .await
         .map_err(|_| error(504, "Generation timed out"))?
-        .map_err(|e| error(500, &e))?;
+        .map_err(|failure| match failure {
+            GenerationError::Configuration(message) => error(400, &message),
+            GenerationError::Inference(message) => error(500, &message),
+        })?;
     if result.len() > 512 * 1024 {
         return Err(error(502, "Generated output exceeds byte limit"));
     }

@@ -1576,6 +1576,7 @@
         "packages/gateway-rust/tests/binary_git_commit_message.rs",
         "packages/gateway-rust/tests/binary_plans_routes.rs",
         "packages/gateway-rust/tests/binary_providers_routes.rs",
+        "packages/gateway-rust/tests/binary_repos.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs",
         "packages/gateway-rust/tests/binary_thread_turns.rs",
@@ -1607,6 +1608,7 @@
         "packages/gateway-rust/tests/binary_git_commit_message.rs",
         "packages/gateway-rust/tests/binary_plans_routes.rs",
         "packages/gateway-rust/tests/binary_providers_routes.rs",
+        "packages/gateway-rust/tests/binary_repos.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs",
         "packages/gateway-rust/tests/binary_thread_turns.rs",
@@ -1937,6 +1939,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_agent_tool_policy.rs",
+        "packages/gateway-rust/tests/binary_repos.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
         "packages/gateway-rust/tests/binary_thread_turns.rs",
         "packages/gateway-rust/tests/binary_tool_policy.rs",
@@ -5948,7 +5951,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/repositories.rs",
-        "line": 199
+        "line": 210
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5975,7 +5978,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/repositories.rs",
-        "line": 199
+        "line": 210
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8256,7 +8259,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1113
+        "line": 1114
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8401,7 +8404,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1030
+        "line": 1031
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8904,7 +8907,7 @@
       "method": "PATCH|DELETE",
       "path": "/api/repos/{}",
       "file": "packages/gateway-rust/src/routes/repositories.rs",
-      "line": 200
+      "line": 211
     },
     {
       "method": "GET|POST",
@@ -8964,13 +8967,13 @@
       "method": "GET|PUT",
       "path": "/api/repos/{}/strategy",
       "file": "packages/gateway-rust/src/routes/repositories.rs",
-      "line": 201
+      "line": 212
     },
     {
       "method": "POST",
       "path": "/api/repos/{}/strategy/generate",
       "file": "packages/gateway-rust/src/routes/repositories.rs",
-      "line": 202
+      "line": 213
     },
     {
       "method": "GET|POST",

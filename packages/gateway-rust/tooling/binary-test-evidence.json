@@ -747,6 +747,20 @@
     },
     {
       "method": "POST",
+      "path": "/api/repos/:id/strategy/generate",
+      "tests": [
+        {
+          "file": "tests/binary_repos.rs",
+          "name": "repository_strategy_generation_uses_the_owners_model_and_scoped_context"
+        },
+        {
+          "file": "tests/binary_repos.rs",
+          "name": "repository_strategy_generation_supports_ollama_and_requires_a_configured_openai_key"
+        }
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/mcp",
       "tests": [
         {

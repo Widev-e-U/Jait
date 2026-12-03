@@ -20,6 +20,10 @@ impl Gateway {
     }
 
     fn start_with_gh(gh: Option<&str>) -> Self {
+        Self::start_with_environment(gh, &[])
+    }
+
+    fn start_with_environment(gh: Option<&str>, environment: &[(&str, &str)]) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/binary-repos-tests")
             .join(uuid::Uuid::new_v4().to_string());
@@ -49,6 +53,7 @@ impl Gateway {
             .env("JAIT_RUST_PROJECT_ROOT", &directory)
             .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
             .env("JWT_SECRET", "isolated-repos-secret")
+            .envs(environment.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
@@ -534,4 +539,257 @@ esac
         std::fs::read_to_string(marker).unwrap(),
         "list\nview\ndiff\n"
     );
+}
+
+#[tokio::test]
+async fn repository_strategy_generation_uses_the_owners_model_and_scoped_context() {
+    use axum::{Json, Router, http::HeaderMap, routing::post};
+
+    let gateway = Gateway::start();
+    let (observed, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let model = Router::new().route(
+        "/v1/chat/completions",
+        post(move |headers: HeaderMap, Json(body): Json<Value>| async move {
+            observed.send((headers, body)).unwrap();
+            Json(json!({"choices":[{"message":{"content":"  # Repository strategy\nRun the test suite.  "}}]}))
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let owner = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = owner["access_token"].as_str().unwrap();
+    let invite = client
+        .post(url("/api/auth/invitations"))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let other = client.post(url("/api/auth/register"))
+        .json(&json!({"username":"other", "password":"other-pass-123", "invitation":invite["invitation"]}))
+        .send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+    client.patch(url("/api/auth/settings")).bearer_auth(token)
+        .json(&json!({"api_keys":{"OPENAI_BASE_URL":model_base, "OPENAI_API_KEY":"test-strategy-key", "OPENAI_MODEL":"strategy-model"}}))
+        .send().await.unwrap().error_for_status().unwrap();
+
+    let repo_path = gateway.directory.join("strategy-repo");
+    std::fs::create_dir(&repo_path).unwrap();
+    std::fs::write(
+        repo_path.join("README.md"),
+        format!("allowed-readme\n{}beyond-read-limit", "r".repeat(8000)),
+    )
+    .unwrap();
+    std::fs::write(
+        gateway.directory.join("outside.md"),
+        "outside-repository-content",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        gateway.directory.join("outside.md"),
+        repo_path.join("AGENTS.md"),
+    )
+    .unwrap();
+    client
+        .post(url("/api/projects"))
+        .bearer_auth(token)
+        .json(&json!({"title":"Strategy project", "rootPath":repo_path}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let repo = client
+        .post(url("/api/repos"))
+        .bearer_auth(token)
+        .json(&json!({"name":"Strategy repo", "localPath":repo_path}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let strategy = url(&format!(
+        "/api/repos/{}/strategy",
+        repo["repo"]["id"].as_str().unwrap()
+    ));
+    let generate = format!("{strategy}/generate");
+    assert_eq!(client.post(&generate).send().await.unwrap().status(), 401);
+    assert_eq!(
+        client
+            .post(&generate)
+            .bearer_auth(other["access_token"].as_str().unwrap())
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert!(requests.try_recv().is_err());
+
+    let response = client
+        .post(&generate)
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = response.json::<Value>().await.unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body,
+        json!({"strategy":"# Repository strategy\nRun the test suite."})
+    );
+    let (headers, body) = requests.try_recv().unwrap();
+    assert_eq!(headers["authorization"], "Bearer test-strategy-key");
+    assert_eq!(body["model"], "strategy-model");
+    let prompt = body["messages"][1]["content"].as_str().unwrap();
+    assert!(prompt.contains("Strategy repo") && prompt.contains("allowed-readme"));
+    assert!(
+        !prompt.contains("outside-repository-content") && !prompt.contains("beyond-read-limit")
+    );
+    let saved = client
+        .get(&strategy)
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(saved, json!({"strategy":""}));
+
+    // A device-bound row with a coincidentally identical local path has no local context.
+    let repo_url = strategy.strip_suffix("/strategy").unwrap();
+    client
+        .patch(repo_url)
+        .bearer_auth(token)
+        .json(&json!({"deviceId":"paired-node"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    client
+        .post(&generate)
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let (_, body) = requests.try_recv().unwrap();
+    let prompt = body["messages"][1]["content"].as_str().unwrap();
+    assert!(prompt.contains("sensible default template"));
+    assert!(!prompt.contains("allowed-readme"));
+}
+
+#[tokio::test]
+async fn repository_strategy_generation_supports_ollama_and_requires_a_configured_openai_key() {
+    use axum::{Json, Router, http::HeaderMap, routing::post};
+
+    let (observed, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let model = Router::new().route(
+        "/api/chat",
+        post(
+            move |headers: HeaderMap, Json(body): Json<Value>| async move {
+                observed.send((headers, body)).unwrap();
+                Json(json!({"message":{"content":"# Ollama strategy"}}))
+            },
+        ),
+    );
+    tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    for (provider, expected) in [("ollama", 200), ("openai", 400)] {
+        let gateway = Gateway::start_with_environment(
+            None,
+            &[
+                ("LLM_PROVIDER", provider),
+                ("OLLAMA_URL", &endpoint),
+                ("OLLAMA_MODEL", "fixture-ollama"),
+                ("OPENAI_BASE_URL", &endpoint),
+            ],
+        );
+        let owner = client
+            .post(format!("{}/api/auth/register", gateway.base))
+            .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let token = owner["access_token"].as_str().unwrap();
+        let local_path = gateway.directory.join("unregistered");
+        std::fs::create_dir(&local_path).unwrap();
+        std::fs::write(local_path.join("README.md"), "unregistered-readme").unwrap();
+        let repo = client
+            .post(format!("{}/api/repos", gateway.base))
+            .bearer_auth(token)
+            .json(&json!({"name":"Strategy repo", "localPath":local_path}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let id = repo["repo"]["id"].as_str().unwrap();
+        let response = client
+            .post(format!("{}/api/repos/{id}/strategy/generate", gateway.base))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = response.json::<Value>().await.unwrap();
+        assert_eq!(status, expected, "{body}");
+        if provider == "ollama" {
+            assert_eq!(body, json!({"strategy":"# Ollama strategy"}));
+            let (headers, body) = requests.try_recv().unwrap();
+            assert!(!headers.contains_key("authorization"));
+            assert_eq!(body["model"], "fixture-ollama");
+            assert_eq!(body["stream"], false);
+            let prompt = body["messages"][1]["content"].as_str().unwrap();
+            assert!(prompt.contains("sensible default template"));
+            assert!(!prompt.contains("unregistered-readme"));
+        } else {
+            assert_eq!(
+                body["error"],
+                "No API key configured. Set an OpenAI API key in settings."
+            );
+            assert!(requests.try_recv().is_err());
+        }
+    }
 }

@@ -294,9 +294,8 @@ const FAIL_CLOSED_ROUTES = new Set([
   'POST /api/git/create-worktree', 'POST /api/git/remove-worktree',
   // The production maintenance authority (ReadOnlyAuthority) refuses every repository, so no run starts.
   'POST /api/maintenance/run',
-  // Generation routes share one generate() helper that answers 503 when no generator is wired. The composed
-  // application wires none (every router defaults to generator: None), so each of these refuses the effect.
-  'POST /api/plans/{}/generate', 'POST /api/repos/{}/strategy/generate', 'POST /api/repos/{}/todos/generate',
+  // The composed plan and todo routes lack a generator with CLI and remote provider authority.
+  'POST /api/plans/{}/generate', 'POST /api/repos/{}/todos/generate',
   // The composed provider directory has no account launcher (FailClosedFactory.build) or process quiescence, so
   // an account is never created, deleted or connected to OpenCode Go (no connect_opencode_go on the directory).
   'POST /api/provider-accounts', 'DELETE /api/provider-accounts/{}', 'POST /api/provider-accounts/{}/opencode-go',
