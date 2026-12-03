@@ -4215,6 +4215,16 @@
     },
     {
       "direction": "server-to-client-candidate",
+      "type": "session.started",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_relays_realtime_frames_with_the_owners_settings"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
       "type": "status",
       "tests": [
         {
