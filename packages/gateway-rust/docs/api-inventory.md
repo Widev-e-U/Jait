@@ -8,14 +8,13 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 {
   "httpTotal": 471,
   "mounted-fail-closed": 104,
-  "native-tested": 314,
+  "native-tested": 315,
   "missing": 32,
-  "native-untested": 1,
   "mounted-incomplete": 20,
   "nativeRouteReferencePct": 66.9,
-  "nativeTested": 426,
+  "nativeTested": 428,
   "nativeTestedDenominator": 656,
-  "nativeTestedPct": 64.94,
+  "nativeTestedPct": 65.24,
   "wsTotal": 151,
   "wsUpgrades": 6,
   "wsInbound": 45,
@@ -30,13 +29,13 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 28,
   "httpRustStatus": {
-    "native-tested": 314,
-    "native-untested": 1,
+    "native-tested": 315,
+    "native-untested": 0,
     "missing": 156
   },
   "wsRustStatus": {
-    "native-tested": 106,
-    "native-untested": 4,
+    "native-tested": 107,
+    "native-untested": 3,
     "missing": 41
   },
   "serviceRustStatus": {
@@ -121,7 +120,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/email/accounts` | native-tested | native-tested | `tests/binary_state_consent.rs::email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary` | routes/email.ts |
 | GET | `/api/email/config` | native-tested | native-tested | `tests/binary_state_consent.rs::email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary` | routes/email.ts |
 | GET | `/api/email/connect/:provider` | native-tested | native-tested | `tests/binary_state_consent.rs::email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary` | routes/email.ts |
-| GET | `/api/email/discover` | native-untested | native-untested |  | routes/email.ts |
+| GET | `/api/email/discover` | native-tested | native-tested | `tests/binary_state_consent.rs::email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary` | routes/email.ts |
 | GET | `/api/email/folders` | missing | mounted-incomplete |  | routes/email.ts |
 | GET | `/api/email/messages` | missing | mounted-incomplete |  | routes/email.ts |
 | GET | `/api/email/messages/:id` | missing | mounted-incomplete |  | routes/email.ts |
@@ -1069,7 +1068,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `session.completed` — native-untested — no binary test
 - server-to-client-candidate: `session.created` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`
 - server-to-client-candidate: `session.error` — native-tested — `tests/binary_thread_turns.rs::failed_thread_turn_persists_public_error_before_broadcasting_status`
-- server-to-client-candidate: `session.started` — native-untested — no binary test
+- server-to-client-candidate: `session.started` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
 - server-to-client-candidate: `session.streaming` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
 - server-to-client-candidate: `session.streaming-snapshot` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
 - server-to-client-candidate: `status` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`

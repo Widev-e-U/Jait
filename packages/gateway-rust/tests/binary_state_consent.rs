@@ -582,8 +582,20 @@ async fn email_configuration_and_saved_accounts_are_owner_scoped_through_the_bin
     let config = "/api/email/config";
     let gmail = "/api/email/config/gmail";
     let connect = "/api/email/connect/gmail";
+    let discover = "/api/email/discover";
+    for (path, message) in [
+        (discover, "Email is required"),
+        (
+            "/api/email/discover?email=owner%40localhost",
+            "Automatic settings unavailable. Enter your provider's IMAP and SMTP settings.",
+        ),
+    ] {
+        let (status, body) = call(M::GET, path, &owner, None).await;
+        assert_eq!(status, 400, "{path}");
+        assert_eq!(body, json!({"error": message}), "{path}");
+    }
     let reset = json!({"providers":{"gmail":false,"outlook":false}});
-    for path in [config, connect] {
+    for path in [config, connect, discover] {
         assert_eq!(
             client
                 .get(format!("{base}{path}"))
