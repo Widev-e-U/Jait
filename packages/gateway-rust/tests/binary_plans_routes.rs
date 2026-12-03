@@ -40,6 +40,7 @@ impl Gateway {
         let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
             .env_clear()
             .env("HOME", directory)
+            .env("PATH", std::env::var_os("PATH").expect("fixture git PATH"))
             .env("JAIT_RUST_APPLICATION", "1")
             .env("JAIT_RUST_PORT", "0")
             .env("JAIT_RUST_PROJECT_ROOT", directory)
@@ -639,6 +640,167 @@ async fn persisted_plan_runs_and_attempts_are_projected_for_the_owner() {
             json!({"error":"run not found"})
         );
     }
+}
+
+#[tokio::test]
+async fn plan_integration_reports_owned_local_review_branch_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let (owner, other) = gateway.register_users(&client).await;
+    let checkout = gateway.directory.join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&checkout)
+            .env("HOME", &gateway.directory)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args([
+                "-c",
+                "user.name=Plan Test",
+                "-c",
+                "user.email=plan@fixture.invalid",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-b", "main"]);
+    git(&["commit", "--allow-empty", "-m", "Base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(2)).unwrap();
+    db.execute(
+        "INSERT INTO automation_repositories (id, name, local_path, user_id, created_at, updated_at)
+         SELECT 'repo', 'Local checkout', ?1, id, '2026-01-01', '2026-01-01' FROM users WHERE username = 'owner'",
+        [checkout.to_str().unwrap()],
+    ).unwrap();
+    db.execute(
+        "INSERT INTO orchestration_runs (id, repo_id, user_id, title, status, paused, max_workers, definition, created_at, updated_at)
+         SELECT 'integration-run', 'repo', id, 'Saved run', 'passed', 0, 1, '{}', '2026-01-01', '2026-01-01' FROM users WHERE username = 'owner'",
+        [],
+    ).unwrap();
+    let endpoint = format!("{}/api/plan-runs/integration-run/integration", gateway.base);
+    assert_eq!(client.get(&endpoint).send().await.unwrap().status(), 401);
+    let denied = client
+        .get(&endpoint)
+        .bearer_auth(&other)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), 404);
+    assert_eq!(
+        denied.json::<Value>().await.unwrap(),
+        json!({"error":"run not found"})
+    );
+    let view = || async {
+        let response: Value = client
+            .get(&endpoint)
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        response["integration"].clone()
+    };
+    let branch = "jait/wf/integration-run/integration";
+    assert_eq!(
+        view().await,
+        json!({
+            "runId":"integration-run", "exists":false, "branch":branch, "head":null,
+            "targetBranch":"main", "targetHead":base, "applied":false, "commitsAhead":0,
+            "changedFiles":[], "changedFilesOmitted":0, "worktrees":0,
+        })
+    );
+    git(&["switch", "-c", branch]);
+    for number in 0..200 {
+        std::fs::write(checkout.join(format!("file-{number:03}")), "review change").unwrap();
+    }
+    std::fs::write(checkout.join("a\nreview file"), "review change").unwrap();
+    git(&["add", "--all"]);
+    git(&["commit", "-m", "Review"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    git(&["switch", "main"]);
+    let worktree = gateway
+        .directory
+        .join("worktrees/workflows/integration-run/integration");
+    std::fs::create_dir_all(worktree.parent().unwrap()).unwrap();
+    git(&["worktree", "add", worktree.to_str().unwrap(), branch]);
+    let review = view().await;
+    let files = review["changedFiles"].as_array().unwrap();
+    assert_eq!(files.len(), 200);
+    assert_eq!(files[0], "a\nreview file");
+    assert_eq!(review["changedFilesOmitted"], 1);
+    assert_eq!(review["head"], head);
+    assert_eq!(review["targetHead"], base);
+    assert_eq!(review["commitsAhead"], 1);
+    assert_eq!(review["applied"], false);
+    assert_eq!(review["worktrees"], 1);
+    assert_eq!(git(&["rev-parse", "HEAD"]), base);
+    assert_eq!(git(&["status", "--porcelain"]), "");
+    git(&["merge", "--ff-only", branch]);
+    let applied = view().await;
+    assert_eq!(applied["applied"], true);
+    assert_eq!(applied["commitsAhead"], 0);
+    assert_eq!(applied["changedFiles"], json!([]));
+    git(&["switch", "--detach", &base]);
+    assert!(view().await["targetBranch"].is_null());
+
+    db.execute(
+        "UPDATE automation_repositories SET device_id = 'paired' WHERE id = 'repo'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        client
+            .get(&endpoint)
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    db.execute(
+        "UPDATE automation_repositories SET device_id = NULL, user_id = (SELECT id FROM users WHERE username = 'other') WHERE id = 'repo'",
+        [],
+    ).unwrap();
+    assert_eq!(
+        client
+            .get(&endpoint)
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    db.execute(
+        "UPDATE automation_repositories SET user_id = (SELECT id FROM users WHERE username = 'owner'), local_path = ?1 WHERE id = 'repo'",
+        [gateway.directory.parent().unwrap().to_str().unwrap()],
+    ).unwrap();
+    assert_eq!(
+        client
+            .get(&endpoint)
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
 }
 
 #[tokio::test]

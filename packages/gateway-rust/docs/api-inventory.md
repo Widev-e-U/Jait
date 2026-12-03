@@ -8,13 +8,13 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 {
   "httpTotal": 471,
   "mounted-fail-closed": 84,
-  "native-tested": 336,
-  "missing": 31,
+  "native-tested": 337,
+  "missing": 30,
   "mounted-incomplete": 20,
-  "nativeRouteReferencePct": 71.3,
-  "nativeTested": 462,
+  "nativeRouteReferencePct": 71.5,
+  "nativeTested": 463,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 70.75,
+  "nativeTestedPct": 70.9,
   "wsTotal": 148,
   "wsUpgrades": 6,
   "wsInbound": 45,
@@ -29,9 +29,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 27,
   "httpRustStatus": {
-    "native-tested": 336,
+    "native-tested": 337,
     "native-untested": 0,
-    "missing": 135
+    "missing": 134
   },
   "wsRustStatus": {
     "native-tested": 119,
@@ -160,7 +160,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/persona-agents` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | GET | `/api/plan-runs` | missing | mounted-incomplete |  | routes/plan-runs.ts |
 | GET | `/api/plan-runs/:runId` | missing | mounted-incomplete |  | routes/plan-runs.ts |
-| GET | `/api/plan-runs/:runId/integration` | missing | missing |  | routes/plan-runs.ts |
+| GET | `/api/plan-runs/:runId/integration` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_integration_reports_owned_local_review_branch_through_the_binary` | routes/plan-runs.ts |
 | GET | `/api/plan-runs/:runId/tasks/:taskId/attempts` | native-tested | native-tested | `tests/binary_plans_routes.rs::persisted_plan_runs_and_attempts_are_projected_for_the_owner` | routes/plan-runs.ts |
 | GET | `/api/plan-templates` | native-tested | native-tested | `tests/binary_plans_routes.rs::built_in_plan_templates_are_available_to_signed_in_users_through_the_binary` | routes/plan-runs.ts |
 | GET | `/api/plans/:id` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |

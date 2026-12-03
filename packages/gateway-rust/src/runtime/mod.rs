@@ -26,6 +26,7 @@ pub mod consent_ws;
 pub mod maintenance_mount;
 pub mod mobile_mount;
 pub mod node_ws;
+pub(crate) mod plan_integration;
 pub mod primary_link;
 mod repository_generation;
 /// Per-chat waiting state (`session-wait.updated` / `session-wait.snapshot`).

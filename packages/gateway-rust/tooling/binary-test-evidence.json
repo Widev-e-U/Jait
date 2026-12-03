@@ -197,6 +197,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/plan-runs/:runId/integration",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "plan_integration_reports_owned_local_review_branch_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/plan-runs/:runId/tasks/:taskId/attempts",
       "tests": [
         {

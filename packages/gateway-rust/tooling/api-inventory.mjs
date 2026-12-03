@@ -323,7 +323,9 @@ const INCOMPLETE_ROUTES = new Set([
   // Reads require a local active project root. Node also reads PRs for other owned repository records.
   'GET /api/repos/{}/pull-requests', 'GET /api/repos/{}/pull-requests/{}', 'GET /api/repos/{}/pull-requests/{}/diff',
   // Plan dispatch handles one tool-free task. Dependency graphs, workspaces and verification remain missing.
-  'POST /api/plans/{}/runs', 'POST /api/plan-runs/{}/resume', 'GET /api/plan-runs', 'GET /api/plan-runs/{}',
+  'POST /api/plans/{}/runs', 'POST /api/plan-runs/{}/resume',
+  // The persisted views omit live workflow consent requests.
+  'GET /api/plan-runs', 'GET /api/plan-runs/{}',
   // Plan mode and the executed-call log are not native: a session never holds a pending plan or a retryable
   // call, so these only ever answer their 404 after the ownership checks (routes/chat.rs session_plan and
   // session_retry_tool). Their success paths do not exist, so a 404 test is not evidence of the feature.

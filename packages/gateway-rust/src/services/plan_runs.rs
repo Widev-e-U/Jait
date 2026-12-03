@@ -2,11 +2,17 @@
 use super::{
     agent_control::{AgentControlService, DEFAULT_HALTED_MESSAGE},
     plans::PlanService,
+    repositories::RepositoryService,
 };
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+
+pub(crate) enum IntegrationRepository {
+    Local(std::path::PathBuf),
+    Unavailable,
+}
 
 const RUN_COLUMNS: &str = "id, plan_id, title, status, paused, max_workers, error, created_at, updated_at, finished_at, definition";
 
@@ -706,6 +712,33 @@ impl PlanRunStore<'_> {
                 |row| self.project(row),
             )
             .optional()
+    }
+
+    pub(crate) fn integration_repository(
+        &self,
+        owner: &str,
+        run: &str,
+    ) -> rusqlite::Result<Option<IntegrationRepository>> {
+        let repo = self
+            .0
+            .query_row(
+                "SELECT repo_id FROM orchestration_runs WHERE user_id = ?1 AND id = ?2",
+                params![owner, run],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?;
+        let Some(repo) = repo else { return Ok(None) };
+        let path = match repo {
+            Some(id) => RepositoryService::new(self.0)
+                .get(&id)?
+                .filter(|repo| repo.user_id.as_deref() == Some(owner) && repo.device_id.is_none())
+                .map(|repo| std::path::PathBuf::from(repo.local_path)),
+            None => None,
+        };
+        Ok(Some(path.map_or(
+            IntegrationRepository::Unavailable,
+            IntegrationRepository::Local,
+        )))
     }
 
     fn project(&self, row: &Row<'_>) -> rusqlite::Result<Value> {

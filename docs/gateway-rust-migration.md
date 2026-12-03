@@ -1,5 +1,17 @@
 # Gateway migration to Rust
 
+## Plan-run integration inspection — 2026-12-03
+
+The candidate reads a saved run's review branch, commit and file summary from
+an owned gateway-local Git checkout. It checks the run owner and repository
+owner independently. The native route admits checkouts within the configured
+project that have an ordinary local Git directory. Outside-project checkouts,
+Git directory indirection, and paired repositories return 409. This is a
+compatibility difference from the TypeScript workspace service, which accepts
+owned absolute checkout paths. The current Plan Run panel clears its integration
+view when the status request fails. Inspection uses bounded read-only Git
+commands with network protocols disabled.
+
 ## Recurring gateway-local thread recovery — 2026-12-03
 
 The composed gateway sweeps for interrupted gateway-local threads every 15

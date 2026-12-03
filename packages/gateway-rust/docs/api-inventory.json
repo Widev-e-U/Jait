@@ -2,13 +2,13 @@
   "summary": {
     "httpTotal": 471,
     "mounted-fail-closed": 84,
-    "native-tested": 336,
-    "missing": 31,
+    "native-tested": 337,
+    "missing": 30,
     "mounted-incomplete": 20,
-    "nativeRouteReferencePct": 71.3,
-    "nativeTested": 462,
+    "nativeRouteReferencePct": 71.5,
+    "nativeTested": 463,
     "nativeTestedDenominator": 653,
-    "nativeTestedPct": 70.75,
+    "nativeTestedPct": 70.9,
     "wsTotal": 148,
     "wsUpgrades": 6,
     "wsInbound": 45,
@@ -23,9 +23,9 @@
     "backgroundServices": 34,
     "backgroundServicesMissing": 27,
     "httpRustStatus": {
-      "native-tested": 336,
+      "native-tested": 337,
       "native-untested": 0,
-      "missing": 135
+      "missing": 134
     },
     "wsRustStatus": {
       "native-tested": 119,
@@ -1785,10 +1785,16 @@
       "nodeFiles": [
         "routes/plan-runs.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/plan_runs.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "plan_integration_reports_owned_local_review_branch_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",

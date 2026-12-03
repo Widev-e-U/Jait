@@ -1,9 +1,11 @@
 //! Authenticated lifecycle and inspection routes for persisted plan runs.
 use super::auth::{self, AuthState, response};
+use crate::runtime::plan_integration::{IntegrationError, PlanIntegration};
 use crate::services::{
     agent_control::DEFAULT_HALTED_MESSAGE,
     plan_runs::{
-        AttemptHistory, CancelRun, CreateRun, InspectionDecision, PlanRunStore, ResumeRun,
+        AttemptHistory, CancelRun, CreateRun, InspectionDecision, IntegrationRepository,
+        PlanRunStore, ResumeRun,
     },
     plan_templates,
     plan_worker::PlanWorker,
@@ -22,6 +24,7 @@ use serde_json::{Map, Value, json};
 pub struct PlanRunRoutes {
     pub auth: AuthState,
     pub worker: Option<PlanWorker>,
+    pub(crate) integration: PlanIntegration,
 }
 
 impl PlanRunRoutes {
@@ -35,6 +38,7 @@ impl PlanRunRoutes {
                 post(instantiate_template),
             )
             .route("/api/plan-runs/{runId}", get(get_run))
+            .route("/api/plan-runs/{runId}/integration", get(integration))
             .route(
                 "/api/plan-runs/{runId}/tasks/{taskId}/attempts",
                 get(attempts),
@@ -284,6 +288,43 @@ async fn get_run(
         Ok(Some(run)) => response(200, json!({"run":run})),
         Ok(None) => response(404, json!({"error":"run not found"})),
         Err(_) => internal_error(),
+    }
+}
+
+async fn integration(
+    State(state): State<PlanRunRoutes>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(response) => return *response,
+    };
+    let run = id.clone();
+    let repository = state
+        .auth
+        .worker()
+        .run(move |db| Ok(PlanRunStore(db).integration_repository(&user.id, &run)?))
+        .await;
+    let result = match repository {
+        Ok(Some(IntegrationRepository::Local(path))) => state.integration.status(&id, &path).await,
+        Ok(Some(IntegrationRepository::Unavailable)) => Err(IntegrationError::Unavailable),
+        Ok(None) => return response(404, json!({"error":"run not found"})),
+        Err(_) => return internal_error(),
+    };
+    match result {
+        Ok(integration) => response(200, json!({"integration":integration})),
+        Err(IntegrationError::Unavailable) => response(
+            409,
+            json!({"error":
+                "Workflow integration requires an owned gateway-local Git checkout inside the project"
+            }),
+        ),
+        Err(IntegrationError::Busy) => response(
+            503,
+            json!({"error":"Workflow integration inspection is busy"}),
+        ),
+        Err(IntegrationError::Git) => internal_error(),
     }
 }
 

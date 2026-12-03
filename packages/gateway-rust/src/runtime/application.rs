@@ -1072,7 +1072,11 @@ impl Application {
                 plans.events = Some(repository_events.clone());
                 plans.router()
             })
-            .merge(crate::routes::plan_runs::PlanRunRoutes { auth: auth.clone(), worker: plan_worker.clone() }.router())
+            .merge(crate::routes::plan_runs::PlanRunRoutes {
+                auth: auth.clone(),
+                worker: plan_worker.clone(),
+                integration: super::plan_integration::PlanIntegration::new(config.project_root.clone(), &state_dir),
+            }.router())
             .merge(meeting_routes.router())
             .merge(super::team_chat_mount::TeamChatRoutes { auth: auth.clone() }.router())
             .merge(
