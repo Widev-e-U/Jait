@@ -3594,6 +3594,124 @@
           "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
         }
       ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/preview/session/:sessionId",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_reads_are_owner_scoped_through_the_binary"
+        },
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/preview/logs/:sessionId",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_reads_are_owner_scoped_through_the_binary"
+        },
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/preview/start",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/preview/restart",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/preview/share",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/preview/stop",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/preview/access",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "ALL",
+      "path": "/api/dev-proxy/:port",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "ALL",
+      "path": "/api/dev-proxy/:port/*",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "ALL",
+      "path": "/preview/:previewToken/proxy/:port",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "ALL",
+      "path": "/preview/:previewToken/proxy/:port/*",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+        }
+      ]
     }
   ],
   "ws": [
@@ -4866,6 +4984,16 @@
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "preview.session",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
         }
       ]
     }

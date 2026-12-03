@@ -4,9 +4,11 @@
 use serde::Serialize;
 use std::{
     collections::HashMap,
+    future::Future,
     io,
     num::NonZeroU16,
     path::PathBuf,
+    pin::Pin,
     process::Stdio,
     sync::{
         Arc, Mutex,
@@ -45,6 +47,19 @@ pub struct ProcessRequest {
     pub timeout: Duration,
     pub output_limit: usize,
 }
+/// Receives decoded output chunks without changing the existing capture budget.
+/// The observer runs inline and must never block on a consumer.
+pub(crate) type ProcessOutputObserver = dyn Fn(bool, &str) + Send + Sync;
+
+pub type AsyncSpawnCheck = dyn for<'a> Fn(&'a ProcessRequest) -> Pin<Box<dyn Future<Output = io::Result<()>> + Send + 'a>>
+    + Send
+    + Sync;
+
+enum SpawnCheck<'a> {
+    Sync(&'a (dyn Fn(&ProcessRequest) -> io::Result<()> + Send + Sync)),
+    Async(&'a AsyncSpawnCheck),
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessResult {
@@ -79,6 +94,30 @@ pub enum ProcessQuiescence {
 #[derive(Clone, Default)]
 pub struct ProcessObservation(Arc<AtomicU8>);
 impl ProcessObservation {
+    fn begin(&self) -> io::Result<()> {
+        self.0
+            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "process observation already used",
+                )
+            })?;
+        Ok(())
+    }
+
+    fn finish(&self) {
+        // This transition happens only on a completed future with no successful
+        // spawn. A dropped future remains Unknown rather than releasing authority.
+        let _ = self
+            .0
+            .compare_exchange(1, 2, Ordering::AcqRel, Ordering::Acquire);
+    }
+
+    pub(crate) fn spawned(&self) -> bool {
+        self.0.load(Ordering::Acquire) == 3
+    }
+
     pub fn quiescence(&self) -> ProcessQuiescence {
         if self.0.load(Ordering::Acquire) == 2 {
             ProcessQuiescence::NoSpawn
@@ -213,7 +252,14 @@ impl ProcessPool {
         cancellation: ProcessCancellation,
     ) -> io::Result<CapturedProcessResult> {
         let result = self
-            .run_inner(request, cancellation, true, &|_| Ok(()), None)
+            .run_inner(
+                request,
+                cancellation,
+                true,
+                SpawnCheck::Sync(&|_| Ok(())),
+                None,
+                None,
+            )
             .await?;
         Ok(CapturedProcessResult {
             stdout: result.stdout,
@@ -233,7 +279,14 @@ impl ProcessPool {
         revalidate: &(dyn Fn(&ProcessRequest) -> io::Result<()> + Send + Sync),
     ) -> io::Result<CapturedProcessResult> {
         let result = self
-            .run_inner(request, cancellation, true, revalidate, None)
+            .run_inner(
+                request,
+                cancellation,
+                true,
+                SpawnCheck::Sync(revalidate),
+                None,
+                None,
+            )
             .await?;
         Ok(CapturedProcessResult {
             stdout: result.stdout,
@@ -254,23 +307,18 @@ impl ProcessPool {
         revalidate: &(dyn Fn(&ProcessRequest) -> io::Result<()> + Send + Sync),
         observation: &ProcessObservation,
     ) -> io::Result<CapturedProcessResult> {
-        observation
-            .0
-            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
-            .map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "process observation already used",
-                )
-            })?;
+        observation.begin()?;
         let result = self
-            .run_inner(request, cancellation, true, revalidate, Some(observation))
+            .run_inner(
+                request,
+                cancellation,
+                true,
+                SpawnCheck::Sync(revalidate),
+                Some(observation),
+                None,
+            )
             .await;
-        // This transition happens only on a completed future with no successful
-        // spawn. A dropped future remains Unknown rather than releasing authority.
-        let _ = observation
-            .0
-            .compare_exchange(1, 2, Ordering::AcqRel, Ordering::Acquire);
+        observation.finish();
         let result = result?;
         Ok(CapturedProcessResult {
             stdout: result.stdout,
@@ -287,7 +335,14 @@ impl ProcessPool {
         cancellation: ProcessCancellation,
     ) -> io::Result<ProcessResult> {
         Ok(self
-            .run_inner(request, cancellation, false, &|_| Ok(()), None)
+            .run_inner(
+                request,
+                cancellation,
+                false,
+                SpawnCheck::Sync(&|_| Ok(())),
+                None,
+                None,
+            )
             .await?
             .display)
     }
@@ -301,17 +356,48 @@ impl ProcessPool {
         revalidate: &(dyn Fn(&ProcessRequest) -> io::Result<()> + Send + Sync),
     ) -> io::Result<ProcessResult> {
         Ok(self
-            .run_inner(request, cancellation, false, revalidate, None)
+            .run_inner(
+                request,
+                cancellation,
+                false,
+                SpawnCheck::Sync(revalidate),
+                None,
+                None,
+            )
             .await?
             .display)
     }
+    pub(crate) async fn run_with_output(
+        &self,
+        request: ProcessRequest,
+        cancellation: ProcessCancellation,
+        revalidate: &AsyncSpawnCheck,
+        observation: &ProcessObservation,
+        output: &ProcessOutputObserver,
+    ) -> io::Result<ProcessResult> {
+        observation.begin()?;
+        let result = self
+            .run_inner(
+                request,
+                cancellation,
+                false,
+                SpawnCheck::Async(revalidate),
+                Some(observation),
+                Some(output),
+            )
+            .await;
+        observation.finish();
+        Ok(result?.display)
+    }
+
     async fn run_inner(
         &self,
         request: ProcessRequest,
         cancellation: ProcessCancellation,
         raw: bool,
-        revalidate: &(dyn Fn(&ProcessRequest) -> io::Result<()> + Send + Sync),
+        revalidate: SpawnCheck<'_>,
         observation: Option<&ProcessObservation>,
+        observer: Option<&ProcessOutputObserver>,
     ) -> io::Result<Completion> {
         if request.argv.is_empty()
             || request.argv[0].is_empty()
@@ -387,7 +473,18 @@ impl ProcessPool {
                     stderr: vec![],
                 });
             }
-            revalidate(&request)?;
+            match revalidate {
+                SpawnCheck::Sync(check) => check(&request)?,
+                SpawnCheck::Async(check) => tokio::select! {
+                    biased;
+                    _ = cancellation.wait_cancelled() => return Ok(Completion {
+                        display: empty_result(false, true),
+                        stdout: vec![],
+                        stderr: vec![],
+                    }),
+                    result = check(&request) => result?,
+                },
+            }
             if cancellation.is_cancelled() {
                 return Ok(Completion {
                     display: empty_result(false, true),
@@ -435,8 +532,22 @@ impl ProcessPool {
         {
             let complete = async {
                 tokio::try_join!(
-                    read_output(stdout, output.clone(), request.output_limit, raw, false),
-                    read_output(stderr, output.clone(), request.output_limit, raw, true),
+                    read_output(
+                        stdout,
+                        output.clone(),
+                        request.output_limit,
+                        raw,
+                        false,
+                        observer
+                    ),
+                    read_output(
+                        stderr,
+                        output.clone(),
+                        request.output_limit,
+                        raw,
+                        true,
+                        observer
+                    ),
                     async move {
                         if let (Some(mut pipe), Some(input)) = (stdin, request.input) {
                             // EPIPE is normal if the child intentionally closes its input early.
@@ -609,6 +720,7 @@ async fn read_output(
     limit: usize,
     raw: bool,
     stderr: bool,
+    observer: Option<&ProcessOutputObserver>,
 ) -> io::Result<()> {
     let mut buffer = [0; 8192];
     loop {
@@ -629,6 +741,9 @@ async fn read_output(
             continue;
         }
         let text = String::from_utf8_lossy(&buffer[..n]);
+        if let Some(observer) = observer {
+            observer(stderr, &text);
+        }
         // Keep the tail, as terminal completion output does; continue draining to prevent deadlock.
         // Count decoded UTF-8 bytes, so hostile invalid bytes cannot expand beyond the cap.
         if text.len() >= limit {

@@ -2145,6 +2145,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_git_routes.rs",
         "packages/gateway-rust/tests/binary_repos.rs",
+        "packages/gateway-rust/tests/binary_session_routes.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs",
         "packages/gateway-rust/tests/binary_thread_turns.rs",
         "packages/gateway-rust/tests/binary_tool_policy.rs"
@@ -2238,6 +2239,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_git_routes.rs",
         "packages/gateway-rust/tests/binary_repos.rs",
+        "packages/gateway-rust/tests/binary_session_routes.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs",
         "packages/gateway-rust/tests/binary_thread_turns.rs",
         "packages/gateway-rust/tests/binary_tool_policy.rs",
@@ -2401,7 +2403,9 @@
         "line": 73
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_session_routes.rs"
+      ],
       "inProcessTests": [
         "packages/gateway-rust/tests/preview_proxy_mounts.rs"
       ],
@@ -4608,7 +4612,9 @@
         "line": 72
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_session_routes.rs"
+      ],
       "inProcessTests": [
         "packages/gateway-rust/tests/preview_proxy_mounts.rs"
       ],
@@ -4774,7 +4780,9 @@
         "line": 125
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_session_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -4831,7 +4839,9 @@
         "line": 130
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_session_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -4848,7 +4858,9 @@
         "line": 124
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_session_routes.rs"
+      ],
       "inProcessTests": [
         "packages/gateway-rust/tests/fail_closed_mounts.rs"
       ],
@@ -4867,7 +4879,9 @@
         "line": 131
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_session_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -5205,6 +5219,7 @@
         "packages/gateway-rust/tests/binary_project_repository_assignment.rs",
         "packages/gateway-rust/tests/binary_reminders.rs",
         "packages/gateway-rust/tests/binary_repos.rs",
+        "packages/gateway-rust/tests/binary_session_routes.rs",
         "packages/gateway-rust/tests/binary_sessions_projects.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs",
         "packages/gateway-rust/tests/binary_thread_turns.rs",
@@ -5244,6 +5259,7 @@
         "packages/gateway-rust/tests/binary_project_repository_assignment.rs",
         "packages/gateway-rust/tests/binary_reminders.rs",
         "packages/gateway-rust/tests/binary_repos.rs",
+        "packages/gateway-rust/tests/binary_session_routes.rs",
         "packages/gateway-rust/tests/binary_sessions_projects.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs",
         "packages/gateway-rust/tests/binary_thread_turns.rs",

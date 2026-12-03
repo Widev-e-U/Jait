@@ -279,10 +279,15 @@ const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/termina
 // Mounted, but the production host behind them refuses the effect (no connector, loader, device or backend
 // yet). They are served and are NOT counted native.
 // main.rs denies all store operations at the host consent authority.
-// preview_proxy.rs: production passes empty port registries, so every proxied request is refused.
-const FAIL_CLOSED = new Set(['routes/store.rs', 'routes/hooks.rs', 'routes/preview.rs', 'routes/browser_devtools.rs', 'routes/preview_proxy.rs']);
+const FAIL_CLOSED = new Set(['routes/store.rs', 'routes/hooks.rs', 'routes/browser_devtools.rs']);
 // Individual routes inside an otherwise native file whose effect the production authority refuses.
 const FAIL_CLOSED_ROUTES = new Set([
+  // Preview process lifecycle and dev-proxy forwarding are native; browser and live-view routes
+  // remain fail-closed until a native browser host is mounted.
+  'GET /api/preview/screenshot/{}', 'GET /api/preview/inspect/{}',
+  'POST /api/preview/navigate', 'POST /api/preview/reopen',
+  'POST /api/preview/history', 'POST /api/preview/reload',
+  'GET /api/live-view/{}/focus', 'GET /preview/{}/live/{}/focus',
   // The channels mount serves the offline Telegram setup guide. Other operations need a connector host.
   'GET /api/channels', 'GET /api/channels/{}/status', 'PATCH /api/channels/{}/config',
   'POST /api/channels/{}/pair', 'POST /api/channels/{}/start', 'POST /api/channels/{}/stop',

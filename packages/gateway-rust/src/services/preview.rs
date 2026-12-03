@@ -479,10 +479,12 @@ mod tests {
         };
         assert_ne!(generation, next);
         assert!(!owner.finish_stop("one", generation, true));
-        assert!(!owner
-            .append_log("one", generation, PreviewLogStream::Stdout, "stale", || "t"
-                .into())
-            .unwrap());
+        assert!(
+            !owner
+                .append_log("one", generation, PreviewLogStream::Stdout, "stale", || "t"
+                    .into())
+                .unwrap()
+        );
     }
 
     #[test]
@@ -513,15 +515,17 @@ mod tests {
         let PreviewAction::Start(generation) = owner.start("one", true).unwrap() else {
             panic!()
         };
-        assert!(owner
-            .append_log(
-                "one",
-                generation,
-                PreviewLogStream::Stderr,
-                "startup failed",
-                || "t".into()
-            )
-            .unwrap());
+        assert!(
+            owner
+                .append_log(
+                    "one",
+                    generation,
+                    PreviewLogStream::Stderr,
+                    "startup failed",
+                    || "t".into()
+                )
+                .unwrap()
+        );
         assert!(owner.set_shared("one", false));
         assert!(!owner.get("one").unwrap().shared_with_agent);
         let handles = PreviewResources {
@@ -590,9 +594,10 @@ mod tests {
         let mut logs = PreviewLogs::default();
         let mut ids = PreviewLogIds::default();
         let text = format!("{}\rX\r ", "x".repeat(65537));
-        assert!(logs
-            .append(&mut ids, PreviewLogStream::Stdout, &text, || "t".into())
-            .unwrap());
+        assert!(
+            logs.append(&mut ids, PreviewLogStream::Stdout, &text, || "t".into())
+                .unwrap()
+        );
         assert_eq!(logs.since(0)[0].text, format!("{}X", "x".repeat(65537)));
     }
 
@@ -600,28 +605,31 @@ mod tests {
     fn normalizes_lines_and_keeps_leading_whitespace() {
         let mut logs = PreviewLogs::default();
         let mut ids = PreviewLogIds::default();
-        assert!(logs
-            .append(
+        assert!(
+            logs.append(
                 &mut ids,
                 PreviewLogStream::Stdout,
                 "  a\r\n\u{feff}\n b\u{a0}\n\u{85}",
                 || "time".into()
             )
-            .unwrap());
+            .unwrap()
+        );
         let entries = logs.since(0);
         assert_eq!(
             entries.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
             ["  a", " b", "\u{85}"]
         );
         assert_eq!(entries.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 2, 3]);
-        assert!(!logs
-            .append(
-                &mut ids,
-                PreviewLogStream::System,
-                " \r\n\u{feff}",
-                || panic!("no timestamp")
-            )
-            .unwrap());
+        assert!(
+            !logs
+                .append(
+                    &mut ids,
+                    PreviewLogStream::System,
+                    " \r\n\u{feff}",
+                    || panic!("no timestamp")
+                )
+                .unwrap()
+        );
     }
 
     #[test]
@@ -648,9 +656,10 @@ mod tests {
     fn exhausted_ids_do_not_partially_append() {
         let mut ids = PreviewLogIds { next: u64::MAX - 1 };
         let mut logs = PreviewLogs::default();
-        assert!(logs
-            .append(&mut ids, PreviewLogStream::System, "a\nb", || "t".into())
-            .is_err());
+        assert!(
+            logs.append(&mut ids, PreviewLogStream::System, "a\nb", || "t".into())
+                .is_err()
+        );
         assert!(logs.since(0).is_empty());
         assert_eq!(ids.next, u64::MAX - 1);
     }

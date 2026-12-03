@@ -2,13 +2,16 @@
 //! One host belongs to one authenticated owner and must be serialized by its caller.
 //! Launch authorization remains the responsibility of `LocalPreviewRunner`'s
 //! trusted authority. This slice does not create browsers or implement HTTP APIs.
-use super::preview::{PreviewAction, PreviewGeneration, PreviewOwner, PreviewResources};
+use super::preview::{
+    PreviewAction, PreviewGeneration, PreviewLogStream, PreviewOwner, PreviewResources,
+};
 use super::preview_process::{
     LocalPreviewRunner, PreviewProcess, PreviewStartError, PreviewStartInput,
 };
 use super::preview_runner::ProjectSnapshot;
 use crate::execution::process_runner::ProcessCancellation;
 use std::{collections::HashMap, sync::Arc};
+use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 pub struct LocalStart {
@@ -33,11 +36,14 @@ enum Effect {
     CleanupUnconfirmed,
 }
 
+const OUTPUT_QUEUE_CAPACITY: usize = 64;
+
 pub struct PreviewHost {
     owner_id: String,
     owner: PreviewOwner,
     runner: Arc<LocalPreviewRunner>,
     effects: HashMap<String, Effect>,
+    output: HashMap<String, mpsc::Receiver<(PreviewLogStream, String)>>,
 }
 
 impl PreviewHost {
@@ -54,11 +60,45 @@ impl PreviewHost {
             owner: PreviewOwner::new(max_sessions),
             runner,
             effects: HashMap::new(),
+            output: HashMap::new(),
         })
     }
 
     pub fn state(&self, session_id: &str) -> Option<&super::preview::OwnedPreview> {
         self.owner.get(session_id)
+    }
+
+    pub fn set_shared(&mut self, session_id: &str, shared: bool) -> bool {
+        self.owner.set_shared(session_id, shared)
+    }
+
+    pub fn running_endpoint(&self, session_id: &str) -> Option<(u16, &str, &str)> {
+        match self.effects.get(session_id) {
+            Some(Effect::Running(process)) => Some((process.port, &process.url, &process.command)),
+            _ => None,
+        }
+    }
+
+    /// Transfer a bounded batch of process output into the owning generation's log.
+    pub fn collect_output(&mut self, session_id: &str) -> Result<(), &'static str> {
+        let Some((session, output)) = self
+            .owner
+            .get(session_id)
+            .zip(self.output.get_mut(session_id))
+        else {
+            return Ok(());
+        };
+        let generation = session.generation;
+        for _ in 0..OUTPUT_QUEUE_CAPACITY {
+            let Ok((stream, text)) = output.try_recv() else {
+                break;
+            };
+            self.owner
+                .append_log(session_id, generation, stream, &text, || {
+                    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                })?;
+        }
+        Ok(())
     }
 
     /// Observe one running process without consuming its cleanup handle. The
@@ -92,9 +132,11 @@ impl PreviewHost {
         let runner = self.runner.clone();
         let cancel = ProcessCancellation::default();
         let task_cancel = cancel.clone();
+        let (send_output, output) = mpsc::channel(OUTPUT_QUEUE_CAPACITY);
+        self.output.insert(id.clone(), output);
         let task = tokio::spawn(async move {
             runner
-                .start(
+                .start_with_output(
                     PreviewStartInput {
                         owner_id: &owner_id,
                         session_id: &input.session_id,
@@ -105,6 +147,16 @@ impl PreviewHost {
                         framework_hint: input.framework_hint.as_deref(),
                     },
                     task_cancel,
+                    Arc::new(move |stderr, text| {
+                        let stream = if stderr {
+                            PreviewLogStream::Stderr
+                        } else {
+                            PreviewLogStream::Stdout
+                        };
+                        if let Ok(permit) = send_output.try_reserve() {
+                            permit.send((stream, text.to_owned()));
+                        }
+                    }),
                 )
                 .await
         });
@@ -114,12 +166,20 @@ impl PreviewHost {
 
     /// Harvest a completed startup without blocking the serialized owner.
     pub async fn complete_start(&mut self, session_id: &str) -> Result<bool, String> {
-        let Some(Effect::Starting { task, .. }) = self.effects.get_mut(session_id) else {
+        let Some(Effect::Starting { task, .. }) = self.effects.get(session_id) else {
             return Ok(false);
         };
         if !task.is_finished() {
             return Ok(false);
         }
+        self.await_start(session_id).await
+    }
+
+    /// Await an in-flight startup to completion and apply its outcome to state.
+    pub async fn await_start(&mut self, session_id: &str) -> Result<bool, String> {
+        let Some(Effect::Starting { task, .. }) = self.effects.get_mut(session_id) else {
+            return Ok(false);
+        };
         let result = task
             .await
             .map_err(|_| {
@@ -194,6 +254,7 @@ impl PreviewHost {
     /// Cancel startup and await its completion, or stop the owned process. If this
     /// future is dropped, handles remain in the host for a subsequent stop call.
     pub async fn stop(&mut self, session_id: &str) -> Result<(), String> {
+        self.output.remove(session_id);
         let action = self.owner.stop(session_id);
         let generation = match action {
             PreviewAction::CancelAndCleanup { generation, .. } => generation,
@@ -278,6 +339,81 @@ mod tests {
         num::NonZeroU16,
         sync::atomic::{AtomicUsize, Ordering},
     };
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn process_logs_are_available_while_startup_is_pending() {
+        use crate::{
+            execution::process_runner::ProcessRequest,
+            services::preview_process::ApprovedPreviewLaunch,
+        };
+        use std::time::{Duration, Instant};
+
+        let runner = Arc::new(LocalPreviewRunner::new(
+            ProcessPool::new(NonZeroU16::new(1).unwrap()),
+            Arc::new(|launch| {
+                Box::pin(async move {
+                    Ok(ApprovedPreviewLaunch {
+                        process: ProcessRequest {
+                            argv: vec!["/bin/sh".into(), "-c".into(), launch.command],
+                            cwd: launch.root,
+                            environment: HashMap::new(),
+                            input: None,
+                            timeout: Duration::from_secs(30),
+                            output_limit: 1024,
+                        },
+                        addresses: vec![(std::net::Ipv4Addr::LOCALHOST, launch.port).into()],
+                        expires_at: Instant::now() + Duration::from_secs(30),
+                        revalidate: Box::new(|_| Box::pin(std::future::ready(Ok(())))),
+                    })
+                })
+            }),
+        ));
+        let mut host = PreviewHost::new("owner".into(), 1, runner).unwrap();
+        host.start(LocalStart {
+            session_id: "session".into(),
+            project: ProjectSnapshot {
+                root: std::env::current_dir().unwrap(),
+                package: None,
+                files: HashSet::new(),
+                ancestor_locks: vec![],
+                applications: vec![],
+            },
+            command: Some(
+                "printf 'preview stdout\\n'; printf 'preview stderr\\n' >&2; exec /bin/sleep 30"
+                    .into(),
+            ),
+            target: String::new(),
+            port: None,
+            framework_hint: None,
+            shared_with_agent: false,
+        })
+        .unwrap();
+        let logs = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                host.collect_output("session").unwrap();
+                let logs = host.state("session").unwrap().logs.since(0);
+                if logs.len() >= 2 {
+                    break logs;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(logs.iter().any(
+            |entry| entry.stream == PreviewLogStream::Stdout && entry.text == "preview stdout"
+        ));
+        assert!(logs.iter().any(
+            |entry| entry.stream == PreviewLogStream::Stderr && entry.text == "preview stderr"
+        ));
+        assert_eq!(
+            host.state("session").unwrap().logs.since(logs[0].id),
+            logs[1..]
+        );
+        host.stop("session").await.unwrap();
+        assert!(host.state("session").is_none());
+    }
 
     #[tokio::test]
     async fn denied_launch_releases_capacity_after_stop_and_never_spawns() {

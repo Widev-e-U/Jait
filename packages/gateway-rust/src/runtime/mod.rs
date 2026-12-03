@@ -27,6 +27,9 @@ pub mod maintenance_mount;
 pub mod mobile_mount;
 pub mod node_ws;
 pub(crate) mod plan_integration;
+#[cfg(unix)]
+pub mod preview_authority;
+pub mod preview_mount;
 pub mod primary_link;
 mod project_watch;
 mod repository_generation;

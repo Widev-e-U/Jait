@@ -72,8 +72,8 @@ test('inventory includes all-method proxy routes and typed registrations', () =>
   ]) {
     const route = inventory.http.find((entry) => entry.method === 'ALL' && entry.path === path);
     assert.ok(route, `missing all-method route ${path}`);
-    // The Rust side serves these through axum any(), which the scan reads as ALL; production refuses every proxied request.
-    assert.equal(route.status, 'mounted-fail-closed', path);
+    // The Rust side serves these through axum any(), which the scan reads as ALL; preview_mount registers owner ports.
+    assert.equal(route.status, 'native-tested', path);
   }
   for (const [method, path] of [
     ['PATCH', '/api/plugins/:id/config'],

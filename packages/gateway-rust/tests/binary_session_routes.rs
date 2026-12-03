@@ -769,3 +769,440 @@ async fn generate_title_uses_the_owners_provider_through_the_binary() {
     );
     model_task.abort();
 }
+
+#[tokio::test]
+async fn preview_reads_are_owner_scoped_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let register = |name, invitation: Option<Value>| {
+        let client = client.clone();
+        let url = format!("{}/api/auth/register", gateway.base);
+        async move {
+            let mut body = json!({"username": name, "password": "preview-test-pass-123"});
+            if let Some(invitation) = invitation {
+                body["invitation"] = invitation;
+            }
+            let response = client.post(url).json(&body).send().await.unwrap();
+            assert_eq!(response.status(), 200);
+            response.json::<Value>().await.unwrap()["access_token"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+    };
+    let owner = register("preview-owner", None).await;
+    let invitation = client
+        .post(format!("{}/api/auth/invitations", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let other = register("preview-other", Some(invitation["invitation"].clone())).await;
+    let session = client
+        .post(format!("{}/api/sessions", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let id = session["id"].as_str().unwrap();
+    for (path, expected) in [
+        ("session", json!({"session": null})),
+        ("logs", json!({"logs": []})),
+    ] {
+        let url = format!("{}/api/preview/{path}/{id}", gateway.base);
+        let unauthenticated = client.get(&url).send().await.unwrap();
+        assert_eq!(unauthenticated.status(), 401, "{path}");
+        let forbidden = client.get(&url).bearer_auth(&other).send().await.unwrap();
+        assert_eq!(forbidden.status(), 404, "{path}");
+        assert_eq!(
+            forbidden.json::<Value>().await.unwrap(),
+            json!({"error": "Session not found"})
+        );
+        let response = client.get(&url).bearer_auth(&owner).send().await.unwrap();
+        let status = response.status();
+        let body = response.json::<Value>().await.unwrap();
+        assert_eq!(status, 200, "{path}: {body}");
+        assert_eq!(body, expected, "{path}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn preview_lifecycle_and_dev_proxy_work_through_the_binary() {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+
+    let path_env = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());
+    let gateway = Gateway::start_with_env(&[("PATH", &path_env)]);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+
+    // Register owner and another user.
+    let owner = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username": "preview-life-owner", "password": "preview-life-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let invitation = client
+        .post(format!("{}/api/auth/invitations", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let other = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({
+            "username": "preview-life-other",
+            "password": "preview-life-pass-123",
+            "invitation": invitation["invitation"],
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Create an active gateway project and session bound to it.
+    let project_dir = gateway.directory.join("demo-app");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    let project_path = project_dir.canonicalize().unwrap();
+    let project = client
+        .post(format!("{}/api/projects", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "title": "Demo Preview App",
+            "rootPath": project_path.to_string_lossy(),
+            "nodeId": "gateway",
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let project_id = project["id"].as_str().unwrap().to_owned();
+    let session = client
+        .post(format!("{}/api/sessions", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "projectId": project_id,
+            "projectPath": project_path.to_string_lossy(),
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let session_id = session["id"].as_str().unwrap().to_owned();
+
+    // Pick a free loopback port.
+    let free_port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+
+    // Connect owner WebSocket to observe `preview.session` events.
+    let ws_url = format!("{}/ws", gateway.base.replacen("http://", "ws://", 1));
+    let mut ws_req = ws_url.into_client_request().unwrap();
+    ws_req.headers_mut().insert(
+        "Authorization",
+        format!("Bearer {owner}").parse().unwrap(),
+    );
+    let (mut ws_stream, _) = tokio_tungstenite::connect_async(ws_req).await.unwrap();
+
+    // Write a tiny Node HTTP server inside the project directory.
+    std::fs::write(
+        project_path.join("server.mjs"),
+        r#"import http from "node:http";
+const port = Number(process.env.PORT);
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { "content-type": "text/plain" });
+  res.end(`preview-ok:${req.url}`);
+});
+server.listen(port, "127.0.0.1", () => {
+  console.log(`preview-server-ready:${port}`);
+});
+"#,
+    )
+    .unwrap();
+
+    // Approve pending preview.start consent requests in the background.
+    let approve_consent = |client: reqwest::Client, base: String, owner: String| async move {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while tokio::time::Instant::now() < deadline {
+            let pending = client
+                .get(format!("{base}/api/consent/pending"))
+                .bearer_auth(&owner)
+                .send()
+                .await
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            if let Some(items) = pending["requests"].as_array()
+                && let Some(req) = items
+                    .iter()
+                    .find(|item| item["toolName"].as_str() == Some("preview.start"))
+            {
+                let id = req["id"].as_str().unwrap();
+                let resp = client
+                    .post(format!("{base}/api/consent/{id}/approve"))
+                    .bearer_auth(&owner)
+                    .json(&json!({}))
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(resp.status(), 200);
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("no preview.start consent request appeared");
+    };
+
+    // Start preview.
+    let start_task = tokio::spawn({
+        let client = client.clone();
+        let base = gateway.base.clone();
+        let owner = owner.clone();
+        let session_id = session_id.clone();
+        async move {
+            client
+                .post(format!("{base}/api/preview/start"))
+                .bearer_auth(&owner)
+                .json(&json!({
+                    "sessionId": session_id,
+                    "command": "node server.mjs",
+                    "port": free_port,
+                }))
+                .send()
+                .await
+                .unwrap()
+        }
+    });
+    let approve_task = tokio::spawn(approve_consent(
+        client.clone(),
+        gateway.base.clone(),
+        owner.clone(),
+    ));
+    let start_resp = start_task.await.unwrap();
+    let start_status = start_resp.status();
+    let started: Value = start_resp.json().await.unwrap();
+    assert_eq!(start_status, 200, "start failed: {started}");
+    approve_task.await.unwrap();
+    assert_eq!(started["session"]["status"], "ready", "{started}");
+    assert_eq!(started["session"]["port"], free_port);
+    assert_eq!(started["session"]["sharedWithAgent"], false);
+
+    // Verify `preview.session` WS event reached the owner.
+    let mut saw_preview_ready = false;
+    let ws_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::time::Instant::now() < ws_deadline {
+        let next = tokio::time::timeout(Duration::from_millis(300), ws_stream.next()).await;
+        if let Ok(Some(Ok(Message::Text(text)))) = next
+            && let Ok(event) = serde_json::from_str::<Value>(&text)
+            && event["type"] == "preview.session"
+            && event["payload"]["session"]["status"] == "ready"
+        {
+            saw_preview_ready = true;
+            break;
+        }
+    }
+    assert!(saw_preview_ready, "expected preview.session ready WS event");
+
+    // GET /api/preview/session/:sessionId and /api/preview/logs/:sessionId
+    let state_resp: Value = client
+        .get(format!("{}/api/preview/session/{session_id}", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(state_resp["session"]["status"], "ready");
+
+    let logs_resp: Value = client
+        .get(format!("{}/api/preview/logs/{session_id}", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let log_texts: Vec<&str> = logs_resp["logs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["text"].as_str())
+        .collect();
+    assert!(
+        log_texts
+            .iter()
+            .any(|line| line.contains(&format!("preview-server-ready:{free_port}"))),
+        "expected startup log line, got: {log_texts:?}"
+    );
+
+    // POST /api/preview/share
+    let share_resp: Value = client
+        .post(format!("{}/api/preview/share", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"sessionId": session_id, "sharedWithAgent": true}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(share_resp["session"]["sharedWithAgent"], true);
+
+    // POST /api/preview/access + dev-proxy and token-proxy routes (root + nested path)
+    let access: Value = client
+        .post(format!("{}/api/preview/access", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"source": format!("/api/dev-proxy/{free_port}")}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let preview_url = reqwest::Url::parse(access["url"].as_str().unwrap()).unwrap();
+    let preview_token = preview_url
+        .path()
+        .strip_prefix("/preview/")
+        .and_then(|rest| rest.split('/').next())
+        .unwrap();
+    for (url, expected_body) in [
+        (format!("{}/api/dev-proxy/{free_port}", gateway.base), "preview-ok:/"),
+        (
+            format!("{}/api/dev-proxy/{free_port}/hello", gateway.base),
+            "preview-ok:/hello",
+        ),
+        (
+            format!("{}/preview/{preview_token}/proxy/{free_port}", gateway.base),
+            "preview-ok:/",
+        ),
+        (
+            format!(
+                "{}/preview/{preview_token}/proxy/{free_port}/hello",
+                gateway.base
+            ),
+            "preview-ok:/hello",
+        ),
+    ] {
+        let resp = client.get(&url).bearer_auth(&owner).send().await.unwrap();
+        assert_eq!(resp.status(), 200, "{url}");
+        assert_eq!(resp.text().await.unwrap(), expected_body, "{url}");
+    }
+    // Another user is denied access to the owner's dev-proxy port.
+    let other_proxy = client
+        .get(format!("{}/api/dev-proxy/{free_port}", gateway.base))
+        .bearer_auth(&other)
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        other_proxy.status() == 403 || other_proxy.status() == 404,
+        "other user status: {}",
+        other_proxy.status()
+    );
+
+    // POST /api/preview/restart
+    let restart_future = client
+        .post(format!("{}/api/preview/restart", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"sessionId": session_id}))
+        .send();
+    let (restart_resp, _) = tokio::join!(
+        restart_future,
+        approve_consent(client.clone(), gateway.base.clone(), owner.clone())
+    );
+    let restart_resp: Value = restart_resp
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(restart_resp["session"]["status"], "ready");
+
+    // POST /api/preview/stop unregisters the port and stops the preview.
+    let stop_resp: Value = client
+        .post(format!("{}/api/preview/stop", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"sessionId": session_id}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(stop_resp["ok"], true);
+    let after_stop = client
+        .get(format!("{}/api/dev-proxy/{free_port}", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        after_stop.status() == 403 || after_stop.status() == 404,
+        "after stop status: {}",
+        after_stop.status()
+    );
+}

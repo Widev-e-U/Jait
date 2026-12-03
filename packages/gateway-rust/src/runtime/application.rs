@@ -1341,8 +1341,15 @@ impl Application {
                     .map_err(std::io::Error::other)?
                     .router(),
             )
-            // No preview port is wired yet, so owned sessions answer 503 instead of 404.
-            .merge(crate::routes::preview::PreviewRoutes::new(auth.clone()).router())
+            .merge(
+                super::preview_mount::preview_routes(
+                    auth.clone(),
+                    consent.clone(),
+                    preview_ports.clone(),
+                    ws_hub.clone(),
+                )
+                .router(),
+            )
             .merge(crate::routes::preview_file::PreviewFileRoutes { auth: auth.clone() }.router())
             .merge(
                 crate::routes::browser_screenshot::BrowserScreenshotRoutes { auth: auth.clone() }

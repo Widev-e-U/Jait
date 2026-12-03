@@ -4,7 +4,8 @@ use super::preview_runner::{
     ProjectSnapshot, detect_preview_command, normalize_target_url, resolve_preview_project,
 };
 use crate::execution::process_runner::{
-    ProcessCancellation, ProcessPool, ProcessRequest, ProcessResult,
+    AsyncSpawnCheck, ProcessCancellation, ProcessObservation, ProcessOutputObserver, ProcessPool,
+    ProcessQuiescence, ProcessRequest, ProcessResult,
 };
 use std::{
     future::Future,
@@ -32,6 +33,9 @@ pub struct ApprovedPreviewLaunch {
     pub process: ProcessRequest,
     pub addresses: Vec<SocketAddr>,
     pub expires_at: Instant,
+    /// A bounded host check run after process admission, immediately before each
+    /// spawn attempt. It may inspect local state but must not wait for consent.
+    pub revalidate: Box<AsyncSpawnCheck>,
 }
 pub type LaunchAuthority = Arc<
     dyn Fn(
@@ -87,6 +91,16 @@ impl LocalPreviewRunner {
         &self,
         input: PreviewStartInput<'_>,
         cancel: ProcessCancellation,
+    ) -> Result<PreviewProcess, PreviewStartError> {
+        self.start_with_output(input, cancel, Arc::new(|_, _| {}))
+            .await
+    }
+
+    pub(super) async fn start_with_output(
+        &self,
+        input: PreviewStartInput<'_>,
+        cancel: ProcessCancellation,
+        output: Arc<ProcessOutputObserver>,
     ) -> Result<PreviewProcess, PreviewStartError> {
         if input.owner_id.is_empty() || input.session_id.is_empty() || cancel.is_cancelled() {
             return Err("Preview start cancelled or missing owner".into());
@@ -171,18 +185,30 @@ impl LocalPreviewRunner {
         let task_cancel = owned_cancel.clone();
         let pool = self.pool.clone();
         let request = approval.process;
-        let task = tokio::spawn(async move {
-            let revalidate = |_: &ProcessRequest| {
+        let check_launch = approval.revalidate;
+        let revalidate: Box<AsyncSpawnCheck> = Box::new(move |request| {
+            let check = check_launch(request);
+            Box::pin(async move {
+                check.await?;
                 if Instant::now() >= expiry {
-                    Err(std::io::Error::new(
+                    return Err(std::io::Error::new(
                         std::io::ErrorKind::PermissionDenied,
                         "Preview launch authority expired",
-                    ))
-                } else {
-                    Ok(())
+                    ));
                 }
-            };
-            let run = pool.run_revalidated(request, task_cancel.clone(), &revalidate);
+                Ok(())
+            })
+        });
+        let observation = ProcessObservation::default();
+        let task_observation = observation.clone();
+        let task = tokio::spawn(async move {
+            let run = pool.run_with_output(
+                request,
+                task_cancel.clone(),
+                revalidate.as_ref(),
+                &task_observation,
+                output.as_ref(),
+            );
             tokio::pin!(run);
             tokio::select! {
                 biased;
@@ -210,7 +236,9 @@ impl LocalPreviewRunner {
                     return Err("Preview command exited before the server was ready".to_string());
                 }
                 // Scope is pinned. Redirects neither prove readiness nor inherit authority.
-                if let Ok(response) = client.get(url.clone()).send().await {
+                if observation.spawned()
+                    && let Ok(response) = client.get(url.clone()).send().await
+                {
                     let status = response.status();
                     if !status.is_redirection() && status.as_u16() < 500 {
                         return Ok(());
@@ -227,6 +255,9 @@ impl LocalPreviewRunner {
         if let Err(error) = result {
             return Err(match process.stop().await {
                 Ok(_) => PreviewStartError::NoProcess(error),
+                Err(_) if observation.quiescence() == ProcessQuiescence::NoSpawn => {
+                    PreviewStartError::NoProcess(error)
+                }
                 Err(_) => PreviewStartError::CleanupUnconfirmed(error),
             });
         }
@@ -453,6 +484,7 @@ mod tests {
                         },
                         addresses: vec!["127.0.0.1:5173".parse().unwrap()],
                         expires_at: Instant::now() + Duration::from_secs(10),
+                        revalidate: Box::new(|_| Box::pin(std::future::ready(Ok(())))),
                     })
                 })
             }),
@@ -517,6 +549,15 @@ mod expiry_queue_tests {
 
     #[tokio::test]
     async fn expiry_while_waiting_for_process_capacity_does_not_spawn() {
+        stale_launch_while_waiting_for_process_capacity_does_not_spawn(false).await;
+    }
+
+    #[tokio::test]
+    async fn host_revalidates_approval_after_waiting_for_process_capacity() {
+        stale_launch_while_waiting_for_process_capacity_does_not_spawn(true).await;
+    }
+
+    async fn stale_launch_while_waiting_for_process_capacity_does_not_spawn(revoke: bool) {
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let root = manifest
             .ancestors()
@@ -525,10 +566,12 @@ mod expiry_queue_tests {
             .to_path_buf();
         let dir = root
             .join(".jait/artifacts/gateway-rust/preview-expiry-test")
-            .join(format!("{}", std::process::id()));
+            .join(format!("{}-{revoke}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let holder_marker = dir.join("holder-started");
         let preview_marker = dir.join("preview-started");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
         let pool = ProcessPool::new(NonZeroU16::new(1).unwrap());
         let request = |script: String| ProcessRequest {
             argv: vec!["/bin/sh".into(), "-c".into(), script],
@@ -556,15 +599,39 @@ mod expiry_queue_tests {
         .await
         .expect("capacity holder did not start");
         let process = request(format!("printf x > '{}'", preview_marker.display()));
-        let authority: LaunchAuthority = Arc::new(move |_| {
-            let process = process.clone();
-            Box::pin(async move {
-                Ok(ApprovedPreviewLaunch {
-                    process,
-                    addresses: vec!["127.0.0.1:5173".parse().unwrap()],
-                    expires_at: Instant::now() + Duration::from_millis(500),
+        let revoked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (approved, approval_ready) = tokio::sync::oneshot::channel();
+        let approved = std::sync::Mutex::new(Some(approved));
+        let authority: LaunchAuthority = Arc::new({
+            let revoked = revoked.clone();
+            move |_| {
+                let approved = approved.lock().unwrap().take().unwrap();
+                let revoked = revoked.clone();
+                let process = process.clone();
+                Box::pin(async move {
+                    approved.send(()).unwrap();
+                    Ok(ApprovedPreviewLaunch {
+                        process,
+                        addresses: vec![address],
+                        expires_at: Instant::now()
+                            + if revoke {
+                                Duration::from_secs(10)
+                            } else {
+                                Duration::from_millis(500)
+                            },
+                        revalidate: Box::new(move |_| {
+                            let revoked = revoked.clone();
+                            Box::pin(async move {
+                                tokio::task::yield_now().await;
+                                if revoked.load(std::sync::atomic::Ordering::Acquire) {
+                                    return Err(std::io::ErrorKind::PermissionDenied.into());
+                                }
+                                Ok(())
+                            })
+                        }),
+                    })
                 })
-            })
+            }
         });
         let runner = LocalPreviewRunner::new(pool, authority);
         let project = ProjectSnapshot {
@@ -574,32 +641,53 @@ mod expiry_queue_tests {
             ancestor_locks: vec![],
             applications: vec![],
         };
-        let result = tokio::time::timeout(
-            Duration::from_secs(3),
-            runner.start(
-                PreviewStartInput {
-                    owner_id: "owner",
-                    session_id: "session",
-                    project: &project,
-                    command: Some("irrelevant"),
-                    target: "http://127.0.0.1:5173",
-                    port: Some(5173),
-                    framework_hint: None,
-                },
-                ProcessCancellation::default(),
-            ),
-        )
-        .await
-        .expect("preview did not expire");
-        assert!(result.is_err());
-        assert!(
-            !holder.is_finished(),
-            "holder must retain capacity until grant expiry"
-        );
-        holder_cancel.cancel();
+        let startup = tokio::spawn(async move {
+            runner
+                .start(
+                    PreviewStartInput {
+                        owner_id: "owner",
+                        session_id: "session",
+                        project: &project,
+                        command: Some("fixture command"),
+                        target: "",
+                        port: Some(address.port()),
+                        framework_hint: None,
+                    },
+                    ProcessCancellation::default(),
+                )
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(3), approval_ready)
+            .await
+            .expect("preview authority was not called")
+            .unwrap();
+        if revoke {
+            revoked.store(true, std::sync::atomic::Ordering::Release);
+            holder_cancel.cancel();
+        }
+        let result = tokio::time::timeout(Duration::from_secs(3), startup)
+            .await
+            .expect("preview did not reject stale authority")
+            .unwrap();
+        assert!(matches!(result, Err(PreviewStartError::NoProcess(_))));
+        if !revoke {
+            assert!(
+                !holder.is_finished(),
+                "holder must retain capacity until grant expiry"
+            );
+            holder_cancel.cancel();
+        }
         holder.await.unwrap().unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(!preview_marker.exists(), "expired preview command ran");
+        assert!(
+            !preview_marker.exists(),
+            "preview command with stale authority ran"
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), listener.accept())
+                .await
+                .is_err(),
+            "readiness probe connected before the authorized child spawned"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[tokio::test]
@@ -638,6 +726,7 @@ mod expiry_queue_tests {
                     process,
                     addresses: vec![format!("127.0.0.1:{port}").parse().unwrap()],
                     expires_at: Instant::now() + Duration::from_millis(900),
+                    revalidate: Box::new(|_| Box::pin(std::future::ready(Ok(())))),
                 })
             })
         });
