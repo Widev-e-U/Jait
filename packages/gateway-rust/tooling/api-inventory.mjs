@@ -22,7 +22,8 @@ import { websocketUpgrades } from './ws-upgrade-inventory.mjs';
 const WS_TEMPLATE_HELPERS = { thread: 'broadcastThreadEvent', plan: 'broadcastPlanEvent', repo: 'broadcastRepoEvent' };
 // Upstream protocols, not gateway frames. messenger-service.ts speaks Matrix and never reaches a socket. The voice
 // assistant sends these OpenAI Realtime frames over its upstream socket (openaiWs.send); its client frames still count.
-const WS_UPSTREAM_SOURCES = new Set(['services/messenger-service.ts']);
+// Mobile push sends notification payloads to Firebase Cloud Messaging.
+const WS_UPSTREAM_SOURCES = new Set(['services/messenger-service.ts', 'services/mobile-push.ts']);
 const WS_UPSTREAM_TYPES = new Set([
   'conversation.item.create', 'input_audio_buffer.append', 'input_audio_buffer.clear', 'input_audio_buffer.commit',
   'response.cancel', 'response.create', 'session.update',

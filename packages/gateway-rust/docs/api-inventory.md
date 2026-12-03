@@ -6,23 +6,22 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 
 ```json
 {
-  "httpTotal": 473,
+  "httpTotal": 471,
   "mounted-fail-closed": 119,
   "native-tested": 305,
-  "missing": 34,
+  "missing": 33,
   "mounted-incomplete": 14,
-  "native-untested": 1,
-  "nativeRouteReferencePct": 64.7,
+  "nativeRouteReferencePct": 64.8,
   "nativeTested": 422,
-  "nativeTestedDenominator": 671,
-  "nativeTestedPct": 62.89,
-  "wsTotal": 164,
+  "nativeTestedDenominator": 666,
+  "nativeTestedPct": 63.36,
+  "wsTotal": 161,
   "wsUpgrades": 6,
   "wsInbound": 45,
-  "wsOutboundCandidates": 113,
+  "wsOutboundCandidates": 110,
   "wsWithoutDirectionalRustReference": 46,
-  "clientPathCandidates": 269,
-  "clientOnlyRoutes": 6,
+  "clientPathCandidates": 267,
+  "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 18,
   "clientRequestCalls": 406,
   "clientNonLiteralRequestCalls": 89,
@@ -31,12 +30,12 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServicesMissing": 28,
   "httpRustStatus": {
     "native-tested": 305,
-    "native-untested": 1,
-    "missing": 167
+    "native-untested": 0,
+    "missing": 166
   },
   "wsRustStatus": {
     "native-tested": 111,
-    "native-untested": 14,
+    "native-untested": 11,
     "missing": 39
   },
   "serviceRustStatus": {
@@ -520,9 +519,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | PUT | `/api/sessions/:sessionId/loop/checks` | missing | missing |  | routes/chat.ts |
 | ANY | `/api/dev-file` | missing | missing |  |  |
 | ANY | `/api/dev-proxy` | missing | missing |  |  |
-| ANY | `/api/git` | missing | missing |  |  |
 | ANY | `/api/meeting-recordings` | missing | missing |  |  |
-| ALL | `/api/project` | native-untested | native-untested |  |  |
 | ANY | `/api/security/findings` | missing | missing |  |  |
 
 ## Background services (reviewed)
@@ -661,7 +658,6 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/filesystem/browse` — GET /api/filesystem/browse — apps/web/src/components/project/folder-picker-dialog.tsx
 - `/api/filesystem/nodes` — GET /api/filesystem/nodes — apps/web/src/App.tsx, apps/web/src/components/project/folder-picker-dialog.tsx
 - `/api/filesystem/roots` — GET /api/filesystem/roots — apps/web/src/components/project/folder-picker-dialog.tsx
-- `/api/git` — client-only row (see HTTP table) — apps/web/src/lib/git-transport.ts
 - `/api/git/{}` — POST /api/git/branches, POST /api/git/checkout, POST /api/git/create-branch, POST /api/git/create-worktree, POST /api/git/diff, POST /api/git/diff-stats, POST /api/git/discard, POST /api/git/fetch, POST /api/git/file-diffs, POST /api/git/forge-auth, POST /api/git/forge-pr-checks, POST /api/git/forge-status, POST /api/git/generate-commit-message, POST /api/git/gh-auth, POST /api/git/gh-status, POST /api/git/identity, POST /api/git/init, POST /api/git/pr-checks, POST /api/git/pull, POST /api/git/remove-worktree, POST /api/git/run-commit-flow, POST /api/git/run-stacked-action, POST /api/git/stage, POST /api/git/status, POST /api/git/sync, POST /api/git/unstage — apps/web/src/lib/git-transport.ts
 - `/api/github-apps` — GET /api/github-apps — apps/web/src/lib/agents-api.ts
 - `/api/jait-todos/{}` — DELETE /api/jait-todos/:id, PATCH /api/jait-todos/:id — apps/web/src/lib/agents-api.ts
@@ -720,7 +716,6 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/preview/share` — POST /api/preview/share — apps/web/src/components/chat/chat-browser-view.tsx, apps/web/src/components/chat/dev-preview-panel.tsx, apps/web/src/components/project/project-panel.tsx
 - `/api/preview/start` — POST /api/preview/start — apps/web/src/components/chat/dev-preview-panel.tsx, apps/web/src/components/project/project-panel.tsx
 - `/api/preview/stop` — POST /api/preview/stop — apps/web/src/components/chat/dev-preview-panel.tsx, apps/web/src/components/project/project-panel.tsx
-- `/api/project` — client-only row (see HTTP table) — apps/web/src/components/project/project-panel.tsx
 - `/api/project/{}` — GET /api/project/backup, GET /api/project/download, GET /api/project/info, GET /api/project/list, GET /api/project/read, GET /api/project/search, GET /api/project/stat, POST /api/project/apply-diff, POST /api/project/create-directory, POST /api/project/create-file, POST /api/project/delete, POST /api/project/move, POST /api/project/open, POST /api/project/rename, POST /api/project/reveal, POST /api/project/undo, POST /api/project/undo-all, POST /api/project/write — apps/web/src/components/project/project-panel.tsx
 - `/api/project/apply-diff` — POST /api/project/apply-diff — apps/web/src/hooks/useChat.ts, apps/web/src/hooks/useProjectFileActions.ts
 - `/api/project/backup` — GET /api/project/backup — apps/web/src/components/project/project-panel.tsx, apps/web/src/hooks/useProjectFileActions.ts
@@ -1006,7 +1001,6 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - client-to-server-candidate: `tool.op-response` — missing — no binary test
 - client-to-server-candidate: `ui.state` — native-tested — `tests/binary_ws_messages.rs::browser_state_persists_and_only_syncs_other_bound_sockets`
 - server-to-client-candidate: `agent.halted` — native-tested — `tests/binary_misc_routes.rs::agent_control_reports_unavailable_stop_and_isolates_owners`
-- server-to-client-candidate: `alarm.schedule` — native-untested — no binary test
 - server-to-client-candidate: `attention.cleared` — native-tested — `tests/binary_thread_turns.rs::attention_follows_consent_and_questions_per_client_app_through_the_binary`
 - server-to-client-candidate: `attention.raised` — native-tested — `tests/binary_thread_turns.rs::attention_follows_consent_and_questions_per_client_app_through_the_binary`
 - server-to-client-candidate: `audio` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
@@ -1016,11 +1010,9 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `browser.session` — missing — no binary test — clientOnly
 - server-to-client-candidate: `browser.updated` — missing — no binary test
 - server-to-client-candidate: `chat.archived` — native-tested — `tests/binary_ws_messages.rs::chat_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`
-- server-to-client-candidate: `chat.completed` — native-untested — no binary test
 - server-to-client-candidate: `chat.created` — native-tested — `tests/binary_project_repository_assignment.rs::project_created_events_follow_commit_and_are_owner_scoped`
 - server-to-client-candidate: `chat.deleted` — native-tested — `tests/binary_ws_messages.rs::chat_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`
 - server-to-client-candidate: `chat.moved` — native-tested — `tests/binary_ws_messages.rs::chat_move_broadcasts_only_after_valid_changes_through_the_binary`
-- server-to-client-candidate: `chat.notification-read` — native-untested — no binary test
 - server-to-client-candidate: `chat.updated` — native-tested — `tests/binary_state_consent.rs::session_events_reach_only_the_owner_through_the_binary`
 - server-to-client-candidate: `consent.pending-snapshot` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`
 - server-to-client-candidate: `consent.required` — native-tested — `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`, `tests/binary_thread_turns.rs::thread_steer_replaces_a_turn_waiting_for_consent_through_the_binary`, `tests/binary_thread_turns.rs::thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_cannot_write`, `tests/binary_thread_turns.rs::thread_file_tools_create_files_and_refuse_secret_paths_through_the_binary`

@@ -87,6 +87,13 @@ test('the generated WS inventory lists frames that are sent outside ws.ts', () =
   assert.equal(outbound.has('conversation.item.create'), false);
 });
 
+test('mobile push payloads do not count as gateway WebSocket frames', () => {
+  const path = 'services/mobile-push.ts';
+  const text = readFileSync(join(here, '..', '..', 'gateway', 'src', path), 'utf8');
+  const outbound = nodeWsOutboundTypes([{ path, text }]);
+  assert.deepEqual([...outbound], []);
+});
+
 test('the voice-assistant socket frames are read from the service in both directions', () => {
   const text = readFileSync(join(here, '..', '..', 'gateway', 'src', 'voice-assistant', 'service.ts'), 'utf8');
   const frames = voiceSocketFrames(text);
