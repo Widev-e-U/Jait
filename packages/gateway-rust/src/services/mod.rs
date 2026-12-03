@@ -13,6 +13,7 @@ pub mod meeting_jobs;
 pub mod meeting_recordings;
 pub mod meeting_worker;
 pub mod plan_runs;
+pub(crate) mod plan_templates;
 pub mod plan_worker;
 pub mod plans;
 pub mod repo_proposals;

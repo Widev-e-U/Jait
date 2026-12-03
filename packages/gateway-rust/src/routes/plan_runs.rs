@@ -5,17 +5,18 @@ use crate::services::{
     plan_runs::{
         AttemptHistory, CancelRun, CreateRun, InspectionDecision, PlanRunStore, ResumeRun,
     },
+    plan_templates,
     plan_worker::PlanWorker,
 };
 use axum::{
     Json, Router,
-    extract::{Path, State, rejection::JsonRejection},
+    extract::{Path, Request, State, rejection::JsonRejection},
     http::{HeaderMap, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 
 #[derive(Clone)]
 pub struct PlanRunRoutes {
@@ -29,6 +30,10 @@ impl PlanRunRoutes {
             .route("/api/plans/{id}/runs", post(create))
             .route("/api/plan-runs", get(list))
             .route("/api/plan-templates", get(list_templates))
+            .route(
+                "/api/plan-templates/{id}/instantiate",
+                post(instantiate_template),
+            )
             .route("/api/plan-runs/{runId}", get(get_run))
             .route(
                 "/api/plan-runs/{runId}/tasks/{taskId}/attempts",
@@ -173,9 +178,76 @@ async fn list_templates(State(state): State<PlanRunRoutes>, headers: HeaderMap) 
     }
     (
         [(header::CONTENT_TYPE, "application/json")],
-        include_str!("../services/plan-templates.json"),
+        plan_templates::CATALOG_JSON,
     )
         .into_response()
+}
+
+async fn instantiate_template(
+    State(state): State<PlanRunRoutes>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let (parts, body) = request.into_parts();
+    let body = match auth::parse_body(body, &parts.headers).await {
+        Ok(body) => body,
+        Err(error) => return *error,
+    };
+    let params = match template_parameters(&body) {
+        Ok(params) => params,
+        Err(message) => {
+            return response(
+                400,
+                json!({
+                    "statusCode": 400, "code": "FST_ERR_VALIDATION", "error": "Bad Request", "message": message,
+                }),
+            );
+        }
+    };
+    if let Err(error) = auth::require_user(&state.auth, &parts.headers).await {
+        return *error;
+    }
+    match plan_templates::instantiate(&id, &params) {
+        Ok(plan) => response(200, plan),
+        Err(error) => response(400, error),
+    }
+}
+
+fn template_parameters(body: &Value) -> Result<Map<String, Value>, String> {
+    if !body.is_object() {
+        return Err("body must be object".into());
+    }
+    let Some(params) = body.get("params") else {
+        return Ok(Map::new());
+    };
+    let params = params.as_object().ok_or("body/params must be object")?;
+    if params.len() > 50 {
+        return Err("body/params must NOT have more than 50 properties".into());
+    }
+    params
+        .iter()
+        .map(|(key, value)| {
+            // Fastify uses Ajv's scalar and single-item array coercions here.
+            let value = match value.as_array().map(Vec::as_slice) {
+                Some([item]) => item,
+                _ => value,
+            };
+            let field = key.replace('~', "~0").replace('/', "~1");
+            let text = match value {
+                Value::Null => String::new(),
+                Value::String(text) => text.clone(),
+                Value::Bool(_) | Value::Number(_) => crate::services::calendar::js_text(value),
+                _ => return Err(format!("body/params/{field} must be string")),
+            };
+            let limit = plan_templates::MAX_PARAMETER_LENGTH;
+            if text.chars().count() > limit {
+                return Err(format!(
+                    "body/params/{field} must NOT have more than {limit} characters"
+                ));
+            }
+            Ok((key.clone(), Value::String(text)))
+        })
+        .collect()
 }
 
 async fn list(State(state): State<PlanRunRoutes>, headers: HeaderMap) -> Response {

@@ -8,13 +8,13 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 {
   "httpTotal": 471,
   "mounted-fail-closed": 103,
-  "native-tested": 317,
-  "missing": 32,
+  "native-tested": 318,
+  "missing": 31,
   "mounted-incomplete": 19,
-  "nativeRouteReferencePct": 67.3,
-  "nativeTested": 430,
+  "nativeRouteReferencePct": 67.5,
+  "nativeTested": 431,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 65.85,
+  "nativeTestedPct": 66,
   "wsTotal": 148,
   "wsUpgrades": 6,
   "wsInbound": 45,
@@ -29,9 +29,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 28,
   "httpRustStatus": {
-    "native-tested": 317,
+    "native-tested": 318,
     "native-untested": 0,
-    "missing": 154
+    "missing": 153
   },
   "wsRustStatus": {
     "native-tested": 107,
@@ -381,7 +381,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/plan-runs/:runId/cancel` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary` | routes/plan-runs.ts |
 | POST | `/api/plan-runs/:runId/cleanup` | missing | missing |  | routes/plan-runs.ts |
 | POST | `/api/plan-runs/:runId/resume` | missing | mounted-incomplete |  | routes/plan-runs.ts |
-| POST | `/api/plan-templates/:id/instantiate` | missing | missing |  | routes/plan-runs.ts |
+| POST | `/api/plan-templates/:id/instantiate` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_template_instantiation_validates_and_returns_proposed_tasks_through_the_binary` | routes/plan-runs.ts |
 | POST | `/api/plans/:id/generate` | missing | mounted-fail-closed |  | routes/plans.ts |
 | POST | `/api/plans/:id/runs` | missing | mounted-incomplete |  | routes/plan-runs.ts |
 | POST | `/api/plans/:id/start` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |

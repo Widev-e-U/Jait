@@ -102,6 +102,16 @@
       ]
     },
     {
+      "method": "POST",
+      "path": "/api/plan-templates/:id/instantiate",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "plan_template_instantiation_validates_and_returns_proposed_tasks_through_the_binary"
+        }
+      ]
+    },
+    {
       "method": "DELETE",
       "path": "/api/assistants/profiles/:id",
       "tests": [

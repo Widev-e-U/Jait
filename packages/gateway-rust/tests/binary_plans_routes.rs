@@ -392,6 +392,112 @@ async fn built_in_plan_templates_are_available_to_signed_in_users_through_the_bi
 }
 
 #[tokio::test]
+async fn plan_template_instantiation_validates_and_returns_proposed_tasks_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let (owner, _) = gateway.register_users(&client).await;
+    let url = format!(
+        "{}/api/plan-templates/code-migration/instantiate",
+        gateway.base
+    );
+    let params = json!({"params": {
+        "source": " src/{{target}}.ts ",
+        "target": "src/parser.rs",
+        "testCommand": "bun test --filter parser"
+    }});
+    assert_eq!(
+        client
+            .post(&url)
+            .json(&params)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+
+    let result = client
+        .post(&url)
+        .bearer_auth(&owner)
+        .json(&params)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(result.status(), 200);
+    let plan = result.json::<Value>().await.unwrap();
+    assert_eq!(
+        plan["title"],
+        "Port a module to another language or framework"
+    );
+    let tasks = plan["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 3);
+    assert!(tasks.iter().all(|task| task["status"] == "proposed"));
+    assert_eq!(
+        tasks[0]["resources"]["reads"],
+        json!(["src/{{target}}.ts", "tests"])
+    );
+    assert_eq!(tasks[1]["dependsOn"], json!(["analyze"]));
+    assert_eq!(tasks[1]["resources"]["writes"], json!(["src/parser.rs"]));
+
+    let absent_body = client.post(&url).bearer_auth(&owner).send().await.unwrap();
+    assert_eq!(absent_body.status(), 400);
+    assert_eq!(
+        absent_body.json::<Value>().await.unwrap()["message"],
+        "body must be object"
+    );
+
+    let missing = client
+        .post(&url)
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), 400);
+    let body = missing.json::<Value>().await.unwrap();
+    assert_eq!(
+        body["error"],
+        "template parameter \"source\" is required: Path of the module to port, e.g. src/parser.ts"
+    );
+    assert_eq!(body["issues"], json!([]));
+
+    let unknown = client
+        .post(&url)
+        .bearer_auth(&owner)
+        .json(&json!({"params":{"unexpected":"value"}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unknown.status(), 400);
+    assert_eq!(
+        unknown.json::<Value>().await.unwrap()["error"],
+        "unknown template parameters: unexpected"
+    );
+
+    let mut invalid_path = params;
+    invalid_path["params"]["source"] = json!("../private.ts");
+    let invalid = client
+        .post(&url)
+        .bearer_auth(&owner)
+        .json(&invalid_path)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), 400);
+    assert_eq!(
+        invalid.json::<Value>().await.unwrap()["issues"],
+        json!([
+            {"code":"invalid_resource", "taskId":"analyze", "message":"resources.reads entry \"../private.ts\" is not a safe project path or name:<id>"},
+            {"code":"invalid_verification", "taskId":"analyze", "message":"gate \"source-exists\": artifact path must be a project-relative file"},
+            {"code":"invalid_resource", "taskId":"port", "message":"resources.reads entry \"../private.ts\" is not a safe project path or name:<id>"}
+        ])
+    );
+}
+
+#[tokio::test]
 async fn persisted_plan_runs_and_attempts_are_projected_for_the_owner() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()
