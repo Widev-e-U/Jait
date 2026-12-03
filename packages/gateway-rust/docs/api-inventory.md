@@ -19,7 +19,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "wsUpgrades": 6,
   "wsInbound": 45,
   "wsOutboundCandidates": 100,
-  "wsWithoutDirectionalRustReference": 48,
+  "wsWithoutDirectionalRustReference": 49,
   "clientPathCandidates": 267,
   "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 18,
@@ -35,8 +35,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   },
   "wsRustStatus": {
     "native-tested": 105,
-    "native-untested": 5,
-    "missing": 41
+    "native-untested": 4,
+    "missing": 42
   },
   "serviceRustStatus": {
     "native-tested": 6,
@@ -1028,7 +1028,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `message.complete` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
 - server-to-client-candidate: `message.delta` — missing — no binary test — clientOnly
 - server-to-client-candidate: `message.started` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
-- server-to-client-candidate: `messenger.request` — native-untested — no binary test
+- server-to-client-candidate: `messenger.request` — missing — no binary test
 - server-to-client-candidate: `node.credential` — missing — no binary test
 - server-to-client-candidate: `node.disconnected` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - server-to-client-candidate: `node.registration` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`

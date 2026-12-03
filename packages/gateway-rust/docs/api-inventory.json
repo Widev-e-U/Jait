@@ -13,7 +13,7 @@
     "wsUpgrades": 6,
     "wsInbound": 45,
     "wsOutboundCandidates": 100,
-    "wsWithoutDirectionalRustReference": 48,
+    "wsWithoutDirectionalRustReference": 49,
     "clientPathCandidates": 267,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 18,
@@ -29,8 +29,8 @@
     },
     "wsRustStatus": {
       "native-tested": 105,
-      "native-untested": 5,
-      "missing": 41
+      "native-untested": 4,
+      "missing": 42
     },
     "serviceRustStatus": {
       "native-tested": 6,
@@ -8169,10 +8169,10 @@
     {
       "type": "messenger.request",
       "direction": "server-to-client-candidate",
-      "rustReference": true,
-      "status": "native-untested",
+      "rustReference": false,
+      "status": "missing",
       "binaryTests": [],
-      "rustStatus": "native-untested"
+      "rustStatus": "missing"
     },
     {
       "type": "node.credential",

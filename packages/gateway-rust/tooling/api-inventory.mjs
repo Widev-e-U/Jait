@@ -440,7 +440,13 @@ const wsEntries = websocketInventory(
     // These modules implement the paired node's side of the connection to a primary gateway.
     all: walk(rustSrc, ['.rs'])
       .filter((file) => !RUST_PRIMARY_LINK_SOURCES.has(relative(rustSrc, file)))
-      .map((file) => readFileSync(file, 'utf8')).join('\n'),
+      .map((file) => {
+        const source = readFileSync(file, 'utf8');
+        // The Messenger service calls a request port with this action. The socket bridge must supply its own sender.
+        return relative(rustSrc, file) === join('services', 'messenger_service.rs')
+          ? source.replaceAll('"messenger.request"', '')
+          : source;
+      }).join('\n'),
   },
   wsClientFiles,
 );
