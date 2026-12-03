@@ -2920,6 +2920,7 @@ while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
   case "$line" in
     *'"method":"initialize"'*)
+      printf '%s\n' "$$" >> acp-agent.pids
       printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\n' "$id" ;;
     *'"method":"session/new"'*)
       if [ "$2" = none ]; then
@@ -3257,6 +3258,34 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
     assert_eq!(acp_methods(&requests).last(), Some(&"session/prompt"));
     let messages = session_messages(&client, &base, &owner, &session).await;
     assert!(messages.contains("ACP answered."), "{messages}");
+    // Each turn owns its ACP session, so the agent exits and the thread keeps no provider session.
+    let saved = thread_json(&client, &base, &owner, id).await;
+    assert_eq!(saved["status"], "completed", "{saved}");
+    assert_eq!(saved["providerSessionId"], Value::Null, "{saved}");
+    assert_acp_agents_exited(&gateway.directory).await;
+}
+
+/// Waits until every fake ACP agent process the gateway started has exited and been reaped.
+async fn assert_acp_agents_exited(directory: &std::path::Path) {
+    let pids = std::fs::read_to_string(directory.join("acp-agent.pids")).unwrap_or_default();
+    let pids: Vec<&str> = pids.lines().collect();
+    assert!(!pids.is_empty(), "the fake ACP agent never started");
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let alive: Vec<&str> = pids
+            .iter()
+            .copied()
+            .filter(|pid| std::path::Path::new(&format!("/proc/{pid}")).exists())
+            .collect();
+        if alive.is_empty() {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "ACP agent processes still present after the turn: {alive:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 #[tokio::test]

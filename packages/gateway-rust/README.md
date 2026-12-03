@@ -346,10 +346,15 @@ transition, while `routes/chat.ts` uses it to start steering. `tool.output` is
 chat SSE; `services/threads.ts` skips its per-delta activity. The provider
 `session.completed` event carries substantive thread behavior. It is nested
 inside `thread.activity` and followed by `thread.status` after the route clears
-the provider session. The composed ACP thread test covers `turn.completed`.
-Provider `session.completed` and provider-session cleanup still need a composed
-binary test through the thread route. The generated WebSocket inventory counts
-the outer gateway envelopes. Chat SSE remains covered by the ACP binary tests.
+the provider session. The Rust thread route has no long-lived provider session.
+Each turn starts its own ACP session, replays the saved conversation as a
+transcript (`runtime/chat_acp.rs`), and shuts the agent down at the end of the
+turn, which ends with `turn.completed` instead of `session.completed`.
+`thread_turn_uses_saved_acp_provider_and_choices_through_the_binary` covers that
+cleanup through the composed binary: after the turn the thread is `completed`
+with `providerSessionId: null`, and every agent process it started has exited
+and been reaped. The generated WebSocket inventory counts the outer gateway
+envelopes. Chat SSE remains covered by the ACP binary tests.
 
 ## Scheduled job triggers through the composed binary — 2026-11-20
 
