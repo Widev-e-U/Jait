@@ -444,6 +444,9 @@ pub struct Application {
     plan_worker: Option<crate::services::plan_worker::PlanWorker>,
     scheduler: crate::scheduler::service::SchedulerService,
     scheduler_stop: crate::execution::process_runner::ProcessCancellation,
+    /// Per-chat waiting state, broadcast as `session-wait.updated` and served to the
+    /// `root:/session-wait` snapshot.
+    session_waits: super::session_waits_host::SessionWaits,
 }
 
 struct SchedulerOwner {
@@ -667,8 +670,28 @@ impl Application {
             registry: nodes.clone(),
             hub: ws_hub.clone(),
         });
+        // Every raise or clear sends the chat's full wait list to its owners (`index.ts`
+        // `sessionWaits.setBroadcaster`).
+        let session_waits = super::session_waits_host::SessionWaits::spawn({
+            let hub = ws_hub.clone();
+            Arc::new(move |session: &str, payload: serde_json::Value| {
+                if let Ok(slot) = hub.lock()
+                    && let Some(hub) = slot.as_ref()
+                {
+                    hub.broadcast_to_session_owners(session, "session-wait.updated", payload);
+                }
+            })
+        });
+        let session_waits = match session_waits {
+            Ok(waits) => waits,
+            Err(error) => {
+                auth.shutdown().await?;
+                return Err(error.into());
+            }
+        };
         let question_observer = |kind: &'static str| {
             let hub = ws_hub.clone();
+            let waits = session_waits.clone();
             Arc::new(
                 move |request: crate::services::input_requests::InputRequest| {
                     if let Some(owner) =
@@ -682,6 +705,12 @@ impl Application {
                             serde_json::json!(request)
                         };
                         hub.broadcast_to_user_session(owner, &request.session_id, kind, payload);
+                    }
+                    // As in `index.ts`, the wait follows the question event.
+                    if kind == "user-question.resolved" {
+                        waits.question_resolved(&request.id);
+                    } else {
+                        waits.question_requested(&request);
                     }
                 },
             ) as crate::services::input_requests::Observer
@@ -871,6 +900,14 @@ impl Application {
             },
         });
         let scheduler_stop = crate::execution::process_runner::ProcessCancellation::default();
+        // Consent requests raise "Waiting for approval" on their chat until decided; the
+        // bridge stops with the scheduler at shutdown.
+        if let Err(error) =
+            session_waits.spawn_consent_bridge(consent.clone(), scheduler_stop.clone())
+        {
+            auth.shutdown().await?;
+            return Err(error.into());
+        }
         let mut scheduler_options = crate::scheduler::service::SchedulerOptions::new(
             auth.worker(),
             config.project_root.to_string_lossy().into_owned(),
@@ -1267,8 +1304,10 @@ impl Application {
                 plan_worker,
                 scheduler,
                 scheduler_stop,
+                session_waits,
             }),
             Err(error) => {
+                scheduler_stop.cancel();
                 auth.shutdown().await?;
                 Err(error.into())
             }
@@ -1366,6 +1405,7 @@ impl Application {
         config.nodes = Some(self.nodes.clone());
         config.chat_notification_read = super::mobile_mount::mobile_push_service(&self.auth)
             .map(super::chat_completion::read_sink);
+        config.session_waits = Some(self.session_waits.clone());
         let hub = Arc::new(crate::ws::WsHub::new(config));
         crate::runtime::terminal_ws::spawn_output_pump(terminal_streams, &hub);
         let transport = crate::runtime::ws_transport::WsTransport::with_origin_policy(
@@ -1381,6 +1421,12 @@ impl Application {
             .lock()
             .map_err(|_| "repository hub lock poisoned")? = Some(transport.hub());
         self.gateway.mount_websocket(transport.clone());
+        let voice = crate::runtime::voice_assistant_ws::VoiceAssistantHost::from_lookup(
+            self.auth.clone(),
+            |key| std::env::var(key).ok(),
+        );
+        self.gateway
+            .mount_router(transport.voice_assistant_router(Arc::new(voice)));
         self.ws_transport = Some(transport.clone());
         Ok(transport)
     }
@@ -2963,17 +3009,12 @@ async fn voice_assistant_status(
     if let Err(response) = crate::routes::auth::require_user(&auth, &headers).await {
         return *response;
     }
-    let env = |name: &str, default: &str| {
-        std::env::var(name)
-            .ok()
-            .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| default.to_owned())
-    };
+    // The same configuration `/ws/voice-assistant` relays with.
+    let config = crate::app_config::load_with(|name| std::env::var(name).ok());
     Json(serde_json::json!({
-        "available": !env("OPENAI_API_KEY", "").is_empty(),
-        "model": env("OPENAI_REALTIME_MODEL", "gpt-realtime"),
-        "voice": std::env::var("OPENAI_REALTIME_VOICE").unwrap_or_else(|_| "alloy".into()),
+        "available": !config.openai_api_key.is_empty(),
+        "model": config.realtime_model,
+        "voice": config.realtime_voice,
     }))
     .into_response()
 }

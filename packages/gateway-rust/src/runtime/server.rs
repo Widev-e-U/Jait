@@ -113,6 +113,10 @@ impl Gateway {
         self.router = transport.mount_root_upgrade(router);
     }
 
+    pub(crate) fn mount_router(&mut self, routes: axum::Router) {
+        self.router = std::mem::take(&mut self.router).merge(routes);
+    }
+
     pub fn with_websocket(mut self, transport: crate::runtime::ws_transport::WsTransport) -> Self {
         self.mount_websocket(transport);
         self

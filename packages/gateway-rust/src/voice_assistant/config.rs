@@ -2,12 +2,17 @@
 use super::tools::ToolSchema;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+/// The Realtime endpoint the Node relay dials.
+pub const DEFAULT_REALTIME_URL: &str = "wss://api.openai.com/v1/realtime";
 pub struct SessionConfig {
     pub model: String,
+    pub transcribe_model: String,
     pub voice: String,
     pub stt_prompt: String,
     pub server_api_key: String,
     pub locale: String,
+    /// Operator-set `ws`/`wss` endpoint. Never taken from user settings.
+    pub realtime_url: String,
     pub environment: BTreeMap<String, String>,
 }
 pub struct Identity {
@@ -22,6 +27,9 @@ pub struct AuthorizedConnection {
     pub session_update: Value,
     pub user_keys: BTreeMap<String, String>,
 }
+fn setting<'a>(keys: &'a BTreeMap<String, String>, key: &str) -> Option<&'a str> {
+    keys.get(key).map(|v| v.trim()).filter(|v| !v.is_empty())
+}
 pub fn authorize(
     user: Option<Identity>,
     user_keys: BTreeMap<String, String>,
@@ -29,10 +37,7 @@ pub fn authorize(
     tools: &[ToolSchema],
 ) -> Result<AuthorizedConnection, (u16, &'static str)> {
     let user = user.ok_or((4001, "Unauthorized"))?;
-    let api_key = user_keys
-        .get("OPENAI_API_KEY")
-        .map(|k| k.trim())
-        .filter(|k| !k.is_empty())
+    let api_key = setting(&user_keys, "OPENAI_API_KEY")
         .unwrap_or(&config.server_api_key)
         .to_owned();
     if api_key.is_empty() {
@@ -41,17 +46,32 @@ pub fn authorize(
             "OpenAI API key not configured. Set it in Settings → API Keys.",
         ));
     }
-    let prompt = user_keys
-        .get("STT_PROMPT")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&config.stt_prompt);
-    let mut url = url::Url::parse("wss://api.openai.com/v1/realtime").expect("static URL");
-    url.query_pairs_mut().append_pair("model", &config.model);
+    let prompt = setting(&user_keys, "STT_PROMPT").unwrap_or(&config.stt_prompt);
+    let model = setting(&user_keys, "OPENAI_REALTIME_MODEL").unwrap_or(&config.model);
+    let transcribe_model =
+        setting(&user_keys, "OPENAI_REALTIME_TRANSCRIBE_MODEL").unwrap_or(&config.transcribe_model);
+    let voice = setting(&user_keys, "OPENAI_REALTIME_VOICE").unwrap_or(&config.voice);
+    let mut url =
+        url::Url::parse(&config.realtime_url).map_err(|_| (4003, "OpenAI connection failed"))?;
+    if !matches!(url.scheme(), "ws" | "wss") {
+        return Err((4003, "OpenAI connection failed"));
+    }
+    url.query_pairs_mut().append_pair("model", model);
     let instructions = include_str!("instructions.txt")
         .replace("${username}", &user.username)
         .replace("${locale}", &config.locale);
-    let update = json!({"type":"session.update","session":{"type":"realtime","instructions":instructions,"voice":config.voice,"turn_detection":turn_detection(&config.environment),"tools":tools,"tool_choice":"auto","input_audio_transcription":{"model":"gpt-4o-transcribe","prompt":prompt}}});
+    let format = json!({"type":"audio/pcm","rate":24000});
+    let update = json!({"type":"session.update","session":{
+        "type":"realtime",
+        "instructions":instructions,
+        "output_modalities":["audio"],
+        "audio":{
+            "input":{"format":format,"turn_detection":turn_detection(&user_keys,&config.environment),"transcription":{"model":transcribe_model,"prompt":prompt}},
+            "output":{"format":format,"voice":voice},
+        },
+        "tools":tools,
+        "tool_choice":"auto",
+    }});
     Ok(AuthorizedConnection {
         user,
         provider_url: url.into(),
@@ -60,19 +80,27 @@ pub fn authorize(
         user_keys,
     })
 }
-pub fn turn_detection(env: &BTreeMap<String, String>) -> Value {
-    let mode = env
-        .get("OPENAI_REALTIME_TURN_DETECTION")
-        .map(|s| s.trim())
-        .unwrap_or("semantic_vad");
+/// User settings win over the gateway environment for the mode and eagerness;
+/// the server VAD tuning comes from the environment only.
+pub fn turn_detection(
+    settings: &BTreeMap<String, String>,
+    env: &BTreeMap<String, String>,
+) -> Value {
+    let pick = |key: &str| {
+        settings
+            .get(key)
+            .filter(|v| !v.is_empty())
+            .or_else(|| env.get(key).filter(|v| !v.is_empty()))
+            .map(String::as_str)
+    };
+    let mode = pick("OPENAI_REALTIME_TURN_DETECTION")
+        .unwrap_or("semantic_vad")
+        .trim();
     if ["disabled", "none", "manual"].contains(&mode) {
         return Value::Null;
     }
     if mode == "semantic_vad" {
-        let raw = env
-            .get("OPENAI_REALTIME_SEMANTIC_EAGERNESS")
-            .map(String::as_str)
-            .unwrap_or("auto");
+        let raw = pick("OPENAI_REALTIME_SEMANTIC_EAGERNESS").unwrap_or("auto");
         let eagerness = if ["low", "medium", "high", "auto"].contains(&raw) {
             raw
         } else {
@@ -98,39 +126,74 @@ pub fn turn_detection(env: &BTreeMap<String, String>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn user_key_and_prompt_override_server_and_auth_fails_closed() {
-        let config = SessionConfig {
+    fn config() -> SessionConfig {
+        SessionConfig {
             model: "m".into(),
+            transcribe_model: "t".into(),
             voice: "v".into(),
             stt_prompt: "server".into(),
             server_api_key: "fallback".into(),
             locale: "en".into(),
+            realtime_url: DEFAULT_REALTIME_URL.into(),
             environment: BTreeMap::new(),
-        };
+        }
+    }
+    fn identity() -> Option<Identity> {
+        Some(Identity {
+            id: "u".into(),
+            username: "User".into(),
+        })
+    }
+    #[test]
+    fn user_key_and_prompt_override_server_and_auth_fails_closed() {
+        let config = config();
         assert!(authorize(None, BTreeMap::new(), &config, &[]).is_err());
         let keys = BTreeMap::from([
             ("OPENAI_API_KEY".into(), " user ".into()),
             ("STT_PROMPT".into(), " prompt ".into()),
+            ("OPENAI_REALTIME_MODEL".into(), "user-model".into()),
+            ("OPENAI_REALTIME_VOICE".into(), "user-voice".into()),
         ]);
-        let connection = authorize(
-            Some(Identity {
-                id: "u".into(),
-                username: "User".into(),
-            }),
-            keys,
-            &config,
-            &[],
-        )
-        .ok()
-        .unwrap();
+        let connection = authorize(identity(), keys, &config, &[]).ok().unwrap();
         assert_eq!(connection.api_key, "user");
         assert_eq!(
-            connection
-                .session_update
-                .pointer("/session/input_audio_transcription/prompt")
-                .unwrap(),
+            connection.provider_url,
+            "wss://api.openai.com/v1/realtime?model=user-model"
+        );
+        let session = &connection.session_update["session"];
+        assert_eq!(
+            session["audio"]["input"]["transcription"]["prompt"],
             "prompt"
         );
+        assert_eq!(session["audio"]["input"]["transcription"]["model"], "t");
+        assert_eq!(session["audio"]["output"]["voice"], "user-voice");
+        assert_eq!(session["audio"]["input"]["format"]["rate"], 24000);
+        assert_eq!(session["output_modalities"], json!(["audio"]));
+    }
+    #[test]
+    fn missing_key_and_non_websocket_endpoints_fail_closed() {
+        let mut config = config();
+        config.server_api_key.clear();
+        assert_eq!(
+            authorize(identity(), BTreeMap::new(), &config, &[])
+                .err()
+                .map(|e| e.0),
+            Some(4002)
+        );
+        config.server_api_key = "k".into();
+        config.realtime_url = "https://api.openai.com/v1/realtime".into();
+        assert_eq!(
+            authorize(identity(), BTreeMap::new(), &config, &[])
+                .err()
+                .map(|e| e.0),
+            Some(4003)
+        );
+    }
+    #[test]
+    fn settings_choose_the_turn_detection_mode_before_the_environment() {
+        let env = BTreeMap::from([("OPENAI_REALTIME_TURN_DETECTION".into(), "server_vad".into())]);
+        assert_eq!(turn_detection(&BTreeMap::new(), &env)["type"], "server_vad");
+        let settings = BTreeMap::from([("OPENAI_REALTIME_TURN_DETECTION".into(), "manual".into())]);
+        assert_eq!(turn_detection(&settings, &env), Value::Null);
     }
 }

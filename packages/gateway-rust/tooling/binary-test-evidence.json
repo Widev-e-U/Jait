@@ -4088,6 +4088,156 @@
           "name": "completed_chat_turn_notifies_and_notification_read_clears_it_through_the_binary"
         }
       ]
+    },
+    {
+      "direction": "upgrade",
+      "type": "/ws/voice-assistant",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_relays_realtime_frames_with_the_owners_settings"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "audio",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_relays_realtime_frames_with_the_owners_settings"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "commit",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_relays_realtime_frames_with_the_owners_settings"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "audio.truncate",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_relays_realtime_frames_with_the_owners_settings"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "interrupt",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_relays_realtime_frames_with_the_owners_settings"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "initial_text",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_relays_realtime_frames_with_the_owners_settings"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "announce",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_relays_realtime_frames_with_the_owners_settings"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "stop",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_stop_closes_the_provider_and_browser"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "audio",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_relays_realtime_frames_with_the_owners_settings"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "audio.done",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_relays_realtime_frames_with_the_owners_settings"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "audio.interrupt",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_relays_realtime_frames_with_the_owners_settings"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "status",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_relays_realtime_frames_with_the_owners_settings"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "transcript",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_relays_realtime_frames_with_the_owners_settings"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "tool_call",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_relays_realtime_frames_with_the_owners_settings"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "conversation.item.truncate",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_relays_realtime_frames_with_the_owners_settings"
+        }
+      ]
     }
   ],
   "services": [

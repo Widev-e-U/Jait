@@ -215,7 +215,10 @@ async fn voice_routes_through_the_binary() {
     )
     .await;
     assert!(
-        st == 200 && b["available"] == false && b["voice"] == "alloy",
+        st == 200
+            && b["available"] == false
+            && b["model"] == "gpt-realtime-2.1-mini"
+            && b["voice"] == "marin",
         "{b}"
     );
     let _ = &other;

@@ -582,6 +582,131 @@ async fn pending_question_snapshot(socket: &mut WsClient) -> Value {
     }
 }
 
+async fn session_wait_snapshot(socket: &mut WsClient) -> Value {
+    socket
+        .send(json!({"type":"resource.subscribe","payload":{"resource":"root:/session-wait"}}))
+        .await;
+    let snapshot = socket
+        .until("session-wait.snapshot", WAIT)
+        .await
+        .expect("the socket receives its session-wait snapshot");
+    assert_eq!(snapshot["sessionId"], "");
+    snapshot["payload"]["waits"].clone()
+}
+
+#[tokio::test]
+async fn session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    configure_model(&client, base, &owner, &model_base).await;
+    let stranger = register_stranger(&client, base, &owner).await;
+    // A socket used only for wait frames, so their order against consent frames is free.
+    let mut waits = WsClient::connect(base, &owner).await;
+    let mut owner_socket = WsClient::connect(base, &owner).await;
+    let mut stranger_socket = WsClient::connect(base, &stranger).await;
+    assert_eq!(session_wait_snapshot(&mut waits).await, json!([]));
+
+    // A tool waiting for consent raises "Waiting for approval" on its chat.
+    let (thread, session) = new_thread(&client, base, &owner, &gateway.directory).await;
+    let (status, body) = post_json(
+        &client,
+        base,
+        &owner,
+        &format!("/api/threads/{thread}/start"),
+        json!({"message": "start the note"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let required = owner_socket.until("consent.required", WAIT).await.unwrap();
+    let consent_id = required["payload"]["id"].as_str().unwrap().to_owned();
+    let consent_wait = json!({
+        "key": format!("consent:{consent_id}"), "kind": "consent", "sessionId": session,
+        "label": "Waiting for approval", "detail": "file.write", "blocking": true,
+    });
+    let updated = waits.until("session-wait.updated", WAIT).await.unwrap();
+    assert_eq!(updated["sessionId"], session);
+    assert_eq!(
+        updated["payload"],
+        json!({"sessionId": session, "waits": [consent_wait.clone()]})
+    );
+    // A reconnecting owner recovers the wait; another user sees nothing.
+    let mut reconnected = WsClient::connect(base, &owner).await;
+    assert_eq!(
+        session_wait_snapshot(&mut reconnected).await,
+        json!([consent_wait])
+    );
+    assert_eq!(session_wait_snapshot(&mut stranger_socket).await, json!([]));
+
+    let (status, body) = post_json(
+        &client,
+        base,
+        &owner,
+        &format!("/api/consent/{consent_id}/approve"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let cleared = waits.until("session-wait.updated", WAIT).await.unwrap();
+    assert_eq!(
+        cleared["payload"],
+        json!({"sessionId": session, "waits": []})
+    );
+    wait_for_status(&client, base, &owner, &thread, "completed").await;
+
+    // A `user.ask` question raises "Waiting for your answer" with the first question.
+    let (thread, session) = new_thread(&client, base, &owner, &gateway.directory).await;
+    let (status, body) = post_json(
+        &client,
+        base,
+        &owner,
+        &format!("/api/threads/{thread}/start"),
+        json!({"message": "ask for a color"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let requested = owner_socket
+        .until("user-question.requested", WAIT)
+        .await
+        .unwrap();
+    let question_id = requested["payload"]["id"].as_str().unwrap().to_owned();
+    let updated = waits.until("session-wait.updated", WAIT).await.unwrap();
+    assert_eq!(
+        updated["payload"],
+        json!({"sessionId": session, "waits": [{
+            "key": format!("question:{question_id}"), "kind": "question", "sessionId": session,
+            "label": "Waiting for your answer", "detail": "Which color?", "blocking": true,
+        }]})
+    );
+    let (status, body) = post_json(
+        &client,
+        base,
+        &owner,
+        &format!("/api/user-questions/requests/{question_id}/submit"),
+        json!({"answers":{"color":{"selected":["Blue"]}}}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let cleared = waits.until("session-wait.updated", WAIT).await.unwrap();
+    assert_eq!(
+        cleared["payload"],
+        json!({"sessionId": session, "waits": []})
+    );
+    wait_for_status(&client, base, &owner, &thread, "completed").await;
+    assert_eq!(session_wait_snapshot(&mut waits).await, json!([]));
+    // No wait frame reached the other user.
+    assert!(
+        stranger_socket
+            .until("session-wait.updated", Duration::from_millis(300))
+            .await
+            .is_none()
+    );
+    model_task.abort();
+}
+
 #[tokio::test]
 async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
     let model = Model::default();

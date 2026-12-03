@@ -58,6 +58,67 @@ attention notifications (`Loop stopped`, `Loop verification paused`) are not sen
 Test: `completed_chat_turn_notifies_and_notification_read_clears_it_through_the_binary` in
 `tests/binary_thread_turns.rs`.
 
+## Chat waiting state — 2026-12-03
+
+The composed binary now keeps the reference's per-chat waiting list (`runtime/session_waits_host.rs`, which runs the
+existing `services/session_waits.rs` registry on one dedicated thread). A `user.ask` question raises
+`Waiting for your answer` with its first question, and a tool waiting for consent raises `Waiting for approval` with
+the tool name. Each wait is cleared when the question is answered or cancelled, or the consent is decided. Every change
+sends `session-wait.updated` with the chat's full list to the sockets of the chat's owner. If the consent event queue
+loses a transition, the bridge resubscribes and rebuilds the consent waits from the still-pending requests. On `/ws`,
+`resource.subscribe` of `root:/session-wait` returns `session-wait.snapshot` with the open waits of chats the user owns.
+
+Not covered: secret prompts (`Waiting for a secret`), browser takeover, interactive terminal input and background
+command waits are not raised yet. The binary sends no `secret.requested` events and has no browser-takeover or
+interactive-terminal wait states to mirror.
+
+Test: `session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary` in
+`tests/binary_thread_turns.rs`.
+
+## GPT Live voice socket — 2026-12-02
+
+`Application::mount_websocket` now mounts `/ws/voice-assistant` on the hub's transport,
+so it shares the request-origin check, connection limit, shutdown signal and drain
+(`runtime/voice_assistant_ws.rs`). As in `voice-assistant/service.ts`, the `token`
+JWT must name a live user, or the socket gets an `Unauthorized` error frame and close
+4001. The user's `OPENAI_API_KEY` setting wins over the server key; with neither the
+close is 4002 `Not configured`, and a failed dial is 4003. Per-user
+`OPENAI_REALTIME_MODEL`, `OPENAI_REALTIME_VOICE`, `OPENAI_REALTIME_TRANSCRIBE_MODEL`,
+`STT_PROMPT` and turn-detection settings shape the GA `session.update`. The socket
+closes with 4001 when the token expires.
+
+`voice_assistant::RealtimeSession` was aligned with the Node relay:
+
+- `session.started` waits for the provider's `session.updated`, and browser frames before it are dropped.
+- Audio frames carry `itemId`/`contentIndex`.
+- `audio.truncate` is bounded by the audio already relayed for that item.
+- `initial_text` is accepted once.
+- Provider VAD interrupts without a `response.cancel`.
+- `response.cancelled` is handled like `response.done`.
+- Deferred tool and announcement responses wait for the user to stop speaking.
+- A rejected session configuration closes with 4003.
+
+`stop` and a provider close both end with `OpenAI session ended` and close 1000
+`OpenAI disconnected`. The realtime defaults now match `packages/shared`
+(`gpt-realtime-2.1-mini`, `marin`), including `/api/voice-assistant/status`.
+`JAIT_RUST_OPENAI_REALTIME_URL` is an operator-only `ws`/`wss` endpoint override; user
+settings cannot change the destination.
+
+Not native yet:
+
+- **Voice tools.** Only `stop_voice` is offered, and the instructions say so. Any other call
+  answers `Unknown tool: <name>`, as Node does for an unknown name.
+- **Transcript history.** Transcripts are not saved to a "GPT Live" chat.
+
+`tests/binary_voice_assistant_ws.rs` drives the production binary against a mock
+Realtime endpoint. It covers the 4001/4002 refusals (no provider dial), the owner's key,
+model and voice in the handshake and `session.update`, and every relayed frame type. It
+also covers truncation bounds, interrupt suppression, the announcement queue, unknown and
+`stop_voice` tool calls, browser `stop`, and the provider closing. Its two tests are mapped
+for the upgrade, seven client frames, and the `audio`, `audio.done`, `audio.interrupt`,
+`status`, `transcript`, `tool_call` and `conversation.item.truncate` server frames.
+`session.started` is not mapped, because provider event streams emit it too.
+
 ## Saved plan runs and meeting recording — 2026-11-29
 
 The production router reads saved plan runs, their task summaries, and ordered

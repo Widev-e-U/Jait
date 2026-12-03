@@ -451,6 +451,13 @@ if (/application\.mount_websocket\(\s*WsHubConfig::default\(\)/.test(rustMain)
     && rustTransport.includes('upgrade_on_path(transport, request, "/")')) {
     wsUpgradeMounts.set('/', 'main.rs, runtime/application.rs, runtime/server.rs, runtime/ws_transport.rs');
   }
+  // GPT Live: Application::mount_websocket also mounts the voice relay on the same transport.
+  const voiceHost = readFileSync(join(rustSrc, 'runtime/voice_assistant_ws.rs'), 'utf8');
+  if (/self\.gateway\s*\.mount_router\(transport\.voice_assistant_router\(Arc::new\(voice\)\)\)/.test(application)
+    && voiceHost.includes('pub const VOICE_ASSISTANT_PATH: &str = "/ws/voice-assistant";')
+    && /\.route\(\s*crate::runtime::voice_assistant_ws::VOICE_ASSISTANT_PATH,\s*any\(upgrade_voice_assistant\),?\s*\)/.test(rustTransport)) {
+    wsUpgradeMounts.set('/ws/voice-assistant', 'main.rs, runtime/application.rs, runtime/ws_transport.rs, runtime/voice_assistant_ws.rs');
+  }
 }
 const wsUpgrades = websocketUpgrades(nodeSources, wsUpgradeMounts);
 wsEntries.push(...wsUpgrades);

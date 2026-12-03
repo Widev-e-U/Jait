@@ -130,11 +130,65 @@ async fn upgrade(State(transport): State<WsTransport>, request: Request) -> Resp
     upgrade_on_path(transport, request, &hub.config().path).await
 }
 
-async fn upgrade_on_path(
+async fn upgrade_on_path(transport: WsTransport, request: Request, path: &str) -> Response<Body> {
+    let hub = transport.0.hub.clone();
+    upgrade_with(
+        transport,
+        request,
+        path,
+        move |io, handshake, _stop| async move {
+            let _ = hub.serve_upgraded(io, handshake.bearer_token()).await;
+        },
+    )
+    .await
+}
+
+async fn upgrade_voice_assistant(
+    State((transport, host)): State<(
+        WsTransport,
+        Arc<crate::runtime::voice_assistant_ws::VoiceAssistantHost>,
+    )>,
+    request: Request,
+) -> Response<Body> {
+    upgrade_with(
+        transport,
+        request,
+        crate::runtime::voice_assistant_ws::VOICE_ASSISTANT_PATH,
+        move |io, handshake, stop| host.serve(io, handshake, stop),
+    )
+    .await
+}
+
+impl WsTransport {
+    /// `/ws/voice-assistant` shares this transport's origin policy, connection
+    /// limit, shutdown signal and drain with the hub.
+    pub(crate) fn voice_assistant_router(
+        &self,
+        host: Arc<crate::runtime::voice_assistant_ws::VoiceAssistantHost>,
+    ) -> Router {
+        Router::new()
+            .route(
+                crate::runtime::voice_assistant_ws::VOICE_ASSISTANT_PATH,
+                any(upgrade_voice_assistant),
+            )
+            .with_state((self.clone(), host))
+    }
+}
+
+/// Admit one upgrade and hand the raw stream to `serve`. `serve` receives the
+/// transport's stop signal and must return once it flips.
+async fn upgrade_with<F, Fut>(
     transport: WsTransport,
     mut request: Request,
     path: &str,
-) -> Response<Body> {
+    serve: F,
+) -> Response<Body>
+where
+    F: FnOnce(TokioIo<hyper::upgrade::Upgraded>, HandshakeRequest, watch::Receiver<bool>) -> Fut
+        + Send
+        + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
     let headers = request
         .headers()
         .iter()
@@ -168,8 +222,7 @@ async fn upgrade_on_path(
         return response(StatusCode::SERVICE_UNAVAILABLE, "websocket unavailable");
     };
     let mut stop = transport.0.stop.subscribe();
-    let hub = transport.0.hub.clone();
-    let token = handshake.bearer_token();
+    let serving = transport.0.stop.subscribe();
     let upgraded = hyper::upgrade::on(&mut request);
     tokio::spawn(async move {
         let _permit = permit;
@@ -177,7 +230,7 @@ async fn upgrade_on_path(
             return;
         }
         tokio::select! {
-            result = upgraded => if let Ok(stream) = result { let _ = hub.serve_upgraded(TokioIo::new(stream), token).await; },
+            result = upgraded => if let Ok(stream) = result { serve(TokioIo::new(stream), handshake, serving).await; },
             _ = stop.changed() => {}
         }
     });

@@ -968,6 +968,9 @@ pub struct WsHubConfig {
     /// Told `(userId, state)` after `notification.read` cleared a completion notification,
     /// like the reference's `onChatNotificationRead` (mobile push dismissal).
     pub chat_notification_read: Option<Arc<dyn Fn(String, Value) + Send + Sync>>,
+    /// Per-chat waiting state for the `root:/session-wait` snapshot. When unset the
+    /// subscription sends nothing.
+    pub session_waits: Option<crate::runtime::session_waits_host::SessionWaits>,
 }
 
 /// Terminal input over the socket. Implementations must refuse terminals the user does
@@ -1175,6 +1178,7 @@ impl Default for WsHubConfig {
             surfaces: None,
             nodes: None,
             chat_notification_read: None,
+            session_waits: None,
         }
     }
 }
@@ -1914,6 +1918,17 @@ impl WsHub {
                 generation: client.generation,
             })
         })
+    }
+
+    /// Send a session event to every authenticated owner of the session, wherever their
+    /// client is subscribed. Delivery rechecks authority.
+    pub(crate) fn broadcast_to_session_owners(
+        &self,
+        session_id: &str,
+        kind: &str,
+        payload: Value,
+    ) -> usize {
+        self.broadcast_consent_to_owners(session_id, kind, payload)
     }
 
     /// Force clients to reconnect and reconcile state after an event stream gap.
@@ -3186,6 +3201,68 @@ async fn send_chat_notification_snapshot(
     );
 }
 
+/// `resource.subscribe` of `root:/session-wait`: every open wait of a chat the user can
+/// access (`ws.ts` `session-wait.snapshot`).
+async fn send_session_wait_snapshot(
+    hub: &WsHub,
+    client_id: &str,
+    waits: &crate::runtime::session_waits_host::SessionWaits,
+) {
+    let Some((user, generation)) = current_identity(hub, client_id) else {
+        return;
+    };
+    // A lost registry sends nothing rather than an empty list that would clear the client.
+    let Some(waits) = waits.snapshot().await else {
+        return;
+    };
+    let mut checked = std::collections::HashMap::<String, bool>::new();
+    let mut visible = Vec::new();
+    for wait in waits {
+        let session = String::from_utf16_lossy(&wait.session_id.0);
+        let permitted = match checked.get(&session) {
+            Some(permitted) => *permitted,
+            None => {
+                let scope = DeliveryScope::OwnerSessions {
+                    user_id: user.clone(),
+                    session_ids: vec![session.clone()],
+                    generation,
+                };
+                let mut permitted = (hub.config.authorizer.is_some()
+                    || hub.config.session_authority.is_some())
+                    && hub.authorized(&scope);
+                if permitted && let Some(authority) = &hub.config.session_authority {
+                    permitted = authority.session_owned(&user, &session).await;
+                }
+                checked.insert(session.clone(), permitted);
+                permitted
+            }
+        };
+        if permitted {
+            visible.push(wait);
+        }
+    }
+    let session_ids = checked
+        .into_iter()
+        .filter_map(|(session, permitted)| permitted.then_some(session))
+        .collect();
+    send_to_identity(
+        hub,
+        client_id,
+        &user,
+        generation,
+        envelope(
+            "session-wait.snapshot",
+            Some(""),
+            json!({ "waits": visible }),
+        ),
+        DeliveryScope::OwnerSessions {
+            user_id: user.clone(),
+            session_ids,
+            generation,
+        },
+    );
+}
+
 /// `notification.read`: clear the user's stored completion notification for one chat and
 /// tell every client of that user (`ws.ts` `notification.cleared`).
 async fn read_chat_notification(
@@ -3528,6 +3605,10 @@ async fn handle_message(
                 && let Some(authority) = hub.config.session_authority.clone()
             {
                 send_chat_notification_snapshot(hub, client_id, &authority).await;
+            } else if resource == "root:/session-wait"
+                && let Some(waits) = hub.config.session_waits.clone()
+            {
+                send_session_wait_snapshot(hub, client_id, &waits).await;
             } else if resource == "root:/nodes" {
                 hub.send_node_registry_snapshot(client_id);
             } else if resource == "root:/threads" {

@@ -148,10 +148,12 @@ pub async fn run(
                     }
                     Input::ClientClosed => {
                         state.close("Client disconnected");
+                        owner.0.close(1000, "Client disconnected");
                         return Ok(());
                     }
                     Input::ProviderClosed => {
                         tokio::time::timeout(Duration::from_secs(5),owner.0.client(serde_json::json!({"type":"error","message":"OpenAI session ended"}))).await.map_err(|_|"Slow voice consumer")??;
+                        owner.0.close(1000, "OpenAI disconnected");
                         return Ok(());
                     }
                     Input::TransportError(error) => return Err(error),

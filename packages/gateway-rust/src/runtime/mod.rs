@@ -27,6 +27,8 @@ pub mod maintenance_mount;
 pub mod mobile_mount;
 pub mod node_ws;
 pub mod primary_link;
+/// Per-chat waiting state (`session-wait.updated` / `session-wait.snapshot`).
+pub mod session_waits_host;
 pub mod terminal_ws;
 
 pub mod chat_turn;
@@ -51,6 +53,9 @@ pub mod api_contracts;
 
 /// Inactive WebSocket transport; callers must supply trusted authority and supervise shutdown.
 pub mod ws_transport;
+
+/// GPT Live relay at `/ws/voice-assistant`, mounted with the WebSocket transport.
+pub mod voice_assistant_ws;
 
 pub mod web_ui;
 

@@ -509,15 +509,18 @@ pub fn load_with(lookup: impl Fn(&str) -> Option<String>) -> AppConfig {
         hook_secret,
         heartbeat_cron: string_or(lookup, "HEARTBEAT_CRON", "* * * * *"),
         whisper_url: string_or(lookup, "WHISPER_URL", "http://localhost:8178"),
-        // Unversioned alias so the live model always tracks OpenAI's latest GA
-        // realtime release instead of a pinned version.
-        realtime_model: trimmed_nonempty_or(lookup, "OPENAI_REALTIME_MODEL", "gpt-realtime"),
+        // DEFAULT_REALTIME_MODEL and DEFAULT_REALTIME_VOICE in packages/shared.
+        realtime_model: trimmed_nonempty_or(
+            lookup,
+            "OPENAI_REALTIME_MODEL",
+            "gpt-realtime-2.1-mini",
+        ),
         realtime_transcribe_model: trimmed_nonempty_or(
             lookup,
             "OPENAI_REALTIME_TRANSCRIBE_MODEL",
             "gpt-4o-transcribe",
         ),
-        realtime_voice: string_or(lookup, "OPENAI_REALTIME_VOICE", "alloy"),
+        realtime_voice: trimmed_nonempty_or(lookup, "OPENAI_REALTIME_VOICE", "marin"),
         voice_escalation_async_ms: parsed_u64_or(lookup, "JAIT_VOICE_ESCALATION_ASYNC_MS", 12_000),
         voice_escalation_filler_ms: parsed_u64_or(lookup, "JAIT_VOICE_ESCALATION_FILLER_MS", 2_500),
         stt_prompt: trimmed_or(lookup, "JAIT_STT_PROMPT", DEFAULT_STT_PROMPT),
@@ -749,9 +752,9 @@ mod tests {
         assert_eq!(config.ollama_context_window, 32_768);
         assert_eq!(config.heartbeat_cron, "* * * * *");
         assert_eq!(config.whisper_url, "http://localhost:8178");
-        assert_eq!(config.realtime_model, "gpt-realtime");
+        assert_eq!(config.realtime_model, "gpt-realtime-2.1-mini");
         assert_eq!(config.realtime_transcribe_model, "gpt-4o-transcribe");
-        assert_eq!(config.realtime_voice, "alloy");
+        assert_eq!(config.realtime_voice, "marin");
         assert_eq!(config.voice_escalation_async_ms, 12_000);
         assert_eq!(config.voice_escalation_filler_ms, 2_500);
         assert_eq!(config.stt_prompt, DEFAULT_STT_PROMPT);
@@ -1012,9 +1015,11 @@ mod tests {
         let blank_models = load_pairs(&[
             ("OPENAI_REALTIME_MODEL", "   "),
             ("OPENAI_REALTIME_TRANSCRIBE_MODEL", "\t\n"),
+            ("OPENAI_REALTIME_VOICE", "  "),
         ]);
-        assert_eq!(blank_models.realtime_model, "gpt-realtime");
+        assert_eq!(blank_models.realtime_model, "gpt-realtime-2.1-mini");
         assert_eq!(blank_models.realtime_transcribe_model, "gpt-4o-transcribe");
+        assert_eq!(blank_models.realtime_voice, "marin");
 
         let trimmed = load_pairs(&[
             ("OPENAI_REALTIME_MODEL", "  gpt-realtime-mini "),

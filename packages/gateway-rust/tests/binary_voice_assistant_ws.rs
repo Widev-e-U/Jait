@@ -1,0 +1,587 @@
+//! `/ws/voice-assistant` through the production binary, relayed to a mock OpenAI
+//! Realtime endpoint the test drives frame by frame. The frames match the Node
+//! relay in `packages/gateway/src/voice-assistant/service.ts`.
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::{Arc, Mutex, mpsc},
+    time::Duration,
+};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream,
+    tungstenite::{
+        Message,
+        handshake::server::{Request, Response},
+        protocol::frame::coding::CloseCode,
+    },
+};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+type Browser = WebSocketStream<MaybeTlsStream<TcpStream>>;
+type Upstream = WebSocketStream<TcpStream>;
+
+struct Gateway {
+    child: Child,
+    directory: PathBuf,
+    base: String,
+}
+
+impl Gateway {
+    fn start(realtime_url: &str) -> Self {
+        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/binary-voice-assistant-ws-tests")
+            .join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&directory).unwrap();
+        let directory = directory.canonicalize().unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+            .env_clear()
+            .env("HOME", &directory)
+            .env("JAIT_RUST_APPLICATION", "1")
+            .env("JAIT_RUST_PORT", "0")
+            .env("JAIT_RUST_PROJECT_ROOT", &directory)
+            .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
+            .env("JWT_SECRET", "isolated-voice-assistant-secret")
+            .env("JAIT_RUST_OPENAI_REALTIME_URL", realtime_url)
+            .env("LANG", "de_AT.UTF-8")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Ok(value) = serde_json::from_str::<Value>(&line)
+                    && value["event"] == "gateway.ready"
+                {
+                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
+                    return;
+                }
+            }
+        });
+        let address = match rx.recv_timeout(Duration::from_secs(30)) {
+            Ok(address) => address,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("gateway failed to become ready: {error}");
+            }
+        };
+        Self {
+            child,
+            directory,
+            base: format!("http://{address}"),
+        }
+    }
+}
+
+impl Drop for Gateway {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
+async fn register(
+    client: &reqwest::Client,
+    base: &str,
+    name: &str,
+    invitation: Option<Value>,
+) -> String {
+    let mut body = json!({"username": name, "password": "voice-pass-123"});
+    if let Some(invitation) = invitation {
+        body["invitation"] = invitation;
+    }
+    let response = client
+        .post(format!("{base}/api/auth/register"))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    response.json::<Value>().await.unwrap()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// The handshake the mock Realtime endpoint saw: request target and Authorization.
+type Seen = Arc<Mutex<Vec<(String, String)>>>;
+
+/// Accepts upstream connections and hands each socket to the test.
+async fn mock_realtime() -> (String, Seen, tokio::sync::mpsc::Receiver<Upstream>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/v1/realtime", listener.local_addr().unwrap());
+    let seen: Seen = Arc::default();
+    let (tx, rx) = tokio::sync::mpsc::channel(4);
+    let record = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let record = record.clone();
+            #[expect(
+                clippy::result_large_err,
+                reason = "Tungstenite fixes the handshake callback error type"
+            )]
+            let callback = move |request: &Request, response: Response| {
+                let authorization = request
+                    .headers()
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_owned();
+                record
+                    .lock()
+                    .unwrap()
+                    .push((request.uri().to_string(), authorization));
+                Ok(response)
+            };
+            if let Ok(socket) = tokio_tungstenite::accept_hdr_async(stream, callback).await {
+                let _ = tx.send(socket).await;
+            }
+        }
+    });
+    (url, seen, rx)
+}
+
+async fn browser(base: &str, token: &str) -> Browser {
+    let url = format!(
+        "{}/ws/voice-assistant?token={token}",
+        base.replace("http://", "ws://")
+    );
+    tokio_tungstenite::connect_async(url).await.unwrap().0
+}
+
+/// Next JSON text frame from either socket kind.
+async fn next_json<S>(socket: &mut WebSocketStream<S>) -> Value
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    tokio::time::timeout(WAIT, async {
+        loop {
+            match socket.next().await {
+                Some(Ok(Message::Text(text))) => {
+                    return serde_json::from_str(text.as_str()).unwrap();
+                }
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                other => panic!("expected a JSON frame, got {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("frame timed out")
+}
+
+/// The close code and reason, after any remaining text frames (returned in order).
+async fn closed<S>(socket: &mut WebSocketStream<S>) -> (Vec<Value>, Option<(u16, String)>)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    tokio::time::timeout(WAIT, async {
+        let mut frames = Vec::new();
+        loop {
+            match socket.next().await {
+                Some(Ok(Message::Text(text))) => {
+                    frames.push(serde_json::from_str(text.as_str()).unwrap())
+                }
+                Some(Ok(Message::Close(frame))) => {
+                    return (
+                        frames,
+                        frame.map(|f| (u16::from(f.code), f.reason.as_str().to_owned())),
+                    );
+                }
+                Some(Ok(_)) => {}
+                None | Some(Err(_)) => return (frames, None),
+            }
+        }
+    })
+    .await
+    .expect("close timed out")
+}
+
+async fn send(
+    socket: &mut WebSocketStream<impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>,
+    value: Value,
+) {
+    socket.send(Message::text(value.to_string())).await.unwrap();
+}
+
+/// Opens a relayed session and returns both ends once the browser is listening.
+async fn open_session(
+    base: &str,
+    token: &str,
+    upstreams: &mut tokio::sync::mpsc::Receiver<Upstream>,
+) -> (Browser, Upstream, Value) {
+    let mut client = browser(base, token).await;
+    // Frames sent before the provider confirms the session are dropped, as in Node.
+    send(&mut client, json!({"type": "commit"})).await;
+    let mut upstream = tokio::select! {
+        upstream = tokio::time::timeout(WAIT, upstreams.recv()) => {
+            upstream.expect("gateway dialed the realtime endpoint").unwrap()
+        }
+        // A refusal closes the browser socket instead of dialing; report why.
+        refused = closed(&mut client) => panic!("browser closed before the provider was dialed: {refused:?}"),
+    };
+    let update = next_json(&mut upstream).await;
+    assert_eq!(update["type"], "session.update");
+    send(&mut upstream, json!({"type": "session.updated"})).await;
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "session.started"})
+    );
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "status", "status": "listening"})
+    );
+    (client, upstream, update)
+}
+
+/// One owner's voice session is relayed both ways with the owner's own key and model,
+/// a second account without a key is refused with 4002, and a bad token with 4001.
+#[tokio::test]
+async fn voice_assistant_relays_realtime_frames_with_the_owners_settings() {
+    let (realtime_url, seen, mut upstreams) = mock_realtime().await;
+    let gateway = Gateway::start(&realtime_url);
+    let http = reqwest::Client::new();
+    let owner = register(&http, &gateway.base, "owner", None).await;
+    let invite = http
+        .post(format!("{}/api/auth/invitations", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let other = register(
+        &http,
+        &gateway.base,
+        "other",
+        Some(invite["invitation"].clone()),
+    )
+    .await;
+    let saved = http
+        .patch(format!("{}/api/auth/settings", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"api_keys": {
+            "OPENAI_API_KEY": "owner-key",
+            "OPENAI_REALTIME_MODEL": "owner-model",
+            "OPENAI_REALTIME_VOICE": "cedar",
+        }}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), 200);
+
+    // A forged token and an account without any OpenAI key never reach the provider.
+    let mut forged = browser(&gateway.base, "not-a-token").await;
+    let (frames, close) = closed(&mut forged).await;
+    assert_eq!(
+        frames,
+        vec![json!({"type": "error", "message": "Unauthorized"})]
+    );
+    assert_eq!(close, Some((4001, "Unauthorized".into())));
+    let mut keyless = browser(&gateway.base, &other).await;
+    let (frames, close) = closed(&mut keyless).await;
+    assert_eq!(
+        frames,
+        vec![
+            json!({"type": "error", "message": "OpenAI API key not configured. Set it in Settings → API Keys."})
+        ]
+    );
+    assert_eq!(close, Some((4002, "Not configured".into())));
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "refused sockets dialed the provider"
+    );
+
+    let (mut client, mut upstream, update) =
+        open_session(&gateway.base, &owner, &mut upstreams).await;
+    assert_eq!(
+        seen.lock().unwrap().as_slice(),
+        [(
+            "/v1/realtime?model=owner-model".to_owned(),
+            "Bearer owner-key".to_owned()
+        )]
+    );
+    let session = &update["session"];
+    assert_eq!(session["type"], "realtime");
+    assert_eq!(session["output_modalities"], json!(["audio"]));
+    assert_eq!(session["audio"]["output"]["voice"], "cedar");
+    assert_eq!(
+        session["audio"]["input"]["format"],
+        json!({"type": "audio/pcm", "rate": 24000})
+    );
+    assert_eq!(
+        session["audio"]["input"]["turn_detection"]["type"],
+        "semantic_vad"
+    );
+    assert_eq!(session["tools"][0]["name"], "stop_voice");
+    let instructions = session["instructions"].as_str().unwrap();
+    assert!(
+        instructions.contains("The user's name is owner."),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("locale is \"de-AT\""),
+        "{instructions}"
+    );
+
+    // Browser audio reaches the provider; the early commit above was dropped.
+    send(&mut client, json!({"type": "audio", "data": "AAAA"})).await;
+    assert_eq!(
+        next_json(&mut upstream).await,
+        json!({"type": "input_audio_buffer.append", "audio": "AAAA"})
+    );
+    send(&mut client, json!({"type": "commit"})).await;
+    assert_eq!(
+        next_json(&mut upstream).await,
+        json!({"type": "input_audio_buffer.commit"})
+    );
+
+    // Provider audio and transcripts reach the browser.
+    send(&mut upstream, json!({"type": "response.created"})).await;
+    let pcm = "A".repeat(128); // 96 bytes of PCM16: 2 ms at 24 kHz.
+    send(
+        &mut upstream,
+        json!({"type": "response.output_audio.delta", "delta": pcm, "item_id": "item_1", "content_index": 0}),
+    )
+    .await;
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "audio", "data": pcm, "itemId": "item_1", "contentIndex": 0})
+    );
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "status", "status": "speaking"})
+    );
+    send(
+        &mut upstream,
+        json!({"type": "response.output_audio_transcript.delta", "delta": "Hal"}),
+    )
+    .await;
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "transcript", "role": "assistant", "text": "Hal", "final": false})
+    );
+    send(
+        &mut upstream,
+        json!({"type": "response.output_audio_transcript.done", "transcript": "Hallo"}),
+    )
+    .await;
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "transcript", "role": "assistant", "text": "Hallo", "final": true})
+    );
+
+    // Truncation is bounded by the audio actually relayed for that item.
+    send(
+        &mut client,
+        json!({"type": "audio.truncate", "itemId": "item_1", "contentIndex": 0, "audioEndMs": 3}),
+    )
+    .await;
+    send(
+        &mut client,
+        json!({"type": "audio.truncate", "itemId": "item_1", "contentIndex": 0, "audioEndMs": 2}),
+    )
+    .await;
+    assert_eq!(
+        next_json(&mut upstream).await,
+        json!({"type": "conversation.item.truncate", "item_id": "item_1", "content_index": 0, "audio_end_ms": 2})
+    );
+
+    // A browser interrupt cancels the live response and silences its late audio.
+    send(&mut client, json!({"type": "interrupt"})).await;
+    assert_eq!(
+        next_json(&mut upstream).await,
+        json!({"type": "response.cancel"})
+    );
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "audio.interrupt"})
+    );
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "status", "status": "listening"})
+    );
+    send(
+        &mut upstream,
+        json!({"type": "response.output_audio.delta", "delta": "AAAA"}),
+    )
+    .await;
+    send(&mut upstream, json!({"type": "response.output_audio.done"})).await;
+    assert_eq!(next_json(&mut client).await, json!({"type": "audio.done"}));
+    send(&mut upstream, json!({"type": "response.done"})).await;
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "status", "status": "listening"})
+    );
+
+    // User speech: the provider's VAD interrupts playback and the transcript is normalized.
+    send(
+        &mut upstream,
+        json!({"type": "input_audio_buffer.speech_started"}),
+    )
+    .await;
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "audio.interrupt"})
+    );
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "status", "status": "listening"})
+    );
+    send(
+        &mut upstream,
+        json!({"type": "input_audio_buffer.speech_stopped"}),
+    )
+    .await;
+    send(
+        &mut upstream,
+        json!({"type": "conversation.item.input_audio_transcription.completed", "transcript": "hey jade"}),
+    )
+    .await;
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "transcript", "role": "user", "text": "hey Jait", "final": true})
+    );
+    send(&mut upstream, json!({"type": "response.done"})).await;
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "status", "status": "listening"})
+    );
+
+    // Typed initial text starts one response; an announcement waits until it is done.
+    send(
+        &mut client,
+        json!({"type": "initial_text", "text": "  wie spät ist es  "}),
+    )
+    .await;
+    assert_eq!(
+        next_json(&mut upstream).await,
+        json!({"type": "conversation.item.create", "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "wie spät ist es"}]}})
+    );
+    assert_eq!(
+        next_json(&mut upstream).await,
+        json!({"type": "response.create"})
+    );
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "status", "status": "thinking"})
+    );
+    send(
+        &mut client,
+        json!({"type": "announce", "text": "Build finished"}),
+    )
+    .await;
+    send(&mut upstream, json!({"type": "response.done"})).await;
+    let announcement = next_json(&mut upstream).await;
+    assert_eq!(
+        announcement["item"]["content"][0]["text"],
+        "System update. Speak this update to the user in one short sentence: Build finished"
+    );
+    assert_eq!(
+        next_json(&mut upstream).await,
+        json!({"type": "response.create"})
+    );
+    send(&mut upstream, json!({"type": "response.done"})).await;
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "status", "status": "listening"})
+    );
+
+    // Tools the Rust host does not offer answer as unknown and the model continues.
+    send(
+        &mut upstream,
+        json!({"type": "response.function_call_arguments.done", "call_id": "call_1", "name": "search_web", "arguments": "{\"query\":\"x\"}"}),
+    )
+    .await;
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "tool_call", "name": "search_web", "status": "running"})
+    );
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "status", "status": "thinking"})
+    );
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "tool_call", "name": "search_web", "status": "completed", "result": "Unknown tool: search_web"})
+    );
+    assert_eq!(
+        next_json(&mut upstream).await,
+        json!({"type": "conversation.item.create", "item": {"type": "function_call_output", "call_id": "call_1", "output": "Unknown tool: search_web"}})
+    );
+    assert_eq!(
+        next_json(&mut upstream).await,
+        json!({"type": "response.create"})
+    );
+
+    // stop_voice ends the session on both sockets.
+    send(
+        &mut upstream,
+        json!({"type": "response.function_call_arguments.done", "call_id": "call_2", "name": "stop_voice", "arguments": "{}"}),
+    )
+    .await;
+    let (frames, close) = closed(&mut client).await;
+    assert_eq!(
+        frames,
+        vec![
+            json!({"type": "tool_call", "name": "stop_voice", "status": "running"}),
+            json!({"type": "status", "status": "thinking"}),
+            json!({"type": "tool_call", "name": "stop_voice", "status": "completed", "result": "Ending session."}),
+            json!({"type": "status", "status": "disconnected"}),
+        ]
+    );
+    assert_eq!(close, Some((1000, "Voice stopped by assistant".into())));
+    let (_, upstream_close) = closed(&mut upstream).await;
+    assert_eq!(
+        upstream_close.map(|c| c.0),
+        Some(u16::from(CloseCode::Normal))
+    );
+}
+
+/// The browser's stop clears the provider buffer and closes both sockets the way the
+/// Node relay does once the provider socket closes.
+#[tokio::test]
+async fn voice_assistant_stop_closes_the_provider_and_browser() {
+    let (realtime_url, _seen, mut upstreams) = mock_realtime().await;
+    let gateway = Gateway::start(&realtime_url);
+    let http = reqwest::Client::new();
+    let owner = register(&http, &gateway.base, "owner", None).await;
+    let saved = http
+        .patch(format!("{}/api/auth/settings", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"api_keys": {"OPENAI_API_KEY": "owner-key"}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), 200);
+    let (mut client, mut upstream, _) = open_session(&gateway.base, &owner, &mut upstreams).await;
+    send(&mut client, json!({"type": "stop"})).await;
+    let (frames, close) = closed(&mut upstream).await;
+    assert_eq!(frames, vec![json!({"type": "input_audio_buffer.clear"})]);
+    assert_eq!(close.map(|c| c.0), Some(1000));
+    let (frames, close) = closed(&mut client).await;
+    assert_eq!(
+        frames,
+        vec![json!({"type": "error", "message": "OpenAI session ended"})]
+    );
+    assert_eq!(close, Some((1000, "OpenAI disconnected".into())));
+
+    // The provider closing on its own ends the browser session the same way.
+    let (mut client, upstream, _) = open_session(&gateway.base, &owner, &mut upstreams).await;
+    drop(upstream);
+    let (frames, close) = closed(&mut client).await;
+    assert_eq!(
+        frames,
+        vec![json!({"type": "error", "message": "OpenAI session ended"})]
+    );
+    assert_eq!(close, Some((1000, "OpenAI disconnected".into())));
+}
