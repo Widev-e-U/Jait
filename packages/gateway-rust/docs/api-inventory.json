@@ -7,13 +7,13 @@
     "mounted-incomplete": 14,
     "nativeRouteReferencePct": 64.8,
     "nativeTested": 422,
-    "nativeTestedDenominator": 653,
-    "nativeTestedPct": 64.62,
-    "wsTotal": 148,
+    "nativeTestedDenominator": 654,
+    "nativeTestedPct": 64.53,
+    "wsTotal": 149,
     "wsUpgrades": 6,
-    "wsInbound": 45,
+    "wsInbound": 46,
     "wsOutboundCandidates": 97,
-    "wsWithoutDirectionalRustReference": 45,
+    "wsWithoutDirectionalRustReference": 46,
     "clientPathCandidates": 267,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 18,
@@ -30,7 +30,7 @@
     "wsRustStatus": {
       "native-tested": 110,
       "native-untested": 0,
-      "missing": 38
+      "missing": 39
     },
     "serviceRustStatus": {
       "native-tested": 7,
@@ -94,7 +94,7 @@
         "routes/agent-github-apps.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -241,7 +241,7 @@
         "routes/messenger.ts"
       ],
       "status": "missing",
-      "testPathReference": false,
+      "testPathReference": true,
       "binaryTests": [],
       "rustStatus": "missing"
     },
@@ -623,7 +623,7 @@
         "routes/agent-github-apps.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -635,7 +635,7 @@
         "routes/agent-github-apps.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -1139,7 +1139,7 @@
         "routes/email.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/email.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -1151,7 +1151,7 @@
         "routes/email.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/email.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -1163,7 +1163,7 @@
         "routes/email.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/email.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -1175,7 +1175,7 @@
         "routes/email.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/email.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -1291,7 +1291,7 @@
         "routes/agent-github-apps.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -1451,7 +1451,7 @@
         "routes/messenger.ts"
       ],
       "status": "missing",
-      "testPathReference": false,
+      "testPathReference": true,
       "binaryTests": [],
       "rustStatus": "missing"
     },
@@ -1495,7 +1495,7 @@
         "routes/messenger.ts"
       ],
       "status": "missing",
-      "testPathReference": false,
+      "testPathReference": true,
       "binaryTests": [],
       "rustStatus": "missing"
     },
@@ -1843,7 +1843,7 @@
         "routes/preview.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/preview.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -1855,7 +1855,7 @@
         "routes/preview.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/preview.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -1867,7 +1867,7 @@
         "routes/preview.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/preview.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -1993,7 +1993,7 @@
         "routes/project.ts"
       ],
       "status": "native-tested",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/project.rs",
       "binaryTests": [
         {
@@ -2431,7 +2431,7 @@
         "routes/screen-share.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -2571,7 +2571,7 @@
         "routes/security-workbench.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -3785,7 +3785,7 @@
         "routes/agent-github-apps.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -3797,7 +3797,7 @@
         "routes/agent-github-apps.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -3809,7 +3809,7 @@
         "routes/agent-github-apps.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -3821,7 +3821,7 @@
         "routes/agent-github-apps.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -3833,7 +3833,7 @@
         "routes/agent-github-apps.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -4260,7 +4260,7 @@
         "routes/email.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/email.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -4272,7 +4272,7 @@
         "routes/email.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/email.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -4284,7 +4284,7 @@
         "routes/email.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/email.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -4296,7 +4296,7 @@
         "routes/email.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/email.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -4359,7 +4359,7 @@
         "routes/git.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/git.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -4638,7 +4638,7 @@
         "routes/git.ts"
       ],
       "status": "missing",
-      "testPathReference": false,
+      "testPathReference": true,
       "binaryTests": [],
       "rustStatus": "missing"
     },
@@ -4893,7 +4893,7 @@
         "channels/msteams/connector.ts"
       ],
       "status": "missing",
-      "testPathReference": false,
+      "testPathReference": true,
       "binaryTests": [],
       "rustStatus": "missing"
     },
@@ -4904,7 +4904,7 @@
         "routes/messenger.ts"
       ],
       "status": "missing",
-      "testPathReference": false,
+      "testPathReference": true,
       "binaryTests": [],
       "rustStatus": "missing"
     },
@@ -4937,7 +4937,7 @@
         "routes/messenger.ts"
       ],
       "status": "missing",
-      "testPathReference": false,
+      "testPathReference": true,
       "binaryTests": [],
       "rustStatus": "missing"
     },
@@ -4948,7 +4948,7 @@
         "routes/messenger.ts"
       ],
       "status": "missing",
-      "testPathReference": false,
+      "testPathReference": true,
       "binaryTests": [],
       "rustStatus": "missing"
     },
@@ -4959,7 +4959,7 @@
         "routes/messenger.ts"
       ],
       "status": "missing",
-      "testPathReference": false,
+      "testPathReference": true,
       "binaryTests": [],
       "rustStatus": "missing"
     },
@@ -4970,7 +4970,7 @@
         "routes/messenger.ts"
       ],
       "status": "missing",
-      "testPathReference": false,
+      "testPathReference": true,
       "binaryTests": [],
       "rustStatus": "missing"
     },
@@ -4981,7 +4981,7 @@
         "routes/messenger.ts"
       ],
       "status": "missing",
-      "testPathReference": false,
+      "testPathReference": true,
       "binaryTests": [],
       "rustStatus": "missing"
     },
@@ -5359,7 +5359,7 @@
         "routes/preview.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/preview.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -5371,7 +5371,7 @@
         "routes/preview.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/preview.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -5407,7 +5407,7 @@
         "routes/preview.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/preview.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -5431,7 +5431,7 @@
         "routes/preview.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/preview.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -5773,7 +5773,7 @@
         "routes/providers.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/providers.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -6053,7 +6053,7 @@
         "routes/screen-share.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -6100,7 +6100,7 @@
         "routes/screen-share.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -6112,7 +6112,7 @@
         "routes/screen-share.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -6124,7 +6124,7 @@
         "routes/screen-share.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -6160,7 +6160,7 @@
         "routes/screen-share.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -6172,7 +6172,7 @@
         "routes/screen-share.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -6293,7 +6293,7 @@
         "routes/security-workbench.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -6305,7 +6305,7 @@
         "routes/security-workbench.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -6317,7 +6317,7 @@
         "routes/security-workbench.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -6329,7 +6329,7 @@
         "routes/security-workbench.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -7098,7 +7098,7 @@
         "routes/agent-github-apps.ts"
       ],
       "status": "mounted-fail-closed",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
       "binaryTests": [],
       "rustStatus": "missing"
@@ -7280,7 +7280,7 @@
         "packages/api-client/src/client.ts"
       ],
       "status": "missing",
-      "testPathReference": false,
+      "testPathReference": true,
       "binaryTests": [],
       "rustStatus": "missing"
     }
@@ -7806,6 +7806,14 @@
         }
       ],
       "rustStatus": "native-tested"
+    },
+    {
+      "type": "wake_idle",
+      "direction": "client-to-server-candidate",
+      "rustReference": false,
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
     },
     {
       "type": "agent.halted",
@@ -9118,8 +9126,8 @@
       "name": "primaryLink",
       "kind": "service",
       "nodeSites": [
-        "index.ts:177 primaryLink.start",
-        "index.ts:1607 primaryLink.start"
+        "index.ts:178 primaryLink.start",
+        "index.ts:1610 primaryLink.start"
       ],
       "rustKeywordHint": true,
       "rustFile": "main.rs",
@@ -9136,7 +9144,7 @@
       "name": "threadRestartRecovery",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:211 threadService.queueRestartRecovery"
+        "index.ts:212 threadService.queueRestartRecovery"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -9153,7 +9161,7 @@
       "name": "emailInboxRefresh",
       "kind": "service",
       "nodeSites": [
-        "index.ts:230 emailService.startInboxRefresh",
+        "index.ts:231 emailService.startInboxRefresh",
         "services/email/service.ts:73 setInterval"
       ],
       "rustKeywordHint": true,
@@ -9165,7 +9173,7 @@
       "name": "projectWatcher",
       "kind": "service",
       "nodeSites": [
-        "index.ts:379 projectWatcher.watch"
+        "index.ts:382 projectWatcher.watch"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -9182,7 +9190,7 @@
       "name": "scheduler",
       "kind": "service",
       "nodeSites": [
-        "index.ts:885 scheduler.start",
+        "index.ts:888 scheduler.start",
         "scheduler/service.ts:280 setInterval"
       ],
       "rustKeywordHint": true,
@@ -9256,7 +9264,7 @@
       "name": "threadReviewSync",
       "kind": "service",
       "nodeSites": [
-        "index.ts:886 threadReviewSync.start",
+        "index.ts:889 threadReviewSync.start",
         "services/thread-review-sync.ts:37 setInterval"
       ],
       "rustKeywordHint": true,
@@ -9268,7 +9276,7 @@
       "name": "wsHub",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1558 ws.start",
+        "index.ts:1561 ws.start",
         "ws.ts:273 setInterval"
       ],
       "rustKeywordHint": true,
@@ -9286,7 +9294,7 @@
       "name": "databaseRetention",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1580 databaseRetention.start",
+        "index.ts:1583 databaseRetention.start",
         "services/database-retention.ts:623 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -9298,7 +9306,7 @@
       "name": "diskJanitor",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1581 diskJanitor.start",
+        "index.ts:1584 diskJanitor.start",
         "services/disk-janitor.ts:291 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -9310,7 +9318,7 @@
       "name": "sandboxMaintenance",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1585 jaitProvider.startSandboxMaintenance",
+        "index.ts:1588 jaitProvider.startSandboxMaintenance",
         "providers/jait-provider.ts:194 setInterval"
       ],
       "rustKeywordHint": false,
@@ -9322,7 +9330,7 @@
       "name": "channelAutoStart",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1595 channelManager.startEnabled"
+        "index.ts:1598 channelManager.startEnabled"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -9333,7 +9341,7 @@
       "name": "mcpConfiguredConnections",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1196 mcpManager.connectAll"
+        "index.ts:1199 mcpManager.connectAll"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -9344,7 +9352,7 @@
       "name": "pluginBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1156 pluginManager.syncAndLoad"
+        "index.ts:1159 pluginManager.syncAndLoad"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -9355,7 +9363,7 @@
       "name": "graphifyBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1576 ensureGraphifyRuntime"
+        "index.ts:1579 ensureGraphifyRuntime"
       ],
       "rustKeywordHint": false,
       "status": "missing",
@@ -9366,7 +9374,7 @@
       "name": "terminalReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1612 setInterval"
+        "index.ts:1615 setInterval"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -9377,7 +9385,7 @@
       "name": "browserReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1677 setInterval"
+        "index.ts:1680 setInterval"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -9511,7 +9519,7 @@
       "name": "browserSandboxBootCleanup",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1586 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1589 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "rustKeywordHint": false,
       "status": "missing",
@@ -9574,21 +9582,21 @@
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
         "routes/chat.ts:4623 setInterval",
-        "routes/chat.ts:6650 setInterval",
-        "routes/chat.ts:6764 setInterval",
-        "routes/chat.ts:6772 setInterval",
-        "routes/chat.ts:6860 setInterval",
-        "routes/chat.ts:6894 setInterval",
-        "routes/chat.ts:6957 setInterval",
-        "routes/chat.ts:6984 setInterval"
+        "routes/chat.ts:6651 setInterval",
+        "routes/chat.ts:6765 setInterval",
+        "routes/chat.ts:6773 setInterval",
+        "routes/chat.ts:6861 setInterval",
+        "routes/chat.ts:6895 setInterval",
+        "routes/chat.ts:6958 setInterval",
+        "routes/chat.ts:6985 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
     {
       "key": "routes/mcp-server.ts|registerMcpRoutes",
       "sites": [
-        "routes/mcp-server.ts:509 setInterval",
-        "routes/mcp-server.ts:630 setInterval"
+        "routes/mcp-server.ts:469 setInterval",
+        "routes/mcp-server.ts:590 setInterval"
       ],
       "reason": "keepalive on one MCP connection"
     },
@@ -9637,7 +9645,7 @@
     {
       "key": "index.ts|listenWithRetryOnConflict",
       "sites": [
-        "index.ts:153 for (;;)"
+        "index.ts:154 for (;;)"
       ],
       "reason": "startup bind retry, bounded by maxWaitMs"
     },
@@ -9707,7 +9715,7 @@
     {
       "key": "index.ts|main.reapBrowserResources",
       "sites": [
-        "index.ts:1664 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1667 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "reason": "work already counted by the browser reaper timer"
     }

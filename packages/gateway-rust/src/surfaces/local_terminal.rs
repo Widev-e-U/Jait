@@ -37,10 +37,33 @@ const READ_CHUNK: usize = 8 * 1024;
 /// How long an interrupted job may take to exit before it is killed.
 const INTERRUPT_GRACE: Duration = Duration::from_millis(500);
 
-#[derive(Default)]
 struct OutputBuffer {
     bytes: Vec<u8>,
     closed: bool,
+    last_activity: Instant,
+    active_operations: usize,
+    stopping: bool,
+}
+
+impl Default for OutputBuffer {
+    fn default() -> Self {
+        Self {
+            bytes: Vec::new(),
+            closed: false,
+            last_activity: Instant::now(),
+            active_operations: 0,
+            stopping: false,
+        }
+    }
+}
+
+/// Keeps admitted input and commands exempt from idle cleanup until completion.
+struct ActiveOperation<'a>(&'a Mutex<OutputBuffer>);
+
+impl Drop for ActiveOperation<'_> {
+    fn drop(&mut self) {
+        self.0.lock().expect("pty output").active_operations -= 1;
+    }
 }
 
 /// One attached shell plus the PTY master used to talk to it.
@@ -77,6 +100,28 @@ impl LocalTerminalHandle {
         script
     }
 
+    fn admit_operation(&self) -> Result<(ActiveOperation<'_>, usize), String> {
+        let mut output = self.output.lock().expect("pty output");
+        if output.stopping {
+            return Err("terminal is stopping".to_owned());
+        }
+        output.active_operations += 1;
+        output.last_activity = Instant::now();
+        Ok((ActiveOperation(&self.output), output.bytes.len()))
+    }
+
+    fn claim_idle(&self, now: Instant, threshold: Duration) -> bool {
+        let mut output = self.output.lock().expect("pty output");
+        if output.stopping
+            || output.active_operations != 0
+            || now.saturating_duration_since(output.last_activity) < threshold
+        {
+            return false;
+        }
+        output.stopping = true;
+        true
+    }
+
     fn write_all(&self, data: &[u8]) -> Result<(), String> {
         let mut writer = self.writer.lock().map_err(|_| "terminal writer poisoned")?;
         writer
@@ -100,7 +145,7 @@ impl LocalTerminalHandle {
         marker: String,
         timeout_ms: f64,
     ) -> Result<TerminalRunOutcome, String> {
-        let start = self.output.lock().expect("pty output").bytes.len();
+        let (_active, start) = self.admit_operation()?;
         self.write_all(Self::frame(&command, &marker).as_bytes())?;
 
         let timeout_ms = if timeout_ms.is_finite() {
@@ -138,6 +183,9 @@ impl LocalTerminalHandle {
     }
 
     fn kill(&self) {
+        if let Ok(mut output) = self.output.lock() {
+            output.stopping = true;
+        }
         if let Ok(mut guard) = self.child.lock()
             && let Some(mut child) = guard.take()
         {
@@ -155,6 +203,7 @@ impl Drop for LocalTerminalHandle {
 
 impl TerminalHandle for LocalTerminalHandle {
     fn write(&self, data: &str) -> Result<(), String> {
+        let (_active, _) = self.admit_operation()?;
         self.write_all(data.as_bytes())
     }
 
@@ -176,6 +225,18 @@ impl TerminalHandle for LocalTerminalHandle {
         if let Ok(mut size) = self.size.lock() {
             *size = (cols, rows);
         }
+    }
+
+    fn touch(&self) {
+        if let Ok(mut output) = self.output.lock() {
+            output.last_activity = Instant::now();
+        }
+    }
+
+    fn idle_for(&self, now: Instant) -> Option<Duration> {
+        let output = self.output.lock().ok()?;
+        (!output.stopping && output.active_operations == 0)
+            .then(|| now.saturating_duration_since(output.last_activity))
     }
 
     fn output_since(&self, from: usize) -> TerminalOutput {
@@ -220,7 +281,7 @@ impl TerminalHandle for LocalTerminalHandle {
         let master = self.master.clone();
         // SAFETY: reads the foreground process group of the PTY this handle owns.
         let job = unsafe { libc::tcgetpgrp(master.as_raw_fd()) };
-        self.write_all(b"\x03")?;
+        self.write("\u{3}")?;
         if job > 0 && Some(job) != shell {
             std::thread::spawn(move || {
                 std::thread::sleep(INTERRUPT_GRACE);
@@ -253,7 +314,7 @@ struct LocalTerminalSurface {
     project_root: String,
     shell: String,
     state: Mutex<SurfaceState>,
-    size: Arc<Mutex<(u16, u16)>>,
+    handle: Arc<LocalTerminalHandle>,
     control: Weak<LocalTerminalControl>,
 }
 
@@ -285,14 +346,15 @@ impl Surface for LocalTerminalSurface {
         Box::pin(async {
             *self.state.lock().expect("surface state") = SurfaceState::Stopped;
             if let Some(control) = self.control.upgrade() {
-                control.shutdown(&self.id);
+                control.remove_handle(&self.id, &self.handle);
             }
+            self.handle.kill();
             Ok(())
         })
     }
 
     fn snapshot(&self) -> SurfaceResult<SurfaceSnapshot> {
-        let (cols, rows) = *self.size.lock().expect("surface size");
+        let (cols, rows) = *self.handle.size.lock().expect("surface size");
         let mut metadata = Map::new();
         metadata.insert("shell".into(), json!(self.shell));
         metadata.insert("cwd".into(), json!(self.project_root));
@@ -338,15 +400,61 @@ impl LocalTerminalControl {
         })
     }
 
-    /// Drop the handle and reap the shell for `id`, if any.
-    fn shutdown(&self, id: &str) {
-        let entry = self
+    pub(crate) async fn run_idle_reaper(
+        &self,
+        registry: SurfaceRegistry,
+        stopped: crate::execution::process_runner::ProcessCancellation,
+    ) -> Result<(), String> {
+        const INTERVAL: Duration = Duration::from_secs(60);
+        const IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+        let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + INTERVAL, INTERVAL);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                biased;
+                _ = stopped.wait_cancelled() => return Ok(()),
+                _ = ticks.tick() => self.reap_idle(&registry, IDLE_TIMEOUT).await,
+            }
+        }
+    }
+
+    async fn reap_idle(&self, registry: &SurfaceRegistry, threshold: Duration) {
+        // Use the timer's clock for the sweep, including for PTY output recorded
+        // on the reader thread with the system monotonic clock.
+        let now = tokio::time::Instant::now().into_std();
+        let candidates: Vec<_> = self
             .handles
             .lock()
-            .ok()
-            .and_then(|mut handles| handles.remove(id));
-        if let Some(entry) = entry {
-            entry.handle.kill();
+            .expect("terminal registry")
+            .iter()
+            .filter(|(_, entry)| {
+                entry
+                    .handle
+                    .idle_for(now)
+                    .is_some_and(|idle| idle >= threshold)
+            })
+            .map(|(id, entry)| (id.clone(), entry.surface.clone(), entry.handle.clone()))
+            .collect();
+        for (id, surface, handle) in candidates {
+            if let Err(error) = registry
+                .stop_surface_instance_if(&id, surface, Some("idle timeout".into()), || {
+                    handle.claim_idle(now, threshold)
+                })
+                .await
+            {
+                eprintln!("Failed to stop idle terminal {id}: {error}");
+            }
+        }
+    }
+
+    /// Release the index entry only while it names the captured PTY.
+    fn remove_handle(&self, id: &str, handle: &Arc<LocalTerminalHandle>) {
+        if let Ok(mut handles) = self.handles.lock()
+            && handles
+                .get(id)
+                .is_some_and(|entry| Arc::ptr_eq(&entry.handle, handle))
+        {
+            handles.remove(id);
         }
     }
 }
@@ -414,9 +522,15 @@ impl TerminalControl for LocalTerminalControl {
             project_root: request.project_root.to_string(),
             shell: shell.clone(),
             state: Mutex::new(SurfaceState::Running),
-            size: Arc::clone(&size),
+            handle: Arc::clone(&handle),
             control: Weak::clone(&self.self_ref),
         });
+        // A stop can capture the surface as soon as the registry publishes it.
+        // Serialize index insertion with removal so that stop cannot miss the entry.
+        let mut handles = self
+            .handles
+            .lock()
+            .map_err(|_| "terminal registry poisoned".to_string())?;
         if !registry.register_reserved_instance(request.id, request.reservation, surface.clone()) {
             handle.kill();
             return Err(format!(
@@ -425,17 +539,15 @@ impl TerminalControl for LocalTerminalControl {
             ));
         }
 
+        handles.insert(
+            request.id.to_string(),
+            HandleEntry {
+                surface,
+                handle: Arc::clone(&handle),
+            },
+        );
+        drop(handles);
         start_reader(master, output);
-        self.handles
-            .lock()
-            .map_err(|_| "terminal registry poisoned".to_string())?
-            .insert(
-                request.id.to_string(),
-                HandleEntry {
-                    surface,
-                    handle: Arc::clone(&handle),
-                },
-            );
         Ok(handle)
     }
 
@@ -735,6 +847,7 @@ fn start_reader(master: Arc<File>, output: Arc<Mutex<OutputBuffer>>) {
                     Ok(0) => break,
                     Ok(read) => {
                         if let Ok(mut output) = output.lock() {
+                            output.last_activity = Instant::now();
                             output.bytes.extend_from_slice(&buf[..read]);
                         }
                     }
@@ -855,6 +968,96 @@ mod shell_tests {
 mod tests {
     use super::*;
 
+    fn test_terminal_handle() -> (LocalTerminalHandle, std::os::unix::net::UnixStream) {
+        let (reader, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let master = Arc::new(File::from(std::os::fd::OwnedFd::from(reader)));
+        let handle = LocalTerminalHandle {
+            writer: Mutex::new(master.try_clone().unwrap()),
+            master: master.clone(),
+            child: Mutex::new(None),
+            output: Arc::new(Mutex::new(OutputBuffer::default())),
+            size: Arc::new(Mutex::new((80, 24))),
+        };
+        (handle, peer)
+    }
+
+    #[test]
+    fn terminal_activity_tracks_io_and_touch_but_not_polling() {
+        let (handle, mut peer) = test_terminal_handle();
+        let idle_threshold = Duration::from_secs(60);
+        let mark_old = || {
+            handle.output.lock().unwrap().last_activity = Instant::now() - idle_threshold;
+        };
+        let assert_active = || assert!(handle.idle_for(Instant::now()).unwrap() < idle_threshold);
+
+        mark_old();
+        assert!(handle.output_since(0).bytes.is_empty());
+        assert!(handle.idle_for(Instant::now()).unwrap() >= idle_threshold);
+        handle.touch();
+        assert_active();
+
+        mark_old();
+        handle.write("input").unwrap();
+        assert_active();
+
+        mark_old();
+        start_reader(handle.master.clone(), handle.output.clone());
+        peer.write_all(b"output").unwrap();
+        peer.shutdown(std::net::Shutdown::Write).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !handle.output_since(0).closed {
+            assert!(Instant::now() < deadline, "terminal reader did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(handle.output_since(0).bytes, b"output");
+        assert_active();
+    }
+
+    #[tokio::test]
+    async fn silent_commands_prevent_idle_cleanup_until_completion_or_drop() {
+        use std::task::{Context, Waker};
+
+        let (handle, _peer) = test_terminal_handle();
+        let mut context = Context::from_waker(Waker::noop());
+        let mut first = handle.run(TerminalRun {
+            command: ":",
+            marker: "__JAIT_EXIT__first__",
+            timeout_ms: MAX_TIMEOUT_MS,
+        });
+        assert!(first.as_mut().poll(&mut context).is_pending());
+        let mut second = handle.run(TerminalRun {
+            command: ":",
+            marker: "__JAIT_EXIT__second__",
+            timeout_ms: MAX_TIMEOUT_MS,
+        });
+        assert!(second.as_mut().poll(&mut context).is_pending());
+
+        let threshold = Duration::from_secs(1800);
+        handle.output.lock().unwrap().last_activity = Instant::now() - threshold;
+        assert_eq!(handle.idle_for(Instant::now()), None);
+        assert!(!handle.claim_idle(Instant::now(), threshold));
+        drop(first);
+        assert_eq!(handle.idle_for(Instant::now()), None);
+
+        handle
+            .output
+            .lock()
+            .unwrap()
+            .bytes
+            .extend_from_slice(b"\n__JAIT_EXIT__second__0\n");
+        assert_eq!(second.await.unwrap().exit_code, Some(0));
+        assert!(handle.idle_for(Instant::now()).unwrap() >= threshold);
+        assert!(handle.claim_idle(Instant::now(), threshold));
+        assert!(!handle.claim_idle(Instant::now(), threshold));
+        assert!(handle.write("input").is_err());
+        assert!(
+            handle
+                .execute(":".into(), "marker".into(), 1.0)
+                .await
+                .is_err()
+        );
+    }
+
     #[test]
     fn frame_hides_complete_marker_from_echo() {
         let marker = "__JAIT_EXIT__test-token__";
@@ -886,6 +1089,115 @@ mod tests {
             None
         );
         assert_eq!(parse_exit_marker(b"out only", marker), None);
+    }
+
+    #[tokio::test]
+    async fn stopping_stale_surface_preserves_replacement_pty() {
+        let registry = SurfaceRegistry::default();
+        let control = LocalTerminalControl::new();
+        let id = "term-replaced";
+        let spawn = || {
+            let token = registry.reserve_owner(id, "user-1").unwrap();
+            control
+                .spawn(
+                    &registry,
+                    &TerminalSpawn {
+                        id,
+                        reservation: &token,
+                        session_id: "default",
+                        project_root: env!("CARGO_MANIFEST_DIR"),
+                        cols: 80,
+                        rows: 24,
+                        shell: None,
+                        node_id: "local",
+                    },
+                )
+                .unwrap()
+        };
+        let original = spawn();
+        let stale_surface = registry.surface(id).unwrap();
+        assert!(registry.unregister_instance(id, &stale_surface));
+        let replacement = spawn();
+        let current_surface = registry.surface(id).unwrap();
+
+        stale_surface
+            .stop(Some("idle timeout".into()))
+            .await
+            .unwrap();
+
+        let attached = control.handle_for_surface(&current_surface);
+        assert!(
+            attached.is_some_and(|handle| Arc::ptr_eq(&handle, &replacement)),
+            "stopping the original terminal removed the replacement PTY"
+        );
+        let outcome = replacement
+            .run(TerminalRun {
+                command: "true",
+                marker: "__JAIT_EXIT__replacement__",
+                timeout_ms: 5_000.0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(outcome.exit_code, Some(0));
+        current_surface.stop(None).await.unwrap();
+        drop(original);
+    }
+
+    #[tokio::test]
+    async fn idle_sweep_stops_the_surface_and_reports_its_owner_once() {
+        let registry = SurfaceRegistry::default();
+        let control = LocalTerminalControl::new();
+        let id = "idle-terminal";
+        let token = registry.reserve_owner(id, "user-1").unwrap();
+        let handle = control
+            .spawn(
+                &registry,
+                &TerminalSpawn {
+                    id,
+                    reservation: &token,
+                    session_id: "default",
+                    project_root: env!("CARGO_MANIFEST_DIR"),
+                    cols: 80,
+                    rows: 24,
+                    shell: None,
+                    node_id: "local",
+                },
+            )
+            .unwrap();
+        let stops = Arc::new(Mutex::new(Vec::new()));
+        registry.on_stopped(Some(Arc::new({
+            let stops = stops.clone();
+            move |id, surface, owner, reason| {
+                assert_eq!(surface.snapshot()?.state, SurfaceState::Running);
+                stops.lock().unwrap().push((
+                    id.to_owned(),
+                    owner.map(str::to_owned),
+                    reason.map(str::to_owned),
+                ));
+                Ok(())
+            }
+        })));
+
+        // A spawned PTY is pending until the terminal route publishes it.
+        control.reap_idle(&registry, Duration::ZERO).await;
+        assert!(registry.reserved_surface(id, &token).is_some());
+        assert!(stops.lock().unwrap().is_empty());
+        assert!(registry.finish_reservation(id, &token, false));
+
+        control.reap_idle(&registry, Duration::MAX).await;
+        assert!(registry.surface(id).is_some());
+        control.reap_idle(&registry, Duration::ZERO).await;
+        control.reap_idle(&registry, Duration::ZERO).await;
+        assert!(registry.surface(id).is_none());
+        assert!(handle.write("input").is_err());
+        assert_eq!(
+            *stops.lock().unwrap(),
+            [(
+                id.into(),
+                Some("user-1".into()),
+                Some("idle timeout".into())
+            )]
+        );
     }
 
     #[tokio::test]

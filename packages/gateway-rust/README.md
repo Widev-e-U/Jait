@@ -133,6 +133,19 @@ The two binary tests timed out on `ffcac47e` waiting for `attention.raised` and 
 The same assertions passed with the runtime wiring above. These four WebSocket entries bring the composed API
 inventory to 422 of 671 entries native and tested (62.89%).
 
+## Unix terminal idle cleanup
+
+The application sweeps local PTYs once per minute and stops published terminals
+that have been idle for at least 30 minutes. Admitted commands and writes defer
+cleanup. The sweep and explicit stops claim the exact registered instance before
+teardown, and a successful idle stop uses the existing owner-scoped disconnect.
+
+Detached background commands remain a parity gap. The Node sweep skips terminals
+with a background command watcher. Rust chat terminal execution keeps the command
+attached and returns `isBackground: false`. The idle cleanup test serves the
+production application over HTTP and WebSocket in process so it can advance the
+Tokio clock. Standalone binary evidence is still pending.
+
 ## GPT Live voice socket — 2026-12-02
 
 `Application::mount_websocket` now mounts `/ws/voice-assistant` on the hub's transport,

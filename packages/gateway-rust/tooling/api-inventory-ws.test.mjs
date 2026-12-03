@@ -125,7 +125,7 @@ test('the voice-assistant socket frames are read from the service in both direct
   for (const type of ['audio', 'status', 'transcript', 'tool_call', 'audio.done', 'audio.interrupt', 'session.started', 'error']) {
     assert.ok(frames.emitted.includes(type), `emitted ${type}`);
   }
-  assert.deepEqual([...frames.handled].sort(), ['announce', 'audio', 'audio.truncate', 'commit', 'initial_text', 'interrupt', 'stop']);
+  assert.deepEqual([...frames.handled].sort(), ['announce', 'audio', 'audio.truncate', 'commit', 'initial_text', 'interrupt', 'stop', 'wake_idle']);
 });
 
 test('a voice-assistant send without a literal type fails closed', () => {
@@ -174,6 +174,9 @@ test('the generated inventory lists the voice, relay and client frames, and no D
   const has = (direction, type) => inventory.ws.some((entry) => entry.direction === direction && entry.type === type);
   assert.ok(has('client-to-server-candidate', 'initial_text'));
   assert.ok(has('client-to-server-candidate', 'stop'));
+  const wakeIdle = inventory.ws.find((entry) => entry.type === 'wake_idle');
+  assert.equal(wakeIdle?.direction, 'client-to-server-candidate');
+  assert.equal(wakeIdle.rustStatus, 'missing');
   assert.ok(has('server-to-client-candidate', 'tool_call'));
   assert.ok(has('server-to-client-candidate', 'screen-share:offer'));
   for (const type of ['keydown', 'dir', 'directory', 'done', 'token', 'terminal.exit-from-child']) {

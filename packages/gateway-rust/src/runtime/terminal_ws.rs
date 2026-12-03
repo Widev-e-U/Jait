@@ -184,6 +184,7 @@ impl WsTerminalReplay for TerminalStreams {
         let (Some(handle), Some(stream)) = (handle, streams.get(terminal_id)) else {
             return true;
         };
+        handle.touch();
         let data = replay_text(handle.as_ref(), stream.sent(), range);
         if !data.is_empty() {
             let mut payload = json!({
