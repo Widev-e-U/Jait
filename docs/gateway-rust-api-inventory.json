@@ -4647,7 +4647,9 @@
         "line": 346
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_session_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -4681,7 +4683,9 @@
         "line": 123
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_session_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -4698,7 +4702,9 @@
         "line": 122
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_session_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -4785,7 +4791,9 @@
         "line": 121
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_session_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -4802,7 +4810,9 @@
         "line": 120
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_session_routes.rs"
+      ],
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"
       ],
@@ -8302,7 +8312,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1215
+        "line": 1221
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8447,7 +8457,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1128
+        "line": 1134
       },
       "rustDispatchCandidate": null,
       "binaryTests": [

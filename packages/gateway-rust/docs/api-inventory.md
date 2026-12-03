@@ -12,14 +12,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "missing": 30,
   "mounted-incomplete": 17,
   "nativeRouteReferencePct": 74.1,
-  "nativeTested": 476,
+  "nativeTested": 478,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 72.89,
+  "nativeTestedPct": 73.2,
   "wsTotal": 148,
   "wsUpgrades": 6,
   "wsInbound": 45,
   "wsOutboundCandidates": 97,
-  "wsWithoutDirectionalRustReference": 36,
+  "wsWithoutDirectionalRustReference": 35,
   "clientPathCandidates": 267,
   "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 18,
@@ -27,21 +27,21 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "clientNonLiteralRequestCalls": 89,
   "clientReviewedRequestSites": 74,
   "backgroundServices": 34,
-  "backgroundServicesMissing": 26,
+  "backgroundServicesMissing": 25,
   "httpRustStatus": {
     "native-tested": 349,
     "native-untested": 0,
     "missing": 122
   },
   "wsRustStatus": {
-    "native-tested": 119,
+    "native-tested": 120,
     "native-untested": 0,
-    "missing": 29
+    "missing": 28
   },
   "serviceRustStatus": {
-    "native-tested": 8,
+    "native-tested": 9,
     "native-untested": 0,
-    "missing": 26
+    "missing": 25
   }
 }
 ```
@@ -529,7 +529,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `primaryLink` (service) — native-tested; Rust keyword hint present; Node: index.ts:177 primaryLink.start, index.ts:1607 primaryLink.start; Rust: main.rs; tests: tests/binary_node_credentials.rs::outbound_primary_link_reconnects_with_saved_credential_after_registration
 - `threadRestartRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: index.ts:211 threadService.queueRestartRecovery; Rust: runtime/application.rs; tests: tests/binary_thread_routes.rs::gateway_restart_claims_and_runs_the_saved_local_thread
 - `emailInboxRefresh` (service) — missing; Rust keyword hint present; Node: index.ts:230 emailService.startInboxRefresh, services/email/service.ts:73 setInterval
-- `projectWatcher` (service) — missing; Rust keyword hint present; Node: index.ts:379 projectWatcher.watch
+- `projectWatcher` (service) — native-tested; Rust keyword hint present; Node: index.ts:379 projectWatcher.watch; Rust: runtime/application.rs; tests: tests/binary_ws_messages.rs::filesystem_changes_follow_the_owned_surface_through_the_binary
 - `scheduler` (service) — native-tested; Rust keyword hint present; Node: index.ts:885 scheduler.start, scheduler/service.ts:280 setInterval; Rust: runtime/application.rs; tests: tests/binary_jobs_routes.rs::jobs_routes_through_the_binary
 - `meetingJobs` (service) — native-tested; Rust keyword hint present; Node: routes/meeting-recordings.ts:44 jobs.start; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary
 - `planRunRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: server.ts:424 orchestration.recoverAfterRestart; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary
@@ -1020,7 +1020,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `conversation.item.truncate` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
 - server-to-client-candidate: `error` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`
 - server-to-client-candidate: `fs.browse-request` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
-- server-to-client-candidate: `fs.changes` — missing — no binary test
+- server-to-client-candidate: `fs.changes` — native-tested — `tests/binary_ws_messages.rs::filesystem_changes_follow_the_owned_surface_through_the_binary`
 - server-to-client-candidate: `fs.node-disconnected` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - server-to-client-candidate: `fs.node-registered` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - server-to-client-candidate: `fs.op-request` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`

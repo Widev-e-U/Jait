@@ -24,6 +24,14 @@ impl Gateway {
     }
 
     fn start_with_setup(with_web: bool, use_test_path: impl FnOnce(&Path) -> bool) -> Self {
+        Self::start_fixture(with_web, false, use_test_path)
+    }
+
+    fn start_fixture(
+        with_web: bool,
+        watch_fixture: bool,
+        use_test_path: impl FnOnce(&Path) -> bool,
+    ) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/binary-ws-messages-tests")
             .join(uuid::Uuid::new_v4().to_string());
@@ -42,6 +50,9 @@ impl Gateway {
             .env("HOOK_SECRET", "isolated-hook-secret")
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
+        if watch_fixture {
+            command.env("JAIT_RUST_WATCH_GENERATED_ROOT", &directory);
+        }
         if with_web {
             let web_dir = directory.join("web");
             std::fs::create_dir(&web_dir).unwrap();
@@ -1252,6 +1263,109 @@ async fn surface_lifecycle_events_reach_only_the_owner_through_the_binary() {
     assert!(
         leaked.is_none(),
         "another account saw a surface event: {leaked:?}"
+    );
+}
+
+#[tokio::test]
+async fn filesystem_changes_follow_the_owned_surface_through_the_binary() {
+    let gateway = Gateway::start_fixture(false, true, |_| false);
+    let client = http_client();
+    let first_root = gateway.directory.join("first-project");
+    let second_root = gateway.directory.join("second-project");
+    for root in [&first_root, &second_root] {
+        std::fs::create_dir(root).unwrap();
+    }
+    let owner = register(&client, &gateway.base, "owner", None).await;
+    let other = register_invited(&client, &gateway.base, &owner).await;
+    let session = post_json(&client, &gateway.base, "/api/sessions", &owner, json!({})).await;
+    let session_id = session["id"].as_str().unwrap();
+    let mut subscribed = WsClient::connect(&gateway.base, &owner).await;
+    let mut unsubscribed = WsClient::connect(&gateway.base, &owner).await;
+    let mut stranger = WsClient::connect(&gateway.base, &other).await;
+    subscribed
+        .send(json!({"type":"subscribe", "sessionId":session_id}))
+        .await;
+    let ack = subscribed
+        .until_where(WAIT, |message| {
+            message["type"] == "session.created" && message["sessionId"] == session_id
+        })
+        .await
+        .expect("owner's subscription is acknowledged");
+    assert_eq!(ack["payload"]["subscribed"], true);
+    stranger
+        .send(json!({"type":"subscribe", "sessionId":session_id}))
+        .await;
+    let error = stranger
+        .until("error", WAIT)
+        .await
+        .expect("foreign subscription is refused");
+    assert_eq!(error["payload"]["code"], "SESSION_FORBIDDEN");
+    unsubscribed
+        .until("session.created", WAIT)
+        .await
+        .expect("owner's other socket is authenticated");
+
+    let mut surface_ids = Vec::new();
+    for (root, filename) in [(&first_root, "first.txt"), (&second_root, "second.txt")] {
+        let opened = post_json(
+            &client,
+            &gateway.base,
+            "/api/project/open",
+            &owner,
+            json!({"path": root, "sessionId": session_id}),
+        )
+        .await;
+        let surface_id = opened["surfaceId"].as_str().unwrap();
+        if let Some(previous_id) = surface_ids.last() {
+            subscribed
+                .until_where(WAIT, |message| {
+                    message["type"] == "surface.disconnected"
+                        && message["payload"]["surfaceId"] == *previous_id
+                })
+                .await
+                .expect("reopening stops the previous surface");
+            std::fs::write(first_root.join("after-replacement.txt"), "out of scope").unwrap();
+        }
+
+        // The watcher takes its initial snapshot off the request path. Keep changing
+        // the fixture until an observable event confirms that the watcher is ready.
+        let deadline = tokio::time::Instant::now() + WAIT;
+        for attempt in 0.. {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "no change for {filename}"
+            );
+            std::fs::write(root.join(filename), format!("revision {attempt}")).unwrap();
+            if let Some(message) = subscribed
+                .until("fs.changes", Duration::from_millis(250))
+                .await
+            {
+                assert_eq!(message["sessionId"], session_id);
+                assert_eq!(message["payload"]["surfaceId"], surface_id);
+                let changes = message["payload"]["changes"].as_array().unwrap();
+                assert!(
+                    changes.iter().any(|change| {
+                        change["path"] == filename
+                            && matches!(change["type"].as_str(), Some("created" | "updated"))
+                    }),
+                    "unexpected changes: {changes:?}"
+                );
+                break;
+            }
+        }
+        surface_ids.push(surface_id.to_owned());
+    }
+    assert_ne!(surface_ids[0], surface_ids[1]);
+    for socket in [&mut stranger, &mut unsubscribed] {
+        assert!(socket.until("fs.changes", QUIET).await.is_none());
+    }
+    assert!(
+        subscribed
+            .until_where(QUIET, |message| {
+                message["type"] == "fs.changes" && message["payload"]["surfaceId"] == surface_ids[0]
+            })
+            .await
+            .is_none()
     );
 }
 
