@@ -270,9 +270,11 @@ const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/termina
 // yet). They are served and are NOT counted native.
 // main.rs denies all store operations at the host consent authority.
 // preview_proxy.rs: production passes empty port registries, so every proxied request is refused.
-const FAIL_CLOSED = new Set(['routes/store.rs', 'routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/hooks.rs', 'routes/email.rs', 'routes/agent_github_apps.rs', 'routes/preview.rs', 'routes/security_workbench.rs', 'routes/browser_devtools.rs', 'routes/preview_proxy.rs']);
+const FAIL_CLOSED = new Set(['routes/store.rs', 'routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/hooks.rs', 'routes/agent_github_apps.rs', 'routes/preview.rs', 'routes/security_workbench.rs', 'routes/browser_devtools.rs', 'routes/preview_proxy.rs']);
 // Individual routes inside an otherwise native file whose effect the production authority refuses.
 const FAIL_CLOSED_ROUTES = new Set([
+  // Adding a manual mailbox requires the unavailable native IMAP/SMTP host.
+  'POST /api/email/accounts',
   // The composed skill installer refuses installation and the update backend is read-only.
   'POST /api/skills/{}/install-tool', 'POST /api/update/apply',
   // The composed PR port permits reads only. Conflict workspaces and outward writes lack effect authority.
@@ -298,6 +300,10 @@ const FAIL_CLOSED_ROUTES = new Set([
 // Mounted endpoints with a working subset and missing production collaborators. An empty
 // success is not evidence that the omitted backend has no data. Keys use normalized paths.
 const INCOMPLETE_ROUTES = new Set([
+  // OAuth mail works over HTTPS. The equivalent operations for existing IMAP/SMTP
+  // accounts still require the native protocol host.
+  'GET /api/email/folders', 'GET /api/email/messages', 'GET /api/email/messages/{}',
+  'POST /api/email/messages/{}/delete', 'POST /api/email/messages/{}/tag', 'POST /api/email/send',
   // The halt state is persisted, but the general stop-running collaborator is unavailable.
   'POST /api/agent-control/halt',
   // Local stacked commits work; the commit_push_pr action still returns 501.

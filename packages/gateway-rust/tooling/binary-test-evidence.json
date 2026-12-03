@@ -3,6 +3,66 @@
   "http": [
     {
       "method": "DELETE",
+      "path": "/api/email/accounts/:id",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/email/accounts",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/email/config",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/email/connect/:provider",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/email/accounts/:id",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/email/config/:provider",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
       "path": "/api/assistants/profiles/:id",
       "tests": [
         {
@@ -3918,6 +3978,16 @@
         {
           "file": "tests/binary_thread_turns.rs",
           "name": "thread_activity_reaches_only_the_owner_in_the_route_order"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "node.credential",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
         }
       ]
     },

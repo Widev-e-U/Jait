@@ -583,6 +583,40 @@ async fn email_configuration_and_saved_accounts_are_owner_scoped_through_the_bin
     let gmail = "/api/email/config/gmail";
     let connect = "/api/email/connect/gmail";
     let reset = json!({"providers":{"gmail":false,"outlook":false}});
+    for path in [config, connect] {
+        assert_eq!(
+            client
+                .get(format!("{base}{path}"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+    }
+    assert_eq!(
+        client
+            .post(format!("{base}{gmail}"))
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        call(
+            M::POST,
+            gmail,
+            &owner,
+            Some(json!({"clientId":"fixture-client","clientSecret":" "}))
+        )
+        .await,
+        (
+            400,
+            json!({"error":"clientId and clientSecret are required"})
+        )
+    );
     assert_eq!(
         call(M::GET, config, &owner, None).await,
         (200, reset.clone())
