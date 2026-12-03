@@ -53,7 +53,7 @@ export function nodeWsOutboundTypes(allFiles, wsSource = '') {
     const sf = parseTs(path, text);
     const found = objectTypeValues(sf);
     for (const { value } of found.literals) if (DOTTED_FRAME.test(value)) types.add(value);
-    for (const { prefix, variable } of found.templates) templates.push({ prefix, variable, text });
+    for (const { prefix, variable, pos } of found.templates) templates.push({ prefix, variable, pos, text });
     for (const { text: expression, calls } of found.dynamic) {
       if (!calls.some((call) => SEND_PATH.test(call))) continue;
       if (!REVIEWED_DYNAMIC_FRAMES.has(`${path}|${expression}`)) {
@@ -62,9 +62,12 @@ export function nodeWsOutboundTypes(allFiles, wsSource = '') {
     }
     for (const { value } of broadcastHelperLiterals(sf)) if (DOTTED_FRAME.test(value)) types.add(value);
   }
-  for (const { prefix, variable, text } of templates) {
+  for (const { prefix, variable, pos, text } of templates) {
+    // The template's own parameter is the nearest `<variable>: "a" | "b"` union before it; another helper in the
+    // same file may declare a different union under the same name (projects.ts: project vs chat events).
     const union = new RegExp(String.raw`\b${variable}\s*:\s*((?:"[a-z]+"\s*\|\s*)*"[a-z]+")(?=\s*[,)])`, 'g');
-    let events = Array.from(text.matchAll(union), (match) => Array.from(match[1].matchAll(/"([a-z]+)"/g), (m) => m[1])).flat();
+    const declared = Array.from(text.matchAll(union)).filter((match) => match.index < pos).at(-1);
+    let events = declared ? Array.from(declared[1].matchAll(/"([a-z]+)"/g), (m) => m[1]) : [];
     const helper = WS_TEMPLATE_HELPERS[prefix];
     if (events.length === 0 && helper) {
       const calls = new RegExp(String.raw`\b${helper}\(\s*(?:[^,()]+,\s*)?["']([a-z]+)["']`, 'g');

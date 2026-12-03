@@ -13,14 +13,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "mounted-incomplete": 14,
   "native-untested": 1,
   "nativeRouteReferencePct": 64.7,
-  "nativeTested": 416,
-  "nativeTestedDenominator": 673,
-  "nativeTestedPct": 61.81,
-  "wsTotal": 166,
+  "nativeTested": 418,
+  "nativeTestedDenominator": 671,
+  "nativeTestedPct": 62.3,
+  "wsTotal": 164,
   "wsUpgrades": 6,
   "wsInbound": 45,
-  "wsOutboundCandidates": 115,
-  "wsWithoutDirectionalRustReference": 52,
+  "wsOutboundCandidates": 113,
+  "wsWithoutDirectionalRustReference": 48,
   "clientPathCandidates": 269,
   "clientOnlyRoutes": 6,
   "rustOnlyRoutes": 18,
@@ -35,9 +35,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 167
   },
   "wsRustStatus": {
-    "native-tested": 105,
+    "native-tested": 107,
     "native-untested": 16,
-    "missing": 45
+    "missing": 41
   },
   "serviceRustStatus": {
     "native-tested": 6,
@@ -1021,7 +1021,6 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `chat.deleted` — native-tested — `tests/binary_ws_messages.rs::chat_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`
 - server-to-client-candidate: `chat.moved` — native-tested — `tests/binary_ws_messages.rs::chat_move_broadcasts_only_after_valid_changes_through_the_binary`
 - server-to-client-candidate: `chat.notification-read` — native-untested — no binary test
-- server-to-client-candidate: `chat.restored` — missing — no binary test
 - server-to-client-candidate: `chat.updated` — native-tested — `tests/binary_state_consent.rs::session_events_reach_only_the_owner_through_the_binary`
 - server-to-client-candidate: `consent.pending-snapshot` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`
 - server-to-client-candidate: `consent.required` — native-tested — `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`, `tests/binary_thread_turns.rs::thread_steer_replaces_a_turn_waiting_for_consent_through_the_binary`, `tests/binary_thread_turns.rs::thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_cannot_write`, `tests/binary_thread_turns.rs::thread_file_tools_create_files_and_refuse_secret_paths_through_the_binary`
@@ -1059,7 +1058,6 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `plan.updated` — native-tested — `tests/binary_plans_routes.rs::plan_routes_through_the_binary`
 - server-to-client-candidate: `preview.session` — missing — no binary test
 - server-to-client-candidate: `project.activity` — native-tested — `tests/binary_ws_messages.rs::project_activity_reaches_only_current_members_through_the_binary`, `tests/binary_ws_messages.rs::project_activity_tracks_committed_chat_start_and_finish_through_the_binary`
-- server-to-client-candidate: `project.archived` — missing — no binary test
 - server-to-client-candidate: `project.created` — native-tested — `tests/binary_project_repository_assignment.rs::project_created_events_follow_commit_and_are_owner_scoped`
 - server-to-client-candidate: `project.deleted` — native-tested — `tests/binary_project_repository_assignment.rs::project_created_events_follow_commit_and_are_owner_scoped`, `tests/binary_project_repository_assignment.rs::permanent_archive_deletion_is_atomic_and_owner_scoped`
 - server-to-client-candidate: `project.restored` — native-tested — `tests/binary_project_repository_assignment.rs::project_created_events_follow_commit_and_are_owner_scoped`
@@ -1078,8 +1076,8 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `screen-share:state-update` — missing — no binary test
 - server-to-client-candidate: `secret.requested` — missing — no binary test
 - server-to-client-candidate: `secret.resolved` — missing — no binary test
-- server-to-client-candidate: `session-wait.snapshot` — missing — no binary test
-- server-to-client-candidate: `session-wait.updated` — missing — no binary test
+- server-to-client-candidate: `session-wait.snapshot` — native-tested — `tests/binary_thread_turns.rs::session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary`
+- server-to-client-candidate: `session-wait.updated` — native-tested — `tests/binary_thread_turns.rs::session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary`
 - server-to-client-candidate: `session.closed` — missing — no binary test — clientOnly
 - server-to-client-candidate: `session.completed` — native-untested — no binary test
 - server-to-client-candidate: `session.created` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`

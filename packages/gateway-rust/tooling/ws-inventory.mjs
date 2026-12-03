@@ -49,6 +49,7 @@ function classifyTypeValue(expression, sf, calls, out) {
       prefix: node.head.text.slice(0, -1),
       variable: unwrap(node.templateSpans[0].expression).text,
       line: lineOf(sf, node),
+      pos: node.getStart(sf),
     });
   } else {
     out.dynamic.push({ text: node.getText(sf), line: lineOf(sf, node), calls });

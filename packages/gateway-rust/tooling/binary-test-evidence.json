@@ -4090,6 +4090,26 @@
       ]
     },
     {
+      "direction": "server-to-client-candidate",
+      "type": "session-wait.updated",
+      "tests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "session-wait.snapshot",
+      "tests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
       "direction": "upgrade",
       "type": "/ws/voice-assistant",
       "tests": [

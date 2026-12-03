@@ -7,14 +7,14 @@
     "mounted-incomplete": 14,
     "native-untested": 1,
     "nativeRouteReferencePct": 64.7,
-    "nativeTested": 416,
-    "nativeTestedDenominator": 673,
-    "nativeTestedPct": 61.81,
-    "wsTotal": 166,
+    "nativeTested": 418,
+    "nativeTestedDenominator": 671,
+    "nativeTestedPct": 62.3,
+    "wsTotal": 164,
     "wsUpgrades": 6,
     "wsInbound": 45,
-    "wsOutboundCandidates": 115,
-    "wsWithoutDirectionalRustReference": 52,
+    "wsOutboundCandidates": 113,
+    "wsWithoutDirectionalRustReference": 48,
     "clientPathCandidates": 269,
     "clientOnlyRoutes": 6,
     "rustOnlyRoutes": 18,
@@ -29,9 +29,9 @@
       "missing": 167
     },
     "wsRustStatus": {
-      "native-tested": 105,
+      "native-tested": 107,
       "native-untested": 16,
-      "missing": 45
+      "missing": 41
     },
     "serviceRustStatus": {
       "native-tested": 6,
@@ -8008,14 +8008,6 @@
       "rustStatus": "native-untested"
     },
     {
-      "type": "chat.restored",
-      "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
-    },
-    {
       "type": "chat.updated",
       "direction": "server-to-client-candidate",
       "rustReference": true,
@@ -8487,14 +8479,6 @@
       "rustStatus": "native-tested"
     },
     {
-      "type": "project.archived",
-      "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
-    },
-    {
       "type": "project.created",
       "direction": "server-to-client-candidate",
       "rustReference": true,
@@ -8689,18 +8673,28 @@
     {
       "type": "session-wait.snapshot",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "session-wait.updated",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "session.closed",

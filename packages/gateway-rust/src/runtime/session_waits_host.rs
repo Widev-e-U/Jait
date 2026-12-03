@@ -301,16 +301,20 @@ mod tests {
         }
     }
 
+    /// The open wait keys, sorted (the snapshot orders by kind, not by raise order).
     async fn keys_until(waits: &SessionWaits, expected: &[String]) -> Vec<String> {
+        let mut expected = expected.to_vec();
+        expected.sort();
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
         loop {
-            let keys: Vec<String> = waits
+            let mut keys: Vec<String> = waits
                 .snapshot()
                 .await
                 .unwrap()
                 .iter()
                 .map(|wait| text(&wait.key))
                 .collect();
+            keys.sort();
             if keys == expected || tokio::time::Instant::now() > deadline {
                 return keys;
             }
@@ -338,14 +342,14 @@ mod tests {
         let earlier_key = format!("consent:{}", earlier.id);
         assert_eq!(
             keys_until(&waits, &["question:q1".into(), earlier_key.clone()]).await,
-            ["question:q1".to_owned(), earlier_key.clone()]
+            [earlier_key.clone(), "question:q1".to_owned()]
         );
         let later = consent.request_consent(consent_request("later")).unwrap();
         assert!(consent.approve(&earlier.id, None, None).unwrap());
         let later_key = format!("consent:{}", later.id);
         assert_eq!(
             keys_until(&waits, &["question:q1".into(), later_key.clone()]).await,
-            ["question:q1".to_owned(), later_key]
+            [later_key, "question:q1".to_owned()]
         );
         assert!(consent.approve(&later.id, None, None).unwrap());
         assert_eq!(

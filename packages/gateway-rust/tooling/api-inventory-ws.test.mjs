@@ -27,6 +27,29 @@ test('templated WS frames expand from a literal union or from helper call sites'
   ]);
 });
 
+test('each template expands only its own parameter union, not a same-named union of another helper', () => {
+  const files = [
+    {
+      path: 'routes/projects.ts',
+      text: 'function broadcastProjectEvent(event: "created" | "archived", data: unknown) {\n'
+        + '  ws.broadcastAll({ type: `project.${event}` as WsEventType, data });\n}\n'
+        + 'function broadcastChatEvent(event: "created" | "restored", data: unknown) {\n'
+        + '  ws.broadcastAll({ type: `chat.${event}` as WsEventType, data });\n}',
+    },
+  ];
+  assert.deepEqual([...nodeWsOutboundTypes(files)].sort(), [
+    'chat.created', 'chat.restored', 'project.archived', 'project.created',
+  ]);
+  const mixed = [{
+    path: 'routes/projects.ts',
+    text: 'function broadcastProjectEvent(event: "created" | "deleted", data: unknown) {\n'
+      + '  ws.broadcastAll({ type: `project.${event}` as WsEventType, data });\n}\n'
+      + 'function broadcastChatEvent(event: "archived", data: unknown) {\n'
+      + '  ws.broadcastAll({ type: `chat.${event}` as WsEventType, data });\n}',
+  }];
+  assert.deepEqual([...nodeWsOutboundTypes(mixed)].sort(), ['chat.archived', 'project.created', 'project.deleted']);
+});
+
 test('a template with no reviewed expansion fails closed', () => {
   assert.throws(
     () => nodeWsOutboundTypes([{ path: 'x.ts', text: 'ws.broadcastAll({ type: `widget.${kind}` as WsEventType });' }]),
