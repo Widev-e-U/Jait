@@ -5505,7 +5505,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 749
+        "line": 748
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5526,7 +5526,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 749
+        "line": 748
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5547,7 +5547,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 753
+        "line": 752
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5568,7 +5568,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 753
+        "line": 752
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5589,7 +5589,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 757
+        "line": 756
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5608,7 +5608,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 762
+        "line": 761
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5629,10 +5629,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 765
+        "line": 764
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_providers_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -5646,10 +5648,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 764
+        "line": 763
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_providers_routes.rs"
+      ],
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"
       ],
@@ -5665,7 +5669,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 763
+        "line": 762
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5686,7 +5690,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 767
+        "line": 766
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5712,7 +5716,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 770
+        "line": 769
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -5729,7 +5733,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 771
+        "line": 770
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -5746,7 +5750,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 775
+        "line": 774
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5765,7 +5769,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 769
+        "line": 768
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5784,7 +5788,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 779
+        "line": 778
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5805,7 +5809,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 768
+        "line": 767
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -5822,7 +5826,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 777
+        "line": 776
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5841,7 +5845,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 778
+        "line": 777
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5860,7 +5864,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 776
+        "line": 775
       },
       "rustDispatchCandidate": null,
       "binaryTests": [

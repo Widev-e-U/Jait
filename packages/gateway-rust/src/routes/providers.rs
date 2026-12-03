@@ -594,7 +594,7 @@ pub fn valid_ollama_api_key(api_key: Option<&Value>) -> Result<String, Response>
     let Some(Value::String(key)) = api_key else {
         return Err(fail(400, "Enter an Ollama Cloud API key."));
     };
-    if key.len() > MAX_CREDENTIAL_INPUT || js_trim(key).is_empty() {
+    if key.encode_utf16().count() > MAX_CREDENTIAL_INPUT || js_trim(key).is_empty() {
         return Err(fail(400, "Enter an Ollama Cloud API key."));
     }
     Ok(js_trim(key).to_string())
@@ -604,14 +604,13 @@ pub fn valid_ollama_api_key(api_key: Option<&Value>) -> Result<String, Response>
 /// `Ok(None)` clears the stored cookie, `Ok(Some(_))` stores it.
 pub fn valid_ollama_session(session: Option<&Value>) -> Result<Option<String>, Response> {
     match session {
-        None | Some(Value::Null) => Ok(None),
+        Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => {
-            if text.len() > MAX_CREDENTIAL_INPUT {
-                return Err(fail(400, "Enter an Ollama browser session."));
-            }
-            Ok(Some(js_trim(text).to_string()))
+            crate::services::subscription_usage_fetchers::normalize_ollama_session(text)
+                .map(Some)
+                .map_err(|error| fail(400, error))
         }
-        Some(_) => Err(fail(400, "Enter an Ollama browser session.")),
+        _ => Err(fail(400, "Enter an Ollama browser session.")),
     }
 }
 
@@ -1659,13 +1658,16 @@ mod tests {
 
     #[test]
     fn valid_ollama_session_clears_on_null() {
-        assert_eq!(valid_ollama_session(None).expect("absent clears"), None);
+        assert_eq!(
+            status(&valid_ollama_session(None).expect_err("absent session")),
+            400
+        );
         assert_eq!(
             valid_ollama_session(Some(&json!(null))).expect("null clears"),
             None
         );
         assert_eq!(
-            valid_ollama_session(Some(&json!(" cookie-value "))).expect("string"),
+            valid_ollama_session(Some(&json!(" __Secure-session=cookie-value "))).expect("string"),
             Some("cookie-value".to_string())
         );
         let response = valid_ollama_session(Some(&json!({"cookie": "x"}))).expect_err("object");

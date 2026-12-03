@@ -134,6 +134,21 @@ async fn provider_routes_through_the_binary() {
     let o = owner.clone();
     let x = other.clone();
 
+    let ollama_session = "/api/provider-usage/ollama/session";
+    for (token, body, expected) in [
+        ("", json!({"session": null}), 401),
+        (o.as_str(), json!({}), 400),
+        (o.as_str(), json!({"session": "cookie; other=value"}), 400),
+        (o.as_str(), json!({"session": null}), 200),
+    ] {
+        let (status, response) =
+            call(M::POST, ollama_session.into(), token.into(), Some(body)).await;
+        assert_eq!(status, expected, "{response}");
+        if expected == 200 {
+            assert_eq!(response, json!({"ok": true}));
+        }
+    }
+
     for (m, p) in [
         (M::GET, "/api/providers"),
         (M::GET, "/api/provider-accounts"),
@@ -142,6 +157,32 @@ async fn provider_routes_through_the_binary() {
     ] {
         let (st, _) = call(m.clone(), p.into(), String::new(), None).await;
         assert_eq!(st, 401, "{m} {p}");
+    }
+
+    let ollama_api_key = "/api/provider-usage/ollama/api-key";
+    for (token, key, expected, message) in [
+        ("", "key", 401, None),
+        (o.as_str(), " ", 400, Some("Enter an Ollama Cloud API key.")),
+        (
+            o.as_str(),
+            "invalid\nkey",
+            400,
+            Some(
+                "Could not retrieve usage with this key. Check the key and connection, then try again. Your saved key has not changed.",
+            ),
+        ),
+    ] {
+        let (status, response) = call(
+            M::POST,
+            ollama_api_key.into(),
+            token.into(),
+            Some(json!({"apiKey": key})),
+        )
+        .await;
+        assert_eq!(status, expected, "{response}");
+        if let Some(message) = message {
+            assert_eq!(response, json!({"error": message}));
+        }
     }
 
     let (st, b) = call(M::GET, "/api/providers".into(), o.clone(), None).await;
@@ -961,4 +1002,72 @@ async fn jait_models_include_the_authenticated_users_configured_instance() {
         "another user must not see the owner's configured instance"
     );
     assert!(!other_body.to_string().contains("catalogue-secret"));
+}
+
+#[tokio::test]
+async fn ollama_credentials_require_a_successful_cloud_check_through_the_binary() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
+    let gateway = Gateway::start_with(&[("HTTPS_PROXY", proxy_url)]);
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let owner = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = owner["access_token"].as_str().unwrap();
+    let fixture = "offline-verification-fixture";
+    for (route, body) in [
+        ("session", json!({"session": fixture})),
+        ("api-key", json!({"apiKey": fixture})),
+    ] {
+        let verify_upstream = async {
+            let (stream, _) = proxy.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            assert_eq!(line.trim_end(), "CONNECT ollama.com:443 HTTP/1.1");
+            loop {
+                line.clear();
+                let size = stream.read_line(&mut line).await.unwrap();
+                assert!(size > 0);
+                assert!(!line.contains(fixture));
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                .await
+                .unwrap();
+        };
+        let response = client
+            .post(format!(
+                "{}/api/provider-usage/ollama/{route}",
+                gateway.base
+            ))
+            .bearer_auth(token)
+            .json(&body)
+            .send();
+        let (response, ()) = tokio::time::timeout(Duration::from_secs(15), async {
+            tokio::join!(response, verify_upstream)
+        })
+        .await
+        .unwrap();
+        let response = response.unwrap();
+        assert_eq!(response.status(), 400);
+        assert!(!response.text().await.unwrap().contains(fixture));
+    }
 }

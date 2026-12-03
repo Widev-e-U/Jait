@@ -1,14 +1,14 @@
 {
   "summary": {
     "httpTotal": 471,
-    "mounted-fail-closed": 104,
-    "native-tested": 315,
+    "mounted-fail-closed": 103,
+    "native-tested": 317,
     "missing": 32,
-    "mounted-incomplete": 20,
-    "nativeRouteReferencePct": 66.9,
-    "nativeTested": 428,
+    "mounted-incomplete": 19,
+    "nativeRouteReferencePct": 67.3,
+    "nativeTested": 430,
     "nativeTestedDenominator": 653,
-    "nativeTestedPct": 65.54,
+    "nativeTestedPct": 65.85,
     "wsTotal": 148,
     "wsUpgrades": 6,
     "wsInbound": 45,
@@ -23,9 +23,9 @@
     "backgroundServices": 34,
     "backgroundServicesMissing": 28,
     "httpRustStatus": {
-      "native-tested": 315,
+      "native-tested": 317,
       "native-untested": 0,
-      "missing": 156
+      "missing": 154
     },
     "wsRustStatus": {
       "native-tested": 107,
@@ -5823,11 +5823,20 @@
       "nodeFiles": [
         "routes/providers.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/providers.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "provider_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "ollama_credentials_require_a_successful_cloud_check_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -5835,11 +5844,20 @@
       "nodeFiles": [
         "routes/providers.ts"
       ],
-      "status": "mounted-incomplete",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/providers.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "provider_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "ollama_credentials_require_a_successful_cloud_check_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",

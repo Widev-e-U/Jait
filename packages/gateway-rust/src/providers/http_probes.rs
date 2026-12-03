@@ -7,11 +7,11 @@
 //! never an error status, because the settings page renders `error` verbatim. The route has already
 //! refused every URL that is not http(s) without credentials.
 //!
-//! Not ported here: the Ollama Cloud usage verification (`verify_ollama_*`), which keeps failing
-//! closed through the trait defaults.
+//! Ollama browser-session verification uses the shared subscription usage transport.
 
 use std::{
     error::Error as _,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -24,11 +24,17 @@ use crate::{
     services::{
         jait_llm::{ResolvedJaitLlmConfig, call_jait_llm_completion},
         jait_models::JaitBackend,
+        ollama_device_auth::ReqwestOllamaAuthTransport,
+        provider_quota_fetchers::fetch_ollama_usage,
+        subscription_usage_fetchers::{
+            UsageTransport, fetch_ollama_settings_usage, native_transport,
+        },
     },
 };
 
 /// `OMNIROUTE_PROBE_TIMEOUT_MS`.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
+const OLLAMA_USAGE_TIMEOUT_MS: u64 = 10_000;
 /// A model catalogue is a few hundred KiB at most; anything larger is not one.
 const MAX_CATALOGUE_BYTES: usize = 8 * 1024 * 1024;
 /// Redirects are followed like `fetch` does; the client drops `Authorization` across hosts.
@@ -153,6 +159,8 @@ fn backend_failure(probe: &BackendProbe, started: Instant, error: String) -> Val
 #[derive(Clone)]
 pub struct HttpProviderProbes {
     client: reqwest::Client,
+    usage_transport: UsageTransport,
+    ollama_auth_transport: Arc<ReqwestOllamaAuthTransport>,
     timeout: Duration,
     omniroute_base_url: String,
     omniroute_api_key: String,
@@ -182,6 +190,10 @@ impl HttpProviderProbes {
             .map_err(|error| format!("Provider probe client failed to start: {error}"))?;
         Ok(Self {
             client,
+            usage_transport: native_transport()?,
+            ollama_auth_transport: Arc::new(
+                ReqwestOllamaAuthTransport::new().map_err(|error| error.to_string())?,
+            ),
             timeout,
             omniroute_base_url,
             omniroute_api_key,
@@ -357,10 +369,24 @@ impl Refusal {
 }
 
 impl ProviderProbes for HttpProviderProbes {
-    /// Ollama Cloud usage verification is not ported, so a session is never accepted.
-    fn verify_ollama_session(&self, _session: &str) -> BoxFuture<'static, Result<(), String>> {
-        Box::pin(async {
-            Err("Could not verify this session. Your saved session has not changed.".into())
+    fn verify_ollama_session(&self, session: &str) -> BoxFuture<'static, Result<(), String>> {
+        let transport = self.usage_transport.clone();
+        let session = session.to_owned();
+        Box::pin(async move {
+            fetch_ollama_settings_usage(&transport, &session)
+                .await
+                .map(|_| ())
+        })
+    }
+
+    fn verify_ollama_api_key(&self, api_key: &str) -> BoxFuture<'static, Result<(), String>> {
+        let transport = self.ollama_auth_transport.clone();
+        let api_key = api_key.to_owned();
+        Box::pin(async move {
+            fetch_ollama_usage(transport.as_ref(), &api_key, OLLAMA_USAGE_TIMEOUT_MS)
+                .await
+                .map(|_| ())
+                .map_err(|error| error.to_string())
         })
     }
 

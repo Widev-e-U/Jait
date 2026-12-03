@@ -7,14 +7,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 471,
-  "mounted-fail-closed": 104,
-  "native-tested": 315,
+  "mounted-fail-closed": 103,
+  "native-tested": 317,
   "missing": 32,
-  "mounted-incomplete": 20,
-  "nativeRouteReferencePct": 66.9,
-  "nativeTested": 428,
+  "mounted-incomplete": 19,
+  "nativeRouteReferencePct": 67.3,
+  "nativeTested": 430,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 65.54,
+  "nativeTestedPct": 65.85,
   "wsTotal": 148,
   "wsUpgrades": 6,
   "wsInbound": 45,
@@ -29,9 +29,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 28,
   "httpRustStatus": {
-    "native-tested": 315,
+    "native-tested": 317,
     "native-untested": 0,
-    "missing": 156
+    "missing": 154
   },
   "wsRustStatus": {
     "native-tested": 107,
@@ -419,8 +419,8 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/projects/select` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/projects.ts |
 | POST | `/api/provider-accounts` | missing | mounted-fail-closed |  | routes/providers.ts |
 | POST | `/api/provider-accounts/:id/opencode-go` | missing | mounted-fail-closed |  | routes/providers.ts |
-| POST | `/api/provider-usage/ollama/api-key` | missing | mounted-fail-closed |  | routes/providers.ts |
-| POST | `/api/provider-usage/ollama/session` | missing | mounted-incomplete |  | routes/providers.ts |
+| POST | `/api/provider-usage/ollama/api-key` | native-tested | native-tested | `tests/binary_providers_routes.rs::provider_routes_through_the_binary`, `tests/binary_providers_routes.rs::ollama_credentials_require_a_successful_cloud_check_through_the_binary` | routes/providers.ts |
+| POST | `/api/provider-usage/ollama/session` | native-tested | native-tested | `tests/binary_providers_routes.rs::provider_routes_through_the_binary`, `tests/binary_providers_routes.rs::ollama_credentials_require_a_successful_cloud_check_through_the_binary` | routes/providers.ts |
 | POST | `/api/providers/:id/auth/login` | missing | mounted-fail-closed |  | routes/providers.ts |
 | POST | `/api/providers/:id/auth/login/input` | missing | mounted-fail-closed |  | routes/providers.ts |
 | POST | `/api/providers/:id/auth/logout` | missing | mounted-fail-closed |  | routes/providers.ts |
