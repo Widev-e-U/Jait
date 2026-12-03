@@ -13,12 +13,12 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "mounted-incomplete": 20,
   "nativeRouteReferencePct": 66.9,
   "nativeTested": 428,
-  "nativeTestedDenominator": 656,
-  "nativeTestedPct": 65.24,
-  "wsTotal": 151,
+  "nativeTestedDenominator": 653,
+  "nativeTestedPct": 65.54,
+  "wsTotal": 148,
   "wsUpgrades": 6,
   "wsInbound": 45,
-  "wsOutboundCandidates": 100,
+  "wsOutboundCandidates": 97,
   "wsWithoutDirectionalRustReference": 49,
   "clientPathCandidates": 267,
   "clientOnlyRoutes": 4,
@@ -35,7 +35,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   },
   "wsRustStatus": {
     "native-tested": 107,
-    "native-untested": 3,
+    "native-untested": 0,
     "missing": 41
   },
   "serviceRustStatus": {
@@ -1065,7 +1065,6 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `session-wait.snapshot` — native-tested — `tests/binary_thread_turns.rs::session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary`
 - server-to-client-candidate: `session-wait.updated` — native-tested — `tests/binary_thread_turns.rs::session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary`
 - server-to-client-candidate: `session.closed` — missing — no binary test — clientOnly
-- server-to-client-candidate: `session.completed` — native-untested — no binary test
 - server-to-client-candidate: `session.created` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`
 - server-to-client-candidate: `session.error` — native-tested — `tests/binary_thread_turns.rs::failed_thread_turn_persists_public_error_before_broadcasting_status`
 - server-to-client-candidate: `session.started` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
@@ -1088,12 +1087,10 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `tool.approval-required` — native-tested — `tests/binary_thread_turns.rs::acp_thread_saves_approval_before_consent_and_fences_stopped_requests`
 - server-to-client-candidate: `tool.call` — missing — no binary test — clientOnly
 - server-to-client-candidate: `tool.op-request` — missing — no binary test
-- server-to-client-candidate: `tool.output` — native-untested — no binary test
 - server-to-client-candidate: `tool.result` — native-tested — `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`
 - server-to-client-candidate: `tool.start` — native-tested — `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`
 - server-to-client-candidate: `transcript` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
 - server-to-client-candidate: `turn.completed` — native-tested — `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`
-- server-to-client-candidate: `turn.started` — native-untested — no binary test
 - server-to-client-candidate: `ui.command` — missing — no binary test
 - server-to-client-candidate: `ui.full-state` — native-tested — `tests/binary_ws_messages.rs::subscribe_hydrates_only_owned_session_and_project_state`
 - server-to-client-candidate: `ui.state-sync` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`

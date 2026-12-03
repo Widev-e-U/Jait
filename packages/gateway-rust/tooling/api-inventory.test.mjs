@@ -107,6 +107,15 @@ test('WebSocket scan records direction and references as lexical candidates', ()
 });
 
 
+test('provider payload types are excluded while gateway frames carrying provider activity are kept', () => {
+  const { ws } = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
+  for (const type of ['session.completed', 'tool.output', 'turn.started']) {
+    assert.ok(!ws.some((entry) => entry.type === type), type);
+  }
+  assert.ok(ws.some((entry) => entry.type === 'provider.event' && entry.direction === 'client-to-server-candidate'));
+  assert.ok(ws.some((entry) => entry.type === 'thread.activity' && entry.direction === 'server-to-client-candidate'));
+});
+
 test('only explicit valid binary-test mappings contribute to the percentage', () => {
   const http = [{ method: 'GET', path: '/one', status: 'native-untested' }, { method: 'POST', path: '/two', status: 'missing' }];
   const ws = [{ direction: 'client-to-server-candidate', type: 'subscribe', rustReference: true }];

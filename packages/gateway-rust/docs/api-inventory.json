@@ -7,12 +7,12 @@
     "mounted-incomplete": 20,
     "nativeRouteReferencePct": 66.9,
     "nativeTested": 428,
-    "nativeTestedDenominator": 656,
-    "nativeTestedPct": 65.24,
-    "wsTotal": 151,
+    "nativeTestedDenominator": 653,
+    "nativeTestedPct": 65.54,
+    "wsTotal": 148,
     "wsUpgrades": 6,
     "wsInbound": 45,
-    "wsOutboundCandidates": 100,
+    "wsOutboundCandidates": 97,
     "wsWithoutDirectionalRustReference": 49,
     "clientPathCandidates": 267,
     "clientOnlyRoutes": 4,
@@ -29,7 +29,7 @@
     },
     "wsRustStatus": {
       "native-tested": 107,
-      "native-untested": 3,
+      "native-untested": 0,
       "missing": 41
     },
     "serviceRustStatus": {
@@ -8650,14 +8650,6 @@
       "rustStatus": "missing"
     },
     {
-      "type": "session.completed",
-      "direction": "server-to-client-candidate",
-      "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
-    },
-    {
       "type": "session.created",
       "direction": "server-to-client-candidate",
       "rustReference": true,
@@ -8941,14 +8933,6 @@
       "rustStatus": "missing"
     },
     {
-      "type": "tool.output",
-      "direction": "server-to-client-candidate",
-      "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
-    },
-    {
       "type": "tool.result",
       "direction": "server-to-client-candidate",
       "rustReference": true,
@@ -8999,14 +8983,6 @@
         }
       ],
       "rustStatus": "native-tested"
-    },
-    {
-      "type": "turn.started",
-      "direction": "server-to-client-candidate",
-      "rustReference": true,
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
     },
     {
       "type": "ui.command",
