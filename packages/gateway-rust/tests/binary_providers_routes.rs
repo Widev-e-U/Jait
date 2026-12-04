@@ -282,6 +282,50 @@ async fn provider_routes_through_the_binary() {
         .unwrap(),
         1
     );
+    assert_eq!(
+        db.execute(
+            "INSERT INTO provider_accounts (id, user_id, provider_type, node_id, label, created_at, updated_at)
+             SELECT 'remote-account', id, 'codex', 'remote-node', 'On a node', '2026-01-01', '2026-01-01'
+             FROM users WHERE username = 'owner'",
+            [],
+        )
+        .unwrap(),
+        1
+    );
+    let profile = |body: &Value, id: &str| {
+        body["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|profile| profile["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    for (mode, expected_error) in [
+        ("0", Value::Null),
+        ("force", json!("Codex usage refresh failed")),
+        ("1", json!("Codex usage refresh failed")),
+        ("0", Value::Null),
+    ] {
+        let (status, body) = call(
+            M::GET,
+            format!("/api/provider-usage/summary?refresh={mode}"),
+            o.clone(),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(profile(&body, "saved-account")["error"], expected_error);
+        assert!(profile(&body, "remote-account")["error"].is_null());
+    }
+    let (status, body) = call(
+        M::GET,
+        "/api/provider-usage/summary?refresh=force".into(),
+        x.clone(),
+        None,
+    )
+    .await;
+    assert!(status == 200 && body["profiles"] == json!([]), "{body}");
     let account_path = "/api/provider-accounts/saved-account";
     let (status, _) = call(
         M::PATCH,

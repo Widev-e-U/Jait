@@ -640,7 +640,12 @@ mounted them with no probe backend at all (503 `Probing is unavailable`). Both n
 - Ollama Cloud credential routes verify browser sessions via `/settings` and API keys via `/api/usage` on
   `https://ollama.com` before writing the corresponding settings key. Both refuse redirects. An explicit
   `null` clears the browser session. Tests cover validation, clearing and fixture responses. Successful
-  credential saves against the live provider and dashboard quota refresh remain open.
+  credential saves against the live provider and Ollama dashboard quota refresh remain open.
+- Provider usage summary refresh runs the existing account quota service for persisted local accounts.
+  OpenCode Go uses its descriptor-relative credential read and bounded native HTTP fetch. Codex reports
+  a refresh error pending descriptor-bound launch. The refresh skips remote accounts and caches quota
+  diagnostics by owner and account configuration. The summary always reads current quota rows.
+  Claude and Antigravity quota refresh and the backend profiles in the TypeScript summary remain open.
 
 `tests/binary_providers_routes.rs` drives both routes through the spawned binary against a local catalogue server: the
 draft, then saved settings, then the gateway environment; every backend shape above; and a check that no key appears in

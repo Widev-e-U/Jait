@@ -211,10 +211,6 @@ pub trait ProviderDirectory: Send + Sync {
             ))
         })
     }
-    /// TS `refreshUsage(userId)` -> `{ [accountId]: error }` for failed quota reads.
-    fn refresh_usage(&self, _user: &str) -> BoxFuture<'static, Map<String, Value>> {
-        Box::pin(async { Map::new() })
-    }
 }
 
 /// Outcome of a login/logout attempt; mirrors TS `AuthResult`
@@ -340,7 +336,11 @@ pub trait UsageStore: Send + Sync {
         Box::pin(async { Vec::new() })
     }
     /// TS `readUsageSummary(userId, refresh)`; the payload is redacted here.
-    fn summary(&self, _user: &str, _refresh: bool) -> BoxFuture<'static, Result<Value, String>> {
+    fn summary(
+        &self,
+        _user: &str,
+        _mode: RefreshMode,
+    ) -> BoxFuture<'static, Result<Value, String>> {
         Box::pin(async { Ok(json!({ "profiles": [] })) })
     }
 }
@@ -983,14 +983,7 @@ async fn usage_summary(
     };
     let query = query_params(&uri);
     let mode = parse_refresh_mode(query.get("refresh").map(String::as_str));
-    if mode != RefreshMode::Cached {
-        // TS `usageRefreshCache.run(...)`; refreshes feed the local summary.
-        let _ = state
-            .directory
-            .as_ref()
-            .map(|directory| directory.refresh_usage(&user.id));
-    }
-    match usage.summary(&user.id, mode != RefreshMode::Cached).await {
+    match usage.summary(&user.id, mode).await {
         Ok(summary) => summary_response(redact_value(&summary)),
         Err(error) => fail(500, redact_text(&error)),
     }

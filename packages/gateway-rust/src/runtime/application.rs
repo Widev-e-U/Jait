@@ -1137,10 +1137,13 @@ impl Application {
                     auth: auth.clone(),
                     directory: Some(provider_directory.clone()),
                     providers: Some(provider_runtime.clone()),
-                    usage: Some(Arc::new(crate::providers::db_accounts::DbUsageStore::new(
-                        &auth,
-                        provider_directory.accounts(),
-                    ))),
+                    usage: Some(Arc::new(
+                        crate::providers::db_accounts::DbUsageStore::new(
+                            &auth,
+                            provider_directory.accounts(),
+                        )
+                        .map_err(ApplicationError::from)?,
+                    )),
                     settings: Some(Arc::new(crate::routes::providers::DbSettingsStore::new(&auth))),
                     probes: Some(Arc::new(
                         crate::providers::http_probes::HttpProviderProbes::from_env()
