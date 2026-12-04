@@ -166,6 +166,62 @@ async fn provider_routes_through_the_binary() {
     .await;
     assert!(st == 200 && b["profiles"] == json!([]), "{b}");
 
+    let settings = "/api/auth/settings";
+    let ollama_session = "/api/provider-usage/ollama/session";
+    let ollama_api_key = "/api/provider-usage/ollama/api-key";
+    let keys = json!({
+        "OLLAMA_SESSION_COOKIE": "saved-cookie",
+        "OLLAMA_API_KEY": "saved-api-key"
+    });
+    for token in [&o, &x] {
+        let (status, body) = call(
+            M::PATCH,
+            settings.into(),
+            token.clone(),
+            Some(json!({"api_keys": keys})),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["api_keys"], keys);
+    }
+    for (path, payload, error) in [
+        (
+            ollama_session,
+            json!({"session": "bad;cookie"}),
+            "Enter only the Ollama __Secure-session cookie value.",
+        ),
+        (
+            ollama_api_key,
+            json!({"apiKey": " "}),
+            "Enter an Ollama Cloud API key.",
+        ),
+    ] {
+        let (status, _) = call(M::POST, path.into(), String::new(), Some(payload.clone())).await;
+        assert_eq!(status, 401, "{path}");
+        let (status, body) = call(M::POST, path.into(), o.clone(), Some(payload)).await;
+        assert_eq!(status, 400, "{path}: {body}");
+        assert_eq!(body, json!({"error": error}), "{path}");
+    }
+    let (status, body) = call(M::GET, settings.into(), o.clone(), None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["api_keys"], keys);
+
+    let (status, body) = call(
+        M::POST,
+        ollama_session.into(),
+        o.clone(),
+        Some(json!({"session": null})),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body, json!({"ok": true}));
+    let (status, body) = call(M::GET, settings.into(), o.clone(), None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["api_keys"], json!({"OLLAMA_API_KEY": "saved-api-key"}));
+    let (status, body) = call(M::GET, settings.into(), x.clone(), None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["api_keys"], keys);
+
     let (st, _) = call(
         M::POST,
         "/api/provider-accounts".into(),

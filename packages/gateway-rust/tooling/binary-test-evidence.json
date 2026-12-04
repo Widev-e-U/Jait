@@ -1760,6 +1760,16 @@
       ]
     },
     {
+      "method": "POST",
+      "path": "/api/provider-usage/ollama/session",
+      "tests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "provider_routes_through_the_binary"
+        }
+      ]
+    },
+    {
       "method": "GET",
       "path": "/api/provider-usage/summary",
       "tests": [
