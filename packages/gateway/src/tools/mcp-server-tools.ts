@@ -105,10 +105,21 @@ export interface McpAddServerDeps {
   configPath?: string;
 }
 
+const pendingConfigWrites = new Map<string, Promise<unknown>>();
+
+export async function withConfigFileWrite<T>(path: string, write: () => Promise<T>): Promise<T> {
+  const run = (pendingConfigWrites.get(path) ?? Promise.resolve()).then(write);
+  const done = run.catch(() => undefined);
+  pendingConfigWrites.set(path, done);
+  try {
+    return await run;
+  } finally {
+    if (pendingConfigWrites.get(path) === done) pendingConfigWrites.delete(path);
+  }
+}
+
 export function createMcpAddServerTool(deps: McpAddServerDeps): ToolDefinition<McpAddServerInput> {
   const { manager } = deps;
-  // Serialize writes so concurrent adds cannot lose each other's entries.
-  let queue: Promise<unknown> = Promise.resolve();
 
   return {
     name: "mcp.add_server",
@@ -184,12 +195,10 @@ export function createMcpAddServerTool(deps: McpAddServerDeps): ToolDefinition<M
 
         // Persist first (replace by id), then connect.
         const path = deps.configPath ?? mcpConfigPath();
-        const run = queue.then(async () => {
+        await withConfigFileWrite(path, async () => {
           const existing = await loadMcpServerConfigs(path);
           await saveMcpServerConfigs([...existing.filter((s) => s.id !== id), config], path);
         });
-        queue = run.catch(() => undefined);
-        await run;
 
         manager.removeServer(id);
         manager.addServer(config);

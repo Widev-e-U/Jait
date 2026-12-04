@@ -1,4 +1,4 @@
-import { Bug, CheckCircle2, ExternalLink, GitFork, MessageSquarePlus, PanelRightOpen } from 'lucide-react'
+import { Bug, ExternalLink, GitFork, MessageSquarePlus, PanelRightOpen } from 'lucide-react'
 
 import { ManagerRepoPicker } from '@/components/manager/manager-thread-ui'
 import { SendTargetSelector, type SendTarget } from '@/components/chat/send-target-selector'
@@ -13,7 +13,6 @@ interface DeveloperComposerControlRowProps {
   activeSessionId: string | null
   provider: string
   model?: string | null
-  approveAllInSession: boolean
   compact: boolean
   disableSendTargetSelector: boolean
   remainingPrompts: number | null
@@ -25,7 +24,6 @@ interface DeveloperComposerControlRowProps {
   threadRepoPickerDisabled: boolean
   getRuntimeInfo: (repo: AutomationRepository) => RepositoryRuntimeInfo
   onAddRepository: () => void
-  onClearApproveAll: () => void
   onSendTargetChange: (target: SendTarget) => void
   onStartNewChat: () => void
   onForkCurrentChat?: () => void
@@ -38,7 +36,6 @@ export function DeveloperComposerControlRow({
   activeSessionId,
   provider,
   model,
-  approveAllInSession,
   compact,
   disableSendTargetSelector,
   remainingPrompts,
@@ -50,7 +47,6 @@ export function DeveloperComposerControlRow({
   threadRepoPickerDisabled,
   getRuntimeInfo,
   onAddRepository,
-  onClearApproveAll,
   onSendTargetChange,
   onStartNewChat,
   onForkCurrentChat,
@@ -72,20 +68,6 @@ export function DeveloperComposerControlRow({
     />
   ) : null
 
-  const approvalButton = approveAllInSession ? (
-    <TooltipHint side="bottom" content="Auto-approved. Clear approve all">
-      <button
-        type="button"
-        onClick={onClearApproveAll}
-        className={`inline-flex h-7 shrink-0 items-center rounded-md text-green-600 transition-colors hover:bg-green-500/10 dark:text-green-400 ${compact ? 'w-7 justify-center rounded-full bg-green-500/10 p-0 hover:bg-green-500/20' : 'gap-1.5 px-1 text-xs'}`}
-        aria-label="Auto-approved. Clear approve all"
-      >
-        <CheckCircle2 className="h-3.5 w-3.5" />
-        {!compact && 'Auto-approved'}
-      </button>
-    </TooltipHint>
-  ) : null
-
   return (
     <>
       <ChatComposerSurface className="px-3 sm:px-4">
@@ -97,7 +79,6 @@ export function DeveloperComposerControlRow({
             ) : (
               <ProviderUsageBadge provider={provider} model={model} />
             )}
-            {approvalButton}
           </div>
           {!compact && (
             <div className="justify-self-center">

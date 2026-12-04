@@ -578,12 +578,14 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   const secretInputService = new SecretInputService({
     defaultTimeoutMs: 120_000,
     onRequest: (request) => {
-      ws.broadcastAll({
-        type: "secret.requested",
+      const event = {
+        type: "secret.requested" as const,
         sessionId: request.sessionId,
         timestamp: new Date().toISOString(),
         payload: request,
-      });
+      };
+      if (request.userId) ws.broadcastToUser(request.userId, event);
+      else ws.broadcastAll(event);
       console.log(`Secret requested: ${request.title} (${request.id})`);
       sessionWaits.raise({
         key: attentionKey("question", request.id),
@@ -593,12 +595,14 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       });
     },
     onResolved: (request) => {
-      ws.broadcastAll({
-        type: "secret.resolved",
+      const event = {
+        type: "secret.resolved" as const,
         sessionId: request.sessionId,
         timestamp: new Date().toISOString(),
         payload: { id: request.id, sessionId: request.sessionId, status: request.status },
-      });
+      };
+      if (request.userId) ws.broadcastToUser(request.userId, event);
+      else ws.broadcastAll(event);
       sessionWaits.clear(attentionKey("question", request.id));
       console.log(`Secret request ${request.status}: ${request.id}`);
     },
@@ -1195,6 +1199,8 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   const { createMcpAddServerTool, loadMcpServerConfigs } = await import("./tools/mcp-server-tools.js");
   const mcpManager = new McpManager(toolRegistry);
   toolRegistry.register(createMcpAddServerTool({ manager: mcpManager }));
+  const { createSecretFileTool } = await import("./tools/secret-file-tool.js");
+  toolRegistry.register(createSecretFileTool(secretInputService, userSecretService, userService));
   try {
     for (const cfg of await loadMcpServerConfigs()) mcpManager.addServer(cfg);
     void mcpManager.connectAll().then((conns) => {

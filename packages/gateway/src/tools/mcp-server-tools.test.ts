@@ -7,7 +7,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ToolContext } from "./contracts.js";
-import { McpManager } from "./mcp-bridge.js";
+import { connectMcpServer, McpManager } from "./mcp-bridge.js";
 import { createMcpAddServerTool, loadMcpServerConfigs } from "./mcp-server-tools.js";
 import { ToolRegistry } from "./registry.js";
 
@@ -17,14 +17,21 @@ const TOKEN = "test-token-abc123";
 let http: Server;
 let url: string;
 let dir: string;
+let redirectedRequests: number;
 
 beforeEach(async () => {
+  redirectedRequests = 0;
   dir = await mkdtemp(join(tmpdir(), "jait-mcp-"));
   http = createServer(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${TOKEN}`) {
       res.writeHead(401).end("unauthorized");
       return;
     }
+    if (req.url === "/redirect") {
+      res.writeHead(307, { location: "/redirected" }).end();
+      return;
+    }
+    if (req.url === "/redirected") redirectedRequests += 1;
     const server = new McpServer({ name: "fake", version: "1.0.0" });
     server.tool("ping", "Ping the fake server", async () => ({ content: [{ type: "text", text: "pong" }] }));
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
@@ -91,4 +98,15 @@ describe("mcp.add_server", () => {
       (await tool.execute({ name: "x", transport: "http", url, headers: { "Bad Name": "v" } }, ctx)).ok,
     ).toBe(false);
   });
+});
+
+
+it("does not forward a private MCP header through a redirect", async () => {
+  const connection = await connectMcpServer({
+    id: "no-redirect", name: "No redirect", transport: "streamable-http",
+    url: new URL("/redirect", url).href, headers: { authorization: `Bearer ${TOKEN}` },
+    rejectHeaderRedirects: true,
+  });
+  expect(connection.status).toBe("error");
+  expect(redirectedRequests).toBe(0);
 });

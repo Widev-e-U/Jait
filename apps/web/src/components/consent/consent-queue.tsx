@@ -54,16 +54,16 @@ export interface ConsentQueueProps {
   compact?: boolean
   /** If provided, only show consent requests for this session */
   sessionId?: string | null
-  /** Called when approve-all mode is successfully enabled */
-  onApproveAllEnabled?: () => void
+  /** Called after the pending requests were approved */
+  onApproveAll?: (sessionId: string) => void
   /** If true, render as a block inside a shared merged composer surface */
   merged?: boolean
   /** Called when the presence of visible items changes */
   onVisibleChange?: (present: boolean) => void
 }
 
-export function ConsentQueue({ className = '', compact = false, sessionId, onApproveAllEnabled, merged, onVisibleChange }: ConsentQueueProps) {
-  const { queue, approve, reject, approveAllForSession } = useConsentQueue(sessionId)
+export function ConsentQueue({ className = '', compact = false, sessionId, onApproveAll, merged, onVisibleChange }: ConsentQueueProps) {
+  const { queue, approve, reject, approvePendingForRequest } = useConsentQueue(sessionId)
   const [approvingAll, setApprovingAll] = useState(false)
 
   const visibleQueue = useMemo(
@@ -72,10 +72,11 @@ export function ConsentQueue({ className = '', compact = false, sessionId, onApp
   )
 
   const handleApproveAllInSession = async () => {
-    if (!sessionId || approvingAll) return
+    const firstRequest = visibleQueue[0]
+    if (!sessionId || !firstRequest || approvingAll) return
     setApprovingAll(true)
-    const ok = await approveAllForSession(sessionId)
-    if (ok) onApproveAllEnabled?.()
+    const ok = await approvePendingForRequest(firstRequest.id)
+    if (ok) onApproveAll?.(sessionId)
     setApprovingAll(false)
   }
 
@@ -126,15 +127,16 @@ export function ConsentQueue({ className = '', compact = false, sessionId, onApp
           </button>
           </TooltipHint>
           {sessionId && (
-            <TooltipHint content="Approve all pending requests">
+            <TooltipHint content="Approve pending requests and switch this chat to Full access">
             <button
               type="button"
+              aria-label="Approve all and switch to Full access"
               onClick={handleApproveAllInSession}
               disabled={approvingAll}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-green-500/30 bg-green-500/10 text-green-600 dark:text-green-400 hover:bg-green-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{approvingAll ? 'Approving...' : 'Approve all'}</span>
+              <span className="hidden sm:inline">{approvingAll ? 'Approving...' : 'Approve all · Full access'}</span>
             </button>
             </TooltipHint>
           )}
@@ -160,7 +162,7 @@ export function ConsentQueue({ className = '', compact = false, sessionId, onApp
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium border border-green-500/30 bg-green-500/10 text-green-600 dark:text-green-400 hover:bg-green-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shrink-0"
           >
             <CheckCircle2 className="h-3.5 w-3.5" />
-            {approvingAll ? 'Approving...' : 'Approve all'}
+            {approvingAll ? 'Approving...' : 'Approve all · Full access'}
           </button>
         )}
       </div>

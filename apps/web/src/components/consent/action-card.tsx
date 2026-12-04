@@ -203,12 +203,10 @@ export function useConsentQueue(sessionId?: string | null) {
     }
   }, [])
 
-  const approveAllForSession = useCallback(async (targetSessionId: string, reason?: string) => {
+  const approvePendingForRequest = useCallback(async (requestId: string) => {
     try {
-      const res = await consentFetch(`${GATEWAY}/api/consent/pending/${targetSessionId}/approve-all`, {
+      const res = await consentFetch(`${GATEWAY}/api/consent/${requestId}/approve-all`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason }),
       })
       return await reconcileBulkApproval(res, setQueue)
     } catch {
@@ -217,7 +215,7 @@ export function useConsentQueue(sessionId?: string | null) {
     }
   }, [])
 
-  return { queue, approve, reject, approveAllForSession, refresh }
+  return { queue, approve, reject, approvePendingForRequest, refresh }
 }
 
 export function useConsentPolicy() {

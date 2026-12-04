@@ -154,7 +154,7 @@ export function useSecretInputPrompt({
             void triggerSystemNotification({
               id: `secret-request:${request.id}`,
               link: chatNotificationLink(request.sessionId),
-              title: 'Password needed in another chat',
+              title: 'Private input needed in another chat',
               body: getSecretRequestCommand(request),
               level: 'warning',
               includeToast: false,
@@ -184,15 +184,16 @@ export function useSecretInputPrompt({
     request: SecretInputRequest,
     secretValue: string,
     shouldRemember: boolean,
+    useSaved = false,
   ) => {
-    if (!secretValue) return
+    if (!secretValue && !useSaved) return
     setSubmitting(true)
     try {
       const res = await fetch(`${API_URL}/api/secrets/requests/${request.id}/submit`, {
         method: 'POST',
         headers: authHeaders(true),
         credentials: 'include',
-        body: JSON.stringify({
+        body: JSON.stringify(useSaved ? { useSaved: true } : {
           value: secretValue,
           remember: request.rememberable ? shouldRemember : false,
         }),
@@ -241,6 +242,7 @@ export function useSecretInputPrompt({
       remember={remember}
       onRememberChange={setRemember}
       onSubmit={submitSecret}
+      onUseSaved={() => submitSecretRequest(activeRequest, '', false, true)}
       onCancel={cancelSecret}
     />
   ) : null
@@ -270,7 +272,7 @@ export function BackgroundSecretPrompt({
 }: {
   request: SecretInputRequest
   submitting: boolean
-  onSubmit: (request: SecretInputRequest, value: string, remember: boolean) => Promise<void>
+  onSubmit: (request: SecretInputRequest, value: string, remember: boolean, useSaved?: boolean) => Promise<void>
   onCancel: (request: SecretInputRequest) => Promise<void>
   onOpenChat: (sessionId: string) => void
 }) {
@@ -295,7 +297,7 @@ export function BackgroundSecretPrompt({
           <KeyRound className="h-4 w-4" />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-foreground">Password needed in another chat</p>
+          <p className="text-sm font-semibold text-foreground">{request.secretType === 'api-key' ? 'API key needed in another chat' : 'Password needed in another chat'}</p>
           <p className="text-xs text-muted-foreground">{request.title}</p>
         </div>
         <Button
@@ -319,6 +321,7 @@ export function BackgroundSecretPrompt({
         remember={remember}
         onRememberChange={setRemember}
         onSubmit={async () => onSubmit(request, value, remember)}
+        onUseSaved={() => onSubmit(request, '', false, true)}
         onCancel={async () => onCancel(request)}
         autoFocus={false}
       />
@@ -328,7 +331,7 @@ export function BackgroundSecretPrompt({
 
 export function SecretInputForm({
   request, value, onValueChange, submitting, showPassword, onShowPasswordChange,
-  remember, onRememberChange, onSubmit, onCancel, autoFocus = true,
+  remember, onRememberChange, onSubmit, onUseSaved, onCancel, autoFocus = true,
 }: {
   request: SecretInputRequest
   value: string
@@ -339,9 +342,11 @@ export function SecretInputForm({
   remember: boolean
   onRememberChange: (value: boolean) => void
   onSubmit: () => Promise<void>
+  onUseSaved: () => Promise<void>
   onCancel: () => Promise<void>
   autoFocus?: boolean
 }) {
+  const isApiKey = request.secretType === 'api-key'
   const inputRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
     // Avoid opening the mobile keyboard and moving the chat as a prompt arrives.
@@ -353,9 +358,10 @@ export function SecretInputForm({
       event.preventDefault()
       if (value && !submitting) void onSubmit()
     }}>
-      <div className="max-h-[min(32dvh,20rem)] space-y-2.5 overflow-y-auto overscroll-contain p-3">
-        <p className="text-xs leading-5 text-muted-foreground">{request.prompt || 'Enter your password to continue.'}</p>
-        {(request.command || request.requestedBy) && <details className="rounded-md bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground">
+      <div className={cn('space-y-2.5 overflow-y-auto overscroll-contain p-3',
+        isApiKey ? 'max-h-[min(60dvh,24rem)]' : 'max-h-[min(32dvh,20rem)]')}>
+        <p className="whitespace-pre-wrap break-all text-xs leading-5 text-muted-foreground">{request.prompt || 'Enter your password to continue.'}</p>
+        {(request.command || (!isApiKey && request.requestedBy)) && <details className="rounded-md bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground">
           <summary className="cursor-pointer">View command</summary>
           <code className="mt-1.5 block whitespace-pre-wrap break-all text-foreground">{getSecretRequestCommand(request)}</code>
         </details>}
@@ -363,7 +369,7 @@ export function SecretInputForm({
           <Label className="sr-only" htmlFor={`secret-input-${request.id}`}>Secret</Label>
           <div className="relative">
             <Input ref={inputRef} id={`secret-input-${request.id}`} type={showPassword ? 'text' : 'password'}
-              autoComplete="current-password" enterKeyHint="send" placeholder="Password" value={value} disabled={submitting}
+              autoComplete={isApiKey ? 'off' : 'current-password'} enterKeyHint="send" placeholder={isApiKey ? 'API key' : 'Password'} value={value} disabled={submitting}
               onChange={(event) => onValueChange(event.target.value)} className="h-10 pr-10 text-base sm:text-sm" />
             <Button type="button" variant="ghost" size="icon" className="absolute inset-y-0 right-0 h-10 w-10 text-muted-foreground"
               aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} disabled={submitting}
@@ -378,6 +384,12 @@ export function SecretInputForm({
             onChange={(event) => onRememberChange(event.target.checked)} />
           <span>Remember for {request.rememberLabel || request.prompt || request.title}</span>
         </label>}
+        {request.savedSecretId && (
+          <Button type="button" variant="outline" size="sm" disabled={submitting}
+            onClick={() => void onUseSaved()}>
+            Use saved key from Memory
+          </Button>
+        )}
       </div>
       <PromptActions submitting={submitting} disabled={!value} onCancel={onCancel} />
     </form>

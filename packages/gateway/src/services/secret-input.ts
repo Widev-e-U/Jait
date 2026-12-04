@@ -12,6 +12,7 @@ export interface SecretInputRequest {
   rememberLabel?: string;
   secretType?: string;
   secretKey?: string;
+  savedSecretId?: string;
   createdAt: string;
   expiresAt: string;
   status: "pending" | "submitted" | "cancelled" | "timeout";
@@ -21,6 +22,7 @@ interface PendingSecret {
   request: SecretInputRequest;
   resolve: (value: string | null) => void;
   timer: ReturnType<typeof setTimeout>;
+  removeAbortListener: () => void;
 }
 
 export interface SecretInputServiceOptions {
@@ -52,8 +54,11 @@ export class SecretInputService {
     rememberLabel?: string;
     secretType?: string;
     secretKey?: string;
+    savedSecretId?: string;
+    signal?: AbortSignal;
     timeoutMs?: number;
   }): Promise<string | null> {
+    if (input.signal?.aborted) return Promise.resolve(null);
     const now = new Date();
     const expiresAt = new Date(now.getTime() + (input.timeoutMs ?? this.defaultTimeoutMs));
     const request: SecretInputRequest = {
@@ -68,6 +73,7 @@ export class SecretInputService {
       rememberLabel: input.rememberLabel,
       secretType: input.secretType,
       secretKey: input.secretKey,
+      savedSecretId: input.savedSecretId,
       createdAt: now.toISOString(),
       expiresAt: expiresAt.toISOString(),
       status: "pending",
@@ -77,7 +83,11 @@ export class SecretInputService {
       const timer = setTimeout(() => {
         this.resolveRequest(request.id, null, "timeout");
       }, input.timeoutMs ?? this.defaultTimeoutMs);
-      this.pending.set(request.id, { request, resolve, timer });
+      const abort = () => this.resolveRequest(request.id, null, "cancelled");
+      input.signal?.addEventListener("abort", abort, { once: true });
+      this.pending.set(request.id, {
+        request, resolve, timer, removeAbortListener: () => input.signal?.removeEventListener("abort", abort),
+      });
       this.onRequest?.(request);
     });
   }
@@ -117,6 +127,7 @@ export class SecretInputService {
     if (!entry) return;
     this.pending.delete(requestId);
     clearTimeout(entry.timer);
+    entry.removeAbortListener();
     const request = { ...entry.request, status };
     entry.resolve(value);
     this.onResolved?.(request);

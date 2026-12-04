@@ -72,6 +72,10 @@ test('global new chat stays personal after opening a project', async ({ page, re
     return url.pathname === '/api/sessions' || /\/api\/projects\/[^/]+\/sessions$/.test(url.pathname)
   })
   await newChatButton.click()
+  const composer = page.locator('[role="textbox"][contenteditable="true"]').first()
+  await expect(composer).toBeEditable()
+  await composer.fill('Hello from a personal draft')
+  await page.getByRole('button', { name: 'Send message', exact: true }).click()
 
   const response = await createdSession
   const session = await response.json() as { id: string; projectId: string | null }
@@ -88,8 +92,6 @@ test('global new chat stays personal after opening a project', async ({ page, re
     return { projectId: lastActive.project?.id ?? null, sessionId: lastActive.session?.id ?? null }
   }).toEqual({ projectId: null, sessionId: session.id })
 
-  const composer = page.locator('[role="textbox"][contenteditable="true"]').first()
-  await expect(composer).toBeEditable()
   await page.goto(`/?sessionId=${session.id}`)
   await expect(composer).toBeEditable()
 })

@@ -155,7 +155,7 @@ function Harness() {
     onSearchFiles: async () => [],
     onSendTargetChange: noop,
     onSendQueuedAfterInterruptedExit: noop,
-    onSetApproveAllInSession: noop,
+    onApproveAll: noop,
     onStopRecording: noop,
     onSubmit: noop,
     onToggleHoldQueueItem: noop,

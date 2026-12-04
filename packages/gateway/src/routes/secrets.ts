@@ -27,10 +27,24 @@ export function registerSecretRoutes(
     if (!authUser) return;
     const { id } = request.params as { id: string };
     const body = (request.body ?? {}) as Record<string, unknown>;
-    const value = typeof body.value === "string" ? body.value : "";
-    if (!value) return reply.status(400).send({ error: "Secret value is required" });
     const pending = secretInput.listPending(undefined, authUser.id).find((item) => item.id === id);
-    if (body.remember === true && pending?.rememberable && pending.secretType && pending.secretKey && userSecrets) {
+    if (!pending) return reply.status(404).send({ error: "Secret request not found" });
+    let value = typeof body.value === "string" ? body.value : "";
+    if (body.useSaved === true) {
+      const saved = userSecrets?.list(authUser.id, pending.secretType).find((item) =>
+        item.id === pending.savedSecretId && item.key === pending.secretKey);
+      if (!saved || value) return reply.status(400).send({ error: "Saved secret is unavailable for this request" });
+      try {
+        value = userSecrets?.getValue(authUser.id, saved.type, saved.key) ?? "";
+      } catch {
+        return reply.status(400).send({ error: "Saved secret is unavailable for this request" });
+      }
+    }
+    if (!value) return reply.status(400).send({ error: "Secret value is required" });
+    if (pending.requestedBy === "file.write_secret" && (value.length > 8192 || /[\x00-\x1f\x7f]/.test(value))) {
+      return reply.status(400).send({ error: "Enter a single-line API key of up to 8192 characters" });
+    }
+    if (body.useSaved !== true && body.remember === true && pending?.rememberable && pending.secretType && pending.secretKey && userSecrets) {
       userSecrets.save({
         userId: authUser.id,
         type: pending.secretType,

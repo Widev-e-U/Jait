@@ -20,13 +20,14 @@ describe('first-message startup', () => {
     )
   })
 
-  it('keeps the current transcript stable until the new chat exists', () => {
+  it('opens an unsaved draft from the composer menu', () => {
     const source = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8')
     const start = source.indexOf('const handleStartNewChat = useCallback(')
-    const end = source.indexOf('const handleStartNewChatInTab', start)
+    const end = source.indexOf('const forkInProgress', start)
     const handleStartNewChat = source.slice(start, end)
 
-    expect(handleStartNewChat).toContain('void createSession()')
+    expect(handleStartNewChat).toContain('startChatDraft(activeProjectId)')
+    expect(handleStartNewChat).not.toContain('createSession(')
     expect(handleStartNewChat).not.toContain('clearMessages()')
   })
 })

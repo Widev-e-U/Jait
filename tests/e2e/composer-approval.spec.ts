@@ -1,25 +1,46 @@
 import { expect, test } from '@playwright/test'
+import path from 'node:path'
 
-for (const width of [390, 900, 1280]) {
-  test(`auto-approval stays immediately right of History at ${width}px`, async ({ page }) => {
-    const compact = width === 390
+const shots = path.resolve(__dirname, '../../.jait/shots')
+
+for (const width of [390, 1280]) {
+  test(`Approve all switches to Full access at ${width}px`, async ({ page }) => {
+    const request = {
+      id: 'sample-request',
+      sessionId: 'sample-chat',
+      toolName: 'file.read',
+      summary: 'Read project notes',
+      preview: {},
+      risk: 'low',
+      status: 'pending',
+    }
+    let rejectApproval = true
+    await page.route('**/api/consent/pending/sample-chat', (route) => route.fulfill({ json: { requests: [request] } }))
+    await page.route('**/api/consent/sample-request/approve-all', (route) => {
+      expect(route.request().method()).toBe('POST')
+      if (rejectApproval) return route.fulfill({ status: 500, json: {} })
+      return route.fulfill({ json: { requestIds: [request.id] } })
+    })
     await page.setViewportSize({ width, height: 800 })
-    await page.goto(compact ? '/?compact' : '/', { waitUntil: 'domcontentloaded' })
+    const fixture = '/src/e2e-fixtures/index.html'
+    await page.goto(width === 390 ? `${fixture}?compact` : fixture, { waitUntil: 'domcontentloaded' })
     await page.evaluate(() => import('/src/e2e-fixtures/composer-approval.tsx'))
-    const history = page.getByRole('button', { name: 'History', exact: true })
-    const approval = page.getByRole('button', { name: 'Auto-approved. Clear approve all' })
-    await expect(history).toBeVisible()
-    await expect(approval).toBeVisible()
-    const historyBox = await history.boundingBox()
-    const approvalBox = await approval.boundingBox()
-    expect(Math.abs(approvalBox!.y + approvalBox!.height / 2 - historyBox!.y - historyBox!.height / 2)).toBeLessThan(2)
-    expect(approvalBox!.x).toBeGreaterThanOrEqual(historyBox!.x + historyBox!.width)
-    expect(approvalBox!.x - historyBox!.x - historyBox!.width).toBeLessThan(12)
-    await expect(approval.locator('svg')).toBeVisible()
-    if (!compact) await expect(approval).toHaveText('Auto-approved')
-    await page.screenshot({ path: test.info().outputPath('composer-approval.png') })
-    await approval.click()
-    await expect(approval).toHaveCount(0)
-    await expect(history).toBeVisible()
+    const approveAll = page.getByRole('button', { name: 'Approve all and switch to Full access' })
+    const supervised = page.getByRole('button', { name: 'Runtime: Supervised' })
+    await expect(supervised).toBeVisible()
+    await approveAll.click()
+    await expect(approveAll).toBeEnabled()
+    await expect(supervised).toBeVisible()
+    rejectApproval = false
+    await approveAll.click()
+    await expect(approveAll).toHaveCount(0)
+    const fullAccess = page.getByRole('button', { name: 'Runtime: Full access' })
+    await expect(fullAccess).toBeVisible()
+    await expect(page.getByRole('button', { name: /Auto-approved/ })).toHaveCount(0)
+    if (width === 1280) await page.locator('main').screenshot({ path: path.join(shots, 'composer-full-access.png') })
+    await fullAccess.click()
+    await expect(page.getByRole('menuitem', { name: /Supervised/ })).toBeVisible()
+    await page.getByRole('menuitem', { name: /Supervised/ }).click()
+    await expect(supervised).toBeVisible()
   })
 }
