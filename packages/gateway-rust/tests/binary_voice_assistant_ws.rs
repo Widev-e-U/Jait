@@ -480,6 +480,12 @@ async fn voice_assistant_relays_realtime_frames_with_the_owners_settings() {
         json!({"type": "announce", "text": "Build finished"}),
     )
     .await;
+    // Observe the next browser frame upstream before completing the response.
+    send(&mut client, json!({"type": "audio", "data": "AAA="})).await;
+    assert_eq!(
+        next_json(&mut upstream).await,
+        json!({"type": "input_audio_buffer.append", "audio": "AAA="})
+    );
     send(&mut upstream, json!({"type": "response.done"})).await;
     let announcement = next_json(&mut upstream).await;
     assert_eq!(

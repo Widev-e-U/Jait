@@ -39,17 +39,24 @@ test('inventory does not turn path references into tested parity claims', () => 
   assert.ok(inventory.clientCandidates.every((candidate) => !('status' in candidate)));
 });
 
-test('store and scoped pull request routes retain their incomplete or fail-closed status', () => {
+test('store routes cite native binary tests', () => {
   const { http } = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
-  for (const [prefix, expected] of [['/api/store/', 5], ['/api/repos/:id/pull-requests', 8]]) {
-    const routes = http.filter((route) => route.path.startsWith(prefix));
-    assert.equal(routes.length, expected, prefix);
-    for (const route of routes) {
-      const partialRead = prefix.includes('pull-requests') && route.method === 'GET';
-      assert.equal(route.status, partialRead ? 'mounted-incomplete' : 'mounted-fail-closed', route.path);
-      assert.equal(route.rustStatus, 'missing', route.path);
-      assert.deepEqual(route.binaryTests, []);
-    }
+  const routes = http.filter((route) => route.path.startsWith('/api/store/'));
+  assert.equal(routes.length, 5);
+  for (const route of routes) {
+    assert.equal(route.rustStatus, 'native-tested', route.path);
+    assert.ok(route.binaryTests.some((entry) => entry.file === 'tests/binary_store_routes.rs'), route.path);
+  }
+});
+
+test('scoped pull request routes retain their incomplete or fail-closed status', () => {
+  const { http } = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
+  const routes = http.filter((route) => route.path.startsWith('/api/repos/:id/pull-requests'));
+  assert.equal(routes.length, 8);
+  for (const route of routes) {
+    assert.equal(route.status, route.method === 'GET' ? 'mounted-incomplete' : 'mounted-fail-closed', route.path);
+    assert.equal(route.rustStatus, 'missing', route.path);
+    assert.deepEqual(route.binaryTests, []);
   }
 });
 
