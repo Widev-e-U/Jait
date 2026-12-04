@@ -12,6 +12,8 @@ const RUN_COLUMNS: &str = "id, plan_id, title, status, paused, max_workers, erro
 
 #[derive(Deserialize)]
 struct Definition {
+    #[serde(rename = "originSessionId")]
+    origin_session_id: Option<String>,
     order: Vec<String>,
     tasks: Vec<TaskDefinition>,
 }
@@ -24,6 +26,79 @@ struct TaskDefinition {
     depends_on: Vec<String>,
     claims: Claims,
     max_attempts: u32,
+    worker: Option<StoredWorker>,
+    tools: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
+enum StoredWorker {
+    Jait {
+        model: Option<String>,
+    },
+    Acp {
+        provider_id: String,
+    },
+    Agent {
+        agent_id: String,
+        name: Option<String>,
+        base: Option<Box<StoredWorker>>,
+    },
+    #[serde(other)]
+    None,
+}
+
+impl StoredWorker {
+    fn label(&self) -> String {
+        match self {
+            Self::Jait { model: Some(model) } if !model.is_empty() => format!("jait:{model}"),
+            Self::Jait { .. } => "jait".into(),
+            Self::Acp { provider_id } => format!("acp:{provider_id}"),
+            Self::Agent { agent_id, name, .. } => {
+                format!("agent:{}", name.as_deref().unwrap_or(agent_id))
+            }
+            Self::None => "none".into(),
+        }
+    }
+}
+
+impl TaskDefinition {
+    fn projected_tools(&self) -> Vec<&str> {
+        if let Some(tools) = &self.tools {
+            return tools.iter().map(String::as_str).collect();
+        }
+        // Older Node runs stored neither the worker nor its default file tools.
+        let worker = match &self.worker {
+            Some(StoredWorker::Agent {
+                base: Some(base), ..
+            }) => Some(base.as_ref()),
+            worker => worker.as_ref(),
+        };
+        if !matches!(worker, None | Some(StoredWorker::Jait { .. })) {
+            return vec![];
+        }
+        if self
+            .claims
+            .writes
+            .iter()
+            .any(|key| !key.starts_with("name:"))
+        {
+            return vec!["file.read", "file.list", "file.write", "file.patch"];
+        }
+        if self
+            .claims
+            .reads
+            .iter()
+            .any(|key| !key.starts_with("name:"))
+        {
+            return vec!["file.read", "file.list"];
+        }
+        vec![]
+    }
 }
 
 #[derive(Deserialize)]
@@ -669,7 +744,12 @@ impl PlanRunStore<'_> {
                 Box::new(error),
             )
         })?;
-        let tasks = self.tasks(&id, definition)?;
+        let integration_branch = definition
+            .tasks
+            .iter()
+            .any(|task| !task.claims.reads.is_empty() || !task.claims.writes.is_empty())
+            .then(|| format!("jait/wf/{id}/integration"));
+        let tasks = self.tasks(&id, &definition)?;
         Ok(json!({
             "id": id,
             "planId": row.get::<_, Option<String>>("plan_id")?,
@@ -685,11 +765,13 @@ impl PlanRunStore<'_> {
             // A native workflow owner must supply live approvals. A chat
             // session with the same string ID does not grant access.
             "pendingApprovals": [],
+            "originSessionId": definition.origin_session_id,
+            "integrationBranch": integration_branch,
             "tasks": tasks,
         }))
     }
 
-    fn tasks(&self, run: &str, definition: Definition) -> rusqlite::Result<Vec<Value>> {
+    fn tasks(&self, run: &str, definition: &Definition) -> rusqlite::Result<Vec<Value>> {
         let by_id: HashMap<_, _> = definition
             .tasks
             .iter()
@@ -717,6 +799,8 @@ impl PlanRunStore<'_> {
                     "writes": task.claims.writes,
                     "protects": task.claims.protects.as_deref().unwrap_or_default(),
                 },
+                "workerLabel": task.worker.as_ref().map_or_else(|| "jait".into(), StoredWorker::label),
+                "tools": task.projected_tools(),
                 "attemptCount": row.get::<_, i64>("attempt_count")?,
                 "maxAttempts": task.max_attempts,
                 "currentAttemptId": row.get::<_, Option<String>>("current_attempt_id")?,

@@ -381,12 +381,18 @@ async fn persisted_plan_runs_and_attempts_are_projected_for_the_owner() {
             row.get(0)
         })
         .unwrap();
-    let definition = json!({"order":["second","first"],"tasks":[
+    let definition = json!({"originSessionId":"source-chat","order":["second","first","saved-agent","acp","named-resource"],"tasks":[
         {"id":"first","title":"First","dependsOn":["second"],"claims":{"reads":["notes.txt"],"writes":[],"protects":["notes.txt"]},"maxAttempts":2},
-        {"id":"second","title":"Second","dependsOn":[],"claims":{"reads":[],"writes":["src"]},"maxAttempts":1}
+        {"id":"second","title":"Second","dependsOn":[],"claims":{"reads":[],"writes":["src"]},"maxAttempts":1},
+        {"id":"saved-agent","title":"Saved agent","dependsOn":[],"claims":{"reads":[],"writes":["src"]},"maxAttempts":1,
+         "worker":{"kind":"agent","agentId":"agent-1","name":"Reviewer","base":{"kind":"jait"}},"tools":["file.list"]},
+        {"id":"acp","title":"ACP worker","dependsOn":[],"claims":{"reads":[],"writes":["src"]},"maxAttempts":1,
+         "worker":{"kind":"acp","providerId":"fixture-provider"}},
+        {"id":"named-resource","title":"Named resource","dependsOn":[],"claims":{"reads":["name:issue-tracker"],"writes":[]},"maxAttempts":1,
+         "worker":{"kind":"jait","model":"fixture-model"}}
     ]});
     db.execute("INSERT INTO orchestration_runs (id, plan_id, user_id, title, status, paused, max_workers, definition, created_at, updated_at) VALUES ('run', 'source-plan', ?1, 'Saved run', 'failed', 1, 3, ?2, '2026-01-01', '2026-01-02')", rusqlite::params![owner_id, definition.to_string()]).unwrap();
-    db.execute("INSERT INTO orchestration_task_runs (run_id, task_id, state, attempt_count, result, updated_at) VALUES ('run', 'first', 'failed', 2, 'invalid json', '2026-01-02'), ('run', 'second', 'passed', 1, NULL, '2026-01-02')", []).unwrap();
+    db.execute("INSERT INTO orchestration_task_runs (run_id, task_id, state, attempt_count, result, updated_at) VALUES ('run', 'first', 'failed', 2, 'invalid json', '2026-01-02'), ('run', 'second', 'passed', 1, NULL, '2026-01-02'), ('run', 'saved-agent', 'passed', 1, NULL, '2026-01-02'), ('run', 'acp', 'passed', 1, NULL, '2026-01-02'), ('run', 'named-resource', 'passed', 1, NULL, '2026-01-02')", []).unwrap();
     db.execute("INSERT INTO orchestration_attempts (id, run_id, task_id, attempt_no, state, outcome, started_at) VALUES ('try-two', 'run', 'first', 2, 'failed', ?1, '2026-01-02'), ('try-one', 'run', 'first', 1, 'interrupted', NULL, '2026-01-01')", [r#"{"report":{"summary":"Attempt report"},"verification":[{"passed":false}]}"#]).unwrap();
     drop(db);
 
@@ -422,7 +428,28 @@ async fn persisted_plan_runs_and_attempts_are_projected_for_the_owner() {
     assert_eq!(view["planId"], "source-plan");
     assert_eq!(view["paused"], true);
     assert_eq!(view["workerSessionId"], "workflow:run");
+    assert_eq!(view["originSessionId"], "source-chat");
+    assert_eq!(view["integrationBranch"], "jait/wf/run/integration");
     assert_eq!(view["pendingApprovals"], json!([]));
+    let worker_and_tools: Vec<_> = view["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| json!([task["workerLabel"], task["tools"]]))
+        .collect();
+    assert_eq!(
+        worker_and_tools,
+        vec![
+            json!([
+                "jait",
+                ["file.read", "file.list", "file.write", "file.patch"]
+            ]),
+            json!(["jait", ["file.read", "file.list"]]),
+            json!(["agent:Reviewer", ["file.list"]]),
+            json!(["acp:fixture-provider", []]),
+            json!(["jait:fixture-model", []]),
+        ]
+    );
     assert_eq!(view["tasks"][0]["taskId"], "second");
     assert_eq!(view["tasks"][0]["resources"]["protects"], json!([]));
     assert_eq!(
@@ -1221,6 +1248,10 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     let (status, run) = call(M::POST, held.clone(), &owner, Some(json!({"maxWorkers":1}))).await;
     assert_eq!(status, 201, "{run}");
     assert_eq!(run["run"]["maxWorkers"], 1);
+    assert_eq!(run["run"].get("originSessionId"), Some(&Value::Null));
+    assert_eq!(run["run"].get("integrationBranch"), Some(&Value::Null));
+    assert_eq!(run["run"]["tasks"][0]["workerLabel"], "jait");
+    assert_eq!(run["run"]["tasks"][0]["tools"], json!([]));
     let held_run = format!("/api/plan-runs/{}", run["run"]["id"].as_str().unwrap());
     let first = tokio::time::timeout(Duration::from_secs(5), received.recv())
         .await
