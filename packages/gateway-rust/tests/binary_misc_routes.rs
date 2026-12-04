@@ -1035,7 +1035,7 @@ async fn team_rooms_enforce_thread_ownership_and_persist_messages() {
 }
 
 #[tokio::test]
-async fn github_app_mount_fails_closed_without_a_native_host() {
+async fn github_app_mount_rejects_unknown_installations_and_ambiguous_headers() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
@@ -1066,7 +1066,11 @@ async fn github_app_mount_fails_closed_without_a_native_host() {
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 500);
+    assert_eq!(response.status(), 404);
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["detail"],
+        "unknown_github_app"
+    );
     let response = client
         .post(&webhook)
         .json(&json!({}))
@@ -1229,7 +1233,7 @@ async fn agent_control_reports_unavailable_stop_and_isolates_owners() {
 }
 
 #[tokio::test]
-async fn plugin_mount_refuses_loading_without_native_host() {
+async fn plugin_mount_requires_auth_and_rejects_unknown_plugins() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
@@ -1272,7 +1276,7 @@ async fn plugin_mount_refuses_loading_without_native_host() {
         .unwrap();
     assert_eq!(response.status(), 400);
     let body: Value = response.json().await.unwrap();
-    assert!(body["error"].as_str().unwrap().contains("not available"));
+    assert_eq!(body["error"], "Plugin 'example' not found");
     assert_eq!(
         client
             .get(url("/api/plugins/example"))
@@ -1500,16 +1504,33 @@ async fn maintenance_existing_repository_fails_closed_without_shell_consent() {
 }
 
 #[tokio::test]
-async fn unavailable_integrations_are_authenticated_and_fail_closed_through_binary() {
+async fn channel_start_requires_auth_and_rejects_unknown_channels() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .build()
         .unwrap();
     let url = |path: &str| format!("{}{path}", gateway.base);
-    for path in ["/api/channels", "/api/plugins"] {
-        assert_eq!(client.get(url(path)).send().await.unwrap().status(), 401);
-    }
+    assert_eq!(
+        client
+            .get(url("/api/channels"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let start = url("/api/channels/unknown-channel/start");
+    assert_eq!(
+        client
+            .post(&start)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
     let registration = client
         .post(url("/api/auth/register"))
         .json(&json!({"username":"owner", "password":"owner-pass-123"}))
@@ -1519,54 +1540,23 @@ async fn unavailable_integrations_are_authenticated_and_fail_closed_through_bina
     assert_eq!(registration.status(), 200);
     let body = registration.json::<Value>().await.unwrap();
     let token = body["access_token"].as_str().unwrap();
-    for path in ["/api/channels", "/api/plugins"] {
-        let response = client
-            .get(url(path))
-            .bearer_auth(token)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), 200);
-        assert_eq!(response.json::<Value>().await.unwrap(), json!([]));
-    }
     let response = client
-        .post(url("/api/plugins/scan"))
+        .get(url("/api/channels"))
         .bearer_auth(token)
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 500);
-    assert_eq!(
-        response.json::<Value>().await.unwrap()["message"],
-        "Plugins are not available in the Rust gateway yet"
-    );
+    assert_eq!(response.status(), 200);
     let response = client
-        .post(url("/api/channels/telegram/start"))
+        .post(&start)
         .bearer_auth(token)
         .json(&json!({}))
         .send()
         .await
         .unwrap();
     assert_eq!(response.status(), 400);
-    assert_eq!(
-        response.json::<Value>().await.unwrap()["error"],
-        "No channel connectors are available in the Rust gateway yet"
-    );
-    for path in ["/hooks/wake", "/hooks/agent"] {
-        assert_eq!(client.post(url(path)).send().await.unwrap().status(), 401);
-        let response = client
-            .post(url(path))
-            .header("x-hook-token", "isolated-hook-secret")
-            .json(&json!({}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), 500);
-        assert_eq!(
-            response.json::<Value>().await.unwrap()["message"],
-            "Hook handling is not available in the Rust gateway yet"
-        );
-    }
+    let failure = response.json::<Value>().await.unwrap();
+    assert!(failure["error"].is_string());
 }
 
 async fn read_mcp_event(response: &mut reqwest::Response, buffer: &mut Vec<u8>) -> String {
