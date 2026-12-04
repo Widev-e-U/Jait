@@ -188,6 +188,16 @@ pub async fn fetch_ollama_usage_from(
     api_key: Option<&str>,
     timeout_ms: u64,
 ) -> Result<Value, OllamaAuthError> {
+    request_ollama_usage(transport, base, api_key, timeout_ms, false).await
+}
+
+async fn request_ollama_usage(
+    transport: &dyn OllamaAuthTransport,
+    base: &str,
+    api_key: Option<&str>,
+    timeout_ms: u64,
+    reject_redirects: bool,
+) -> Result<Value, OllamaAuthError> {
     let response = transport
         .send(OllamaAuthRequest {
             url: format!("{}/api/usage", base_url(base)),
@@ -196,7 +206,7 @@ pub async fn fetch_ollama_usage_from(
                 .filter(|v| !v.is_empty())
                 .map(|v| format!("Bearer {v}")),
             accept: None,
-            reject_redirects: false,
+            reject_redirects,
             timeout_ms,
         })
         .await?;
@@ -221,6 +231,16 @@ pub async fn fetch_ollama_usage(
 ) -> Result<Value, OllamaAuthError> {
     fetch_ollama_usage_from(transport, "https://ollama.com", Some(api_key), timeout_ms).await
 }
+/// Validate a draft key at the fixed Ollama Cloud origin before it may be stored.
+pub async fn verify_ollama_usage_key(
+    transport: &dyn OllamaAuthTransport,
+    api_key: &str,
+) -> Result<(), OllamaAuthError> {
+    request_ollama_usage(transport, "https://ollama.com", Some(api_key), 10_000, true)
+        .await
+        .map(|_| ())
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct OllamaAccountProbe {
     pub reachable: bool,

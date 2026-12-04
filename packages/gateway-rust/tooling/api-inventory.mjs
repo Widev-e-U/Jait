@@ -300,8 +300,6 @@ const FAIL_CLOSED_ROUTES = new Set([
   // status and config update keep their unsupported defaults (501/400/503), so no sign-in flow works natively.
   'GET /api/providers/{}/auth/status', 'POST /api/providers/{}/auth/login', 'POST /api/providers/{}/auth/login/input',
   'POST /api/providers/{}/auth/logout', 'POST /api/providers/{}/update',
-  // The Ollama Cloud usage probe is not ported, so a submitted key is never accepted.
-  'POST /api/provider-usage/ollama/api-key',
 ]);
 // Mounted endpoints with a working subset and missing production collaborators. An empty
 // success is not evidence that the omitted backend has no data. Keys use normalized paths.
@@ -319,8 +317,6 @@ const INCOMPLETE_ROUTES = new Set([
   // session_retry_tool). Their success paths do not exist, so a 404 test is not evidence of the feature.
   'GET /api/sessions/{}/plan', 'POST /api/sessions/{}/plan/reject', 'POST /api/sessions/{}/plan/execute',
   'POST /api/sessions/{}/retry-tool',
-  // Clearing the stored Ollama session works; accepting a new one needs the unported Ollama Cloud probe.
-  'POST /api/provider-usage/ollama/session',
 ]);
 
 // --- Rust routes (axum) ---

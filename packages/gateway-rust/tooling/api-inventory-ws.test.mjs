@@ -125,7 +125,17 @@ test('the voice-assistant socket frames are read from the service in both direct
   for (const type of ['audio', 'status', 'transcript', 'tool_call', 'audio.done', 'audio.interrupt', 'session.started', 'error']) {
     assert.ok(frames.emitted.includes(type), `emitted ${type}`);
   }
-  assert.deepEqual([...frames.handled].sort(), ['announce', 'audio', 'audio.truncate', 'commit', 'initial_text', 'interrupt', 'stop', 'wake_idle']);
+  for (const type of ['announce', 'audio', 'audio.truncate', 'commit', 'initial_text', 'interrupt', 'stop']) {
+    assert.ok(frames.handled.includes(type), `handled ${type}`);
+  }
+});
+
+test('new voice switch cases become inbound candidates', () => {
+  const source = 'switch (msg.type) { case "wake_idle": { break; } case "stop": break; }';
+  const rows = websocketInventory('', [{ path: 'voice-assistant/service.ts', text: source }], { ws: '', all: '' });
+  const wakeIdle = rows.find((entry) => entry.type === 'wake_idle');
+  assert.equal(wakeIdle?.direction, 'client-to-server-candidate');
+  assert.equal(wakeIdle.rustReference, false);
 });
 
 test('a voice-assistant send without a literal type fails closed', () => {
@@ -172,11 +182,11 @@ test('a client literal the gateway already has in its direction is not a client-
 test('the generated inventory lists the voice, relay and client frames, and no DOM, UI or IPC names', () => {
   const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   const has = (direction, type) => inventory.ws.some((entry) => entry.direction === direction && entry.type === type);
-  assert.ok(has('client-to-server-candidate', 'initial_text'));
-  assert.ok(has('client-to-server-candidate', 'stop'));
-  const wakeIdle = inventory.ws.find((entry) => entry.type === 'wake_idle');
-  assert.equal(wakeIdle?.direction, 'client-to-server-candidate');
-  assert.equal(wakeIdle.rustStatus, 'missing');
+  const voiceSource = readFileSync(join(here, '..', '..', 'gateway', 'src', 'voice-assistant', 'service.ts'), 'utf8');
+  const { handled } = voiceSocketFrames(voiceSource);
+  for (const type of handled) {
+    assert.ok(has('client-to-server-candidate', type), type);
+  }
   assert.ok(has('server-to-client-candidate', 'tool_call'));
   assert.ok(has('server-to-client-candidate', 'screen-share:offer'));
   for (const type of ['keydown', 'dir', 'directory', 'done', 'token', 'terminal.exit-from-child']) {

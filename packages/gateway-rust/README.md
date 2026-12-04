@@ -635,9 +635,12 @@ mounted them with no probe backend at all (503 `Probing is unavailable`). Both n
   its catalogue is public; the model it names must exist in that catalogue.
 - Redirects are followed at most five times and the key is dropped when the target is another origin. A catalogue
   larger than 8 MiB is refused. Both are asserted in `tests/provider_probes.rs` (14 tests against local endpoints).
-- Differences. A rejected OpenCode Go key reads `Could not reach the service. (LLM request failed (401))`; the
-  reference quotes the upstream message. The Ollama Cloud usage verification (`/api/provider-usage/ollama/*`) is not
-  ported, so a submitted API key or session is never accepted (clearing the stored session still works).
+- A rejected OpenCode Go key reads `Could not reach the service. (LLM request failed (401))`; the
+  reference quotes the upstream message.
+- Ollama Cloud credential routes verify browser sessions via `/settings` and API keys via `/api/usage` on
+  `https://ollama.com` before writing the corresponding settings key. Both refuse redirects. An explicit
+  `null` clears the browser session. Tests cover validation, clearing and fixture responses. Successful
+  credential saves against the live provider and dashboard quota refresh remain open.
 
 `tests/binary_providers_routes.rs` drives both routes through the spawned binary against a local catalogue server: the
 draft, then saved settings, then the gateway environment; every backend shape above; and a check that no key appears in
@@ -660,7 +663,8 @@ binary cannot succeed at them, so they are now `mounted-fail-closed` or `mounted
 - Plan mode and retry: `GET /api/sessions/:id/plan`, `POST .../plan/execute`, `POST .../plan/reject` and
   `POST .../retry-tool`. A session can never hold a pending plan or a retryable call, so they only answer their 404.
   `GET .../plan` had been mapped to a test that asserts exactly that 404; the mapping is removed.
-- Ollama usage: `POST /api/provider-usage/ollama/api-key` (fail-closed) and `.../session` (incomplete).
+- Ollama usage was classified here before credential verification was wired. The ledger still lacks
+  composed success-path evidence for the API-key and browser-session routes.
 
 ## Git local routes through the composed binary, and a patch-diff fix — 2026-11-19
 

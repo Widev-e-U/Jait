@@ -9,6 +9,7 @@
 
 use std::{
     error::Error as _,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -21,6 +22,8 @@ use crate::{
     services::{
         jait_llm::{ResolvedJaitLlmConfig, call_jait_llm_completion},
         jait_models::JaitBackend,
+        ollama_device_auth::{OllamaAuthTransport, ReqwestOllamaAuthTransport},
+        provider_quota_fetchers::verify_ollama_usage_key,
         subscription_usage_fetchers::{
             UsageTransport, fetch_ollama_settings_usage, native_transport,
         },
@@ -154,6 +157,7 @@ fn backend_failure(probe: &BackendProbe, started: Instant, error: String) -> Val
 pub struct HttpProviderProbes {
     client: reqwest::Client,
     usage_transport: UsageTransport,
+    ollama_auth_transport: Arc<dyn OllamaAuthTransport>,
     timeout: Duration,
     omniroute_base_url: String,
     omniroute_api_key: String,
@@ -184,6 +188,10 @@ impl HttpProviderProbes {
         Ok(Self {
             client,
             usage_transport: native_transport()?,
+            ollama_auth_transport: Arc::new(
+                ReqwestOllamaAuthTransport::new()
+                    .map_err(|error| format!("Ollama probe client failed to start: {error}"))?,
+            ),
             timeout,
             omniroute_base_url,
             omniroute_api_key,
@@ -369,6 +377,16 @@ impl ProviderProbes for HttpProviderProbes {
         })
     }
 
+    fn verify_ollama_api_key(&self, api_key: &str) -> BoxFuture<'static, Result<(), String>> {
+        let transport = self.ollama_auth_transport.clone();
+        let api_key = api_key.to_owned();
+        Box::pin(async move {
+            verify_ollama_usage_key(transport.as_ref(), &api_key)
+                .await
+                .map_err(|error| error.to_string())
+        })
+    }
+
     fn omniroute_defaults(&self) -> (String, String) {
         (
             self.omniroute_base_url.clone(),
@@ -418,11 +436,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ollama_api_key_verification_requires_valid_usage_from_the_fixed_origin() {
+        use crate::services::ollama_device_auth::{
+            OllamaAuthError, OllamaAuthRequest, OllamaAuthResponse,
+        };
+
+        struct QuotaFixture;
+        impl OllamaAuthTransport for QuotaFixture {
+            fn send(
+                &self,
+                request: OllamaAuthRequest,
+            ) -> BoxFuture<'_, Result<OllamaAuthResponse, OllamaAuthError>> {
+                Box::pin(async move {
+                    assert_eq!(request.url, "https://ollama.com/api/usage");
+                    assert_eq!(request.method, "GET");
+                    assert_eq!(request.timeout_ms, 10_000);
+                    assert!(request.reject_redirects);
+                    let (status, body) = match request.authorization.as_deref() {
+                        Some("Bearer accepted") => (
+                            200,
+                            json!({"limits": {"session": {"usage": 0.1, "models": []}}}),
+                        ),
+                        Some("Bearer invalid-response") => (200, json!({"limits": {}})),
+                        Some("Bearer rejected") => (403, Value::Null),
+                        _ => panic!("expected a fixture credential"),
+                    };
+                    Ok(OllamaAuthResponse {
+                        status,
+                        body: Ok(body),
+                    })
+                })
+            }
+        }
+
+        let mut probes =
+            HttpProviderProbes::new(Duration::from_secs(1), String::new(), String::new()).unwrap();
+        probes.ollama_auth_transport = Arc::new(QuotaFixture);
+        assert_eq!(probes.verify_ollama_api_key("accepted").await, Ok(()));
+        assert!(
+            probes
+                .verify_ollama_api_key("invalid-response")
+                .await
+                .is_err()
+        );
+        assert!(probes.verify_ollama_api_key("rejected").await.is_err());
+    }
+
+    #[tokio::test]
     async fn ollama_session_verification_requires_usage_meters() {
         use crate::services::subscription_usage_fetchers::{
             EXPIRED_SESSION, Redirect, UsageResponse,
         };
-        use std::sync::Arc;
 
         let mut probes =
             HttpProviderProbes::new(Duration::from_secs(1), String::new(), String::new()).unwrap();
