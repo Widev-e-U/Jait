@@ -6,9 +6,6 @@
 //! latency and a sample of model ids. An unhealthy endpoint is data (`ok: false` plus the reason),
 //! never an error status, because the settings page renders `error` verbatim. The route has already
 //! refused every URL that is not http(s) without credentials.
-//!
-//! Not ported here: the Ollama Cloud usage verification (`verify_ollama_*`), which keeps failing
-//! closed through the trait defaults.
 
 use std::{
     error::Error as _,
@@ -24,6 +21,9 @@ use crate::{
     services::{
         jait_llm::{ResolvedJaitLlmConfig, call_jait_llm_completion},
         jait_models::JaitBackend,
+        subscription_usage_fetchers::{
+            UsageTransport, fetch_ollama_settings_usage, native_transport,
+        },
     },
 };
 
@@ -153,6 +153,7 @@ fn backend_failure(probe: &BackendProbe, started: Instant, error: String) -> Val
 #[derive(Clone)]
 pub struct HttpProviderProbes {
     client: reqwest::Client,
+    usage_transport: UsageTransport,
     timeout: Duration,
     omniroute_base_url: String,
     omniroute_api_key: String,
@@ -182,6 +183,7 @@ impl HttpProviderProbes {
             .map_err(|error| format!("Provider probe client failed to start: {error}"))?;
         Ok(Self {
             client,
+            usage_transport: native_transport()?,
             timeout,
             omniroute_base_url,
             omniroute_api_key,
@@ -357,10 +359,13 @@ impl Refusal {
 }
 
 impl ProviderProbes for HttpProviderProbes {
-    /// Ollama Cloud usage verification is not ported, so a session is never accepted.
-    fn verify_ollama_session(&self, _session: &str) -> BoxFuture<'static, Result<(), String>> {
-        Box::pin(async {
-            Err("Could not verify this session. Your saved session has not changed.".into())
+    fn verify_ollama_session(&self, session: &str) -> BoxFuture<'static, Result<(), String>> {
+        let transport = self.usage_transport.clone();
+        let session = session.to_owned();
+        Box::pin(async move {
+            fetch_ollama_settings_usage(&transport, &session)
+                .await
+                .map(|_| ())
         })
     }
 
@@ -409,6 +414,42 @@ mod tests {
                 "http://router.internal:20128/v1".to_owned(),
                 "configured-key".to_owned()
             )
+        );
+    }
+
+    #[tokio::test]
+    async fn ollama_session_verification_requires_usage_meters() {
+        use crate::services::subscription_usage_fetchers::{
+            EXPIRED_SESSION, Redirect, UsageResponse,
+        };
+        use std::sync::Arc;
+
+        let mut probes =
+            HttpProviderProbes::new(Duration::from_secs(1), String::new(), String::new()).unwrap();
+        probes.usage_transport = Arc::new(|request| {
+            Box::pin(async move {
+                assert_eq!(request.url, "https://ollama.com/settings");
+                assert_eq!(request.redirect, Redirect::Manual);
+                assert_eq!(request.headers[0].0, "Cookie");
+                if request.headers[0].1 == "__Secure-session=valid" {
+                    let html = concat!(
+                        "<div data-usage-meter><div data-usage-track aria-label='Session usage: 20%'></div></div>",
+                        "<div data-usage-meter><div data-usage-track aria-label='Weekly usage: 35%'></div></div>",
+                    );
+                    Ok(UsageResponse::with_chunks(
+                        200,
+                        vec![html.as_bytes().to_vec()],
+                    ))
+                } else {
+                    assert_eq!(request.headers[0].1, "__Secure-session=expired");
+                    Ok(UsageResponse::with_chunks(303, Vec::new()))
+                }
+            })
+        });
+        assert_eq!(probes.verify_ollama_session("valid").await, Ok(()));
+        assert_eq!(
+            probes.verify_ollama_session("expired").await,
+            Err(EXPIRED_SESSION.to_owned())
         );
     }
 

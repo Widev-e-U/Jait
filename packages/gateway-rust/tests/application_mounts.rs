@@ -1919,6 +1919,26 @@ async fn provider_settings_persist_through_the_real_store() {
         .unwrap();
     assert_eq!(anon.status(), 401);
     let token = token(&client, &base).await;
+    for (payload, expected) in [
+        (serde_json::json!({}), "Enter an Ollama browser session."),
+        (
+            serde_json::json!({"session": "bad;cookie"}),
+            "Enter only the Ollama __Secure-session cookie value.",
+        ),
+    ] {
+        let response = client
+            .post(&url)
+            .bearer_auth(&token)
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 400);
+        assert_eq!(
+            response.json::<serde_json::Value>().await.unwrap()["error"],
+            expected
+        );
+    }
     let cleared = client
         .post(&url)
         .bearer_auth(&token)

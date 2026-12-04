@@ -44,6 +44,7 @@
 //! appear in a response or a log record.
 use crate::routes::auth::{self, AuthState};
 use crate::services::jait_models::{JaitBackend, normalize_jait_backend_base_url};
+use crate::services::subscription_usage_fetchers::normalize_ollama_session;
 use axum::{
     Router,
     body::Body,
@@ -350,11 +351,12 @@ pub trait SettingsStore: Send + Sync {
     fn api_keys(&self, _user: &str) -> BoxFuture<'static, Map<String, Value>> {
         Box::pin(async { Map::new() })
     }
-    /// TS `updateSettings(userId, { apiKeys })` -- merged, never wholesale replaced.
-    fn update_api_keys(
+    /// Change one credential while preserving unrelated settings.
+    fn update_api_key(
         &self,
         _user: &str,
-        _keys: Map<String, Value>,
+        _key: &'static str,
+        _value: Option<String>,
     ) -> BoxFuture<'static, Result<(), String>> {
         Box::pin(async { Err("Settings are unavailable".into()) })
     }
@@ -604,14 +606,11 @@ pub fn valid_ollama_api_key(api_key: Option<&Value>) -> Result<String, Response>
 /// `Ok(None)` clears the stored cookie, `Ok(Some(_))` stores it.
 pub fn valid_ollama_session(session: Option<&Value>) -> Result<Option<String>, Response> {
     match session {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(text)) => {
-            if text.len() > MAX_CREDENTIAL_INPUT {
-                return Err(fail(400, "Enter an Ollama browser session."));
-            }
-            Ok(Some(js_trim(text).to_string()))
-        }
-        Some(_) => Err(fail(400, "Enter an Ollama browser session.")),
+        Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => normalize_ollama_session(text)
+            .map(Some)
+            .map_err(|error| fail(400, error)),
+        _ => Err(fail(400, "Enter an Ollama browser session.")),
     }
 }
 
@@ -1040,16 +1039,10 @@ async fn ollama_session(
             return fail(400, redact_text(&error));
         }
     }
-    let mut keys = settings.api_keys(&user.id).await;
-    match session {
-        Some(session) => {
-            keys.insert("OLLAMA_SESSION_COOKIE".into(), Value::String(session));
-        }
-        None => {
-            keys.remove("OLLAMA_SESSION_COOKIE");
-        }
-    }
-    match settings.update_api_keys(&user.id, keys).await {
+    match settings
+        .update_api_key(&user.id, "OLLAMA_SESSION_COOKIE", session)
+        .await
+    {
         Ok(()) => ok_json(json!({ "ok": true })),
         Err(error) => fail(500, redact_text(&error)),
     }
@@ -1086,9 +1079,10 @@ async fn ollama_api_key(
             "Could not retrieve usage with this key. Check the key and connection, then try again. Your saved key has not changed.",
         );
     }
-    let mut keys = settings.api_keys(&user.id).await;
-    keys.insert("OLLAMA_API_KEY".into(), Value::String(key));
-    match settings.update_api_keys(&user.id, keys).await {
+    match settings
+        .update_api_key(&user.id, "OLLAMA_API_KEY", Some(key))
+        .await
+    {
         Ok(()) => ok_json(json!({ "ok": true })),
         Err(error) => fail(500, redact_text(&error)),
     }
@@ -1489,19 +1483,26 @@ impl SettingsStore for DbSettingsStore {
                 .unwrap_or_default()
         })
     }
-    fn update_api_keys(
+    fn update_api_key(
         &self,
         user: &str,
-        keys: Map<String, Value>,
+        key: &'static str,
+        value: Option<String>,
     ) -> BoxFuture<'static, Result<(), String>> {
         let (db, user) = (self.db.clone(), user.to_owned());
         Box::pin(async move {
-            let keys = keys
-                .into_iter()
-                .filter_map(|(key, value)| value.as_str().map(|v| (key, v.to_owned())))
-                .collect();
             db.run(move |db| {
-                crate::services::users::UserService::new(db).update_settings(
+                let users = crate::services::users::UserService::new(db);
+                let mut keys = users.get_settings(&user)?.api_keys;
+                match value {
+                    Some(value) => {
+                        keys.insert(key.to_owned(), value);
+                    }
+                    None => {
+                        keys.remove(key);
+                    }
+                }
+                users.update_settings(
                     &user,
                     crate::services::users::UserSettingsPatch {
                         api_keys: Some(keys),
@@ -1659,13 +1660,16 @@ mod tests {
 
     #[test]
     fn valid_ollama_session_clears_on_null() {
-        assert_eq!(valid_ollama_session(None).expect("absent clears"), None);
+        assert_eq!(
+            status(&valid_ollama_session(None).expect_err("missing session")),
+            400
+        );
         assert_eq!(
             valid_ollama_session(Some(&json!(null))).expect("null clears"),
             None
         );
         assert_eq!(
-            valid_ollama_session(Some(&json!(" cookie-value "))).expect("string"),
+            valid_ollama_session(Some(&json!(" __Secure-session=cookie-value "))).expect("string"),
             Some("cookie-value".to_string())
         );
         let response = valid_ollama_session(Some(&json!({"cookie": "x"}))).expect_err("object");
