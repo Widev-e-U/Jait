@@ -1,38 +1,81 @@
-use jait_gateway::config::GatewayConfig;
-use jait_gateway::runtime::application::{Application, ApplicationConfig};
-use std::time::Duration;
+use serde_json::Value;
+use std::{
+    io::{BufRead, BufReader},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    time::Duration,
+};
+
+struct Gateway {
+    child: Child,
+    directory: PathBuf,
+    base: String,
+}
+
+impl Gateway {
+    fn start() -> Self {
+        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/provider-models-tests")
+            .join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&directory).unwrap();
+        let directory = directory.canonicalize().unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+            .env_clear()
+            .env("HOME", &directory)
+            .env("JAIT_RUST_APPLICATION", "1")
+            .env("JAIT_RUST_PORT", "0")
+            .env("JAIT_RUST_PROJECT_ROOT", &directory)
+            .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
+            .env("JWT_SECRET", "isolated-repos-secret")
+            // Exercise the built-in catalogue without consulting host services.
+            .env("OLLAMA_URL", "")
+            .env("OMNIROUTE_BASE_URL", "")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Ok(value) = serde_json::from_str::<Value>(&line)
+                    && value["event"] == "gateway.ready"
+                {
+                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
+                    return;
+                }
+            }
+        });
+        let address = match rx.recv_timeout(Duration::from_secs(30)) {
+            Ok(address) => address,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("gateway failed to become ready: {error}");
+            }
+        };
+        assert!(address.starts_with("127.0.0.1:"));
+        Self {
+            child,
+            directory,
+            base: format!("http://{address}"),
+        }
+    }
+}
+
+impl Drop for Gateway {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
 
 #[tokio::test]
 async fn composed_provider_and_jobs_expose_builtin_models() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.jait/artifacts/provider-models-tests")
-        .join(uuid::Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&root).unwrap();
-    let app = Application::bind_with_settings_chat(
-        GatewayConfig {
-            address: "127.0.0.1:0".parse().unwrap(),
-            allow_non_loopback: false,
-        },
-        ApplicationConfig {
-            database_path: root.join("gateway.sqlite"),
-            project_root: root.clone(),
-            jwt_secret: "test-secret-at-least-32-bytes-long".into(),
-            cors_origin: String::new(),
-            web_root: None,
-            health: None,
-        },
-    )
-    .await
-    .unwrap();
-    let base = format!("http://{}", app.local_addr().unwrap());
-    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let task = tokio::spawn(async move {
-        app.serve(async {
-            let _ = stopped.await;
-        })
-        .await
-        .unwrap()
-    });
+    let gateway = Gateway::start();
+    let base = &gateway.base;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(60))
         .build()
@@ -76,7 +119,4 @@ async fn composed_provider_and_jobs_expose_builtin_models() {
         jobs["providers"]["jait"]["models"].as_array().unwrap(),
         &provider_ids
     );
-    let _ = stop.send(());
-    task.await.unwrap();
-    std::fs::remove_dir_all(root).unwrap();
 }

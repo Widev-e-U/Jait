@@ -72,19 +72,21 @@ await (async()=>{
     const schemas = getVoiceToolSchemas(registry);
     const names = schemas.map((s) => s.name);
 
+    __jait_capture(0, names.filter((name) => !/^[a-zA-Z0-9_-]+$/.test(name)));
+
     // Built-in voice tools present
-    __jait_capture(0, (names));
     __jait_capture(1, (names));
     __jait_capture(2, (names));
     __jait_capture(3, (names));
     __jait_capture(4, (names));
+    __jait_capture(5, (names));
 
     // Registry tools present (non-external)
-    __jait_capture(5, (names));
     __jait_capture(6, (names));
+    __jait_capture(7, (names));
 
     // External tier excluded
-    __jait_capture(7, (names));
+    __jait_capture(8, (names));
   
 })();
 

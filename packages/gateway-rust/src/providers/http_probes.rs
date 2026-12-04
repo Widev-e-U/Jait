@@ -6,8 +6,6 @@
 //! latency and a sample of model ids. An unhealthy endpoint is data (`ok: false` plus the reason),
 //! never an error status, because the settings page renders `error` verbatim. The route has already
 //! refused every URL that is not http(s) without credentials.
-//!
-//! Ollama browser-session verification uses the shared subscription usage transport.
 
 use std::{
     error::Error as _,
@@ -24,8 +22,8 @@ use crate::{
     services::{
         jait_llm::{ResolvedJaitLlmConfig, call_jait_llm_completion},
         jait_models::JaitBackend,
-        ollama_device_auth::ReqwestOllamaAuthTransport,
-        provider_quota_fetchers::fetch_ollama_usage,
+        ollama_device_auth::{OllamaAuthTransport, ReqwestOllamaAuthTransport},
+        provider_quota_fetchers::verify_ollama_usage_key,
         subscription_usage_fetchers::{
             UsageTransport, fetch_ollama_settings_usage, native_transport,
         },
@@ -34,7 +32,6 @@ use crate::{
 
 /// `OMNIROUTE_PROBE_TIMEOUT_MS`.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
-const OLLAMA_USAGE_TIMEOUT_MS: u64 = 10_000;
 /// A model catalogue is a few hundred KiB at most; anything larger is not one.
 const MAX_CATALOGUE_BYTES: usize = 8 * 1024 * 1024;
 /// Redirects are followed like `fetch` does; the client drops `Authorization` across hosts.
@@ -160,7 +157,7 @@ fn backend_failure(probe: &BackendProbe, started: Instant, error: String) -> Val
 pub struct HttpProviderProbes {
     client: reqwest::Client,
     usage_transport: UsageTransport,
-    ollama_auth_transport: Arc<ReqwestOllamaAuthTransport>,
+    ollama_auth_transport: Arc<dyn OllamaAuthTransport>,
     timeout: Duration,
     omniroute_base_url: String,
     omniroute_api_key: String,
@@ -192,7 +189,8 @@ impl HttpProviderProbes {
             client,
             usage_transport: native_transport()?,
             ollama_auth_transport: Arc::new(
-                ReqwestOllamaAuthTransport::new().map_err(|error| error.to_string())?,
+                ReqwestOllamaAuthTransport::new()
+                    .map_err(|error| format!("Ollama probe client failed to start: {error}"))?,
             ),
             timeout,
             omniroute_base_url,
@@ -383,9 +381,8 @@ impl ProviderProbes for HttpProviderProbes {
         let transport = self.ollama_auth_transport.clone();
         let api_key = api_key.to_owned();
         Box::pin(async move {
-            fetch_ollama_usage(transport.as_ref(), &api_key, OLLAMA_USAGE_TIMEOUT_MS)
+            verify_ollama_usage_key(transport.as_ref(), &api_key)
                 .await
-                .map(|_| ())
                 .map_err(|error| error.to_string())
         })
     }
@@ -435,6 +432,88 @@ mod tests {
                 "http://router.internal:20128/v1".to_owned(),
                 "configured-key".to_owned()
             )
+        );
+    }
+
+    #[tokio::test]
+    async fn ollama_api_key_verification_requires_valid_usage_from_the_fixed_origin() {
+        use crate::services::ollama_device_auth::{
+            OllamaAuthError, OllamaAuthRequest, OllamaAuthResponse,
+        };
+
+        struct QuotaFixture;
+        impl OllamaAuthTransport for QuotaFixture {
+            fn send(
+                &self,
+                request: OllamaAuthRequest,
+            ) -> BoxFuture<'_, Result<OllamaAuthResponse, OllamaAuthError>> {
+                Box::pin(async move {
+                    assert_eq!(request.url, "https://ollama.com/api/usage");
+                    assert_eq!(request.method, "GET");
+                    assert_eq!(request.timeout_ms, 10_000);
+                    assert!(request.reject_redirects);
+                    let (status, body) = match request.authorization.as_deref() {
+                        Some("Bearer accepted") => (
+                            200,
+                            json!({"limits": {"session": {"usage": 0.1, "models": []}}}),
+                        ),
+                        Some("Bearer invalid-response") => (200, json!({"limits": {}})),
+                        Some("Bearer rejected") => (403, Value::Null),
+                        _ => panic!("expected a fixture credential"),
+                    };
+                    Ok(OllamaAuthResponse {
+                        status,
+                        body: Ok(body),
+                    })
+                })
+            }
+        }
+
+        let mut probes =
+            HttpProviderProbes::new(Duration::from_secs(1), String::new(), String::new()).unwrap();
+        probes.ollama_auth_transport = Arc::new(QuotaFixture);
+        assert_eq!(probes.verify_ollama_api_key("accepted").await, Ok(()));
+        assert!(
+            probes
+                .verify_ollama_api_key("invalid-response")
+                .await
+                .is_err()
+        );
+        assert!(probes.verify_ollama_api_key("rejected").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn ollama_session_verification_requires_usage_meters() {
+        use crate::services::subscription_usage_fetchers::{
+            EXPIRED_SESSION, Redirect, UsageResponse,
+        };
+
+        let mut probes =
+            HttpProviderProbes::new(Duration::from_secs(1), String::new(), String::new()).unwrap();
+        probes.usage_transport = Arc::new(|request| {
+            Box::pin(async move {
+                assert_eq!(request.url, "https://ollama.com/settings");
+                assert_eq!(request.redirect, Redirect::Manual);
+                assert_eq!(request.headers[0].0, "Cookie");
+                if request.headers[0].1 == "__Secure-session=valid" {
+                    let html = concat!(
+                        "<div data-usage-meter><div data-usage-track aria-label='Session usage: 20%'></div></div>",
+                        "<div data-usage-meter><div data-usage-track aria-label='Weekly usage: 35%'></div></div>",
+                    );
+                    Ok(UsageResponse::with_chunks(
+                        200,
+                        vec![html.as_bytes().to_vec()],
+                    ))
+                } else {
+                    assert_eq!(request.headers[0].1, "__Secure-session=expired");
+                    Ok(UsageResponse::with_chunks(303, Vec::new()))
+                }
+            })
+        });
+        assert_eq!(probes.verify_ollama_session("valid").await, Ok(()));
+        assert_eq!(
+            probes.verify_ollama_session("expired").await,
+            Err(EXPIRED_SESSION.to_owned())
         );
     }
 

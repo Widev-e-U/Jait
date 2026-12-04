@@ -75,6 +75,7 @@ await (async()=>{
     await (service as any).handleConnection(client, { url: "/ws/voice-assistant?token=test", headers: { host: "localhost" } });
     const upstream = fakes.sockets[1];
     upstream.emit("open");
+    upstream.emit("message", JSON.stringify({ type: "session.updated" }));
     client.emit("message", JSON.stringify({ type: "initial_text", text: "check my network" }));
     client.emit("message", JSON.stringify({ type: "initial_text", text: "duplicate" }));
     const turns = upstream.sent.filter((event: any) => event.type === "conversation.item.create");

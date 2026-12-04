@@ -1,14 +1,14 @@
 {
   "summary": {
     "httpTotal": 471,
-    "native-tested": 379,
+    "native-tested": 391,
     "missing": 27,
-    "mounted-fail-closed": 53,
-    "mounted-incomplete": 12,
-    "nativeRouteReferencePct": 80.5,
-    "nativeTested": 523,
+    "mounted-fail-closed": 40,
+    "mounted-incomplete": 13,
+    "nativeRouteReferencePct": 83,
+    "nativeTested": 535,
     "nativeTestedDenominator": 653,
-    "nativeTestedPct": 80.09,
+    "nativeTestedPct": 81.93,
     "wsTotal": 148,
     "wsUpgrades": 6,
     "wsInbound": 45,
@@ -23,9 +23,9 @@
     "backgroundServices": 34,
     "backgroundServicesMissing": 13,
     "httpRustStatus": {
-      "native-tested": 379,
+      "native-tested": 391,
       "native-untested": 0,
-      "missing": 92
+      "missing": 80
     },
     "wsRustStatus": {
       "native-tested": 123,
@@ -117,6 +117,10 @@
       "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
       "binaryTests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        },
         {
           "file": "tests/binary_github_app_routes.rs",
           "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
@@ -378,6 +382,10 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        },
+        {
+          "file": "tests/binary_plugins_routes.rs",
+          "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -536,6 +544,10 @@
       "rustFile": "routes/security_workbench.rs",
       "binaryTests": [
         {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        },
+        {
           "file": "tests/binary_session_routes.rs",
           "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
         }
@@ -565,11 +577,16 @@
       "nodeFiles": [
         "routes/store.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/store.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_store_routes.rs",
+          "name": "store_routes_work_natively_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "DELETE",
@@ -651,7 +668,7 @@
       "binaryTests": [
         {
           "file": "tests/binary_misc_routes.rs",
-          "name": "agent_control_reports_unavailable_stop_and_isolates_owners"
+          "name": "agent_control_halt_and_resume_are_owner_scoped"
         }
       ],
       "rustStatus": "native-tested"
@@ -666,6 +683,10 @@
       "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
       "binaryTests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        },
         {
           "file": "tests/binary_github_app_routes.rs",
           "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
@@ -683,6 +704,10 @@
       "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
       "binaryTests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        },
         {
           "file": "tests/binary_github_app_routes.rs",
           "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
@@ -1363,6 +1388,10 @@
       "rustFile": "routes/agent_github_apps.rs",
       "binaryTests": [
         {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        },
+        {
           "file": "tests/binary_github_app_routes.rs",
           "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
         }
@@ -1375,11 +1404,16 @@
       "nodeFiles": [
         "routes/agent-github-apps.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -1910,6 +1944,10 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        },
+        {
+          "file": "tests/binary_plugins_routes.rs",
+          "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -1927,6 +1965,10 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        },
+        {
+          "file": "tests/binary_plugins_routes.rs",
+          "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -1944,6 +1986,10 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        },
+        {
+          "file": "tests/binary_plugins_routes.rs",
+          "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -1972,11 +2018,11 @@
       "binaryTests": [
         {
           "file": "tests/binary_session_routes.rs",
-          "name": "preview_reads_are_owner_scoped_through_the_binary"
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
         },
         {
           "file": "tests/binary_session_routes.rs",
-          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+          "name": "preview_reads_are_owner_scoped_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -2005,11 +2051,11 @@
       "binaryTests": [
         {
           "file": "tests/binary_session_routes.rs",
-          "name": "preview_reads_are_owner_scoped_through_the_binary"
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
         },
         {
           "file": "tests/binary_session_routes.rs",
-          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+          "name": "preview_reads_are_owner_scoped_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -2144,12 +2190,12 @@
       "rustFile": "routes/projects.rs",
       "binaryTests": [
         {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        },
-        {
           "file": "tests/binary_node_credentials.rs",
           "name": "credential_issuance_and_revocation_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -2165,16 +2211,16 @@
       "rustFile": "routes/projects.rs",
       "binaryTests": [
         {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        },
-        {
           "file": "tests/binary_node_credentials.rs",
           "name": "credential_issuance_and_revocation_are_owner_scoped"
         },
         {
           "file": "tests/binary_node_credentials.rs",
           "name": "outbound_primary_link_serves_granted_filesystem_and_shuts_down"
+        },
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -2580,6 +2626,10 @@
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [
         {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
+        },
+        {
           "file": "tests/binary_ws_messages.rs",
           "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
         }
@@ -2597,6 +2647,10 @@
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [
         {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
+        },
+        {
           "file": "tests/binary_ws_messages.rs",
           "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
         }
@@ -2613,6 +2667,10 @@
       "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [
+        {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
+        },
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
@@ -2701,6 +2759,10 @@
         {
           "file": "tests/binary_network_security_routes.rs",
           "name": "network_security_codegraph_through_the_binary"
+        },
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -2718,6 +2780,10 @@
         {
           "file": "tests/binary_network_security_routes.rs",
           "name": "network_security_codegraph_through_the_binary"
+        },
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -2732,6 +2798,10 @@
       "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
       "binaryTests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        },
         {
           "file": "tests/binary_session_routes.rs",
           "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
@@ -2749,6 +2819,10 @@
       "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
       "binaryTests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        },
         {
           "file": "tests/binary_session_routes.rs",
           "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
@@ -2769,6 +2843,10 @@
         {
           "file": "tests/binary_network_security_routes.rs",
           "name": "network_security_codegraph_through_the_binary"
+        },
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -3068,11 +3146,16 @@
       "nodeFiles": [
         "routes/store.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/store.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_store_routes.rs",
+          "name": "store_routes_work_natively_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -3080,11 +3163,16 @@
       "nodeFiles": [
         "routes/store.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/store.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_store_routes.rs",
+          "name": "store_routes_work_natively_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -3092,11 +3180,16 @@
       "nodeFiles": [
         "routes/store.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/store.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_store_routes.rs",
+          "name": "store_routes_work_natively_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -3729,6 +3822,10 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        },
+        {
+          "file": "tests/binary_plugins_routes.rs",
+          "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -3978,7 +4075,7 @@
       "binaryTests": [
         {
           "file": "tests/binary_misc_routes.rs",
-          "name": "agent_control_reports_unavailable_stop_and_isolates_owners"
+          "name": "agent_control_halt_and_resume_are_owner_scoped"
         }
       ],
       "rustStatus": "native-tested"
@@ -3989,11 +4086,16 @@
       "nodeFiles": [
         "routes/agent-github-apps.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4001,11 +4103,16 @@
       "nodeFiles": [
         "routes/agent-github-apps.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4013,11 +4120,16 @@
       "nodeFiles": [
         "routes/agent-github-apps.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4025,11 +4137,16 @@
       "nodeFiles": [
         "routes/agent-github-apps.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4037,11 +4154,16 @@
       "nodeFiles": [
         "routes/agent-github-apps.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -4252,7 +4374,15 @@
         },
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "web_shaped_supervised_turn_uses_its_model_and_keeps_display_segments"
+          "name": "acp_turn_fails_when_the_agent_offers_no_effort"
+        },
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "acp_turn_fails_when_the_agent_refuses_the_model"
+        },
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "queued_web_send_replays_its_choices_through_the_binary"
         },
         {
           "file": "tests/binary_thread_turns.rs",
@@ -4264,15 +4394,7 @@
         },
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "acp_turn_fails_when_the_agent_refuses_the_model"
-        },
-        {
-          "file": "tests/binary_thread_turns.rs",
-          "name": "acp_turn_fails_when_the_agent_offers_no_effort"
-        },
-        {
-          "file": "tests/binary_thread_turns.rs",
-          "name": "queued_web_send_replays_its_choices_through_the_binary"
+          "name": "web_shaped_supervised_turn_uses_its_model_and_keeps_display_segments"
         }
       ],
       "rustStatus": "native-tested"
@@ -4880,12 +5002,12 @@
       "rustFile": "routes/git.rs",
       "binaryTests": [
         {
-          "file": "tests/binary_repos.rs",
-          "name": "stage_option_like_filename_does_not_stage_other_files"
-        },
-        {
           "file": "tests/binary_git_routes.rs",
           "name": "git_routes_operate_on_owned_repositories_through_the_binary"
+        },
+        {
+          "file": "tests/binary_repos.rs",
+          "name": "stage_option_like_filename_does_not_stage_other_files"
         }
       ],
       "rustStatus": "native-tested"
@@ -4947,11 +5069,16 @@
       "nodeFiles": [
         "routes/agent-github-apps.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/agent_github_apps.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -5526,6 +5653,10 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        },
+        {
+          "file": "tests/binary_plugins_routes.rs",
+          "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -5536,7 +5667,7 @@
       "nodeFiles": [
         "routes/plugins.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "mounted-incomplete",
       "testPathReference": true,
       "rustFile": "routes/plugins.rs",
       "binaryTests": [],
@@ -6041,11 +6172,15 @@
       "binaryTests": [
         {
           "file": "tests/binary_providers_routes.rs",
-          "name": "provider_routes_through_the_binary"
+          "name": "ollama_cloud_credentials_are_verified_before_saving_through_the_binary"
         },
         {
           "file": "tests/binary_providers_routes.rs",
           "name": "ollama_credentials_require_a_successful_cloud_check_through_the_binary"
+        },
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "provider_routes_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -6062,11 +6197,15 @@
       "binaryTests": [
         {
           "file": "tests/binary_providers_routes.rs",
-          "name": "provider_routes_through_the_binary"
+          "name": "ollama_cloud_credentials_are_verified_before_saving_through_the_binary"
         },
         {
           "file": "tests/binary_providers_routes.rs",
           "name": "ollama_credentials_require_a_successful_cloud_check_through_the_binary"
+        },
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "provider_routes_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -6298,11 +6437,11 @@
       "binaryTests": [
         {
           "file": "tests/binary_repos.rs",
-          "name": "repository_strategy_generation_uses_the_owners_model_and_scoped_context"
+          "name": "repository_strategy_generation_supports_ollama_and_requires_a_configured_openai_key"
         },
         {
           "file": "tests/binary_repos.rs",
-          "name": "repository_strategy_generation_supports_ollama_and_requires_a_configured_openai_key"
+          "name": "repository_strategy_generation_uses_the_owners_model_and_scoped_context"
         }
       ],
       "rustStatus": "native-tested"
@@ -6347,6 +6486,10 @@
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [
         {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
+        },
+        {
           "file": "tests/binary_ws_messages.rs",
           "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
         }
@@ -6387,6 +6530,10 @@
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [
         {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
+        },
+        {
           "file": "tests/binary_ws_messages.rs",
           "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
         }
@@ -6403,6 +6550,10 @@
       "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [
+        {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
+        },
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
@@ -6421,6 +6572,10 @@
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [
         {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
+        },
+        {
           "file": "tests/binary_ws_messages.rs",
           "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
         }
@@ -6437,6 +6592,10 @@
       "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [
+        {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
+        },
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
@@ -6467,6 +6626,10 @@
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [
         {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
+        },
+        {
           "file": "tests/binary_ws_messages.rs",
           "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
         }
@@ -6484,6 +6647,10 @@
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [
         {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
+        },
+        {
           "file": "tests/binary_ws_messages.rs",
           "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
         }
@@ -6500,6 +6667,10 @@
       "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
       "binaryTests": [
+        {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
+        },
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
@@ -6603,6 +6774,10 @@
       "rustFile": "routes/security_workbench.rs",
       "binaryTests": [
         {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        },
+        {
           "file": "tests/binary_session_routes.rs",
           "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
         }
@@ -6619,6 +6794,10 @@
       "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
       "binaryTests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        },
         {
           "file": "tests/binary_session_routes.rs",
           "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
@@ -6637,6 +6816,10 @@
       "rustFile": "routes/security_workbench.rs",
       "binaryTests": [
         {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        },
+        {
           "file": "tests/binary_session_routes.rs",
           "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
         }
@@ -6653,6 +6836,10 @@
       "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
       "binaryTests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        },
         {
           "file": "tests/binary_session_routes.rs",
           "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
@@ -6671,6 +6858,10 @@
       "rustFile": "routes/security_workbench.rs",
       "binaryTests": [
         {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        },
+        {
           "file": "tests/binary_session_routes.rs",
           "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
         }
@@ -6687,6 +6878,10 @@
       "testPathReference": true,
       "rustFile": "routes/security_workbench.rs",
       "binaryTests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        },
         {
           "file": "tests/binary_session_routes.rs",
           "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
@@ -6971,11 +7166,16 @@
       "nodeFiles": [
         "routes/store.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/store.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_store_routes.rs",
+          "name": "store_routes_work_natively_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -7402,6 +7602,10 @@
       "rustFile": "routes/hooks.rs",
       "binaryTests": [
         {
+          "file": "tests/binary_hooks_routes.rs",
+          "name": "hook_routes_authenticate_and_dispatch_through_the_binary"
+        },
+        {
           "file": "tests/binary_session_routes.rs",
           "name": "webhook_routes_require_secret_and_trigger_wake_and_agent_through_the_binary"
         }
@@ -7418,6 +7622,10 @@
       "testPathReference": true,
       "rustFile": "routes/hooks.rs",
       "binaryTests": [
+        {
+          "file": "tests/binary_hooks_routes.rs",
+          "name": "hook_routes_authenticate_and_dispatch_through_the_binary"
+        },
         {
           "file": "tests/binary_session_routes.rs",
           "name": "webhook_routes_require_secret_and_trigger_wake_and_agent_through_the_binary"
@@ -7487,6 +7695,10 @@
       "rustFile": "routes/agent_github_apps.rs",
       "binaryTests": [
         {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        },
+        {
           "file": "tests/binary_github_app_routes.rs",
           "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
         }
@@ -7504,12 +7716,12 @@
       "rustFile": "routes/architecture.rs",
       "binaryTests": [
         {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        },
-        {
           "file": "tests/binary_architecture.rs",
           "name": "architecture_refuses_linked_storage_outside_project"
+        },
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -7998,11 +8210,11 @@
         },
         {
           "file": "tests/binary_ws_messages.rs",
-          "name": "thread_registry_reconnect_snapshot_is_bounded_and_owner_scoped"
+          "name": "surface_registry_snapshot_lists_only_owned_live_surfaces"
         },
         {
           "file": "tests/binary_ws_messages.rs",
-          "name": "surface_registry_snapshot_lists_only_owned_live_surfaces"
+          "name": "thread_registry_reconnect_snapshot_is_bounded_and_owner_scoped"
         }
       ],
       "rustStatus": "native-tested"
@@ -8236,7 +8448,7 @@
       "binaryTests": [
         {
           "file": "tests/binary_misc_routes.rs",
-          "name": "agent_control_reports_unavailable_stop_and_isolates_owners"
+          "name": "agent_control_halt_and_resume_are_owner_scoped"
         }
       ],
       "rustStatus": "native-tested"
@@ -8424,7 +8636,7 @@
       "binaryTests": [
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+          "name": "thread_file_tools_create_files_and_refuse_secret_paths_through_the_binary"
         },
         {
           "file": "tests/binary_thread_turns.rs",
@@ -8436,7 +8648,7 @@
         },
         {
           "file": "tests/binary_thread_turns.rs",
-          "name": "thread_file_tools_create_files_and_refuse_secret_paths_through_the_binary"
+          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -8828,11 +9040,11 @@
       "binaryTests": [
         {
           "file": "tests/binary_project_repository_assignment.rs",
-          "name": "project_created_events_follow_commit_and_are_owner_scoped"
+          "name": "permanent_archive_deletion_is_atomic_and_owner_scoped"
         },
         {
           "file": "tests/binary_project_repository_assignment.rs",
-          "name": "permanent_archive_deletion_is_atomic_and_owner_scoped"
+          "name": "project_created_events_follow_commit_and_are_owner_scoped"
         }
       ],
       "rustStatus": "native-tested"
@@ -8947,6 +9159,10 @@
       "status": "native-tested",
       "binaryTests": [
         {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
+        },
+        {
           "file": "tests/binary_ws_messages.rs",
           "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
         }
@@ -8999,6 +9215,10 @@
       "status": "native-tested",
       "binaryTests": [
         {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
+        },
+        {
           "file": "tests/binary_ws_messages.rs",
           "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
         }
@@ -9011,6 +9231,10 @@
       "rustReference": true,
       "status": "native-tested",
       "binaryTests": [
+        {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
+        },
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"

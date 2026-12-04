@@ -1035,7 +1035,7 @@ async fn team_rooms_enforce_thread_ownership_and_persist_messages() {
 }
 
 #[tokio::test]
-async fn github_app_mount_fails_closed_without_a_native_host() {
+async fn github_app_mount_rejects_unknown_installations_and_ambiguous_headers() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
@@ -1066,7 +1066,11 @@ async fn github_app_mount_fails_closed_without_a_native_host() {
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 500);
+    assert_eq!(response.status(), 404);
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["detail"],
+        "unknown_github_app"
+    );
     let response = client
         .post(&webhook)
         .json(&json!({}))
@@ -1081,7 +1085,7 @@ async fn github_app_mount_fails_closed_without_a_native_host() {
 }
 
 #[tokio::test]
-async fn agent_control_reports_unavailable_stop_and_isolates_owners() {
+async fn agent_control_halt_and_resume_are_owner_scoped() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
@@ -1149,12 +1153,7 @@ async fn agent_control_reports_unavailable_stop_and_isolates_owners() {
         "halt event leaked to another owner"
     );
     assert_eq!(halted["stopped"], 0);
-    assert!(
-        halted["stopError"]
-            .as_str()
-            .unwrap()
-            .contains("not available")
-    );
+    assert!(halted["stopError"].is_null(), "{halted}");
     let state: Value = client
         .get(url("/api/agent-control"))
         .bearer_auth(other)
@@ -1226,6 +1225,63 @@ async fn agent_control_reports_unavailable_stop_and_isolates_owners() {
         .await
         .unwrap();
     assert_eq!(after_resume.status(), 400);
+}
+
+#[tokio::test]
+async fn plugin_mount_requires_auth_and_rejects_unknown_plugins() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    assert_eq!(
+        client
+            .get(url("/api/plugins"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let registration: Value = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = registration["access_token"].as_str().unwrap();
+    let response = client
+        .get(url("/api/plugins"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.json::<Value>().await.unwrap(), json!([]));
+    let response = client
+        .post(url("/api/plugins/example/enable"))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["error"], "Plugin 'example' not found");
+    assert_eq!(
+        client
+            .get(url("/api/plugins/example"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
 }
 
 #[tokio::test]
@@ -1308,6 +1364,7 @@ async fn plugin_records_are_discovered_configured_disabled_and_uninstalled_throu
         "beta",
         json!({"id":"@org/beta","displayName":"Beta","version":"2.0.0","author":"Org"}),
     );
+    std::fs::write(extensions.join("beta/index.js"), "export default {};\n").unwrap();
     manifest(
         "invalid-id",
         json!({"id":"bad id","displayName":"Bad","version":"1"}),
@@ -1384,18 +1441,11 @@ async fn plugin_records_are_discovered_configured_disabled_and_uninstalled_throu
         (200, json!({"mode":"fast","nested":{"b":2},"token":"t-1"}))
     );
 
-    // Enabling loads plugin code, which this gateway refuses without touching the record.
-    let (status, refused) = call(M::POST, "/api/plugins/demo/enable", Some(json!({}))).await;
-    assert_eq!(status, 400, "{refused}");
-    assert!(
-        refused["error"]
-            .as_str()
-            .unwrap()
-            .contains("does not execute plugin code"),
-        "{refused}"
-    );
+    // The Rust host records the toggle without importing the plugin entry.
+    let (status, enabled) = call(M::POST, "/api/plugins/demo/enable", Some(json!({}))).await;
+    assert_eq!(status, 200, "{enabled}");
     let (_, after) = call(M::GET, "/api/plugins/demo", None).await;
-    assert_eq!(after["status"], "installed");
+    assert_eq!(after["status"], "enabled");
     assert!(!marker.exists(), "plugin code must never run");
 
     let (status, disabled) = call(M::POST, "/api/plugins/demo/disable", Some(json!({}))).await;
@@ -1737,9 +1787,26 @@ async fn unavailable_integrations_are_authenticated_and_fail_closed_through_bina
         .build()
         .unwrap();
     let url = |path: &str| format!("{}{path}", gateway.base);
-    for path in ["/api/channels", "/api/plugins"] {
-        assert_eq!(client.get(url(path)).send().await.unwrap().status(), 401);
-    }
+    assert_eq!(
+        client
+            .get(url("/api/channels"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let start = url("/api/channels/unknown-channel/start");
+    assert_eq!(
+        client
+            .post(&start)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
     let registration = client
         .post(url("/api/auth/register"))
         .json(&json!({"username":"owner", "password":"owner-pass-123"}))
@@ -1761,7 +1828,7 @@ async fn unavailable_integrations_are_authenticated_and_fail_closed_through_bina
     }
     // With no extensions directory, a scan records nothing.
     let response = client
-        .post(url("/api/plugins/scan"))
+        .get(url("/api/channels"))
         .bearer_auth(token)
         .send()
         .await
@@ -1769,7 +1836,7 @@ async fn unavailable_integrations_are_authenticated_and_fail_closed_through_bina
     assert_eq!(response.status(), 200);
     assert_eq!(response.json::<Value>().await.unwrap(), json!([]));
     let response = client
-        .post(url("/api/channels/telegram/start"))
+        .post(&start)
         .bearer_auth(token)
         .json(&json!({}))
         .send()
@@ -1940,4 +2007,60 @@ async fn mcp_event_streams_route_requests_only_to_the_open_owner_connection() {
     tokio::time::timeout(Duration::from_secs(3), attempts)
         .await
         .expect("closed SSE client remained registered");
+}
+
+#[tokio::test]
+async fn channel_start_requires_auth_and_rejects_unknown_channels() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    assert_eq!(
+        client
+            .get(url("/api/channels"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let start = url("/api/channels/unknown-channel/start");
+    assert_eq!(
+        client
+            .post(&start)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let registration = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(registration.status(), 200);
+    let body = registration.json::<Value>().await.unwrap();
+    let token = body["access_token"].as_str().unwrap();
+    let response = client
+        .get(url("/api/channels"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let response = client
+        .post(&start)
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+    let failure = response.json::<Value>().await.unwrap();
+    assert!(failure["error"].is_string());
 }

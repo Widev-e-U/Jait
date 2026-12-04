@@ -1919,6 +1919,42 @@ async fn provider_settings_persist_through_the_real_store() {
         .unwrap();
     assert_eq!(anon.status(), 401);
     let token = token(&client, &base).await;
+    let key_url = format!("{base}/api/provider-usage/ollama/api-key");
+    let payload = serde_json::json!({"apiKey": " "});
+    let anonymous_key = client.post(&key_url).json(&payload).send().await.unwrap();
+    assert_eq!(anonymous_key.status(), 401);
+    let invalid_key = client
+        .post(&key_url)
+        .bearer_auth(&token)
+        .json(&payload)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid_key.status(), 400);
+    assert_eq!(
+        invalid_key.json::<serde_json::Value>().await.unwrap()["error"],
+        "Enter an Ollama Cloud API key."
+    );
+    for (payload, expected) in [
+        (serde_json::json!({}), "Enter an Ollama browser session."),
+        (
+            serde_json::json!({"session": "bad;cookie"}),
+            "Enter only the Ollama __Secure-session cookie value.",
+        ),
+    ] {
+        let response = client
+            .post(&url)
+            .bearer_auth(&token)
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 400);
+        assert_eq!(
+            response.json::<serde_json::Value>().await.unwrap()["error"],
+            expected
+        );
+    }
     let cleared = client
         .post(&url)
         .bearer_auth(&token)
@@ -2710,7 +2746,7 @@ async fn preview_is_authenticated_and_fails_closed_without_a_backend() {
 }
 
 #[tokio::test]
-async fn screen_share_is_authenticated_and_capture_fails_closed() {
+async fn screen_share_requires_auth_and_returns_the_node_capture_placeholder() {
     let (base, stop, task, dir) = start().await;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
@@ -2721,14 +2757,23 @@ async fn screen_share_is_authenticated_and_capture_fails_closed() {
     let token = token(&client, &base).await;
     let state = client.get(&url).bearer_auth(&token).send().await.unwrap();
     assert_eq!(state.status(), 200);
+    let capture_url = format!("{base}/api/screen-share/capture");
+    assert_eq!(
+        client.post(&capture_url).send().await.unwrap().status(),
+        401
+    );
     let capture = client
-        .post(format!("{base}/api/screen-share/capture"))
+        .post(&capture_url)
         .bearer_auth(&token)
         .json(&serde_json::json!({}))
         .send()
         .await
         .unwrap();
-    assert!(capture.status().is_client_error() || capture.status().is_server_error());
+    assert_eq!(capture.status(), 200);
+    let body: serde_json::Value = capture.json().await.unwrap();
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["capture"]["mimeType"], "image/png");
+    assert_eq!(body["capture"]["data"], "screen-capture-placeholder");
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), task)
         .await

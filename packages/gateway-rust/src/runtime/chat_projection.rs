@@ -1,7 +1,10 @@
 //! Materialized UI messages for the explicitly enabled native turn log.
 //! Rebuilds bounded records atomically with append; never overwrites foreign history.
 use super::chat_turn::TurnEvent;
-use crate::routes::auth::{AuthState, Error};
+use crate::{
+    routes::auth::{AuthState, Error},
+    security::consent_manager::ConsentManager,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
@@ -132,6 +135,100 @@ fn apply_tool_frame(calls: &mut [Value], value: &Value) -> Result<bool, Error> {
         _ => Err("Invalid tool frame".into()),
     }
 }
+fn add_tool_group(segments: &mut Vec<Value>, id: &str) {
+    if let Some(ids) = segments
+        .last_mut()
+        .filter(|last| last["type"] == "toolGroup")
+        .and_then(|last| last["callIds"].as_array_mut())
+    {
+        ids.push(json!(id));
+    } else {
+        segments.push(json!({"type":"toolGroup","callIds":[id]}));
+    }
+}
+
+// External providers own these calls. They are display data and have no local model
+// call or execution record. Keep the durable checks for underscore frames separate.
+fn apply_provider_tool_frame(
+    calls: &mut Vec<Value>,
+    segments: &mut Vec<Value>,
+    frame: &Value,
+    now: i64,
+) -> bool {
+    let Some(id) = frame["callId"].as_str().filter(|id| !id.is_empty()) else {
+        return false;
+    };
+    let existing = calls.iter_mut().find(|call| call["callId"] == id);
+    match (frame["type"].as_str(), existing) {
+        (Some("tool.start"), existing) => {
+            let args = frame
+                .get("args")
+                .filter(|args| !args.is_null())
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let call = match existing {
+                Some(call) => call,
+                None => {
+                    calls.push(json!({"callId":id,"ok":true,"message":"","status":"pending","startedAt":now}));
+                    add_tool_group(segments, id);
+                    calls.last_mut().unwrap()
+                }
+            };
+            call["tool"] = frame["tool"].clone();
+            call["args"] = args;
+            if let Some(parent) = frame["parentCallId"].as_str() {
+                call["parentCallId"] = json!(parent);
+            }
+        }
+        (Some("tool.output"), Some(call)) => {
+            if let Value::String(message) = &mut call["message"] {
+                message.push_str(frame["content"].as_str().unwrap_or_default());
+            }
+        }
+        (Some("tool.result"), Some(call)) => {
+            call["ok"] = frame["ok"].clone();
+            call["status"] = json!(if frame["ok"] == true {
+                "success"
+            } else {
+                "error"
+            });
+            call["completedAt"] = json!(now);
+            if let Some(message) = frame["message"]
+                .as_str()
+                .filter(|message| !message.is_empty())
+            {
+                call["message"] = json!(message);
+            }
+            if let Some(data) = frame.get("data") {
+                call["data"] = data.clone();
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn append_display_text(
+    content: &mut String,
+    thinking: &mut String,
+    segments: &mut Vec<Value>,
+    kind: &str,
+    frame: &Value,
+) -> Result<(), Error> {
+    let text = frame["content"].as_str().ok_or("Invalid display frame")?;
+    if content.len() + thinking.len() + text.len() > 128 * 1024 {
+        return Err("Partial response exceeds limits".into());
+    }
+    let (target, segment_type) = if kind == "token" {
+        (content, "text")
+    } else {
+        (thinking, "thinking")
+    };
+    target.push_str(text);
+    segments.push(json!({"type":segment_type,"content":text}));
+    Ok(())
+}
+
 // Reconstruct provisional provider fragments without treating them as authority
 // for a durable tool call. Slot mapping keeps parallel calls distinct.
 fn apply_call_delta(
@@ -396,8 +493,9 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     }
     drop(records);
     drop(statement);
-    // Once another user turn exists, its model record moves the live tail past
-    // the previous turn. Preserve that turn's unmaterialized display frames.
+    // A provider-owned tool call remains a stream record even after its model
+    // response commits. Project those summaries and preserve the display tail
+    // of earlier turns, which stream_tail can no longer reach.
     let session_prefix = prefix(session);
     let users: Vec<i64> = projected
         .iter()
@@ -413,18 +511,22 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     let mut historical = Vec::new();
     let mut stream_count = 0usize;
     let mut stream_bytes = 0usize;
-    for pair in users.windows(2) {
-        let assistant_id = format!("{}{turn}:assistant", prefix(session), turn = pair[0]);
+    for (index, &turn) in users.iter().enumerate() {
+        let next_user = users.get(index + 1).copied();
+        let assistant_id = format!("{}{turn}:assistant", prefix(session));
         let assistant_index = projected.iter().position(|row| row.id == assistant_id);
-        let last_model: i64 = db.query_row("SELECT MAX(log_id) FROM session_events WHERE session_id=? AND type=? AND log_id>=? AND log_id<?", params![session, EVENT_TYPE, pair[0], pair[1]], |r| r.get(0))?;
-        let mut stmt = db.prepare("SELECT payload,length(CAST(payload AS BLOB)),created_at FROM session_events WHERE session_id=? AND type='rust.chat.stream' AND log_id>? AND log_id<? ORDER BY log_id LIMIT 8193")?;
-        let mut rows = stmt.query(params![session, last_model, pair[1]])?;
+        let last_model: i64 = db.query_row("SELECT MAX(log_id) FROM session_events WHERE session_id=? AND type=? AND log_id>=? AND log_id<?", params![session, EVENT_TYPE, turn, next_user.unwrap_or(i64::MAX)], |r| r.get(0))?;
+        let mut stmt = db.prepare("SELECT payload,length(CAST(payload AS BLOB)),created_at,log_id FROM session_events WHERE session_id=? AND type='rust.chat.stream' AND log_id>? AND log_id<? ORDER BY log_id LIMIT 8193")?;
+        let mut rows = stmt.query(params![session, turn, next_user.unwrap_or(last_model)])?;
         let (mut content, mut thinking, mut segments) = (String::new(), String::new(), Vec::new());
         let mut calls = assistant_index
             .map(|index| projected[index].calls.clone())
             .unwrap_or_default();
         let mut calls_changed = false;
         let mut slots = std::collections::HashMap::new();
+        let (mut provider_content, mut provider_thinking, mut provider_segments) =
+            (String::new(), String::new(), Vec::new());
+        let mut provider_calls = Vec::new();
         while let Some(row) = rows.next()? {
             let size: i64 = row.get(1)?;
             if !(0..=65536).contains(&size) {
@@ -436,18 +538,34 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 return Err("Stream history exceeds limits".into());
             }
             let frame: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            if row.get::<_, i64>(3)? < last_model {
+                if frame["sessionId"] == session {
+                    match frame["type"].as_str() {
+                        Some(kind @ ("token" | "thinking")) => {
+                            append_display_text(
+                                &mut provider_content,
+                                &mut provider_thinking,
+                                &mut provider_segments,
+                                kind,
+                                &frame,
+                            )?;
+                        }
+                        Some("tool.start" | "tool.output" | "tool.result") => {
+                            apply_provider_tool_frame(
+                                &mut provider_calls,
+                                &mut provider_segments,
+                                &frame,
+                                row.get(2)?,
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                continue;
+            }
             match frame["type"].as_str() {
                 Some(kind @ ("token" | "thinking")) => {
-                    let text = frame["content"].as_str().ok_or("Invalid display frame")?;
-                    if content.len() + thinking.len() + text.len() > 128 * 1024 {
-                        return Err("Partial response exceeds limits".into());
-                    }
-                    if kind == "token" {
-                        content.push_str(text);
-                    } else {
-                        thinking.push_str(text);
-                    }
-                    segments.push(json!({"type":if kind == "token" {"text"} else {"thinking"},"content":text}));
+                    append_display_text(&mut content, &mut thinking, &mut segments, kind, &frame)?;
                 }
                 Some("error") => {
                     let message = frame["message"].as_str().ok_or("Invalid error frame")?;
@@ -463,12 +581,42 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 Some("tool_start" | "tool_result") => {
                     calls_changed |= apply_tool_frame(&mut calls, &frame)?;
                 }
+                Some("tool.start" | "tool.output" | "tool.result")
+                    if frame["sessionId"] == session =>
+                {
+                    calls_changed |= apply_provider_tool_frame(
+                        &mut provider_calls,
+                        &mut segments,
+                        &frame,
+                        row.get(2)?,
+                    );
+                }
                 Some("request" | "done" | "tool.approval-required") => {}
+                Some("activity" | "session.started") if frame["sessionId"] == session => {}
                 _ => return Err("Unprojected stream frame".into()),
             }
         }
+        if !provider_calls.is_empty() {
+            if !calls.is_empty() {
+                return Err("Provider and local tool calls share a turn".into());
+            }
+            if !provider_segments.is_empty() {
+                let index = assistant_index.ok_or("Provider tool calls have no assistant")?;
+                let assistant = &mut projected[index];
+                // The durable model message remains the source of the text. Reuse its
+                // streamed segmentation when those frames describe the same response.
+                if provider_content != assistant.content || provider_thinking != assistant.thinking
+                {
+                    provider_segments.retain(|segment| segment["type"] == "toolGroup");
+                    provider_segments.append(&mut assistant.segments);
+                }
+                assistant.segments = provider_segments;
+            }
+            calls = provider_calls;
+            calls_changed = true;
+        }
         if !segments.is_empty() || calls_changed {
-            historical.push((pair[0], content, thinking, segments, calls));
+            historical.push((turn, content, thinking, segments, calls));
         }
     }
     for (turn, content, thinking, segments, calls) in historical {
@@ -519,12 +667,16 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// (model cursor, frame cursor, frames, segments) reconstructed from the event log.
+/// Partial content, thinking, display segments and call summaries after the model record.
 type StreamTail = (String, String, Vec<Value>, Option<Vec<Value>>);
 
 // Reconstruct displayable frames after the last durable model record. The
 // transaction pins both this tail and the returned cursor to the same snapshot.
-fn stream_tail(db: &Connection, session: &str) -> Result<StreamTail, Error> {
+fn stream_tail(
+    db: &Connection,
+    session: &str,
+    consent: Option<&ConsentManager>,
+) -> Result<StreamTail, Error> {
     let last_model: i64 = db.query_row(
         "SELECT COALESCE(MAX(log_id),0) FROM session_events WHERE session_id=? AND type=?",
         params![session, EVENT_TYPE],
@@ -561,23 +713,19 @@ fn stream_tail(db: &Connection, session: &str) -> Result<StreamTail, Error> {
         None => vec![],
     };
     let mut calls_changed = false;
+    let mut pending = consent.map(|consent| {
+        consent
+            .list_pending(Some(session))
+            .into_iter()
+            .map(|request| request.snapshot().action_id)
+            .collect::<std::collections::HashSet<_>>()
+    });
     let mut slots = std::collections::HashMap::new();
     while let Some(row) = rows.next()? {
         let value: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
         match value["type"].as_str() {
             Some(kind @ ("token" | "thinking")) => {
-                let text = value["content"].as_str().ok_or("Invalid display frame")?;
-                if content.len() + thinking.len() + text.len() > 128 * 1024 {
-                    return Err("Partial response exceeds limits".into());
-                }
-                if kind == "token" {
-                    content.push_str(text);
-                } else {
-                    thinking.push_str(text);
-                }
-                segments.push(
-                    json!({"type":if kind == "token" {"text"} else {"thinking"},"content":text}),
-                );
+                append_display_text(&mut content, &mut thinking, &mut segments, kind, &value)?;
             }
             Some("tool_call_delta") => {
                 apply_call_delta(&mut calls, &mut segments, &mut slots, &value, row.get(1)?)?;
@@ -593,7 +741,28 @@ fn stream_tail(db: &Connection, session: &str) -> Result<StreamTail, Error> {
                     segments.push(segment);
                 }
             }
-            Some("request" | "done" | "tool.approval-required") => {}
+            Some("tool.start" | "tool.output" | "tool.result") if value["sessionId"] == session => {
+                calls_changed |=
+                    apply_provider_tool_frame(&mut calls, &mut segments, &value, row.get(1)?);
+            }
+            Some("tool.approval-required") => {
+                // Display only approvals that are still pending in the consent owner.
+                if value["sessionId"] == session
+                    && let Some(request) = value["requestId"].as_str()
+                    && pending.as_mut().is_some_and(|ids| ids.remove(request))
+                {
+                    let id = format!("approval-{request}");
+                    calls.push(
+                        json!({"callId":id,"tool":value["tool"],"args":value["args"],"ok":true,
+                        "message":"Awaiting approval","status":"pending","approvalState":"pending",
+                        "approvalRequestId":request,"startedAt":row.get::<_, i64>(1)?}),
+                    );
+                    add_tool_group(&mut segments, &id);
+                    calls_changed = true;
+                }
+            }
+            Some("request" | "done") => {}
+            Some("activity" | "session.started") if value["sessionId"] == session => {}
             // Never advance past a frame whose UI effects we cannot reconstruct.
             _ => return Err("Unprojected stream frame".into()),
         }
@@ -608,7 +777,7 @@ pub async fn project_messages(
     limit: Option<usize>,
     before: Option<String>,
 ) -> Result<Value, String> {
-    project_messages_for_reader(auth, owner, session, limit, before, false)
+    project_messages_for_reader(auth, owner, session, limit, before, false, None)
         .await?
         .ok_or_else(|| "Active session is unavailable".to_owned())
 }
@@ -622,6 +791,7 @@ pub(crate) async fn project_messages_for_reader(
     limit: Option<usize>,
     before: Option<String>,
     allow_shared: bool,
+    consent: Option<ConsentManager>,
 ) -> Result<Option<Value>, String> {
     let limit = limit.unwrap_or(50);
     if !(1..=100).contains(&limit) {
@@ -647,7 +817,7 @@ pub(crate) async fn project_messages_for_reader(
         let has_log:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM session_events WHERE session_id=? AND type=?)",params![session,EVENT_TYPE],|row|row.get(0))?;
         // Repair logs written before materialization existed; all writes are atomic.
         if has_log {project_log(&tx,&session)?;}
-        let (partial_content, partial_thinking, partial_segments, partial_calls)=stream_tail(&tx,&session)?;
+        let (partial_content, partial_thinking, partial_segments, partial_calls)=stream_tail(&tx,&session,consent.as_ref().filter(|_| is_owner))?;
         let has_partial=!partial_segments.is_empty();
         let last_role:Option<String>=tx.query_row("SELECT role FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at DESC,id DESC LIMIT 1",[&session],|row|row.get(0)).optional()?;
         let synthetic=has_partial && last_role.as_deref()!=Some("assistant");

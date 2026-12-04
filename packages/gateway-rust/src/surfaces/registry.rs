@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
     pin::Pin,
     sync::{Arc, Mutex, Weak},
@@ -70,6 +70,7 @@ struct State {
     owners: HashMap<String, String>,
     reservations: HashMap<String, Arc<()>>,
     factory_creations: HashMap<String, usize>,
+    stops_in_progress: HashSet<(String, usize)>,
     on_started: Option<StartedCallback>,
     on_stopped: Option<StoppedCallback>,
 }
@@ -142,6 +143,22 @@ impl Drop for StartupPublication {
         drop(removed);
     }
 }
+struct StopClaim<'a> {
+    registry: &'a SurfaceRegistry,
+    key: (String, usize),
+}
+
+impl Drop for StopClaim<'_> {
+    fn drop(&mut self) {
+        self.registry
+            .inner
+            .lock()
+            .expect("surface registry")
+            .stops_in_progress
+            .remove(&self.key);
+    }
+}
+
 struct FrozenSnapshot {
     surface: SurfaceRef,
     snapshot: SurfaceSnapshot,
@@ -412,13 +429,40 @@ impl SurfaceRegistry {
         surface: SurfaceRef,
         reason: Option<String>,
     ) -> SurfaceResult<bool> {
-        let Some((_, owner)) = self
-            .surface_with_owner(id)
-            .filter(|(current, _)| Arc::ptr_eq(current, &surface))
-        else {
-            return Ok(false);
+        self.stop_surface_instance_if(id, surface, reason, || true)
+            .await
+    }
+
+    /// Check eligibility while holding the stop claim for this exact instance.
+    pub(crate) async fn stop_surface_instance_if(
+        &self,
+        id: &str,
+        surface: SurfaceRef,
+        reason: Option<String>,
+        eligible: impl FnOnce() -> bool,
+    ) -> SurfaceResult<bool> {
+        let key = (id.to_owned(), Arc::as_ptr(&surface).cast::<()>() as usize);
+        let owner = {
+            let mut state = self.inner.lock().expect("surface registry");
+            if state.reservations.contains_key(id)
+                || !state
+                    .surfaces
+                    .get(id)
+                    .is_some_and(|current| Arc::ptr_eq(current, &surface))
+                || !state.stops_in_progress.insert(key.clone())
+            {
+                return Ok(false);
+            }
+            state.owners.get(id).cloned()
+        };
+        let _claim = StopClaim {
+            registry: self,
+            key,
         };
         let snapshot = surface.snapshot()?;
+        if !eligible() {
+            return Ok(false);
+        }
         surface.stop(reason.clone()).await?;
         let callback = self
             .inner
@@ -1541,7 +1585,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn suspended_stop_preserves_replacement_and_owner() {
+    async fn suspended_stop_rejects_duplicate_and_preserves_replacement_and_owner() {
         struct PausedStop {
             entered: Arc<tokio::sync::Notify>,
             resume: Arc<tokio::sync::Notify>,
@@ -1594,6 +1638,15 @@ mod tests {
         let stopping = registry.clone();
         let task = tokio::spawn(async move { stopping.stop_surface("same", None).await });
         entered.notified().await;
+        let current = registry.surface("same").unwrap();
+        assert!(
+            !registry
+                .stop_surface_instance_if("same", current, Some("idle timeout".into()), || {
+                    panic!("a duplicate stop must be rejected before checking eligibility")
+                })
+                .await
+                .unwrap()
+        );
         registry.register_instance("same", replacement.clone());
         registry.set_owner("same", "bob");
         resume.notify_one();

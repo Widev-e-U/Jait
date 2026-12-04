@@ -34,7 +34,7 @@ const isStringValue = (node) => ts.isStringLiteral(node) || ts.isNoSubstitutionT
 function classifyTypeValue(expression, sf, calls, out) {
   const node = unwrap(expression);
   if (isStringValue(node)) {
-    out.literals.push({ value: node.text, line: lineOf(sf, node) });
+    out.literals.push({ value: node.text, line: lineOf(sf, node), calls });
   } else if (ts.isConditionalExpression(node)) {
     classifyTypeValue(node.whenTrue, sf, calls, out);
     classifyTypeValue(node.whenFalse, sf, calls, out);

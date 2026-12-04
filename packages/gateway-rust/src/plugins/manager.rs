@@ -388,20 +388,21 @@ impl PluginStore {
             max_bytes.min(262144),
         )?)
         .map_err(|e| error(e.to_string()))?;
-        let id = id.to_owned();
-        self.database
+        let plugin_id = id.to_owned();
+        let updated = self
+            .database
             .run(move |db| {
-                if db.execute(
+                Ok(db.execute(
                     "UPDATE plugins SET config=?,updated_at=? WHERE id=?",
-                    params![encoded, now(), id],
-                )? == 0
-                {
-                    return Err(io::Error::other("Plugin not found").into());
-                }
-                Ok(())
+                    params![encoded, now(), plugin_id],
+                )?)
             })
             .await
-            .map_err(|e| error(e.to_string()))
+            .map_err(|e| error(e.to_string()))?;
+        if updated == 0 {
+            return Err(error(format!("Plugin '{id}' not found")));
+        }
+        Ok(())
     }
 }
 fn now() -> String {

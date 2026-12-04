@@ -71,6 +71,28 @@ test('upstream protocols are not gateway WS frames, but client frames of the sam
   assert.equal(types.has('audio.done'), true);
 });
 
+test('provider events do not count as socket envelopes, while direct gateway sends do', () => {
+  const files = [
+    {
+      path: 'providers/acp-provider.ts',
+      text: 'this.emitEvent({ type: "turn.started" }); this.emitEvent({ type: "tool.output" });'
+        + 'this.emitEvent({ type: "session.completed" });',
+    },
+    {
+      path: 'routes/threads.ts',
+      text: 'function broadcastThreadEvent(event: "activity" | "status", payload: unknown) {'
+        + '  broadcastAll({ type: `thread.${event}`, payload }); }',
+    },
+  ];
+  assert.deepEqual([...nodeWsOutboundTypes(files)].sort(), ['thread.activity', 'thread.status']);
+
+  const providerSocket = {
+    path: 'providers/socket.ts',
+    text: 'broadcastToUser(userId, { type: "session.completed", payload });',
+  };
+  assert.equal(nodeWsOutboundTypes([...files, providerSocket]).has('session.completed'), true);
+});
+
 test('the generated WS inventory lists frames that are sent outside ws.ts', () => {
   const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   const outbound = new Set(
@@ -85,6 +107,9 @@ test('the generated WS inventory lists frames that are sent outside ws.ts', () =
   assert.equal(projectActivity?.status, 'native-tested');
   assert.equal(outbound.has('m.login.password'), false);
   assert.equal(outbound.has('conversation.item.create'), false);
+  for (const type of ['turn.started', 'tool.output', 'session.completed']) {
+    assert.equal(outbound.has(type), false, type);
+  }
 });
 
 test('mobile push payloads do not count as gateway WebSocket frames', () => {
@@ -100,7 +125,17 @@ test('the voice-assistant socket frames are read from the service in both direct
   for (const type of ['audio', 'status', 'transcript', 'tool_call', 'audio.done', 'audio.interrupt', 'session.started', 'error']) {
     assert.ok(frames.emitted.includes(type), `emitted ${type}`);
   }
-  assert.deepEqual([...frames.handled].sort(), ['announce', 'audio', 'audio.truncate', 'commit', 'initial_text', 'interrupt', 'stop']);
+  for (const type of ['announce', 'audio', 'audio.truncate', 'commit', 'initial_text', 'interrupt', 'stop']) {
+    assert.ok(frames.handled.includes(type), `handled ${type}`);
+  }
+});
+
+test('new voice switch cases become inbound candidates', () => {
+  const source = 'switch (msg.type) { case "wake_idle": { break; } case "stop": break; }';
+  const rows = websocketInventory('', [{ path: 'voice-assistant/service.ts', text: source }], { ws: '', all: '' });
+  const wakeIdle = rows.find((entry) => entry.type === 'wake_idle');
+  assert.equal(wakeIdle?.direction, 'client-to-server-candidate');
+  assert.equal(wakeIdle.rustReference, false);
 });
 
 test('a voice-assistant send without a literal type fails closed', () => {
@@ -147,8 +182,11 @@ test('a client literal the gateway already has in its direction is not a client-
 test('the generated inventory lists the voice, relay and client frames, and no DOM, UI or IPC names', () => {
   const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   const has = (direction, type) => inventory.ws.some((entry) => entry.direction === direction && entry.type === type);
-  assert.ok(has('client-to-server-candidate', 'initial_text'));
-  assert.ok(has('client-to-server-candidate', 'stop'));
+  const voiceSource = readFileSync(join(here, '..', '..', 'gateway', 'src', 'voice-assistant', 'service.ts'), 'utf8');
+  const { handled } = voiceSocketFrames(voiceSource);
+  for (const type of handled) {
+    assert.ok(has('client-to-server-candidate', type), type);
+  }
   assert.ok(has('server-to-client-candidate', 'tool_call'));
   assert.ok(has('server-to-client-candidate', 'screen-share:offer'));
   for (const type of ['keydown', 'dir', 'directory', 'done', 'token', 'terminal.exit-from-child']) {

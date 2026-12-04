@@ -6,12 +6,41 @@
 //! transaction commits: subscribers never observe an event that is not durable,
 //! and never observe a different order than a replay from SQLite.
 use super::chat_turn::TurnEvent;
+use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::sync::broadcast;
+
+/// Translate provider tool events to the chat SSE contract. The stored events and
+/// thread activity keep the provider contract so their correlation stays intact.
+pub(crate) fn provider_tool_frame(event: &Value) -> Option<Value> {
+    let kind = match event["type"].as_str()? {
+        "tool.start" => "tool_start",
+        "tool.output" => "tool_output",
+        "tool.result" => "tool_result",
+        "tool.approval-required" => "approval_required",
+        _ => return None,
+    };
+    let mut fields = event.as_object()?.clone();
+    fields.insert("type".into(), json!(kind));
+    fields.remove("sessionId");
+    if let Some(call_id) = fields.remove("callId") {
+        fields.insert("call_id".into(), call_id);
+    }
+    if let Some(parent_id) = fields.remove("parentCallId") {
+        fields.insert("parent_call_id".into(), parent_id);
+    }
+    if kind == "approval_required" {
+        let request_id = fields.remove("requestId")?;
+        let call_id = format!("approval-{}", request_id.as_str()?);
+        fields.insert("request_id".into(), request_id);
+        fields.insert("call_id".into(), json!(call_id));
+    }
+    Some(Value::Object(fields))
+}
 
 /// Upper bound on concurrently fanned-out sessions; an idle entry is dropped as
 /// on the next subscription after its receivers disconnect.

@@ -27,30 +27,152 @@ async fn main() -> ExitCode {
         }
     }
 }
-/// Serve `/api/store/*` on a private skills root. No host consent path exists in
-/// this binary yet, so every request's authority denies: the routes authenticate
-/// and answer, but registry reads, downloads and installs fail closed.
+/// Request-bound skill store authority: binds every registry read and skill disk
+/// mutation to the authenticated caller's requested operation, the configured
+/// ClawHub registry origin, the gateway's private skills directory, and live
+/// request cancellation.
+struct AuthenticatedStoreAuthority {
+    registry_base: String,
+    skills_root: std::path::PathBuf,
+    operation: jait_gateway::routes::store::StoreOperation,
+    cancellation: jait_gateway::execution::process_runner::ProcessCancellation,
+}
+
+impl jait_gateway::integrations::skills::install::SkillAuthority for AuthenticatedStoreAuthority {
+    fn authorize(
+        &self,
+        effect: jait_gateway::integrations::skills::install::SkillEffect<'_>,
+    ) -> jait_gateway::integrations::skills::SkillResult<()> {
+        use jait_gateway::integrations::skills::install::SkillEffect;
+        use jait_gateway::routes::store::StoreOperation;
+        if self.cancellation.is_cancelled() {
+            return Err("store request cancelled".into());
+        }
+        match effect {
+            SkillEffect::RegistryRead { url, download } => {
+                let raw = url.as_str();
+                let allowed_origin = raw == self.registry_base
+                    || raw
+                        .strip_prefix(&self.registry_base)
+                        .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('?'));
+                if !allowed_origin {
+                    return Err("ClawHub request URL escapes configured registry".into());
+                }
+                if download && !matches!(self.operation, StoreOperation::Install { .. }) {
+                    return Err("Skill download is only permitted during install".into());
+                }
+                Ok(())
+            }
+            SkillEffect::Install { root, slug, .. } => match &self.operation {
+                StoreOperation::Install { slug: expected, .. }
+                    if expected == slug && root == self.skills_root =>
+                {
+                    Ok(())
+                }
+                _ => Err("Install effect does not match authorized store operation".into()),
+            },
+            SkillEffect::Uninstall { root, slug } => match &self.operation {
+                StoreOperation::Uninstall(expected)
+                    if expected == slug && root == self.skills_root =>
+                {
+                    Ok(())
+                }
+                _ => Err("Uninstall effect does not match authorized store operation".into()),
+            },
+            SkillEffect::Write { .. } | SkillEffect::InstallTool { .. } => {
+                Err("Effect is not permitted through the store authority".into())
+            }
+        }
+    }
+
+    fn authorize_resource(
+        &self,
+        resource: jait_gateway::integrations::skills::install::SkillEffectResource<'_>,
+    ) -> jait_gateway::integrations::skills::SkillResult<()> {
+        use jait_gateway::integrations::skills::install::SkillEffectResource;
+        use jait_gateway::routes::store::StoreOperation;
+        if self.cancellation.is_cancelled() {
+            return Err("store request cancelled".into());
+        }
+        match resource {
+            SkillEffectResource::Install {
+                root,
+                slug,
+                registry,
+                ..
+            } => match &self.operation {
+                StoreOperation::Install { slug: expected, .. }
+                    if expected == slug
+                        && root == self.skills_root
+                        && registry == self.registry_base =>
+                {
+                    Ok(())
+                }
+                _ => Err("Install resource does not match authorized store operation".into()),
+            },
+            SkillEffectResource::Write { .. } | SkillEffectResource::InstallTool { .. } => {
+                Err("Resource effect is not permitted through the store authority".into())
+            }
+        }
+    }
+}
+
+/// Serve `/api/store/*` on the user's private skills root (`$JAIT_STATE_DIR/skills`
+/// or `$HOME/.jait/skills`) backed by `ClawHubClient`, `SkillRegistry`, and `SkillStore`.
 fn mount_store(
     application: &mut Application,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use jait_gateway::execution::process_runner::ProcessCancellation;
     use jait_gateway::integrations::{
         clawhub::{ClawHubClient, store_adapter::RequestAuthority},
-        skills::{SkillRegistry, install::SkillStore},
+        skills::{
+            SkillRegistry, SkillSource,
+            install::{SkillAuthority, SkillStore},
+            user_skills_dir,
+        },
     };
     let home = std::env::var_os("HOME").ok_or("HOME is required for the skill store")?;
-    let root = std::path::PathBuf::from(home).join(".jait").join("skills");
+    let state_dir = std::env::var("JAIT_STATE_DIR")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    let root = user_skills_dir(std::path::Path::new(&home), state_dir.as_deref())?;
     std::fs::create_dir_all(&root)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
     }
-    let authority: RequestAuthority = std::sync::Arc::new(|_, _| {
-        Box::pin(async { Err("Skill store requests require host consent".into()) })
+    let root = root.canonicalize().unwrap_or(root);
+    let registry_env = std::env::var("CLAWHUB_REGISTRY").ok();
+    let client = ClawHubClient::from_configured_registry(registry_env.as_deref())?;
+    let registry_base = client.registry();
+    let mut skills = SkillRegistry::default();
+    let _ = skills.discover(
+        &[(root.clone(), SkillSource::User)],
+        &ProcessCancellation::default(),
+    );
+    let authority_root = root.clone();
+    let authority: RequestAuthority = std::sync::Arc::new(move |context, operation| {
+        let registry_base = registry_base.clone();
+        let skills_root = authority_root.clone();
+        Box::pin(async move {
+            if context.user.id.trim().is_empty() {
+                return Err("Authenticated user required for skill store".into());
+            }
+            if context.cancellation.is_cancelled() {
+                return Err("store request cancelled".into());
+            }
+            Ok(std::sync::Arc::new(AuthenticatedStoreAuthority {
+                registry_base,
+                skills_root,
+                operation,
+                cancellation: context.cancellation,
+            }) as std::sync::Arc<dyn SkillAuthority>)
+        })
     });
     application.with_store(
-        ClawHubClient::new(None)?,
-        SkillRegistry::default(),
+        client,
+        skills,
         SkillStore::open(root)?,
         std::num::NonZeroU16::new(2).ok_or("store parallelism")?,
         authority,

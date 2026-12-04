@@ -186,20 +186,25 @@ pub fn github_intake_port(db: DatabaseWorker) -> GithubIntakePort {
     intake_port(db, false)
 }
 
-/// The HTTP settings routes only operate on a current, owned persona.
-pub fn persona_github_intake_port(db: DatabaseWorker) -> GithubIntakePort {
+/// HTTP settings routes only operate on a current, owned agent.
+pub fn owned_github_intake_port(db: DatabaseWorker) -> GithubIntakePort {
     intake_port(db, true)
 }
 
-pub(crate) fn persona_exists(db: &Connection, user: &str, agent: &str) -> rusqlite::Result<bool> {
+pub(crate) fn owned_github_agent_exists(
+    db: &Connection,
+    user: &str,
+    agent: &str,
+) -> rusqlite::Result<bool> {
     db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM persona_agents WHERE id=?1 AND user_id=?2)",
+        "SELECT EXISTS(SELECT 1 FROM persona_agents WHERE id=?1 AND user_id=?2 \
+         UNION ALL SELECT 1 FROM assistant_profiles WHERE id=?1 AND user_id=?2)",
         params![agent, user],
         |row| row.get(0),
     )
 }
 
-fn intake_port(db: DatabaseWorker, check_persona: bool) -> GithubIntakePort {
+fn intake_port(db: DatabaseWorker, check_owned_agent: bool) -> GithubIntakePort {
     Arc::new(move |operation| {
         let db = db.clone();
         Box::pin(async move {
@@ -208,7 +213,8 @@ fn intake_port(db: DatabaseWorker, check_persona: bool) -> GithubIntakePort {
                 GithubIntakeOperation::Save { user, agent, rules } => {
                     let transaction =
                         Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
-                    if check_persona && !persona_exists(&transaction, &user, &agent)? {
+                    if check_owned_agent && !owned_github_agent_exists(&transaction, &user, &agent)?
+                    {
                         return Err(invalid("agent_not_found"));
                     }
                     save(&transaction, &user, &agent, &rules)?;

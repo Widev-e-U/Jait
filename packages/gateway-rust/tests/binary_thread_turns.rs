@@ -3117,6 +3117,7 @@ while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
   case "$line" in
     *'"method":"initialize"'*)
+      printf '%s\n' "$$" >> acp-agent.pids
       printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\n' "$id" ;;
     *'"method":"session/new"'*)
       if [ "$2" = none ]; then
@@ -3131,6 +3132,12 @@ while IFS= read -r line; do
       esac ;;
     *'"method":"session/prompt"'*)
       if [ "$2" = approval ]; then
+        case "$line" in
+          *'after approval'*)
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Follow-up complete."}}}}'
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+            continue ;;
+        esac
         prompt_id=$id
         printf '%s\n' '{"jsonrpc":"2.0","id":"permission","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{"toolCallId":"inspect-1","title":"Inspect fixture","rawInput":{"fixture":"sample"}},"options":[{"optionId":"yes","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}'
         continue
@@ -3143,7 +3150,13 @@ while IFS= read -r line; do
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"usage_update","used":123,"size":456}}}'
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"plan","entries":[{"content":"Inspect fixture","priority":"high","status":"in_progress"},{"content":"Record findings","priority":"low","status":"pending"}]}}}'
       printf '%s%08100d%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"plan","entries":[{"content":"' 0 '","priority":"low","status":"pending"}]}}}'
+      case "$line" in
+        *'plain turn'*) ;;
+        *'hello agent'*)
+          printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Checking. "}}}}' ;;
+      esac
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"inspect-1","kind":"other","title":"Inspect fixture","status":"in_progress","rawInput":{"fixture":"sample"}}}}\n'
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"inspect-1","content":[{"type":"content","content":{"type":"text","text":"Inspecting fixture"}}]}}}'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"inspect-1","status":"completed","rawOutput":{"found":true,"items":[{"id":1,"title":"Inspect fixture","status":"completed","extra":"ignored"}]}}}}\n'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"inspect-2","kind":"other","title":"Inspect missing fixture","status":"in_progress"}}}\n'
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"inspect-2","status":"failed","rawOutput":{"items":[]}}}}\n'
@@ -3371,21 +3384,24 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
         observed,
         [
             ("tool.start", "tool.start", "inspect-1"),
+            ("tool.start", "tool.start", "inspect-1"),
             ("tool.result", "tool.result", "inspect-1"),
             ("tool.start", "tool.start", "inspect-2"),
             ("tool.error", "tool.result", "inspect-2"),
         ]
     );
     assert_eq!(tool_events[0]["event"]["args"]["fixture"], "sample");
-    assert_eq!(tool_events[1]["event"]["ok"], true);
+    let first_result = tool_events[2];
+    let failed_result = tool_events[4];
+    assert_eq!(first_result["event"]["ok"], true);
     let items = json!([{"id":1,"title":"Inspect fixture","status":"completed"}]);
-    assert_eq!(tool_events[1]["event"]["data"]["found"], true);
+    assert_eq!(first_result["event"]["data"]["found"], true);
     assert_eq!(
-        tool_events[1]["event"]["data"]["items"][0]["extra"],
+        first_result["event"]["data"]["items"][0]["extra"],
         "ignored"
     );
-    assert_eq!(tool_events[3]["event"]["ok"], false);
-    assert_eq!(tool_events[3]["event"]["data"]["items"], json!([]));
+    assert_eq!(failed_result["event"]["ok"], false);
+    assert_eq!(failed_result["event"]["data"]["items"], json!([]));
     let todos: Vec<_> = activities
         .iter()
         .enumerate()
@@ -3393,7 +3409,7 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
         .collect();
     assert_eq!(todos.len(), 1, "{activities:?}");
     let (todo_index, todo) = todos[0];
-    assert_eq!(&activities[todo_index - 1], tool_events[1]);
+    assert_eq!(&activities[todo_index - 1], first_result);
     assert_eq!(todo["activity"]["summary"], "Todo list updated");
     assert_eq!(todo["activity"]["payload"], json!({"items":items}));
     assert_eq!(*todo, json!({"threadId":id,"activity":todo["activity"]}));
@@ -3405,6 +3421,11 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
     .await;
     assert_eq!(status, 200, "{saved}");
     let saved = saved["activities"].as_array().unwrap();
+    assert!(
+        saved
+            .iter()
+            .all(|activity| activity["kind"] != "tool.output")
+    );
     assert_eq!(saved.first(), Some(&completion["activity"]));
     let ordered_activities = &activities[metadata_start..=first_tool_index];
     assert!(saved.windows(ordered_activities.len()).any(|entries| {
@@ -3416,7 +3437,7 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
     assert!(
         saved
             .windows(2)
-            .any(|pair| { pair[0] == todo["activity"] && pair[1] == tool_events[1]["activity"] })
+            .any(|pair| { pair[0] == todo["activity"] && pair[1] == first_result["activity"] })
     );
     assert!(
         tool_events
@@ -3434,6 +3455,34 @@ async fn thread_turn_uses_saved_acp_provider_and_choices_through_the_binary() {
     assert_eq!(acp_methods(&requests).last(), Some(&"session/prompt"));
     let messages = session_messages(&client, &base, &owner, &session).await;
     assert!(messages.contains("ACP answered."), "{messages}");
+    // Each turn owns its ACP session, so the agent exits and the thread keeps no provider session.
+    let saved = thread_json(&client, &base, &owner, id).await;
+    assert_eq!(saved["status"], "completed", "{saved}");
+    assert_eq!(saved["providerSessionId"], Value::Null, "{saved}");
+    assert_acp_agents_exited(&gateway.directory).await;
+}
+
+/// Waits until every fake ACP agent process the gateway started has exited and been reaped.
+async fn assert_acp_agents_exited(directory: &std::path::Path) {
+    let pids = std::fs::read_to_string(directory.join("acp-agent.pids")).unwrap_or_default();
+    let pids: Vec<&str> = pids.lines().collect();
+    assert!(!pids.is_empty(), "the fake ACP agent never started");
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let alive: Vec<&str> = pids
+            .iter()
+            .copied()
+            .filter(|pid| std::path::Path::new(&format!("/proc/{pid}")).exists())
+            .collect();
+        if alive.is_empty() {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "ACP agent processes still present after the turn: {alive:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 #[tokio::test]
@@ -3595,6 +3644,15 @@ async fn web_shaped_acp_turn_runs_the_registered_provider_through_the_binary() {
     let owner = register(&client, &base).await;
     let session = new_chat_session(&client, &base, &owner, &gateway.directory).await;
 
+    let stream_url = format!("{base}/api/sessions/{session}/stream");
+    let live_stream = client
+        .get(&stream_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(live_stream.status(), 200);
+
     let (status, events) = acp_turn(
         &client,
         &base,
@@ -3613,13 +3671,48 @@ async fn web_shaped_acp_turn_runs_the_registered_provider_through_the_binary() {
             .any(|event| event.to_string().contains("ACP answered.")),
         "{events:?}"
     );
-    for kind in ["tool.start", "tool.result"] {
-        assert!(
-            events
-                .iter()
-                .any(|event| event["type"] == kind && event["callId"] == "inspect-1")
+    let tool_frames = |events: &[Value]| -> Vec<Value> {
+        events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event["type"].as_str(),
+                    Some("tool_start" | "tool_output" | "tool_result")
+                )
+            })
+            .cloned()
+            .collect()
+    };
+    let tools = tool_frames(&events);
+    assert_eq!(tools.len(), 6, "{events:?}");
+    assert_eq!(tools[1]["type"], "tool_start");
+    assert_eq!(tools[1]["call_id"], "inspect-1");
+    assert_eq!(
+        tools[2],
+        json!({"type":"tool_output","call_id":"inspect-1","content":"Inspecting fixture"})
+    );
+    assert_eq!(tools[3]["type"], "tool_result");
+    assert_eq!(tools[3]["call_id"], "inspect-1");
+    assert_eq!(tools[3]["data"]["found"], true);
+
+    let live_events = read_chat_sse_turn(live_stream).await;
+    assert_eq!(tool_frames(&live_events), tools);
+    let replay_stream = client
+        .get(&stream_url)
+        .header("Last-Event-ID", "0")
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replay_stream.status(), 200);
+    let mut replayed_tools = tool_frames(&read_chat_sse_turn(replay_stream).await);
+    for event in &mut replayed_tools {
+        assert_eq!(
+            event.as_object_mut().unwrap().remove("replay"),
+            Some(json!(true))
         );
     }
+    assert_eq!(replayed_tools, tools);
     let requests = acp_requests(&gateway.directory);
     assert_eq!(
         acp_methods(&requests),
@@ -3640,7 +3733,35 @@ async fn web_shaped_acp_turn_runs_the_registered_provider_through_the_binary() {
         json!([{"type": "text", "text": "hello agent"}]),
         "{messages}"
     );
-    assert!(messages.contains("ACP answered."), "{messages}");
+    let assistant = find_message(&messages, "assistant", "Checking. ACP answered.");
+    let calls = assistant["toolCalls"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{messages}"));
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    let inspect = calls
+        .iter()
+        .find(|call| call["callId"] == "inspect-1")
+        .unwrap();
+    assert_eq!(inspect["tool"], tools[1]["tool"]);
+    assert_eq!(inspect["args"], tools[1]["args"]);
+    assert_eq!(inspect["args"]["fixture"], "sample");
+    assert_eq!(inspect["ok"], true);
+    assert_eq!(inspect["status"], "success");
+    assert_eq!(inspect["data"]["found"], true);
+    let missing = calls
+        .iter()
+        .find(|call| call["callId"] == "inspect-2")
+        .unwrap();
+    assert_eq!(missing["ok"], false);
+    assert_eq!(missing["status"], "error");
+    assert_eq!(
+        assistant["segments"],
+        json!([
+            {"type":"text","content":"Checking. "},
+            {"type":"toolGroup","callIds":["inspect-1","inspect-2"]},
+            {"type":"text","content":"ACP answered."}
+        ])
+    );
 
     // A turn with no model or effort chosen sends no option request.
     let (status, events) = acp_turn(
@@ -3670,6 +3791,24 @@ async fn web_shaped_acp_turn_runs_the_registered_provider_through_the_binary() {
         "{requests:?}"
     );
 
+    let messages = session_messages(&client, &base, &owner, &session).await;
+    let body: Value = serde_json::from_str(&messages).unwrap();
+    let messages = body["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 4, "{messages:?}");
+    assert_eq!(messages[1], assistant);
+    assert_eq!(messages[3]["content"], "ACP answered.");
+    assert_eq!(
+        messages[3]["toolCalls"].as_array().unwrap().len(),
+        calls.len()
+    );
+    assert_eq!(
+        messages[3]["segments"],
+        json!([
+            {"type":"toolGroup","callIds":["inspect-1","inspect-2"]},
+            {"type":"text","content":"ACP answered."}
+        ])
+    );
+
     // The client's message id is refused on replay rather than stored twice.
     let (status, body) = send_json(
         client
@@ -3680,6 +3819,107 @@ async fn web_shaped_acp_turn_runs_the_registered_provider_through_the_binary() {
     .await;
     assert_eq!(status, 409, "{body}");
     assert_eq!(body["error"], "MESSAGE_ID_ALREADY_EXISTS", "{body}");
+}
+
+async fn read_chat_sse_turn(mut response: reqwest::Response) -> Vec<Value> {
+    let mut events = Vec::new();
+    let mut pending = Vec::new();
+    while let Some(chunk) = response.chunk().await.unwrap() {
+        pending.extend_from_slice(&chunk);
+        while let Some(end) = pending.windows(2).position(|bytes| bytes == b"\n\n") {
+            let frame = std::str::from_utf8(&pending[..end]).unwrap();
+            events.extend(stream_events(frame));
+            pending.drain(..end + 2);
+            if events.last().is_some_and(|event| event["type"] == "done") {
+                return events;
+            }
+        }
+    }
+    panic!("Chat stream ended before done: {events:?}");
+}
+
+#[tokio::test]
+async fn web_acp_chat_correlates_streamed_approval_with_owner_consent() {
+    let gateway = Gateway::start_with(&[(
+        "JAIT_ACP_PROVIDERS",
+        fake_acp_providers("approval").to_string(),
+    )]);
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let mut ws = WsClient::connect(base, &owner).await;
+    let turn = acp_turn(
+        &client,
+        base,
+        &owner,
+        &session,
+        "inspect fixture",
+        "user-acpapprove01",
+        json!({}),
+    );
+    let approve = async {
+        let event = ws
+            .until("consent.required", WAIT)
+            .await
+            .expect("ACP consent request");
+        let request = &event["payload"];
+        let consent_id = request["id"].as_str().unwrap();
+        let action_id = request["actionId"].as_str().unwrap();
+        let messages = session_messages(&client, base, &owner, &session).await;
+        let pending = find_message(&messages, "assistant", "");
+        assert_eq!(
+            pending["toolCalls"][0]["approvalRequestId"], action_id,
+            "{messages}"
+        );
+        assert_eq!(pending["toolCalls"][0]["approvalState"], "pending");
+        assert_eq!(
+            pending["segments"][0]["callIds"],
+            json!([format!("approval-{action_id}")])
+        );
+        let (status, body) = post_json(
+            &client,
+            base,
+            &owner,
+            &format!("/api/consent/{consent_id}/approve"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        request["actionId"].as_str().unwrap().to_owned()
+    };
+    let ((status, events), action_id) = tokio::join!(turn, approve);
+    assert_eq!(status, 200);
+    assert!(events.contains(&json!({"type":"approval_required","request_id":action_id,
+        "call_id":format!("approval-{action_id}"),"tool":"Inspect fixture","args":{"fixture":"sample"}})), "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|event| event["type"] == "token" && event["content"] == "ACP approved.")
+    );
+    let messages = session_messages(&client, base, &owner, &session).await;
+    let completed = find_message(&messages, "assistant", "ACP approved.");
+    assert_eq!(completed["role"], "assistant", "{messages}");
+    assert!(!completed.to_string().contains(&action_id), "{completed}");
+
+    let (status, events) = acp_turn(
+        &client,
+        base,
+        &owner,
+        &session,
+        "after approval",
+        "user-acpapprove02",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    let messages = session_messages(&client, base, &owner, &session).await;
+    assert_eq!(
+        find_message(&messages, "assistant", "ACP approved."),
+        completed
+    );
 }
 
 /// An agent that refuses the model the user chose fails that turn with a fixed message. The effort

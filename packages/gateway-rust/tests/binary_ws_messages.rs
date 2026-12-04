@@ -1266,6 +1266,119 @@ async fn surface_lifecycle_events_reach_only_the_owner_through_the_binary() {
     );
 }
 
+/// Run the production application on a socket so the test can advance its Tokio clock.
+#[cfg(unix)]
+#[tokio::test]
+async fn application_idle_reaper_stops_the_terminal_and_notifies_only_its_owner() {
+    use jait_gateway::config::GatewayConfig;
+    use jait_gateway::runtime::application::{Application, ApplicationConfig};
+    use jait_gateway::ws::WsHubConfig;
+
+    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/binary-ws-messages-tests")
+        .join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&directory).unwrap();
+    let directory = directory.canonicalize().unwrap();
+    let mut application = Application::bind_with_settings_chat(
+        GatewayConfig {
+            address: "127.0.0.1:0".parse().unwrap(),
+            allow_non_loopback: false,
+        },
+        ApplicationConfig {
+            database_path: directory.join("gateway.sqlite"),
+            project_root: directory.clone(),
+            jwt_secret: "isolated-terminal-reaper-secret".into(),
+            cors_origin: String::new(),
+            web_root: None,
+            health: None,
+        },
+    )
+    .await
+    .unwrap();
+    application
+        .mount_websocket(
+            WsHubConfig {
+                heartbeat_interval: Duration::from_secs(3600),
+                heartbeat_timeout: Duration::from_secs(3600),
+                ..WsHubConfig::default()
+            },
+            std::num::NonZeroUsize::new(8).unwrap(),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+    let base = format!("http://{}", application.local_addr().unwrap());
+    let (stop, shutdown) = tokio::sync::oneshot::channel();
+    let serving = tokio::spawn(application.serve(async {
+        let _ = shutdown.await;
+    }));
+
+    let client = http_client();
+    let owner = register(&client, &base, "owner", None).await;
+    let other = register_invited(&client, &base, &owner).await;
+    let mut owner_socket = WsClient::connect(&base, &owner).await;
+    let mut other_socket = WsClient::connect(&base, &other).await;
+    for socket in [&mut owner_socket, &mut other_socket] {
+        assert!(socket.until("session.created", WAIT).await.is_some());
+    }
+    let terminal = post_json(
+        &client,
+        &base,
+        "/api/terminals",
+        &owner,
+        json!({"nodeId": "gateway"}),
+    )
+    .await;
+    let id = terminal["id"].as_str().unwrap();
+    let terminal_status = || async {
+        client
+            .get(format!("{base}/api/terminals/{id}"))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .status()
+    };
+    let disconnects_terminal = |message: &Value| {
+        message["type"] == "surface.disconnected" && message["payload"]["surfaceId"] == id
+    };
+
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(29 * 60)).await;
+    tokio::time::resume();
+    assert_eq!(terminal_status().await, 200);
+
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(2 * 60)).await;
+    tokio::time::resume();
+    let disconnected = owner_socket
+        .until_where(WAIT, disconnects_terminal)
+        .await
+        .expect("the application idle sweep sends the owner a disconnect");
+    assert_eq!(disconnected["payload"]["reason"], "idle timeout");
+    assert_eq!(terminal_status().await, 404);
+    assert!(
+        other_socket
+            .until_where(QUIET, disconnects_terminal)
+            .await
+            .is_none()
+    );
+    assert!(
+        owner_socket
+            .until_where(QUIET, disconnects_terminal)
+            .await
+            .is_none()
+    );
+
+    drop((owner_socket, other_socket));
+    stop.send(()).unwrap();
+    tokio::time::timeout(WAIT, serving)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
 #[tokio::test]
 async fn filesystem_changes_follow_the_owned_surface_through_the_binary() {
     let gateway = Gateway::start_fixture(false, true, |_| false);

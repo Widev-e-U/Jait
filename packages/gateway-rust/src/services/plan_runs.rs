@@ -32,54 +32,78 @@ struct TaskDefinition {
     depends_on: Vec<String>,
     claims: Claims,
     max_attempts: u32,
-    worker: Option<Value>,
+    worker: Option<StoredWorker>,
     tools: Option<Vec<String>>,
 }
 
-impl TaskDefinition {
-    fn worker_label(&self) -> String {
-        let Some(worker) = &self.worker else {
-            return "jait".into();
-        };
-        match worker["kind"].as_str() {
-            Some("jait") => worker["model"]
-                .as_str()
-                .filter(|model| !model.is_empty())
-                .map_or_else(|| "jait".into(), |model| format!("jait:{model}")),
-            Some("acp") => format!("acp:{}", worker["providerId"].as_str().unwrap_or_default()),
-            Some("agent") => format!(
-                "agent:{}",
-                worker["name"]
-                    .as_str()
-                    .or_else(|| worker["agentId"].as_str())
-                    .unwrap_or_default(),
-            ),
-            _ => "none".into(),
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
+enum StoredWorker {
+    Jait {
+        model: Option<String>,
+    },
+    Acp {
+        provider_id: String,
+    },
+    Agent {
+        agent_id: String,
+        name: Option<String>,
+        base: Option<Box<StoredWorker>>,
+    },
+    #[serde(other)]
+    None,
+}
+
+impl StoredWorker {
+    fn label(&self) -> String {
+        match self {
+            Self::Jait { model: Some(model) } if !model.is_empty() => format!("jait:{model}"),
+            Self::Jait { .. } => "jait".into(),
+            Self::Acp { provider_id } => format!("acp:{provider_id}"),
+            Self::Agent { agent_id, name, .. } => {
+                format!("agent:{}", name.as_deref().unwrap_or(agent_id))
+            }
+            Self::None => "none".into(),
         }
     }
+}
 
-    fn tools(&self) -> Vec<String> {
+impl TaskDefinition {
+    fn projected_tools(&self) -> Vec<&str> {
         if let Some(tools) = &self.tools {
-            return tools.clone();
+            return tools.iter().map(String::as_str).collect();
         }
-        // Older definitions used the file tools implied by their path claims.
-        if let Some(worker) = &self.worker {
-            let kind = worker["kind"].as_str();
-            if kind != Some("jait")
-                && !(kind == Some("agent") && worker["base"]["kind"].as_str() == Some("jait"))
-            {
-                return Vec::new();
-            }
-        }
-        let has_path = |claims: &[String]| claims.iter().any(|key| !key.starts_with("name:"));
-        let tools: &[&str] = if has_path(&self.claims.writes) {
-            &["file.read", "file.list", "file.write", "file.patch"]
-        } else if has_path(&self.claims.reads) {
-            &["file.read", "file.list"]
-        } else {
-            &[]
+        // Older Node runs stored neither the worker nor its default file tools.
+        let worker = match &self.worker {
+            Some(StoredWorker::Agent {
+                base: Some(base), ..
+            }) => Some(base.as_ref()),
+            worker => worker.as_ref(),
         };
-        tools.iter().map(|tool| (*tool).to_owned()).collect()
+        if !matches!(worker, None | Some(StoredWorker::Jait { .. })) {
+            return vec![];
+        }
+        if self
+            .claims
+            .writes
+            .iter()
+            .any(|key| !key.starts_with("name:"))
+        {
+            return vec!["file.read", "file.list", "file.write", "file.patch"];
+        }
+        if self
+            .claims
+            .reads
+            .iter()
+            .any(|key| !key.starts_with("name:"))
+        {
+            return vec!["file.read", "file.list"];
+        }
+        vec![]
     }
 }
 
@@ -758,7 +782,6 @@ impl PlanRunStore<'_> {
             .iter()
             .any(|task| !task.claims.reads.is_empty() || !task.claims.writes.is_empty())
             .then(|| format!("jait/wf/{id}/integration"));
-        let origin_session_id = definition.origin_session_id.as_deref();
         let tasks = self.tasks(&id, &definition)?;
         Ok(json!({
             "id": id,
@@ -775,7 +798,7 @@ impl PlanRunStore<'_> {
             // A native workflow owner must supply live approvals. A chat
             // session with the same string ID does not grant access.
             "pendingApprovals": [],
-            "originSessionId": origin_session_id,
+            "originSessionId": definition.origin_session_id,
             "integrationBranch": integration_branch,
             "tasks": tasks,
         }))
@@ -809,8 +832,8 @@ impl PlanRunStore<'_> {
                     "writes": task.claims.writes,
                     "protects": task.claims.protects.as_deref().unwrap_or_default(),
                 },
-                "workerLabel": task.worker_label(),
-                "tools": task.tools(),
+                "workerLabel": task.worker.as_ref().map_or_else(|| "jait".into(), StoredWorker::label),
+                "tools": task.projected_tools(),
                 "attemptCount": row.get::<_, i64>("attempt_count")?,
                 "maxAttempts": task.max_attempts,
                 "currentAttemptId": row.get::<_, Option<String>>("current_attempt_id")?,

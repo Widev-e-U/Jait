@@ -5,19 +5,21 @@
 //! and deleted, but registering a new isolated adapter is refused rather than
 //! falling back to an ambient-path launch.
 
-use std::{num::NonZeroU16, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, num::NonZeroU16, path::PathBuf, sync::Arc, time::Duration};
 
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::{
+    execution::process_runner::ProcessCancellation,
     providers::{
         acp_adapter::AcpDefinition,
         registry::{ProviderAdapter, ProviderRegistry},
     },
     routes::{
         auth::AuthState,
-        providers::{ProviderDirectory, StoreError, UsageStore},
+        providers::{ProviderDirectory, RefreshMode, StoreError, UsageStore},
     },
     runtime::blocking::BlockingLane,
     services::{
@@ -25,7 +27,10 @@ use crate::{
             ACCOUNT_LABEL_CONFLICT, AccountAdapterFactory, AccountDefinition, AccountLaunch,
             ProviderAccountService,
         },
+        provider_quota_fetchers::CodexRateLimitOptions,
         provider_usage::ProviderUsageService,
+        subscription_usage_fetchers::{UsageTransport, native_transport},
+        usage_refresh_cache::{RefreshOptions, UsageRefreshCache},
     },
 };
 
@@ -191,14 +196,18 @@ impl ProviderDirectory for DbProviderDirectory {
 pub struct DbUsageStore {
     service: ProviderUsageService,
     accounts: ProviderAccountService,
+    transport: UsageTransport,
+    refreshes: Arc<UsageRefreshCache<BTreeMap<String, String>>>,
 }
 
 impl DbUsageStore {
-    pub fn new(auth: &AuthState, accounts: ProviderAccountService) -> Self {
-        Self {
+    pub fn new(auth: &AuthState, accounts: ProviderAccountService) -> Result<Self, String> {
+        Ok(Self {
             service: ProviderUsageService::new(auth.worker(), None),
             accounts,
-        }
+            transport: native_transport()?,
+            refreshes: Arc::new(UsageRefreshCache::default()),
+        })
     }
 }
 
@@ -208,12 +217,13 @@ impl UsageStore for DbUsageStore {
         Box::pin(async move { service.list_for_user(user, ids).await.unwrap_or_default() })
     }
 
-    /// TS `readUsageSummary` over locally observed quotas. Live provider
-    /// refreshes (Ollama, OpenCode Go) need the outbound quota fetchers, which
-    /// are not ported, so a refresh reports the same stored observations.
-    fn summary(&self, user: &str, _refresh: bool) -> BoxFuture<'static, Result<Value, String>> {
+    /// Refresh supported account quotas, then read the current observations.
+    /// Chat activity can update those rows independently of the refresh cache.
+    fn summary(&self, user: &str, mode: RefreshMode) -> BoxFuture<'static, Result<Value, String>> {
         let (usage, accounts, user) =
             (self.service.clone(), self.accounts.clone(), user.to_owned());
+        let transport = self.transport.clone();
+        let refreshes = self.refreshes.clone();
         Box::pin(async move {
             let rows: Vec<Value> = accounts
                 .list(user.clone())
@@ -225,12 +235,42 @@ impl UsageStore for DbUsageStore {
                 .iter()
                 .filter_map(|row| row["id"].as_str().map(str::to_owned))
                 .collect();
+            let errors = if mode == RefreshMode::Cached || ids.is_empty() {
+                BTreeMap::new()
+            } else {
+                let fingerprint =
+                    Sha256::digest(serde_json::to_vec(&rows).map_err(|e| e.to_string())?);
+                let key = format!("{user}:{fingerprint:x}");
+                let (accounts, user, usage) = (accounts.clone(), user.clone(), usage.clone());
+                refreshes
+                    .run(
+                        &key,
+                        move || async move {
+                            let cancel = ProcessCancellation::default();
+                            let codex = CodexRateLimitOptions::default();
+                            // Currently only descriptor-relative OpenCode Go HTTP reads
+                            // perform I/O here. Bound the total time across accounts.
+                            tokio::time::timeout(
+                                Duration::from_secs(30),
+                                accounts.refresh_usage(user, &usage, &codex, &transport, &cancel),
+                            )
+                            .await
+                            .map_err(|_| "Provider usage refresh timed out".to_owned())?
+                        },
+                        RefreshOptions {
+                            force: mode == RefreshMode::Force,
+                            failed: Some(Arc::new(|errors| !errors.is_empty())),
+                        },
+                    )
+                    .await
+                    .map_err(|error| error.as_str().to_owned())?
+            };
             let quotas = usage.list_for_user(user, ids).await?;
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             Ok(crate::services::usage_summary::summarize_provider_usage(
                 &rows,
                 &quotas,
-                &json!({}),
+                &json!({"quotaErrors": errors}),
                 &now,
             ))
         })

@@ -30,6 +30,24 @@ replays the command's output. A cancelled, stopped or timed-out command sends Ct
 the command line. A job that ignores it is killed after 500 ms. The terminal is released with `execution: null` and is
 not reused. Only the owner receives these frames.
 
+The local terminal now frames each command as a `{ … }` group whose closing line carries the exit-status trailer
+(`surfaces/local_terminal.rs`). Before, the trailer followed on separate lines, so a command that read the terminal
+(`read`, `sudo`, `ssh`) consumed the queued `__jait_s=$?` line as its input. The group runs in the shell itself, so `cd`
+and exported variables still carry over. A newline separates the shell continuation prompt from command output.
+This applies to every local terminal run, including the REST route.
+
+A command that stops at a secret prompt (the reference's `[sudo] password for …:`, `password:`, `Enter passphrase
+for key` and `verification code:` patterns on the last output line) asks the owner once per command through the secret
+prompt, as `executeInTerminal` does. The request has the title `Terminal input required` (`SSH password` for an `ssh`
+password prompt), the prompt line, the command and `requestedBy: "terminal.run"`, and expires after 120 s. The owner's
+sockets get `secret.requested`, and the answer submitted on `/api/secrets/requests/:id/submit` is typed into the
+terminal. The command result returned to the model redacts literal copies of the answer. A cancelled or expired
+request interrupts the command, which ends 500 ms later
+with `exitCode: null`, as in the reference. `secret.resolved` follows with
+`{id, sessionId, status}`. A command that ends or is stopped while the prompt is open withdraws the request. Unlike the
+reference, which sends secret events to every socket, they go only to the owner's sockets. The run timeout keeps
+counting while the prompt is open; the reference pauses it.
+
 Not covered: background (`background: true`) and `sudo` commands are still refused in chat. The timeout is still capped
 at 120 s, with no yield-and-continue. The reference's 10-terminal limit (which evicts the oldest terminal) is not
 enforced; chat reuses one terminal per session instead. Scheduled jobs and channel replies still use the one-shot
@@ -38,6 +56,20 @@ runner.
 Test: `chat_terminal_run_uses_a_session_terminal_and_announces_executions_through_the_binary` in
 `tests/binary_thread_turns.rs` checks the claim and completion frames, the replayed slice, project-root cwd, shell
 reuse, owner-only delivery, and that stopping the turn kills the running job and releases the terminal.
+`chat_terminal_password_prompt_asks_the_owner_for_a_secret_through_the_binary` checks the secret request and its
+fields, owner-only listing, that a stranger can neither hear nor answer it, the submitted answer reaching the command,
+and that the secret never reaches the model. `chat_terminal_secret_prompt_raises_and_clears_a_session_wait_through_the_binary`
+checks the `secret` session wait and that cancelling the prompt interrupts the command.
+
+## Plugins and screen-share mounts — 2026-12-03
+
+- **Plugins** (`src/runtime/channels_mount.rs`, `src/runtime/application.rs`): wired all 8 `/api/plugins/*` routes to `crate::plugins::manager::PluginManager`, SQLite `PluginStore`, confined directory-handle manifest discovery under `$JAIT_STATE_DIR/extensions` (and optional `OPENCLAW_EXTENSIONS_DIR`) via `discover_admitted`, and `NativePluginHost` (bounded entry-file validation, collision-checked registration, idempotent unregister; no unsandboxed in-process JS execution). Tested in `tests/binary_plugins_routes.rs` (`plugin_routes_discover_persist_configure_and_toggle_through_the_binary`).
+- **Screen share** (`src/runtime/channels_mount.rs`, `src/runtime/application.rs`): wired all 13 `/api/screen-share/*` routes to `ScreenShareService`, `WsHub` signaling broadcasts (`screen-share:state-update`, `screen-share:start-request`, `screen-share:control-handoff`, owner-scoped for chat-owned shares via DB ownership lookup), and the same placeholder responses as Node for capture and record. Actual screen capture and recording still need a device backend. Tested in `tests/binary_screen_share_routes.rs` (`screen_share_routes_and_ws_broadcasts_work_through_the_binary`).
+
+## ClawHub skill store and security workbench mounts — 2026-12-03
+
+- **ClawHub skill store** (`src/main.rs`, `src/integrations/clawhub.rs`, `src/integrations/skills/install.rs`): wired all 5 `/api/store/*` routes to `ClawHubClient`, `SkillRegistry`, and `SkillStore` over the user's private skills directory (`$JAIT_STATE_DIR/skills` or `$HOME/.jait/skills`) with a request-bound, origin-pinned `AuthenticatedStoreAuthority`. Production enforces `SsrfGuard::default()` (public HTTPS, no redirects/proxies, DNS pinning); an explicitly configured loopback `CLAWHUB_REGISTRY` is permitted for local testing while remaining pinned to loopback addresses. Tested in `tests/binary_store_routes.rs` (`store_routes_work_natively_through_the_binary`).
+- **Security workbench** (`src/assessments/native_engines.rs`, `src/runtime/channels_mount.rs`, `src/runtime/application.rs`): wired all 12 `/api/security/*` workbench routes to `SqliteWorkbenchStore`, native bounded `http`/`https`/`ssh`/`tls`/`nmap`/`telemetry` engines, local version inspection (`nmap`, `nuclei`, `trivy` without downloading), and `POST /api/security/monitors` via `SecurityWorkbenchTools` + `SchedulerService`. Tested in `tests/binary_security_workbench.rs` (`security_workbench_routes_work_natively_through_the_binary`), including issue-present -> fix -> verified-absent verification, baseline comparison, redacted report export, remediation plan, disposition decision, cancel, delete, and monitor scheduling.
 
 ## Chat completion notifications — 2026-12-03
 
@@ -71,9 +103,11 @@ sends `session-wait.updated` with the chat's full list to the sockets of the cha
 loses a transition, the bridge resubscribes and rebuilds the consent waits from the still-pending requests. On `/ws`,
 `resource.subscribe` of `root:/session-wait` returns `session-wait.snapshot` with the open waits of chats the user owns.
 
-Not covered: secret prompts (`Waiting for a secret`), browser takeover, interactive terminal input and background
-command waits are not raised yet. The binary sends no `secret.requested` events and has no browser-takeover or
-interactive-terminal wait states to mirror.
+A chat terminal's secret prompt raises `Waiting for a secret` with the request title, keyed `question:<id>` as in the
+reference, and its resolution clears it.
+
+Not covered: browser takeover, interactive terminal input and background command waits are not raised yet. The binary
+has no browser-takeover or interactive-terminal wait states to mirror.
 
 Test: `session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary` in
 `tests/binary_thread_turns.rs`.
@@ -108,6 +142,28 @@ Tests: `attention_follows_consent_and_questions_per_client_app_through_the_binar
 The two binary tests timed out on `ffcac47e` waiting for `attention.raised` and `surface.updated`, respectively.
 The same assertions passed with the runtime wiring above. These four WebSocket entries bring the composed API
 inventory to 422 of 671 entries native and tested (62.89%).
+
+## Webhooks and Agent GitHub Apps — 2026-12-03
+
+`runtime/channels_mount.rs` now wires two previously fail-closed route groups natively in `Application`:
+
+- **Webhooks (`routes/hooks.rs`)**: `POST /hooks/wake` triggers `SchedulerService::tick` and `POST /hooks/agent` emits `agent.webhook` on `HookBus` (with built-in hooks registered for `project_root`) behind `HOOK_SECRET` and origin checks. Covered through the composed binary by `tests/binary_hooks_routes.rs`.
+- **Agent GitHub Apps (`routes/agent_github_apps.rs`)**: wired to `AgentGithubAppService`, `NativeGithubPort`, owner-scoped async assistant checks (`AssistantProfileService`), observe-only intake (`github_intake_port`), and a bounded, no-redirect, no-proxy `reqwest` transport restricted to the configured GitHub API base (`https://api.github.com` or `GITHUB_API_URL`). Covered through the composed binary by `tests/binary_agent_github_apps.rs`.
+
+These 14 HTTP entries bring the composed API inventory to 436 of 654 entries native and tested (66.67%).
+
+## Unix terminal idle cleanup
+
+The application sweeps local PTYs once per minute and stops published terminals
+that have been idle for at least 30 minutes. Admitted commands and writes defer
+cleanup. The sweep and explicit stops claim the exact registered instance before
+teardown, and a successful idle stop uses the existing owner-scoped disconnect.
+
+Detached background commands remain a parity gap. The Node sweep skips terminals
+with a background command watcher. Rust chat terminal execution keeps the command
+attached and returns `isBackground: false`. The idle cleanup test serves the
+production application over HTTP and WebSocket in process so it can advance the
+Tokio clock. Standalone binary evidence is still pending.
 
 ## GPT Live voice socket — 2026-12-02
 
@@ -319,6 +375,42 @@ no-choice case and the unoffered effort. `reasoning_effort_config_follows_nodes_
 Not covered: a real agent (Claude Code or Codex) advertising a thought-level option. The fake agent is the only
 one tested. The consent round trip for an agent's permission request is covered by
 `acp_chat_turn_routes_agent_permission_through_consent` in `tests/application_mounts.rs`, which sends no choice.
+
+## ACP tool events in web chat — 2026-12-03
+
+The chat POST and the live and resumed session streams deliver `tool_start`,
+`tool_output`, `tool_result`, and `approval_required` with the field names the
+web client reads. An approval frame carries the consent action ID as
+`request_id` and `approval-<request_id>` as `call_id`. Thread activity retains the
+provider event envelope. The session stream also translates previously stored
+ACP events during replay, with their original log IDs.
+
+The composed-binary ACP tests in `tests/binary_thread_turns.rs` check frame order,
+tool call correlation, live and replay delivery, and the approval round trip
+through the owner's WebSocket and consent endpoint. They use a local agent fixture.
+
+The same fixture checks that the messages endpoint restores ACP tool groups in
+stream order and keeps results after another turn. It reloads the approval card
+while the consent queue has a matching action for that session. Once consent
+settles, the completed transcript contains the assistant reply and any tool
+results, matching the TypeScript external-provider history. The stored events
+continue to support cursor-based replay.
+
+The TypeScript provider events `turn.started` and `tool.output` are upstream
+inputs. `routes/threads.ts` maps `turn.started` to a conditional `thread.status`
+transition, while `routes/chat.ts` uses it to start steering. `tool.output` is
+chat SSE; `services/threads.ts` skips its per-delta activity. The provider
+`session.completed` event carries substantive thread behavior. It is nested
+inside `thread.activity` and followed by `thread.status` after the route clears
+the provider session. The Rust thread route has no long-lived provider session.
+Each turn starts its own ACP session, replays the saved conversation as a
+transcript (`runtime/chat_acp.rs`), and shuts the agent down at the end of the
+turn, which ends with `turn.completed` instead of `session.completed`.
+`thread_turn_uses_saved_acp_provider_and_choices_through_the_binary` covers that
+cleanup through the composed binary: after the turn the thread is `completed`
+with `providerSessionId: null`, and every agent process it started has exited
+and been reaped. The generated WebSocket inventory counts the outer gateway
+envelopes. Chat SSE remains covered by the ACP binary tests.
 
 ## Scheduled job triggers through the composed binary — 2026-11-20
 
@@ -543,9 +635,17 @@ mounted them with no probe backend at all (503 `Probing is unavailable`). Both n
   its catalogue is public; the model it names must exist in that catalogue.
 - Redirects are followed at most five times and the key is dropped when the target is another origin. A catalogue
   larger than 8 MiB is refused. Both are asserted in `tests/provider_probes.rs` (14 tests against local endpoints).
-- Differences. A rejected OpenCode Go key reads `Could not reach the service. (LLM request failed (401))`; the
-  reference quotes the upstream message. The Ollama Cloud usage verification (`/api/provider-usage/ollama/*`) is not
-  ported, so a submitted API key or session is never accepted (clearing the stored session still works).
+- A rejected OpenCode Go key reads `Could not reach the service. (LLM request failed (401))`; the
+  reference quotes the upstream message.
+- Ollama Cloud credential routes verify browser sessions via `/settings` and API keys via `/api/usage` on
+  `https://ollama.com` before writing the corresponding settings key. Both refuse redirects. An explicit
+  `null` clears the browser session. Tests cover validation, clearing and fixture responses. Successful
+  credential saves against the live provider and Ollama dashboard quota refresh remain open.
+- Provider usage summary refresh runs the existing account quota service for persisted local accounts.
+  OpenCode Go uses its descriptor-relative credential read and bounded native HTTP fetch. Codex reports
+  a refresh error pending descriptor-bound launch. The refresh skips remote accounts and caches quota
+  diagnostics by owner and account configuration. The summary always reads current quota rows.
+  Claude and Antigravity quota refresh and the backend profiles in the TypeScript summary remain open.
 
 `tests/binary_providers_routes.rs` drives both routes through the spawned binary against a local catalogue server: the
 draft, then saved settings, then the gateway environment; every backend shape above; and a check that no key appears in
@@ -568,7 +668,8 @@ binary cannot succeed at them, so they are now `mounted-fail-closed` or `mounted
 - Plan mode and retry: `GET /api/sessions/:id/plan`, `POST .../plan/execute`, `POST .../plan/reject` and
   `POST .../retry-tool`. A session can never hold a pending plan or a retryable call, so they only answer their 404.
   `GET .../plan` had been mapped to a test that asserts exactly that 404; the mapping is removed.
-- Ollama usage: `POST /api/provider-usage/ollama/api-key` (fail-closed) and `.../session` (incomplete).
+- Ollama usage was classified here before credential verification was wired. The ledger still lacks
+  composed success-path evidence for the API-key and browser-session routes.
 
 ## Git local routes through the composed binary, and a patch-diff fix — 2026-11-19
 
@@ -2786,6 +2887,21 @@ Composed application (`JAIT_RUST_APPLICATION=1`) options:
   Both use the same database-backed authentication and session permissions.
 - `JAIT_RUST_ALLOW_NON_LOOPBACK=1` allows `JAIT_RUST_HOST` to be a non-loopback
   address. Default is off and the bind stays loopback-only.
+
+Composed local filesystem surfaces start a bounded project watcher and emit
+`fs.changes` to authenticated subscribers of the owning session. Closing or
+replacing the surface stops its watch. The gateway admits up to 32 simultaneous
+watches, each with a one-hour lease. Remote filesystems are outside this watch
+path. Windows host watching is still unavailable.
+
+Project roots under `.jait` are skipped by default. For isolated fixtures, set
+`JAIT_RUST_WATCH_GENERATED_ROOT` to an absolute directory inside `.jait`. Only
+otherwise authorized local project roots at or below that directory can opt in.
+
+The composed-binary regression `filesystem_changes_follow_the_owned_surface_through_the_binary`
+failed before watcher wiring because it received no event for `first.txt`. With
+watcher wiring and the fixture directory opted in, the same assertions passed
+for event delivery, surface replacement, and subscriber scoping.
 
 ## Verified components
 

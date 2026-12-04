@@ -324,6 +324,7 @@ impl ChatTerminals {
                     "Requested terminal {id} is still running a command. Wait for it to finish instead of sending another command to that terminal."
                 ));
             }
+            handle.touch();
             return Ok((id.to_owned(), handle, claim(id.to_owned())));
         }
         let key = (
@@ -340,6 +341,7 @@ impl ChatTerminals {
                 match live(&id) {
                     Some(handle) if !state.busy.contains(&id) => {
                         state.busy.insert(id.clone());
+                        handle.touch();
                         return Ok((id.clone(), handle, claim(id)));
                     }
                     Some(_) => {}

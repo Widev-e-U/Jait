@@ -495,7 +495,13 @@ async fn email_and_hooks_enforce_composed_runtime_boundaries() {
         .await
         .unwrap();
     assert_eq!(response.status(), 400);
-    for path in ["/hooks/wake", "/hooks/agent"] {
+    for (path, expected) in [
+        ("/hooks/wake", json!({"ok": true})),
+        (
+            "/hooks/agent",
+            json!({"ok": true, "result": {"accepted": true}}),
+        ),
+    ] {
         let response = client
             .post(url(path))
             .json(&json!({}))
@@ -511,7 +517,7 @@ async fn email_and_hooks_enforce_composed_runtime_boundaries() {
             .await
             .unwrap();
         assert_eq!(response.status(), 200);
-        assert_eq!(response.json::<Value>().await.unwrap()["ok"], true);
+        assert_eq!(response.json::<Value>().await.unwrap(), expected);
     }
 }
 

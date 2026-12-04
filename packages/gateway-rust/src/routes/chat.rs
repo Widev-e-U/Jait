@@ -7,7 +7,7 @@ use crate::{
     execution::process_runner::ProcessCancellation,
     providers::openai_stream::EventSink,
     runtime::{
-        chat_events::EventBus,
+        chat_events::{EventBus, provider_tool_frame},
         chat_sessions::{SessionTurn, SessionTurnError, SessionTurnManager},
         chat_store::SqliteTurnStore,
         chat_turn::{TurnConfig, TurnError, TurnProvider, TurnTools},
@@ -227,6 +227,7 @@ pub struct ChatRoutes {
     pub(crate) project_activity: Option<crate::services::projects::ProjectActivitySink>,
     /// Publishes the completion notification of a chat turn that finished normally.
     pub(crate) completion: Option<crate::runtime::chat_completion::CompletionSink>,
+    pub(crate) consent: Option<crate::security::consent_manager::ConsentManager>,
 }
 impl ChatRoutes {
     /// Resolve access before joining the event bus; the projection and delivery
@@ -261,6 +262,7 @@ impl ChatRoutes {
                 None,
                 None,
                 true,
+                self.consent.clone(),
             )
             .await
             .map(|result| result.unwrap_or(Value::Null))
@@ -290,6 +292,7 @@ impl ChatRoutes {
             session_events: None,
             project_activity: None,
             completion: None,
+            consent: None,
         })
     }
     pub(crate) fn device_change_lease(&self, session: &str) -> Option<Box<dyn Send>> {
@@ -2455,7 +2458,8 @@ fn event_sink(
                 if flags.closed.load(Ordering::Acquire) || cancellation.is_cancelled() {
                     return Err("Chat stream cancelled".into());
                 }
-                let data = format!("data: {event}\n\n");
+                let client_frame = provider_tool_frame(&event);
+                let data = format!("data: {}\n\n", client_frame.as_ref().unwrap_or(&event));
                 if data.len() > limits.event_bytes
                     || bytes
                         .try_update(Ordering::AcqRel, Ordering::Acquire, |bytes| {
@@ -3577,6 +3581,7 @@ async fn messages(
             limit,
             before.clone(),
             true,
+            state.consent.clone(),
         )
         .await
         .map(|result| result.unwrap_or(Value::Null))

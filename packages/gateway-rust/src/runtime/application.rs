@@ -267,14 +267,6 @@ fn composed_code_graph_routes(
         cwd: project_root.to_string_lossy().into_owned(),
     })
 }
-fn composed_terminal_routes(auth: AuthState, project_root: &std::path::Path) -> TerminalRoutes {
-    let routes =
-        TerminalRoutes::new(auth).with_project_root(project_root.to_string_lossy().into_owned());
-    #[cfg(unix)]
-    let routes = routes.with_control(crate::surfaces::local_terminal::LocalTerminalControl::new());
-    routes
-}
-
 /// `index.ts` `surfaceRegistry.onSurfaceStarted` / `onSurfaceStopped`: announce each surface
 /// start and stop as `surface.updated` / `surface.disconnected`. A failed broadcast never fails
 /// the surface operation. The callbacks do not keep the WebSocket hub alive.
@@ -496,6 +488,8 @@ pub struct Application {
     preview_ports: crate::routes::preview_proxy::PreviewPortRegistry,
     live_view_ports: crate::routes::preview_proxy::PreviewPortRegistry,
     terminals: TerminalRoutes,
+    #[cfg(unix)]
+    local_terminals: Arc<crate::surfaces::local_terminal::LocalTerminalControl>,
     meetings: crate::services::meeting_worker::MeetingWorker,
     plan_worker: Option<crate::services::plan_worker::PlanWorker>,
     scheduler: crate::scheduler::service::SchedulerService,
@@ -1043,7 +1037,12 @@ impl Application {
             Some(question_observer("user-question.resolved")),
         );
         // Chat commands run in the same terminal registry the terminal routes and sockets serve.
-        let terminals = composed_terminal_routes(auth.clone(), &config.project_root);
+        let terminals = TerminalRoutes::new(auth.clone())
+            .with_project_root(config.project_root.to_string_lossy().into_owned());
+        #[cfg(unix)]
+        let local_terminals = crate::surfaces::local_terminal::LocalTerminalControl::new();
+        #[cfg(unix)]
+        let terminals = terminals.with_control(local_terminals.clone());
         // The settings factory needs the opened auth state, so it is built here on request.
         let factory = match (factory, settings_chat) {
             (Some(factory), _) => Some(factory),
@@ -1135,6 +1134,7 @@ impl Application {
                 )
                 .map(|mut chat| {
                     chat.project_activity = Some(project_activity.clone());
+                    chat.consent = Some(consent.clone());
                     chat.completion = Some(super::chat_completion::completion_sink(
                         auth.worker(),
                         ws_hub.clone(),
@@ -1370,10 +1370,13 @@ impl Application {
                     auth: auth.clone(),
                     directory: Some(provider_directory.clone()),
                     providers: Some(provider_runtime.clone()),
-                    usage: Some(Arc::new(crate::providers::db_accounts::DbUsageStore::new(
-                        &auth,
-                        provider_directory.accounts(),
-                    ))),
+                    usage: Some(Arc::new(
+                        crate::providers::db_accounts::DbUsageStore::new(
+                            &auth,
+                            provider_directory.accounts(),
+                        )
+                        .map_err(ApplicationError::from)?,
+                    )),
                     settings: Some(Arc::new(crate::routes::providers::DbSettingsStore::new(&auth))),
                     probes: Some(Arc::new(
                         crate::providers::http_probes::HttpProviderProbes::from_env()
@@ -1422,7 +1425,12 @@ impl Application {
                 )
                 .router(),
             )
-            .merge(super::channels_mount::github_app_routes(&auth, &secrets_key).router())
+            .merge(
+                super::channels_mount::github_app_routes(&auth, &secrets_key)
+                    .map_err(std::io::Error::other)?
+                    .0
+                    .router(),
+            )
             .merge({
                 // Other agent runtimes remain unavailable, so halt still reports a partial stop.
                 let mut routes = crate::routes::agent_control::AgentControlRoutes::new(auth.clone());
@@ -1532,7 +1540,10 @@ impl Application {
                 }
                 .router(),
             )
-            .merge(super::channels_mount::hook_routes(&auth, scheduler.clone()).router())
+            .merge(
+                super::channels_mount::hook_routes(&auth, scheduler.clone(), &config.project_root)
+                    .router(),
+            )
             .merge(
                 super::channels_mount::email_routes(&auth, &secrets_key)
                     .map_err(std::io::Error::other)?
@@ -1572,8 +1583,9 @@ impl Application {
                     scheduler.clone(),
                     &config.project_root,
                 )
-                    .await
-                    .router(),
+                .await
+                .map_err(std::io::Error::other)?
+                .router(),
             )
             .merge(
                 super::channels_mount::mcp_routes(
@@ -1600,7 +1612,7 @@ impl Application {
             .merge(
                 crate::routes::plugins::PluginRoutes {
                     auth: auth.clone(),
-                    manager: super::channels_mount::native_plugins(&auth),
+                    manager: super::channels_mount::plugin_manager_port(&auth, &config.project_root),
                 }
                 .router(),
             )
@@ -1732,6 +1744,8 @@ impl Application {
                 preview_ports,
                 live_view_ports,
                 terminals: terminal_routes,
+                #[cfg(unix)]
+                local_terminals,
                 meetings,
                 plan_worker,
                 scheduler,
@@ -2038,6 +2052,20 @@ impl Application {
                 })
                 .await;
         });
+        #[cfg(unix)]
+        let mut idle_terminal_reaper = {
+            let stopped = scheduler_stop.clone();
+            let local_terminals = self.local_terminals.clone();
+            let registry = self.terminals.registry().clone();
+            SchedulerOwner {
+                stopped: stopped.clone(),
+                task: tokio::spawn(async move {
+                    local_terminals
+                        .run_idle_reaper(registry, stopped)
+                        .await
+                }),
+            }
+        };
         let meetings = self.meetings.clone();
         let meeting_task = self.meetings.start();
         let plan_worker = self.plan_worker.clone();
@@ -2106,6 +2134,10 @@ impl Application {
                 Err("Scheduler owner task failed".to_owned())
             }
         };
+        #[cfg(unix)]
+        let reaper_result = (&mut idle_terminal_reaper.task)
+            .await
+            .map_err(|error| format!("Terminal idle reaper task failed: {error}"));
         let meeting_result = meeting_task.shutdown().await;
         let plan_result = match plan_task {
             Some(task) => task.shutdown().await,
@@ -2121,6 +2153,8 @@ impl Application {
         result?;
         scheduler_result?;
         retention_result.map_err(|_| "Database retention task failed".to_owned())??;
+        #[cfg(unix)]
+        reaper_result??;
         meeting_result
             .map_err(|_| ApplicationError::from("Meeting worker task failed".to_owned()))?;
         plan_result.map_err(|_| ApplicationError::from("Plan worker task failed".to_owned()))?;

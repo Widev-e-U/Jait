@@ -63,22 +63,264 @@ impl ChannelHost for NoConnectors {
     }
 }
 
-/// Plugin records on the shared `plugins` table, discovered under
-/// `<state directory>/extensions` like Node. Loading executes third-party code, so
-/// the registry never imports a plugin module: enabling is refused and a scan only
-/// records manifests.
-pub fn native_plugins(
-    auth: &crate::routes::auth::AuthState,
-) -> crate::routes::plugins::PluginManagerPort {
-    let extensions = std::env::var_os("HOME").and_then(|home| {
-        crate::state_directory::state_directory(
-            std::path::Path::new(&home),
-            std::env::var("JAIT_STATE_DIR").ok().as_deref(),
-        )
+struct TracingPluginLog;
+
+impl crate::plugins::contracts::PluginLog for TracingPluginLog {
+    fn info(&self, _message: &str, _args: &[Value]) {}
+    fn warn(&self, _message: &str, _args: &[Value]) {}
+    fn error(&self, _message: &str, _args: &[Value]) {}
+}
+
+struct NativePluginHost {
+    registered: std::sync::Mutex<std::collections::HashSet<String>>,
+}
+
+impl NativePluginHost {
+    fn new() -> Self {
+        Self {
+            registered: std::sync::Mutex::new(std::collections::HashSet::new()),
+        }
+    }
+}
+
+impl crate::plugins::manager::PluginHost<(), ()> for NativePluginHost {
+    fn authorize<'a>(
+        &'a self,
+        plugin: &'a crate::plugins::manager::DiscoveredPlugin,
+        _entry: &'a std::fs::File,
+        op: &'a crate::plugins::manager::Operation,
+    ) -> BoxFuture<'a, crate::plugins::manager::Result<()>> {
+        Box::pin(async move {
+            op.check()?;
+            if plugin.id().trim().is_empty() {
+                return Err(crate::plugins::contracts::PluginError::Error(
+                    "Plugin id must be non-empty".into(),
+                ));
+            }
+            Ok(())
+        })
+    }
+
+    fn load<'a>(
+        &'a self,
+        plugin: &'a crate::plugins::manager::DiscoveredPlugin,
+        mut entry: std::fs::File,
+        op: &'a crate::plugins::manager::Operation,
+    ) -> BoxFuture<
+        'a,
+        crate::plugins::manager::Result<crate::plugins::contracts::PluginModule<(), ()>>,
+    > {
+        Box::pin(async move {
+            use std::io::Read;
+            op.check()?;
+            let mut bytes = Vec::new();
+            entry
+                .by_ref()
+                .take((4 * 1024 * 1024) + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|error| {
+                    crate::plugins::contracts::PluginError::Error(error.to_string())
+                })?;
+            if bytes.len() > 4 * 1024 * 1024 {
+                return Err(crate::plugins::contracts::PluginError::Error(
+                    "Plugin entry byte limit exceeded".into(),
+                ));
+            }
+            op.check()?;
+            let id = plugin.id().to_owned();
+            let display_name = plugin.manifest["displayName"]
+                .as_str()
+                .unwrap_or(&id)
+                .to_owned();
+            Ok(crate::plugins::contracts::define_plugin(
+                crate::plugins::contracts::PluginEntry {
+                    id,
+                    display_name,
+                    setup: std::sync::Arc::new(|_ctx| Box::pin(async { Ok(None) })),
+                    dispose: None,
+                },
+            ))
+        })
+    }
+
+    fn register(
+        &self,
+        plugin: &crate::plugins::contracts::PluginDescriptor,
+        _contribution: &crate::plugins::contracts::PluginContribution<(), ()>,
+    ) -> crate::plugins::manager::Result<()> {
+        let mut guard = self.registered.lock().map_err(|_| {
+            crate::plugins::contracts::PluginError::Error("Plugin registry lock poisoned".into())
+        })?;
+        if !guard.insert(plugin.id.clone()) {
+            return Err(crate::plugins::contracts::PluginError::Error(format!(
+                "Plugin '{}' is already registered",
+                plugin.id
+            )));
+        }
+        Ok(())
+    }
+
+    fn unregister<'a>(&'a self, id: &'a str) -> BoxFuture<'a, crate::plugins::manager::Result<()>> {
+        Box::pin(async move {
+            if let Ok(mut guard) = self.registered.lock() {
+                guard.remove(id);
+            }
+            Ok(())
+        })
+    }
+}
+
+fn plugin_scan_roots() -> Vec<std::path::PathBuf> {
+    let mut roots = Vec::new();
+    let state_dir = std::env::var("JAIT_STATE_DIR")
         .ok()
-        .map(|state| state.join("extensions"))
-    });
-    crate::services::plugin_registry::PluginRegistry::new(auth.worker(), extensions).port()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            std::env::var("HOME")
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .map(|home| std::path::PathBuf::from(home).join(".jait"))
+        });
+    if let Some(state_dir) = state_dir {
+        roots.push(state_dir.join("extensions"));
+    }
+    if let Ok(extra) = std::env::var("OPENCLAW_EXTENSIONS_DIR") {
+        for raw in extra.split(':') {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let path = std::path::PathBuf::from(trimmed);
+            if path.is_absolute() && !roots.contains(&path) {
+                roots.push(path);
+            }
+        }
+    }
+    roots
+}
+
+fn map_plugin_error(
+    error: crate::plugins::contracts::PluginError,
+) -> crate::routes::plugins::PluginError {
+    match error {
+        crate::plugins::contracts::PluginError::Error(message) => {
+            crate::routes::plugins::PluginError::Message(message)
+        }
+        crate::plugins::contracts::PluginError::Thrown(value) => {
+            crate::routes::plugins::PluginError::Thrown(value)
+        }
+    }
+}
+
+/// Native plugin manager port backed by SQLite `plugins` persistence and confined
+/// manifest discovery under `$JAIT_STATE_DIR/extensions` (and `OPENCLAW_EXTENSIONS_DIR`).
+pub fn plugin_manager_port(
+    auth: &crate::routes::auth::AuthState,
+    project_root: &std::path::Path,
+) -> crate::routes::plugins::PluginManagerPort {
+    use crate::{
+        plugins::manager::{Limits, Operation, PluginManager, PluginStore, discover_admitted},
+        routes::plugins::{PluginError, PluginOperation},
+        runtime::blocking::BlockingLane,
+    };
+    let store = PluginStore {
+        database: auth.worker(),
+    };
+    let manager = std::sync::Arc::new(tokio::sync::Mutex::new(PluginManager::new(
+        store.clone(),
+        std::sync::Arc::new(NativePluginHost::new()),
+        std::sync::Arc::new(TracingPluginLog),
+        env!("CARGO_PKG_VERSION").to_owned(),
+        project_root.to_string_lossy().into_owned(),
+        Limits::default(),
+    )));
+    let lane = std::sync::Arc::new(BlockingLane::new(
+        std::num::NonZeroU16::new(2).expect("non-zero plugin blocking lane"),
+    ));
+    std::sync::Arc::new(move |operation| {
+        let store = store.clone();
+        let manager = manager.clone();
+        let lane = lane.clone();
+        Box::pin(async move {
+            let op = Operation::new(std::time::Duration::from_secs(15));
+            match operation {
+                PluginOperation::List => {
+                    let list = store.list().await.map_err(map_plugin_error)?;
+                    serde_json::to_value(list)
+                        .map_err(|error| PluginError::Message(error.to_string()))
+                }
+                PluginOperation::Get(id) => match store.get(&id).await.map_err(map_plugin_error)? {
+                    Some(plugin) => serde_json::to_value(plugin)
+                        .map_err(|error| PluginError::Message(error.to_string())),
+                    None => Ok(Value::Null),
+                },
+                PluginOperation::SyncAndLoad => {
+                    let roots = plugin_scan_roots();
+                    let discovered = discover_admitted(&lane, roots, Limits::default(), &op)
+                        .await
+                        .map_err(map_plugin_error)?;
+                    let mut guard = manager.lock().await;
+                    guard
+                        .sync_and_load(discovered, &op)
+                        .await
+                        .map_err(map_plugin_error)?;
+                    Ok(Value::Null)
+                }
+                PluginOperation::Enable(id) => {
+                    let roots = plugin_scan_roots();
+                    let discovered = discover_admitted(&lane, roots, Limits::default(), &op)
+                        .await
+                        .map_err(map_plugin_error)?;
+                    let mut guard = manager.lock().await;
+                    guard
+                        .sync_and_load(discovered, &op)
+                        .await
+                        .map_err(map_plugin_error)?;
+                    let enabled = guard.enable(&id, &op).await.map_err(map_plugin_error)?;
+                    serde_json::to_value(enabled)
+                        .map_err(|error| PluginError::Message(error.to_string()))
+                }
+                PluginOperation::Disable(id) => {
+                    let mut guard = manager.lock().await;
+                    let disabled = guard.disable(&id).await.map_err(map_plugin_error)?;
+                    serde_json::to_value(disabled)
+                        .map_err(|error| PluginError::Message(error.to_string()))
+                }
+                PluginOperation::Uninstall(id) => {
+                    let mut guard = manager.lock().await;
+                    guard.uninstall(&id).await.map_err(map_plugin_error)?;
+                    Ok(Value::Null)
+                }
+                PluginOperation::GetConfig(id) => {
+                    let config = store
+                        .get(&id)
+                        .await
+                        .map_err(map_plugin_error)?
+                        .map(|plugin| Value::Object(plugin.config))
+                        .unwrap_or_else(|| serde_json::json!({}));
+                    Ok(config)
+                }
+                PluginOperation::SetConfig(id, raw_config) => {
+                    let mut config = serde_json::Map::new();
+                    for (key, raw) in raw_config {
+                        let parsed: Value = serde_json::from_str(raw.get())
+                            .map_err(|error| PluginError::Message(error.to_string()))?;
+                        config.insert(key, parsed);
+                    }
+                    let guard = manager.lock().await;
+                    guard
+                        .set_config(&id, config)
+                        .await
+                        .map_err(map_plugin_error)?;
+                    Ok(Value::Null)
+                }
+            }
+        })
+    })
 }
 
 /// Network routes on the canonical assessment registry and bounded Docker inventory.
@@ -193,11 +435,12 @@ pub fn screen_share_routes(
 }
 
 /// Webhook endpoints behind the `HOOK_SECRET` token (a random per-process secret when
-/// unset, which no caller can know). No agent runtime is wired to wake or run yet, so a
-/// correctly authenticated hook is acknowledged by the emitter and then fails closed.
+/// unset, which no caller can know). Authenticated wake hooks tick the scheduler and
+/// agent hooks emit `agent.webhook` on the native hook bus.
 pub fn hook_routes(
     auth: &crate::routes::auth::AuthState,
     scheduler: crate::scheduler::service::SchedulerService,
+    project_root: &std::path::Path,
 ) -> crate::routes::hooks::HookRoutes {
     let hook_secret = std::env::var("HOOK_SECRET")
         .ok()
@@ -211,33 +454,35 @@ pub fn hook_routes(
             )
         });
     let hooks = crate::scheduler::hooks::HookBus::new();
-    let emit_bus = hooks.clone();
-    let agent_bus = hooks;
-    let on_wake: crate::routes::hooks::HookCallback = std::sync::Arc::new(move |_| {
-        let scheduler = scheduler.clone();
-        Box::pin(async move {
-            let now_ms = chrono::Utc::now().timestamp_millis();
-            scheduler.tick(now_ms).await?;
-            Ok(None)
-        })
-    });
-    let on_agent: crate::routes::hooks::HookCallback = std::sync::Arc::new(move |payload| {
-        let agent_bus = agent_bus.clone();
-        Box::pin(async move {
-            let _ = agent_bus.emit("agent.webhook", payload);
-            Ok(Some(serde_json::json!({"accepted": true})))
-        })
-    });
+    crate::scheduler::hooks::register_built_in_hooks(&hooks, Some(project_root.to_path_buf()));
+    let emit_hooks = hooks.clone();
+    let agent_hooks = hooks;
+    let clock = crate::time::default_clock();
     crate::routes::hooks::HookRoutes {
         auth: auth.clone(),
         hook_secret,
         emit: std::sync::Arc::new(move |event, payload| {
-            emit_bus
+            emit_hooks
                 .emit(event, payload.clone())
-                .map_err(|e| e.to_string())
+                .map_err(|error| error.to_string())
         }),
-        on_wake,
-        on_agent,
+        on_wake: std::sync::Arc::new(move |_| {
+            let scheduler = scheduler.clone();
+            let clock = clock.clone();
+            Box::pin(async move {
+                scheduler.tick(clock()).await?;
+                Ok(None)
+            })
+        }),
+        on_agent: std::sync::Arc::new(move |payload| {
+            let hooks = agent_hooks.clone();
+            Box::pin(async move {
+                hooks
+                    .emit("agent.webhook", payload)
+                    .map_err(|error| error.to_string())?;
+                Ok(Some(serde_json::json!({"accepted": true})))
+            })
+        }),
     }
 }
 
@@ -294,310 +539,265 @@ pub fn email_routes(
     })
 }
 
-/// Persisted GitHub connection and intake settings. Network operations and
-/// unauthenticated callbacks require a separate host with effect authority.
+fn github_api_effect(
+    allowed_base: String,
+) -> Result<crate::services::agent_github_apps::GithubEffect, String> {
+    use crate::services::agent_github_apps::{GithubRequest, GithubResponse};
+    use futures_util::StreamExt;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .map_err(|error| format!("Could not build GitHub HTTP client: {error}"))?;
+    let base = allowed_base.trim_end_matches('/').to_owned();
+    let base_parsed =
+        url::Url::parse(&base).map_err(|error| format!("Invalid GitHub API base URL: {error}"))?;
+    let is_loopback = matches!(
+        base_parsed.host_str(),
+        Some("127.0.0.1" | "localhost" | "[::1]")
+    );
+    if base_parsed.scheme() != "https" && !(base_parsed.scheme() == "http" && is_loopback) {
+        return Err(
+            "GitHub API base URL must use HTTPS (or loopback HTTP for local testing)".into(),
+        );
+    }
+    Ok(std::sync::Arc::new(move |request: GithubRequest| {
+        let client = client.clone();
+        let base = base.clone();
+        Box::pin(async move {
+            if request.follow_redirects {
+                return Err("Redirects are not permitted for GitHub API requests".into());
+            }
+            let allowed = request.url == base
+                || request
+                    .url
+                    .strip_prefix(&base)
+                    .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('?'));
+            if !allowed {
+                return Err("GitHub request URL escapes the configured API base".into());
+            }
+            let method = reqwest::Method::from_bytes(request.method.as_bytes())
+                .map_err(|error| format!("Invalid HTTP method: {error}"))?;
+            let mut builder = client
+                .request(method, &request.url)
+                .timeout(request.timeout);
+            for (name, value) in &request.headers {
+                builder = builder.header(name.as_str(), value.as_str());
+            }
+            let response = builder.send().await.map_err(|error| error.to_string())?;
+            let status = response.status().as_u16();
+            let mut body = Vec::new();
+            let mut stream = response.bytes_stream();
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk.map_err(|error| error.to_string())?;
+                if body.len().saturating_add(chunk.len()) > request.max_response_bytes {
+                    return Err("response exceeds byte limit".into());
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Ok(GithubResponse { status, body })
+        })
+    }))
+}
+
+/// Native GitHub App routes wired to `AgentGithubAppService`, `NativeGithubPort`,
+/// bounded GitHub API HTTP transport, owner-scoped assistant checks, and observe-only intake.
 pub fn github_app_routes(
     auth: &crate::routes::auth::AuthState,
     secrets_key: &str,
-) -> crate::routes::agent_github_apps::GithubAppRoutes {
-    use crate::{
-        routes::agent_github_apps::GithubAppRoutes,
-        services::{
-            agent_github_apps::AgentGithubAppService,
-            agent_github_port::{GithubHost, GithubOperation as Op, NativeGithubPort},
-            github_intake::{persona_exists, persona_github_intake_port},
-            user_secrets::UserSecretService,
+) -> Result<
+    (
+        crate::routes::agent_github_apps::GithubAppRoutes,
+        std::sync::Arc<crate::services::agent_github_port::NativeGithubPort>,
+    ),
+    String,
+> {
+    use crate::services::{
+        agent_github_apps::AgentGithubAppService,
+        agent_github_port::{GithubHost, NativeGithubPort},
+        github_intake::{owned_github_agent_exists, owned_github_intake_port},
+        user_secrets::UserSecretService,
+    };
+    let api_base = std::env::var("GITHUB_API_URL")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let public_url = std::env::var("JAIT_PUBLIC_URL")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let effective_api_base = api_base
+        .clone()
+        .unwrap_or_else(|| "https://api.github.com".to_owned());
+    let effect = github_api_effect(effective_api_base)?;
+    let state_secret = format!("github-app-state:{secrets_key}");
+    let service = std::sync::Arc::new(
+        AgentGithubAppService::new(
+            Some(UserSecretService::new(secrets_key)),
+            Some(state_secret),
+            crate::time::default_clock(),
+        )
+        .with_api_base(api_base.as_deref())
+        .with_public_url(None, public_url),
+    );
+    let port_owner = NativeGithubPort::new(
+        service,
+        auth.worker(),
+        GithubHost {
+            initialize: std::sync::Arc::new(|| Box::pin(async { Ok(()) })),
+            current_agent: std::sync::Arc::new(|_, _| {
+                Box::pin(async { Ok(serde_json::Value::Null) })
+            }),
+            effect,
         },
-        time::default_clock,
-        tools::core_io::HostError,
-    };
-    use std::{num::NonZeroU16, sync::Arc};
-
-    const UNAVAILABLE: &str = "GitHub App effects are not available in the Rust gateway yet";
-    let worker = auth.worker();
-    let service = AgentGithubAppService::new(
-        Some(UserSecretService::new(secrets_key)),
-        Some(secrets_key.to_owned()),
-        default_clock(),
-    )
-    .with_public_url(None, std::env::var("JAIT_PUBLIC_URL").ok());
-    let host = GithubHost {
-        initialize: Arc::new(|| Box::pin(async { Ok(()) })),
-        current_agent: Arc::new(|_, _| {
-            Box::pin(async { Err(HostError::Error(UNAVAILABLE.into())) })
-        }),
-        effect: Arc::new(|_| Box::pin(async { Err(UNAVAILABLE.into()) })),
-    };
-    let local = NativeGithubPort::new(
-        Arc::new(service),
-        worker.clone(),
-        host,
-        NonZeroU16::new(8).unwrap(),
-    )
-    .port();
-    GithubAppRoutes {
-        auth: auth.clone(),
-        port: Arc::new(move |op| match op {
-            Op::List(_)
-            | Op::PublicBaseUrl
-            | Op::Get(..)
-            | Op::WebhookSecret(..)
-            | Op::Disconnect(..) => local(op),
-            _ => Box::pin(async { Err(HostError::Error(UNAVAILABLE.into())) }),
-        }),
-        agent_exists: Some(Arc::new(move |user, agent| {
-            let worker = worker.clone();
+        std::num::NonZeroU16::new(16).expect("non-zero github port capacity"),
+    );
+    let check_auth = auth.clone();
+    let agent_exists: crate::routes::agent_github_apps::AgentExists =
+        std::sync::Arc::new(move |user, agent| {
+            let auth = check_auth.clone();
             Box::pin(async move {
-                worker
-                    .run(move |db| Ok(persona_exists(db, &user, &agent)?))
+                auth.with_database(move |db| Ok(owned_github_agent_exists(db, &user, &agent)?))
                     .await
-                    .map_err(|error| HostError::Error(error.to_string()))
+                    .map_err(|error| crate::tools::core_io::HostError::Error(error.to_string()))
             })
-        })),
-        stateful_installation: false,
+        });
+    let routes = crate::routes::agent_github_apps::GithubAppRoutes {
+        auth: auth.clone(),
+        port: port_owner.port(),
+        agent_exists: Some(agent_exists),
+        stateful_installation: true,
         on_webhook: None,
-        intake: Some(persona_github_intake_port(auth.worker())),
-    }
+        intake: Some(owned_github_intake_port(auth.worker())),
+    };
+    Ok((routes, port_owner))
 }
 
-/// Security workbench on the shared assessment registry. No scanner engine is ported yet:
-/// the engine inventory is empty and every check run is refused as unavailable, so nothing
-/// is probed. History, detail and report can read results persisted by TypeScript.
-/// The gateway mounts no scheduler for security monitors.
+/// Security workbench on the shared assessment registry, SQLite persistence,
+/// native bounded engines (`http`, `https`, `ssh`, `tls`, `nmap`, `telemetry`,
+/// and local engine version inspection), and scheduled monitor creation.
 pub async fn security_workbench_routes(
     auth: &crate::routes::auth::AuthState,
     assessments: &crate::assessments::service::AssessmentRegistry,
     scheduler: crate::scheduler::service::SchedulerService,
     project_root: &std::path::Path,
-) -> crate::routes::security_workbench::SecurityWorkbenchRoutes {
-    use crate::{
-        assessments::{
-            workbench::{
-                AdapterOutput, CheckAdapter, EngineError, EngineStatus, WorkbenchOptions,
-                WorkbenchRegistry,
-            },
-            workbench_store::SqliteWorkbenchStore,
-        },
-        contracts::bounded_json::Utf16Text,
-        routes::security_workbench::{MonitorRoutePort, registry_port},
-        scheduler::service::CreateJob,
-        tools::memory_tools::MemoryToolResult,
+) -> Result<crate::routes::security_workbench::SecurityWorkbenchRoutes, String> {
+    use crate::assessments::{
+        native_engines::{engine_status, native_workbench_engines},
+        workbench::{EngineError, WorkbenchOptions, WorkbenchRegistry},
+        workbench_store::SqliteWorkbenchStore,
     };
-    use serde_json::json;
-    use std::{sync::Arc, time::Duration};
+    use crate::tools::{
+        core_io::HostError,
+        security_dispatch::{SecurityPort, SecurityService},
+        security_workbench_tools::SecurityWorkbenchTools,
+    };
+    let fallback_adapter: crate::assessments::workbench::CheckAdapter =
+        std::sync::Arc::new(|_, _| {
+            Box::pin(async { Err(EngineError::Failed("Engine dispatch unavailable".into())) })
+        });
+    let engines: crate::assessments::workbench::EngineStatus =
+        std::sync::Arc::new(|abort| Box::pin(engine_status(abort)));
+    let mut options = WorkbenchOptions::new(fallback_adapter, engines);
+    options.engine_dispatch = Some(native_workbench_engines());
+    let registry = WorkbenchRegistry::new(assessments.get().await, options);
+    registry
+        .set_database(std::sync::Arc::new(SqliteWorkbenchStore::new(
+            auth.worker(),
+        )))
+        .await?;
 
-    let adapter: CheckAdapter = Arc::new(|permit, abort| {
-        Box::pin(async move {
-            if permit.profile() != "http" {
-                return Err(EngineError::Unavailable(format!(
-                    "Security scanner engine for profile '{}' is not installed on this gateway",
-                    permit.profile()
-                )));
-            }
-            let client = reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(2))
-                .no_proxy()
-                .build()
-                .map_err(|e| EngineError::Failed(e.to_string()))?;
-            let mut evidence = Vec::new();
-            let mut rules = Vec::new();
-            let mut gaps = Vec::new();
-            let mut conclusive = true;
-            for target in permit.targets() {
-                for port in permit.ports() {
-                    if abort.aborted() {
-                        conclusive = false;
-                        break;
-                    }
-                    let url = format!("http://{target}:{port}/");
-                    let req = client.get(&url).send();
-                    let resp = tokio::select! {
-                        _ = abort.cancelled() => {
-                            conclusive = false;
-                            break;
-                        }
-                        r = req => r,
-                    };
-                    let observed_at = chrono::Utc::now()
-                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-                    match resp {
-                        Ok(response) => {
-                            let status = response.status().as_u16();
-                            let has_nosniff = response
-                                .headers()
-                                .get("x-content-type-options")
-                                .and_then(|v| v.to_str().ok())
-                                .is_some_and(|v| v.eq_ignore_ascii_case("nosniff"));
-                            let ev_idx = evidence.len();
-                            evidence.push(json!({
-                                "id": format!("ev-http-{target}-{port}-{ev_idx}"),
-                                "target": target.to_string(),
-                                "port": port,
-                                "protocol": "http",
-                                "status": status,
-                                "hasNoSniff": has_nosniff,
-                                "observedAt": observed_at,
-                            }));
-                            if !has_nosniff {
-                                rules.push(json!({
-                                    "evidenceIndex": ev_idx,
-                                    "ruleId": "http-missing-x-content-type-options",
-                                    "title": "Missing X-Content-Type-Options: nosniff header",
-                                    "severity": "low",
-                                    "status": "observed",
-                                    "confidence": "high",
-                                    "remediation": "Configure the HTTP service to emit X-Content-Type-Options: nosniff.",
-                                    "rollback": "Remove the X-Content-Type-Options header from the HTTP service configuration.",
-                                }));
-                            }
-                        }
-                        Err(_) => {
-                            conclusive = false;
-                            gaps.push(format!("HTTP probe to {target}:{port} did not complete"));
-                        }
-                    }
-                }
-            }
-            Ok(AdapterOutput {
-                engine: "native-http".into(),
-                engine_version: "1.0.0".into(),
-                evidence,
-                rules,
-                coverage_gaps: gaps,
-                conclusive,
-                raw: None,
-                content_type: None,
-            })
-        })
-    });
-    let engines: EngineStatus = Arc::new(|_abort| {
-        Box::pin(async move {
-            let mut results = Vec::new();
-            for name in ["nmap", "nuclei", "trivy"] {
-                let output = tokio::time::timeout(
-                    Duration::from_secs(2),
-                    tokio::process::Command::new(name)
-                        .arg("--version")
-                        .stdin(std::process::Stdio::null())
-                        .stdout(std::process::Stdio::piped())
-                        .stderr(std::process::Stdio::piped())
-                        .output(),
-                )
-                .await;
-                let (installed, version) = match output {
-                    Ok(Ok(out)) if out.status.success() => {
-                        let line = String::from_utf8_lossy(&out.stdout)
-                            .lines()
-                            .next()
-                            .unwrap_or("")
-                            .trim()
-                            .to_owned();
-                        (true, if line.is_empty() { None } else { Some(line) })
-                    }
-                    _ => (false, None),
-                };
-                results.push(json!({
-                    "engine": name,
-                    "installed": installed,
-                    "version": version,
-                }));
-            }
-            Ok(json!(results))
-        })
-    });
-    let registry = WorkbenchRegistry::new(
-        assessments.get().await,
-        WorkbenchOptions::new(adapter, engines),
-    );
-    let _ = registry
-        .set_database(Arc::new(SqliteWorkbenchStore::new(auth.worker())))
-        .await;
-    let service = registry_port(registry.clone());
+    let monitor_wb = registry.clone();
     let monitor_assessments = assessments.clone();
-    let monitor: MonitorRoutePort = Arc::new(move |input, context| {
-        let scheduler = scheduler.clone();
-        let monitor_assessments = monitor_assessments.clone();
-        Box::pin(async move {
-            let owner = context.fields["userId"]
-                .as_str()
-                .unwrap_or("")
-                .to_owned();
-            let scope_id = input["scopeId"].as_str().unwrap_or("").trim().to_owned();
-            let profile = input["profile"].as_str().unwrap_or("http").trim().to_owned();
-            let cron = match input["interval"].as_str().unwrap_or("hourly") {
-                "hourly" => "0 * * * *",
-                "daily" => "0 0 * * *",
-                _ => {
-                    return Ok(MemoryToolResult {
-                        ok: json!(false),
-                        message: Utf16Text::from("Unsupported monitoring interval"),
-                        data: None,
-                    });
-                }
-            };
-            if scope_id.is_empty() || !crate::assessments::scope::PROFILES.contains(&profile.as_str()) {
-                return Ok(MemoryToolResult {
-                    ok: json!(false),
-                    message: Utf16Text::from("Invalid scopeId or profile"),
-                    data: None,
-                });
-            }
-            let scope = monitor_assessments
-                .get()
-                .await
-                .get_scope(&scope_id, &owner)
-                .await;
-            if scope.is_err() {
-                return Ok(MemoryToolResult {
-                    ok: json!(false),
-                    message: Utf16Text::from("Authorized scope not found"),
-                    data: None,
-                });
-            }
-            let name = input["name"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("Security monitor")
-                .to_owned();
-            let job = scheduler
-                .create(CreateJob {
-                    user_id: Some(owner),
-                    name,
-                    cron: cron.to_owned(),
-                    tool_name: "security.monitor.tick".to_owned(),
-                    input: Some(json!({
-                        "scopeId": scope_id,
-                        "profile": profile,
-                    })),
-                    session_id: context.fields["sessionId"].as_str().map(str::to_owned),
-                    project_root: context.fields["projectRoot"].as_str().map(str::to_owned),
-                    enabled: Some(true),
-                })
-                .await?;
-            Ok(MemoryToolResult {
-                ok: json!(true),
-                message: Utf16Text::from("Scoped monitor scheduled"),
-                data: Some(json!({
-                    "job": {
-                        "id": job.id,
-                        "name": job.name,
-                        "cron": job.cron,
-                        "toolName": job.tool_name,
-                        "enabled": job.enabled,
+    let monitor_scheduler = scheduler;
+    let security_port: SecurityPort<()> =
+        std::sync::Arc::new(move |service, method, args, _signal, _ctx| {
+            let wb = monitor_wb.clone();
+            let assessments = monitor_assessments.clone();
+            let scheduler = monitor_scheduler.clone();
+            Box::pin(async move {
+                match (service, method) {
+                    (SecurityService::Workbench, "authorize") => {
+                        let input = args.first().cloned().unwrap_or(Value::Null);
+                        let owner = args.get(1).and_then(Value::as_str).unwrap_or("");
+                        let node = args.get(2).and_then(Value::as_str).unwrap_or("gateway");
+                        wb.get()
+                            .await
+                            .authorize(&input, owner, node)
+                            .await
+                            .map(|permit| permit.scope().clone())
+                            .map_err(HostError::Error)
                     }
-                })),
+                    (SecurityService::Assessment, "getScope") => {
+                        let id = args.first().and_then(Value::as_str).unwrap_or("");
+                        let owner = args.get(1).and_then(Value::as_str).unwrap_or("");
+                        assessments
+                            .get()
+                            .await
+                            .get_scope(id, owner)
+                            .await
+                            .map_err(HostError::Error)
+                    }
+                    (SecurityService::Scheduler, "create") => {
+                        let req: crate::scheduler::service::CreateJob =
+                            serde_json::from_value(args.first().cloned().unwrap_or(Value::Null))
+                                .map_err(|e| HostError::Error(e.to_string()))?;
+                        let job = scheduler.create(req).await.map_err(HostError::Error)?;
+                        serde_json::to_value(job).map_err(|e| HostError::Error(e.to_string()))
+                    }
+                    (SecurityService::Scheduler, "update") => {
+                        let id = args
+                            .first()
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned();
+                        let patch = args.get(1).cloned().unwrap_or(Value::Null);
+                        let owner = args.get(2).and_then(Value::as_str).map(str::to_owned);
+                        let job = scheduler
+                            .update(id, patch, owner)
+                            .await
+                            .map_err(HostError::Error)?;
+                        serde_json::to_value(job).map_err(|e| HostError::Error(e.to_string()))
+                    }
+                    (SecurityService::Scheduler, "get") => {
+                        let id = args
+                            .first()
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned();
+                        let owner = args.get(1).and_then(Value::as_str).map(str::to_owned);
+                        let job = scheduler.get(id, owner).await.map_err(HostError::Error)?;
+                        serde_json::to_value(job).map_err(|e| HostError::Error(e.to_string()))
+                    }
+                    _ => Err(HostError::Error(format!(
+                        "Unsupported security dispatch {}.{method}",
+                        service.name()
+                    ))),
+                }
             })
-        })
+        });
+    let monitor_tools = std::sync::Arc::new(SecurityWorkbenchTools {
+        port: security_port,
+        clock: crate::time::default_clock(),
+        scheduler: true,
     });
-    crate::routes::security_workbench::SecurityWorkbenchRoutes {
+    let monitor: crate::routes::security_workbench::MonitorRoutePort =
+        std::sync::Arc::new(move |input, ctx| {
+            let tools = monitor_tools.clone();
+            Box::pin(async move {
+                Ok(tools
+                    .execute("security.monitor.schedule", &input, &ctx)
+                    .await)
+            })
+        });
+
+    Ok(crate::routes::security_workbench::SecurityWorkbenchRoutes {
         auth: auth.clone(),
-        service,
+        service: crate::routes::security_workbench::registry_port(registry),
         monitor: Some(monitor),
         project_root: project_root.display().to_string(),
         request_id: std::sync::Arc::new(|| uuid::Uuid::new_v4().to_string()),
-    }
+    })
 }
 
 /// MCP caller resolution on the gateway's own bearer auth and origin policy. Anonymous

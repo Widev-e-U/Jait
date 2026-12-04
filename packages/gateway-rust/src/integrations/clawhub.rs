@@ -227,6 +227,7 @@ impl SkillSort {
 pub struct ClawHubClient {
     base: Url,
     permits: Arc<Semaphore>,
+    allow_loopback: bool,
 }
 impl ClawHubClient {
     pub fn new(registry: Option<&str>) -> SkillResult<Self> {
@@ -237,7 +238,29 @@ impl ClawHubClient {
         Ok(Self {
             base,
             permits: Arc::new(Semaphore::new(4)),
+            allow_loopback: false,
         })
+    }
+    /// Construct a client for an explicitly configured registry URL (e.g. `CLAWHUB_REGISTRY`).
+    /// Public registries enforce the full SSRF guard; an explicitly configured loopback HTTP
+    /// registry is permitted for local testing while remaining pinned to loopback addresses.
+    pub fn from_configured_registry(registry: Option<&str>) -> SkillResult<Self> {
+        let Some(raw) = registry.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Self::new(None);
+        };
+        if let Ok(parsed) = Url::parse(raw)
+            && parsed.scheme() == "http"
+            && parsed.username().is_empty()
+            && parsed.password().is_none()
+            && matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+        {
+            return Ok(Self {
+                base: parsed,
+                permits: Arc::new(Semaphore::new(4)),
+                allow_loopback: true,
+            });
+        }
+        Self::new(Some(raw))
     }
     pub fn registry(&self) -> String {
         self.base.as_str().trim_end_matches('/').to_owned()
@@ -258,7 +281,16 @@ impl ClawHubClient {
             .try_acquire()
             .map_err(|_| "ClawHub request capacity unavailable")?;
         let work = async {
-            SsrfGuard::default().validate(url.as_str())?;
+            if self.allow_loopback {
+                if url.scheme() != self.base.scheme()
+                    || url.host_str() != self.base.host_str()
+                    || url.port_or_known_default() != self.base.port_or_known_default()
+                {
+                    return Err("ClawHub request URL escaped configured loopback registry".into());
+                }
+            } else {
+                SsrfGuard::default().validate(url.as_str())?;
+            }
             authorize_read(&url, download, authority, cancel)?;
             let host = url
                 .host_str()
@@ -272,7 +304,13 @@ impl ClawHubClient {
                 .map_err(|_| "ClawHub DNS resolution failed")?
                 .take(33)
                 .collect();
-            validate_addresses(&addresses)?;
+            if self.allow_loopback {
+                if addresses.is_empty() || !addresses.iter().all(|a| a.ip().is_loopback()) {
+                    return Err("Loopback ClawHub registry must resolve to loopback only".into());
+                }
+            } else {
+                validate_addresses(&addresses)?;
+            }
             cancelled(cancel)?;
             authorize_read(&url, download, authority, cancel)?;
             let client = reqwest::Client::builder()
