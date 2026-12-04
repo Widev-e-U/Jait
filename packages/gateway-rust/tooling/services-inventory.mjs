@@ -186,6 +186,7 @@ const LOOP_SITES = [
   { key: 'index.ts|listenWithRetryOnConflict', reason: 'startup bind retry, bounded by maxWaitMs' },
   { key: 'routes/threads.ts|registerThreadRoutes.drainQueuedThreadMessages', reason: 'drains one session queue until it is empty' },
   { key: 'services/email/connection.ts|discoverMailSettings', reason: 'reads one HTTP response body' },
+  { key: 'services/email/outlook.ts|OutlookClient.downloadAttachment', reason: 'reads one attachment response body with a 25 MiB limit' },
   { key: 'services/git-forge.ts|GitHubForge.prFileDiffsViaApi', reason: 'pages through one pull request request' },
   { key: 'services/git.ts|mapWithConcurrency', reason: 'worker loop bounded by the item list' },
   { key: 'services/messenger-service.ts|SafeMatrixClient.doRequest', reason: 'reads one HTTP response body' },

@@ -898,7 +898,7 @@
       "expression": "scheduler.start",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 888
+        "line": 889
       },
       "status": "unreviewed"
     },
@@ -906,7 +906,7 @@
       "expression": "threadReviewSync.start",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 889
+        "line": 890
       },
       "status": "unreviewed"
     },
@@ -914,7 +914,7 @@
       "expression": "ws.start",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 1561
+        "line": 1562
       },
       "status": "unreviewed"
     },
@@ -922,7 +922,7 @@
       "expression": "ws.start",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 1572
+        "line": 1573
       },
       "status": "unreviewed"
     },
@@ -930,7 +930,7 @@
       "expression": "databaseRetention.start",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 1583
+        "line": 1584
       },
       "status": "unreviewed"
     },
@@ -938,7 +938,7 @@
       "expression": "diskJanitor.start",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 1584
+        "line": 1585
       },
       "status": "unreviewed"
     },
@@ -946,7 +946,7 @@
       "expression": "jaitProvider.startSandboxMaintenance",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 1588
+        "line": 1589
       },
       "status": "unreviewed"
     },
@@ -954,7 +954,7 @@
       "expression": "channelManager.startEnabled",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 1598
+        "line": 1599
       },
       "status": "unreviewed"
     },
@@ -962,7 +962,7 @@
       "expression": "primaryLink.start",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 1610
+        "line": 1611
       },
       "status": "unreviewed"
     },
@@ -970,7 +970,7 @@
       "expression": "terminalReaperInterval = setInterval",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 1615
+        "line": 1616
       },
       "status": "unreviewed"
     },
@@ -978,7 +978,7 @@
       "expression": "browserReaperInterval = setInterval",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 1680
+        "line": 1681
       },
       "status": "unreviewed"
     }
@@ -989,8 +989,8 @@
   "summary": {
     "total": 379,
     "unreviewed": 379,
-    "rustSourceMatches": 312,
-    "withoutRustSourceMatch": 67,
+    "rustSourceMatches": 313,
+    "withoutRustSourceMatch": 66,
     "percentNativeTested": null,
     "rustOnlyRoutes": 71,
     "clientPathsWithoutNodeRoute": 6,
@@ -1025,6 +1025,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs"
       ],
       "inProcessTests": [
@@ -1270,6 +1271,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_architecture.rs",
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_sessions_projects.rs"
       ],
       "inProcessTests": [
@@ -1292,6 +1294,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_architecture.rs",
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_sessions_projects.rs"
       ],
       "inProcessTests": [
@@ -1365,6 +1368,7 @@
         "packages/gateway-rust/tests/binary_calendar_routes.rs",
         "packages/gateway-rust/tests/binary_chat_session_routes.rs",
         "packages/gateway-rust/tests/binary_code_graph.rs",
+        "packages/gateway-rust/tests/binary_email_routes.rs",
         "packages/gateway-rust/tests/binary_git_commit_message.rs",
         "packages/gateway-rust/tests/binary_git_routes.rs",
         "packages/gateway-rust/tests/binary_jobs_routes.rs",
@@ -1507,8 +1511,10 @@
         "packages/gateway-rust/tests/binary_assistant_profiles.rs",
         "packages/gateway-rust/tests/binary_auth.rs",
         "packages/gateway-rust/tests/binary_calendar_routes.rs",
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_chat_session_routes.rs",
         "packages/gateway-rust/tests/binary_code_graph.rs",
+        "packages/gateway-rust/tests/binary_email_routes.rs",
         "packages/gateway-rust/tests/binary_filesystem_routes.rs",
         "packages/gateway-rust/tests/binary_git_commit_message.rs",
         "packages/gateway-rust/tests/binary_git_routes.rs",
@@ -1940,6 +1946,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs"
       ],
       "inProcessTests": [
@@ -1953,7 +1960,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 3917
+        "line": 3927
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -1962,6 +1969,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_agent_tool_policy.rs",
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
         "packages/gateway-rust/tests/binary_thread_turns.rs",
         "packages/gateway-rust/tests/binary_tool_policy.rs",
@@ -1980,7 +1988,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 3778
+        "line": 3782
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -2009,6 +2017,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_code_graph.rs",
         "packages/gateway-rust/tests/binary_network_security_routes.rs"
       ],
@@ -2444,6 +2453,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_email_routes.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs"
       ],
       "inProcessTests": [
@@ -2465,6 +2475,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_email_routes.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs"
       ],
       "inProcessTests": [
@@ -2486,6 +2497,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_email_routes.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs"
       ],
       "inProcessTests": [],
@@ -2505,6 +2517,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_email_routes.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs"
       ],
       "inProcessTests": [],
@@ -2524,6 +2537,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_email_routes.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs"
       ],
       "inProcessTests": [
@@ -2545,6 +2559,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_email_routes.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs"
       ],
       "inProcessTests": [],
@@ -2564,6 +2579,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_email_routes.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs"
       ],
       "inProcessTests": [],
@@ -2582,7 +2598,9 @@
         "line": 44
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_email_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -2599,7 +2617,9 @@
         "line": 53
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_email_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -2616,7 +2636,9 @@
         "line": 48
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_email_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -2633,7 +2655,9 @@
         "line": 47
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_email_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -2650,7 +2674,9 @@
         "line": 49
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_email_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -2667,7 +2693,9 @@
         "line": 51
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_email_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -2684,7 +2712,9 @@
         "line": 50
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_email_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -2702,6 +2732,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_email_routes.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs"
       ],
       "inProcessTests": [],
@@ -2720,7 +2751,9 @@
         "line": 52
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_email_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -3373,6 +3406,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_agent_github_apps.rs",
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs"
       ],
       "inProcessTests": [
@@ -3435,6 +3469,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_jobs_routes.rs",
         "packages/gateway-rust/tests/binary_mobile_routes.rs",
         "packages/gateway-rust/tests/binary_ws_messages.rs"
@@ -3458,6 +3493,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_jobs_routes.rs",
         "packages/gateway-rust/tests/binary_mobile_routes.rs",
         "packages/gateway-rust/tests/binary_ws_messages.rs"
@@ -4471,6 +4507,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
       "inProcessTests": [
@@ -4534,10 +4571,11 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/plan_runs.rs",
-        "line": 30
+        "line": 31
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_plans_routes.rs"
       ],
       "inProcessTests": [],
@@ -4551,9 +4589,15 @@
         "file": "packages/gateway/src/routes/plan-runs.ts",
         "line": 154
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/plan_runs.rs",
+        "line": 32
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_plans_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -4571,6 +4615,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_plugins_routes.rs"
       ],
@@ -4593,7 +4638,6 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
-        "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_plugins_routes.rs"
       ],
       "inProcessTests": [],
@@ -5187,6 +5231,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_code_graph.rs",
         "packages/gateway-rust/tests/binary_git_commit_message.rs",
         "packages/gateway-rust/tests/binary_git_routes.rs",
@@ -5227,6 +5272,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_code_graph.rs",
         "packages/gateway-rust/tests/binary_git_commit_message.rs",
         "packages/gateway-rust/tests/binary_git_routes.rs",
@@ -5529,10 +5575,11 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 749
+        "line": 748
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_providers_routes.rs"
       ],
       "inProcessTests": [
@@ -5550,10 +5597,11 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 749
+        "line": 748
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_providers_routes.rs"
       ],
       "inProcessTests": [
@@ -5571,7 +5619,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 753
+        "line": 752
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5592,7 +5640,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 753
+        "line": 752
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5613,7 +5661,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 757
+        "line": 756
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5632,10 +5680,11 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 762
+        "line": 761
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_providers_routes.rs"
       ],
       "inProcessTests": [
@@ -5653,11 +5702,15 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 765
+        "line": 764
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
-      "inProcessTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_providers_routes.rs"
+      ],
+      "inProcessTests": [
+        "packages/gateway-rust/tests/application_mounts.rs"
+      ],
       "clients": []
     },
     {
@@ -5670,10 +5723,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 764
+        "line": 763
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_providers_routes.rs"
+      ],
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"
       ],
@@ -5689,7 +5744,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 763
+        "line": 762
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5710,10 +5765,11 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 767
+        "line": 766
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_providers_routes.rs",
         "packages/gateway-rust/tests/binary_reminders.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs",
@@ -5736,7 +5792,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 770
+        "line": 769
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -5753,7 +5809,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 771
+        "line": 770
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -5770,7 +5826,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 775
+        "line": 774
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5789,7 +5845,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 769
+        "line": 768
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5808,7 +5864,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 779
+        "line": 778
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5828,7 +5884,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 768
+        "line": 767
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -5845,7 +5901,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 777
+        "line": 776
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5864,7 +5920,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 778
+        "line": 777
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5883,7 +5939,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
-        "line": 776
+        "line": 775
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5906,6 +5962,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_reminders.rs"
       ],
       "inProcessTests": [
@@ -5928,6 +5985,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_reminders.rs"
       ],
       "inProcessTests": [
@@ -5971,6 +6029,8 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_git_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_plans_routes.rs",
         "packages/gateway-rust/tests/binary_project_repository_assignment.rs",
@@ -5998,6 +6058,8 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_git_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_plans_routes.rs",
         "packages/gateway-rust/tests/binary_project_repository_assignment.rs",
@@ -6290,6 +6352,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_secrets_routes.rs"
       ],
       "inProcessTests": [
@@ -6312,6 +6375,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_secrets_routes.rs"
       ],
       "inProcessTests": [
@@ -6588,6 +6652,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_agent_tool_policy.rs",
         "packages/gateway-rust/tests/binary_auth.rs",
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_chat_session_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_mobile_routes.rs",
@@ -6633,6 +6698,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_agent_tool_policy.rs",
         "packages/gateway-rust/tests/binary_auth.rs",
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_chat_session_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_mobile_routes.rs",
@@ -6743,7 +6809,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6149
+        "line": 6163
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -6788,7 +6854,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6174
+        "line": 6188
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -6808,7 +6874,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6826
+        "line": 6840
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -6829,7 +6895,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6410
+        "line": 6424
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -6871,7 +6937,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 3012
+        "line": 3016
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -6892,7 +6958,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 3019
+        "line": 3023
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -6913,7 +6979,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 3030
+        "line": 3034
       },
       "rust": null,
       "rustDispatchCandidate": null,
@@ -6927,7 +6993,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6476
+        "line": 6490
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -6950,7 +7016,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6532
+        "line": 6546
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -6995,7 +7061,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 7178
+        "line": 7192
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7016,7 +7082,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 7210
+        "line": 7224
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7035,7 +7101,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 7341
+        "line": 7355
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7056,7 +7122,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6230
+        "line": 6244
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7078,7 +7144,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 7037
+        "line": 7051
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7099,7 +7165,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6462
+        "line": 6476
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7140,7 +7206,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6636
+        "line": 6650
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7208,7 +7274,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 7118
+        "line": 7132
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7229,7 +7295,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6691
+        "line": 6705
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7249,7 +7315,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6590
+        "line": 6604
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7270,7 +7336,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6944
+        "line": 6958
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7334,7 +7400,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6455
+        "line": 6469
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7382,6 +7448,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_skills_discovery.rs"
       ],
@@ -7406,6 +7473,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_terminals_routes.rs"
       ],
       "inProcessTests": [
@@ -7427,6 +7495,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs"
       ],
       "inProcessTests": [
@@ -7450,6 +7519,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs"
       ],
       "inProcessTests": [
@@ -7473,6 +7543,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_terminal.rs",
         "packages/gateway-rust/tests/binary_terminals_routes.rs",
         "packages/gateway-rust/tests/binary_thread_turns.rs",
@@ -7499,6 +7570,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_terminal.rs",
         "packages/gateway-rust/tests/binary_terminals_routes.rs",
         "packages/gateway-rust/tests/binary_thread_turns.rs",
@@ -7656,6 +7728,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_reminders.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs",
@@ -7683,6 +7756,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_reminders.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs",
@@ -7774,7 +7848,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/threads.ts",
-        "line": 2414
+        "line": 2416
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
@@ -7797,7 +7871,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/threads.ts",
-        "line": 2108
+        "line": 2109
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7819,7 +7893,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/threads.ts",
-        "line": 2145
+        "line": 2146
       },
       "rust": null,
       "rustDispatchCandidate": null,
@@ -7833,7 +7907,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/threads.ts",
-        "line": 2071
+        "line": 2072
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
@@ -7877,7 +7951,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/threads.ts",
-        "line": 2404
+        "line": 2406
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
@@ -7900,7 +7974,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/threads.ts",
-        "line": 1827
+        "line": 1828
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7945,7 +8019,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/threads.ts",
-        "line": 1990
+        "line": 1991
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7967,7 +8041,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/threads.ts",
-        "line": 2020
+        "line": 2021
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
@@ -7997,6 +8071,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_tool_policy.rs"
       ],
       "inProcessTests": [
@@ -8085,6 +8160,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs"
       ],
       "inProcessTests": [
@@ -8314,7 +8390,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1156
+        "line": 1159
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8484,8 +8560,8 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_hooks_routes.rs",
-        "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs"
       ],
       "inProcessTests": [
@@ -8507,8 +8583,8 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_hooks_routes.rs",
-        "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs"
       ],
       "inProcessTests": [
@@ -8522,7 +8598,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mcp-server.ts",
-        "line": 552
+        "line": 573
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mcp_server.rs",
@@ -8542,7 +8618,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mcp-server.ts",
-        "line": 460
+        "line": 481
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mcp_server.rs",
@@ -8562,7 +8638,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mcp-server.ts",
-        "line": 546
+        "line": 567
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mcp_server.rs",
@@ -8582,14 +8658,16 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mcp-server.ts",
-        "line": 610
+        "line": 631
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mcp_server.rs",
         "line": 732
       },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -8599,7 +8677,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mcp-server.ts",
-        "line": 560
+        "line": 581
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mcp_server.rs",
@@ -8607,6 +8685,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs"
       ],
       "inProcessTests": [],
@@ -8618,7 +8697,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mcp-server.ts",
-        "line": 550
+        "line": 571
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mcp_server.rs",
@@ -8626,6 +8705,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs"
       ],
       "inProcessTests": [],
@@ -8862,25 +8942,25 @@
       "method": "GET",
       "path": "/api/plan-runs/{}",
       "file": "packages/gateway-rust/src/routes/plan_runs.rs",
-      "line": 31
+      "line": 33
     },
     {
       "method": "POST",
       "path": "/api/plan-runs/{}/cancel",
       "file": "packages/gateway-rust/src/routes/plan_runs.rs",
-      "line": 36
+      "line": 38
     },
     {
       "method": "POST",
       "path": "/api/plan-runs/{}/resume",
       "file": "packages/gateway-rust/src/routes/plan_runs.rs",
-      "line": 37
+      "line": 39
     },
     {
       "method": "GET",
       "path": "/api/plan-runs/{}/tasks/{}/attempts",
       "file": "packages/gateway-rust/src/routes/plan_runs.rs",
-      "line": 32
+      "line": 34
     },
     {
       "method": "GET|PATCH|DELETE",
@@ -8898,7 +8978,7 @@
       "method": "POST",
       "path": "/api/plans/{}/runs",
       "file": "packages/gateway-rust/src/routes/plan_runs.rs",
-      "line": 29
+      "line": 30
     },
     {
       "method": "POST",

@@ -37,6 +37,8 @@ test('finds setInterval, self re-arming timers, literal loops and index.ts start
 test('the reviewed inventory covers every background site in the real gateway source', () => {
   const { services, excluded } = backgroundInventory(walkGatewaySource(gatewaySrc));
   assert.equal(services.length, 34);
+  const outlookDownload = excluded.find((entry) => entry.key === 'services/email/outlook.ts|OutlookClient.downloadAttachment');
+  assert.match(outlookDownload.sites[0], /^services\/email\/outlook\.ts:\d+ for \(;;\)$/);
   for (const name of ['orchestratorWorktreeSweep', 'orchestratorLeaseHeartbeat']) {
     assert.match(services.find((service) => service.name === name).nodeSites[0], /^services\/orchestration\/orchestrator\.ts:\d+ setInterval$/);
   }
