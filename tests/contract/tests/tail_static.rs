@@ -37664,7 +37664,7 @@ fn tailstatic_packages_gateway_src_voice_assistant_tools_registry_test_ts_21_3()
     tail_assertions::check(
         r#"gateway-src-voice-assistant-tools-registry-test-a91025f9"#,
         r#"tailstatic_packages_gateway_src_voice_assistant_tools_registry_test_ts_21_3"#,
-        r#"[{"matcher":"toContain","negate":false,"expected":"get_time_and_date"},{"matcher":"toContain","negate":false,"expected":"select_project"},{"matcher":"toContain","negate":false,"expected":"stop_voice"},{"matcher":"toContain","negate":false,"expected":"list_background_tasks"},{"matcher":"toContain","negate":false,"expected":"cancel_background_task"},{"matcher":"toContain","negate":false,"expected":"file.read"},{"matcher":"toContain","negate":false,"expected":"terminal.run"},{"matcher":"toContain","negate":true,"expected":"mcp.external"}]"#,
+        r#"[{"matcher":"toEqual","negate":false,"expected":[]},{"matcher":"toContain","negate":false,"expected":"get_time_and_date"},{"matcher":"toContain","negate":false,"expected":"select_project"},{"matcher":"toContain","negate":false,"expected":"stop_voice"},{"matcher":"toContain","negate":false,"expected":"list_background_tasks"},{"matcher":"toContain","negate":false,"expected":"cancel_background_task"},{"matcher":"toContain","negate":false,"expected":"file_read"},{"matcher":"toContain","negate":false,"expected":"terminal_run"},{"matcher":"toContain","negate":true,"expected":"mcp_external"}]"#,
     );
 }
 
