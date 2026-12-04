@@ -7,13 +7,13 @@
     "mounted-incomplete": 13,
     "nativeRouteReferencePct": 76.2,
     "nativeTested": 479,
-    "nativeTestedDenominator": 653,
-    "nativeTestedPct": 73.35,
-    "wsTotal": 148,
+    "nativeTestedDenominator": 654,
+    "nativeTestedPct": 73.24,
+    "wsTotal": 149,
     "wsUpgrades": 6,
-    "wsInbound": 45,
+    "wsInbound": 46,
     "wsOutboundCandidates": 97,
-    "wsWithoutDirectionalRustReference": 42,
+    "wsWithoutDirectionalRustReference": 43,
     "clientPathCandidates": 267,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 18,
@@ -30,7 +30,7 @@
     "wsRustStatus": {
       "native-tested": 113,
       "native-untested": 0,
-      "missing": 35
+      "missing": 36
     },
     "serviceRustStatus": {
       "native-tested": 7,
@@ -8082,6 +8082,14 @@
       "rustStatus": "native-tested"
     },
     {
+      "type": "wake_idle",
+      "direction": "client-to-server-candidate",
+      "rustReference": false,
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
       "type": "agent.halted",
       "direction": "server-to-client-candidate",
       "rustReference": true,
@@ -9407,8 +9415,8 @@
       "name": "primaryLink",
       "kind": "service",
       "nodeSites": [
-        "index.ts:177 primaryLink.start",
-        "index.ts:1607 primaryLink.start"
+        "index.ts:178 primaryLink.start",
+        "index.ts:1610 primaryLink.start"
       ],
       "rustKeywordHint": true,
       "rustFile": "main.rs",
@@ -9425,7 +9433,7 @@
       "name": "threadRestartRecovery",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:211 threadService.queueRestartRecovery"
+        "index.ts:212 threadService.queueRestartRecovery"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -9442,7 +9450,7 @@
       "name": "emailInboxRefresh",
       "kind": "service",
       "nodeSites": [
-        "index.ts:230 emailService.startInboxRefresh",
+        "index.ts:231 emailService.startInboxRefresh",
         "services/email/service.ts:73 setInterval"
       ],
       "rustKeywordHint": true,
@@ -9454,7 +9462,7 @@
       "name": "projectWatcher",
       "kind": "service",
       "nodeSites": [
-        "index.ts:379 projectWatcher.watch"
+        "index.ts:382 projectWatcher.watch"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -9471,7 +9479,7 @@
       "name": "scheduler",
       "kind": "service",
       "nodeSites": [
-        "index.ts:885 scheduler.start",
+        "index.ts:888 scheduler.start",
         "scheduler/service.ts:280 setInterval"
       ],
       "rustKeywordHint": true,
@@ -9534,7 +9542,7 @@
       "name": "chatLoopRecovery",
       "kind": "service",
       "nodeSites": [
-        "routes/chat.ts:2977 wakeLoop"
+        "routes/chat.ts:2997 wakeLoop"
       ],
       "rustKeywordHint": false,
       "status": "missing",
@@ -9545,7 +9553,7 @@
       "name": "threadReviewSync",
       "kind": "service",
       "nodeSites": [
-        "index.ts:886 threadReviewSync.start",
+        "index.ts:889 threadReviewSync.start",
         "services/thread-review-sync.ts:37 setInterval"
       ],
       "rustKeywordHint": true,
@@ -9557,7 +9565,7 @@
       "name": "wsHub",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1558 ws.start",
+        "index.ts:1561 ws.start",
         "ws.ts:273 setInterval"
       ],
       "rustKeywordHint": true,
@@ -9575,7 +9583,7 @@
       "name": "databaseRetention",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1580 databaseRetention.start",
+        "index.ts:1583 databaseRetention.start",
         "services/database-retention.ts:623 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -9587,7 +9595,7 @@
       "name": "diskJanitor",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1581 diskJanitor.start",
+        "index.ts:1584 diskJanitor.start",
         "services/disk-janitor.ts:291 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -9599,7 +9607,7 @@
       "name": "sandboxMaintenance",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1585 jaitProvider.startSandboxMaintenance",
+        "index.ts:1588 jaitProvider.startSandboxMaintenance",
         "providers/jait-provider.ts:194 setInterval"
       ],
       "rustKeywordHint": false,
@@ -9611,7 +9619,7 @@
       "name": "channelAutoStart",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1595 channelManager.startEnabled"
+        "index.ts:1598 channelManager.startEnabled"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -9622,7 +9630,7 @@
       "name": "mcpConfiguredConnections",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1196 mcpManager.connectAll"
+        "index.ts:1199 mcpManager.connectAll"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -9633,7 +9641,7 @@
       "name": "pluginBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1156 pluginManager.syncAndLoad"
+        "index.ts:1159 pluginManager.syncAndLoad"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -9644,7 +9652,7 @@
       "name": "graphifyBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1576 ensureGraphifyRuntime"
+        "index.ts:1579 ensureGraphifyRuntime"
       ],
       "rustKeywordHint": false,
       "status": "missing",
@@ -9655,7 +9663,7 @@
       "name": "terminalReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1612 setInterval"
+        "index.ts:1615 setInterval"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -9666,7 +9674,7 @@
       "name": "browserReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1677 setInterval"
+        "index.ts:1680 setInterval"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -9800,7 +9808,7 @@
       "name": "browserSandboxBootCleanup",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1586 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1589 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "rustKeywordHint": false,
       "status": "missing",
@@ -9862,22 +9870,22 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:4623 setInterval",
-        "routes/chat.ts:6650 setInterval",
-        "routes/chat.ts:6764 setInterval",
-        "routes/chat.ts:6772 setInterval",
-        "routes/chat.ts:6860 setInterval",
-        "routes/chat.ts:6894 setInterval",
-        "routes/chat.ts:6957 setInterval",
-        "routes/chat.ts:6984 setInterval"
+        "routes/chat.ts:4643 setInterval",
+        "routes/chat.ts:6671 setInterval",
+        "routes/chat.ts:6785 setInterval",
+        "routes/chat.ts:6793 setInterval",
+        "routes/chat.ts:6881 setInterval",
+        "routes/chat.ts:6915 setInterval",
+        "routes/chat.ts:6978 setInterval",
+        "routes/chat.ts:7005 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
     {
       "key": "routes/mcp-server.ts|registerMcpRoutes",
       "sites": [
-        "routes/mcp-server.ts:509 setInterval",
-        "routes/mcp-server.ts:630 setInterval"
+        "routes/mcp-server.ts:469 setInterval",
+        "routes/mcp-server.ts:590 setInterval"
       ],
       "reason": "keepalive on one MCP connection"
     },
@@ -9905,7 +9913,7 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5415 while (!streamAbort.signal.aborted && !sessionError)"
+        "routes/chat.ts:5435 while (!streamAbort.signal.aborted && !sessionError)"
       ],
       "reason": "bridge for one SSE response, cancelled on disconnect"
     },
@@ -9926,7 +9934,7 @@
     {
       "key": "index.ts|listenWithRetryOnConflict",
       "sites": [
-        "index.ts:153 for (;;)"
+        "index.ts:154 for (;;)"
       ],
       "reason": "startup bind retry, bounded by maxWaitMs"
     },
@@ -9996,7 +10004,7 @@
     {
       "key": "index.ts|main.reapBrowserResources",
       "sites": [
-        "index.ts:1664 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1667 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "reason": "work already counted by the browser reaper timer"
     }

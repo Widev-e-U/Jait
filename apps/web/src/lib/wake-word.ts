@@ -2,13 +2,26 @@
 export type WakeMatch = { kind: 'direct' | 'ambiguous'; command: string } | { kind: 'none' }
 
 const DIRECT_NAMES = 'jait|jade|jate|jayit|jayt|jaid|jayed|jayett|jit|dschaid|tscheit|dscheit|tschait|jeid|jäd|tschäd|jäit'
+
+export const WAKE_WORD_PRESETS = {
+  computer: { label: 'Computer', phrases: ['computer'] },
+  jarvis: { label: 'Jarvis', phrases: ['jarvis'] },
+  jait: { label: 'Jait', phrases: DIRECT_NAMES.split('|') },
+} as const
+
+export type WakeWordPreset = keyof typeof WAKE_WORD_PRESETS
+
+export function readWakeWordPreset(value: string | null): WakeWordPreset {
+  return value === 'computer' || value === 'jarvis' ? value : 'jait'
+}
+
 const AMBIGUOUS_NAMES = 'jay|jai|jake|gate|date|jet'
 const separator = '[\\s,!.:;?]+'
 const endOfName = '(?![\\p{L}\\p{N}])'
 const directPattern = new RegExp(`^\\s*(?:(?:hey|hi|hello|hej|okay|ok)${separator}(?:${DIRECT_NAMES})|jait)${endOfName}`, 'iu')
 const ambiguousPattern = new RegExp(`^\\s*(?:hey|hi|hello|hej|okay|ok)${separator}(?:${AMBIGUOUS_NAMES})${endOfName}`, 'iu')
 
-export function matchWakeTranscript(transcript: string, customPhrases?: string[]): WakeMatch {
+export function matchWakeTranscript(transcript: string, customPhrases?: readonly string[]): WakeMatch {
   const customMatch = customPhrases?.length
     ? [...customPhrases].sort((a, b) => b.length - a.length)
       .map(phrase => new RegExp(`^\\s*${phrase.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, separator)}${endOfName}`, 'iu').exec(transcript))

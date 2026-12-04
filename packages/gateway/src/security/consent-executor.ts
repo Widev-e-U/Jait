@@ -9,6 +9,7 @@
  * without executing anything, regardless of consent level.
  */
 
+import { SETTINGS_UPDATE } from "../tools/settings-tools.js";
 import type { ToolContext, ToolResult } from "../tools/contracts.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import type { AuditWriter } from "../services/audit.js";
@@ -101,16 +102,23 @@ export class ConsentAwareExecutor {
     // A cancelled turn must not enqueue another approval or begin a tool call.
     if (context.signal?.aborted) return { ok: false, message: "Cancelled" };
 
-    const permission = resolveToolPermission(toolName, this.permissions);
+    const settingsWrite = toolName === SETTINGS_UPDATE;
+    if (settingsWrite && (!context.userId || (context.requestedBy === "mcp-client" && !context.settingsAccess))) {
+      return { ok: false, message: "Settings require an authenticated account or a managed Jait chat." };
+    }
+    const configuredPermission = resolveToolPermission(toolName, this.permissions);
+    const permission = settingsWrite ? { ...configuredPermission, consentLevel: "dangerous" as const, risk: "high" as const } : configuredPermission;
     const trustLevel = this.trustEngine.getLevel(toolName);
 
     // Build a summary for the consent card
     const summary = this.buildSummary(toolName, input);
     const preview = this.buildPreview(toolName, input);
 
+    const isFullAccess = context.runtimeMode === "full-access";
+
     // ── Dry-run mode: return plan without executing ──
     if (options.dryRun) {
-      const needsConsent = requiresConsent(permission, trustLevel, this.sessionApprovals);
+      const needsConsent = !(settingsWrite && isFullAccess) && requiresConsent(permission, trustLevel, this.sessionApprovals);
       return {
         ok: true,
         message: "Dry-run: showing plan without executing",
@@ -169,9 +177,7 @@ export class ConsentAwareExecutor {
     const isScheduler = context.requestedBy === "scheduler";
     // Full-access mode never prompts for approval — the LLM has full access to
     // every tool, including irreversible commands.
-    const isFullAccess = context.runtimeMode === "full-access";
-
-    if (isFullAccess || !needsConsent || (!irreversibleReason && (approveAllEnabled || isScheduler))) {
+    if (isFullAccess || !needsConsent || (!settingsWrite && !irreversibleReason && (approveAllEnabled || isScheduler))) {
       const result = await this.runTool(toolName, input, context);
 
       // Record successful approval for trust progression
@@ -244,6 +250,8 @@ export class ConsentAwareExecutor {
         return `Patch file: ${inp?.path ?? "(unknown)"}`;
       case "file.read":
         return `Read file: ${inp?.path ?? "(unknown)"}`;
+      case SETTINGS_UPDATE:
+        return "Update your Jait account settings";
       case "os.install":
         return `Install package: ${inp?.package ?? "(unknown)"}`;
       case "os.query":

@@ -1,3 +1,4 @@
+import { decodeLegacyJaitMcpToolName, parseJaitMcpToolReference, readJaitMcpToolWrapper } from '@jait/shared'
 import { coalesceQuestionCalls } from './user-question-calls'
 import { UserQuestionResult } from './user-question-result'
 import { EmailToolView } from '@/components/email/email-tool-view'
@@ -439,16 +440,14 @@ export function formatMcpHeaderText(
   return invocationLabel
 }
 
-function getWrappedJaitMcpToolName(args?: Record<string, unknown>): string | null {
-  if (!args) return null
-  const server = typeof args.server === 'string' ? args.server.trim() : ''
-  if (server !== 'jait' && server !== 'jait_core') return null
-  const tool = typeof args.tool === 'string' ? args.tool.trim() : ''
-  return tool ? tool.replace(/_/g, '.') : null
+function getStoredJaitMcpWrapper(args?: Record<string, unknown>) {
+  // Ordinary tool arguments can also contain server and tool fields.
+  if (args?.title !== 'mcp' && args?.arguments == null && args?.args == null && args?.input == null) return undefined
+  return readJaitMcpToolWrapper(args)
 }
 
 export function getJaitMcpToolArgs(args: Record<string, unknown>): Record<string, unknown> {
-  if (!getWrappedJaitMcpToolName(args)) return args
+  if (!getStoredJaitMcpWrapper(args)) return args
   return parseStructuredRecord(args.arguments ?? args.args ?? args.input) ?? {}
 }
 
@@ -457,21 +456,10 @@ export function getJaitMcpToolName(
   title?: string | null,
   args?: Record<string, unknown>,
 ): string | null {
-  const wrappedTool = getWrappedJaitMcpToolName(args)
-  if (wrappedTool) return wrappedTool
-
-  for (const candidate of [toolName, title]) {
-    if (!candidate) continue
-    const normalized = candidate
-      .replace(/^(?:functions[._]|default_api:)/i, '')
-      // normalizeToolName may already have changed the first underscore to
-      // a dot (mcp__jait -> mcp._jait). Collapse mixed separators too.
-      .replace(/[._]{2,}/g, '.')
-    const match = normalized.match(/^(?:mcp[._](?:jait_core|jait)[._]|(?:jait_core|jait)[:/])(.+)$/i)
-    if (!match?.[1]) continue
-    return match[1].replace(/_/g, '.')
-  }
-  return null
+  const reference = getStoredJaitMcpWrapper(args)
+    ?? parseJaitMcpToolReference(toolName)
+    ?? parseJaitMcpToolReference(title)
+  return reference ? decodeLegacyJaitMcpToolName(reference.name) : null
 }
 
 function getMemoryResultCount(value: unknown, depth = 0): number | null {

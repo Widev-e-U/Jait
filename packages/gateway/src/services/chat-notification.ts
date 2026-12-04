@@ -24,12 +24,8 @@ export interface GenerateChatNotificationDetailOptions {
 /**
  * Turn a finished assistant response into a short, human notification body.
  *
- * The static `notificationPreview` just echoes the start of the raw markdown,
- * which frequently reads as noise ("# Title", "Sure, I'll start by…") on a lock
- * screen and never actually says what happened. Asking the model for a one-line
- * summary — the same way thread titles are generated — produces text that
- * explains the outcome. Best effort: any failure returns `null` so the caller
- * falls back to the deterministic preview.
+ * Returns `null` when the model cannot produce a summary so the caller
+ * can send a title-only notification.
  */
 export async function generateChatNotificationDetail(
   options: GenerateChatNotificationDetailOptions,

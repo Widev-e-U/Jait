@@ -1,0 +1,255 @@
+import {
+  JAIT_BACKENDS, normalizeJaitBackendBaseUrl, parseJaitBackendInstances, serializeJaitBackendInstances,
+  type JaitBackendInstanceConfig,
+} from "@jait/shared";
+import type { SecretInputService } from "../services/secret-input.js";
+import { CHAT_STREAMING_ACTION_VALUES, REASONING_EFFORT_VALUES, type UserService } from "../services/users.js";
+import type { ToolContext, ToolDefinition, ToolParametersSchema } from "./contracts.js";
+import type { ToolRegistry } from "./registry.js";
+import { CHANNEL_SETTINGS, EMAIL_SETTINGS, channelSnapshots, updateChannelSettings, updateEmailSettings, type SettingsIntegrations } from "./settings-integrations.js";
+import { validateToolInput } from "./validate.js";
+
+export const SETTINGS_GET = "settings.get";
+export const SETTINGS_UPDATE = "settings.update";
+
+const CONFIG_FIELDS = [
+  "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", "GEMINI_BASE_URL", "GEMINI_MODEL", "GROK_MODEL",
+  "KIMI_BASE_URL", "KIMI_MODEL", "MOONSHOT_BASE_URL", "MOONSHOT_MODEL", "OLLAMA_URL", "OLLAMA_MODEL", "OLLAMA_NUM_CTX",
+  "OMNIROUTE_BASE_URL", "OMNIROUTE_MODEL", "OPENAI_BASE_URL", "OPENAI_MODEL", "PERPLEXITY_MODEL", "XAI_BASE_URL",
+  "JAIT_MAX_ROUNDS", "SYSTEM_ONE_BASE_URL", "SYSTEM_ONE_MODEL", "SYSTEM_ONE_TIMEOUT_MS",
+  "JEV_MODEL", "OPENAI_WEB_SEARCH_MODEL", "OPENAI_REALTIME_MODEL", "OPENAI_REALTIME_VOICE",
+  "OPENAI_REALTIME_TRANSCRIBE_MODEL", "OPENAI_REALTIME_TURN_DETECTION", "OPENAI_REALTIME_SEMANTIC_EAGERNESS",
+  "STT_PROMPT", "WHISPER_URL", "OPENAI_TRANSCRIBE_MODEL", "HA_URL", "HA_STT_ENTITY",
+  "ELEVENLABS_STT_MODEL", "ELEVENLABS_STT_URL", "ELEVENLABS_LANGUAGE_CODE",
+];
+const CREDENTIAL_FIELDS = [
+  "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "MOONSHOT_API_KEY", "OMNIROUTE_API_KEY", "OPENROUTER_API_KEY",
+  "OPENAI_API_KEY", "PERPLEXITY_API_KEY", "XAI_API_KEY", "SYSTEM_ONE_API_KEY", "JEV_API_KEY", "BRAVE_API_KEY",
+  "HA_TOKEN", "ELEVENLABS_API_KEY",
+];
+const BACKEND_INSTANCES_KEY = "JAIT_BACKEND_INSTANCES";
+const TEXT = { type: "string", maxLength: 4096 } as const;
+const NULLABLE_TEXT = { type: ["string", "null"], maxLength: 4096 };
+const UPDATE_SCHEMA: ToolParametersSchema = {
+  type: "object",
+  properties: {
+    channel: CHANNEL_SETTINGS,
+    emailAccount: EMAIL_SETTINGS,
+    theme: { type: "string", enum: ["system", "light", "dark"] },
+    sttProvider: { type: "string", enum: ["whisper", "wyoming", "gpt", "elevenlabs"] },
+    chatStreamingAction: { type: "string", enum: [...CHAT_STREAMING_ACTION_VALUES] },
+    chatProvider: { ...TEXT, pattern: "\\S" },
+    jaitBackend: { type: "string", enum: [...JAIT_BACKENDS] },
+    selectedModel: NULLABLE_TEXT,
+    reasoningEffort: { type: ["string", "null"], enum: [...REASONING_EFFORT_VALUES] },
+    recentModels: { type: "array", items: TEXT, maxItems: 20 },
+    projectPickerPath: NULLABLE_TEXT,
+    projectPickerNodeId: NULLABLE_TEXT,
+    navigationOrder: { type: "array", items: { type: "string", minLength: 1, maxLength: 64 }, maxItems: 50 },
+    disabledTools: { type: "array", items: TEXT, description: "Complete replacement list of disabled non-core tools. Use [] to enable all tools." },
+    config: {
+      type: "object",
+      description: "Patch API, agent and voice options by key. Use null to clear a saved override.",
+      properties: Object.fromEntries(CONFIG_FIELDS.map(key => [key, NULLABLE_TEXT])),
+    },
+    backendInstances: {
+      type: "array", maxItems: 50,
+      description: "Replace the configured Jait backend instances. Private credentials are preserved for an unchanged id, backend type and URL.",
+      items: {
+        type: "object", required: ["id", "type", "name", "baseUrl"],
+        properties: {
+          id: { type: "string", pattern: "^[a-zA-Z0-9._-]{1,128}$" },
+          type: { type: "string", enum: [...JAIT_BACKENDS] },
+          name: { ...TEXT, pattern: "\\S" }, baseUrl: { ...TEXT, pattern: "\\S" }, model: TEXT,
+          numCtx: { type: "integer", description: "Ollama context window. Minimum 2048." },
+        },
+      },
+    },
+    backendCredential: {
+      type: "string", maxLength: 128, description: "Backend instance ID. Prompt the user privately for this backend's API key. Use this field on its own.",
+    },
+    clearBackendCredential: {
+      type: "string", maxLength: 128, description: "Backend instance ID whose saved API key to clear. Use this field on its own.",
+    },
+    credential: {
+      type: "string", enum: CREDENTIAL_FIELDS,
+      description: "Prompt the user to enter this credential privately. Never send credential values as arguments. Use this field on its own.",
+    },
+    clearCredential: { type: "string", enum: CREDENTIAL_FIELDS, description: "Clear this saved credential. Use this field on its own." },
+  },
+};
+
+function accountSnapshot(users: UserService, userId: string, integrations: SettingsIntegrations) {
+  const { apiKeys, userId: _userId, ...settings } = users.getSettings(userId);
+  return {
+    ...settings,
+    config: Object.fromEntries(CONFIG_FIELDS.map(key => [key, publicConfigValue(key, apiKeys[key])])),
+    backendInstances: parseJaitBackendInstances(apiKeys[BACKEND_INSTANCES_KEY]).map(({ apiKey, ...backend }) => ({
+      ...backend, baseUrl: publicConfigValue("BASE_URL", backend.baseUrl), hasCredential: !!apiKey,
+    })),
+    configuredCredentials: CREDENTIAL_FIELDS.filter(key => !!apiKeys[key]),
+    emailAccounts: integrations.email?.listAccounts(userId),
+    channels: users.isOwner(userId) ? channelSnapshots(integrations.getChannels?.()) : undefined,
+  };
+}
+
+function authorizedAccount(users: UserService, context: ToolContext): string | undefined {
+  if (context.requestedBy === "mcp-client" && !context.settingsAccess) return undefined;
+  return context.userId && users.findById(context.userId) ? context.userId : undefined;
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function publicConfigValue(key: string, value: string | undefined): string | null {
+  if (!value) return null;
+  if (!key.endsWith("_URL")) return value;
+  try {
+    const url = new URL(normalizeJaitBackendBaseUrl(value));
+    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeBackends(input: JaitBackendInstanceConfig[]): JaitBackendInstanceConfig[] | undefined {
+  const ids = new Set<string>();
+  const result: JaitBackendInstanceConfig[] = [];
+  const fields = UPDATE_SCHEMA.properties.backendInstances!.items!.properties!;
+  for (const backend of input) {
+    if (!record(backend) || Object.entries(backend).some(([key, value]) => value == null || !Object.hasOwn(fields, key))) return;
+    if (ids.has(backend.id) || !publicConfigValue("BASE_URL", backend.baseUrl) ||
+      (backend.numCtx !== undefined && (backend.type !== "ollama" || backend.numCtx < 2048))) return;
+    const baseUrl = normalizeJaitBackendBaseUrl(backend.baseUrl, backend.type);
+    if (!/^https?:\/\//i.test(baseUrl)) return;
+    ids.add(backend.id);
+    result.push({ ...backend, baseUrl });
+  }
+  return result;
+}
+
+function sameBackend(a: JaitBackendInstanceConfig, b: JaitBackendInstanceConfig): boolean {
+  return a.id === b.id && a.type === b.type && a.baseUrl === b.baseUrl;
+}
+
+async function askCredential(secrets: SecretInputService, context: ToolContext, userId: string, label: string) {
+  return (await secrets.requestSecret({
+    sessionId: context.consentSessionId ?? context.sessionId, userId,
+    title: `Enter ${label}`, prompt: `Enter the value to save in your Jait account for ${label}.`,
+    requestedBy: SETTINGS_UPDATE,
+  }))?.trim();
+}
+
+type UpdatePatch = Omit<Parameters<UserService["updateSettings"]>[1], "apiKeys">;
+
+export function createSettingsTools(
+  users: UserService, registry: ToolRegistry, secrets?: SecretInputService, integrations: SettingsIntegrations = {},
+): ToolDefinition[] {
+  return [{
+    name: SETTINGS_GET,
+    displayName: "Read account settings",
+    description: "Read the current user's saved Jait preferences, provider/model, API and voice options, disabled tools, connected email and channel settings, and credential status.",
+    category: "gateway", risk: "low", defaultConsentLevel: "none",
+    parameters: { type: "object", properties: {} },
+    async execute(_input, context) {
+      const userId = authorizedAccount(users, context);
+      if (!userId) return { ok: false, message: "Settings require an authenticated account or a managed Jait chat." };
+      return { ok: true, message: "Saved account settings", data: accountSnapshot(users, userId, integrations) };
+    },
+  }, {
+    name: SETTINGS_UPDATE,
+    displayName: "Update account settings",
+    description: "Set the current user's Jait preferences, provider/model, disabled tools, API or voice options, and connected email and channel settings. Requests approval in supervised mode. Credentials are entered privately.",
+    category: "gateway", risk: "high", defaultConsentLevel: "dangerous",
+    parameters: UPDATE_SCHEMA,
+    async execute(input, context) {
+      const userId = authorizedAccount(users, context);
+      if (!userId) return { ok: false, message: "Settings require an authenticated account or a managed Jait chat." };
+      if (!record(input) || !Object.keys(input).length || Object.keys(input).some(key => !Object.hasOwn(UPDATE_SCHEMA.properties, key))) {
+        return { ok: false, message: "Provide at least one supported settings field." };
+      }
+      if (Object.entries(input).some(([key, value]) => value === null && !["selectedModel", "reasoningEffort", "projectPickerPath", "projectPickerNodeId"].includes(key))) {
+        return { ok: false, message: "Null is only supported for clearable settings." };
+      }
+      const validation = validateToolInput(UPDATE_SCHEMA, input);
+      if (!validation.valid) return { ok: false, message: "Check the settings fields against the tool schema." };
+      if (input.channel !== undefined || input.emailAccount !== undefined) {
+        if (Object.keys(input).length !== 1) return { ok: false, message: "Update one integration in a separate call." };
+        if (input.emailAccount !== undefined) return updateEmailSettings(integrations.email, userId, input.emailAccount);
+        if (!users.isOwner(userId)) return { ok: false, message: "Channel settings require the gateway owner." };
+        return updateChannelSettings(integrations.getChannels?.(), input.channel, async () =>
+          secrets && askCredential(secrets, context, userId, "the channel token"), context.signal);
+      }
+      const { config, backendInstances, backendCredential, clearBackendCredential, credential, clearCredential, ...patch } = input as UpdatePatch & {
+        config?: Record<string, string | null>;
+        backendInstances?: JaitBackendInstanceConfig[];
+        backendCredential?: string;
+        clearBackendCredential?: string;
+        credential?: string;
+        clearCredential?: string;
+      };
+      if (config !== undefined && (!record(config) || !Object.keys(config).length || Object.keys(config).some(key => !CONFIG_FIELDS.includes(key)) ||
+        Object.entries(config).some(([key, value]) => typeof value === "string" && value.trim() && !publicConfigValue(key, value)))) {
+        return { ok: false, message: "Provide supported keys in config. Enter secrets using credential instead." };
+      }
+      if (patch.disabledTools) {
+        const toggleable = new Set(registry.listInfo().filter(tool => tool.tier !== "core").map(tool => tool.name));
+        if (patch.disabledTools.some(name => !toggleable.has(name))) {
+          return { ok: false, message: "The disabledTools list contains an unknown or locked tool." };
+        }
+        patch.disabledTools = [...new Set(patch.disabledTools)];
+      }
+      if (patch.navigationOrder) patch.navigationOrder = [...new Set(patch.navigationOrder)];
+      if (patch.chatProvider) patch.chatProvider = patch.chatProvider.trim();
+      for (const key of ["selectedModel", "projectPickerPath", "projectPickerNodeId"] as const) {
+        if (typeof patch[key] === "string") patch[key] = patch[key].trim() || null;
+      }
+      const credentialAction = credential ?? clearCredential ?? backendCredential ?? clearBackendCredential;
+      if (credentialAction !== undefined && (Object.keys(input).length !== 1 || !credentialAction.trim())) {
+        return { ok: false, message: "Update one credential at a time." };
+      }
+      const updates = new Map(Object.entries(config ?? {}));
+      const instances = backendInstances && normalizeBackends(backendInstances);
+      if (backendInstances && !instances) return { ok: false, message: "Check backend IDs, URLs and options." };
+      const backendId = backendCredential ?? clearBackendCredential;
+      const backendBefore = backendId ? parseJaitBackendInstances(users.getSettings(userId).apiKeys[BACKEND_INSTANCES_KEY])
+        .find(backend => backend.id === backendId) : undefined;
+      if (backendId && !backendBefore) return { ok: false, message: "Unknown backend instance." };
+      let secret: string | null = null;
+      if (credential || backendCredential) {
+        if (!secrets) return { ok: false, message: "Private credential entry is unavailable." };
+        secret = await askCredential(secrets, context, userId, credential ?? `backend ${backendId}`) || null;
+        if (!secret) return { ok: false, message: "No credential was saved." };
+      }
+      if (credential || clearCredential) updates.set((credential ?? clearCredential)!, secret);
+      if (context.signal?.aborted) return { ok: false, message: "Cancelled" };
+      // Read after any async user input. Other settings changes made while the prompt was open survive.
+      if (updates.size || instances || backendBefore) {
+        const apiKeys = users.getSettings(userId).apiKeys;
+        const current = parseJaitBackendInstances(apiKeys[BACKEND_INSTANCES_KEY]);
+        const selected = backendBefore && current.find(backend => sameBackend(backend, backendBefore));
+        if (backendBefore && !selected) return { ok: false, message: "The backend changed while waiting for the credential. Review it and try again." };
+        if (selected) {
+          if (secret) selected.apiKey = secret;
+          else delete selected.apiKey;
+          updates.set(BACKEND_INSTANCES_KEY, serializeJaitBackendInstances(current));
+        } else if (instances) {
+          for (const backend of instances) {
+            const apiKey = current.find(saved => sameBackend(saved, backend))?.apiKey;
+            if (apiKey) backend.apiKey = apiKey;
+          }
+          updates.set(BACKEND_INSTANCES_KEY, serializeJaitBackendInstances(instances));
+        }
+        for (const [key, value] of updates) {
+          if (value === null || !value.trim()) delete apiKeys[key];
+          else apiKeys[key] = value.trim();
+        }
+        users.updateSettings(userId, { ...patch, apiKeys });
+      } else {
+        users.updateSettings(userId, patch);
+      }
+      return { ok: true, message: "Saved account settings", data: { changed: [...Object.keys(patch), ...updates.keys()], href: "/settings" } };
+    },
+  }];
+}

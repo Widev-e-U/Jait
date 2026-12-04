@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createHomeAssistantStatesTool } from "./homeassistant-tools.js";
+import { createHomeAssistantAssistTool, createHomeAssistantStatesTool } from "./homeassistant-tools.js";
 import type { ToolContext } from "./contracts.js";
 
 function context(apiKeys: Record<string, string>): ToolContext {
@@ -20,6 +20,28 @@ afterEach(() => {
 });
 
 describe("Home Assistant tools", () => {
+  it.each([
+    ["action_done", "Turned on the bedroom lights", true],
+    ["query_answer", "The bedroom lights are on", true],
+    ["error", "No exposed lights in Bedroom", false],
+  ])("posts the targeted sentence to Assist and handles %s", async (response_type, speech, ok) => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ response: { response_type, speech: { plain: { speech } } } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await createHomeAssistantAssistTool().execute(
+      { text: "Turn on the bedroom lights", language: "en" },
+      context({ HA_URL: "http://homeassistant.local:8123", HA_TOKEN: "test-token" }),
+    );
+    expect(result).toMatchObject({ ok, message: speech });
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      "http://homeassistant.local:8123/api/conversation/process",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({ Authorization: "Bearer test-token" }),
+        body: JSON.stringify({ text: "Turn on the bedroom lights", language: "en" }),
+      }),
+    );
+  });
+
   it("uses the HA_URL and HA_TOKEN names exposed by Settings", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       entity_id: "person.alice",

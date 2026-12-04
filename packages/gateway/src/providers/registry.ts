@@ -8,6 +8,7 @@
  *  - Building MCP server refs so CLI agents can call Jait's tools
  */
 
+import { MCP_SETTINGS_ACCESS_HEADER, signMcpSettingsAccess } from "../security/mcp-settings-access.js";
 import type {
   CliProviderAdapter,
   ProviderId,
@@ -117,9 +118,9 @@ export class ProviderRegistry {
   }
 
   buildJaitMcpServerRefs(
-    config: { host: string; port: number },
+    config: { host: string; port: number; jwtSecret?: string },
     baseUrl?: string,
-    context?: { sessionId?: string; projectRoot?: string; runtimeMode?: RuntimeMode },
+    context?: { sessionId?: string; projectRoot?: string; runtimeMode?: RuntimeMode; userId?: string },
   ): McpServerRef[] {
     const baseRef = this.buildJaitMcpServerRef(config, baseUrl, context);
     const coreUrl = new URL(baseRef.url!);
@@ -131,6 +132,14 @@ export class ProviderRegistry {
       { ...baseRef, name: JAIT_CORE_MCP_SERVER_NAME, url: coreUrl.toString() },
       { ...baseRef, name: JAIT_DEFERRED_MCP_SERVER_NAME, url: deferredUrl.toString() },
     ];
+
+    if (config.jwtSecret && context?.userId && context.sessionId && context.projectRoot && context.runtimeMode) {
+      refs[1]!.headers = {
+        [MCP_SETTINGS_ACCESS_HEADER]: signMcpSettingsAccess(
+          config.jwtSecret, context.userId, context.sessionId, context.projectRoot, context.runtimeMode,
+        ),
+      };
+    }
 
     const omniroute = buildOmniRouteMcpServerRef();
     if (omniroute) refs.push(omniroute);

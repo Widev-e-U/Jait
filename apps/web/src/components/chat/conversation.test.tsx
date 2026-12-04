@@ -160,24 +160,24 @@ describe('Conversation', () => {
     expect(scrollElement.scrollTop).toBe(640)
   })
 
-  it('keeps the first render quiet while the transcript scroll position is set', () => {
+  it('covers the transcript while its initial scroll position is set', () => {
     const markup = renderToStaticMarkup(
       <Conversation messageContents={['Latest message']}>
         <div>Latest message</div>
       </Conversation>,
     )
 
-    expect(markup).toContain('<span role="status" class="sr-only">Preparing conversation</span>')
+    expect(markup).toContain('role="status" aria-label="Loading conversation" data-testid="conversation-positioning-skeleton"')
     expect(markup).toContain('visibility:hidden')
-    expect(markup).not.toContain('animate-pulse')
+    expect(markup).toContain('motion-safe:animate-pulse')
   })
 
-  it('announces waiting for history without showing a placeholder transcript', () => {
+  it('shows the same skeleton while waiting for history', () => {
     const markup = renderToStaticMarkup(<Conversation loading loadingLabel="Loading chat" />)
 
-    expect(markup).toContain('<span role="status" class="sr-only">Loading chat</span>')
+    expect(markup).toContain('role="status" aria-label="Loading chat" data-testid="conversation-positioning-skeleton"')
     expect(markup).not.toContain('data-conversation-scroll')
-    expect(markup).not.toContain('animate-pulse')
+    expect(markup).toContain('motion-safe:animate-pulse')
   })
 })
 
@@ -243,7 +243,7 @@ describe('conversation scroll container', () => {
     expect(markup).toContain('overflow-y-auto')
     // ...a reserved sizer slot for the message is rendered...
     expect(markup).toContain('height:120px')
-    expect(markup).toContain('<span role="status" class="sr-only">Loading chat</span>')
+    expect(markup).toContain('role="status" aria-label="Loading chat" data-testid="conversation-positioning-skeleton"')
     expect(markup).not.toContain('sticky top-3')
   })
 

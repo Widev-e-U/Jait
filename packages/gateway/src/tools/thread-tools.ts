@@ -169,7 +169,7 @@ export interface ThreadControlToolDeps {
   sessionState?: SessionStateService;
   skillRegistry?: SkillRegistry;
   ws?: WsControlPlane;
-  mcpConfig?: { host: string; port: number };
+  mcpConfig?: { host: string; port: number; jwtSecret?: string };
   config?: AppConfig;
   gitService?: ThreadControlGit;
   agentGithubAppService?: Pick<import("../services/agent-github-apps.js").AgentGithubAppService, "mintInstallationToken">;
@@ -551,8 +551,9 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
     const mcpServers = deps.mcpConfig
       ? deps.providerRegistry.buildJaitMcpServerRefs(deps.mcpConfig, undefined, {
           sessionId: effectiveThread.id,
+          userId: effectiveThread.userId ?? undefined,
           projectRoot: effectiveThread.workingDirectory ?? process.cwd(),
-          runtimeMode: (effectiveThread.runtimeMode as "full-access" | "supervised") ?? "full-access",
+          runtimeMode: (effectiveThread.runtimeMode as "full-access" | "supervised") ?? "supervised",
         })
       : undefined;
 
@@ -560,7 +561,7 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
       const session = await provider.startSession({
         threadId: effectiveThread.id,
         workingDirectory: effectiveThread.workingDirectory ?? process.cwd(),
-        mode: (effectiveThread.runtimeMode as "full-access" | "supervised") ?? "full-access",
+        mode: (effectiveThread.runtimeMode as "full-access" | "supervised") ?? "supervised",
         model: threadModel,
         reasoningEffort: effectiveThread.reasoningEffort ?? undefined,
         mcpServers,
@@ -993,7 +994,7 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
               providerId: selectedProviderId,
               model: selectedModel || undefined,
               reasoningEffort: selectedDefaults.reasoningEffort,
-              runtimeMode: input.runtimeMode ?? selectedDefaults.runtimeMode ?? "full-access",
+              runtimeMode: input.runtimeMode ?? selectedDefaults.runtimeMode ?? "supervised",
               kind: input.kind === "delivery" ? "delivery" : "delegation",
               workingDirectory: input.workingDirectory,
               skillIds: input.skillIds,
@@ -1103,7 +1104,7 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
                 providerId: selectedProviderId,
                 model: spec.model ?? input.model,
                 reasoningEffort: selectedDefaults.reasoningEffort,
-                runtimeMode: spec.runtimeMode ?? input.runtimeMode ?? selectedDefaults.runtimeMode ?? "full-access",
+                runtimeMode: spec.runtimeMode ?? input.runtimeMode ?? selectedDefaults.runtimeMode ?? "supervised",
                 kind: spec.kind === "delivery" ? "delivery" : input.kind === "delivery" ? "delivery" : "delegation",
                 workingDirectory: spec.workingDirectory ?? input.workingDirectory ?? context.projectRoot,
                 branch: spec.branch ?? input.branch,

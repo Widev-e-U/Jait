@@ -1,4 +1,5 @@
 import { VoiceSettings } from './VoiceSettings'
+import type { WakeWordPreset } from '@/lib/wake-word'
 import { MeetingRecordingSettings } from '@/components/meetings/MeetingRecordingSettings'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { AccountInvitations } from "./AccountInvitations"
@@ -464,6 +465,8 @@ interface SettingsPageProps {
   onSaveApiKeys: (next: Record<string, string>) => Promise<void>
   sttProvider: SttProvider
   wakeWordEnabled?: boolean
+  wakeWordPreset?: WakeWordPreset
+  onWakeWordPresetChange?: (preset: WakeWordPreset) => void
   wakeWordSupported?: boolean
   wakeWordError?: string | null
   onToggleWakeWord?: () => void
@@ -497,6 +500,8 @@ export function SettingsPage({
   onSaveApiKeys,
   sttProvider,
   wakeWordEnabled,
+  wakeWordPreset,
+  onWakeWordPresetChange,
   wakeWordSupported,
   wakeWordError,
   onToggleWakeWord,
@@ -2068,6 +2073,8 @@ const providerAccountsCard = (
               onSttProviderChange={onSttProviderChange}
               onOpenApiSettings={() => { setSearch(''); setActiveTab('api') }}
               wakeWordEnabled={wakeWordEnabled}
+              wakeWordPreset={wakeWordPreset}
+              onWakeWordPresetChange={onWakeWordPresetChange}
               wakeWordSupported={wakeWordSupported}
               wakeWordError={wakeWordError}
               onToggleWakeWord={onToggleWakeWord}

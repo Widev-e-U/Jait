@@ -7,8 +7,12 @@ import type {
   EmailMessageSummary,
   ListMessagesOptions,
   MailboxClient,
+  DraftMessageInput,
+  SavedDraft,
   SendMessageInput,
 } from "./types.js";
+
+import { serializeDraft } from "./draft-mime.js";
 
 const BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
 
@@ -183,6 +187,15 @@ export class GmailClient implements MailboxClient {
       body: JSON.stringify(body),
     })) as { id: string };
     return { id: sent.id };
+  }
+
+  async createDraft(accessToken: string, input: DraftMessageInput): Promise<SavedDraft> {
+    const raw = (await serializeDraft(input)).toString("base64url");
+    const draft = (await this.gfetch(accessToken, "/drafts", {
+      method: "POST",
+      body: JSON.stringify({ message: { raw } }),
+    })) as { message: { id: string } };
+    return { folder: "drafts", messageId: draft.message.id };
   }
 
   async tagMessage(accessToken: string, id: string, add: string[], remove: string[]): Promise<void> {

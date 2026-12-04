@@ -6,7 +6,7 @@ import nodemailer from "nodemailer";
 const state = vi.hoisted(() => ({
   client: { mailbox: { path: "INBOX", uidValidity: 7n, exists: 2 }, on: vi.fn(), connect: vi.fn(), close: vi.fn(),
     getMailboxLock: vi.fn(), fetchOne: vi.fn(), fetchAll: vi.fn(), search: vi.fn(),
-    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), messageMove: vi.fn() },
+    messageFlagsAdd: vi.fn(), messageFlagsRemove: vi.fn(), list: vi.fn(), append: vi.fn(), messageMove: vi.fn() },
   transport: { sendMail: vi.fn(), verify: vi.fn(), close: vi.fn() },
 }));
 vi.mock("imapflow", () => ({ ImapFlow: vi.fn(function () { return state.client; }) }));
@@ -65,6 +65,23 @@ describe("IMAP/SMTP adapter", () => {
   });
   it.each(["bad", encoded(["INBOX\r\nDELETE", "7", 42]), encoded(["INBOX", "7", -1]), encoded(["INBOX", "7", "42"])])("rejects malformed or injected message ids", value => {
     expect(() => parseImapMessageId(value)).toThrow(/Invalid/);
+  });
+  it("appends an unsent draft to the advertised folder without opening SMTP", async () => {
+    const folder = "INBOX.Entwürfe";
+    state.client.list.mockResolvedValueOnce([{ path: folder, specialUse: "\\Drafts", flags: new Set() }]);
+    state.client.append.mockResolvedValueOnce({ uid: 19, uidValidity: 8n, destination: folder });
+    const message = Buffer.from("Subject: Standortangebot\r\n\r\nBitte um Prüfung.");
+    state.transport.sendMail.mockResolvedValueOnce({ message });
+    const saved = await new ImapMailboxClient(config).createDraft("", { to: "", subject: "Standortangebot", body: "Bitte um Prüfung." });
+    expect(saved).toEqual({ folder, messageId: encoded([folder, "8", 19]) });
+    expect(nodemailer.createTransport).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ streamTransport: true, buffer: true }));
+    expect(state.client.append).toHaveBeenCalledExactlyOnceWith(folder, message, ["\\Draft", "\\Seen"]);
+  });
+  it("fails without writing when IMAP has no selectable Drafts folder", async () => {
+    state.client.list.mockResolvedValueOnce([{ path: "Drafts", specialUse: "\\Drafts", flags: new Set(["\\Noselect"]) }]);
+    await expect(new ImapMailboxClient(config).createDraft("", { to: "", subject: "Standortangebot", body: "Bitte um Prüfung." })).rejects.toThrow("No IMAP Drafts folder");
+    expect(state.client.append).not.toHaveBeenCalled();
+    expect(nodemailer.createTransport).not.toHaveBeenCalled();
   });
   it("sends through the selected account without file or URL attachments", async () => {
     const sent = await new ImapMailboxClient(config).sendMessage("", { to: "person@example.com", subject: "Hello", body: "Message" });

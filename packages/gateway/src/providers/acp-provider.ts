@@ -37,6 +37,12 @@ import {
   type WaitForTerminalExitRequest,
   type WaitForTerminalExitResponse,
 } from "@agentclientprotocol/sdk";
+import {
+  decodeLegacyJaitMcpToolName,
+  parseJaitMcpToolReference,
+  readJaitMcpToolWrapper,
+  type JaitMcpToolReference,
+} from "@jait/shared";
 import { uuidv7 } from "../db/uuidv7.js";
 import { AcpTerminal } from "./acp-terminal.js";
 import { isPiBasedProvider, provisionPiMcp } from "./pi-mcp-provision.js";
@@ -501,6 +507,8 @@ function resolveBundledAdapter(config: AcpProviderConfig, providerType: string):
   return { command: process.execPath, args: [adapterEntry, ...args.slice(args[0] === "-y" ? 2 : 1)] };
 }
 
+export type AcpMcpToolNameResolver = (reference: JaitMcpToolReference) => string;
+
 export class AcpProvider implements CliProviderAdapter {
   readonly id: ProviderId;
   readonly providerType: ProviderId;
@@ -522,7 +530,10 @@ export class AcpProvider implements CliProviderAdapter {
   private authenticatedHint: boolean | null = null;
   private acpStartupError: string | undefined;
 
-  constructor(config: AcpProviderConfig) {
+  constructor(
+    config: AcpProviderConfig,
+    private readonly resolveMcpToolName: AcpMcpToolNameResolver = ({ name }) => decodeLegacyJaitMcpToolName(name),
+  ) {
     const providerType = config.providerType ?? config.id;
     // Applied here, not in loadAcpProviderConfigs: codex/claude-code definitions
     // normally come from the ACP registry, and mergeFallbackDefinitions() lets the
@@ -1518,18 +1529,19 @@ export class AcpProvider implements CliProviderAdapter {
         break;
       case "tool_call": {
         const merged = this.mergeToolCall(sessionId, update);
+        const call = describeAcpToolCall(merged, this.resolveMcpToolName);
         this.emitEvent({
           type: "tool.start",
           sessionId,
-          tool: getAcpToolName(merged),
-          args: getAcpToolArgs(merged),
+          tool: call.tool,
+          args: call.args,
           callId: update.toolCallId,
         });
         if (readUpdateStatus(update) === "failed") {
           this.emitEvent({
             type: "tool.result",
             sessionId,
-            tool: getAcpToolName(merged),
+            tool: call.tool,
             ok: false,
             message: readUpdateMessage(update) ?? "Tool call failed",
             callId: update.toolCallId,
@@ -1539,6 +1551,7 @@ export class AcpProvider implements CliProviderAdapter {
       }
       case "tool_call_update": {
         const merged = this.mergeToolCall(sessionId, update);
+        const call = describeAcpToolCall(merged, this.resolveMcpToolName);
         // Re-emit an enriched tool.start whenever an update streams in new
         // identity/argument metadata. The web merges by callId (upgrading the
         // existing card), so this fills in the file path / diff for agents that
@@ -1547,8 +1560,8 @@ export class AcpProvider implements CliProviderAdapter {
           this.emitEvent({
             type: "tool.start",
             sessionId,
-            tool: getAcpToolName(merged),
-            args: getAcpToolArgs(merged),
+            tool: call.tool,
+            args: call.args,
             callId: update.toolCallId,
           });
         }
@@ -1564,11 +1577,11 @@ export class AcpProvider implements CliProviderAdapter {
           this.emitEvent({
             type: "tool.result",
             sessionId,
-            tool: getAcpToolName(merged),
+            tool: call.tool,
             ok: update.status === "completed",
-            message: getAcpCodexCollab(merged) ? "" : stringifyToolContent(update.rawOutput ?? update.status),
+            message: call.collab ? "" : stringifyToolContent(update.rawOutput ?? update.status),
             callId: update.toolCallId,
-            data: getAcpCodexCollab(merged)?.args ?? update.rawOutput,
+            data: call.collab?.args ?? update.rawOutput,
           });
         }
         break;
@@ -1992,78 +2005,52 @@ function hasToolCallMetadata(update: unknown): boolean {
   }
   if (Array.isArray(record["locations"]) && record["locations"].length > 0) return true;
   if (Array.isArray(record["content"]) && record["content"].length > 0) return true;
+  if (typeof record["name"] === "string" && record["name"].trim()) return true;
   if (typeof record["title"] === "string" && record["title"].trim()) return true;
   return false;
 }
 
-function extractJaitMcpToolNameFromTitle(title: string): string | null {
-  const cleaned = title.replace(/^(?:functions[._]|default_api:)/i, "").trim();
-  if (!cleaned) return null;
-
-  // Match all common ACP / MCP provider naming conventions for Jait MCP tools:
-  // - Claude Code / Codex:  mcp__jait__file_read, mcp__jait_core__user_ask
-  // - Antigravity / Gemini: mcp_jait_file_read, mcp_jait_core_todo
-  // - Dotted / namespaced:  mcp.jait.file_read, jait:file_read, jait/file_read
-  const match = cleaned.match(
-    /^(?:mcp__(?:jait_core|jait)__|mcp_(?:jait_core|jait)_|mcp\.(?:jait_core|jait)\.|(?:jait_core|jait)[:/])(.+)$/i,
-  );
-  if (!match?.[1]) return null;
-  const tool = match[1].trim();
-  if (!tool || tool.toLowerCase() === "startup") return null;
-  return tool.replace(/_/g, ".");
+function readAcpToolRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
 }
 
-function getAcpJaitMcpCall(update: unknown): { tool: string; args: Record<string, unknown> } | null {
-  if (!update || typeof update !== "object") return null;
-  const record = update as Record<string, unknown>;
-  const rawInput = record["rawInput"];
-  const title = typeof record["title"] === "string" ? record["title"].trim() : "";
-
-  // Direct Jait MCP tool calls (not wrapped in a deferred-tool dispatcher):
-  // ACP reports the qualified name as `title` (e.g. "mcp__jait__<tool>",
-  // "mcp_jait_<tool>", "mcp.jait.<tool>", "jait:<tool>", "jait/<tool>") and
-  // `rawInput` IS the tool's real arguments already, completely unwrapped.
-  // Checked first so falling through to generic logic cannot overwrite a tool's
-  // own `title` argument (e.g. user.ask's) with this identity string.
-  const qualifiedTool = extractJaitMcpToolNameFromTitle(title);
-  if (qualifiedTool) {
-    const args = rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)
-      ? (rawInput as Record<string, unknown>)
-      : {};
-    return { tool: qualifiedTool, args };
-  }
-
-  if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput)) return null;
-  const wrapper = rawInput as Record<string, unknown>;
-
-  const server = typeof wrapper["server"] === "string" ? wrapper["server"].trim() : "";
-  const hasJaitServer = server === JAIT_CORE_MCP_SERVER_NAME || server === JAIT_DEFERRED_MCP_SERVER_NAME;
-  // Some ACP adapters (e.g. Codex) wrap MCP calls with an explicit `server` field,
-  // while others (e.g. Claude Code) omit `server` and report `title: "mcp"`.
-  if (!hasJaitServer && title !== "mcp") return null;
-
-  let rawTool = typeof wrapper["tool"] === "string" ? wrapper["tool"].trim() : "";
-  if (!rawTool) return null;
-  if (!hasJaitServer) {
-    if (rawTool.startsWith("jait_core_")) rawTool = rawTool.slice("jait_core_".length);
-    else if (rawTool.startsWith("jait_")) rawTool = rawTool.slice("jait_".length);
-  }
-  const normalizedTool = rawTool.replace(/_/g, ".");
-
-  const rawArgs = wrapper["arguments"] ?? wrapper["args"] ?? wrapper["input"];
-  if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
-    return { tool: normalizedTool, args: rawArgs as Record<string, unknown> };
-  }
-  if (typeof rawArgs === "string") {
+function readAcpWrappedToolArgs(value: unknown): Record<string, unknown> {
+  if (typeof value === "string") {
     try {
-      const parsed = JSON.parse(rawArgs) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return { tool: normalizedTool, args: parsed as Record<string, unknown> };
-      }
-    } catch {}
+      return readAcpToolRecord(JSON.parse(value)) ?? {};
+    } catch {
+      return {};
+    }
   }
+  return readAcpToolRecord(value) ?? {};
+}
 
-  return { tool: normalizedTool, args: {} };
+function getAcpJaitMcpCall(
+  update: Record<string, unknown>,
+  resolveName: AcpMcpToolNameResolver,
+): { tool: string; args: Record<string, unknown> } | undefined {
+  const input = readAcpToolRecord(update.rawInput) ?? {};
+  const title = typeof update.title === "string" ? update.title.trim() : "";
+  const direct = parseJaitMcpToolReference(update.name) ?? parseJaitMcpToolReference(title);
+  if (direct?.name.toLowerCase() === "startup") return undefined;
+
+  // Direct calls carry the real arguments, which may themselves have a title,
+  // server or tool field. The bare "mcp" title identifies an adapter envelope.
+  if (direct && title !== "mcp") return { tool: resolveName(direct), args: input };
+
+  const explicitWrapper = readJaitMcpToolWrapper(input);
+  const rawTool = typeof input.tool === "string" ? input.tool.trim() : "";
+  const wrapper = explicitWrapper ?? (title === "mcp" && !input.server && rawTool
+    ? { name: rawTool.replace(/^jait(?:_core)?_/, "") }
+    : undefined);
+  const reference = direct ?? wrapper;
+  if (!reference) return undefined;
+  return {
+    tool: resolveName(reference),
+    args: wrapper ? readAcpWrappedToolArgs(input.arguments ?? input.args ?? input.input) : input,
+  };
 }
 
 /** Codex ACP reports collaboration operations as other tools with camelCase
@@ -2085,13 +2072,14 @@ function getAcpCodexCollab(update: unknown): { tool: string; args: Record<string
   return { tool, args: { ...args, type: "collabAgentToolCall" } };
 }
 
-function getAcpToolName(update: unknown): string {
+function describeAcpToolCall(update: Record<string, unknown>, resolveName: AcpMcpToolNameResolver) {
   const collab = getAcpCodexCollab(update);
-  if (collab) return collab.tool;
-  const jaitMcpCall = getAcpJaitMcpCall(update);
-  if (jaitMcpCall) return jaitMcpCall.tool;
-  if (!update || typeof update !== "object") return "tool";
-  const record = update as Record<string, unknown>;
+  const call = collab ?? getAcpJaitMcpCall(update, resolveName);
+  if (call) return { ...call, collab };
+  return { tool: getAcpToolName(update), args: getAcpToolArgs(update), collab };
+}
+
+function getAcpToolName(record: Record<string, unknown>): string {
   const kind = typeof record["kind"] === "string" ? record["kind"] : null;
   if (
     kind === "read"
@@ -2115,13 +2103,7 @@ function getAcpToolName(update: unknown): string {
   return typeof record["toolCallId"] === "string" ? record["toolCallId"] : "tool";
 }
 
-function getAcpToolArgs(update: unknown): unknown {
-  const collab = getAcpCodexCollab(update);
-  if (collab) return collab.args;
-  const jaitMcpCall = getAcpJaitMcpCall(update);
-  if (jaitMcpCall) return jaitMcpCall.args;
-  if (!update || typeof update !== "object") return undefined;
-  const record = update as Record<string, unknown>;
+function getAcpToolArgs(record: Record<string, unknown>): Record<string, unknown> | undefined {
   const rawInput = record["rawInput"];
   const args = rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)
     ? { ...(rawInput as Record<string, unknown>) }

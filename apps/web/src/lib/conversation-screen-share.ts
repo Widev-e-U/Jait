@@ -33,9 +33,7 @@ export function findConversationScreenShare(
     for (const value of message.toolCalls) {
       const call = record(value)
       if (!call || typeof call.tool !== 'string') continue
-      const tool = normalizeToolName(
-        call.tool.replace(/^(?:functions[._])?mcp[._]+jait(?:_core)?[._]+/, '').replace(/_/g, '.'),
-      )
+      const tool = normalizeToolName(call.tool)
       if (tool !== 'screen.share') continue
 
       const data = record(record(call.result)?.data)

@@ -699,7 +699,7 @@ function TagChipEditor({
 export function TodoPage({
   provider = 'jait',
   model = null,
-  runtimeMode = 'full-access',
+  runtimeMode = 'supervised',
   onVoiceInput,
   voiceRecording = false,
   voiceTranscribing = false,

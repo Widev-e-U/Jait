@@ -6,6 +6,8 @@ import { SessionService } from "../services/sessions.js";
 import { UserService } from "../services/users.js";
 import { loadConfig } from "../config.js";
 import { VoiceAssistantService } from "./service.js";
+import { ToolRegistry } from "../tools/registry.js";
+import { createHomeAssistantAssistTool } from "../tools/homeassistant-tools.js";
 
 const fakes = vi.hoisted(() => ({ sockets: [] as any[] }));
 vi.mock("ws", async () => {
@@ -23,6 +25,25 @@ vi.mock("ws", async () => {
 });
 
 describe("Realtime voice gateway", () => {
+  it("acknowledges an idle wake once and keeps it out of the user's messages", async () => {
+    fakes.sockets.length = 0;
+    const service = new VoiceAssistantService({
+      config: { ...loadConfig(), openaiApiKey: "test-key" },
+      verifyToken: async () => ({ id: "user", username: "Alice" }),
+    });
+    const client = new (WebSocket as any)();
+    await (service as any).handleConnection(client, { url: "/ws/voice-assistant?token=test", headers: { host: "localhost" } });
+    const upstream = fakes.sockets[1];
+    upstream.emit("message", JSON.stringify({ type: "session.updated" }));
+    expect(upstream.sent).toEqual([]);
+    client.emit("message", JSON.stringify({ type: "wake_idle" }));
+    client.emit("message", JSON.stringify({ type: "wake_idle" }));
+    expect(upstream.sent).toEqual([{
+      type: "response.create",
+      response: { tool_choice: "none", instructions: expect.stringContaining("Yes?") },
+    }]);
+  });
+
   it("forwards one initial request as a user turn after the upstream session starts", async () => {
     fakes.sockets.length = 0;
     const service = new VoiceAssistantService({
@@ -36,10 +57,49 @@ describe("Realtime voice gateway", () => {
     upstream.emit("message", JSON.stringify({ type: "session.updated" }));
     client.emit("message", JSON.stringify({ type: "initial_text", text: "check my network" }));
     client.emit("message", JSON.stringify({ type: "initial_text", text: "duplicate" }));
+    client.emit("message", JSON.stringify({ type: "wake_idle" }));
     const turns = upstream.sent.filter((event: any) => event.type === "conversation.item.create");
     expect(turns).toEqual([{ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text: "check my network" }] } }]);
     expect(upstream.sent.filter((event: any) => event.type === "response.create")).toHaveLength(1);
     expect(client.sent).toContainEqual({ type: "status", status: "thinking" });
+  });
+
+  it("routes a room-qualified Assist call through the executor and returns its result to Realtime", async () => {
+    fakes.sockets.length = 0;
+    const toolRegistry = new ToolRegistry();
+    toolRegistry.register(createHomeAssistantAssistTool());
+    const toolExecutor = vi.fn(async () => ({ ok: true, message: "Turned on the bedroom lights." }));
+    const service = new VoiceAssistantService({
+      config: { ...loadConfig(), openaiApiKey: "test-key" },
+      verifyToken: async () => ({ id: "user", username: "Alice" }),
+      toolRegistry,
+      toolExecutor,
+    });
+    const client = new (WebSocket as any)();
+    await (service as any).handleConnection(client, {
+      url: "/ws/voice-assistant?token=test", headers: { host: "localhost" }, socket: { remoteAddress: "127.0.0.1" },
+    });
+    const upstream = fakes.sockets[1];
+    const emit = (event: object) => upstream.emit("message", JSON.stringify(event));
+    upstream.emit("open");
+    expect(upstream.sent[0].session.tools).toContainEqual(expect.objectContaining({ name: "homeassistant_assist" }));
+    emit({ type: "session.updated" });
+    emit({ type: "input_audio_buffer.speech_started" });
+    client.emit("message", JSON.stringify({ type: "wake_idle" }));
+    expect(upstream.sent).toHaveLength(1);
+    emit({ type: "input_audio_buffer.speech_stopped" });
+    emit({ type: "response.created" });
+    const args = { text: "Turn on the bedroom lights", language: "en" };
+    emit({ type: "response.function_call_arguments.done", name: "homeassistant_assist", call_id: "call-ha", arguments: JSON.stringify(args) });
+    expect(toolExecutor).toHaveBeenCalledExactlyOnceWith("homeassistant.assist", args, expect.objectContaining({
+      userId: "user", requestedBy: "voice-assistant",
+    }));
+    await vi.waitFor(() => expect(upstream.sent).toContainEqual({
+      type: "conversation.item.create",
+      item: { type: "function_call_output", call_id: "call-ha", output: "Turned on the bedroom lights." },
+    }));
+    emit({ type: "response.done" });
+    expect(upstream.sent.at(-1)).toEqual({ type: "response.create" });
   });
 
   it("persists final voice turns once in the owner's normal chat, in conversation order", async () => {

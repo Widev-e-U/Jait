@@ -1,0 +1,269 @@
+//! Black-box HTTP tests for all 7 `/api/channels/*` routes through the composed `jait-gateway` binary.
+
+use axum::{Json, Router, extract::Path, routing::any};
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    time::Duration,
+};
+use tokio::net::TcpListener;
+
+struct Gateway {
+    child: Child,
+    directory: PathBuf,
+    base: String,
+}
+
+impl Gateway {
+    fn spawn(telegram_api_base: &str) -> Self {
+        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("binary-channels-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let directory = directory.canonicalize().unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+            .env_clear()
+            .env("HOME", &directory)
+            .env("JAIT_RUST_APPLICATION", "1")
+            .env("JAIT_RUST_PORT", "0")
+            .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
+            .env("JAIT_RUST_PROJECT_ROOT", &directory)
+            .env("JAIT_TELEGRAM_API_BASE", telegram_api_base)
+            .env("JWT_SECRET", "binary-channels-secret")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Ok(value) = serde_json::from_str::<Value>(&line)
+                    && value["event"] == "gateway.ready"
+                {
+                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
+                    return;
+                }
+            }
+        });
+        let address = match rx.recv_timeout(Duration::from_secs(30)) {
+            Ok(address) => address,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("gateway failed to become ready: {error}");
+            }
+        };
+        assert!(address.starts_with("127.0.0.1:"));
+        Self {
+            child,
+            directory,
+            base: format!("http://{address}"),
+        }
+    }
+}
+
+impl Drop for Gateway {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
+fn client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap()
+}
+
+async fn sign_in(client: &reqwest::Client, base: &str, username: &str, password: &str) -> String {
+    let response = client
+        .post(format!("{base}/api/auth/register"))
+        .json(&json!({ "username": username, "password": password }))
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_success());
+    let body: Value = response.json().await.unwrap();
+    body["access_token"].as_str().unwrap().to_owned()
+}
+
+async fn mock_telegram_handler(Path((_bot, method)): Path<(String, String)>) -> Json<Value> {
+    match method.as_str() {
+        "getMe" => Json(json!({
+            "ok": true,
+            "result": {
+                "id": 123456,
+                "is_bot": true,
+                "first_name": "JaitTestBot",
+                "username": "jait_test_bot"
+            }
+        })),
+        "setMyCommands" => Json(json!({ "ok": true, "result": true })),
+        "getUpdates" => {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            Json(json!({ "ok": true, "result": [] }))
+        }
+        _ => Json(json!({ "ok": true, "result": true })),
+    }
+}
+
+async fn spawn_mock_telegram() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = Router::new().route("/{bot}/{method}", any(mock_telegram_handler));
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary() {
+    let telegram_base = spawn_mock_telegram().await;
+    let gw = Gateway::spawn(&telegram_base);
+    let http = client();
+
+    // Unauthenticated requests are rejected with 401.
+    let res = http
+        .get(format!("{}/api/channels", gw.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 401);
+
+    let token = sign_in(&http, &gw.base, "channels-owner", "StrongPass123!").await;
+
+    // 1. GET /api/channels — lists registered Telegram connector with tokenSet: false.
+    let res = http
+        .get(format!("{}/api/channels", gw.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    let list: Value = res.json().await.unwrap();
+    let items = list.as_array().unwrap();
+    assert!(items.iter().any(|c| c["id"] == "telegram"));
+    let tg = items.iter().find(|c| c["id"] == "telegram").unwrap();
+    assert_eq!(tg["label"], json!("Telegram"));
+    assert_eq!(tg["status"], json!("stopped"));
+    assert_eq!(tg["enabled"], json!(false));
+    assert_eq!(tg["config"]["tokenSet"], json!(false));
+    assert!(tg["config"].get("token").is_none());
+
+    // Unknown channel returns 404.
+    let res = http
+        .get(format!("{}/api/channels/unknown/status", gw.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 404);
+
+    // 2. GET /api/channels/:id/setup — returns BotFather setup guide.
+    let res = http
+        .get(format!("{}/api/channels/telegram/setup", gw.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    let setup: Value = res.json().await.unwrap();
+    assert!(setup["link"].as_str().unwrap().contains("BotFather"));
+    assert!(!setup["suggestedName"].as_str().unwrap().is_empty());
+
+    // 3. PATCH /api/channels/:id/config — extracts Telegram token, persists, redacts raw token.
+    let res = http
+        .patch(format!("{}/api/channels/telegram/config", gw.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "token": "Use this token: 12345678:ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    let patched: Value = res.json().await.unwrap();
+    assert_eq!(patched["tokenSet"], json!(true));
+    assert!(patched.get("token").is_none());
+
+    // 4. POST /api/channels/:id/start — verifies bot via getMe and enters pairing/connected state.
+    let res = http
+        .post(format!("{}/api/channels/telegram/start", gw.base))
+        .bearer_auth(&token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    let started: Value = res.json().await.unwrap();
+    assert_eq!(started["ok"], json!(true));
+    assert_eq!(started["status"], json!("qr"));
+    let first_link = started["link"].as_str().unwrap().to_owned();
+    assert!(
+        first_link.starts_with("https://t.me/jait_test_bot?start=pair_"),
+        "unexpected pairing link: {first_link}"
+    );
+    assert!(started["expiresAt"].as_str().is_some());
+
+    // 5. GET /api/channels/:id/status — reflects live status, link, and redacted persisted config.
+    let res = http
+        .get(format!("{}/api/channels/telegram/status", gw.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    let status: Value = res.json().await.unwrap();
+    assert_eq!(status["id"], json!("telegram"));
+    assert_eq!(status["status"], json!("qr"));
+    assert_eq!(status["link"], json!(first_link));
+    assert_eq!(status["config"]["enabled"], json!(true));
+    assert_eq!(status["config"]["tokenSet"], json!(true));
+    assert!(status["config"].get("token").is_none());
+
+    // 6. POST /api/channels/:id/pair — rotates pairing token and returns fresh link.
+    let res = http
+        .post(format!("{}/api/channels/telegram/pair", gw.base))
+        .bearer_auth(&token)
+        .json(&json!({ "returnUrl": "https://app.example/channels" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    let paired: Value = res.json().await.unwrap();
+    assert_eq!(paired["ok"], json!(true));
+    assert_eq!(paired["status"], json!("qr"));
+    let second_link = paired["link"].as_str().unwrap().to_owned();
+    assert!(second_link.starts_with("https://t.me/jait_test_bot?start=pair_"));
+    assert_ne!(first_link, second_link);
+
+    // 7. POST /api/channels/:id/stop — stops polling and persists enabled: false.
+    let res = http
+        .post(format!("{}/api/channels/telegram/stop", gw.base))
+        .bearer_auth(&token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    assert_eq!(res.json::<Value>().await.unwrap()["ok"], json!(true));
+
+    let res = http
+        .get(format!("{}/api/channels/telegram/status", gw.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    let stopped: Value = res.json().await.unwrap();
+    assert_eq!(stopped["status"], json!("stopped"));
+    assert_eq!(stopped["config"]["enabled"], json!(false));
+    assert_eq!(stopped["config"]["tokenSet"], json!(true));
+}

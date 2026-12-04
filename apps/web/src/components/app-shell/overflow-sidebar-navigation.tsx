@@ -58,13 +58,15 @@ export function OverflowSidebarNavigation({ label, moreLabel, items, collapsed, 
           <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen} modal={false}>
             <DropdownMenuTrigger asChild>
               <Button variant={hasActiveItem ? 'secondary' : 'ghost'} size="sm"
-                className={`h-9 w-full shrink-0 rounded-md ${collapsed ? 'justify-center px-0' : 'justify-start gap-3 px-3'}`}
+                className="h-9 w-full shrink-0 justify-start gap-0 overflow-hidden rounded-md px-0"
                 aria-label={moreLabel}>
-                <span className="relative shrink-0">
-                  <MoreHorizontal className="h-4 w-4" />
-                  {badge > 0 && <span className="absolute -right-2 -top-1.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-background bg-primary/85 px-0.5 text-[9px] font-semibold leading-none tabular-nums text-primary-foreground">{badge > 99 ? '99+' : badge}</span>}
+                <span className="flex w-[39px] shrink-0 items-center justify-center">
+                  <span className="relative">
+                    <MoreHorizontal className="h-4 w-4" />
+                    {badge > 0 && <span className="absolute -right-2 -top-1.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-background bg-primary/85 px-0.5 text-[9px] font-semibold leading-none tabular-nums text-primary-foreground">{badge > 99 ? '99+' : badge}</span>}
+                  </span>
                 </span>
-                {!collapsed && <span>More</span>}
+                <span aria-hidden={collapsed || undefined} className={`w-[168px] shrink-0 pr-3 text-left transition-opacity duration-150 ease-out motion-reduce:transition-none ${collapsed ? 'pointer-events-none opacity-0' : 'opacity-100'}`}>More</span>
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent side="right" align="start" sideOffset={10} aria-label={moreLabel}

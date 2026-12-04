@@ -55,6 +55,11 @@ for (const layout of ['segmented', 'plain']) {
     expect(Math.abs(memoryBox.y + memoryBox.height / 2 - (menuBox.y + menuBox.height / 2))).toBeLessThan(1)
     expect(memoryBox.x + memoryBox.width).toBeLessThan(menuBox.x)
 
+    const file = response.getByRole('button', { name: 'Standortkonzept-Neufeld.html', exact: true })
+    await expect(file.locator('svg.lucide-file-text')).toBeVisible()
+    await expect(response.getByRole('button', { name: 'index.html', exact: true })).toBeVisible()
+    await expect(response.getByRole('cell', { name: 'Lageplan', exact: true })).toBeVisible()
+
     const iconBox = (await action.locator('svg').boundingBox())!
     const labelBox = (await action.locator('span').boundingBox())!
     expect(labelBox.height).toBeGreaterThan(20)
@@ -68,6 +73,8 @@ for (const layout of ['segmented', 'plain']) {
 
     await memory.click()
     await expect(response.getByRole('button', { name: 'Projekt-Notiz' })).toBeVisible()
+    await file.click()
+    await expect(page.getByLabel('Opened project file')).toHaveText('planung/Standortkonzept-Neufeld.html')
     await action.click()
     await expect(page.getByText('Aktualisiere die Partnerliste', { exact: true })).toBeVisible()
     await menu.click()

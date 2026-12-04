@@ -1,3 +1,4 @@
+import { decodeLegacyJaitMcpToolName, parseJaitMcpToolReference } from '@jait/shared'
 import { getMcpToolLabel, normalizeToolArgs, normalizeToolName } from '@/lib/tool-call-body'
 
 export interface SecretInputRequest {
@@ -48,9 +49,9 @@ function isSshSecretTool(tool: string): boolean {
 }
 
 function normalizeMcpToolIdentity(value: string): string | null {
+  const reference = parseJaitMcpToolReference(value)
+  if (reference) return decodeLegacyJaitMcpToolName(reference.name)
   const raw = value.replace(/^(?:functions[._]|default_api:)/i, '')
-  const jaitNamespaced = raw.match(/^(?:mcp_(?:jait_core|jait)_|(?:jait_core|jait)[:/])(.+)$/i)
-  if (jaitNamespaced?.[1]) return normalizeToolName(jaitNamespaced[1])
   const namespaced = raw.match(/^[^/]+\/(.+)$/)
   if (namespaced?.[1]) return normalizeToolName(namespaced[1])
   const dottedMcp = raw.match(/^mcp\.[^.]+\.(.+)$/)

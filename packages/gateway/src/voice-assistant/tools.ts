@@ -253,9 +253,9 @@ function resolveVoiceAgentProvider(
   const requested = normalizeProviderId(requestedProvider);
   if (requested) {
     if (!deps.providerRegistry?.get(requested)) {
-      return { runtimeMode: "full-access", error: `Provider '${requested}' is not registered on this gateway.` };
+      return { runtimeMode: "supervised", error: `Provider '${requested}' is not registered on this gateway.` };
     }
-    return { providerId: requested, runtimeMode: "full-access" };
+    return { providerId: requested, runtimeMode: "supervised" };
   }
 
   const defaults = resolveThreadSelectionDefaults({
@@ -269,17 +269,17 @@ function resolveVoiceAgentProvider(
     return {
       providerId: defaultProvider,
       model: defaults.model,
-      runtimeMode: defaults.runtimeMode ?? "full-access",
+      runtimeMode: defaults.runtimeMode ?? "supervised",
     };
   }
 
   for (const providerId of PROVIDER_IDS) {
     if (deps.providerRegistry?.get(providerId)) {
-      return { providerId, runtimeMode: defaults.runtimeMode ?? "full-access" };
+      return { providerId, runtimeMode: defaults.runtimeMode ?? "supervised" };
     }
   }
 
-  return { runtimeMode: "full-access", error: "No regular agent provider is registered on this gateway." };
+  return { runtimeMode: "supervised", error: "No regular agent provider is registered on this gateway." };
 }
 
 function formatAgentQuestion(question: string): string {

@@ -161,7 +161,7 @@ export class ThreadService {
         providerId: params.providerId,
         model: params.model ?? null,
         reasoningEffort: params.reasoningEffort ?? null,
-        runtimeMode: params.runtimeMode ?? "full-access",
+        runtimeMode: params.runtimeMode ?? "supervised",
         kind: params.kind ?? "delivery",
         skillIds: serializeSkillIds(params.skillIds) ?? null,
         workingDirectory: params.workingDirectory ?? null,

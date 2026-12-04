@@ -9,8 +9,9 @@ use crate::services::{
 };
 use axum::{
     Json, Router,
+    body::Body,
     extract::{Path, State, rejection::JsonRejection},
-    http::HeaderMap,
+    http::{HeaderMap, header},
     response::Response,
     routing::{get, post},
 };
@@ -28,6 +29,7 @@ impl PlanRunRoutes {
         Router::new()
             .route("/api/plans/{id}/runs", post(create))
             .route("/api/plan-runs", get(list))
+            .route("/api/plan-templates", get(list_templates))
             .route("/api/plan-runs/{runId}", get(get_run))
             .route(
                 "/api/plan-runs/{runId}/tasks/{taskId}/attempts",
@@ -37,6 +39,21 @@ impl PlanRunRoutes {
             .route("/api/plan-runs/{runId}/resume", post(resume))
             .with_state(self)
     }
+}
+
+// Reference catalog: packages/gateway/src/services/orchestration/templates.ts.
+async fn list_templates(State(state): State<PlanRunRoutes>, headers: HeaderMap) -> Response {
+    if let Err(response) = auth::require_user(&state.auth, &headers).await {
+        return *response;
+    }
+    Response::builder()
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(concat!(
+            "{\"templates\":",
+            include_str!("plan-templates.json"),
+            "}"
+        )))
+        .expect("static plan template response")
 }
 
 fn internal_error() -> Response {

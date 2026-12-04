@@ -268,6 +268,12 @@ describe('Jait MCP display metadata', () => {
     expect(getJaitMcpToolArgs(wrappedTodo)).toEqual(wrappedTodo.arguments)
   })
 
+  it('keeps ordinary server and tool arguments on canonical calls', () => {
+    const args = { title: 'User supplied title', server: 'jait_core', tool: 'todo' }
+    expect(getJaitMcpToolName('example.future_tool', null, args)).toBeNull()
+    expect(getJaitMcpToolArgs(args)).toEqual(args)
+  })
+
   it('summarizes Jait MCP terminal calls as terminal activity', () => {
     const call = {
       callId: 'terminal-1',
@@ -283,6 +289,13 @@ describe('Jait MCP display metadata', () => {
     expect(getCallSummary('jait.terminal', {
       arguments: JSON.stringify({ command: 'bun run test' }),
     })).toBe('bun run test')
+  })
+
+  it('replays Antigravity search calls with the same labels and summary as Codex', () => {
+    const tool = 'Run mcp_jait_core_tools_search'
+    const args = { title: tool, query: 'preview browser' }
+    expect(getToolInvocationLabels(tool, args)).toEqual(getToolInvocationLabels('tools.search', args))
+    expect(getCallSummary(tool, args)).toBe('preview browser')
   })
 
   it('gives tools.search a friendly label and query summary', () => {

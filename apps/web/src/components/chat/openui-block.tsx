@@ -31,11 +31,13 @@ export function OpenUIBlock({
   code,
   isStreaming,
   onSendReply,
+  onOpenPath,
   disabled,
 }: {
   code: string
   isStreaming: boolean
   onSendReply?: (message: string) => void
+  onOpenPath?: OpenUIActionContextValue['onOpenPath']
   disabled?: boolean
 }) {
   const inherited = useOpenUIAction()
@@ -43,8 +45,8 @@ export function OpenUIBlock({
   const effectiveDisabled = disabled ?? inherited.disabled ?? false
 
   const contextValue = useMemo<OpenUIActionContextValue>(
-    () => ({ onSendReply: effectiveSendReply, disabled: effectiveDisabled }),
-    [effectiveDisabled, effectiveSendReply],
+    () => ({ onSendReply: effectiveSendReply, onOpenPath, disabled: effectiveDisabled }),
+    [effectiveDisabled, effectiveSendReply, onOpenPath],
   )
 
   const handleAction = useCallback(

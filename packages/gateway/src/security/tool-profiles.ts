@@ -28,6 +28,8 @@ function perm(
 const MINIMAL: ToolPermission[] = [
   perm("todo", "none", "low", "Update the current execution task list without running work."),
   perm("jait.catalog", "none", "low", "Inspect Jait pages and available capabilities."),
+  perm("settings.get", "none", "low", "Read saved account settings and credential status."),
+  perm("settings.update", "dangerous", "high", "Change persistent account settings."),
   perm("tools.search", "none", "low", "Search available tool schemas without executing tools."),
   perm("tools.list", "none", "low", "List registered tool capabilities without executing tools."),
   perm("agent.profiles.inspect", "none", "low", "Inspect saved agent profiles owned by the user."),
@@ -72,6 +74,8 @@ const MINIMAL: ToolPermission[] = [
 const CODING: ToolPermission[] = [
   perm("todo", "none", "low", "Update the current execution task list without running work."),
   perm("jait.catalog", "none", "low", "Inspect Jait pages and available capabilities."),
+  perm("settings.get", "none", "low", "Read saved account settings and credential status."),
+  perm("settings.update", "dangerous", "high", "Change persistent account settings."),
   perm("tools.search", "none", "low", "Search available tool schemas without executing tools."),
   perm("tools.list", "none", "low", "List registered tool capabilities without executing tools."),
   perm("agent.profiles.inspect", "none", "low", "Inspect saved agent profiles owned by the user."),
@@ -128,6 +132,8 @@ const CODING: ToolPermission[] = [
 const FULL: ToolPermission[] = [
   perm("todo", "none", "low", "Update the current execution task list without running work."),
   perm("jait.catalog", "none", "low", "Inspect Jait pages and available capabilities."),
+  perm("settings.get", "none", "low", "Read saved account settings and credential status."),
+  perm("settings.update", "dangerous", "high", "Change persistent account settings."),
   perm("tools.search", "none", "low", "Search available tool schemas without executing tools."),
   perm("tools.list", "none", "low", "List registered tool capabilities without executing tools."),
   perm("agent.profiles.inspect", "none", "low", "Inspect saved agent profiles owned by the user."),

@@ -37,6 +37,7 @@ const PROVIDERS: Record<EmailProvider, ProviderOAuthConfig> = {
       "offline_access",
       "https://graph.microsoft.com/Mail.ReadWrite",
       "https://graph.microsoft.com/Mail.Send",
+      "https://graph.microsoft.com/MailboxSettings.ReadWrite",
       "https://graph.microsoft.com/User.Read",
     ],
     authorizeParams: { response_mode: "query", prompt: "select_account" },

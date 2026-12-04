@@ -303,7 +303,7 @@ describe("chat loop automatic continuation", () => {
     sessionWaits.clear("question:fixture");
     await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId, content: "Explain the result" } });
     await vi.waitFor(() => expect(publish).toHaveBeenCalled());
-    expect(publish.mock.calls[0]?.[1]).toMatchObject({ kind: "completion", title: "Response ready · Fix goal" });
+    expect(publish.mock.calls[0]?.[1]).toMatchObject({ kind: "completion", title: "Fix goal" });
     expect(loops.get(sessionId)?.iteration).toBe(1);
   });
 

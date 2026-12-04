@@ -1,7 +1,8 @@
 import { ImapFlow, type FetchMessageObject } from "imapflow";
 import nodemailer from "nodemailer";
 import { simpleParser } from "mailparser";
-import type { ConnectMailboxInput, EmailMessageFull, EmailMessageSummary, ListMessagesOptions, MailboxClient, SendMessageInput } from "./types.js";
+import type { ConnectMailboxInput, EmailMessageFull, EmailMessageSummary, ListMessagesOptions, MailboxClient, DraftMessageInput, SavedDraft, SendMessageInput } from "./types.js";
+import { serializeDraft } from "./draft-mime.js";
 import { publicMailServer } from "./connection.js";
 
 const MAX_MESSAGE_BYTES = 10 * 1024 * 1024;
@@ -10,7 +11,10 @@ function address(value?: { name?: string; address?: string }[]): string {
 }
 function messageId(client: ImapFlow, uid: number): string {
   if (!client.mailbox) throw new Error("Mailbox is not selected");
-  return Buffer.from(JSON.stringify([client.mailbox.path, String(client.mailbox.uidValidity), uid])).toString("base64url");
+  return encodeImapMessageId(client.mailbox.path, client.mailbox.uidValidity, uid);
+}
+function encodeImapMessageId(folder: string, validity: bigint, uid: number): string {
+  return Buffer.from(JSON.stringify([folder, String(validity), uid])).toString("base64url");
 }
 export function parseImapMessageId(id: string): { folder: string; validity: string; uid: number } {
   try {
@@ -101,6 +105,19 @@ export class ImapMailboxClient implements MailboxClient {
         ...(original?.parsed.messageId ? { inReplyTo: original.parsed.messageId, references: [...(Array.isArray(original.parsed.references) ? original.parsed.references : original.parsed.references ? [original.parsed.references] : []), original.parsed.messageId] } : {}) });
       return { id: result.messageId };
     } finally { transport.close(); }
+  }
+  async createDraft(_token: string, input: DraftMessageInput): Promise<SavedDraft> {
+    return this.withClient(async client => {
+      const folder = (await client.list()).find(item => item.specialUse === "\\Drafts" && !item.flags.has("\\Noselect"));
+      if (!folder) throw new Error("No IMAP Drafts folder was advertised by this server.");
+      const message = await serializeDraft(input, { name: this.config.displayName || "", address: this.config.email });
+      const result = await client.append(folder.path, message, ["\\Draft", "\\Seen"]);
+      if (!result) throw new Error("IMAP server did not save the draft.");
+      const messageId = result.uid && result.uidValidity
+        ? encodeImapMessageId(folder.path, result.uidValidity, result.uid)
+        : undefined;
+      return { folder: folder.path, messageId };
+    });
   }
   async tagMessage(_token: string, id: string, add: string[], remove: string[]): Promise<void> {
     const decoded = parseImapMessageId(id);

@@ -12,6 +12,7 @@ export * from "./project-ui.js";
 export * from "./project-tree.js";
 export * from "./code-graph.js";
 export * from "./jait-backends.js";
+export * from "./jait-mcp-tool-name.js";
 
 export type { DesktopGatewayConfig, DesktopGatewayStatus } from "./desktop-gateway.js";
 

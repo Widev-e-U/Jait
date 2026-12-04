@@ -1,5 +1,4 @@
-export const JAIT_CORE_MCP_SERVER_NAME = "jait_core";
-export const JAIT_DEFERRED_MCP_SERVER_NAME = "jait";
+export { JAIT_CORE_MCP_SERVER_NAME, JAIT_DEFERRED_MCP_SERVER_NAME } from "@jait/shared";
 export const JAIT_CORE_CODE_MODE_NAMESPACE = "mcp__jait_core";
 export const OMNIROUTE_MCP_SERVER_NAME = "omniroute";
 

@@ -24,12 +24,15 @@ export const emailAccountSettingsSchema = z.object({
 }).strict();
 
 const headerValue = z.string().max(10_000).refine(value => !/[\r\n\0]/.test(value), "Mail headers cannot contain line breaks");
-export const sendEmailSchema = z.object({
-  to: headerValue, subject: headerValue, body: z.string().max(2 * 1024 * 1024),
+export const draftEmailSchema = z.object({
+  to: headerValue.default(""), subject: headerValue.default(""), body: z.string().max(2 * 1024 * 1024),
   cc: headerValue.optional(), bcc: headerValue.optional(),
-  replyToMessageId: z.string().min(1).max(2048).refine(value => !/[\r\n\0]/.test(value)).optional(),
   html: z.boolean().optional(), includeSignature: z.boolean().optional(),
-}).strict().refine(value => Boolean(value.to.trim() || value.replyToMessageId), "A recipient or reply message is required");
+}).strict();
+export const sendEmailSchema = draftEmailSchema.extend({
+  to: headerValue, subject: headerValue,
+  replyToMessageId: z.string().min(1).max(2048).refine(value => !/[\r\n\0]/.test(value)).optional(),
+}).refine(value => Boolean(value.to.trim() || value.replyToMessageId), "A recipient or reply message is required");
 
 /** Resolve once, reject every private result, and connect to the pinned IP. */
 export async function publicMailServer(

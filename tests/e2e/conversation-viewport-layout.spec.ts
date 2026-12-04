@@ -8,7 +8,7 @@ for (const browser of [false, true]) {
     const fixture = path.resolve(__dirname, 'fixtures/conversation-stream-completion.html')
     await page.goto(`/@fs${fixture}?minimap${browser ? '&browser' : ''}`)
     const scroll = page.locator('[data-conversation-scroll]')
-    const messageRail = page.getByRole('navigation', { name: 'Jump to user message' })
+    const messageRail = page.getByRole('navigation', { name: 'Chat message navigation' })
     await expect(scroll).toBeVisible()
     await expect(messageRail).toBeVisible()
     const assertLayout = async () => {

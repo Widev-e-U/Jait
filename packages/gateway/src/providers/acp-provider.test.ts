@@ -10,6 +10,8 @@ import {
   loadAcpProviderConfigs,
   omnirouteAcpEnv,
 } from "./acp-provider.js";
+import { encodeMcpToolName, findRegisteredMcpToolName } from "../tools/mcp-tool-names.js";
+import { ToolRegistry } from "../tools/registry.js";
 import type { ProviderAuthStatus, ProviderEvent } from "./contracts.js";
 
 const originalCodexHome = process.env.CODEX_HOME;
@@ -795,6 +797,8 @@ describe("AcpProvider Codex ACP tool payloads", () => {
     const unsubscribe = provider.onEvent((event) => events.push(event));
 
     const cases = [
+      { id: "run", title: "Run mcp_jait_core_tools_search", rawInput: { query: "files" }, expectedTool: "tools.search" },
+      { id: "name", name: "mcp__jait__sample_future_tool", title: "Browsing records", rawInput: { title: "User input" }, expectedTool: "sample.future.tool" },
       { id: "c1", title: "mcp_jait_file_read", rawInput: { path: "README.md" }, expectedTool: "file.read" },
       { id: "c2", title: "mcp_jait_core_todo", rawInput: { todoList: [] }, expectedTool: "todo" },
       { id: "c3", title: "default_api:mcp_jait_browser_navigate", rawInput: { url: "https://example.com" }, expectedTool: "browser.navigate" },
@@ -809,6 +813,7 @@ describe("AcpProvider Codex ACP tool payloads", () => {
           sessionUpdate: "tool_call",
           toolCallId: c.id,
           title: c.title,
+          name: c.name,
           kind: "other",
           status: "in_progress",
           rawInput: c.rawInput,
@@ -826,6 +831,66 @@ describe("AcpProvider Codex ACP tool payloads", () => {
         args: c.rawInput,
       });
     }
+  });
+
+  it("resolves tools added to the registry after the ACP adapter was created", () => {
+    const registry = new ToolRegistry();
+    const provider = new AcpProvider({
+      id: "antigravity-acp",
+      name: "Antigravity",
+      description: "Antigravity via ACP",
+      command: process.execPath,
+      args: ["-e", fakeAcpAgentScript],
+    }, (reference) => findRegisteredMcpToolName(registry, reference));
+    const events: ProviderEvent[] = [];
+    const unsubscribe = provider.onEvent((event) => events.push(event));
+
+    for (const name of ["example.future_tool_with_underscores", "example.future_tool.with_underscores"]) {
+      registry.register({
+        name,
+        description: "Sample tool",
+        parameters: { type: "object", properties: {} },
+        async execute() { throw new Error("Presentation must never execute tools"); },
+      });
+    }
+
+    const name = "example.future_tool_with_underscores";
+    const encoded = encodeMcpToolName(name);
+    const rawInput = { title: "Keep the argument", server: "jait_core", tool: "todo" };
+    provider.handleSessionUpdate("session", {
+      sessionId: "adapter-session",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "exact",
+        name: `mcp__jait__${name}`,
+        title: "Run mcp_jait_core_todo",
+        rawInput,
+      },
+    });
+    provider.handleSessionUpdate("session", {
+      sessionId: "adapter-session",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "ambiguous",
+        name: `mcp__jait__${encoded}`,
+      },
+    });
+    registry.unregister("example.future_tool.with_underscores");
+    provider.handleSessionUpdate("session", {
+      sessionId: "adapter-session",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "unique",
+        name: `mcp__jait__${encoded}`,
+      },
+    });
+    unsubscribe();
+
+    expect(events).toEqual([
+      { type: "tool.start", sessionId: "session", callId: "exact", tool: name, args: rawInput },
+      { type: "tool.start", sessionId: "session", callId: "ambiguous", tool: encoded, args: {} },
+      { type: "tool.start", sessionId: "session", callId: "unique", tool: name, args: {} },
+    ]);
   });
 
   it("normalizes ACP execute tool kind to execute for any ACP provider", () => {

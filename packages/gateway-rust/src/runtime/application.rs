@@ -1240,6 +1240,7 @@ impl Application {
             )
             .merge(
                 super::channels_mount::email_routes(&auth, &secrets_key)
+                    .await
                     .map_err(std::io::Error::other)?
                     .router(),
             )
@@ -1312,7 +1313,8 @@ impl Application {
             .merge(
                 crate::routes::channels::ChannelRoutes {
                     auth: auth.clone(),
-                    host: Arc::new(super::channels_mount::NoConnectors),
+                    host: super::channels_host::native_channel_host(&auth)
+                        .map_err(std::io::Error::other)?,
                 }
                 .router(),
             )

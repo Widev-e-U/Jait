@@ -24,6 +24,18 @@ describe("VoiceAssistantService", () => {
     expect(instructions).toContain("You decide whether to escalate; Jait decides which model answers.");
   });
 
+  it("gives smart-home requests priority and carries a missing target into the next turn", () => {
+    const service = new VoiceAssistantService({
+      config: loadConfig(),
+      verifyToken: async () => ({ id: "u1", username: "Alice" }),
+    });
+    const instructions = (service as any).buildInstructions("Alice") as string;
+    expect(instructions).toContain("homeassistant_assist");
+    expect(instructions).toContain("Which light or room?");
+    expect(instructions).toContain("Turn on the bedroom lights");
+    expect(instructions).not.toContain("When the user first speaks");
+  });
+
   it("configures Realtime voice and semantic VAD defaults", () => {
     const service = new VoiceAssistantService({
       config: { ...loadConfig(), realtimeVoice: "shimmer" },

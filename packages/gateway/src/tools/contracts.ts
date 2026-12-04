@@ -35,6 +35,8 @@ export interface ToolContext {
   userId?: string;
   /** MCP requests must verify an explicit identity for chat attachments. */
   chatAttachmentAccess?: boolean;
+  /** Account settings require authenticated or signed managed MCP identity. */
+  settingsAccess?: boolean;
   apiKeys?: Record<string, string>;
   providerId?: string;
   model?: string;

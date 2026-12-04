@@ -1,6 +1,21 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 
+test('Codex and saved Antigravity searches render the same tool card', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 })
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => import('/src/e2e-fixtures/tool-results.tsx'))
+  const cards = page.getByTestId('acp-tool-card-parity')
+  for (const name of ['Codex', 'Antigravity']) {
+    const region = cards.getByRole('region', { name })
+    const header = region.getByRole('button', { name: /^Searched tools: preview browser/ })
+    await expect(header).toBeVisible()
+    await header.click()
+    await expect(region.getByText('Open Browser', { exact: true })).toBeVisible()
+  }
+  await cards.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/acp-tool-card-parity.png') })
+})
+
 test('tool cards show readable names and display completed MCP answers and cancellation', async ({ page }) => {
   await page.goto('/src/e2e-fixtures/index.html')
   await page.evaluate(() => import('/src/e2e-fixtures/tool-results.tsx'))
