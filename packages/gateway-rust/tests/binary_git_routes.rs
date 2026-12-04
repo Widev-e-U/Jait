@@ -485,7 +485,12 @@ esac
 case "$1 $2" in
   "api --hostname") printf '%s' '{"login":"octo-owner"}' ;;
   "pr list") printf '%s' '[{"number":7,"url":"https://github.com/acme/widget/pull/7","title":"Feature","state":"OPEN","baseRefName":"main","headRefName":"feature"}]' ;;
-  "pr view") printf '%s' '{"statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-01-01T00:00:00Z","completedAt":"2026-01-01T00:01:00Z"}]}' ;;
+  "pr view")
+    case "$*" in
+      *"--json statusCheckRollup") printf '%s' '{"statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-01-01T00:00:00Z","completedAt":"2026-01-01T00:01:00Z"}]}' ;;
+      *) printf '%s' '{"number":7,"url":"https://github.com/acme/widget/pull/7","title":"Feature","body":"Feature notes","state":"OPEN","baseRefName":"main","headRefName":"feature"}' ;;
+    esac ;;
+  "pr diff") printf '%s' 'diff --git a/example.txt b/example.txt' ;;
   *) exit 2 ;;
 esac
 "#;
@@ -743,6 +748,48 @@ async fn github_forge_routes_use_the_owner_token_after_network_consent_through_t
             .await;
         assert_eq!((status, body), (200, json!([])), "{route}");
     }
+    let (status, record) = api
+        .post(
+            "/api/repos",
+            json!({"name":"widget","localPath":repo,"githubUrl":"https://github.com/acme/widget.git"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{record}");
+    let id = record["repo"]["id"].as_str().unwrap();
+    let pull_requests = format!("{}/api/repos/{id}/pull-requests", api.base);
+    for (suffix, pointer, expected) in [
+        ("?state=all&limit=1", "/pullRequests/0/number", json!(7)),
+        ("/7", "/pullRequest/body", json!("Feature notes")),
+        (
+            "/7/diff",
+            "/patch",
+            json!("diff --git a/example.txt b/example.txt"),
+        ),
+    ] {
+        let url = format!("{pull_requests}{suffix}");
+        let response = client.get(&url).send().await.unwrap();
+        assert_eq!(response.status(), 401, "{url}");
+        let response = client
+            .get(&url)
+            .bearer_auth(&other.token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 404, "{url}");
+        let response = client
+            .get(&url)
+            .bearer_auth(&api.token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200, "{url}");
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body.pointer(pointer), Some(&expected), "{url}: {body}");
+        if suffix.ends_with("/diff") {
+            assert_eq!(body["truncated"], false);
+        }
+    }
+
     let calls = std::fs::read_to_string(&log).unwrap();
     assert!(
         calls.contains("bad-token|api --hostname github.com user"),
@@ -752,6 +799,17 @@ async fn github_forge_routes_use_the_owner_token_after_network_consent_through_t
         calls.contains(
             "good-token|pr view 7 --repo github.com/acme/widget --json statusCheckRollup"
         ),
+        "{calls}"
+    );
+
+    assert!(
+        calls.contains(
+            "good-token|pr list --repo github.com/acme/widget --state all --limit 1 --json"
+        ),
+        "{calls}"
+    );
+    assert!(
+        calls.contains("good-token|pr diff 7 --repo github.com/acme/widget --patch"),
         "{calls}"
     );
 
