@@ -1062,3 +1062,213 @@ async fn jait_models_include_the_authenticated_users_configured_instance() {
     );
     assert!(!other_body.to_string().contains("catalogue-secret"));
 }
+
+#[cfg(target_os = "linux")]
+async fn serve_ollama_cloud_proxy() -> (String, Arc<Mutex<Vec<String>>>) {
+    use axum::{body::Body, http::StatusCode};
+    use hyper::{Request, Response, body::Incoming, server::conn::http1, service::service_fn};
+    use hyper_util::rt::TokioIo;
+    use std::convert::Infallible;
+    use tokio::io::AsyncWriteExt;
+    use tokio_rustls::{
+        TlsAcceptor,
+        rustls::{
+            ServerConfig,
+            pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
+        },
+    };
+
+    let identity = include_bytes!("fixtures/ollama-tls/server.pem");
+    let chain = CertificateDer::pem_slice_iter(identity)
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let key = PrivateKeyDer::from_pem_slice(identity).unwrap();
+    let tls = TlsAcceptor::from(Arc::new(
+        ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(chain, key)
+            .unwrap(),
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_url = format!("http://{}", listener.local_addr().unwrap());
+    let paths = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&paths);
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let tls = tls.clone();
+            let observed = Arc::clone(&observed);
+            let proxy = service_fn(move |mut request: Request<Incoming>| {
+                let tls = tls.clone();
+                let observed = Arc::clone(&observed);
+                async move {
+                    if request.method() != reqwest::Method::CONNECT
+                        || request.uri().authority().map(|value| value.as_str())
+                            != Some("ollama.com:443")
+                    {
+                        return Ok::<_, Infallible>(
+                            Response::builder().status(403).body(Body::empty()).unwrap(),
+                        );
+                    }
+                    let upgrade = hyper::upgrade::on(&mut request);
+                    tokio::spawn(async move {
+                        let Ok(upgraded) = upgrade.await else { return };
+                        let Ok(mut stream) = tls.accept(TokioIo::new(upgraded)).await else {
+                            return;
+                        };
+                        let fixture = service_fn(move |request: Request<Incoming>| {
+                            let path = request.uri().path();
+                            observed.lock().unwrap().push(path.to_owned());
+                            let header = |name| {
+                                request
+                                    .headers()
+                                    .get(name)
+                                    .and_then(|value| value.to_str().ok())
+                            };
+                            let (status, body) = match (
+                                request.method().as_str(),
+                                path,
+                                header("authorization"),
+                                header("cookie"),
+                            ) {
+                                ("GET", "/api/usage", Some("Bearer accepted"), None) => (
+                                    StatusCode::OK,
+                                    r#"{"limits":{"session":{"usage":0.1,"models":[]}}}"#,
+                                ),
+                                ("GET", "/api/usage", Some("Bearer malformed"), None) => {
+                                    (StatusCode::OK, r#"{"limits":{}}"#)
+                                }
+                                ("GET", "/api/usage", Some("Bearer rejected"), None) => {
+                                    (StatusCode::FORBIDDEN, "")
+                                }
+                                ("GET", "/settings", None, Some("__Secure-session=valid")) => (
+                                    StatusCode::OK,
+                                    concat!(
+                                        "<div data-usage-meter><div data-usage-track aria-label='Session usage: 20%'></div></div>",
+                                        "<div data-usage-meter><div data-usage-track aria-label='Weekly usage: 35%'></div></div>",
+                                    ),
+                                ),
+                                ("GET", "/api/usage", Some("Bearer redirected"), None)
+                                | ("GET", "/settings", None, Some("__Secure-session=expired")) => {
+                                    (StatusCode::SEE_OTHER, "")
+                                }
+                                _ => (StatusCode::BAD_REQUEST, "unexpected fixture request"),
+                            };
+                            let mut response = Response::builder().status(status);
+                            if status.is_redirection() {
+                                response = response.header("location", "/unexpected-redirect");
+                            }
+                            std::future::ready(Ok::<_, Infallible>(
+                                response.body(Body::from(body)).unwrap(),
+                            ))
+                        });
+                        let _ = http1::Builder::new()
+                            .serve_connection(TokioIo::new(&mut stream), fixture)
+                            .await;
+                        let _ = stream.shutdown().await;
+                    });
+                    Ok(Response::new(Body::empty()))
+                }
+            });
+            tokio::spawn(async move {
+                let _ = http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), proxy)
+                    .with_upgrades()
+                    .await;
+            });
+        }
+    });
+    (proxy_url, paths)
+}
+
+// Reqwest's platform verifier reads SSL_CERT_FILE on Linux. Keep other system
+// trust stores untouched and send all child HTTPS traffic to the loopback fixture.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn ollama_cloud_credentials_are_verified_before_saving_through_the_binary() {
+    let (proxy_url, paths) = serve_ollama_cloud_proxy().await;
+    let gateway = Gateway::start_with(&[
+        ("HTTPS_PROXY", proxy_url),
+        (
+            "SSL_CERT_FILE",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/ollama-tls/ca.pem"
+            )
+            .into(),
+        ),
+    ]);
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let owner = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = owner["access_token"].as_str().unwrap();
+    let save = |kind, body: Value| {
+        client
+            .post(format!("{}/api/provider-usage/ollama/{kind}", gateway.base))
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+    };
+    let saved_keys = || async {
+        client
+            .get(format!("{}/api/auth/settings", gateway.base))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()["api_keys"]
+            .clone()
+    };
+    for (kind, body) in [
+        ("api-key", json!({"apiKey":" accepted "})),
+        ("session", json!({"session":"valid"})),
+    ] {
+        let response = save(kind, body).await.unwrap();
+        let status = response.status();
+        let body = response.json::<Value>().await.unwrap();
+        assert_eq!(status, 200, "{kind}: {body}");
+        assert_eq!(body, json!({"ok": true}));
+    }
+    let expected = json!({"OLLAMA_API_KEY":"accepted", "OLLAMA_SESSION_COOKIE":"valid"});
+    assert_eq!(saved_keys().await, expected);
+
+    for api_key in ["malformed", "rejected", "redirected"] {
+        let response = save("api-key", json!({"apiKey":api_key})).await.unwrap();
+        assert_eq!(response.status(), 400, "{api_key}");
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            json!({"error":"Could not retrieve usage with this key. Check the key and connection, then try again. Your saved key has not changed."})
+        );
+        assert_eq!(saved_keys().await, expected);
+    }
+    let response = save("session", json!({"session":"expired"})).await.unwrap();
+    assert_eq!(response.status(), 400);
+    assert_eq!(saved_keys().await, expected);
+    assert_eq!(
+        *paths.lock().unwrap(),
+        [
+            "/api/usage",
+            "/settings",
+            "/api/usage",
+            "/api/usage",
+            "/api/usage",
+            "/settings"
+        ]
+    );
+}

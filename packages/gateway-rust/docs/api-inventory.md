@@ -8,14 +8,13 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 {
   "httpTotal": 471,
   "mounted-fail-closed": 66,
-  "native-tested": 358,
+  "native-tested": 359,
   "missing": 33,
   "mounted-incomplete": 13,
-  "native-untested": 1,
   "nativeRouteReferencePct": 76.2,
-  "nativeTested": 478,
+  "nativeTested": 479,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 73.2,
+  "nativeTestedPct": 73.35,
   "wsTotal": 148,
   "wsUpgrades": 6,
   "wsInbound": 45,
@@ -30,8 +29,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 27,
   "httpRustStatus": {
-    "native-tested": 358,
-    "native-untested": 1,
+    "native-tested": 359,
+    "native-untested": 0,
     "missing": 112
   },
   "wsRustStatus": {
@@ -420,8 +419,8 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/projects/select` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/projects.ts |
 | POST | `/api/provider-accounts` | missing | mounted-fail-closed |  | routes/providers.ts |
 | POST | `/api/provider-accounts/:id/opencode-go` | missing | mounted-fail-closed |  | routes/providers.ts |
-| POST | `/api/provider-usage/ollama/api-key` | native-untested | native-untested |  | routes/providers.ts |
-| POST | `/api/provider-usage/ollama/session` | native-tested | native-tested | `tests/binary_providers_routes.rs::provider_routes_through_the_binary` | routes/providers.ts |
+| POST | `/api/provider-usage/ollama/api-key` | native-tested | native-tested | `tests/binary_providers_routes.rs::ollama_cloud_credentials_are_verified_before_saving_through_the_binary` | routes/providers.ts |
+| POST | `/api/provider-usage/ollama/session` | native-tested | native-tested | `tests/binary_providers_routes.rs::provider_routes_through_the_binary`, `tests/binary_providers_routes.rs::ollama_cloud_credentials_are_verified_before_saving_through_the_binary` | routes/providers.ts |
 | POST | `/api/providers/:id/auth/login` | missing | mounted-fail-closed |  | routes/providers.ts |
 | POST | `/api/providers/:id/auth/login/input` | missing | mounted-fail-closed |  | routes/providers.ts |
 | POST | `/api/providers/:id/auth/logout` | missing | mounted-fail-closed |  | routes/providers.ts |
