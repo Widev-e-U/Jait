@@ -98,8 +98,8 @@ await (async()=>{
 
     const update = (service as any).buildSessionUpdate("Alice");
 
-    __jait_capture(0, (update.session.voice));
-    __jait_capture(1, (update.session.turn_detection));
+    __jait_capture(0, (update.session.audio.output.voice));
+    __jait_capture(1, (update.session.audio.input.turn_detection));
   
 })();
 
@@ -134,7 +134,7 @@ await (async()=>{
 
     const update = (service as any).buildSessionUpdate("Alice");
 
-    __jait_capture(0, (update.session.turn_detection));
+    __jait_capture(0, (update.session.audio.input.turn_detection));
   
 })();
 
@@ -168,7 +168,7 @@ await (async()=>{
 
     const update = (service as any).buildSessionUpdate("Alice");
 
-    __jait_captureType(0, (update.session.turn_detection));
+    __jait_captureType(0, (update.session.audio.input.turn_detection));
   
 })();
 
