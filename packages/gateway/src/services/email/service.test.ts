@@ -243,7 +243,7 @@ describe("mailbox draft tool", () => {
         expect(init.headers).toMatchObject({ Authorization: "Bearer test-access-token" });
         const message = JSON.parse(String(init.body));
         expect(message).toEqual({ subject: "Ladepartnerschaft in Neufeld", body: {
-          contentType: "Text", content: "Gerne würden wir den Standort gemeinsam prüfen.\n\n-- \nJakob\nStandortentwicklung",
+          contentType: "Text", content: "Guten Tag,\n\nGerne würden wir den Standort gemeinsam prüfen.\n\n-- \nJakob\nStandortentwicklung",
         }, toRecipients: [], ccRecipients: [], bccRecipients: [] });
         const draft = { id: "outlook-draft-1", subject: message.subject, isDraft: true };
         drafts.push(draft);
@@ -257,7 +257,7 @@ describe("mailbox draft tool", () => {
     vi.stubGlobal("fetch", graph);
 
     const saved = await registry.execute("email_draft", {
-      accountId: account.id, subject: "Ladepartnerschaft in Neufeld", body: "Gerne würden wir den Standort gemeinsam prüfen.",
+      accountId: account.id, subject: "Ladepartnerschaft in Neufeld", body: "Guten Tag,\n\nGerne würden wir den Standort gemeinsam prüfen.",
     }, context);
     expect(saved).toMatchObject({ ok: true, data: { accountId: account.id, folder: "drafts", messageId: "outlook-draft-1" } });
     expect(await registry.execute("email_list", { accountId: account.id, folder: "drafts" }, context)).toMatchObject({
@@ -271,10 +271,10 @@ describe("mailbox draft tool", () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
     const draft = createEmailTools(service).find(tool => tool.name === "email_draft")!;
-    expect(await draft.execute({ subject: "Ladepartnerschaft\r\nBcc: extra@example.test", body: "Standortangebot" }, context)).toMatchObject({
+    expect(await draft.execute({ subject: "Ladepartnerschaft\r\nBcc: extra@example.test", body: "Guten Tag,\n\nZum Standortangebot." }, context)).toMatchObject({
       ok: false, message: expect.stringContaining("Mail headers cannot contain line breaks"),
     });
-    expect(await draft.execute({ accountId: account.id, body: "Standortangebot" }, context)).toMatchObject({
+    expect(await draft.execute({ accountId: account.id, body: "Guten Tag,\n\nZum Standortangebot." }, context)).toMatchObject({
       ok: false, message: expect.stringContaining("not found"),
     });
     expect(fetch).not.toHaveBeenCalled();
@@ -315,13 +315,13 @@ describe("Outlook mailbox management through registered tools", () => {
 
   it("keeps a reply-all draft in its thread, patches only supplied fields and sends by ID", async () => {
     const graph = mockGraph([
-      ["POST", "/me/messages/source%2Fid/createReplyAll", { comment: "Thank you." },
+      ["POST", "/me/messages/source%2Fid/createReplyAll", { comment: "Hello,\n\nThank you." },
         Response.json({ id: "draft", isDraft: true, conversationId: "thread" }, { status: 201 })],
       ["GET", "/me/messages/draft?$select=isDraft", undefined, Response.json({ isDraft: true })],
       ["PATCH", "/me/messages/draft", { subject: "Re: Site plan", ccRecipients: [] }, Response.json({ id: "draft", conversationId: "thread" })],
       ["POST", "/me/messages/draft/send", undefined, new Response(null, { status: 202 })],
     ]);
-    expect(await run("email_conversation_draft", { id: "source/id", action: "replyAll", comment: "Thank you." })).toMatchObject({
+    expect(await run("email_conversation_draft", { id: "source/id", action: "replyAll", comment: "Hello,\n\nThank you." })).toMatchObject({
       ok: true, data: { messageId: "draft", threadId: "thread", accountId },
     });
     expect(await run("email_draft_update", { id: "draft", patch: { subject: "Re: Site plan", cc: "" } })).toMatchObject({
@@ -340,6 +340,14 @@ describe("Outlook mailbox management through registered tools", () => {
     expect(await registry.execute("email_draft_send", { accountId, id: "draft" }, { ...context, userId: "u2" })).toMatchObject({ ok: false });
     expect(await run("email_draft_send", { accountId: gmailAccount.id, id: "draft" })).toMatchObject({ ok: false, message: expect.stringMatching(/Outlook account/) });
     expect(await run("email_conversation_draft", { id: "message", action: "forward" })).toMatchObject({ ok: false });
+    for (const [tool, input] of [
+      ["email_conversation_draft", { id: "message", action: "reply", comment: "Thank you. Regards, Sam" }],
+      ["email_draft_update", { id: "draft", patch: { body: "Hello, please review." } }],
+    ] as const) {
+      expect(await run(tool, input)).toMatchObject({
+        ok: false, message: expect.stringContaining("formatting requires at least two lines"),
+      });
+    }
     expect(await run("email_draft_update", { id: "sent", patch: { subject: "Changed" } })).toMatchObject({ ok: false });
     expect(graph).toHaveBeenCalledTimes(1);
   });

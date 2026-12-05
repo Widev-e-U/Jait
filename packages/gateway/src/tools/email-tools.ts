@@ -5,6 +5,7 @@ import type { SurfaceRegistry } from "../surfaces/registry.js";
 import { createOutlookTools } from "./outlook-tools.js";
 import type { WsControlPlane } from "../ws.js";
 import type { ToolContext, ToolDefinition, ToolResult } from "./contracts.js";
+import { assertEmailBodyFormatting, emailBodyGuidance } from "./email-body-format.js";
 import { ellipsizeText, formatEllipsedList } from "./list-preview.js";
 
 function userId(context: ToolContext): string | null {
@@ -142,14 +143,7 @@ export function createEmailSendTool(email: EmailService, ws?: WsControlPlane): T
       properties: {
         to: { type: "string", description: "Recipient address(es), comma-separated." },
         subject: { type: "string", description: "Subject line (new messages)." },
-        body: {
-          type: "string",
-          description:
-            "Format every email for readability; never run the greeting, message, and closing together on one line. " +
-            "Use a suitable greeting, blank lines between paragraphs, and a separate closing and sender name when appropriate. " +
-            "For plain text use newline characters; for HTML use appropriate paragraph and line-break tags. " +
-            "Avoid duplicating the account's saved signature when it is included. Respect the user's requested wording and format.",
-        },
+        body: { type: "string", description: emailBodyGuidance },
         cc: { type: "string", description: "Cc address(es), comma-separated." },
         bcc: { type: "string", description: "Bcc address(es), comma-separated." },
         replyToMessageId: { type: "string", description: "Reply within this message's thread." },
@@ -161,6 +155,7 @@ export function createEmailSendTool(email: EmailService, ws?: WsControlPlane): T
     },
     async execute(input, context): Promise<ToolResult> {
       try {
+        assertEmailBodyFormatting(input.body, input.html);
         await email.sendMessage(userId(context), input?.accountId, {
           to: input.to ?? "",
           subject: input.subject ?? "",
@@ -197,7 +192,7 @@ export function createEmailDraftTool(
         accountId: { type: "string", description: "Connected account id. Required if multiple accounts are connected." },
         to: { type: "string", description: "Recipient address(es), comma-separated." },
         subject: { type: "string", description: "Subject line." },
-        body: { type: "string", description: "Draft body. Use blank lines between paragraphs in plain text." },
+        body: { type: "string", description: emailBodyGuidance },
         cc: { type: "string", description: "Cc address(es), comma-separated." },
         bcc: { type: "string", description: "Bcc address(es), comma-separated." },
         html: { type: "boolean", description: "Save body as HTML (default plain text)." },
@@ -208,6 +203,7 @@ export function createEmailDraftTool(
     async execute(input, context): Promise<ToolResult> {
       try {
         const { accountId, ...draft } = input;
+        assertEmailBodyFormatting(draft.body, draft.html);
         const saved = await email.createDraft(userId(context), accountId, draft);
         controlEmailPage(ws, context, { action: "refresh", accountId: saved.accountId });
         return { ok: true, message: "Email saved to Drafts.", data: saved };
