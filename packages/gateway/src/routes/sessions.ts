@@ -9,7 +9,7 @@
  *   POST   /api/sessions/:id/archive  — archive
  *   POST   /api/sessions/:id/move     — move into a project (or to personal chats)
  */
-import { isChatTurnActive } from "./chat.js";
+import { isChatTurnActive, syncActiveCliRuntimeMode } from "./chat.js";
 import type { FastifyInstance } from "fastify";
 import type { AppConfig } from "../config.js";
 import type { SessionService } from "../services/sessions.js";
@@ -451,6 +451,10 @@ export function registerSessionRoutes(
         return reply.status(400).send({ error: "VALIDATION_ERROR", details: "Body must be a JSON object of key→value pairs" });
       }
       sessionState.set(id, body);
+      const nextRuntimeMode = body["chat.providerRuntimeMode"];
+      if (nextRuntimeMode === "full-access" || nextRuntimeMode === "supervised") {
+        syncActiveCliRuntimeMode(id, nextRuntimeMode);
+      }
       // Clients write the queue over both WS and this route. A mobile WebSocket
       // that died without closing swallows the WS copy, so the drain must also
       // run here — otherwise a message queued after the turn already ended

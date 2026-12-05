@@ -9,10 +9,10 @@ const cases = [
   { name: "email_list", method: "listMessages", input: { accountId: "account-1", folder: "inbox", query: "maintenance", limit: 5 },
     args: ["owner-1", "account-1", { folder: "inbox", query: "maintenance", limit: 5 }], output: { account, messages: [message] } },
   { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
-  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory." },
-    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
-  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Review the inventory." },
-    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Review the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
+  { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Hello,\n\nReview the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Hello,\n\nReview the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Hello,\n\nReview the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
   { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
   { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
 ];
@@ -81,5 +81,33 @@ describe("inline email display", () => {
     expect(result.ok).toBe(true);
     expect(service.listAccounts).toHaveBeenCalledWith("owner-1");
     expect(JSON.stringify(result)).not.toContain("must-not-leak");
+  });
+});
+
+
+describe("email composition formatting", () => {
+  it.each(["email_draft", "email_send"])("rejects single-line bodies before %s contacts a mailbox", async name => {
+    const service = { createDraft: vi.fn(), sendMessage: vi.fn() };
+    const tool = createEmailTools(service as unknown as EmailService).find(tool => tool.name === name)!;
+    for (const body of ["Hello, please review. Regards, Sam", "Hello,\\nPlease review.", "\nPlease review.\n"]) {
+      expect(await tool.execute({ body }, context)).toMatchObject({
+        ok: false, message: expect.stringContaining("formatting requires at least two lines"),
+      });
+    }
+    expect(service.createDraft).not.toHaveBeenCalled();
+    expect(service.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("requires rendered breaks in HTML and passes formatted bodies through unchanged", async () => {
+    const service = { createDraft: vi.fn().mockResolvedValue({ accountId: account.id }) };
+    const tool = createEmailTools(service as unknown as EmailService).find(tool => tool.name === "email_draft")!;
+    for (const body of ["<p>Hello,\nplease review.</p>", "Hello <!-- <br> --> please review.", "<p>Hello</p><p>&nbsp;</p>"]) {
+      expect(await tool.execute({ body, html: true }, context)).toMatchObject({ ok: false });
+    }
+    expect(service.createDraft).not.toHaveBeenCalled();
+    for (const body of ["<p>Hello,</p><p>Please review.</p>", "Hello,<br>Please review.", ""]) {
+      expect(await tool.execute({ body, html: true }, context)).toMatchObject({ ok: true });
+      expect(service.createDraft).toHaveBeenLastCalledWith("owner-1", undefined, { body, html: true });
+    }
   });
 });

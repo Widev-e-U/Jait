@@ -111,8 +111,11 @@ export const JAIT_PAGES = {
   memory: {
     title: "Memory", path: "/memory",
     description: "Inspect and maintain durable memories, preferences, and reminders. Saved memory is separate from persisted chat history.",
-    examples: ["What do you remember", "Save this preference", "Find my reminders"],
-    features: [{ id: "memories", description: "Search, save, list, and remove durable context.", toolRefs: ["memory.search", "memory.save", "memory.list"] }],
+    examples: ["What do you remember", "Save this preference", "Find my reminders", "Enter an API key privately and write it into a file"],
+    features: [
+      { id: "memories", description: "Search, save, list, and remove durable context.", toolRefs: ["memory.search", "memory.save", "memory.list"] },
+      { id: "secrets", description: "Save credentials in the encrypted vault and approve private API key writes to files.", toolRefs: ["file.write_secret"] },
+    ],
     toolPrefixes: ["memory.", "reminder."],
   },
   jobs: {

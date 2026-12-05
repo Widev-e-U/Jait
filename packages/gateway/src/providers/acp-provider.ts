@@ -332,8 +332,12 @@ class JaitAcpClient implements Client {
     private readonly provider: AcpProvider,
     private readonly sessionId: string,
     private readonly approvals: Map<string, PendingApproval>,
-    private readonly runtimeMode?: string,
+    private runtimeMode?: string,
   ) {}
+
+  setRuntimeMode(mode: RuntimeMode): void {
+    this.runtimeMode = mode;
+  }
 
   private requireTerminal(terminalId: string): AcpTerminal {
     const terminal = this.terminals.get(terminalId);
@@ -1432,6 +1436,13 @@ export class AcpProvider implements CliProviderAdapter {
     const state = this.getSession(sessionId);
     state.turnInterrupted = true;
     await state.connection.cancel({ sessionId: state.acpSessionId });
+  }
+
+  setRuntimeMode(sessionId: string, mode: RuntimeMode): void {
+    const state = this.sessions.get(sessionId);
+    if (!state) return;
+    state.session.runtimeMode = mode;
+    state.client.setRuntimeMode(mode);
   }
 
   async respondToApproval(sessionId: string, requestId: string, approved: boolean): Promise<void> {

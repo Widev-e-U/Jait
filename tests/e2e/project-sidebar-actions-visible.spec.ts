@@ -88,43 +88,77 @@ function assertWithinBounds(
 }
 
 test.describe('project sidebar actions', () => {
-  test('creates and opens a project chat from the plus button before any message is sent', async ({ page, request }, testInfo) => {
-    test.skip(testInfo.project.name.startsWith('mobile'), 'desktop project sidebar')
-    test.setTimeout(90_000)
+  for (const entryPoint of ['sidebar plus', 'Open here', 'Open in new tab']) {
+    test(`keeps a project draft opened with ${entryPoint} out of the sidebar until its first message`, async ({ page, request }, testInfo) => {
+      test.skip(testInfo.project.name.startsWith('mobile'), 'desktop project sidebar')
+      test.setTimeout(90_000)
 
-    const projectTitle = 'Project chat creation'
-    const { token, username, password } = await registerUser(request)
-    const { projectId, sessionId } = await createProjectAndSession(request, token, projectTitle)
-    await page.addInitScript((gatewayUrl) => {
-      localStorage.setItem('jait-gateway-url', gatewayUrl)
-      localStorage.setItem('jait.viewMode', 'developer')
-      localStorage.setItem('showSessionsSidebar', 'true')
-      localStorage.setItem('developerSidebarView', 'projects')
-    }, API_URL)
-    await page.goto('/', { waitUntil: 'domcontentloaded' })
-    await loginInBrowser(page, username, password)
+      const projectTitle = 'Project chat creation'
+      const { token, username, password } = await registerUser(request)
+      const { projectId, sessionId } = await createProjectAndSession(request, token, projectTitle)
+      await page.addInitScript((gatewayUrl) => {
+        localStorage.setItem('jait-gateway-url', gatewayUrl)
+        localStorage.setItem('jait.viewMode', 'developer')
+        localStorage.setItem('showSessionsSidebar', 'true')
+        localStorage.setItem('developerSidebarView', 'projects')
+      }, API_URL)
+      await page.goto('/', { waitUntil: 'domcontentloaded' })
+      await loginInBrowser(page, username, password)
 
-    const sessionRow = (id: string) => page.locator(`[data-dnd-key="session:${id}"]`)
-    const activeRowClass = /cursor-default/
-    await expect(sessionRow(sessionId)).toHaveClass(activeRowClass)
-    const plus = page.getByRole('button', { name: `New chat in ${projectTitle}`, exact: true })
+      let draftPage = page
+      const sessionRow = (id: string) => draftPage.locator(`[data-dnd-key="session:${id}"]`)
+      const activeRowClass = /cursor-default/
+      await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible({ timeout: 30_000 })
+      await expect(sessionRow(sessionId)).toHaveClass(activeRowClass)
 
-    let previousSessionId = sessionId
-    for (let click = 0; click < 2; click++) {
-      const created = page.waitForResponse(response =>
+      const getProjectSessionIds = async () => {
+        const response = await request.get(`${API_URL}/api/projects/${projectId}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        expect(response.ok()).toBeTruthy()
+        const project = await response.json() as { sessions: { id: string }[] }
+        return project.sessions.map(session => session.id)
+      }
+      if (entryPoint === 'sidebar plus') {
+        await page.getByRole('button', { name: `New chat in ${projectTitle}`, exact: true }).click()
+      } else {
+        await page.getByRole('button', { name: 'New chat', exact: true }).click()
+        const action = page.getByRole('menuitem', { name: entryPoint, exact: true })
+        if (entryPoint === 'Open in new tab') {
+          const popup = page.waitForEvent('popup')
+          await action.click()
+          draftPage = await popup
+          await expect(page.locator(`[data-dnd-key="session:${sessionId}"]`)).toHaveClass(activeRowClass)
+        } else {
+          await action.click()
+        }
+      }
+      await expect(sessionRow(sessionId)).toBeVisible({ timeout: 30_000 })
+      await expect(sessionRow(sessionId)).not.toHaveClass(activeRowClass)
+      await expect(draftPage.getByRole('button', { name: `Choose project, current project: ${projectTitle}` })).toBeVisible()
+      const composer = draftPage.getByRole('textbox', { name: 'Message', exact: true })
+      const message = 'Hello from the project draft'
+      await composer.fill(message)
+      await expect(composer).toHaveText(message)
+      expect(await getProjectSessionIds()).toEqual([sessionId])
+      if (entryPoint === 'Open here') {
+        await draftPage.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/new-chat-button-draft.png') })
+      }
+
+      const created = draftPage.waitForResponse(response =>
         new URL(response.url()).pathname === `/api/projects/${projectId}/sessions`
         && response.request().method() === 'POST',
       )
-      await plus.click()
+      await draftPage.getByRole('button', { name: 'Send message', exact: true }).click()
       const response = await created
       expect(response.status()).toBe(201)
       const { id } = await response.json() as { id: string }
-      expect(id).not.toBe(previousSessionId)
       await expect(sessionRow(id)).toHaveClass(activeRowClass)
-      await expect(sessionRow(previousSessionId)).not.toHaveClass(activeRowClass)
-      previousSessionId = id
-    }
-  })
+      const userMessage = draftPage.locator('[data-message-from="user"]').getByText(message, { exact: true })
+      await expect(userMessage).toBeVisible()
+      expect((await getProjectSessionIds()).sort()).toEqual([sessionId, id].sort())
+    })
+  }
 
   test('keeps project action buttons fully visible in the sidebar', async ({ page, request }, testInfo) => {
     test.setTimeout(90_000)

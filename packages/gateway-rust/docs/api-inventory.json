@@ -14,10 +14,10 @@
     "wsInbound": 46,
     "wsOutboundCandidates": 97,
     "wsWithoutDirectionalRustReference": 33,
-    "clientPathCandidates": 267,
+    "clientPathCandidates": 268,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 18,
-    "clientRequestCalls": 406,
+    "clientRequestCalls": 405,
     "clientNonLiteralRequestCalls": 89,
     "clientReviewedRequestSites": 74,
     "backgroundServices": 34,
@@ -9815,8 +9815,8 @@
       "name": "primaryLink",
       "kind": "service",
       "nodeSites": [
-        "index.ts:178 primaryLink.start",
-        "index.ts:1611 primaryLink.start"
+        "index.ts:180 primaryLink.start",
+        "index.ts:1640 primaryLink.start"
       ],
       "rustKeywordHint": true,
       "rustFile": "main.rs",
@@ -9833,7 +9833,7 @@
       "name": "threadRestartRecovery",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:212 threadService.queueRestartRecovery"
+        "index.ts:214 threadService.queueRestartRecovery"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -9850,7 +9850,7 @@
       "name": "emailInboxRefresh",
       "kind": "service",
       "nodeSites": [
-        "index.ts:231 emailService.startInboxRefresh",
+        "index.ts:233 emailService.startInboxRefresh",
         "services/email/service.ts:75 setInterval"
       ],
       "rustKeywordHint": true,
@@ -9862,7 +9862,7 @@
       "name": "projectWatcher",
       "kind": "service",
       "nodeSites": [
-        "index.ts:382 projectWatcher.watch"
+        "index.ts:384 projectWatcher.watch"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -9879,7 +9879,7 @@
       "name": "scheduler",
       "kind": "service",
       "nodeSites": [
-        "index.ts:889 scheduler.start",
+        "index.ts:913 scheduler.start",
         "scheduler/service.ts:280 setInterval"
       ],
       "rustKeywordHint": true,
@@ -9948,7 +9948,7 @@
       "name": "chatLoopRecovery",
       "kind": "service",
       "nodeSites": [
-        "routes/chat.ts:3001 wakeLoop"
+        "routes/chat.ts:3007 wakeLoop"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -9965,7 +9965,7 @@
       "name": "threadReviewSync",
       "kind": "service",
       "nodeSites": [
-        "index.ts:890 threadReviewSync.start",
+        "index.ts:914 threadReviewSync.start",
         "services/thread-review-sync.ts:37 setInterval"
       ],
       "rustKeywordHint": true,
@@ -9983,7 +9983,7 @@
       "name": "wsHub",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1562 ws.start",
+        "index.ts:1591 ws.start",
         "ws.ts:273 setInterval"
       ],
       "rustKeywordHint": true,
@@ -10001,7 +10001,7 @@
       "name": "databaseRetention",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1584 databaseRetention.start",
+        "index.ts:1613 databaseRetention.start",
         "services/database-retention.ts:623 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -10023,7 +10023,7 @@
       "name": "diskJanitor",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1585 diskJanitor.start",
+        "index.ts:1614 diskJanitor.start",
         "services/disk-janitor.ts:291 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -10041,8 +10041,8 @@
       "name": "sandboxMaintenance",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1589 jaitProvider.startSandboxMaintenance",
-        "providers/jait-provider.ts:194 setInterval"
+        "index.ts:1618 jaitProvider.startSandboxMaintenance",
+        "providers/jait-provider.ts:195 setInterval"
       ],
       "rustKeywordHint": false,
       "status": "missing",
@@ -10053,7 +10053,7 @@
       "name": "channelAutoStart",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1599 channelManager.startEnabled"
+        "index.ts:1628 channelManager.startEnabled"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -10064,7 +10064,7 @@
       "name": "mcpConfiguredConnections",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1200 mcpManager.connectAll"
+        "index.ts:1226 mcpManager.connectAll"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -10075,7 +10075,7 @@
       "name": "pluginBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1160 pluginManager.syncAndLoad"
+        "index.ts:1184 pluginManager.syncAndLoad"
       ],
       "rustKeywordHint": true,
       "status": "missing",
@@ -10086,7 +10086,7 @@
       "name": "graphifyBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1580 ensureGraphifyRuntime"
+        "index.ts:1609 ensureGraphifyRuntime"
       ],
       "rustKeywordHint": false,
       "status": "missing",
@@ -10097,7 +10097,7 @@
       "name": "terminalReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1616 setInterval"
+        "index.ts:1645 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -10114,7 +10114,7 @@
       "name": "browserReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1681 setInterval"
+        "index.ts:1710 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -10290,7 +10290,7 @@
       "name": "browserSandboxBootCleanup",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1590 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1619 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -10358,22 +10358,22 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:4656 setInterval",
-        "routes/chat.ts:6685 setInterval",
-        "routes/chat.ts:6799 setInterval",
-        "routes/chat.ts:6807 setInterval",
-        "routes/chat.ts:6895 setInterval",
-        "routes/chat.ts:6929 setInterval",
-        "routes/chat.ts:6992 setInterval",
-        "routes/chat.ts:7019 setInterval"
+        "routes/chat.ts:4680 setInterval",
+        "routes/chat.ts:6709 setInterval",
+        "routes/chat.ts:6823 setInterval",
+        "routes/chat.ts:6831 setInterval",
+        "routes/chat.ts:6919 setInterval",
+        "routes/chat.ts:6953 setInterval",
+        "routes/chat.ts:7016 setInterval",
+        "routes/chat.ts:7043 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
     {
       "key": "routes/mcp-server.ts|registerMcpRoutes",
       "sites": [
-        "routes/mcp-server.ts:490 setInterval",
-        "routes/mcp-server.ts:611 setInterval"
+        "routes/mcp-server.ts:494 setInterval",
+        "routes/mcp-server.ts:615 setInterval"
       ],
       "reason": "keepalive on one MCP connection"
     },
@@ -10401,7 +10401,7 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5449 while (!streamAbort.signal.aborted && !sessionError)"
+        "routes/chat.ts:5473 while (!streamAbort.signal.aborted && !sessionError)"
       ],
       "reason": "bridge for one SSE response, cancelled on disconnect"
     },
@@ -10422,7 +10422,7 @@
     {
       "key": "index.ts|listenWithRetryOnConflict",
       "sites": [
-        "index.ts:154 for (;;)"
+        "index.ts:156 for (;;)"
       ],
       "reason": "startup bind retry, bounded by maxWaitMs"
     },
@@ -10499,7 +10499,7 @@
     {
       "key": "index.ts|main.reapBrowserResources",
       "sites": [
-        "index.ts:1668 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1697 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "reason": "work already counted by the browser reaper timer"
     }
@@ -11007,6 +11007,17 @@
       ]
     },
     {
+      "path": "/api/consent/{}/approve-all",
+      "files": [
+        "apps/web/src/components/consent/action-card.tsx"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "GET /api/consent/pending/:sessionId",
+        "POST /api/consent/:id/approve-all"
+      ]
+    },
+    {
       "path": "/api/consent/pending",
       "files": [
         "apps/web/src/components/consent/action-card.tsx"
@@ -11033,8 +11044,7 @@
     {
       "path": "/api/consent/pending/{}/approve-all",
       "files": [
-        "apps/web/src/App.tsx",
-        "apps/web/src/components/consent/action-card.tsx"
+        "apps/web/src/App.tsx"
       ],
       "serverPathReference": true,
       "serverRoutes": [

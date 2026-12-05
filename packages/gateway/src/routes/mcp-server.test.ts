@@ -13,6 +13,10 @@ import type { ToolContext } from "../tools/contracts.js";
 import { UserQuestionService } from "../services/user-questions.js";
 import { createUserAskTool } from "../tools/user-question-tools.js";
 import { createTodoTool } from "../tools/core/todo.js";
+import { ConsentAwareExecutor } from "../security/consent-executor.js";
+import { ConsentManager } from "../security/consent-manager.js";
+import { getProfile } from "../security/tool-profiles.js";
+import { TrustEngine } from "../security/trust-engine.js";
 import { ToolRegistry } from "../tools/registry.js";
 import {
   handleMcpRequest,
@@ -1570,6 +1574,108 @@ describe("mcp-server", () => {
         },
       ]);
     } finally {
+      sqlite.close();
+    }
+  });
+
+  it("prefers live session runtimeMode over stale MCP URL query params mid-turn", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const consentManager = new ConsentManager({ defaultTimeoutMs: 2000 });
+    try {
+      const sessionService = new SessionService(db);
+      const userService = new UserService(db);
+      const sessionState = new SessionStateService(db);
+      const user = userService.createUser("mode-switcher", "password123");
+      const session = sessionService.create({
+        userId: user.id,
+        name: "Codex Mail Chat",
+        projectPath: "/tmp/mail-project",
+      });
+      sessionState.set(session.id, { "chat.providerRuntimeMode": "supervised" });
+
+      const registry = new ToolRegistry();
+      registry.register({
+        name: "email_read",
+        description: "Read email",
+        tier: "standard",
+        category: "channels",
+        source: "builtin",
+        parameters: { type: "object", properties: { id: { type: "string" } } },
+        async execute(_input, context) {
+          return { ok: true, message: `read:${context.runtimeMode}` };
+        },
+      });
+
+      const executor = new ConsentAwareExecutor({
+        toolRegistry: registry,
+        consentManager,
+        trustEngine: new TrustEngine(),
+        permissions: getProfile("coding"),
+        sessionApprovals: new Set(),
+      });
+
+      const app = Fastify();
+      appsToClose.push(app);
+      registerMcpRoutes(app, {
+        toolRegistry: registry,
+        toolExecutor: (name, input, context) => executor.execute(name, input, context),
+        sessionService,
+        userService,
+        sessionState,
+        config: {
+          host: "127.0.0.1",
+          port: 3000,
+          jwtSecret: "test-secret",
+        } as AppConfig,
+      });
+
+      const callMail = (urlRuntimeMode: "supervised" | "full-access", id: number) =>
+        app.inject({
+          method: "POST",
+          url: `/mcp?sessionId=${encodeURIComponent(session.id)}&runtimeMode=${urlRuntimeMode}`,
+          headers: { "content-type": "application/json" },
+          payload: {
+            jsonrpc: "2.0",
+            id,
+            method: "tools/call",
+            params: { name: "email_read", arguments: { id: `msg-${id}` } },
+          },
+        });
+
+      // Turn starts in supervised mode: first call prompts for consent.
+      const firstCall = callMail("supervised", 1);
+      const firstPrompt = await vi.waitFor(() => {
+        const pending = consentManager.listPending(session.id)[0];
+        expect(pending).toBeDefined();
+        return pending!;
+      });
+
+      // User switches to Full access mid-turn before resolving the prompt.
+      sessionState.set(session.id, { "chat.providerRuntimeMode": "full-access" });
+      consentManager.approve(firstPrompt.id);
+      expect((await firstCall).json().result).toMatchObject({ isError: false });
+
+      // Next tool call on the SAME stale ?runtimeMode=supervised URL auto-executes without prompting.
+      const secondResponse = await callMail("supervised", 2);
+      expect(secondResponse.json().result).toMatchObject({
+        isError: false,
+        content: [{ text: expect.stringContaining("read:full-access") }],
+      });
+      expect(consentManager.pendingCount).toBe(0);
+
+      // Switching back to Supervised immediately re-enables prompts even on a stale ?runtimeMode=full-access URL.
+      sessionState.set(session.id, { "chat.providerRuntimeMode": "supervised" });
+      const thirdCall = callMail("full-access", 3);
+      const thirdPrompt = await vi.waitFor(() => {
+        const pending = consentManager.listPending(session.id)[0];
+        expect(pending).toBeDefined();
+        return pending!;
+      });
+      consentManager.reject(thirdPrompt.id);
+      expect((await thirdCall).json().result).toMatchObject({ isError: true });
+    } finally {
+      consentManager.cancelAll();
       sqlite.close();
     }
   });

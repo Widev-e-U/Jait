@@ -148,6 +148,12 @@ export interface CliProviderAdapter {
   interruptTurn(sessionId: string): Promise<void>;
 
   /**
+   * Update the runtime mode on a running session so mid-turn switches between
+   * Supervised and Full access take effect immediately.
+   */
+  setRuntimeMode?(sessionId: string, mode: RuntimeMode): void;
+
+  /**
    * Respond to an approval request (supervised mode).
    */
   respondToApproval(sessionId: string, requestId: string, approved: boolean): Promise<void>;

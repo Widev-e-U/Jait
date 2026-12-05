@@ -304,8 +304,9 @@ async function resolveMcpIdentityContext(
   const thread = sessionId ? threadService?.getById(sessionId) : undefined;
   const session = sessionId && userId ? sessionService?.getById(sessionId, userId) : undefined;
   const owned = !!userId && (session?.userId === userId || thread?.userId === userId);
+  const signedMode = authBackedOverrides.runtimeMode ?? runtimeMode;
   const signed = owned && !resolved.sessionIdInferred && verifyMcpSettingsAccess(
-    request.headers[MCP_SETTINGS_ACCESS_HEADER], config.jwtSecret, userId, sessionId, projectRoot, runtimeMode,
+    request.headers[MCP_SETTINGS_ACCESS_HEADER], config.jwtSecret, userId, sessionId, projectRoot, signedMode,
   );
   const storedMode = thread?.runtimeMode ?? resolveThreadSelectionDefaults({ sessionId, sessionState }).runtimeMode;
   return {
@@ -350,7 +351,10 @@ function inferExecutionBackedToolContext(
     projectRoot,
     providerId: overrides.providerId ?? ownedThread?.providerId ?? defaults.providerId,
     model: overrides.model ?? ownedThread?.model ?? defaults.model,
-    runtimeMode: overrides.runtimeMode ?? ownedThread?.runtimeMode ?? defaults.runtimeMode,
+    // Prefer the session or thread's live persisted runtimeMode over the URL
+    // query parameter baked when a long-lived CLI subprocess started, so
+    // switching between Supervised and Full access takes effect immediately.
+    runtimeMode: ownedThread?.runtimeMode ?? defaults.runtimeMode ?? overrides.runtimeMode,
   };
 }
 

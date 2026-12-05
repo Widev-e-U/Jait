@@ -24,7 +24,7 @@ const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
 const HTML_EXTENSIONS = new Set([".html", ".htm"]);
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-import { registerChatRoutes, getPersonaChatRuntime, haltPersonaChatRuns } from "./routes/chat.js";
+import { registerChatRoutes, getPersonaChatRuntime, haltPersonaChatRuns, syncActiveCliRuntimeMode } from "./routes/chat.js";
 import { registerHealthRoutes } from "./routes/health.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
 import { registerMeetingRecordingRoutes } from "./routes/meeting-recordings.js";
@@ -518,6 +518,21 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
       activeProfileName: deps.activeToolProfileName,
       permissions: deps.toolPermissions,
       originSessionOf: (sessionId) => orchestration?.originSessionOfWorkflowSession(sessionId) ?? null,
+      onSwitchToFullAccess: (sessionId, userId) => {
+        if (deps.sessionService?.getById(sessionId, userId)) {
+          deps.sessionState?.set(sessionId, { "chat.providerRuntimeMode": "full-access" });
+          deps.ws?.broadcast(sessionId, {
+            type: "ui.state-sync",
+            sessionId,
+            timestamp: new Date().toISOString(),
+            payload: { key: "chat.providerRuntimeMode", value: "full-access" },
+          });
+          syncActiveCliRuntimeMode(sessionId, "full-access");
+        } else if (deps.threadService?.getById(sessionId)?.userId === userId) {
+          deps.threadService.update(sessionId, { runtimeMode: "full-access" });
+          syncActiveCliRuntimeMode(sessionId, "full-access");
+        }
+      },
     });
   }
   if (deps.secretInputService) {

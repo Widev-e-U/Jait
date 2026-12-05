@@ -7,6 +7,7 @@ import { RemoteFileSystemSurface } from "../surfaces/remote-filesystem.js";
 import type { SurfaceRegistry } from "../surfaces/registry.js";
 import type { ToolContext, ToolDefinition, ToolParametersSchema } from "./contracts.js";
 import { getFs } from "./core/get-fs.js";
+import { assertEmailBodyFormatting, emailBodyGuidance, plainEmailBodyGuidance } from "./email-body-format.js";
 import { outlookRuleFields } from "./outlook-rules-schema.js";
 
 const identifier = z.string().min(1).max(2048).refine((value) => value !== "." && value !== "..");
@@ -30,7 +31,7 @@ const projectPath = z.string().min(1).max(2048).refine((value) =>
 const draftPatch = z.strictObject({
   to: recipients.optional(), cc: recipients.optional(), bcc: recipients.optional(),
   subject: z.string().max(998).optional(),
-  body: content.optional().describe("Entire replacement body, including any quoted history and signature to preserve."),
+  body: content.optional().describe("Entire replacement body, including any quoted history and signature to preserve. " + emailBodyGuidance),
   html: z.boolean().optional().describe("Format of replacement body. Defaults to plain text."),
 }).refine((patch) => patch.html === undefined || patch.body !== undefined, "Provide a body when setting html.")
   .refine((patch) => Object.keys(patch).length > 0, "Provide at least one draft field to update.");
@@ -163,16 +164,20 @@ export function createOutlookTools(email: EmailService, refresh: RefreshMailbox,
         return client.setMessageState(token, input.id, { isRead, flagStatus, importance });
       }),
     outlook("email_conversation_draft", "Save an unsent Outlook reply, reply-all, or forward draft from an existing message. Outlook supplies the quoted message. Forward requires recipients.",
-      { id, action: z.enum(["reply", "replyAll", "forward"]), comment: content.optional(), to: recipients.optional() }, "medium", "Outlook conversation draft saved.",
+      { id, action: z.enum(["reply", "replyAll", "forward"]), comment: content.optional().describe(plainEmailBodyGuidance), to: recipients.optional() }, "medium", "Outlook conversation draft saved.",
       (client, token, input) => {
         if (input.action === "forward" ? !input.to : input.to !== undefined) {
           throw new Error("Provide to for a forward. Outlook supplies recipients for replies.");
         }
+        assertEmailBodyFormatting(input.comment);
         return client.createConversationDraft(token, input.id, input.action, input.comment, input.to);
       }),
     outlook("email_draft_update", "Edit an existing Outlook draft in place. Omitted fields stay as they are. Empty recipient fields clear those recipients.",
       { id, patch: draftPatch }, "medium", "Outlook draft updated.",
-      (client, token, input) => client.updateDraft(token, input.id, input.patch)),
+      (client, token, input) => {
+        assertEmailBodyFormatting(input.patch.body, input.patch.html);
+        return client.updateDraft(token, input.id, input.patch);
+      }),
     outlook("email_draft_send", "Send an existing Outlook draft as it currently stands, including its recipients, body and attachments. Use email_read and email_attachments to review it first.",
       { id }, "high", "Outlook accepted the draft for sending.",
       (client, token, input) => client.sendDraft(token, input.id)),

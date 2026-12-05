@@ -60,6 +60,7 @@ export function MemoryPage() {
   const [newTags, setNewTags] = useState('')
   const [newProjectId, setNewProjectId] = useState('none')
   const [secrets, setSecrets] = useState<UserSecretRecord[]>([])
+  const [secretType, setSecretType] = useState('ssh-password')
   const [secretLabel, setSecretLabel] = useState('')
   const [secretKey, setSecretKey] = useState('')
   const [secretValue, setSecretValue] = useState('')
@@ -170,7 +171,7 @@ export function MemoryPage() {
     setError(null)
     try {
       const created = await agentsApi.createUserSecret({
-        type: 'ssh-password',
+        type: secretType,
         key,
         label,
         value: secretValue,
@@ -228,7 +229,7 @@ export function MemoryPage() {
             <TabsTrigger value="memories">Memories</TabsTrigger>
             <TabsTrigger value="projects">Projects & chats</TabsTrigger>
             <TabsTrigger value="threads">Threads</TabsTrigger>
-            <TabsTrigger value="secrets">SSH secrets</TabsTrigger>
+            <TabsTrigger value="secrets">Secrets</TabsTrigger>
             {user && <TabsTrigger value="biometric">Biometric data</TabsTrigger>}
           </TabsList>
         </div>
@@ -329,25 +330,36 @@ export function MemoryPage() {
               </ScrollArea>
             </TabsContent>
             <TabsContent value="secrets" className="mt-6">
-              <p className="mb-4 text-sm text-muted-foreground">SSH passwords are stored separately from memories.</p>
+              <p className="mb-4 text-sm text-muted-foreground">Save API keys and SSH passwords here. To use an API key in chat, give Jait its key name and the destination file.</p>
               <Card>
                 <CardContent className="space-y-3 p-3">
                   <div className="grid gap-2">
+                    <Select value={secretType} onValueChange={(type) => { setSecretType(type); setSecretValue('') }}>
+                      <SelectTrigger aria-label="Secret type"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="ssh-password">SSH password</SelectItem>
+                        <SelectItem value="api-key">API key</SelectItem>
+                      </SelectContent>
+                    </Select>
                     <Input
+                      aria-label="Secret label"
                       value={secretLabel}
                       onChange={(event) => setSecretLabel(event.target.value)}
                       placeholder="Label"
                     />
                     <Input
+                      aria-label="Secret key name"
                       value={secretKey}
                       onChange={(event) => setSecretKey(event.target.value)}
-                      placeholder="SSH key, for example alice@192.0.2.10:22"
+                      placeholder={secretType === 'api-key' ? 'Key name, for example artificialanalysis' : 'SSH key, for example alice@192.0.2.10:22'}
                     />
                     <Input
                       type="password"
                       value={secretValue}
                       onChange={(event) => setSecretValue(event.target.value)}
-                      placeholder="Password"
+                      aria-label="Secret value"
+                      autoComplete="off"
+                      placeholder={secretType === 'api-key' ? 'API key' : 'Password'}
                     />
                     <Button onClick={() => void handleAddSecret()} disabled={isSaving || !secretLabel.trim() || !secretKey.trim() || !secretValue}>
                       {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <KeyRound className="mr-2 h-4 w-4" />}

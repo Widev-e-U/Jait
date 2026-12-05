@@ -18,7 +18,7 @@ test('notification deck expands and collapses and updates when dismissed', async
     const actionIndex = elements.findIndex(element => element.textContent?.includes('First notification'))
     const actionHeight = boxes[actionIndex].height
     return boxes.every((box, index) => index === actionIndex || box.height < actionHeight)
-      && boxes.every((box, index) => index === 0 || Math.abs(box.top - boxes[index - 1].bottom - 8) < 1)
+      && boxes.every((box, index) => index === 0 || Math.abs(boxes[index - 1].top - box.bottom - 8) < 1)
   })).toBe(true)
   const actions = cards.filter({ hasText: 'First notification' })
   const cancelBox = await actions.getByRole('button', { name: 'Mark as read' }).boundingBox()

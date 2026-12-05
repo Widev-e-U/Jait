@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { Toaster, useSonner } from 'sonner'
+import { Button } from '@/components/ui/button'
 import { NotificationCornerControls } from '@/components/ui/notification-center'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useNotifications } from '@/lib/notification-center'
 
 /**
- * In-app notification toasts. On desktop the top-right corner keeps
- * "Show all notifications" / "Mark all as read" buttons while there are
- * notifications; on mobile the header bell takes their place.
+ * In-app notification toasts. On desktop a minimal bell + count trigger sits
+ * top-right while unread notifications exist, and toasts stack cleanly in the
+ * bottom-right corner (Vercel-style monochrome deck).
  */
 export function NotificationToaster() {
   const isMobile = useIsMobile()
@@ -32,10 +33,9 @@ export function NotificationToaster() {
   const isDesktopWin32 = !!window.jaitDesktop && navigator.userAgent.includes('Windows')
   const showControls = !isMobile && hasNotifications
   const top = isDesktopWin32 ? 44 : 16
-  // Toasts stack as a deck; the toggle only matters once there is more than one.
+  // Toasts stack as a bottom-right deck; the toggle only matters once there is more than one.
   const showDeckToggle = toasts.length > 1
-  const deckTop = top + (showControls ? 36 : 0)
-  const toggleHeight = showDeckToggle ? 36 : 0
+  const bottomOffset = showDeckToggle ? 52 : 16
 
   useEffect(() => {
     if (toasts.length < 2) setExpanded(false)
@@ -44,27 +44,38 @@ export function NotificationToaster() {
   return <>
     {showControls && <NotificationCornerControls top={top} />}
     {showDeckToggle && (
-      <button
+      <Button
         type="button"
+        variant="outline"
+        size="sm"
         aria-label={expanded ? 'Show fewer' : 'Show notifications'}
         aria-expanded={expanded}
         onClick={() => setExpanded(value => !value)}
-        className="fixed right-4 z-[101] inline-flex h-7 items-center gap-1.5 rounded-md border bg-background/90 px-2 text-xs font-medium text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        style={{ top: deckTop }}
+        className="fixed bottom-4 right-4 z-[101] h-7 gap-1.5 rounded-lg border-border/80 bg-card/95 px-2.5 text-xs font-medium text-muted-foreground shadow-sm backdrop-blur hover:bg-accent hover:text-foreground"
       >
-        {expanded ? <ChevronUp className="h-3.5 w-3.5" aria-hidden /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden />}
+        {expanded ? <ChevronDown className="h-3.5 w-3.5" aria-hidden /> : <ChevronUp className="h-3.5 w-3.5" aria-hidden />}
         <span>{expanded ? 'Show fewer' : `${toasts.length} notifications`}</span>
-      </button>
+      </Button>
     )}
     <Toaster
-      position="top-right"
+      position="bottom-right"
       theme={theme}
       closeButton
       gap={8}
       visibleToasts={4}
       expand={expanded}
-      offset={{ top: deckTop + toggleHeight, right: 16 }}
-      mobileOffset={{ top: top + toggleHeight, right: 16, left: 16 }}
+      offset={{ bottom: bottomOffset, right: 16 }}
+      mobileOffset={{ bottom: bottomOffset, right: 16, left: 16 }}
+      toastOptions={{
+        classNames: {
+          toast: '!rounded-xl !border !border-border !bg-popover !text-popover-foreground !shadow-lg',
+          title: '!text-xs !font-medium !text-foreground',
+          description: '!text-xs !text-muted-foreground',
+          actionButton: '!rounded-md !bg-primary !text-primary-foreground !text-xs !font-medium',
+          cancelButton: '!rounded-md !border !border-border !bg-transparent !text-muted-foreground !text-xs !font-medium',
+          closeButton: '!border-border !bg-transparent !text-muted-foreground hover:!text-foreground',
+        },
+      }}
     />
   </>
 }

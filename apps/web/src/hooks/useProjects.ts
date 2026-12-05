@@ -168,11 +168,11 @@ export function getMissingSelectedProjectId(
  * chat as active, so a project-list response must not re-select that chat.
  */
 export function isLocalProjectDraft(
-  draftProjectId: string | null,
+  draftProjectId: string | null | undefined,
   activeProjectId: string | null,
   activeSessionId: string | null,
 ): boolean {
-  return draftProjectId !== null && draftProjectId === activeProjectId && activeSessionId === null
+  return draftProjectId !== undefined && draftProjectId === activeProjectId && activeSessionId === null
 }
 
 export function useProjects(token?: string | null, onLoginRequired?: () => void) {
@@ -205,15 +205,15 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
   // fetch that started before a pick must not re-derive the active chat from
   // its (older) response when it resolves, or it can undo a just-created chat.
   const selectionVersionRef = useRef(0)
-  // The project whose new-chat view the user picked. See isLocalProjectDraft.
-  const projectDraftRef = useRef<string | null>(null)
+  // Undefined means no draft, while null is a personal draft.
+  const projectDraftRef = useRef<string | null | undefined>(undefined)
   const initialRouteSelectionRef = useRef<{ projectId: string | null; sessionId: string | null } | null | undefined>(undefined)
   if (initialRouteSelectionRef.current === undefined) {
     initialRouteSelectionRef.current = null
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search)
       const sessionId = params.get('sessionId')
-      if (sessionId) {
+      if (sessionId || params.get('draft') === '1') {
         const projectId = params.get('projectId')
         initialRouteSelectionRef.current = { projectId: projectId || null, sessionId }
       }
@@ -239,6 +239,18 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
     hasProjectIndexRef.current = Boolean(cached)
     cacheWriteReadyScopeRef.current = cacheScope
 
+    const routeSelection = initialRouteSelectionRef.current
+    if (routeSelection?.sessionId === null) {
+      projectDraftRef.current = routeSelection.projectId
+      setProjects(cached?.projects ?? [])
+      setPersonalSessions(cached?.personalSessions ?? [])
+      setActiveProjectId(routeSelection.projectId)
+      setActiveSessionId(null)
+      setHasMoreProjects(cached?.hasMoreProjects ?? false)
+      if (cached) setLoading(false)
+      return Boolean(cached)
+    }
+
     if (!cached) {
       setProjects([])
       setPersonalSessions([])
@@ -247,7 +259,6 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
       return false
     }
 
-    const routeSelection = initialRouteSelectionRef.current
     const routedPersonalSession = routeSelection?.projectId == null
       ? cached.personalSessions.find((session) => session.id === routeSelection?.sessionId)
       : null
@@ -376,7 +387,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
         // A new-chat view the user picked is not the server's to change either:
         // the server still reports the previous chat as active.
         const localDraftShowing = isLocalProjectDraft(projectDraftRef.current, activeProjectIdRef.current, activeSessionIdRef.current)
-        if (selectionVersionRef.current === selectionVersionAtStart && !localDraftShowing) {
+        if (selectionVersionRef.current === selectionVersionAtStart && routeSelection?.sessionId !== null && !localDraftShowing) {
           const selectedSessionId = activeSessionIdRef.current
           const selectedProject = nextProjects.find((project) => project.sessions.some((session) => session.id === selectedSessionId))
           const selectedPersonalSession = nextPersonalSessions.some((session) => session.id === selectedSessionId)
@@ -596,6 +607,14 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
   }, [onLoginRequired, token, visibleLimit])
 
   const persistSelection = useCallback((projectId: string | null, sessionId?: string | null) => {
+    const url = new URL(window.location.href)
+    if (url.searchParams.get('draft') === '1') {
+      url.searchParams.delete('draft')
+      url.searchParams.delete('projectId')
+      if (sessionId) url.searchParams.set('sessionId', sessionId)
+      if (sessionId && projectId) url.searchParams.set('projectId', projectId)
+      window.history.replaceState(window.history.state, '', url)
+    }
     initialRouteSelectionRef.current = null
     if (!token) return
     fetch(`${API_URL}/api/projects/select`, {
@@ -650,7 +669,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
       }
       if (activate) {
         selectionVersionRef.current++
-        projectDraftRef.current = null
+        projectDraftRef.current = undefined
         setActiveProjectId(targetProjectId ?? null)
         setActiveSessionId(session.id)
         persistSelection(targetProjectId ?? null, session.id)
@@ -717,12 +736,20 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
     const project = projects.find((item) => item.id === projectId)
     const sessionId = project ? getLatestProjectSessionId(project) : null
     selectionVersionRef.current++
-    projectDraftRef.current = sessionId ? null : projectId
+    projectDraftRef.current = sessionId ? undefined : projectId
     setActiveProjectId(projectId)
     setActiveSessionId(sessionId)
     persistSelection(projectId, sessionId)
     persistActiveSelectionToCache(projectId, sessionId)
   }, [persistActiveSelectionToCache, persistSelection, projects])
+
+  const startChatDraft = useCallback((projectId: string | null) => {
+    selectionVersionRef.current++
+    initialRouteSelectionRef.current = null
+    projectDraftRef.current = projectId
+    setActiveProjectId(projectId)
+    setActiveSessionId(null)
+  }, [])
 
   // Keep acknowledgments across stale list responses and out-of-order WS events.
   const readReceiptsRef = useRef(new Map<string, string>())
@@ -799,7 +826,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
 
   const switchSession = useCallback((projectId: string | null, sessionId: string) => {
     selectionVersionRef.current++
-    projectDraftRef.current = null
+    projectDraftRef.current = undefined
     setActiveProjectId(projectId)
     setActiveSessionId(sessionId)
     persistSelection(projectId, sessionId)
@@ -1487,6 +1514,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
     createSession,
     forkSession,
     switchProject,
+    startChatDraft,
     switchSession,
     setProjectEditorModeActive,
     archiveSession,

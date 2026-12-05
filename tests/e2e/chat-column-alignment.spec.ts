@@ -83,12 +83,17 @@ test('message rail previews user prompts and jumps across virtualized history', 
   const rail = page.getByRole('navigation', { name: 'Chat message navigation' })
   const ticks = rail.getByRole('button')
   await expect(ticks).toHaveCount(8)
+  const pageCenter = page.viewportSize()!.height / 2
+  const firstTick = (await ticks.first().boundingBox())!
+  const lastTick = (await ticks.last().boundingBox())!
+  expect(Math.abs((firstTick.y + lastTick.y + lastTick.height) / 2 - pageCenter)).toBeLessThan(1)
   const target = rail.getByRole('button', { name: /^Message 2:/ })
   const userMessage = page.locator('[data-conversation-scroll]').getByText(/^Prompt 2:/)
   await expect(userMessage).toHaveCount(0)
   const tickWidths = () => ticks.locator('span').evaluateAll(lines =>
     lines.map(line => getComputedStyle(line).width),
   )
+  const messageFontSize = await page.locator('[data-conversation-scroll]').getByText('A right aligned user message').evaluate(element => getComputedStyle(element).fontSize)
   const restingWidth = '18px'
   const outerWidth = '23px'
   const innerWidth = '28px'
@@ -109,6 +114,7 @@ test('message rail previews user prompts and jumps across virtualized history', 
   ])
   const preview = page.locator('[data-slot="tooltip-content"] > span').first()
   await expect(preview).toHaveText(/^Prompt 2:/)
+  await expect(preview).toHaveCSS('font-size', messageFontSize)
   await expect(preview).toHaveCSS('text-overflow', 'ellipsis')
   expect(await preview.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true)
   await page.mouse.move(10, 10)

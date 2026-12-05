@@ -166,7 +166,7 @@ interface DeveloperChatWorkspaceProps {
   onSearchFiles: (query: string, limit: number, signal?: AbortSignal) => Promise<any[]>
   onSendTargetChange: (target: any) => void
   onSendQueuedAfterInterruptedExit: () => void
-  onSetApproveAllInSession: (enabled: boolean) => void
+  onApproveAll: (sessionId: string) => void
   onSteerQueuedMessage?: (id: string) => void
   onStopAndSteerQueuedMessage?: (id: string) => void
   onStopRecording: () => void
@@ -286,7 +286,7 @@ export function DeveloperChatWorkspace({
   onSearchFiles,
   onSendTargetChange,
   onSendQueuedAfterInterruptedExit,
-  onSetApproveAllInSession,
+  onApproveAll,
   onSteerQueuedMessage,
   onStopAndSteerQueuedMessage,
   onStopRecording,
@@ -912,7 +912,7 @@ export function DeveloperChatWorkspace({
                     merged
                   />
                 )}
-                <ConsentQueue compact merged sessionId={activeSessionId} onApproveAllEnabled={() => onSetApproveAllInSession(true)} />
+                <ConsentQueue compact merged sessionId={activeSessionId} onApproveAll={onApproveAll} />
               </div>
               {inlinePrompts && <div className="border-b border-border p-2">{inlinePrompts}</div>}
               <ErrorBoundary name="Chat composer" variant="section" resetKeys={[activeSessionId, inputVersion, sendTarget]}>

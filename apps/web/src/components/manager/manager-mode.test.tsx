@@ -63,13 +63,13 @@ describe('ManagerMode', () => {
       expect(markup).toContain('Expand sidebar')
       expect(markup).not.toContain('Collapse sidebar')
       expect(markup).toContain('aria-label="Account menu"')
-      expect(markup).not.toContain('>Jakob</span>')
+      expect(markup).toMatch(/<span aria-hidden="true" class="[^"]*\bopacity-0\b[^"]*">Jakob<\/span>/)
       // The expand control lives in the sidebar header (swapped with the
       // brand), above the navigation and the account section.
       const expandIndex = markup.indexOf('aria-label="Expand sidebar"')
       expect(expandIndex).toBeGreaterThan(markup.indexOf('aria-label="Workspace sidebar"'))
       expect(expandIndex).toBeLessThan(markup.indexOf('aria-label="Account menu"'))
-      expect(markup).not.toContain('>Repositories</span>')
+      expect(markup).toMatch(/<span aria-hidden="true" class="[^"]*\bopacity-0\b[^"]*"><span[^>]*>Repositories<\/span>/)
     } finally {
       vi.unstubAllGlobals()
     }

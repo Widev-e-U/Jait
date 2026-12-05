@@ -17,6 +17,7 @@ describe("notification bulk consent", () => {
   let sessions: SessionService;
   let headers: { authorization: string };
   const write = vi.fn();
+  const onSwitchToFullAccess = vi.fn();
 
   beforeEach(async () => {
     opened = await openDatabase(":memory:");
@@ -26,8 +27,10 @@ describe("notification bulk consent", () => {
     const config = { ...loadConfig(), jwtSecret: "notification-test-secret" };
     app = Fastify();
     write.mockClear();
+    onSwitchToFullAccess.mockReset();
     registerConsentRoutes(app, manager, { write } as unknown as AuditWriter, {
       config, access: new ControlAccess(sessions, undefined, manager),
+      onSwitchToFullAccess,
     });
     headers = { authorization: "Bearer " + await signAuthToken({ id: "owner", username: "owner" }, config.jwtSecret) };
   });
@@ -80,5 +83,28 @@ describe("notification bulk consent", () => {
     expect(manager.listPending(foreign.id)).toHaveLength(1);
     expect(manager.isApproveAllEnabledForSession(foreign.id)).toBe(false);
     expect(write).not.toHaveBeenCalled();
+    expect(onSwitchToFullAccess).not.toHaveBeenCalled();
+  });
+
+  it("switches the session to Full access before resolving pending approvals when requested", async () => {
+    const chat = sessions.create({ userId: "owner" });
+    const order: string[] = [];
+    onSwitchToFullAccess.mockImplementation((sessionId: string, userId: string) => {
+      order.push(`switch:${sessionId}:${userId}`);
+    });
+    const pendingDecision = request(chat.id).then((decision) => {
+      order.push(`resolved:${decision.approved}`);
+      return decision;
+    });
+    const id = manager.listPending(chat.id)[0]!.id;
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/consent/${id}/approve-all`,
+      headers,
+      payload: { switchToFullAccess: true },
+    });
+    expect(response.statusCode).toBe(200);
+    expect((await pendingDecision).approved).toBe(true);
+    expect(order).toEqual([`switch:${chat.id}:owner`, "resolved:true"]);
   });
 });

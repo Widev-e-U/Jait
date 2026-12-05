@@ -339,8 +339,16 @@ function emitToast(notif: SystemNotificationInput, platform: NotificationPlatfor
   if (!notif.includeToast && !showIdentity) return
 
   const markReadLink = parseMessengerReadLink(notif.markReadLink) ? safeNotificationLink(notif.markReadLink) : null
+  const source = notif.roomId || markReadLink || link?.startsWith('/messenger')
+    ? 'messenger' as const
+    : notif.agentName || notif.agentId || notif.kind
+      ? 'agent' as const
+      : 'system' as const
   recordNotification({
     id, title: notif.title, body: notif.body, level: notif.level ?? 'info',
+    source,
+    ...(notif.kind ? { kind: notif.kind } : {}),
+    ...(notif.agentName ? { agentName: notif.agentName } : {}),
     ...(link ? { link } : {}), ...(markReadLink ? { markReadLink } : {}),
   })
   // Identity fallback: when the transport cannot render the originating agent's

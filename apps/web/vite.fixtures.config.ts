@@ -12,6 +12,7 @@ export default defineConfig({
       'src/e2e-fixtures/device-naming.tsx',
       'src/e2e-fixtures/chat-column-alignment.tsx',
       'src/e2e-fixtures/chat-loop.tsx',
+      'src/e2e-fixtures/composer-approval.tsx',
       'src/e2e-fixtures/email-workspace.tsx',
       'src/e2e-fixtures/browser-controls.tsx',
       'src/e2e-fixtures/messenger-tools.tsx',

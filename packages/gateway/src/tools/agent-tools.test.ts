@@ -55,10 +55,10 @@ describe("createAgentSpawnTool provider routing", () => {
 
     const result = await tool.execute(
       { prompt: "do the thing", description: "test task" },
-      { ...baseContext, providerId: "claude-code", model: "opus" },
+      { ...baseContext, providerId: "claude-code", model: "opus", runtimeMode: "full-access" },
     );
 
-    expect(result.ok).toBe(true);
+    expect(result.ok, result.message).toBe(true);
     expect(result.message).toBe("specialist result");
     // Must never touch the HTTP LLM path for an ACP provider — that's the
     // exact bug (bare CLI alias like "opus" sent to the wrong HTTP backend).

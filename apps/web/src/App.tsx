@@ -340,7 +340,6 @@ function App() {
   const loadedArchitectureProjectRef = useRef<string | null>(null)
   const [terminalFullscreen, setTerminalFullscreen] = useState(false)
   const { chatMeasuredWidth, setChatPanelElement } = useChatPanelMeasure()
-  const [approveAllInSession, setApproveAllInSession] = useState(false)
   const [chatMode, setChatMode] = useState<ChatMode>('agent')
   const [chatResponseStyle, setChatResponseStyle] = useState<ResponseStyle>('normal')
   const [sendTarget, setSendTarget] = useState<SendTarget>('agent')
@@ -604,6 +603,7 @@ function App() {
     fetchProjectSubtree,
     assignProjectRepository,
     switchProject,
+    startChatDraft,
     switchSession,
     setProjectEditorModeActive,
     archiveSession,
@@ -2443,7 +2443,23 @@ function App() {
 
   const handleChatProviderRuntimeModeChange = useCallback((runtimeMode: RuntimeMode) => {
     setChatProviderRuntimeMode(runtimeMode)
-  }, [])
+    if (activeSessionId) {
+      // A server snapshot can leave a suppression flag when its value matches
+      // the composer. Persist explicit selections independently of that flag.
+      suppressNextUiSync('chat.providerRuntimeMode')
+      setSavedProviderRuntimeMode(runtimeMode, { immediate: true })
+      sendUIState('chat.providerRuntimeMode', runtimeMode, activeSessionId)
+    }
+    if (runtimeMode !== 'supervised' || !activeSessionId) return
+
+    // Clear any session bypass saved by the old Approve all control.
+    void fetch(`${API_URL}/api/consent/pending/${activeSessionId}/approve-all`, {
+      method: 'DELETE',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    }).then((response) => {
+      if (!response.ok) throw new Error('Could not clear previous approvals')
+    }).catch(() => toast.error('Could not clear previous approvals for this chat.'))
+  }, [activeSessionId, sendUIState, setSavedProviderRuntimeMode, suppressNextUiSync, token])
 
   const handleChatReasoningEffortChange = useCallback((reasoningEffort: SessionReasoningEffort | null) => {
     setChatReasoningEffort(reasoningEffort)
@@ -2749,7 +2765,7 @@ function App() {
     projectId: string,
     sessionId?: string,
     focusChatOnMobile = false,
-    { createChat = false }: { createChat?: boolean } = {},
+    { draftChat = false }: { draftChat?: boolean } = {},
   ) => {
     const requestId = ++projectSwitchRequestRef.current
     const sourceSessionId = activeSessionIdRef.current
@@ -2757,15 +2773,9 @@ function App() {
     if (!project || requestId !== projectSwitchRequestRef.current) return
 
     // An explicit chat wins over the project's most recently active chat.
-    let nextSessionId = sessionId ?? getLatestProjectSessionId(project)
-    if (createChat) {
-      const session = await createSession(projectId, undefined, { activate: false })
-      if (requestId !== projectSwitchRequestRef.current || activeSessionIdRef.current !== sourceSessionId) return
-      if (!session) {
-        toast.error('Could not create a chat in this project. Please try again.')
-        return
-      }
-      nextSessionId = session.id
+    const nextSessionId = draftChat ? null : sessionId ?? getLatestProjectSessionId(project)
+    if (draftChat) {
+      if (activeSessionIdRef.current !== sourceSessionId) return
       setCurrentView('chat')
     }
 
@@ -2818,6 +2828,8 @@ function App() {
     handleAvailableFilesForMentionChange([])
     if (nextSessionId) {
       switchSession(projectId, nextSessionId)
+    } else if (draftChat) {
+      startChatDraft(projectId)
     } else {
       switchProject(projectId)
     }
@@ -2869,7 +2881,7 @@ function App() {
           : 'Failed to open project files.')
       }
     }
-  }, [projects, loadProject, createSession, switchProject, switchSession, isMobile, handleAvailableFilesForMentionChange, settings?.chat_provider, settings?.selected_model, suppressNextUiSync],)
+  }, [projects, loadProject, startChatDraft, switchProject, switchSession, isMobile, handleAvailableFilesForMentionChange, settings?.chat_provider, settings?.selected_model, suppressNextUiSync],)
 
   const handleSelectPersonalSession = useCallback(async (sessionId: string) => {
     setPrimaryChatPanelHidden(false)
@@ -3622,24 +3634,6 @@ function App() {
       return () => cancelAnimationFrame(id)
     }
   }, [error])
-
-  useEffect(() => {
-    const loadApproveAllState = async () => {
-      if (!activeSessionId) {
-        setApproveAllInSession(false)
-        return
-      }
-      try {
-        const res = await fetch(`${API_URL}/api/consent/pending/${activeSessionId}/approve-all`)
-        const data = (await res.json()) as { approveAllEnabled?: boolean }
-        setApproveAllInSession(data.approveAllEnabled === true)
-      } catch {
-        setApproveAllInSession(false)
-      }
-    }
-    void loadApproveAllState()
-  }, [activeSessionId])
-
 
   const handleThemeModeChange = useCallback(async (next: ThemeMode) => {
     const previous = themeMode
@@ -4774,62 +4768,37 @@ function App() {
     setShowLoginDialog(true)
   }
 
-  const buildChatSessionUrl = useCallback((sessionId: string, projectId: string | null) => {
-    const url = new URL(`${window.location.origin}${window.location.pathname}`)
-    url.searchParams.set('sessionId', sessionId)
-    if (projectId) url.searchParams.set('projectId', projectId)
-    return url.toString()
-  }, [])
-
   const openNewChatSurface = useCallback(
     async (target: 'tab' | 'window') => {
-      const previousProjectId = activeProjectId
-      const previousSessionId = activeSessionId
-      // Create the new chat in the active project (if any) rather than always
-      // as a personal chat.
-      const session = await createSession()
-      if (!session) return
+      const url = new URL(appViewToPath('chat'), window.location.origin)
+      url.searchParams.set('draft', '1')
+      if (activeProjectId) url.searchParams.set('projectId', activeProjectId)
 
-      const url = buildChatSessionUrl(session.id, session.projectId ?? null)
-      const title = session.name && session.name !== 'New Chat' ? session.name : 'New chat'
+      if (target === 'tab') {
+        window.open(url.toString(), '_blank', 'noopener,noreferrer')
+        return
+      }
 
-      let opened = false
-      if (target === 'window') {
-        try {
-          if (window.jaitDesktop?.openProjectWindow) {
-            const result = await window.jaitDesktop.openProjectWindow({
-              url,
-              title,
-            })
-            opened = Boolean(result?.ok)
-          }
-        } catch {
-          opened = false
-        }
-        if (!opened) {
-          const popup = window.open(url, `jait-chat-${session.id}`, 'popup=yes,width=960,height=860,resizable=yes,scrollbars=yes')
-          opened = Boolean(popup)
-          popup?.focus?.()
-        }
+      try {
+        const result = await window.jaitDesktop?.openProjectWindow({ url: url.toString(), title: 'New chat' })
+        if (result?.ok) return
+      } catch {
+        // Fall back to a browser popup if the desktop bridge fails.
+      }
+      const popup = window.open(url.toString(), '_blank', 'popup=yes,width=960,height=860,resizable=yes,scrollbars=yes')
+      if (popup) {
+        popup.opener = null
+        popup.focus()
       } else {
-        const popup = window.open(url, '_blank', 'noopener,noreferrer')
-        opened = Boolean(popup)
+        toast.error('Failed to open chat window')
       }
-
-      if (previousSessionId) {
-        switchSession(previousProjectId, previousSessionId)
-      }
-      if (!opened) toast.error(target === 'window' ? 'Failed to open chat window' : 'Failed to open chat tab')
     },
-    [activeProjectId, activeSessionId, buildChatSessionUrl, createSession, switchSession],
+    [activeProjectId],
   )
 
   const handleStartNewChat = useCallback(() => {
-    // Keep the current transcript mounted until the session exists. Clearing it
-    // first makes the workspace jump old transcript -> empty landing -> loading
-    // transcript -> empty landing while the create request is in flight.
-    void createSession()
-  }, [createSession])
+    startChatDraft(activeProjectId)
+  }, [activeProjectId, startChatDraft])
 
   const forkInProgress = useRef(false)
   const handleForkCurrentChat = useCallback(async () => {
@@ -4845,7 +4814,7 @@ function App() {
   }, [activeSessionId, forkSession, switchSession])
 
   const handleNewChatInProject = useCallback((projectId: string) => {
-    return handleSwitchProject(projectId, undefined, true, { createChat: true })
+    return handleSwitchProject(projectId, undefined, true, { draftChat: true })
   }, [handleSwitchProject])
 
   const handleStartNewChatInTab = useCallback(() => {
@@ -4882,18 +4851,6 @@ function App() {
     if (restored) await fetchProjects()
     return restored
   }
-
-  const handleClearApproveAll = useCallback(async () => {
-    if (!activeSessionId) return
-    try {
-      await fetch(`${API_URL}/api/consent/pending/${activeSessionId}/approve-all`, {
-        method: 'DELETE',
-      })
-      setApproveAllInSession(false)
-    } catch {
-      // keep current state on failure
-    }
-  }, [activeSessionId])
 
   // ── Push-to-talk voice recording ───────────────────────────────
   const { voiceRecording, voiceTranscribing, voiceLevels, handleVoiceInput, stopRecordingAndTranscribe } = useVoiceRecording({
@@ -5038,9 +4995,11 @@ function App() {
       }
       // Navigation while loading a project must not move a different chat.
       if (activeSessionIdRef.current !== sourceSessionId) return false
-      const changed = sourceSessionId
-        ? await moveSession(sourceSessionId, projectId)
-        : await createSession(projectId)
+      if (!sourceSessionId) {
+        startChatDraft(projectId)
+        return true
+      }
+      const changed = await moveSession(sourceSessionId, projectId)
       if (!changed) toast.error('Could not change the chat context. Please try again.')
       return Boolean(changed)
     } finally {
@@ -5172,7 +5131,6 @@ function App() {
           activeSessionId={activeSessionId}
           provider={chatProvider}
           model={cliModel}
-          approveAllInSession={approveAllInSession}
           compact={compactDeveloperComposer}
           disableSendTargetSelector={developerChatUiState.disableSendTargetSelector}
           remainingPrompts={remainingPrompts}
@@ -5184,7 +5142,6 @@ function App() {
           threadRepoPickerDisabled={automation.creating}
           getRuntimeInfo={automation.getRuntimeInfoForRepository}
           onAddRepository={handleFolderPickerOpen}
-          onClearApproveAll={handleClearApproveAll}
           onSendTargetChange={setSendTarget}
           onStartNewChat={handleStartNewChat}
           onForkCurrentChat={activeSessionId ? handleForkCurrentChat : undefined}
@@ -5201,7 +5158,6 @@ function App() {
       activeSessionId,
       chatProvider,
       cliModel,
-      approveAllInSession,
       compactDeveloperComposer,
       developerChatUiState.disableSendTargetSelector,
       remainingPrompts,
@@ -5212,7 +5168,6 @@ function App() {
       threadTargetRepo,
       sendTarget,
       handleFolderPickerOpen,
-      handleClearApproveAll,
       handleStartNewChat,
       handleForkCurrentChat,
       isCapacitor,
@@ -5703,7 +5658,7 @@ function App() {
                       }}
                       onCreatePersonalSession={() => {
                         if (isMobile) setShowSidebar(false)
-                        void createSession(null)
+                        startChatDraft(null)
                       }}
                       onRemoveProject={(projectId) => {
                         void handleRemoveProject(projectId)
@@ -5954,7 +5909,9 @@ function App() {
                         onSearchFiles={handleSearchFiles}
                         onSendTargetChange={setSendTarget}
                         onSendQueuedAfterInterruptedExit={handleSendQueuedAfterInterruptedExit}
-                        onSetApproveAllInSession={setApproveAllInSession}
+                        onApproveAll={(sessionId) => {
+                          if (activeSessionIdRef.current === sessionId) handleChatProviderRuntimeModeChange('full-access')
+                        }}
                         onSteerQueuedMessage={isLoading && activeSessionId ? steerQueuedChatMessage : undefined}
                         onStopAndSteerQueuedMessage={isLoading && activeSessionId ? stopAndSteerQueuedChatMessage : undefined}
                         onStopRecording={() => {
@@ -6078,7 +6035,7 @@ function App() {
                       onNewPersonalSession={() => {
                         setCurrentView('chat')
                         setShowMobileToolbar(false)
-                        void createSession(null)
+                        startChatDraft(null)
                       }}
                       onCreateProject={handleCreateProject}
                       onCreateFolder={(parentId) => {

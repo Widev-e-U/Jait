@@ -46,6 +46,8 @@ export interface McpServerConfig {
   cwd?: string;
   /** HTTP headers sent with every request (sse/streamable-http). May hold secrets. */
   headers?: Record<string, string>;
+  /** Keep vault-provided keys on the configured HTTPS endpoint. */
+  rejectHeaderRedirects?: boolean;
   /** Whether the server is enabled (default true) */
   enabled?: boolean;
 }
@@ -116,7 +118,10 @@ function buildTransport(config: McpServerConfig) {
       }
       return new StreamableHTTPClientTransport(
         new URL(config.url),
-        config.headers ? { requestInit: { headers: config.headers } } : undefined,
+        config.headers ? { requestInit: {
+          headers: config.headers,
+          ...(config.rejectHeaderRedirects ? { redirect: "error" } : {}),
+        } } : undefined,
       );
     }
     default: {

@@ -21,7 +21,9 @@ import { attentionKey, getPersonalChatNodeId, mergeSavedProjectLayout, resolvePr
 import { shouldSyncProjectSurfaceUi } from "./surfaces/project-ui-sync.js";
 import { createToolRegistry, type ToolRegistryDeps } from "./tools/index.js";
 import { findRegisteredMcpToolName } from "./tools/mcp-tool-names.js";
-import { notifySessionsOfGatewayRestart } from "./routes/chat.js";
+import { notifySessionsOfGatewayRestart, syncActiveCliRuntimeMode } from "./routes/chat.js";
+import { resolveThreadSelectionDefaults } from "./services/thread-defaults.js";
+import { SETTINGS_UPDATE } from "./tools/settings-tools.js";
 import { createRemoteToolExecutor, resolveCallNodeTarget, resolveRemoteNodeForSession } from "./tools/remote-executor.js";
 import { SchedulerService } from "./scheduler/service.js";
 import { HookBus, registerBuiltInHooks } from "./scheduler/hooks.js";
@@ -578,12 +580,14 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   const secretInputService = new SecretInputService({
     defaultTimeoutMs: 120_000,
     onRequest: (request) => {
-      ws.broadcastAll({
-        type: "secret.requested",
+      const event = {
+        type: "secret.requested" as const,
         sessionId: request.sessionId,
         timestamp: new Date().toISOString(),
         payload: request,
-      });
+      };
+      if (request.userId) ws.broadcastToUser(request.userId, event);
+      else ws.broadcastAll(event);
       console.log(`Secret requested: ${request.title} (${request.id})`);
       sessionWaits.raise({
         key: attentionKey("question", request.id),
@@ -593,12 +597,14 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       });
     },
     onResolved: (request) => {
-      ws.broadcastAll({
-        type: "secret.resolved",
+      const event = {
+        type: "secret.resolved" as const,
         sessionId: request.sessionId,
         timestamp: new Date().toISOString(),
         payload: { id: request.id, sessionId: request.sessionId, status: request.status },
-      });
+      };
+      if (request.userId) ws.broadcastToUser(request.userId, event);
+      else ws.broadcastAll(event);
       sessionWaits.clear(attentionKey("question", request.id));
       console.log(`Secret request ${request.status}: ${request.id}`);
     },
@@ -783,9 +789,27 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     context: import("./tools/contracts.js").ToolContext,
     options?: { dryRun?: boolean; consentTimeoutMs?: number },
   ) => {
+    const ownerSessionId = context.consentSessionId ?? context.sessionId;
+    if (
+      ownerSessionId
+      && context.requestedBy !== "workflow"
+      && !(toolName === SETTINGS_UPDATE && context.requestedBy === "mcp-client")
+    ) {
+      const callerThread = threadService.getById(context.threadId ?? ownerSessionId);
+      const ownedThread = callerThread && (!context.userId || callerThread.userId === context.userId)
+        ? callerThread
+        : undefined;
+      const liveRuntimeMode =
+        (ownedThread?.runtimeMode === "full-access" || ownedThread?.runtimeMode === "supervised"
+          ? ownedThread.runtimeMode
+          : undefined)
+        ?? resolveThreadSelectionDefaults({ sessionId: ownerSessionId, sessionState }).runtimeMode;
+      if (liveRuntimeMode) {
+        context = { ...context, runtimeMode: liveRuntimeMode };
+      }
+    }
     if (context.userId) {
       // A sub-agent inherits the restrictions of the chat that spawned it.
-      const ownerSessionId = context.consentSessionId ?? context.sessionId;
       const work = readTeamWork(sessionService.getById(ownerSessionId, context.userId)?.metadata);
       const callerThread = threadService.getById(context.threadId ?? ownerSessionId);
       const agentId = callerThread?.userId === context.userId ? callerThread.personaAgentId : work?.agentId;
@@ -1195,6 +1219,8 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   const { createMcpAddServerTool, loadMcpServerConfigs } = await import("./tools/mcp-server-tools.js");
   const mcpManager = new McpManager(toolRegistry);
   toolRegistry.register(createMcpAddServerTool({ manager: mcpManager }));
+  const { createSecretFileTool } = await import("./tools/secret-file-tool.js");
+  toolRegistry.register(createSecretFileTool(secretInputService, userSecretService, userService));
   try {
     for (const cfg of await loadMcpServerConfigs()) mcpManager.addServer(cfg);
     void mcpManager.connectAll().then((conns) => {
@@ -1364,6 +1390,9 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   ws.onUIStateUpdate = (sid, key, value, clientId) => {
     try {
       sessionState.set(sid, { [key]: value });
+      if (key === "chat.providerRuntimeMode" && (value === "full-access" || value === "supervised")) {
+        syncActiveCliRuntimeMode(sid, value);
+      }
       if (key === "project.layout" || key === "project.panel") {
         const session = sessionService.getById(sid);
         if (session?.projectId) {

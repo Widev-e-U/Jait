@@ -11,6 +11,7 @@ export interface SecretInputRequest {
   rememberable?: boolean
   rememberLabel?: string
   secretType?: string
+  savedSecretId?: string
   secretKey?: string
   expiresAt: string
   status: 'pending' | 'submitted' | 'cancelled' | 'timeout'

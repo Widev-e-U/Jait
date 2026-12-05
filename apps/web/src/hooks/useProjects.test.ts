@@ -43,6 +43,8 @@ describe('isLocalProjectDraft', () => {
     expect(isLocalProjectDraft('project-a', 'project-a', 'chat-1')).toBe(false)
     expect(isLocalProjectDraft('project-a', 'project-b', null)).toBe(false)
     expect(isLocalProjectDraft(null, 'project-a', null)).toBe(false)
+    expect(isLocalProjectDraft(null, null, null)).toBe(true)
+    expect(isLocalProjectDraft(undefined, null, null)).toBe(false)
   })
 })
 
