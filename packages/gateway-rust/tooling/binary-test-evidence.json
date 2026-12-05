@@ -5559,6 +5559,15 @@
       ]
     },
     {
+      "name": "telegramLongPolling",
+      "tests": [
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        }
+      ]
+    },
+    {
       "name": "diskJanitor",
       "tests": [
         {

@@ -583,6 +583,8 @@ const composedServices = new Map([
   // main.rs runs PrimaryLink::run beside the gateway when JAIT_PRIMARY_GATEWAY is set.
   ['primaryLink', 'main.rs'],
   ['diskJanitor', 'runtime/application.rs'],
+  // The composed channel host starts and stops the Telegram connector's polling task.
+  ['telegramLongPolling', 'integrations/telegram.rs'],
   ['browserDevtoolsGrantCleanup', 'runtime/application.rs'],
   ['terminalReaper', 'runtime/application.rs'],
   ['browserReaper', 'runtime/application.rs'],

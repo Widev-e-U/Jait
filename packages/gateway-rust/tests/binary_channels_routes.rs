@@ -1,6 +1,10 @@
 //! Black-box HTTP tests for all 7 `/api/channels/*` routes through the composed `jait-gateway` binary.
 
-use axum::{Json, Router, extract::Path, routing::any};
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    routing::any,
+};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -9,7 +13,7 @@ use std::{
     sync::mpsc,
     time::Duration,
 };
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::mpsc as async_mpsc};
 
 struct Gateway {
     child: Child,
@@ -93,7 +97,11 @@ async fn sign_in(client: &reqwest::Client, base: &str, username: &str, password:
     body["access_token"].as_str().unwrap().to_owned()
 }
 
-async fn mock_telegram_handler(Path((_bot, method)): Path<(String, String)>) -> Json<Value> {
+async fn mock_telegram_handler(
+    State(polls): State<async_mpsc::Sender<Value>>,
+    Path((_bot, method)): Path<(String, String)>,
+    body: Option<Json<Value>>,
+) -> Json<Value> {
     match method.as_str() {
         "getMe" => Json(json!({
             "ok": true,
@@ -106,21 +114,31 @@ async fn mock_telegram_handler(Path((_bot, method)): Path<(String, String)>) -> 
         })),
         "setMyCommands" => Json(json!({ "ok": true, "result": true })),
         "getUpdates" => {
+            let Json(body) = body.expect("poll request has a JSON body");
+            let updates = if body["offset"] == 0 {
+                json!([{ "update_id": 42 }])
+            } else {
+                json!([])
+            };
+            let _ = polls.try_send(body);
             tokio::time::sleep(Duration::from_millis(120)).await;
-            Json(json!({ "ok": true, "result": [] }))
+            Json(json!({ "ok": true, "result": updates }))
         }
         _ => Json(json!({ "ok": true, "result": true })),
     }
 }
 
-async fn spawn_mock_telegram() -> String {
+async fn spawn_mock_telegram() -> (String, async_mpsc::Receiver<Value>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let app = Router::new().route("/{bot}/{method}", any(mock_telegram_handler));
+    let (polls, responses) = async_mpsc::channel(8);
+    let app = Router::new()
+        .route("/{bot}/{method}", any(mock_telegram_handler))
+        .with_state(polls);
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    format!("http://{addr}")
+    (format!("http://{addr}"), responses)
 }
 
 fn assert_pairing_link(link: &str) {
@@ -136,7 +154,7 @@ fn assert_pairing_link(link: &str) {
 
 #[tokio::test]
 async fn channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary() {
-    let telegram_base = spawn_mock_telegram().await;
+    let (telegram_base, mut polls) = spawn_mock_telegram().await;
     let gw = Gateway::spawn(&telegram_base);
     let http = client();
 
@@ -220,6 +238,19 @@ async fn channel_routes_configure_start_pair_status_and_stop_telegram_through_th
     assert_pairing_link(&first_link);
     assert!(started["expiresAt"].as_str().is_some());
 
+    for offset in [0, 43] {
+        let request = tokio::time::timeout(Duration::from_secs(5), polls.recv())
+            .await
+            .expect("gateway should make a getUpdates request")
+            .expect("Telegram fixture should still be running");
+        assert_eq!(request["offset"], offset);
+        assert!(request["timeout"].as_u64().unwrap() > 0);
+        assert_eq!(
+            request["allowed_updates"],
+            json!(["message", "callback_query"])
+        );
+    }
+
     // 5. GET /api/channels/:id/status — reflects live status, link, and redacted persisted config.
     let res = http
         .get(format!("{}/api/channels/telegram/status", gw.base))
@@ -274,4 +305,11 @@ async fn channel_routes_configure_start_pair_status_and_stop_telegram_through_th
     assert_eq!(stopped["status"], json!("stopped"));
     assert_eq!(stopped["config"]["enabled"], json!(false));
     assert_eq!(stopped["config"]["tokenSet"], json!(true));
+    while polls.try_recv().is_ok() {}
+    assert!(
+        tokio::time::timeout(Duration::from_millis(400), polls.recv())
+            .await
+            .is_err(),
+        "getUpdates should stop after the channel is stopped"
+    );
 }
