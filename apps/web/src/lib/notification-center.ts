@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
+export type NotificationSource = 'agent' | 'messenger' | 'system'
+
 /** An unread notification. Reading or viewing it removes the entry from the list. */
 export interface NotificationEntry {
   id: string
@@ -8,6 +10,9 @@ export interface NotificationEntry {
   level: 'info' | 'success' | 'warning' | 'error'
   link?: string
   markReadLink?: string
+  kind?: 'completion' | 'attention'
+  source?: NotificationSource
+  agentName?: string
   createdAt: number
 }
 
