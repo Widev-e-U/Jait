@@ -12,9 +12,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "mounted-fail-closed": 40,
   "mounted-incomplete": 13,
   "nativeRouteReferencePct": 83,
-  "nativeTested": 535,
+  "nativeTested": 536,
   "nativeTestedDenominator": 654,
-  "nativeTestedPct": 81.8,
+  "nativeTestedPct": 81.96,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -27,7 +27,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "clientNonLiteralRequestCalls": 89,
   "clientReviewedRequestSites": 74,
   "backgroundServices": 34,
-  "backgroundServicesMissing": 13,
+  "backgroundServicesMissing": 12,
   "httpRustStatus": {
     "native-tested": 391,
     "native-untested": 0,
@@ -39,9 +39,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 26
   },
   "serviceRustStatus": {
-    "native-tested": 21,
+    "native-tested": 22,
     "native-untested": 0,
-    "missing": 13
+    "missing": 12
   }
 }
 ```
@@ -556,7 +556,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `orchestratorWorktreeSweep` (service) — native-tested; Rust keyword hint absent; Node: services/orchestration/orchestrator.ts:832 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `orchestratorLeaseHeartbeat` (service) — native-tested; Rust keyword hint absent; Node: services/orchestration/orchestrator.ts:907 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `providerUpdateChecks` (service) — missing; Rust keyword hint present; Node: services/provider-updates.ts:93 setInterval
-- `telegramLongPolling` (service) — missing; Rust keyword hint present; Node: channels/telegram/connector.ts:453 for (!signal.aborted), channels/telegram/connector.ts:726 while (!signal.aborted)
+- `telegramLongPolling` (service) — native-tested; Rust keyword hint present; Node: channels/telegram/connector.ts:453 for (!signal.aborted), channels/telegram/connector.ts:726 while (!signal.aborted); Rust: integrations/telegram.rs; tests: tests/binary_channels_routes.rs::channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary
 - `browserSandboxBootCleanup` (boot-task) — native-tested; Rust keyword hint absent; Node: index.ts:1619 browserSandboxManager.cleanupBrowserSandboxes; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `teamsWebhookListener` (service) — missing; Rust keyword hint present; Node: channels/msteams/connector.ts:371 server.listen
 - `whatsappConnection` (service) — missing; Rust keyword hint present; Node: channels/whatsapp/connector.ts:169 this.buildSocket

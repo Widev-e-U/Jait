@@ -7,7 +7,10 @@ use crate::{
     text::js_trim,
     time::{Clock, default_clock},
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use futures_util::{StreamExt, future::BoxFuture};
 use serde_json::{Value, json};
 use std::{
@@ -218,6 +221,11 @@ pub fn sanitize_return_url(raw: Option<&str>) -> Option<String> {
 }
 pub fn bot_father_setup_link() -> String {
     "https://t.me/BotFather?text=%2Fnewbot".into()
+}
+pub(crate) fn bot_father_setup_qr() -> String {
+    // The setup link is fixed, so the precomputed PNG works offline for every user.
+    let png = include_bytes!("telegram-botfather-setup.png");
+    format!("data:image/png;base64,{}", STANDARD.encode(png))
 }
 pub fn suggest_bot_username(seed: &str) -> String {
     format!("jait_{seed}_bot")
@@ -558,7 +566,7 @@ impl TelegramConnector {
                 .ok()
                 .and_then(Result::ok)
         } else {
-            None
+            Some(bot_father_setup_qr())
         };
         build_setup_guide(link, qr)
     }

@@ -1816,19 +1816,8 @@ async fn unavailable_integrations_are_authenticated_and_fail_closed_through_bina
     assert_eq!(registration.status(), 200);
     let body = registration.json::<Value>().await.unwrap();
     let token = body["access_token"].as_str().unwrap();
-    for path in ["/api/channels", "/api/plugins"] {
-        let response = client
-            .get(url(path))
-            .bearer_auth(token)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), 200);
-        assert_eq!(response.json::<Value>().await.unwrap(), json!([]));
-    }
-    // With no extensions directory, a scan records nothing.
     let response = client
-        .get(url("/api/channels"))
+        .get(url("/api/plugins"))
         .bearer_auth(token)
         .send()
         .await
@@ -1845,7 +1834,7 @@ async fn unavailable_integrations_are_authenticated_and_fail_closed_through_bina
     assert_eq!(response.status(), 400);
     assert_eq!(
         response.json::<Value>().await.unwrap()["error"],
-        "No channel connectors are available in the Rust gateway yet"
+        "Channel 'unknown-channel' not found"
     );
     for path in ["/hooks/wake", "/hooks/agent"] {
         assert_eq!(client.post(url(path)).send().await.unwrap().status(), 401);

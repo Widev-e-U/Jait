@@ -4,11 +4,10 @@
 use crate::{
     integrations::{
         channel_contracts::ChannelPairOptions,
-        telegram::{bot_father_setup_link, build_setup_guide},
+        telegram::{bot_father_setup_link, bot_father_setup_qr, build_setup_guide},
     },
     routes::channels::{ChannelError, ChannelFields, ChannelHost, ChannelRecord, ChannelResult},
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 
@@ -41,11 +40,7 @@ impl ChannelHost for NoConnectors {
             if id != "telegram" {
                 return Ok(None);
             }
-            // Generated from bot_father_setup_link with the TypeScript encoder
-            // (qrcode, 512px, margin 2). The deep link is the same for every user.
-            let png = include_bytes!("../integrations/telegram-botfather-setup.png");
-            let qr = format!("data:image/png;base64,{}", STANDARD.encode(png));
-            let guide = build_setup_guide(bot_father_setup_link(), Some(qr))
+            let guide = build_setup_guide(bot_father_setup_link(), Some(bot_father_setup_qr()))
                 .map_err(|error| ChannelError::Message(error.to_string()))?;
             serde_json::to_value(guide)
                 .map(Some)

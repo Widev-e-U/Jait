@@ -6,9 +6,9 @@
     "mounted-fail-closed": 40,
     "mounted-incomplete": 13,
     "nativeRouteReferencePct": 83,
-    "nativeTested": 535,
+    "nativeTested": 536,
     "nativeTestedDenominator": 654,
-    "nativeTestedPct": 81.8,
+    "nativeTestedPct": 81.96,
     "wsTotal": 149,
     "wsUpgrades": 6,
     "wsInbound": 46,
@@ -21,7 +21,7 @@
     "clientNonLiteralRequestCalls": 89,
     "clientReviewedRequestSites": 74,
     "backgroundServices": 34,
-    "backgroundServicesMissing": 13,
+    "backgroundServicesMissing": 12,
     "httpRustStatus": {
       "native-tested": 391,
       "native-untested": 0,
@@ -33,9 +33,9 @@
       "missing": 26
     },
     "serviceRustStatus": {
-      "native-tested": 21,
+      "native-tested": 22,
       "native-untested": 0,
-      "missing": 13
+      "missing": 12
     }
   },
   "http": [
@@ -10282,9 +10282,15 @@
         "channels/telegram/connector.ts:726 while (!signal.aborted)"
       ],
       "rustKeywordHint": true,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "integrations/telegram.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "browserSandboxBootCleanup",
