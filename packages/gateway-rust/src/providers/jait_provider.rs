@@ -277,7 +277,7 @@ use crate::{
     providers::{
         contracts::{ProviderAuthStatus, ProviderFuture},
         openai_stream::{EventSink, OpenAiHttp},
-        provider_auth::NO_PROVIDER_AUTH,
+        provider_auth::{AuthResult, NO_PROVIDER_AUTH, unsupported_login, unsupported_logout},
         registry::ProviderAdapter,
     },
     runtime::{
@@ -707,6 +707,8 @@ impl Drop for ActiveTurn {
         }
     }
 }
+const AUTH_DETAIL: &str = "Jait uses API keys configured in Jait settings rather than a CLI login.";
+
 impl ProviderAdapter for JaitProvider {
     fn id(&self) -> &str {
         "jait"
@@ -719,12 +721,21 @@ impl ProviderAdapter for JaitProvider {
             Ok(ProviderAuthStatus {
                 capabilities: NO_PROVIDER_AUTH,
                 authenticated: None,
-                detail: Some(
-                    "Jait uses API keys configured in Jait settings rather than a CLI login."
-                        .into(),
-                ),
+                detail: Some(AUTH_DETAIL.into()),
                 username: None,
             })
+        }))
+    }
+
+    fn auth_login(&self) -> Option<ProviderFuture<'_, AuthResult>> {
+        Some(Box::pin(async {
+            Ok(unsupported_login(self.id(), AUTH_DETAIL))
+        }))
+    }
+
+    fn auth_logout(&self) -> Option<ProviderFuture<'_, AuthResult>> {
+        Some(Box::pin(async {
+            Ok(unsupported_logout(self.id(), AUTH_DETAIL))
         }))
     }
 

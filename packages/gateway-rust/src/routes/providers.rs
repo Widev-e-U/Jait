@@ -42,7 +42,7 @@
 //! Every outbound value passes through [`redact_value`]; every log line must go
 //! through [`redact_text`]. Tokens, API keys, cookies and OAuth codes never
 //! appear in a response or a log record.
-use crate::providers::contracts::ProviderAuthStatus;
+use crate::providers::{contracts::ProviderAuthStatus, provider_auth::AuthResult};
 use crate::routes::auth::{self, AuthState};
 use crate::services::jait_models::{JaitBackend, normalize_jait_backend_base_url};
 use crate::services::subscription_usage_fetchers::normalize_ollama_session;
@@ -214,47 +214,6 @@ pub trait ProviderDirectory: Send + Sync {
     }
 }
 
-/// Outcome of a login/logout attempt; mirrors TS `AuthResult`
-/// (`{ ok, status, message?, ... }`).
-#[derive(Debug, Clone)]
-pub struct AuthOutcome {
-    pub ok: bool,
-    /// TS `result.status`, e.g. `"unsupported"`, `"pending"`, `"success"`.
-    pub status: String,
-    pub payload: Value,
-}
-
-impl AuthOutcome {
-    pub fn unsupported(provider: &str, capability: &str, message: &str) -> Self {
-        Self {
-            ok: false,
-            status: "unsupported".into(),
-            payload: json!({
-                "ok": false,
-                "status": "unsupported",
-                "provider": provider,
-                "capability": capability,
-                "message": message,
-            }),
-        }
-    }
-
-    /// Maps TS `if (!result.ok && result.status === "unsupported") 501; if
-    /// (!result.ok) 500; return result`.
-    fn into_response(self) -> Response {
-        let payload = redact_value(&self.payload);
-        if self.ok {
-            return auth::response(200, payload);
-        }
-        let status = if self.status == "unsupported" {
-            501
-        } else {
-            500
-        };
-        auth::response(status, payload)
-    }
-}
-
 /// TS `providerRegistry` + `resolveProvider(id, userId)` and the optional
 /// adapter methods (`getAuthStatus`, `startLogin`, `sendLoginInput`, `logout`,
 /// `listModels`, `resetModels`).
@@ -282,30 +241,24 @@ pub trait ProviderRuntime: Send + Sync {
         Box::pin(async { Ok(None) })
     }
     /// TS `provider.startLogin()`.
-    fn start_login(&self, id: &str, user: &str) -> BoxFuture<'static, AuthOutcome> {
-        let (id, _user) = (id.to_string(), user.to_string());
-        Box::pin(async move {
-            AuthOutcome::unsupported(
-                &id,
-                "login",
-                &format!("Provider {id} does not support login"),
-            )
-        })
+    fn start_login(
+        &self,
+        _id: &str,
+        _user: &str,
+    ) -> BoxFuture<'static, Result<Option<AuthResult>, String>> {
+        Box::pin(async { Ok(None) })
     }
     /// TS `provider.sendLoginInput(code)`.
     fn send_login_input(&self, _id: &str, _user: &str, _code: &str) -> bool {
         false
     }
     /// TS `provider.logout()`.
-    fn logout(&self, id: &str, user: &str) -> BoxFuture<'static, AuthOutcome> {
-        let (id, _user) = (id.to_string(), user.to_string());
-        Box::pin(async move {
-            AuthOutcome::unsupported(
-                &id,
-                "logout",
-                &format!("Provider {id} does not support logout"),
-            )
-        })
+    fn logout(
+        &self,
+        _id: &str,
+        _user: &str,
+    ) -> BoxFuture<'static, Result<Option<AuthResult>, String>> {
+        Box::pin(async { Ok(None) })
     }
     /// TS `provider.update(body)` from `POST /api/providers/:id/update`.
     fn update_config(
@@ -1228,9 +1181,9 @@ async fn auth_login(
         Err(response) => return response,
     };
     if runtime.info(&id, &user.id).is_none() {
-        return fail(404, "Unknown provider");
+        return fail(404, format!("Unknown provider: {id}"));
     }
-    runtime.start_login(&id, &user.id).await.into_response()
+    auth_command_response(runtime.start_login(&id, &user.id).await, &id, "login")
 }
 
 async fn auth_login_input(
@@ -1280,14 +1233,34 @@ async fn auth_logout(
         Err(response) => return response,
     };
     if runtime.info(&id, &user.id).is_none() {
-        return fail(404, "Unknown provider");
+        return fail(404, format!("Unknown provider: {id}"));
     }
-    let outcome = runtime.logout(&id, &user.id).await;
-    if outcome.ok {
-        // TS invalidates the catalogue so the next listing re-authenticates.
+    let result = runtime.logout(&id, &user.id).await;
+    if matches!(&result, Ok(Some(outcome)) if outcome.ok) {
         runtime.reset_models(&user.id);
     }
-    outcome.into_response()
+    auth_command_response(result, &id, "logout")
+}
+
+fn auth_command_response(
+    result: Result<Option<AuthResult>, String>,
+    id: &str,
+    operation: &str,
+) -> Response {
+    match result {
+        Ok(Some(result)) => {
+            let status = if result.ok {
+                200
+            } else if result.status == "unsupported" {
+                501
+            } else {
+                500
+            };
+            auth::response(status, redact_value(&json!(result)))
+        }
+        Ok(None) => fail(501, format!("Provider {id} does not support {operation}")),
+        Err(_) => fail(500, format!("Provider {operation} failed")),
+    }
 }
 
 /// TS `(request.body as Record<string, unknown> | undefined) ?? {}`.

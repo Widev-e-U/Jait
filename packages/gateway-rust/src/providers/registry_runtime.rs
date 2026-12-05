@@ -1,6 +1,7 @@
 //! `ProviderRuntime` view over the real provider registry and user model settings.
 use super::{
-    contracts::ProviderAuthStatus, model_fetchers::ModelFetchers, registry::ProviderRegistry,
+    contracts::ProviderAuthStatus, model_fetchers::ModelFetchers, provider_auth::AuthResult,
+    registry::ProviderRegistry,
 };
 use crate::{
     routes::providers::{ProviderRuntime, SettingsStore},
@@ -78,6 +79,35 @@ impl ProviderRuntime for RegistryRuntime {
                 return Ok(None);
             };
             status.await.map(Some)
+        })
+    }
+    fn start_login(
+        &self,
+        id: &str,
+        user: &str,
+    ) -> BoxFuture<'static, Result<Option<AuthResult>, String>> {
+        let provider = self.registry.get_for_user(id, user);
+        Box::pin(async move {
+            match provider.as_ref().and_then(|provider| provider.auth_login()) {
+                Some(result) => result.await.map(Some),
+                None => Ok(None),
+            }
+        })
+    }
+    fn logout(
+        &self,
+        id: &str,
+        user: &str,
+    ) -> BoxFuture<'static, Result<Option<AuthResult>, String>> {
+        let provider = self.registry.get_for_user(id, user);
+        Box::pin(async move {
+            match provider
+                .as_ref()
+                .and_then(|provider| provider.auth_logout())
+            {
+                Some(result) => result.await.map(Some),
+                None => Ok(None),
+            }
         })
     }
     fn reset_models(&self, _user: &str) {

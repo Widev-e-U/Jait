@@ -10,7 +10,7 @@ use tokio::process::Command;
 use super::{
     acp_provider::{AcpProvider, AcpProviderConfig, STRIPPED_ENV_VARS, build_child_env},
     contracts::{ProviderAuthStatus, ProviderFuture},
-    provider_auth::NO_PROVIDER_AUTH,
+    provider_auth::{AuthResult, NO_PROVIDER_AUTH, unsupported_login, unsupported_logout},
     registry::{ProviderAdapter, ProviderRegistry},
 };
 
@@ -163,6 +163,8 @@ impl AcpAdapter {
     }
 }
 
+const AUTH_DETAIL: &str = "Auth is managed by the ACP agent.";
+
 impl ProviderAdapter for AcpAdapter {
     fn id(&self) -> &str {
         &self.provider.config.id
@@ -180,9 +182,27 @@ impl ProviderAdapter for AcpAdapter {
             Ok(ProviderAuthStatus {
                 capabilities: NO_PROVIDER_AUTH,
                 authenticated: None,
-                detail: Some("Auth is managed by the ACP agent.".into()),
+                detail: Some(AUTH_DETAIL.into()),
                 username: None,
             })
+        }))
+    }
+
+    fn auth_login(&self) -> Option<ProviderFuture<'_, AuthResult>> {
+        if self.auth_enabled {
+            return None;
+        }
+        Some(Box::pin(async {
+            Ok(unsupported_login(self.id(), AUTH_DETAIL))
+        }))
+    }
+
+    fn auth_logout(&self) -> Option<ProviderFuture<'_, AuthResult>> {
+        if self.auth_enabled {
+            return None;
+        }
+        Some(Box::pin(async {
+            Ok(unsupported_logout(self.id(), AUTH_DETAIL))
         }))
     }
 

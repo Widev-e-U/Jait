@@ -4,6 +4,7 @@ use super::contracts::{ProviderAuthStatus, ProviderFuture};
 use super::jait_mcp::{
     JAIT_CORE_MCP_SERVER_NAME, JAIT_DEFERRED_MCP_SERVER_NAME, OMNIROUTE_MCP_SERVER_NAME,
 };
+use super::provider_auth::AuthResult;
 use crate::text::js_trim;
 use futures_util::{future::BoxFuture, future::join_all};
 use serde_json::{Value, json};
@@ -18,6 +19,12 @@ pub trait ProviderAdapter: Send + Sync {
     }
     fn info(&self) -> Value;
     fn get_auth_status(&self) -> Option<ProviderFuture<'_, ProviderAuthStatus>> {
+        None
+    }
+    fn auth_login(&self) -> Option<ProviderFuture<'_, AuthResult>> {
+        None
+    }
+    fn auth_logout(&self) -> Option<ProviderFuture<'_, AuthResult>> {
         None
     }
     fn check_availability(&self) -> BoxFuture<'static, Result<(), String>>;

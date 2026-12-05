@@ -596,6 +596,51 @@ async fn configured_acp_agent_managed_auth_status_through_the_binary() {
         assert_eq!(response.status(), expected_status, "{provider}");
         assert_eq!(response.json::<Value>().await.unwrap(), expected_body);
     }
+
+    for operation in ["login", "logout"] {
+        for (provider, detail) in [
+            ("agent-auth", "Auth is managed by the ACP agent."),
+            (
+                "jait",
+                "Jait uses API keys configured in Jait settings rather than a CLI login.",
+            ),
+        ] {
+            let response = client
+                .post(format!(
+                    "{}/api/providers/{provider}/auth/{operation}",
+                    gateway.base
+                ))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 501, "{provider} {operation}");
+            assert_eq!(
+                response.json::<Value>().await.unwrap(),
+                json!({
+                    "ok": false, "status": "unsupported", "providerId": provider, "message": detail,
+                })
+            );
+        }
+        for (provider, status, error) in [
+            (
+                "gateway-auth",
+                501,
+                format!("Provider gateway-auth does not support {operation}"),
+            ),
+            ("unknown", 404, "Unknown provider: unknown".into()),
+        ] {
+            let url = format!("{}/api/providers/{provider}/auth/{operation}", gateway.base);
+            let unauthenticated = client.post(&url).send().await.unwrap();
+            assert_eq!(unauthenticated.status(), 401);
+            let response = client.post(url).bearer_auth(token).send().await.unwrap();
+            assert_eq!(response.status(), status);
+            assert_eq!(
+                response.json::<Value>().await.unwrap(),
+                json!({"error": error})
+            );
+        }
+    }
 }
 
 #[tokio::test]
