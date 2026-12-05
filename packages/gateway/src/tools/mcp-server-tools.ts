@@ -125,11 +125,13 @@ export function createMcpAddServerTool(deps: McpAddServerDeps): ToolDefinition<M
     name: "mcp.add_server",
     displayName: "Add MCP server",
     description:
-      "Register an external MCP server with Jait and make its tools available immediately — no Settings page or " +
-      "confirmation needed. Pass `name`, `transport` (`http` or `stdio`), `url` (http) or `command` (+ optional `args`) " +
-      "(stdio), and optional `headers` (e.g. {\"Authorization\": \"Bearer …\"}). The server is saved in Jait's MCP " +
-      "configuration (re-adding the same name replaces it), connected, and its tools become available as " +
-      "`mcp.<name>.<tool>` (discover them with tools.search). Header values are stored but never echoed back.",
+      "Use this tool when asked to add, connect, or set up an external MCP server in Jait. It saves the " +
+      "configuration, attempts a live connection, and registers discovered tools without a gateway restart. " +
+      "Re-adding the same name replaces its configuration. If authentication is required, use file.write_secret " +
+      "with mcpServerId and mcpHeader for a supported HTTPS server. Keep private keys out of chat and regular tool arguments. " +
+      "A saved entry, a live connection, and a successful tool call are separate outcomes. After connecting, discover " +
+      "tools with tools.search and try a safe read-only call when available. If this session cannot invoke the tool, " +
+      "report what succeeded and that invocation is still unverified.",
     tier: "standard",
     category: "gateway",
     source: "builtin",

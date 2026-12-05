@@ -106,9 +106,15 @@ export function createSecretFileTool(secretInput: SecretInputService, vault: Use
   return {
     name: TOOL,
     displayName: "Write a private API key to a file",
-    description: "Ask the user to enter an API key privately or approve a saved API key from Memory → Secrets, then write it without exposing its value. Never ask for the key in chat or read back the destination. Use a project path with a JSON pointer, an existing unique text marker, or no selector for a new key-only file. For an existing Jait MCP server, use mcpServerId and mcpHeader instead of path. Jait reloads that MCP configuration on gateway restart.",
+    description:
+      "Ask the user to enter an API key privately or approve a saved API key from Memory → Secrets, then write it " +
+      "without exposing its value. Never ask for the key in chat or read back the destination. For an existing Jait " +
+      "HTTPS MCP server that needs authentication, pass mcpServerId and mcpHeader. A successful write means the " +
+      "credential was saved. The running gateway loads this file on restart, which interrupts active work. Get the " +
+      "user's authorization before restarting, then verify the connection and try a safe read-only tool call. " +
+      "For a project file, use a JSON pointer, an existing unique text marker, or no selector for a new key-only file.",
     tier: "standard", category: "filesystem", source: "builtin", risk: "high", defaultConsentLevel: "dangerous",
-    discovery: { aliases: ["vault", "save API key to file", "secure secret input"], capabilities: ["privately enter or use a saved API key to update a file"] },
+    discovery: { aliases: ["vault", "save API key to file", "secure secret input", "configure MCP API key", "authenticate MCP server"], capabilities: ["privately enter or use a saved API key to update a file"] },
     parameters: { type: "object", required: ["vaultKey"], properties: {
       vaultKey: { type: "string", description: "Non-secret name for the key in Memory, such as artificialanalysis." },
       path: { type: "string", description: "Destination inside the active gateway-local project." },
