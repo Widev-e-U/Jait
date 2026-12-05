@@ -7,14 +7,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 471,
-  "native-tested": 391,
+  "native-tested": 392,
   "missing": 27,
-  "mounted-fail-closed": 40,
+  "mounted-fail-closed": 39,
   "mounted-incomplete": 13,
-  "nativeRouteReferencePct": 83,
-  "nativeTested": 536,
+  "nativeRouteReferencePct": 83.2,
+  "nativeTested": 537,
   "nativeTestedDenominator": 654,
-  "nativeTestedPct": 81.96,
+  "nativeTestedPct": 82.11,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -29,9 +29,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 12,
   "httpRustStatus": {
-    "native-tested": 391,
+    "native-tested": 392,
     "native-untested": 0,
-    "missing": 80
+    "missing": 79
   },
   "wsRustStatus": {
     "native-tested": 123,
@@ -191,7 +191,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/provider-usage` | native-tested | native-tested | `tests/binary_providers_routes.rs::provider_routes_through_the_binary` | routes/providers.ts |
 | GET | `/api/provider-usage/summary` | native-tested | native-tested | `tests/binary_providers_routes.rs::provider_routes_through_the_binary` | routes/providers.ts |
 | GET | `/api/providers` | native-tested | native-tested | `tests/binary_providers_routes.rs::provider_routes_through_the_binary` | routes/providers.ts |
-| GET | `/api/providers/:id/auth/status` | missing | mounted-fail-closed |  | routes/providers.ts |
+| GET | `/api/providers/:id/auth/status` | native-tested | native-tested | `tests/binary_providers_routes.rs::provider_routes_through_the_binary`, `tests/binary_providers_routes.rs::configured_acp_agent_managed_auth_status_through_the_binary` | routes/providers.ts |
 | GET | `/api/providers/:id/models` | native-tested | native-tested | `tests/binary_providers_routes.rs::builtin_provider_models_and_reset_through_the_binary` | routes/providers.ts |
 | GET | `/api/reminders` | native-tested | native-tested | `tests/binary_reminders.rs::engine_memories_are_listed_and_forgotten_through_the_binary` | routes/reminders.ts |
 | GET | `/api/reminders/export.md` | native-tested | native-tested | `tests/binary_reminders.rs::reminders_are_isolated_by_owner_through_the_binary` | routes/reminders.ts |

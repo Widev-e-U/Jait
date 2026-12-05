@@ -305,9 +305,9 @@ const FAIL_CLOSED_ROUTES = new Set([
   // The composed provider directory has no account launcher (FailClosedFactory.build) or process quiescence, so
   // an account is never created, deleted or connected to OpenCode Go (no connect_opencode_go on the directory).
   'POST /api/provider-accounts', 'DELETE /api/provider-accounts/{}', 'POST /api/provider-accounts/{}/opencode-go',
-  // The composed provider runtime (RegistryRuntime) implements list, info and models only: login, logout, auth
-  // status and config update keep their unsupported defaults (501/400/503), so no sign-in flow works natively.
-  'GET /api/providers/{}/auth/status', 'POST /api/providers/{}/auth/login', 'POST /api/providers/{}/auth/login/input',
+  // Auth status is native (ACP initialize probe plus provider CLI status). Sign-in, sign-out and config
+  // update for gateway-managed ACP auth still return 501, so no sign-in flow works natively.
+  'POST /api/providers/{}/auth/login', 'POST /api/providers/{}/auth/login/input',
   'POST /api/providers/{}/auth/logout', 'POST /api/providers/{}/update',
   // Screen-share state and signaling are relayed through the socket hub, but server-side capture and
   // recording have no native media host (runtime/channels_mount.rs screen_share_routes).

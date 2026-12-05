@@ -864,7 +864,19 @@ impl Application {
         let acp_definitions = crate::providers::acp_adapter::definitions_from_env(
             std::env::var("JAIT_ACP_PROVIDERS").ok().as_deref(),
         );
-        crate::providers::acp_adapter::register_all(&provider_registry, acp_definitions.clone());
+        // Bounded capacity for provider CLI auth-status commands (`codex login status`, ...).
+        let auth_commands = crate::providers::provider_auth::AuthCommandPool::new(
+            NonZeroU16::new(4).unwrap(),
+            std::env::vars().map(|(k, v)| (k, Some(v))).collect(),
+            std::env::var_os("HOME")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_default(),
+        );
+        crate::providers::acp_adapter::register_all(
+            &provider_registry,
+            acp_definitions.clone(),
+            Some(&auth_commands),
+        );
         // The native agent loop is always available, as in the Node gateway.
         provider_registry.register(Arc::new(
             crate::providers::jait_provider::JaitProvider::new(NonZeroU16::new(8).unwrap(), 1024)?,
