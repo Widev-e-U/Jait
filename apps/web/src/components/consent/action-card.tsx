@@ -203,10 +203,16 @@ export function useConsentQueue(sessionId?: string | null) {
     }
   }, [])
 
-  const approvePendingForRequest = useCallback(async (requestId: string) => {
+  const approvePendingForRequest = useCallback(async (requestId: string, options?: { switchToFullAccess?: boolean }) => {
     try {
       const res = await consentFetch(`${GATEWAY}/api/consent/${requestId}/approve-all`, {
         method: 'POST',
+        ...(options?.switchToFullAccess
+          ? {
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ switchToFullAccess: true }),
+            }
+          : {}),
       })
       return await reconcileBulkApproval(res, setQueue)
     } catch {

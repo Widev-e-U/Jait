@@ -28,6 +28,12 @@ export function registerConsentRoutes(
      * approvals are also listed in that chat, for the run's owner only.
      */
     originSessionOf?: (sessionId: string) => string | null;
+    /**
+     * Called before bulk-approving pending requests when the caller opted into
+     * switching the session to Full access, so subsequent tool calls in the
+     * same turn see full-access without racing the first approval resolution.
+     */
+    onSwitchToFullAccess?: (sessionId: string, userId: string) => void;
   } = {},
 ) {
   const config = options.config ?? loadConfig();
@@ -140,16 +146,22 @@ export function registerConsentRoutes(
       return reply.status(404).send({ error: "NOT_FOUND", details: "Consent request not found or already resolved" });
     }
     const sessionId = pending.sessionId;
+    const body = (request.body as Record<string, unknown> | undefined) ?? {};
+    const switchToFullAccess = body["switchToFullAccess"] === true;
+    if (switchToFullAccess) {
+      options.onSwitchToFullAccess?.(sessionId, user.id);
+    }
+    const reason = switchToFullAccess ? "consent.approve-all.full-access" : "notification.approve-all";
     const approvedRequestIds: string[] = [];
     for (const entry of consentManager.listPending(sessionId)) {
-      if (consentManager.approve(entry.id, "click", "notification.approve-all")) {
+      if (consentManager.approve(entry.id, "click", reason)) {
         approvedRequestIds.push(entry.id);
         audit.write({
           sessionId,
           actionId: uuidv7(),
           actionType: "consent.approve",
           status: "executed",
-          inputs: { requestId: entry.id, reason: "notification.approve-all", bulk: true },
+          inputs: { requestId: entry.id, reason, bulk: true },
         });
       }
     }

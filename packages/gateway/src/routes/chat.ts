@@ -1779,6 +1779,12 @@ function stopAndDeleteActiveCliSession(sessionId: string): boolean {
   return true;
 }
 
+export function syncActiveCliRuntimeMode(sessionId: string, runtimeMode: RuntimeMode): void {
+  const active = activeCliSessions.get(sessionId);
+  if (!active) return;
+  active.provider.setRuntimeMode?.(active.providerSessionId, runtimeMode);
+}
+
 function parseRuntimeMode(raw: unknown, fallback: RuntimeMode = "supervised"): RuntimeMode {
   return raw === "supervised" || raw === "full-access" ? raw : fallback;
 }
@@ -3972,7 +3978,10 @@ export function registerChatRoutes(
     const savedRuntimeMode = sessionService?.getById(sessionId, authUser.id)
       ? resolveThreadSelectionDefaults({ sessionId, sessionState: sessionStateService }).runtimeMode
       : undefined;
-    let requestRuntimeMode = parseRuntimeMode(body["runtimeMode"], savedRuntimeMode);
+    const explicitBodyRuntimeMode: RuntimeMode | undefined =
+      body["runtimeMode"] === "supervised" || body["runtimeMode"] === "full-access"
+        ? (body["runtimeMode"] as RuntimeMode)
+        : undefined;
     const parsedDisplaySegments = parseUserDisplaySegments(body["displaySegments"]);
     const attachments = parseChatAttachments(body["attachments"], parsedDisplaySegments);
     const displaySegments = [...(parsedDisplaySegments ?? (attachments.length && content ? [{ type: "text" as const, text: content }] : []))];
@@ -3984,6 +3993,12 @@ export function registerChatRoutes(
     const displaySegmentsJson = displaySegments.length ? JSON.stringify(displaySegments) : undefined;
     const isQueuedDrainRequest = body["_queuedDrain"] === true;
     const queuedMessageId = firstNonEmptyString(body["queuedMessageId"], body["_queuedMessageId"]);
+    const isQueuedMessage = isQueuedDrainRequest || !!queuedMessageId;
+    // Queued messages retain their original selection for older chats without a
+    // saved mode. An explicit chat permission change applies at execution time.
+    let requestRuntimeMode = isQueuedMessage && savedRuntimeMode
+      ? savedRuntimeMode
+      : parseRuntimeMode(explicitBodyRuntimeMode, savedRuntimeMode);
     // Internal-only: a hidden system message that starts an agent turn without a
     // visible user bubble (used to re-trigger the agent when a background
     // command finishes). Only ever set by the gateway's own app.inject calls.
@@ -4047,6 +4062,15 @@ export function registerChatRoutes(
         requestProvider = teamProfile.providerId as ProviderId;
         if (teamProfile.requiresApproval) requestRuntimeMode = "supervised";
         requestBodyModel = teamProfile.model?.trim() ?? "";
+      }
+      if (
+        sessionStateService
+        && explicitBodyRuntimeMode
+        && !systemNotification
+        && !isQueuedMessage
+        && !teamProfile?.requiresApproval
+      ) {
+        sessionStateService.set(sessionId, { "chat.providerRuntimeMode": requestRuntimeMode });
       }
       isQuestionBranch = readChatBranchKind(session.metadata) === "question";
       if (isQuestionBranch) chatMode = "ask";

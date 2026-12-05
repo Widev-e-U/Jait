@@ -102,6 +102,17 @@ describe("account settings through MCP", () => {
     const oldGrant = call("settings_update", { theme: "system" }, signed);
     consent.reject((await pending(consent)).id);
     expect(await oldGrant).toMatchObject({ result: { isError: true } });
+
+    // Switching a gateway-signed supervised session to Full access mid-turn
+    // preserves the signed settings grant and honors the live Full access mode.
+    const [, supervisedSigned] = new ProviderRegistry().buildJaitMcpServerRefs(config, undefined, {
+      userId: owner.id, sessionId: session.id, projectRoot, runtimeMode: "supervised",
+    });
+    sessionState.set(session.id, { "chat.providerRuntimeMode": "full-access" });
+    expect(await call("settings_update", { theme: "dark" }, supervisedSigned!.headers!, supervisedSigned!.url!))
+      .toMatchObject({ result: { isError: false } });
+    expect(consent.pendingCount).toBe(0);
+    expect(userService.getSettings(owner.id).theme).toBe("dark");
   });
 
   it("validates patches, preserves existing options and takes credentials through private input", async () => {

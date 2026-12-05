@@ -40,6 +40,7 @@ import type {
   ProviderSession,
   ProviderEvent,
   ProviderTurnAttachment,
+  RuntimeMode,
   StartSessionOptions,
 } from "./contracts.js";
 import { NO_PROVIDER_AUTH, unsupportedLogin, unsupportedLogout } from "./provider-auth.js";
@@ -475,6 +476,12 @@ export class JaitProvider implements CliProviderAdapter {
     state.session.status = "interrupted";
   }
 
+  setRuntimeMode(sessionId: string, mode: RuntimeMode): void {
+    const state = this.sessions.get(sessionId);
+    if (!state) return;
+    state.session.runtimeMode = mode;
+  }
+
   async respondToApproval(_sessionId: string, _requestId: string, _approved: boolean): Promise<void> {
     // Jait uses its own ConsentManager — this is a no-op
   }
@@ -612,7 +619,7 @@ export class JaitProvider implements CliProviderAdapter {
       providerId: auth?.providerId,
       model: auth?.model,
       jaitBackend: auth?.jaitBackend,
-      runtimeMode: auth?.runtimeMode,
+      runtimeMode: state?.session.runtimeMode ?? auth?.runtimeMode,
       sandboxContainerName,
       onOutputChunk,
       signal,

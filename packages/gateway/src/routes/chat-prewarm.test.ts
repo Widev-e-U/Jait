@@ -12,6 +12,8 @@ import type {
   StartSessionOptions,
 } from "../providers/contracts.js";
 import { ProviderRegistry } from "../providers/registry.js";
+import { ConsentManager } from "../security/consent-manager.js";
+import type { AuditWriter } from "../services/audit.js";
 import { signAuthToken } from "../security/http-auth.js";
 import { SessionService } from "../services/sessions.js";
 import { SessionStateService } from "../services/session-state.js";
@@ -94,7 +96,10 @@ async function harness(provider: CliProviderAdapter, name: string) {
   const user = userService.createUser(`${name}-user`, "password123");
   const session = sessionService.create({ userId: user.id, name });
   const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
+  const consentManager = new ConsentManager({ db });
   const app = await createServer(testConfig, {
+    consentManager,
+    audit: { write: vi.fn() } as unknown as AuditWriter,
     db,
     sqlite,
     providerRegistry,
@@ -107,6 +112,7 @@ async function harness(provider: CliProviderAdapter, name: string) {
     app,
     session,
     sessionState,
+    consentManager,
     headers,
     prewarm: (payload: Record<string, unknown> = {}) => app.inject({
       method: "POST",
@@ -150,6 +156,40 @@ describe("CLI provider pre-warm", () => {
       await h.close();
     }
   });
+  it("switches a supervised provider before releasing approvals and ignores the queued message's old mode", async () => {
+    const provider = Object.assign(new SlowStartProvider(), { setRuntimeMode: vi.fn() });
+    const h = await harness(provider, "bulk-approval");
+    try {
+      await h.chat({ runtimeMode: "supervised" });
+      const decision = h.consentManager.requestConsent({
+        actionId: "pending-action",
+        sessionId: h.session.id,
+        toolName: "terminal.run",
+        summary: "Run the first command",
+        risk: "medium",
+      });
+      const [pending] = h.consentManager.listPending(h.session.id);
+      const response = await h.app.inject({
+        method: "POST",
+        url: `/api/consent/${pending!.id}/approve-all`,
+        headers: h.headers,
+        payload: { switchToFullAccess: true },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(await decision).toMatchObject({ approved: true });
+      expect(h.sessionState.get(h.session.id)["chat.providerRuntimeMode"]).toBe("full-access");
+      expect(provider.setRuntimeMode).toHaveBeenCalledWith("mock-session-1", "full-access");
+
+      const queued = await h.chat({ content: "queued in Supervised", queuedMessageId: "older-queue-item", runtimeMode: "supervised" });
+      expect(queued.statusCode).toBe(200);
+      expect(provider.startSession).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "full-access" }));
+      expect(h.sessionState.get(h.session.id)["chat.providerRuntimeMode"]).toBe("full-access");
+    } finally {
+      h.consentManager.cancelAll();
+      await h.close();
+    }
+  });
+
   it("replaces an expired conversation process and restores its saved chat context", async () => {
     const provider = new SlowStartProvider();
     let alive = true;

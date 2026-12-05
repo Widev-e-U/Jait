@@ -75,7 +75,7 @@ export function ConsentQueue({ className = '', compact = false, sessionId, onApp
     const firstRequest = visibleQueue[0]
     if (!sessionId || !firstRequest || approvingAll) return
     setApprovingAll(true)
-    const ok = await approvePendingForRequest(firstRequest.id)
+    const ok = await approvePendingForRequest(firstRequest.id, { switchToFullAccess: true })
     if (ok) onApproveAll?.(sessionId)
     setApprovingAll(false)
   }

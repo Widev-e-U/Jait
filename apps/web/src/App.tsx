@@ -2443,6 +2443,13 @@ function App() {
 
   const handleChatProviderRuntimeModeChange = useCallback((runtimeMode: RuntimeMode) => {
     setChatProviderRuntimeMode(runtimeMode)
+    if (activeSessionId) {
+      // A server snapshot can leave a suppression flag when its value matches
+      // the composer. Persist explicit selections independently of that flag.
+      suppressNextUiSync('chat.providerRuntimeMode')
+      setSavedProviderRuntimeMode(runtimeMode, { immediate: true })
+      sendUIState('chat.providerRuntimeMode', runtimeMode, activeSessionId)
+    }
     if (runtimeMode !== 'supervised' || !activeSessionId) return
 
     // Clear any session bypass saved by the old Approve all control.
@@ -2452,7 +2459,7 @@ function App() {
     }).then((response) => {
       if (!response.ok) throw new Error('Could not clear previous approvals')
     }).catch(() => toast.error('Could not clear previous approvals for this chat.'))
-  }, [activeSessionId, token])
+  }, [activeSessionId, sendUIState, setSavedProviderRuntimeMode, suppressNextUiSync, token])
 
   const handleChatReasoningEffortChange = useCallback((reasoningEffort: SessionReasoningEffort | null) => {
     setChatReasoningEffort(reasoningEffort)
