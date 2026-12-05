@@ -1,5 +1,5 @@
 //! Registry-facing view of ACP providers: identity, availability probing and the built-in
-//! definitions. Sessions stay in `acp_provider`; this only reports what is installed.
+//! definitions. Session transport and execution stay in `acp_provider`.
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
@@ -9,6 +9,8 @@ use tokio::process::Command;
 
 use super::{
     acp_provider::{AcpProvider, AcpProviderConfig, STRIPPED_ENV_VARS, build_child_env},
+    contracts::{ProviderAuthStatus, ProviderFuture},
+    provider_auth::NO_PROVIDER_AUTH,
     registry::{ProviderAdapter, ProviderRegistry},
 };
 
@@ -21,6 +23,7 @@ pub struct AcpDefinition {
     pub name: String,
     pub description: String,
     pub availability_command: Option<String>,
+    pub auth_enabled: bool,
 }
 
 fn definition(
@@ -29,6 +32,7 @@ fn definition(
     description: &str,
     package: &str,
     availability_command: Option<&str>,
+    auth_enabled: bool,
 ) -> AcpDefinition {
     AcpDefinition {
         config: AcpProviderConfig {
@@ -41,6 +45,7 @@ fn definition(
         name: name.into(),
         description: description.into(),
         availability_command: availability_command.map(str::to_string),
+        auth_enabled,
     }
 }
 
@@ -53,6 +58,7 @@ pub fn default_definitions() -> Vec<AcpDefinition> {
             "OpenAI Codex via Agent Client Protocol",
             "@agentclientprotocol/codex-acp",
             None,
+            true,
         ),
         definition(
             "claude-code",
@@ -60,6 +66,7 @@ pub fn default_definitions() -> Vec<AcpDefinition> {
             "Claude Code via Agent Client Protocol",
             "@agentclientprotocol/claude-agent-acp",
             None,
+            true,
         ),
         definition(
             "pi",
@@ -67,6 +74,7 @@ pub fn default_definitions() -> Vec<AcpDefinition> {
             "Pi coding agent via Agent Client Protocol",
             "pi-acp",
             Some("pi"),
+            false,
         ),
         definition(
             "muse",
@@ -74,6 +82,7 @@ pub fn default_definitions() -> Vec<AcpDefinition> {
             "Meta Muse Code via Agent Client Protocol",
             "@bex-co/muse-code-acp",
             Some("muse"),
+            true,
         ),
     ]
 }
@@ -111,6 +120,7 @@ pub fn definitions_from_env(raw: Option<&str>) -> Vec<AcpDefinition> {
                 name: text("name").unwrap_or(id).into(),
                 description: text("description").unwrap_or_default().into(),
                 availability_command: text("availabilityCommand").map(str::to_string),
+                auth_enabled: item.get("auth").and_then(Value::as_bool) != Some(false),
             })
         })
         .collect()
@@ -121,6 +131,7 @@ pub struct AcpAdapter {
     name: String,
     description: String,
     availability_command: Option<String>,
+    auth_enabled: bool,
 }
 
 impl AcpAdapter {
@@ -130,6 +141,7 @@ impl AcpAdapter {
             name: definition.name,
             description: definition.description,
             availability_command: definition.availability_command,
+            auth_enabled: definition.auth_enabled,
         }
     }
 
@@ -158,6 +170,20 @@ impl ProviderAdapter for AcpAdapter {
 
     fn info(&self) -> Value {
         self.info_with(false, None)
+    }
+
+    fn get_auth_status(&self) -> Option<ProviderFuture<'_, ProviderAuthStatus>> {
+        if self.auth_enabled {
+            return None;
+        }
+        Some(Box::pin(async {
+            Ok(ProviderAuthStatus {
+                capabilities: NO_PROVIDER_AUTH,
+                authenticated: None,
+                detail: Some("Auth is managed by the ACP agent.".into()),
+                username: None,
+            })
+        }))
     }
 
     /// Only a failure to spawn the binary counts as missing; a non-zero `--version` exit or a

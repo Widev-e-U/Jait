@@ -337,6 +337,24 @@ async fn provider_routes_through_the_binary() {
     );
     let (st, b) = call(
         M::GET,
+        "/api/providers/pi/auth/status".into(),
+        o.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{b}");
+    assert_eq!(
+        b,
+        json!({
+            "login": false,
+            "logout": false,
+            "deviceCode": false,
+            "authenticated": null,
+            "detail": "Auth is managed by the ACP agent.",
+        }),
+    );
+    let (st, b) = call(
+        M::GET,
         "/api/providers/codex/auth/status".into(),
         o.clone(),
         None,
@@ -523,6 +541,61 @@ async fn provider_routes_through_the_binary() {
     let (status, body) = call(M::GET, "/api/provider-accounts".into(), o, None).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(saved(body)["label"], "Renamed account");
+}
+
+#[tokio::test]
+async fn configured_acp_agent_managed_auth_status_through_the_binary() {
+    let definitions = json!([
+        {"id":"agent-auth", "command":"missing-acp-agent-for-auth-test", "auth":false},
+        {"id":"gateway-auth", "command":"missing-acp-agent-for-auth-test"},
+    ]);
+    let gateway = Gateway::start_with(&[("JAIT_ACP_PROVIDERS", definitions.to_string())]);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let registration = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"acp-auth-owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = registration["access_token"].as_str().unwrap();
+    for (provider, expected_status, expected_body) in [
+        (
+            "agent-auth",
+            200,
+            json!({
+                "login": false,
+                "logout": false,
+                "deviceCode": false,
+                "authenticated": null,
+                "detail": "Auth is managed by the ACP agent.",
+            }),
+        ),
+        (
+            "gateway-auth",
+            501,
+            json!({"error":"Provider gateway-auth does not support auth status"}),
+        ),
+    ] {
+        let response = client
+            .get(format!(
+                "{}/api/providers/{provider}/auth/status",
+                gateway.base
+            ))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected_status, "{provider}");
+        assert_eq!(response.json::<Value>().await.unwrap(), expected_body);
+    }
 }
 
 #[tokio::test]
