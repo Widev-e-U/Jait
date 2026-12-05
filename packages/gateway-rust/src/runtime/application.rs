@@ -581,9 +581,7 @@ struct DiskJanitorOwner {
 
 impl DiskJanitorOwner {
     fn start(db: db::worker::DatabaseWorker, state_dir: PathBuf) -> Self {
-        use crate::services::disk_janitor::{
-            DiskJanitor, DiskJanitorPolicy, DiskJanitorRoots,
-        };
+        use crate::services::disk_janitor::{DiskJanitor, DiskJanitorPolicy, DiskJanitorRoots};
         let env: std::collections::BTreeMap<String, String> = std::env::vars_os()
             .filter_map(|(k, v)| {
                 let k = k.into_string().ok()?;
@@ -1613,7 +1611,10 @@ impl Application {
             .merge(
                 crate::routes::plugins::PluginRoutes {
                     auth: auth.clone(),
-                    manager: super::channels_mount::plugin_manager_port(&auth, &config.project_root),
+                    manager: super::channels_mount::plugin_manager_port(
+                        &auth,
+                        &config.project_root,
+                    ),
                 }
                 .router(),
             )
@@ -1639,10 +1640,18 @@ impl Application {
                         Arc::new(move |id| {
                             let provider = registry.get(&id);
                             Box::pin(async move {
-                                let Some(provider) = provider else { return Ok(Vec::new()) };
-                                provider.catalogue_models().await?.into_iter().map(|model| {
-                                    serde_json::from_value(model).map_err(|error| error.to_string())
-                                }).collect()
+                                let Some(provider) = provider else {
+                                    return Ok(Vec::new());
+                                };
+                                provider
+                                    .catalogue_models()
+                                    .await?
+                                    .into_iter()
+                                    .map(|model| {
+                                        serde_json::from_value(model)
+                                            .map_err(|error| error.to_string())
+                                    })
+                                    .collect()
                             })
                         })
                     },
@@ -1654,8 +1663,13 @@ impl Application {
                             Arc::new(move |user| {
                                 let settings = settings.clone();
                                 Box::pin(async move {
-                                    Ok(settings.api_keys(&user).await.into_iter()
-                                        .filter_map(|(key, value)| value.as_str().map(|v| (key, v.to_owned())))
+                                    Ok(settings
+                                        .api_keys(&user)
+                                        .await
+                                        .into_iter()
+                                        .filter_map(|(key, value)| {
+                                            value.as_str().map(|v| (key, v.to_owned()))
+                                        })
                                         .collect())
                                 })
                             })
@@ -1993,9 +2007,7 @@ impl Application {
                     })
                     .await
                     .unwrap_or(false);
-                if wake_worker
-                    && let Some(worker) = &bg_plan_worker
-                {
+                if wake_worker && let Some(worker) = &bg_plan_worker {
                     worker.wake();
                 }
             })
@@ -2062,9 +2074,7 @@ impl Application {
             SchedulerOwner {
                 stopped: stopped.clone(),
                 task: tokio::spawn(async move {
-                    local_terminals
-                        .run_idle_reaper(registry, stopped)
-                        .await
+                    local_terminals.run_idle_reaper(registry, stopped).await
                 }),
             }
         };

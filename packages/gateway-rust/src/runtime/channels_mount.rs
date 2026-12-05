@@ -545,13 +545,8 @@ pub async fn email_routes(
     let blocking = crate::runtime::blocking::BlockingLane::new(
         std::num::NonZeroU16::new(2).expect("non-zero mail blocking lane"),
     );
-    let protocol_host = NativeProtocolHost::new(
-        "gateway-email".to_owned(),
-        authorize,
-        cancel_rx,
-        blocking,
-    )
-    .await?;
+    let protocol_host =
+        NativeProtocolHost::new("gateway-email".to_owned(), authorize, cancel_rx, blocking).await?;
     Ok(crate::routes::email::EmailRoutes {
         auth: auth.clone(),
         email: std::sync::Arc::new(EmailService::new(

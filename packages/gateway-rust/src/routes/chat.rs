@@ -2673,9 +2673,7 @@ async fn session_retry_tool(
                         any_calls = true;
                     }
                     for call in calls {
-                        let id = call["id"]
-                            .as_str()
-                            .or_else(|| call["callId"].as_str());
+                        let id = call["id"].as_str().or_else(|| call["callId"].as_str());
                         if id == Some(lookup_call.as_str()) {
                             return Ok((true, Some(call)));
                         }
@@ -3213,10 +3211,7 @@ async fn session_loop_checks(
                 .as_deref()
                 .and_then(|s| serde_json::from_str(s).ok())
                 .unwrap_or_else(|| json!({}));
-            let Some(loop_obj) = metadata
-                .get_mut("loop")
-                .and_then(Value::as_object_mut)
-            else {
+            let Some(loop_obj) = metadata.get_mut("loop").and_then(Value::as_object_mut) else {
                 return Ok(Some(Err("No saved goal loop for this session")));
             };
             loop_obj.insert("checks".into(), Value::Array(sanitized));
@@ -3297,7 +3292,11 @@ async fn session_plan(
             if let Some(plan_obj) = plan.as_object_mut() {
                 plan_obj.insert(
                     "status".into(),
-                    json!(if action == "execute" { "executing" } else { "rejected" }),
+                    json!(if action == "execute" {
+                        "executing"
+                    } else {
+                        "rejected"
+                    }),
                 );
                 plan_obj.insert("updatedAt".into(), json!(&now));
             }

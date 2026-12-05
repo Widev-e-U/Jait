@@ -60,8 +60,8 @@ struct LoopbackTelegramTransport {
 impl LoopbackTelegramTransport {
     fn new(raw_base: &str) -> Result<Self, String> {
         let base = raw_base.trim().trim_end_matches('/').to_owned();
-        let parsed =
-            url::Url::parse(&base).map_err(|error| format!("Invalid Telegram API base: {error}"))?;
+        let parsed = url::Url::parse(&base)
+            .map_err(|error| format!("Invalid Telegram API base: {error}"))?;
         let is_loopback = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
         if parsed.scheme() != "http" || !is_loopback {
             return Err(
@@ -156,7 +156,7 @@ impl NativeChannelHost {
     {
         tokio::task::block_in_place(|| {
             self.runtime.block_on(self.db.run(move |conn| {
-                job(conn).map_err(|error| Box::<dyn std::error::Error + Send + Sync>::from(error))
+                job(conn).map_err(Box::<dyn std::error::Error + Send + Sync>::from)
             }))
         })
         .map_err(|error| ChannelError::Message(error.to_string()))

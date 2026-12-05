@@ -187,7 +187,10 @@ mod unix_impl {
     }
 
     impl PreviewRuntime {
-        async fn owner(&self, owner_id: &str) -> Result<Arc<AsyncMutex<OwnerPreviews>>, PreviewFailure> {
+        async fn owner(
+            &self,
+            owner_id: &str,
+        ) -> Result<Arc<AsyncMutex<OwnerPreviews>>, PreviewFailure> {
             let mut owners = self.owners.lock().await;
             if let Some(existing) = owners.get(owner_id) {
                 return Ok(existing.clone());
@@ -204,11 +207,7 @@ mod unix_impl {
         }
 
         fn broadcast(&self, owner_id: &str, session_id: &str, session: Value) {
-            let hub = self
-                .ws_hub
-                .lock()
-                .ok()
-                .and_then(|guard| guard.clone());
+            let hub = self.ws_hub.lock().ok().and_then(|guard| guard.clone());
             if let Some(hub) = hub {
                 hub.broadcast_to_user_session(
                     owner_id,
@@ -324,7 +323,9 @@ mod unix_impl {
                     let mut guard = owner_handle.lock().await;
                     let _ = guard.host.complete_start(&call.session_id).await;
                     guard.sync_session(&call.session_id);
-                    Ok(PreviewReply::Value(guard.logs_json(&call.session_id, since_id)))
+                    Ok(PreviewReply::Value(
+                        guard.logs_json(&call.session_id, since_id),
+                    ))
                 }
                 PreviewOperation::Start {
                     project_root,
@@ -335,7 +336,11 @@ mod unix_impl {
                 } => {
                     let port = match port {
                         None => None,
-                        Some(p) if p.is_finite() && p >= 1.0 && p <= 65535.0 && p.fract() == 0.0 => {
+                        Some(p)
+                            if p.is_finite()
+                                && (1.0..=65535.0).contains(&p)
+                                && p.fract() == 0.0 =>
+                        {
                             Some(p as u16)
                         }
                         Some(_) => return Err(PreviewFailure::InvalidDestination),
