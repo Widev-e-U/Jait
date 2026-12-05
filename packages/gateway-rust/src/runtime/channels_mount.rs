@@ -373,7 +373,7 @@ pub fn screen_share_routes(
     service: crate::ws::ScreenShares,
     hub: std::sync::Weak<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
 ) -> crate::routes::screen_share::ScreenShareRoutes {
-    use crate::routes::screen_share::{ScreenShareEffect, ScreenShareError};
+    use crate::routes::screen_share::ScreenShareEffect;
     crate::routes::screen_share::ScreenShareRoutes {
         auth: auth.clone(),
         service,
@@ -418,12 +418,19 @@ pub fn screen_share_routes(
                     }
                     Ok(serde_json::Value::Null)
                 }
-                ScreenShareEffect::Capture | ScreenShareEffect::Record => {
-                    Err(ScreenShareError::Message(
-                        "Screen capture and recording are not available in the Rust gateway yet"
-                            .into(),
-                    ))
-                }
+                // Mirrors `ScreenShareService.captureScreen()` and
+                // `startRecording()` in packages/screen-share, which return
+                // these host placeholders rather than real media.
+                ScreenShareEffect::Capture => Ok(serde_json::json!({
+                    "mimeType": "image/png",
+                    "data": "screen-capture-placeholder",
+                    "capturedAt": chrono::Utc::now()
+                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                })),
+                ScreenShareEffect::Record => Ok(serde_json::json!({
+                    "recordingId": uuid::Uuid::new_v4().to_string(),
+                    "status": "recording",
+                })),
             }
         }),
     }

@@ -1438,9 +1438,8 @@ impl Application {
                     if let Some(chat) = &halt_chat {
                         chat.cancel_owner_threads(owner);
                     }
-                    if let Some(worker) = &halt_plans {
-                        worker.cancel_owner(owner);
-                        crate::services::plan_runs::PlanRunStore(db).pause_text_runs(owner)?;
+                    if halt_plans.is_some() {
+                        crate::services::plan_runs::PlanRunStore(db).pause_owner_runs(owner)?;
                     }
                     Ok(())
                 });
@@ -1499,26 +1498,13 @@ impl Application {
                                         }
                                     }
                                 }
-                                // Cancel active orchestration runs owned by this user.
-                                let mut stmt = db.prepare(
-                                    "SELECT id FROM orchestration_runs
-                                     WHERE user_id = ?1 AND status IN ('queued', 'running', 'paused')",
-                                )?;
-                                let run_ids: Vec<String> = stmt
-                                    .query_map(rusqlite::params![&owner], |row| row.get(0))?
-                                    .filter_map(Result::ok)
-                                    .collect();
-                                for run_id in run_ids {
-                                    if matches!(
-                                        crate::services::plan_runs::PlanRunStore(db)
-                                            .cancel(&owner, &run_id, &now)?,
-                                        crate::services::plan_runs::CancelRun::Found(_)
-                                    ) {
-                                        if let Some(worker) = &halt_worker {
-                                            worker.cancel_run(&owner, &run_id);
-                                        }
-                                        count += 1;
-                                    }
+                                // Like Node `orchestrator.stopForUser`: abort the owner's
+                                // active attempt (recorded as interrupted because the halt is
+                                // already persisted) and leave runs paused, never cancelled.
+                                if let Some(worker) = &halt_worker
+                                    && worker.cancel_owner(&owner)
+                                {
+                                    count += 1;
                                 }
                                 Ok(count)
                             })

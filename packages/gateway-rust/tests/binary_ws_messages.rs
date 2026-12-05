@@ -3102,9 +3102,17 @@ async fn screen_share_lifecycle_and_signaling_reach_only_share_members_through_t
         "{state}"
     );
 
-    // Server-side capture and recording have no native media host.
-    for path in ["/api/screen-share/capture", "/api/screen-share/record"] {
-        let (status, body) = call(M::POST, path, &owner, Some(json!({}))).await;
-        assert_eq!(status, 500, "{path} {body}");
-    }
+    // Capture and recording return the Node ScreenShareService placeholders.
+    let (status, body) = call(
+        M::POST,
+        "/api/screen-share/capture",
+        &owner,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["capture"]["data"], "screen-capture-placeholder");
+    let (status, body) = call(M::POST, "/api/screen-share/record", &owner, Some(json!({}))).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["recording"]["status"], "recording");
 }

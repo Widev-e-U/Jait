@@ -476,20 +476,29 @@ async fn screen_share_routes_and_ws_broadcasts_work_through_the_binary() {
     assert_eq!(left["ok"], true);
     assert_eq!(left["session"]["viewers"].as_array().unwrap().len(), 0);
 
-    for path in ["/api/screen-share/capture", "/api/screen-share/record"] {
-        let response = http
-            .post(format!("{}{path}", gateway.base))
-            .bearer_auth(&owner)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), 500, "{path}");
-        let body = response.json::<Value>().await.unwrap();
-        assert_eq!(
-            body["message"],
-            "Screen capture and recording are not available in the Rust gateway yet"
-        );
-    }
+    // Node's ScreenShareService returns host placeholders for capture/record.
+    let capture = http
+        .post(format!("{}/api/screen-share/capture", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(capture.status(), 200);
+    let body = capture.json::<Value>().await.unwrap();
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["capture"]["mimeType"], "image/png");
+    assert_eq!(body["capture"]["data"], "screen-capture-placeholder");
+    let record = http
+        .post(format!("{}/api/screen-share/record", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(record.status(), 200);
+    let body = record.json::<Value>().await.unwrap();
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["recording"]["status"], "recording");
+    assert!(body["recording"]["recordingId"].is_string(), "{body}");
 
     // Stop share.
     let stopped: Value = http

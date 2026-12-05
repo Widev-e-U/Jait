@@ -1552,15 +1552,36 @@ async fn security_workbench_lifecycle_and_monitors_work_through_the_binary() {
     assert_eq!(deleted.status(), 200);
 
     // POST /api/security/monitors
-    let monitor: Value = client
+    let monitor_resp = client
         .post(format!("{}/api/security/monitors", gateway.base))
         .bearer_auth(&owner)
+        // Node `security.monitor.schedule`: minutes ∈ {15, 30, 60}, and the
+        // network profile is authorized against an explicit in-scope target.
         .json(&json!({
             "scopeId": scope_id,
             "profile": "http",
-            "interval": "hourly",
-            "name": "Local HTTP monitor"
+            "target": "127.0.0.1",
+            "port": target_port,
+            "minutes": 60
         }))
+        .send()
+        .await
+        .unwrap();
+    let monitor_status = monitor_resp.status();
+    let monitor: Value = monitor_resp.json().await.unwrap();
+    assert!(
+        monitor_status.is_success(),
+        "monitor creation failed ({monitor_status}): {monitor}"
+    );
+    assert_eq!(monitor["scopeId"], scope_id, "{monitor}");
+    assert!(monitor["expiresAt"].is_string(), "{monitor}");
+    let job_id = monitor["jobId"]
+        .as_str()
+        .expect("monitor job id")
+        .to_owned();
+    let jobs: Value = client
+        .get(format!("{}/api/jobs", gateway.base))
+        .bearer_auth(&owner)
         .send()
         .await
         .unwrap()
@@ -1569,10 +1590,37 @@ async fn security_workbench_lifecycle_and_monitors_work_through_the_binary() {
         .json()
         .await
         .unwrap();
+    // `/api/jobs` is the paginated `{items,total,page,size}` job list.
+    let job = jobs["items"]
+        .as_array()
+        .and_then(|list| list.iter().find(|job| job["id"] == job_id.as_str()))
+        .unwrap_or_else(|| panic!("scheduled monitor job missing: {jobs}"));
+    assert_eq!(job["tool_name"], "security.monitor.tick", "{job}");
+    assert_eq!(job["cron_expression"], "0 * * * *", "{job}");
+    assert_eq!(job["enabled"], true, "{job}");
     assert_eq!(
-        monitor["job"]["toolName"], "security.monitor.tick",
-        "{monitor}"
+        job["payload"]["args"]["monitorJobId"],
+        job_id.as_str(),
+        "{job}"
     );
+
+    // An unsupported interval is rejected like Node.
+    let bad = client
+        .post(format!("{}/api/security/monitors", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "scopeId": scope_id,
+            "profile": "http",
+            "target": "127.0.0.1",
+            "port": target_port,
+            "minutes": 5
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 400);
+    let bad: Value = bad.json().await.unwrap();
+    assert_eq!(bad["error"], "Unsupported monitoring interval or profile");
 
     server_task.abort();
 }

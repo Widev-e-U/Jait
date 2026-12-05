@@ -2127,8 +2127,10 @@ async fn jobs_are_created_listed_and_removed() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[tokio::test]
-async fn channels_are_authenticated_and_report_no_connectors() {
+// The native channel host bridges sync channel reads with `block_in_place`,
+// which needs the multi-threaded runtime the production binary uses.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn channels_are_authenticated_and_report_unconfigured_telegram() {
     let (base, stop, task, dir) = start().await;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
@@ -2150,14 +2152,36 @@ async fn channels_are_authenticated_and_report_no_connectors() {
         .json()
         .await
         .unwrap();
-    assert_eq!(list, serde_json::json!([]));
+    // The native Telegram connector is always registered (as in Node) and
+    // reports `stopped` with no token until the user configures it.
+    assert_eq!(
+        list,
+        serde_json::json!([{
+            "id": "telegram", "label": "Telegram", "status": "stopped",
+            "enabled": false, "config": {"tokenSet": false},
+            "expiresAt": null, "link": null, "qr": null
+        }])
+    );
     let status = client
         .get(format!("{base}/api/channels/telegram/status"))
         .bearer_auth(&token)
         .send()
         .await
         .unwrap();
-    assert_eq!(status.status(), 404);
+    assert_eq!(status.status(), 200);
+    let status: serde_json::Value = status.json().await.unwrap();
+    assert_eq!(status["id"], "telegram");
+    assert_eq!(status["status"], "stopped");
+    assert_eq!(status["config"]["tokenSet"], false);
+    let unknown = client
+        .get(format!("{base}/api/channels/unknown/status"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unknown.status(), 404);
+    // Like Node's TelegramConnector, starting without a bot token never
+    // connects: it answers 200 with the connector's `error` status.
     let start_channel = client
         .post(format!("{base}/api/channels/telegram/start"))
         .bearer_auth(&token)
@@ -2165,7 +2189,24 @@ async fn channels_are_authenticated_and_report_no_connectors() {
         .send()
         .await
         .unwrap();
-    assert_eq!(start_channel.status(), 400);
+    assert_eq!(start_channel.status(), 200);
+    let started: serde_json::Value = start_channel.json().await.unwrap();
+    assert_eq!(started["ok"], true, "{started}");
+    assert_eq!(started["status"], "error", "{started}");
+    assert!(
+        started["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("No bot token configured")),
+        "{started}"
+    );
+    let unknown_start = client
+        .post(format!("{base}/api/channels/unknown/start"))
+        .bearer_auth(&token)
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unknown_start.status(), 400);
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), task)
         .await
@@ -2648,7 +2689,7 @@ async fn surfaces_list_is_authenticated_and_owner_scoped() {
 }
 
 #[tokio::test]
-async fn agent_control_halts_resumes_and_reports_stop_failure() {
+async fn agent_control_halts_resumes_and_reports_idle_stop() {
     let (base, stop, task, dir) = start().await;
     let client = reqwest::Client::new();
     let anon = client
@@ -2668,11 +2709,12 @@ async fn agent_control_halts_resumes_and_reports_stop_failure() {
         .json()
         .await
         .unwrap();
+    // Node `routes/agent-control.test.ts`: an idle halt reports a numeric
+    // `stopped` count and `stopError: null` once the real stopper is wired.
     assert_eq!(halt["state"]["halted"], true, "{halt}");
-    assert!(
-        halt["stopError"].as_str().is_some_and(|e| !e.is_empty()),
-        "{halt}"
-    );
+    assert_eq!(halt["state"]["reason"], "test", "{halt}");
+    assert_eq!(halt["stopped"], 0, "{halt}");
+    assert!(halt["stopError"].is_null(), "{halt}");
     let resumed: serde_json::Value = client
         .post(format!("{base}/api/agent-control/resume"))
         .bearer_auth(&token)
