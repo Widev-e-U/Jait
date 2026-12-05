@@ -346,6 +346,27 @@ async fn email_routes_enforce_auth_ownership_and_native_protocol_host_through_th
         .unwrap();
     assert_eq!(res.status().as_u16(), 404);
 
+    // A cold cache answers without reading the mailbox or its missing credentials.
+    let cached = format!(
+        "{}/api/email/messages?accountId=acct-owner-1&cached=true",
+        gw.base
+    );
+    let res = http
+        .get(&cached)
+        .bearer_auth(&owner_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    assert_eq!(res.json::<Value>().await.unwrap(), json!({"messages":null}));
+    let res = http
+        .get(cached)
+        .bearer_auth(&other_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 400);
+
     // 8. PATCH /api/email/accounts/:id — owner updates displayName.
     let res = http
         .patch(format!("{}/api/email/accounts/acct-owner-1", gw.base))

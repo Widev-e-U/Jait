@@ -196,6 +196,9 @@ async fn dispatch(State(state): State<EmailRoutes>, request: Request) -> Respons
             },
             "/api/email/discover"=>{let _permit = state.email.operation_permit()?; Ok(serde_json::to_value(connection::discover_mail_settings(q("email").ok_or("Email is required")?).await.map_err(|_| "Automatic settings unavailable. Enter your provider's IMAP and SMTP settings.")?)?)},
             "/api/email/messages"=>{
+                if q("cached") == Some("true") {
+                    return Ok(json!({"messages":state.email.cached_inbox(user, q("accountId")).await?}));
+                }
                 let limit=q("limit").filter(|s|!s.is_empty()).map(|s|{let s=js_trim(s);let mut prefix=String::new();for(i,c)in s.chars().enumerate(){if c.is_ascii_digit() || i==0 && (c=='-' || c=='+'){prefix.push(c);}else{break;}}prefix.parse::<f64>().unwrap_or(f64::NAN)});
                 state.email.list_messages(user,q("accountId"),ListMessagesOptions{folder:q("folder").map(String::from),query:q("q").map(String::from),limit}).await
             },

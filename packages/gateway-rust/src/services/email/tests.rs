@@ -368,6 +368,8 @@ async fn account_owner_oauth_replay_signature_and_disconnect() {
         json!({"access_token":"fixture-access","refresh_token":"fixture-refresh","expires_in":3600}),
         json!({"emailAddress":"user@example.com"}),
         json!({"id":"sent"}),
+        json!({"messages":[]}),
+        json!({"id":"trashed"}),
     ]);
     let email = Arc::new(service::EmailService::with_sources(
         db.clone(),
@@ -456,6 +458,27 @@ async fn account_owner_oauth_replay_signature_and_disconnect() {
             .unwrap()
             .contains("&lt;hello&gt;<br>&amp;bye")
     );
+    let owner = Some("owner");
+    let id = Some(account.id.as_str());
+    assert_eq!(email.cached_inbox(owner, id).await.unwrap(), None);
+    let messages = email
+        .list_messages(
+            owner,
+            id,
+            contracts::ListMessagesOptions {
+                folder: Some("inbox".into()),
+                query: None,
+                limit: Some(30.0),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(messages["messages"], json!([]));
+    assert_eq!(email.cached_inbox(owner, id).await.unwrap(), Some(vec![]));
+    assert!(email.cached_inbox(Some("other"), id).await.is_err());
+    assert_eq!(requests.lock().unwrap().len(), 4);
+    email.delete_message(owner, id, "trashed").await.unwrap();
+    assert_eq!(email.cached_inbox(owner, id).await.unwrap(), None);
     assert!(!email.disconnect(Some("other"), &account.id).await.unwrap());
     assert!(email.disconnect(Some("owner"), &account.id).await.unwrap());
     assert!(email.list_accounts(Some("owner")).await.unwrap().is_empty());

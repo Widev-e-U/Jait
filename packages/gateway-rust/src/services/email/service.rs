@@ -171,6 +171,14 @@ struct Pending {
     redirect: String,
     created: i64,
 }
+const MAX_CACHED_INBOXES: usize = 64;
+
+#[derive(Default)]
+struct InboxEntry {
+    generation: Arc<()>,
+    messages: Option<Vec<EmailMessageSummary>>,
+}
+
 pub struct EmailService {
     db: DatabaseWorker,
     secrets: UserSecretService,
@@ -184,6 +192,7 @@ pub struct EmailService {
     resolver: ImageResolver,
     effects: Arc<tokio::sync::Semaphore>,
     refresh_gate: tokio::sync::Mutex<()>,
+    inboxes: Mutex<HashMap<String, InboxEntry>>,
 }
 impl EmailService {
     pub fn new(
@@ -225,6 +234,7 @@ impl EmailService {
             pending: Mutex::new(HashMap::new()),
             effects: Arc::new(tokio::sync::Semaphore::new(8)),
             refresh_gate: tokio::sync::Mutex::new(()),
+            inboxes: Mutex::new(HashMap::new()),
         }
     }
     pub fn operation_permit(&self) -> Result<tokio::sync::OwnedSemaphorePermit, Error> {
@@ -472,27 +482,33 @@ impl EmailService {
     }
     pub async fn disconnect(&self, user: Option<&str>, id: &str) -> Result<bool, Error> {
         let user = user.map(String::from);
-        let id = id.to_string();
-        self.sql(move |db, s| {
-            let tx = db.unchecked_transaction()?;
-            if get(&tx, s, user.as_deref(), &id)?.is_none() {
-                return Ok(false);
-            }
-            tx.execute(
-                "DELETE FROM email_accounts WHERE id=? AND user_id IS ?",
-                params![id, user],
-            )?;
-            for kind in [TOKENS, SETTINGS] {
-                for record in s.list(&tx, user.as_deref(), Some(kind))? {
-                    if record.key == id {
-                        s.delete(&tx, &record.id, user.as_deref())?;
+        let account_id = id.to_owned();
+        let disconnected = self
+            .sql(move |db, s| {
+                let id = account_id;
+                let tx = db.unchecked_transaction()?;
+                if get(&tx, s, user.as_deref(), &id)?.is_none() {
+                    return Ok(false);
+                }
+                tx.execute(
+                    "DELETE FROM email_accounts WHERE id=? AND user_id IS ?",
+                    params![id, user],
+                )?;
+                for kind in [TOKENS, SETTINGS] {
+                    for record in s.list(&tx, user.as_deref(), Some(kind))? {
+                        if record.key == id {
+                            s.delete(&tx, &record.id, user.as_deref())?;
+                        }
                     }
                 }
-            }
-            tx.commit()?;
-            Ok(true)
-        })
-        .await
+                tx.commit()?;
+                Ok(true)
+            })
+            .await?;
+        if disconnected {
+            self.invalidate_inbox(id);
+        }
+        Ok(disconnected)
     }
     pub async fn connect_mailbox(
         &self,
@@ -648,21 +664,76 @@ impl EmailService {
     > {
         let permit = self.operation_permit()?;
         let a = self.resolve_account(user, id).await?;
-        let (client, token) = self.mailbox(&a).await?;
-        // Recheck ownership after asynchronous token/protocol preparation, at the effect boundary.
-        if self.get_account(user, &a.id).await?.is_none() {
-            return Err(fail("Account not found"));
-        }
+        let (client, token) = self.prepare_mailbox(user, &a).await?;
         Ok((a, client, token, permit))
     }
+
+    async fn prepare_mailbox(
+        &self,
+        user: Option<&str>,
+        account: &EmailAccount,
+    ) -> Result<(Client, String), Error> {
+        let (client, token) = self.mailbox(account).await?;
+        // Recheck ownership after asynchronous token/protocol preparation, at the effect boundary.
+        if self.get_account(user, &account.id).await?.is_none() {
+            return Err(fail("Account not found"));
+        }
+        Ok((client, token))
+    }
+
+    pub async fn cached_inbox(
+        &self,
+        user: Option<&str>,
+        id: Option<&str>,
+    ) -> Result<Option<Vec<EmailMessageSummary>>, Error> {
+        let account = self.resolve_account(user, id).await?;
+        Ok(self
+            .inboxes
+            .lock()
+            .unwrap()
+            .get(&account.id)
+            .and_then(|entry| entry.messages.clone()))
+    }
+
+    fn begin_inbox_load(&self, id: &str) -> Arc<()> {
+        let mut inboxes = self.inboxes.lock().unwrap();
+        if inboxes.len() == MAX_CACHED_INBOXES && !inboxes.contains_key(id) {
+            let evicted = inboxes.keys().next().unwrap().clone();
+            inboxes.remove(&evicted);
+        }
+        let entry = inboxes.entry(id.to_owned()).or_default();
+        entry.generation = Arc::new(());
+        entry.generation.clone()
+    }
+
+    fn invalidate_inbox(&self, id: &str) {
+        self.inboxes.lock().unwrap().remove(id);
+    }
+
     pub async fn list_messages(
         &self,
         user: Option<&str>,
         id: Option<&str>,
         opts: ListMessagesOptions,
     ) -> Result<Value, Error> {
-        let (a, c, t, _permit) = self.effect(user, id).await?;
-        Ok(json!({"account":a,"messages":c.list_messages(&t,opts).await?}))
+        let _permit = self.operation_permit()?;
+        let account = self.resolve_account(user, id).await?;
+        let cacheable = opts
+            .folder
+            .as_deref()
+            .is_none_or(|folder| folder.is_empty() || folder.eq_ignore_ascii_case("inbox"))
+            && opts.query.as_deref().is_none_or(str::is_empty)
+            && opts.limit == Some(30.0);
+        let generation = cacheable.then(|| self.begin_inbox_load(&account.id));
+        let (client, token) = self.prepare_mailbox(user, &account).await?;
+        let messages = client.list_messages(&token, opts).await?;
+        if let Some(generation) = generation
+            && let Some(entry) = self.inboxes.lock().unwrap().get_mut(&account.id)
+            && Arc::ptr_eq(&generation, &entry.generation)
+        {
+            entry.messages = Some(messages.clone());
+        }
+        Ok(json!({"account":account,"messages":messages}))
     }
     pub async fn get_message(
         &self,
@@ -715,8 +786,10 @@ impl EmailService {
         add: Vec<String>,
         remove: Vec<String>,
     ) -> Result<(), Error> {
-        let (_, c, t, _permit) = self.effect(user, account).await?;
-        Ok(c.tag_message(&t, id, add, remove).await?)
+        let (account, client, token, _permit) = self.effect(user, account).await?;
+        client.tag_message(&token, id, add, remove).await?;
+        self.invalidate_inbox(&account.id);
+        Ok(())
     }
     pub async fn delete_message(
         &self,
@@ -724,8 +797,10 @@ impl EmailService {
         account: Option<&str>,
         id: &str,
     ) -> Result<(), Error> {
-        let (_, c, t, _permit) = self.effect(user, account).await?;
-        Ok(c.delete_message(&t, id).await?)
+        let (account, client, token, _permit) = self.effect(user, account).await?;
+        client.delete_message(&token, id).await?;
+        self.invalidate_inbox(&account.id);
+        Ok(())
     }
     pub async fn list_folders(
         &self,
