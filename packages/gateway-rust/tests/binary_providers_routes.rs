@@ -151,6 +151,7 @@ async fn provider_routes_through_the_binary() {
 
     for (m, p) in [
         (M::GET, "/api/providers"),
+        (M::GET, "/api/providers/jait/auth/status"),
         (M::GET, "/api/provider-accounts"),
         (M::GET, "/api/provider-usage"),
         (M::GET, "/api/provider-usage/summary"),
@@ -314,6 +315,39 @@ async fn provider_routes_through_the_binary() {
     )
     .await;
     assert_eq!(st, 404, "{b}");
+    assert_eq!(b, json!({"error": "Unknown provider: nope"}));
+
+    let (st, b) = call(
+        M::GET,
+        "/api/providers/jait/auth/status".into(),
+        o.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{b}");
+    assert_eq!(
+        b,
+        json!({
+            "login": false,
+            "logout": false,
+            "deviceCode": false,
+            "authenticated": null,
+            "detail": "Jait uses API keys configured in Jait settings rather than a CLI login.",
+        }),
+    );
+    let (st, b) = call(
+        M::GET,
+        "/api/providers/codex/auth/status".into(),
+        o.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(st, 501, "{b}");
+    assert_eq!(
+        b,
+        json!({"error": "Provider codex does not support auth status"})
+    );
+
     let (st, b) = call(
         M::POST,
         "/api/providers/omniroute/test".into(),

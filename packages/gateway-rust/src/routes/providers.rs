@@ -42,6 +42,7 @@
 //! Every outbound value passes through [`redact_value`]; every log line must go
 //! through [`redact_text`]. Tokens, API keys, cookies and OAuth codes never
 //! appear in a response or a log record.
+use crate::providers::contracts::ProviderAuthStatus;
 use crate::routes::auth::{self, AuthState};
 use crate::services::jait_models::{JaitBackend, normalize_jait_backend_base_url};
 use crate::services::subscription_usage_fetchers::normalize_ollama_session;
@@ -273,8 +274,12 @@ pub trait ProviderRuntime: Send + Sync {
         None
     }
     /// TS `provider.getAuthStatus()`; `None` -> 501.
-    fn auth_status(&self, _id: &str, _user: &str) -> Option<Value> {
-        None
+    fn auth_status(
+        &self,
+        _id: &str,
+        _user: &str,
+    ) -> BoxFuture<'static, Result<Option<ProviderAuthStatus>, String>> {
+        Box::pin(async { Ok(None) })
     }
     /// TS `provider.startLogin()`.
     fn start_login(&self, id: &str, user: &str) -> BoxFuture<'static, AuthOutcome> {
@@ -1200,11 +1205,12 @@ async fn auth_status(
         Err(response) => return response,
     };
     if runtime.info(&id, &user.id).is_none() {
-        return fail(404, "Unknown provider");
+        return fail(404, format!("Unknown provider: {id}"));
     }
-    match runtime.auth_status(&id, &user.id) {
-        Some(status) => ok_json(status),
-        None => fail(501, format!("Provider {id} does not expose auth status")),
+    match runtime.auth_status(&id, &user.id).await {
+        Ok(Some(status)) => ok_json(json!(status)),
+        Ok(None) => fail(501, format!("Provider {id} does not support auth status")),
+        Err(_) => fail(500, "Failed to check provider auth status."),
     }
 }
 

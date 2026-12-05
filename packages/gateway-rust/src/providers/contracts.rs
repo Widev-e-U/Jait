@@ -497,9 +497,6 @@ pub trait CliProviderAdapter: ProviderAdapter {
     fn reset_models(&self) -> Option<()> {
         None
     }
-    fn get_auth_status(&self) -> Option<ProviderFuture<'_, ProviderAuthStatus>> {
-        None
-    }
     fn start_login(&self) -> Option<ProviderFuture<'_, AuthResult>> {
         None
     }

@@ -1,5 +1,7 @@
 //! `ProviderRuntime` view over the real provider registry and user model settings.
-use super::{model_fetchers::ModelFetchers, registry::ProviderRegistry};
+use super::{
+    contracts::ProviderAuthStatus, model_fetchers::ModelFetchers, registry::ProviderRegistry,
+};
 use crate::{
     routes::providers::{ProviderRuntime, SettingsStore},
     services::jait_models::{self, JaitModelsConfig, ListJaitModelsOptions, ProviderModelInfo},
@@ -60,6 +62,22 @@ impl ProviderRuntime for RegistryRuntime {
                 .into_iter()
                 .filter_map(|m| serde_json::to_value(m).ok())
                 .collect())
+        })
+    }
+    fn auth_status(
+        &self,
+        id: &str,
+        user: &str,
+    ) -> BoxFuture<'static, Result<Option<ProviderAuthStatus>, String>> {
+        let provider = self.registry.get_for_user(id, user);
+        Box::pin(async move {
+            let Some(status) = provider
+                .as_ref()
+                .and_then(|provider| provider.get_auth_status())
+            else {
+                return Ok(None);
+            };
+            status.await.map(Some)
         })
     }
     fn reset_models(&self, _user: &str) {
