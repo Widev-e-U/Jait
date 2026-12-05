@@ -95,3 +95,68 @@ test('collapsed update button aligns with the other sidebar controls', async ({ 
   await update.click()
   await expect(page.getByLabel('Last action')).toHaveText('Update')
 })
+
+test('expanding the collapsed sidebar grows smoothly left-to-right without shifting icons', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.addInitScript(() => localStorage.setItem('jait.navigationSidebarCollapsed', 'true'))
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => import('/src/e2e-fixtures/sidebar-overflow.tsx'))
+  const sidebar = page.getByRole('complementary', { name: 'Workspace sidebar' })
+  await expect(sidebar.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+
+  const result = await page.evaluate(() => new Promise<{
+    before: Record<string, { x: number; y: number; w: number } | null>
+    frames: Array<{
+      aside: { x: number; y: number; w: number } | null
+      toggleIcon: { x: number; y: number; w: number } | null
+      jaitIcon: { x: number; y: number; w: number } | null
+      chatIcon: { x: number; y: number; w: number } | null
+      updateIcon: { x: number; y: number; w: number } | null
+      githubIcon: { x: number; y: number; w: number } | null
+      avatar: { x: number; y: number; w: number } | null
+    }>
+  }>(resolve => {
+    const aside = document.querySelector<HTMLElement>('aside[aria-label="Workspace sidebar"]')!
+    const rect = (el: Element | null | undefined) => {
+      if (!el) return null
+      const b = el.getBoundingClientRect()
+      return { x: b.x, y: b.y, w: b.width }
+    }
+    const capture = () => {
+      const header = aside.firstElementChild!
+      return {
+        aside: rect(aside),
+        toggleIcon: rect(header.querySelector('button svg')),
+        jaitIcon: rect(header.querySelector('div > svg')),
+        chatIcon: rect(aside.querySelector('button[aria-label="Chat"] svg')),
+        updateIcon: rect(aside.querySelector('button[aria-label="Update to v99.0.0"] svg')),
+        githubIcon: rect(aside.querySelector('button[aria-label="GitHub"] svg')),
+        avatar: rect(aside.querySelector('button[aria-label="Account menu"] span > span')),
+      }
+    }
+    const before = capture()
+    const frames: ReturnType<typeof capture>[] = []
+    const start = performance.now()
+    aside.querySelector<HTMLButtonElement>('button[aria-label="Expand sidebar"]')!.click()
+    const tick = () => {
+      frames.push(capture())
+      if (performance.now() - start < 320) requestAnimationFrame(tick)
+      else resolve({ before, frames })
+    }
+    requestAnimationFrame(tick)
+  }))
+
+  expect(result.before.aside!.w).toBeCloseTo(56, 0)
+  expect(result.frames[result.frames.length - 1].aside!.w).toBeCloseTo(224, 0)
+
+  let prevWidth = result.before.aside!.w
+  for (const frame of result.frames) {
+    expect(frame.aside!.x).toBe(0)
+    expect(frame.aside!.w).toBeGreaterThanOrEqual(prevWidth - 0.1)
+    prevWidth = frame.aside!.w
+    for (const key of ['toggleIcon', 'jaitIcon', 'chatIcon', 'updateIcon', 'githubIcon', 'avatar'] as const) {
+      expect(Math.abs(frame[key]!.x - result.before[key]!.x)).toBeLessThan(0.5)
+      expect(Math.abs(frame[key]!.y - result.before[key]!.y)).toBeLessThan(0.5)
+    }
+  }
+})

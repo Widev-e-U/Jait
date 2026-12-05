@@ -6,6 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger, TooltipHint } from '@/componen
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { useVoiceAssistant } from '@/hooks/useVoiceAssistant'
 import type { useWakeWord } from '@/hooks/useWakeWord'
+import { WAKE_WORD_PRESETS, type WakeWordPreset } from '@/lib/wake-word'
 
 type WakeWord = ReturnType<typeof useWakeWord>
 type VoiceAssistant = ReturnType<typeof useVoiceAssistant>
@@ -15,6 +16,7 @@ export interface VoiceHeaderControlsBaseProps {
   setVoiceOverlayOpen: (open: boolean) => void
   wakeWord: WakeWord
   wakeWordEnabled: boolean
+  wakeWordPreset?: WakeWordPreset
   toggleWakeWord: () => void
   voiceAssistant: VoiceAssistant
   startVoiceSession: (initialText?: string) => void
@@ -28,16 +30,16 @@ export interface VoiceHeaderControlsBaseProps {
 const noDragStyle = (isDesktop: boolean) =>
   isDesktop ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties) : undefined
 
-function wakeLabel(wakeWord: WakeWord, enabled: boolean): string {
+function wakeLabel(wakeWord: WakeWord, enabled: boolean, preset: WakeWordPreset): string {
   if (!enabled) return 'Wake word off'
   if (wakeWord.error) return 'Wake word unavailable'
   if (wakeWord.isListening) return 'Listening…'
   if (wakeWord.isChecking) return 'Checking…'
-  return wakeWord.isRunning ? 'Hey Jait on' : 'Starting…'
+  return wakeWord.isRunning ? `${WAKE_WORD_PRESETS[preset].label} on` : 'Starting…'
 }
 
 /** On mobile, start a call directly or opt in to the wake-word listener. */
-export function VoiceMicButtonMobile({ voiceOverlayOpen, wakeWord, wakeWordEnabled, toggleWakeWord, startVoiceSession, canStartVoice, compactWithAgents = false, layoutPending = false }: VoiceHeaderControlsBaseProps) {
+export function VoiceMicButtonMobile({ voiceOverlayOpen, wakeWord, wakeWordEnabled, wakeWordPreset = 'jait', toggleWakeWord, startVoiceSession, canStartVoice, compactWithAgents = false, layoutPending = false }: VoiceHeaderControlsBaseProps) {
   if (voiceOverlayOpen) return null
   if (layoutPending) {
     // Auth decides whether the agent control and compact Voice menu mount.
@@ -76,7 +78,7 @@ export function VoiceMicButtonMobile({ voiceOverlayOpen, wakeWord, wakeWordEnabl
             <Mic className="h-4 w-4" />
           </button>
         </TooltipHint>
-        {wakeWord.isSupported && <TooltipHint content={wakeWord.error ?? wakeLabel(wakeWord, wakeWordEnabled)}><button onClick={toggleWakeWord} disabled={!canStartVoice && !wakeWordEnabled} aria-label={wakeLabelText} aria-pressed={wakeWordEnabled}
+        {wakeWord.isSupported && <TooltipHint content={wakeWord.error ?? wakeLabel(wakeWord, wakeWordEnabled, wakeWordPreset)}><button onClick={toggleWakeWord} disabled={!canStartVoice && !wakeWordEnabled} aria-label={wakeLabelText} aria-pressed={wakeWordEnabled}
 
           className={`flex h-10 w-6 items-center justify-center rounded-lg transition-colors ${wakeWord.error ? 'text-destructive' : wakeWordEnabled ? 'text-sky-500' : 'text-muted-foreground'}`}>
           <Ear className={`h-4 w-4 ${wakeWord.isListening || wakeWord.isChecking ? 'motion-safe:animate-pulse' : ''}`} />
@@ -104,9 +106,11 @@ export function VoiceSidebarControl({ collapsed, voiceOverlayOpen, canStartVoice
           else startVoiceSession()
         }}
         disabled={!canStartVoice && !voiceOverlayOpen}
-        className={`h-9 w-full shrink-0 ${collapsed ? 'justify-center px-0' : 'justify-start gap-3 px-3'}`}>
-        <Phone className={voiceOverlayOpen ? 'text-emerald-500' : undefined} />
-        {!collapsed && <span>{label}</span>}
+        className="h-9 w-full shrink-0 justify-start gap-0 overflow-hidden px-0">
+        <span className="flex w-[39px] shrink-0 items-center justify-center">
+          <Phone className={voiceOverlayOpen ? 'text-emerald-500' : undefined} />
+        </span>
+        <span aria-hidden={collapsed || undefined} className={`w-[168px] shrink-0 truncate pr-3 text-left transition-opacity duration-150 ease-out motion-reduce:transition-none ${collapsed ? 'pointer-events-none opacity-0' : 'opacity-100'}`}>{label}</span>
       </Button>
     </TooltipHint>
   )
@@ -189,7 +193,7 @@ function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, startVoiceSe
 }
 
 /** Direct call and opt-in wake listener for the desktop header. */
-export function VoiceWakeWordPill({ voiceOverlayOpen, wakeWord, wakeWordEnabled, toggleWakeWord, startVoiceSession, canStartVoice }: VoiceHeaderControlsBaseProps) {
+export function VoiceWakeWordPill({ voiceOverlayOpen, wakeWord, wakeWordEnabled, wakeWordPreset = 'jait', toggleWakeWord, startVoiceSession, canStartVoice }: VoiceHeaderControlsBaseProps) {
   if (voiceOverlayOpen) return null
   return (
     <div className="flex shrink-0 items-center gap-1">
@@ -200,11 +204,13 @@ export function VoiceWakeWordPill({ voiceOverlayOpen, wakeWord, wakeWordEnabled,
       {wakeWord.isSupported && <Tooltip>
         <TooltipTrigger asChild><button onClick={toggleWakeWord} disabled={!canStartVoice && !wakeWordEnabled} aria-pressed={wakeWordEnabled} aria-label={wakeWordEnabled ? 'Disable wake word' : 'Enable wake word'}
           className={`ui-pill cursor-pointer transition-colors ${wakeWord.error && wakeWordEnabled ? 'text-destructive' : wakeWordEnabled ? 'text-sky-500' : 'text-muted-foreground'}`}>
-          <Ear className="h-3 w-3" /><span className="text-xs">{!canStartVoice && wakeWordEnabled ? 'Sign in for wake word' : wakeLabel(wakeWord, wakeWordEnabled)}</span>
+          <Ear className="h-3 w-3" /><span className="text-xs">{!canStartVoice && wakeWordEnabled ? 'Sign in for wake word' : wakeLabel(wakeWord, wakeWordEnabled, wakeWordPreset)}</span>
         </button></TooltipTrigger>
-        <TooltipContent side="bottom" className="max-w-72">{wakeWord.error && wakeWordEnabled ? wakeWord.error : wakeWordEnabled
-          ? 'Say “Hey Jait” to start. Ambiguous phrases may be checked by your configured System One model; browser speech recognition may use its provider.'
-          : 'Enable “Hey Jait” listening. Ambiguous phrases may be sent to your configured System One model.'}</TooltipContent>
+        <TooltipContent side="bottom" className="max-w-72">{wakeWord.error && wakeWordEnabled ? wakeWord.error : <>
+          {wakeWordEnabled ? `Say “${WAKE_WORD_PRESETS[wakeWordPreset].label}” to start.` : `Enable “${WAKE_WORD_PRESETS[wakeWordPreset].label}” listening.`}
+          {' Browser speech recognition may use its provider.'}
+          {wakeWordPreset === 'jait' && ' Ambiguous phrases may be checked by your configured System One model.'}
+        </>}</TooltipContent>
       </Tooltip>}
     </div>
   )

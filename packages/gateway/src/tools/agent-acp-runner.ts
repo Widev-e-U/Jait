@@ -169,7 +169,7 @@ export interface AcpSpecialistTurnOptions {
 function resolveRuntimeMode(provider: CliProviderAdapter, requested?: string): RuntimeMode {
   const modes = provider.info.modes;
   if (requested && (modes as string[]).includes(requested)) return requested as RuntimeMode;
-  return modes[0] ?? "full-access";
+  return "supervised";
 }
 
 /**
@@ -200,6 +200,9 @@ export async function runAcpSpecialistTurn(opts: AcpSpecialistTurnOptions): Prom
   }
 
   const runtimeMode = resolveRuntimeMode(provider, opts.runtimeMode);
+  if (provider.info.modes.length && !provider.info.modes.includes(runtimeMode)) {
+    return { ok: false, message: `${provider.info.name} does not support Supervised mode. Select Full access explicitly to use this provider.` };
+  }
   const subThreadId = `${opts.sessionId}:sub:${opts.subAgentId}`;
   const mcpServers = opts.jaitMcpTools === false
     ? []
@@ -250,10 +253,10 @@ export async function runAcpSpecialistTurn(opts: AcpSpecialistTurnOptions): Prom
       const callId = event.callId ?? `${opts.subAgentId}-${event.tool}`;
       collector.toolResult(callId, event.tool, event.ok, event.message, event.data);
       emitNested?.({ type: "tool_result", call_id: callId, tool: event.tool, ok: event.ok, message: event.message, parent_call_id: event.parentCallId, data: event.data });
-    } else if (event.type === "tool.approval-required" && opts.onApprovalRequired) {
+    } else if (event.type === "tool.approval-required") {
       // Supervised runs block here until the caller decides. Errors deny: a
       // broken approval path must not silently grant tool access.
-      void opts.onApprovalRequired({ tool: event.tool, args: event.args, requestId: event.requestId })
+      void (opts.onApprovalRequired?.({ tool: event.tool, args: event.args, requestId: event.requestId }) ?? Promise.resolve(false))
         .catch(() => false)
         .then((approved) => provider.respondToApproval(session.id, event.requestId, approved))
         .catch((err) => {

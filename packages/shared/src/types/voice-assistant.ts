@@ -39,6 +39,7 @@ export const DEFAULT_REALTIME_VOICE = "marin";
 /** Messages the browser sends to the gateway. */
 export type VoiceClientMessage =
   | { type: "audio"; data: string }          // base64 PCM16 24kHz mono
+  | { type: "wake_idle" }                     // wake word followed by silence
   | { type: "initial_text"; text: string }   // wake-word command captured before the live session
   | { type: "commit" }                        // force commit current audio buffer
   | { type: "audio.truncate"; itemId: string; contentIndex: number; audioEndMs: number }

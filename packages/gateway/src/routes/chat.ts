@@ -13,7 +13,7 @@ import { TurnUsageAccumulator, summarizeUsage } from "../providers/usage.js";
 import { agentHaltedBody, type AgentControlService, type AgentStopResult } from "../services/agent-control.js";
 import type { TeamChatService } from "../services/team-chat.js";
 import { rankSystemOne, systemOneEnabled, SYSTEM_ONE_PROMPT } from "../services/system-one.js";
-import { getPersonalChatNodeId, chatNotificationLink, notificationPreview, notificationAgentContext, notificationTitleWithAgent, notificationBodyWithAgent } from "@jait/shared";
+import { getPersonalChatNodeId, chatNotificationLink, notificationPreview, notificationAgentContext } from "@jait/shared";
 import { Buffer } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -1779,12 +1779,16 @@ function stopAndDeleteActiveCliSession(sessionId: string): boolean {
   return true;
 }
 
-function parseRuntimeMode(raw: unknown): RuntimeMode {
-  return raw === "supervised" ? "supervised" : "full-access";
+function parseRuntimeMode(raw: unknown, fallback: RuntimeMode = "supervised"): RuntimeMode {
+  return raw === "supervised" || raw === "full-access" ? raw : fallback;
 }
 
 function resolveProviderRuntimeMode(provider: CliProviderAdapter, requestedMode: RuntimeMode): RuntimeMode {
-  return provider.info.modes.includes(requestedMode) ? requestedMode : (provider.info.modes[0] ?? "full-access");
+  if (provider.info.modes.includes(requestedMode)) return requestedMode;
+  if (requestedMode === "supervised" && provider.info.modes.length) {
+    throw new Error(`${provider.info.name} does not support Supervised mode. Select Full access explicitly to use this provider.`);
+  }
+  return "supervised";
 }
 
 function getRequestBaseUrl(request: FastifyRequest): string | undefined {
@@ -2279,55 +2283,75 @@ function writeMessageContextMetadata(db: JaitDB, messageId: string, contextFlow?
  * turn, is a real bubble and must keep its slot.
  */
 function visiblePersistedRows(sessionId: string, excludeMessageId?: string) {
+  // Keep `'tool'` and `INLINE_TERMINAL_RECEIPT` as SQL literals rather than bound
+  // parameters so SQLite's query planner matches the partial index
+  // `idx_messages_session_visible` for both COUNT(*) and windowed SELECTs.
   const visibleRows = and(
     eq(messagesTable.sessionId, sessionId),
-    ne(messagesTable.role, "tool"),
-    sql`not (${messagesTable.role} = 'system' and coalesce(${messagesTable.segments}, '') = ${INLINE_TERMINAL_RECEIPT})`,
+    sql`${messagesTable.role} <> 'tool'`,
+    sql`not (${messagesTable.role} = 'system' and coalesce(${messagesTable.segments}, '') = ${sql.raw(`'${INLINE_TERMINAL_RECEIPT}'`)})`,
   );
   return excludeMessageId
     ? and(visibleRows, ne(messagesTable.id, excludeMessageId))
     : visibleRows;
 }
 
-function persistedMessageWindow(
+export function persistedMessageWindow(
   db: JaitDB,
   sessionId: string,
   limit: number,
   before?: number,
   excludeMessageId?: string,
 ): { messages: UIMsg[]; total: number; hasMore: boolean } {
+  const whereClause = visiblePersistedRows(sessionId, excludeMessageId);
   const totalRow = db
     .select({ count: sql<number>`count(*)` })
     .from(messagesTable)
-    .where(visiblePersistedRows(sessionId, excludeMessageId))
+    .where(whereClause)
     .get();
   const total = Number(totalRow?.count ?? 0);
   const end = typeof before === "number" && Number.isFinite(before) && before >= 0 && before < total
     ? Math.floor(before)
     : total;
   const start = Math.max(end - limit, 0);
-  const rows = start < end
-    ? db
-      .select({
-        id: messagesTable.id,
-        role: messagesTable.role,
-        content: messagesTable.content,
-        toolCalls: messagesTable.toolCalls,
-        segments: messagesTable.segments,
-        thinking: messagesTable.thinking,
-        persona: messagesTable.persona,
-        authorUserId: messagesTable.authorUserId,
-        contextMetadataId: messageContextMetadataTable.messageId,
-        hasMemoryProvenance: messageContextMetadataTable.hasMemoryProvenance,
-      })
-      .from(messagesTable)
-      .leftJoin(messageContextMetadataTable, eq(messageContextMetadataTable.messageId, messagesTable.id))
-      .where(visiblePersistedRows(sessionId, excludeMessageId))
-      .orderBy(messagesTable.createdAt, messagesTable.id)
-      .limit(end - start)
-      .offset(start)
-      .all()
+  const count = end - start;
+  const fromTailOffset = total - end;
+  const scanFromTail = fromTailOffset < start;
+
+  const rows = count > 0
+    ? (() => {
+      const query = db
+        .select({
+          id: messagesTable.id,
+          role: messagesTable.role,
+          content: messagesTable.content,
+          toolCalls: messagesTable.toolCalls,
+          segments: messagesTable.segments,
+          thinking: messagesTable.thinking,
+          persona: messagesTable.persona,
+          authorUserId: messagesTable.authorUserId,
+          contextMetadataId: messageContextMetadataTable.messageId,
+          hasMemoryProvenance: messageContextMetadataTable.hasMemoryProvenance,
+        })
+        .from(messagesTable)
+        .leftJoin(messageContextMetadataTable, eq(messageContextMetadataTable.messageId, messagesTable.id))
+        .where(whereClause);
+
+      return scanFromTail
+        ? query
+          .orderBy(desc(messagesTable.createdAt), desc(messagesTable.id))
+          .limit(count)
+          .offset(fromTailOffset)
+          .all()
+          .reverse()
+        : query
+          .orderBy(messagesTable.createdAt, messagesTable.id)
+          .limit(count)
+          .offset(start)
+          .all();
+    })()
     : [];
+
   return {
     messages: rows.map((row, index) => rowToUIMsg(sessionId, row, start + index)),
     total,
@@ -3266,12 +3290,12 @@ export function registerChatRoutes(
   };
 
   const drainQueuedChatMessages = async (sessionId: string): Promise<void> => {
-    if (!sessionStateService || !sessionService || !userService) return;
+    if (loopsClosed || !sessionStateService || !sessionService || !userService) return;
     if (!sessionId || drainingQueuedSessions.has(sessionId) || activeStreams.has(sessionId)) return;
 
     drainingQueuedSessions.add(sessionId);
     try {
-      while (!activeStreams.has(sessionId)) {
+      while (!loopsClosed && !activeStreams.has(sessionId)) {
         const session = sessionService.getById(sessionId);
         if (!session || session.status !== "active" || !session.userId) return;
 
@@ -3385,7 +3409,7 @@ export function registerChatRoutes(
       app.log.warn({ err, sessionId }, "Queued chat message drain failed");
     } finally {
       drainingQueuedSessions.delete(sessionId);
-      if (chatLoops?.get(sessionId)?.status === "running") wakeLoop(sessionId);
+      if (!loopsClosed && chatLoops?.get(sessionId)?.status === "running") wakeLoop(sessionId);
     }
   };
 
@@ -3803,7 +3827,12 @@ export function registerChatRoutes(
       return reply.send({ status: "skipped", reason: "provider-unavailable" });
     }
 
-    const runtimeMode = resolveProviderRuntimeMode(cliProvider, parseRuntimeMode(body["runtimeMode"]));
+    const savedMode = resolveThreadSelectionDefaults({ sessionId, sessionState: sessionStateService }).runtimeMode;
+    const requestedMode = parseRuntimeMode(body["runtimeMode"], savedMode);
+    if (cliProvider.info.modes.length && !cliProvider.info.modes.includes(requestedMode)) {
+      return reply.send({ status: "skipped", reason: "unsupported-runtime-mode" });
+    }
+    const runtimeMode = resolveProviderRuntimeMode(cliProvider, requestedMode);
     const rawModel = typeof body["model"] === "string" ? (body["model"] as string).trim() : "";
     const model = rawModel || undefined;
     // Parsed exactly like POST /api/chat — these values form the reuse key, so
@@ -3848,6 +3877,7 @@ export function registerChatRoutes(
       sessionId,
       projectRoot: wsRoot,
       runtimeMode,
+      userId: authUser.id,
     });
     grantChatAttachmentAccess(mcpServers, config.jwtSecret, sessionId, authUser.id, wsRoot);
 
@@ -3939,7 +3969,10 @@ export function registerChatRoutes(
     if (swarmWorkerProvider) {
       requestProvider = "jait";
     }
-    let requestRuntimeMode = parseRuntimeMode(body["runtimeMode"]);
+    const savedRuntimeMode = sessionService?.getById(sessionId, authUser.id)
+      ? resolveThreadSelectionDefaults({ sessionId, sessionState: sessionStateService }).runtimeMode
+      : undefined;
+    let requestRuntimeMode = parseRuntimeMode(body["runtimeMode"], savedRuntimeMode);
     const parsedDisplaySegments = parseUserDisplaySegments(body["displaySegments"]);
     const attachments = parseChatAttachments(body["attachments"], parsedDisplaySegments);
     const displaySegments = [...(parsedDisplaySegments ?? (attachments.length && content ? [{ type: "text" as const, text: content }] : []))];
@@ -4805,6 +4838,7 @@ export function registerChatRoutes(
           sessionId,
           projectRoot: cliWsRoot,
           runtimeMode,
+          userId: authUser.id,
         });
         grantChatAttachmentAccess(mcpServers, config.jwtSecret, sessionId, authUser.id, cliWsRoot);
 
@@ -6074,20 +6108,21 @@ export function registerChatRoutes(
     if (!isGoalLoopTurn && !loopErrorMessage && !turnCancelledOrErrored && !hitMaxRounds) {
       const queuedState = sessionStateService?.get(sessionId, ["queued_messages"]);
       if (parseQueuedChatMessages(queuedState?.queued_messages).length === 0) {
-        const projectName = completedSession?.projectId ? projectService?.getById(completedSession.projectId, authUser.id)?.title : null;
-        // The raw markdown preview often reads as noise on a lock screen. Ask
-        // the model for a one-line outcome summary and fall back to the
-        // deterministic preview when that is unavailable. This branch only
-        // runs when nothing is queued, so the extra call never delays a drain.
-        const notificationDetail = await generateChatNotificationDetail({
-          task: content,
-          response: fullContent,
-          llm: llmRuntime,
-        });
-        // A persona that answered (explicitly selected or bound to the session,
-        // i.e. an agent invited into this chat) must be identifiable on the lock
-        // screen: text carries the identity, and the flat agent fields let
-        // in-app surfaces draw the avatar. No persona -> text unchanged.
+        // CLI chat adapters do not supply a completion API. For the summary,
+        // resolve the configured Jait backend as for other model utilities.
+        let notificationDetail: string | null = null;
+        try {
+          const summaryRuntime = isCliProviderRequest
+            ? resolveJaitLlmConfig({ config, apiKeys: userApiKeys, jaitBackend })
+            : llmRuntime;
+          notificationDetail = await generateChatNotificationDetail({
+            task: content,
+            response: fullContent,
+            llm: summaryRuntime,
+          });
+        } catch (error) {
+          request.log.debug({ err: error }, "Could not configure the chat notification summary");
+        }
         const agentIdentity = personaProfile ? {
           id: personaProfile.id, name: personaProfile.name, avatar: personaProfile.avatar, role: personaProfile.role,
         } : null;
@@ -6097,8 +6132,8 @@ export function registerChatRoutes(
           kind: "completion" as const,
           sessionId,
           link: chatNotificationLink(sessionId, completedSession?.projectId),
-          title: notificationTitleWithAgent(completedSession?.name ? `Response ready · ${completedSession.name}` : "Response ready", agentIdentity),
-          body: notificationBodyWithAgent([projectName, notificationDetail ?? (notificationPreview(fullContent) || "Agent response finished. Open chat to read it.")].filter(Boolean).join(" · "), agentIdentity),
+          title: completedSession?.name?.trim() || "Chat",
+          body: notificationDetail ?? "",
           level: "success" as const,
           includeToast: false,
           ...notificationAgentContext(agentIdentity),

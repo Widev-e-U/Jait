@@ -146,6 +146,8 @@ export function SessionRow({
     </TooltipHint>
   ) : null
   const showRunningLoop = !waitStatusIcon && loop?.status === 'running'
+  const showStreamingSpinner = !waitStatusIcon && !showRunningLoop && loop?.status !== 'waiting' && isStreaming
+  const showLeadingStatus = !onToggleBranch || showRunningLoop || showStreamingSpinner
   const statusIcon = waitStatusIcon ?? (showRunningLoop ? (
     <TooltipHint content="Goal loop running">
       <span className="relative flex size-3.5 shrink-0 items-center justify-center" role="status" aria-label="Goal loop running" data-testid="session-row-loop">
@@ -155,7 +157,7 @@ export function SessionRow({
     </TooltipHint>
   ) : loop?.status === 'waiting' ? (
     <CircleQuestionMark className="size-3.5 shrink-0 text-amber-500" aria-label="Loop waiting for your answer" />
-  ) : isStreaming ? (
+  ) : showStreamingSpinner ? (
     <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
   ) : chatError || loop?.status === 'error' ? (
     <TooltipHint content={`Last reply failed: ${chatError?.message || loop?.summary}`}>
@@ -203,15 +205,15 @@ export function SessionRow({
               {branchCollapsed ? <ChevronRight className="size-3" /> : <ChevronDown className="size-3" />}
             </button>
           </TooltipHint>
-        ) : statusIcon}
-        {onToggleBranch && showRunningLoop && statusIcon}
+        ) : null}
+        {showLeadingStatus && statusIcon}
       </div>
       <div className="min-w-0 flex-1">
         <div className={`truncate text-xs ${unread ? 'font-bold text-foreground' : 'font-normal'}`}>
           {session.name || fallbackLabel}
         </div>
       </div>
-      {onToggleBranch && !showRunningLoop && statusIcon}
+      {!showLeadingStatus && statusIcon}
       <SessionChatIcon metadata={session.metadata ?? null} unread={unread} />
       <span className="shrink-0 text-2xs text-muted-foreground">
         {formatAgo(session.lastActiveAt || session.createdAt || '')}

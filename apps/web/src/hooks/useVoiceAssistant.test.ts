@@ -77,6 +77,21 @@ function setup(getUserMedia: () => Promise<unknown>) {
 afterEach(() => { hooks.effects = []; workletConnect.mockReset(); Socket.latest = undefined as unknown as Socket; vi.unstubAllGlobals() })
 
 describe('voice session handoff', () => {
+  it.each([
+    ['', [{ type: 'wake_idle' }]],
+    [undefined, []],
+  ] as const)('sends an idle acknowledgement only for an idle wake (%s)', async (initialText, expected) => {
+    const voice = setup(async () => ({ getTracks: () => [], getAudioTracks: () => [] }))
+    const connecting = voice.connect(initialText)
+    await vi.waitFor(() => expect(Socket.latest).toBeDefined())
+    Socket.latest.open()
+    expect(Socket.latest.send).not.toHaveBeenCalled()
+    Socket.latest.message({ type: 'session.started' })
+    Socket.latest.message({ type: 'session.started' })
+    await connecting
+    expect(Socket.latest.send.mock.calls.map(([message]) => JSON.parse(message))).toEqual(expected)
+  })
+
   it('sends the wake-word request once when the realtime session is ready and connects the capture worklet', async () => {
     const stream = { getTracks: () => [], getAudioTracks: () => [] }
     const voice = setup(async () => stream)

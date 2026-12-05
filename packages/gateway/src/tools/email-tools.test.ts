@@ -11,6 +11,8 @@ const cases = [
   { name: "email_read", method: "getMessage", input: { id: "message-1", accountId: "account-1" }, args: ["owner-1", "account-1", "message-1"], output: message },
   { name: "email_send", method: "sendMessage", input: { accountId: "account-1", to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory." },
     args: ["owner-1", "account-1", { to: "reviewer@example.test", subject: "Inventory review", body: "Review the inventory.", cc: undefined, bcc: undefined, replyToMessageId: undefined, html: undefined }], output: undefined },
+  { name: "email_draft", method: "createDraft", input: { accountId: "account-1", subject: "Inventory review", body: "Review the inventory." },
+    args: ["owner-1", "account-1", { subject: "Inventory review", body: "Review the inventory." }], output: { accountId: "account-1", folder: "drafts", messageId: "draft-message-1" } },
   { name: "email_tag", method: "tagMessage", input: { accountId: "account-1", id: "message-1", add: ["STARRED"], remove: ["UNREAD"] }, args: ["owner-1", "account-1", "message-1", ["STARRED"], ["UNREAD"]], output: undefined },
   { name: "email_delete", method: "deleteMessage", input: { accountId: "account-1", id: "message-1" }, args: ["owner-1", "account-1", "message-1"], output: undefined },
 ];
@@ -24,7 +26,8 @@ describe.each(cases)("$name", ({ name, method, input, args, output }) => {
     expect(service[method]).toHaveBeenCalledWith(...args);
     expect(JSON.stringify(result)).not.toContain("must-not-leak");
     if (name === "email_read") expect(result.data).toMatchObject({ body: "Review the asset inventory ." });
-    if (["email_send", "email_tag", "email_delete"].includes(name)) {
+    if (name === "email_draft") expect(result.data).toEqual(output);
+    if (["email_send", "email_draft", "email_tag", "email_delete"].includes(name)) {
       expect(ws.sendUICommand).toHaveBeenCalledWith({ command: "email.control", data: { action: "refresh", accountId: "account-1" } }, context.sessionId);
     } else {
       expect(ws.sendUICommand).not.toHaveBeenCalled();

@@ -25,7 +25,7 @@ export function findConversationBrowser(
       const browserSession = record(data?.browserSession)
       // Tool results from another chat must never select that chat's browser.
       if (sessionId && [browserSession?.sessionId, data?.sessionId].some(id => typeof id === 'string' && id !== sessionId)) continue
-      const tool = normalizeToolName(call.tool.replace(/^(?:functions[._])?mcp[._]+jait(?:_core)?[._]+/, '').replace(/_/g, '.'))
+      const tool = normalizeToolName(call.tool)
       if (!browserSession && !tool.startsWith('browser.') && !['preview.open', 'preview.status', 'preview.restart', 'preview.inspect'].includes(tool)
         && !(tool === 'surfaces.start' && record(call.args)?.type === 'browser')) continue
       // Later actions often have no session metadata. Keep the last useful hint;

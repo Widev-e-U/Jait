@@ -170,6 +170,29 @@ impl WsClient {
 }
 
 #[tokio::test]
+async fn plan_template_catalog_requires_authentication_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let url = format!("{}/api/plan-templates", gateway.base);
+    assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
+
+    let (owner, other) = gateway.register_users(&client).await;
+    let expected: Value =
+        serde_json::from_str(include_str!("../src/services/plan-templates.json")).unwrap();
+    assert_eq!(expected["templates"].as_array().unwrap().len(), 5);
+    for token in [owner, other] {
+        let response = client.get(&url).bearer_auth(token).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["content-type"], "application/json");
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body, expected);
+    }
+}
+
+#[tokio::test]
 async fn plan_routes_through_the_binary() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()

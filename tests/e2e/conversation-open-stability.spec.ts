@@ -10,6 +10,8 @@ type Sample = {
   lastBottom: number | null
   chat: string
   animated: boolean
+  skeleton: boolean
+  skeletonRemounted: boolean
   visible: boolean
   st: number
   sh: number
@@ -22,6 +24,8 @@ async function installSampler(page: Page) {
     const samples: Sample[] = []
     ;(window as unknown as { __samples: Sample[] }).__samples = samples
     const start = performance.now()
+    let lastChat: HTMLElement | null = null
+    let firstSkeleton: Element | null = null
     const sample = () => {
       const chat = document.querySelector<HTMLElement>('[data-open-chat]')
       const viewport = chat?.querySelector<HTMLElement>('[data-conversation-viewport]')
@@ -29,10 +33,18 @@ async function installSampler(page: Page) {
         const scroll = viewport.querySelector<HTMLElement>('[data-conversation-scroll]')
         const rows = scroll?.querySelectorAll<HTMLElement>('[data-row]')
         const last = rows?.item(rows.length - 1)
+        const skeleton = viewport.querySelector('[data-testid="conversation-positioning-skeleton"]')
+        if (lastChat !== chat) {
+          firstSkeleton = null
+          lastChat = chat
+        }
+        firstSkeleton ??= skeleton
         samples.push({
           t: Math.round(performance.now() - start),
           chat: chat.dataset.openChat!,
-          animated: viewport.getAnimations({ subtree: true }).some(animation => animation.playState === 'running'),
+          animated: scroll?.getAnimations({ subtree: true }).some(animation => animation.playState === 'running') ?? false,
+          skeleton: skeleton !== null,
+          skeletonRemounted: skeleton !== null && skeleton !== firstSkeleton,
           lastBottom: last && scroll ? Math.round(last.getBoundingClientRect().bottom - scroll.getBoundingClientRect().top) : null,
           visible: Boolean(last && getComputedStyle(last).visibility === 'visible'),
           st: Math.round(scroll?.scrollTop ?? 0),
@@ -67,9 +79,12 @@ async function assertStableOpen(page: Page, query: string, expectBackfill: boole
 function assertStableFrames(samples: Sample[]) {
   const firstVisible = samples.findIndex(sample => sample.visible)
   expect(firstVisible).toBeGreaterThan(0)
+  const opening = samples.slice(0, firstVisible)
   const shown = samples.slice(firstVisible)
+  expect(opening.every(sample => sample.skeleton && !sample.skeletonRemounted), 'The same skeleton covers every opening frame').toBe(true)
+  expect(shown.some(sample => sample.skeleton), 'The skeleton disappears when the transcript is revealed').toBe(false)
   expect(shown.length).toBeGreaterThan(10)
-  expect(samples.some(sample => sample.animated), 'The viewport animates while opening').toBe(false)
+  expect(samples.some(sample => sample.animated), 'The transcript animates while opening').toBe(false)
 
   const finalBottom = shown.at(-1)!.lastBottom!
   const unstable = shown.filter(sample => !sample.visible || sample.lastBottom === null || Math.abs(sample.lastBottom - finalBottom) > 1)
@@ -92,13 +107,17 @@ test('opening a chat with a short initial window backfills before reveal without
   await assertStableOpen(page, '?mode=short', true)
 })
 
+test('a short chat stays covered through slow initial backfill', async ({ page }) => {
+  await assertStableOpen(page, '?mode=short&olderDelay=1350', true)
+})
+
 test('opening a chat near the top threshold backfills older messages without moving the newest message', async ({ page }) => {
   test.setTimeout(90_000)
   await assertStableOpen(page, '?mode=near-top', true)
 })
 
 
-test('switching chats on a narrow screen shows the new history without an animated intermediate frame', async ({ page }) => {
+test('switching chats on a narrow screen shows one skeleton before stable history', async ({ page }) => {
   await page.setViewportSize({ width: 393, height: 851 })
   await installSampler(page)
   await page.goto(`${fixture}?mode=short`)

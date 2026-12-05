@@ -255,7 +255,7 @@ export function buildMarkdownComponents(
           : 'text'
         const code = String(children ?? '').replace(/\n$/, '')
         if (language.toLowerCase() === 'openui') {
-          return <OpenUIBlock code={code} isStreaming={isStreaming} onSendReply={onOpenUIAction} />
+          return <OpenUIBlock code={code} isStreaming={isStreaming} onSendReply={onOpenUIAction} onOpenPath={onOpenPath} />
         }
         return (
           <CodeBlock code={code} language={language}>

@@ -1,3 +1,4 @@
+import { decodeLegacyJaitMcpToolName, parseJaitMcpToolReference } from '@jait/shared'
 import { isSecurityToolName } from './security-tool-results'
 
 export interface ToolCallBodyInput {
@@ -395,8 +396,10 @@ export function humanizeToolName(name: string): string {
 }
 
 export function normalizeToolName(name: string): string {
+  const reference = parseJaitMcpToolReference(name)
+  if (reference) return decodeLegacyJaitMcpToolName(reference.name)
   const raw = name.replace(/^(?:functions[._]|default_api:)/i, '')
-  if (/^(?:mcp__.+?__|mcp_(?:jait_core|jait)_|mcp\.(?:jait_core|jait)\.|(?:jait_core|jait)[:/])diagram_render$/i.test(raw)) return 'diagram.render'
+  if (/^mcp__.+?__diagram_render$/i.test(raw)) return 'diagram.render'
   if (raw === 'spawn_agent' || raw === 'invoke_subagent' || raw === 'task') return 'agent.spawn'
   if (raw === 'wait_agent') return 'agent.wait'
   if (raw === 'close_agent') return 'agent.close'
@@ -424,6 +427,7 @@ export function normalizeToolName(name: string): string {
   if (raw === 'ssh_session_run') return 'ssh.session.run'
   if (raw === 'ssh_session_close') return 'ssh.session.close'
   if (raw.startsWith('security_')) return raw.replace(/_/g, '.')
+  if (raw.includes('.')) return raw
   const idx = raw.indexOf('_')
   return idx === -1 ? raw : raw.slice(0, idx) + '.' + raw.slice(idx + 1)
 }

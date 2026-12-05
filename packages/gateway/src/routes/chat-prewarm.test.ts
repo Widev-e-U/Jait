@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { setImmediate } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import { createServer } from "../server.js";
 import { loadConfig } from "../config.js";
@@ -105,6 +106,7 @@ async function harness(provider: CliProviderAdapter, name: string) {
   return {
     app,
     session,
+    sessionState,
     headers,
     prewarm: (payload: Record<string, unknown> = {}) => app.inject({
       method: "POST",
@@ -126,12 +128,28 @@ async function harness(provider: CliProviderAdapter, name: string) {
     }),
     close: async () => {
       await app.close();
+      // SSE ends before the route finishes draining the chat queue.
+      await setImmediate();
       sqlite.close();
     },
   };
 }
 
 describe("CLI provider pre-warm", () => {
+  it.each([undefined, "full-access"] as const)("uses supervised unless an explicit mode is already stored (%s)", async (savedMode) => {
+    const provider = new SlowStartProvider();
+    const h = await harness(provider, `runtime-default-${savedMode ?? "unset"}`);
+    try {
+      if (savedMode) h.sessionState.set(h.session.id, { "chat.providerRuntimeMode": savedMode });
+      const response = await h.prewarm({ runtimeMode: undefined });
+      expect(response.statusCode).toBe(200);
+      expect(provider.startSession).toHaveBeenCalledWith(expect.objectContaining({ mode: savedMode ?? "supervised" }));
+      await h.chat({ runtimeMode: undefined });
+      expect(provider.startSession).toHaveBeenCalledOnce();
+    } finally {
+      await h.close();
+    }
+  });
   it("replaces an expired conversation process and restores its saved chat context", async () => {
     const provider = new SlowStartProvider();
     let alive = true;

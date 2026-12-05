@@ -224,7 +224,7 @@ export function registerRepoProposalRoutes(
     const userPromptHint = body?.prompt?.trim() ?? "";
     const requestProvider = body?.provider ?? "jait";
     const requestModel = body?.model?.trim() || undefined;
-    const requestRuntimeMode: RuntimeMode = body?.runtimeMode === "supervised" ? "supervised" : "full-access";
+    const requestRuntimeMode: RuntimeMode = body?.runtimeMode === "full-access" ? "full-access" : "supervised";
     const existingTodos = repoProposalService.listByRepo(repo.id);
     const existingMessages = new Set(existingTodos.map((todo) => todo.message.trim().toLowerCase()));
 

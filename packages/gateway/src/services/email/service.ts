@@ -8,10 +8,10 @@ import { emailAccounts } from "../../db/schema.js";
 import { uuidv7 } from "../../db/uuidv7.js";
 import type { UserSecretService } from "../user-secrets.js";
 import { ImapMailboxClient } from "./imap.js";
-import { connectMailboxSchema, emailAccountSettingsSchema, sendEmailSchema } from "./connection.js";
+import { connectMailboxSchema, draftEmailSchema, emailAccountSettingsSchema, sendEmailSchema } from "./connection.js";
 import type { ConnectMailboxInput, EmailAccountSettings, OAuthEmailProvider } from "@jait/shared";
 import { GmailClient } from "./gmail.js";
-import { OutlookClient } from "./outlook.js";
+import { OutlookClient, OutlookGraphError } from "./outlook.js";
 import {
   buildAuthorizeUrl,
   createPkce,
@@ -21,6 +21,7 @@ import {
   type OAuthClientCredentials,
 } from "./oauth.js";
 import type {
+  DraftMessageInput,
   EmailAccount,
   EmailFolder,
   EmailMessageFull,
@@ -29,6 +30,7 @@ import type {
   EmailTokens,
   ListMessagesOptions,
   MailboxClient,
+  SavedDraft,
   SendMessageInput,
 } from "./types.js";
 
@@ -45,7 +47,7 @@ interface PendingConnect {
 }
 
 export class EmailService {
-  private readonly clients: Record<OAuthEmailProvider, MailboxClient> = {
+  private readonly clients = {
     gmail: new GmailClient(),
     outlook: new OutlookClient(),
   };
@@ -394,13 +396,29 @@ export class EmailService {
     input = sendEmailSchema.parse(input);
     const account = this.resolveAccount(userId, accountId);
     const { client, token } = await this.mailbox(account);
+    return client.sendMessage(token, this.withSignature(account, input));
+  }
+
+  async createDraft(
+    userId: string | null,
+    accountId: string | undefined,
+    input: Pick<DraftMessageInput, "body"> & Partial<DraftMessageInput>,
+  ): Promise<SavedDraft & { accountId: string }> {
+    const draft = draftEmailSchema.parse(input);
+    const account = this.resolveAccount(userId, accountId);
+    const { client, token } = await this.mailbox(account);
+    const saved = await client.createDraft(token, this.withSignature(account, draft));
+    return { ...saved, accountId: account.id };
+  }
+
+  private withSignature<T extends DraftMessageInput>(account: EmailAccount, input: T): T {
     let body = input.body;
     const signature = account.signature?.trim();
     if (input.includeSignature !== false && account.signatureEnabled !== false && signature) {
       const escaped = signature.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/\r?\n/g, "<br>");
       body += input.html ? "<br><br>-- <br>" + escaped : "\n\n-- \n" + signature;
     }
-    return client.sendMessage(token, { ...input, body });
+    return { ...input, body };
   }
 
   async tagMessage(
@@ -421,6 +439,38 @@ export class EmailService {
     const { client, token } = await this.mailbox(account);
     await client.deleteMessage(token, id);
     this.invalidateInbox(account.id);
+  }
+
+  async withOutlook<T>(
+    userId: string | null,
+    accountId: string | undefined,
+    operation: (client: OutlookClient, token: string) => Promise<T>,
+    options: { write?: boolean; rules?: boolean } = {},
+  ): Promise<{ accountId: string; result: T }> {
+    const account = this.resolveAccount(userId, accountId);
+    if (account.provider !== "outlook") throw new Error("This operation requires a connected Outlook account.");
+    const token = await this.validAccessToken(account);
+    try {
+      const result = await operation(this.clients.outlook, token);
+      return { accountId: account.id, result };
+    } catch (error) {
+      if (options.rules && error instanceof OutlookGraphError && error.status === 403) {
+        throw new Error("Microsoft Graph denied access to Outlook inbox rules. Reconnect Outlook from the Email page and grant MailboxSettings.ReadWrite. Your organization may require administrator consent.", { cause: error });
+      }
+      throw error;
+    } finally {
+      if (options.write) this.invalidateInbox(account.id);
+    }
+  }
+
+  async listFolderPage(userId: string | null, accountId: string | undefined, parentFolderId?: string, cursor?: string) {
+    const account = this.resolveAccount(userId, accountId);
+    const { client, token } = await this.mailbox(account);
+    if (account.provider === "outlook") {
+      return { accountId: account.id, ...(await this.clients.outlook.listFolderPage(token, parentFolderId, cursor)) };
+    }
+    if (parentFolderId || cursor) throw new Error("Folder hierarchy and pagination are available for Outlook accounts.");
+    return { accountId: account.id, folders: await client.listFolders(token) };
   }
 
   async listFolders(userId: string | null, accountId: string | undefined): Promise<EmailFolder[]> {

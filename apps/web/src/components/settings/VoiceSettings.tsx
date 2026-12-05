@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { readWakeWordPreset, WAKE_WORD_PRESETS, type WakeWordPreset } from '@/lib/wake-word'
 
 const DICTATION_FIELDS = {
   whisper: [['WHISPER_URL', 'Faster Whisper URL', 'http://localhost:8178']],
@@ -40,6 +41,8 @@ interface VoiceSettingsProps {
   onSttProviderChange: (provider: SttProvider) => Promise<void>
   onOpenApiSettings: () => void
   wakeWordEnabled?: boolean
+  wakeWordPreset?: WakeWordPreset
+  onWakeWordPresetChange?: (preset: WakeWordPreset) => void
   wakeWordSupported?: boolean
   wakeWordError?: string | null
   onToggleWakeWord?: () => void
@@ -48,7 +51,8 @@ interface VoiceSettingsProps {
 
 export function VoiceSettings({
   apiKeys, envSet, onSaveApiKeys, sttProvider, onSttProviderChange, onOpenApiSettings,
-  wakeWordEnabled, wakeWordSupported, wakeWordError, onToggleWakeWord, signedIn,
+  wakeWordEnabled, wakeWordPreset = 'jait', onWakeWordPresetChange,
+  wakeWordSupported, wakeWordError, onToggleWakeWord, signedIn,
 }: VoiceSettingsProps) {
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
@@ -152,16 +156,29 @@ export function VoiceSettings({
         <Button type="button" size="sm" variant="outline" onClick={onOpenApiSettings}>OpenAI API key settings</Button>
       </Card>
       {onToggleWakeWord && (
-        <Card className="p-5">
+        <Card className="space-y-4 p-5">
           <div className="flex items-start justify-between gap-4">
             <div className="space-y-1">
               <Label htmlFor="voice-wake-word" className="text-base font-medium">Wake word</Label>
-              <p className="text-sm text-muted-foreground">Say “Hey Jait” to start a conversation on this device.</p>
+              <p className="text-sm text-muted-foreground">Say “{WAKE_WORD_PRESETS[wakeWordPreset].label}” to start a conversation on this device.</p>
               {wakeWordError && <p className="text-sm text-destructive">{wakeWordError}</p>}
               {wakeWordSupported === false && <p className="text-sm text-muted-foreground">Speech recognition is unavailable in this browser.</p>}
             </div>
             <Switch id="voice-wake-word" checked={!!wakeWordEnabled} disabled={!wakeWordEnabled && (!signedIn || wakeWordSupported === false)} onCheckedChange={onToggleWakeWord} />
           </div>
+          {onWakeWordPresetChange && (
+            <div className="max-w-sm space-y-1.5">
+              <Label htmlFor="voice-wake-phrase">Wake phrase</Label>
+              <Select value={wakeWordPreset} onValueChange={value => onWakeWordPresetChange(readWakeWordPreset(value))}>
+                <SelectTrigger id="voice-wake-phrase"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {Object.entries(WAKE_WORD_PRESETS).map(([id, preset]) => (
+                    <SelectItem key={id} value={id}>{preset.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
         </Card>
       )}
       <Card className="space-y-4 p-5">
@@ -184,7 +201,7 @@ export function VoiceSettings({
         <div className="grid gap-4 sm:grid-cols-2">
           {DICTATION_FIELDS[sttProvider].map(([key, label, placeholder]) => field(key, label, placeholder))}
         </div>
-        {field('STT_PROMPT', 'Recognition hint', 'Jait (the assistant’s name, pronounced like “jate”), Hey Jait')}
+        {field('STT_PROMPT', 'Recognition hint', 'Jait (the assistant’s name, pronounced like “jate”)')}
         <p className="text-sm text-muted-foreground">Give Realtime, OpenAI dictation, and Faster Whisper hints for names and unusual words.</p>
       </Card>
       <div className="flex flex-wrap items-center gap-3">

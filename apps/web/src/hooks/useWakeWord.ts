@@ -7,9 +7,9 @@ export interface UseWakeWordOptions {
   enabled: boolean
   token: string | null
   lang?: string
-  wakePhrases?: string[]
-  /** Starts one session, including any words spoken after the wake phrase. */
-  onActivate: (command: string) => void
+  wakePhrases?: readonly string[]
+  /** Starts one session. An empty command requests the idle acknowledgement. */
+  onActivate: (command?: string) => void
 }
 
 export interface UseWakeWordReturn {
@@ -26,6 +26,9 @@ export interface UseWakeWordReturn {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type SpeechRecognitionInstance = any
 
+const WAKE_SILENCE_MS = 3000
+const FOLLOWUP_TRANSCRIPT_TIMEOUT_MS = 7000
+
 export function useWakeWord({ enabled, token, lang, wakePhrases, onActivate }: UseWakeWordOptions): UseWakeWordReturn {
   const [isRunning, setIsRunning] = useState(false)
   const [isListening, setIsListening] = useState(false)
@@ -34,19 +37,15 @@ export function useWakeWord({ enabled, token, lang, wakePhrases, onActivate }: U
   const [error, setError] = useState<string | null>(null)
   const onActivateRef = useRef(onActivate)
   onActivateRef.current = onActivate
-  const phrasesRef = useRef(wakePhrases)
-  phrasesRef.current = wakePhrases
   const isSupported = typeof window !== 'undefined' &&
     ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window)
 
   useEffect(() => {
-    if (!enabled || !isSupported) {
-      setIsRunning(false)
-      setIsListening(false)
-      setIsChecking(false)
-      setInterimTranscript('')
-      return
-    }
+    setIsRunning(false)
+    setIsListening(false)
+    setIsChecking(false)
+    setInterimTranscript('')
+    if (!enabled || !isSupported) return
 
     const SpeechRecognitionCtor = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition
     const recognition: SpeechRecognitionInstance = new SpeechRecognitionCtor()
@@ -64,7 +63,7 @@ export function useWakeWord({ enabled, token, lang, wakePhrases, onActivate }: U
     let pending: AbortController | undefined
     setError(null)
 
-    const activate = (command: string) => {
+    const activate = (command?: string) => {
       if (disposed || activated) return
       activated = true
       pending?.abort()
@@ -81,28 +80,35 @@ export function useWakeWord({ enabled, token, lang, wakePhrases, onActivate }: U
       awaitingFollowup = true
       setIsListening(true)
       setIsChecking(false)
-      followupTimer = setTimeout(() => activate(''), 2200)
+      followupTimer = setTimeout(() => activate(''), WAKE_SILENCE_MS)
     }
     const begin = (command: string) => command ? activate(command) : waitForFollowup()
 
     recognition.onstart = () => { if (!disposed) { setIsRunning(true); setError(null) } }
+    const waitForTranscript = () => {
+      clearTimeout(followupTimer)
+      // If recognition never finalizes, hand the mic over without a spoken prompt.
+      followupTimer = setTimeout(() => activate(), FOLLOWUP_TRANSCRIPT_TIMEOUT_MS)
+    }
+    recognition.onspeechstart = () => {
+      if (!disposed && !activated && awaitingFollowup) waitForTranscript()
+    }
     recognition.onresult = (event: any) => {
       if (disposed || activated) return
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const result = event.results[i]
         const transcript = result[0]?.transcript?.trim() ?? ''
-        const match = matchWakeTranscript(transcript, phrasesRef.current)
+        const match = matchWakeTranscript(transcript, wakePhrases)
         if (awaitingFollowup) {
           if (!transcript) continue
           if (followupTimer) clearTimeout(followupTimer)
           if (result.isFinal) {
             const command = match.kind === 'direct' ? match.command : transcript
             if (command) { activate(command); return }
-            followupTimer = setTimeout(() => activate(''), 2200)
+            followupTimer = setTimeout(() => activate(''), WAKE_SILENCE_MS)
           } else {
             setInterimTranscript(transcript)
-            // Let the speaker finish a sentence once speech has begun.
-            followupTimer = setTimeout(() => activate(''), 7000)
+            waitForTranscript()
           }
           continue
         }
@@ -176,7 +182,7 @@ export function useWakeWord({ enabled, token, lang, wakePhrases, onActivate }: U
       if (followupTimer) clearTimeout(followupTimer)
       recognition.abort()
     }
-  }, [enabled, isSupported, lang, token])
+  }, [enabled, isSupported, lang, token, wakePhrases])
 
   return { isRunning, isListening, isChecking, isSupported, interimTranscript, error }
 }

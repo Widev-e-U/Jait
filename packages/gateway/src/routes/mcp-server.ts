@@ -11,6 +11,8 @@ import { projectModelData, boundModelData } from "../tools/model-result.js";
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AppConfig } from "../config.js";
+import { MCP_SETTINGS_ACCESS_HEADER, verifyMcpSettingsAccess } from "../security/mcp-settings-access.js";
+import { SETTINGS_GET, SETTINGS_UPDATE } from "../tools/settings-tools.js";
 import { CHAT_ATTACHMENT_ACCESS_HEADER, verifyChatAttachmentAccess } from "../security/chat-attachment-access.js";
 import { verifyAuthToken, extractBearerToken } from "../security/http-auth.js";
 import type { SessionService } from "../services/sessions.js";
@@ -18,7 +20,8 @@ import type { SessionStateService } from "../services/session-state.js";
 import type { UserService } from "../services/users.js";
 import { resolveThreadSelectionDefaults } from "../services/thread-defaults.js";
 import { MCP_EXPOSED_CORE_TOOL_NAMES, type ToolRegistry } from "../tools/registry.js";
-import type { ToolContext, ToolDefinition, ToolResult } from "../tools/contracts.js";
+import { encodeMcpToolName, listToolsForMcp, resolveMcpTool, type McpToolSet } from "../tools/mcp-tool-names.js";
+import type { ToolContext, ToolResult } from "../tools/contracts.js";
 import { uuidv7 } from "../db/uuidv7.js";
 import type { ThreadService } from "../services/threads.js";
 import type { WsControlPlane } from "../ws.js";
@@ -64,6 +67,8 @@ interface McpToolContextOverrides {
   /** Legacy unbound MCP clients may infer a chat; interactive browsers must not. */
   sessionIdInferred?: boolean;
   chatAttachmentAccess?: boolean;
+  settingsAccess?: boolean;
+  settingsFullAccess?: boolean;
   threadId?: string;
   projectRoot?: string;
   userId?: string;
@@ -138,7 +143,7 @@ const SUPPORTED_MCP_PROTOCOL_VERSIONS = new Set([
   "2025-11-25",
 ]);
 const DEFAULT_MCP_PROTOCOL_VERSION = "2025-03-26";
-export type McpToolSet = "all" | "core" | "deferred";
+export { listToolsForMcp, type McpToolSet } from "../tools/mcp-tool-names.js";
 
 function resolveMcpToolSet(query: unknown): McpToolSet {
   if (!query || typeof query !== "object" || Array.isArray(query)) return "all";
@@ -295,7 +300,17 @@ async function resolveMcpIdentityContext(
   }
 
   const resolved = inferExecutionBackedToolContext(authBackedOverrides, sessionService, userService, sessionState, threadService);
+  const { sessionId, userId, projectRoot, runtimeMode } = resolved;
+  const thread = sessionId ? threadService?.getById(sessionId) : undefined;
+  const session = sessionId && userId ? sessionService?.getById(sessionId, userId) : undefined;
+  const owned = !!userId && (session?.userId === userId || thread?.userId === userId);
+  const signed = owned && !resolved.sessionIdInferred && verifyMcpSettingsAccess(
+    request.headers[MCP_SETTINGS_ACCESS_HEADER], config.jwtSecret, userId, sessionId, projectRoot, runtimeMode,
+  );
+  const storedMode = thread?.runtimeMode ?? resolveThreadSelectionDefaults({ sessionId, sessionState }).runtimeMode;
   return {
+    settingsAccess: owned && (!!user || signed),
+    settingsFullAccess: signed && runtimeMode === "full-access" && storedMode !== "supervised",
     ...resolved,
     chatAttachmentAccess: !resolved.sessionIdInferred && (!!user || verifyChatAttachmentAccess(
       request?.headers[CHAT_ATTACHMENT_ACCESS_HEADER], config.jwtSecret, resolved.sessionId, resolved.userId, resolved.projectRoot,
@@ -395,52 +410,18 @@ function appendMcpContextQuery(baseUrl: string, query?: Record<string, unknown>)
   return url.toString();
 }
 
-export function listToolsForMcp(
-  toolRegistry: ToolRegistry,
-  toolSet: McpToolSet = "all",
-): ToolDefinition[] {
-  const tools = toolRegistry.listForMcp();
-  if (toolSet === "core") {
-    return tools.filter((tool) => MCP_EXPOSED_CORE_TOOL_NAMES.has(tool.name));
-  }
-  if (toolSet === "deferred") {
-    return tools.filter((tool) => !MCP_EXPOSED_CORE_TOOL_NAMES.has(tool.name));
-  }
-  return tools;
-}
-
-/**
- * Resolve the tool a client means by the name it was shown in `tools/list`.
- *
- * Advertising replaces `.` with `_`, which is lossy: `mcp.add_server` and
- * `mcp.add.server` both become `mcp_add_server`. Turning every `_` back into
- * `.` can therefore never reach a tool whose real name contains an underscore,
- * such as every bridged `mcp.<server>.<tool>` or `project.assign_repository`.
- *
- * The exact and fully dotted lookups keep their historical precedence. Only
- * when both miss are the names this endpoint advertises compared by their
- * provider-safe form. A name two tools share is refused rather than guessed,
- * because the guess could run a different, possibly high-risk, tool.
- */
-function resolveMcpTool(
-  toolRegistry: ToolRegistry,
-  rawName: string,
-  dottedName: string,
-  toolSet: McpToolSet,
-): { tool?: ToolDefinition; ambiguousWith?: string[] } {
-  const direct = toolRegistry.get(dottedName) ?? toolRegistry.get(rawName);
-  if (direct) return { tool: direct };
-  const advertised = listToolsForMcp(toolRegistry, toolSet)
-    .filter((candidate) => candidate.name.replace(/\./g, "_") === rawName);
-  if (advertised.length === 1) return { tool: advertised[0] };
-  return advertised.length > 1 ? { ambiguousWith: advertised.map((candidate) => candidate.name) } : {};
-}
-
 // ── Route registration ───────────────────────────────────────────────
 
 export function registerMcpRoutes(app: FastifyInstance, deps: McpDeps): void {
   const { toolRegistry, config, sessionService, userService, sessionState, threadService } = deps;
   const toolExecutor: McpToolExecutor = async (name, input, context) => {
+    if (name === SETTINGS_UPDATE && !deps.toolExecutor) {
+      return { ok: false, message: "Settings updates require the gateway consent executor." };
+    }
+    if ((name === SETTINGS_GET || name === SETTINGS_UPDATE) && context.userId &&
+      userService?.getSettings(context.userId).disabledTools.includes(name)) {
+      return { ok: false, message: "This settings tool is disabled for this account." };
+    }
     const pending = deps.userQuestionService?.listPending(context.sessionId, context.userId)
       .find(question => question.userId === (context.userId ?? null));
     const args = input as { requestId?: unknown } | null;
@@ -733,7 +714,7 @@ export async function handleMcpRequest(
               const hasProperties = Object.keys(tool.parameters.properties ?? {}).length > 0;
               const isReadOnly = tool.risk === "low" || tool.category === "gateway" || tool.name === "gateway.status";
               return {
-                name: tool.name.replace(/\./g, "_"),
+                name: encodeMcpToolName(tool.name),
                 ...(tool.displayName ? { title: tool.displayName } : {}),
                 description: tool.description,
                 inputSchema: hasProperties
@@ -755,7 +736,7 @@ export async function handleMcpRequest(
       const toolName = rawToolName.replace(/_/g, ".");
       const args = params["arguments"] ?? {};
 
-      const resolved = resolveMcpTool(toolRegistry, rawToolName, toolName, toolSet);
+      const resolved = resolveMcpTool(toolRegistry, rawToolName, toolSet);
       let tool = resolved.tool;
       if (tool) {
         const isCoreTool = MCP_EXPOSED_CORE_TOOL_NAMES.has(tool.name);
@@ -819,7 +800,10 @@ export async function handleMcpRequest(
         chatAttachmentAccess: contextOverrides.chatAttachmentAccess === true,
         providerId: contextOverrides.providerId,
         model: contextOverrides.model,
-        runtimeMode: contextOverrides.runtimeMode,
+        settingsAccess: contextOverrides.settingsAccess,
+        runtimeMode: tool.name === SETTINGS_UPDATE
+          ? contextOverrides.settingsFullAccess ? "full-access" : "supervised"
+          : contextOverrides.runtimeMode,
         apiKeys: contextOverrides.apiKeys,
         onOutputChunk: onProgress,
       };

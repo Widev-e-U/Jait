@@ -353,6 +353,97 @@ const CONVERSATION_SCROLL_STYLE: CSSProperties = {
   touchAction: 'pan-y',
 }
 
+/**
+ * Placeholder turns, oldest first. The first and last entries are user
+ * messages, so the skeleton has the same visible boundaries as the loaded
+ * conversation while the intervening exchange fills the full viewport.
+ *
+ * Line counts are deliberately lopsided: a user prompt is usually a line or
+ * two, an assistant reply several. Alternating equal-sized blocks reads as a
+ * generic loading list rather than a chat, and then visibly reflows when the
+ * real messages arrive.
+ */
+const CONVERSATION_SKELETON_TURNS: ReadonlyArray<{ role: 'user' | 'assistant'; lines: number }> = [
+  { role: 'user', lines: 1 },
+  { role: 'assistant', lines: 5 },
+  { role: 'user', lines: 2 },
+  { role: 'assistant', lines: 6 },
+  { role: 'user', lines: 1 },
+  { role: 'assistant', lines: 4 },
+  { role: 'user', lines: 2 },
+  { role: 'assistant', lines: 5 },
+  { role: 'user', lines: 1 },
+]
+
+/** Ragged line widths so a block reads as prose; the last line runs short. */
+const ASSISTANT_LINE_WIDTHS = ['w-full', 'w-11/12', 'w-4/5', 'w-full', 'w-3/4']
+const USER_LINE_WIDTHS = ['w-5/6', 'w-1/2']
+
+function skeletonLineWidth(role: 'user' | 'assistant', index: number, total: number): string {
+  if (role === 'user') return USER_LINE_WIDTHS[index % USER_LINE_WIDTHS.length]!
+  if (index === total - 1) return 'w-2/5'
+  return ASSISTANT_LINE_WIDTHS[index % ASSISTANT_LINE_WIDTHS.length]!
+}
+
+function ConversationPositioningSkeleton({ label }: { label: string }) {
+  return (
+    <div
+      role="status"
+      aria-label={label}
+      data-testid="conversation-positioning-skeleton"
+      className="pointer-events-none absolute inset-0 z-20 overflow-hidden bg-background"
+    >
+      <span className="sr-only">{label}</span>
+      <div className={getChatTranscriptColumnClassName('flex h-full flex-col justify-between gap-6 pb-8 pt-12')}>
+        {CONVERSATION_SKELETON_TURNS.map((turn, turnIndex) => {
+          // Stagger the pulse, but cycle it so the top of a long list isn't
+          // still waiting to start animating.
+          const delay = `${(turnIndex % 4) * 120}ms`
+          const lines = Array.from({ length: turn.lines }, (_, i) =>
+            skeletonLineWidth(turn.role, i, turn.lines))
+
+          if (turn.role === 'user') {
+            // Right-aligned primary-tinted bubble matching MessageContent.
+            return (
+              <div
+                key={turnIndex}
+                className="flex shrink-0 motion-safe:animate-pulse justify-end"
+                style={{ animationDelay: delay }}
+              >
+                <div className="w-3/5 max-w-md space-y-2.5 rounded-lg border border-primary/20 bg-primary/[0.08] p-4">
+                  {lines.map((width, i) => (
+                    <div key={i} className={cn('ml-auto h-3 rounded-md bg-primary/15', width)} />
+                  ))}
+                </div>
+              </div>
+            )
+          }
+
+          // Assistant turn — transparent, text-only lines like the real layout,
+          // no avatar, and wider/taller than the user bubbles so the agent
+          // output dominates the skeleton.
+          return (
+            <div
+              key={turnIndex}
+              className="flex shrink-0 motion-safe:animate-pulse"
+              style={{ animationDelay: delay }}
+            >
+              <div className="w-full max-w-2xl space-y-3">
+                {lines.map((width, i) => (
+                  <div key={i} className={cn('h-4 rounded-md bg-muted-foreground/10', width)} />
+                ))}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      {/* Fade both edges where the skeleton meets the surrounding chat chrome. */}
+      <div className="absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-background to-transparent" />
+      <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-background to-transparent" />
+    </div>
+  )
+}
+
 /** Group only consecutive persisted terminal receipts; other notices retain their own rows. */
 export function groupTerminalReceipts(messages: ConversationProps['messageEstimateInputs']): Map<number, string[]> {
   const groups = new Map<number, string[]>()
@@ -517,7 +608,6 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
   const userScrollTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
   const touchStartYRef = useRef<number | null>(null)
   const initialRevealFrameRef = useRef<number | null>(null)
-  const initialRevealTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
   // Pending re-anchor after a jump (see detachFromBottom).
   const jumpAnchorFrameRef = useRef<number | null>(null)
   // In-flight "chase the end of the list" frame (see scrollToBottom).
@@ -1001,9 +1091,12 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth', settle = false, onSettled?: () => void) => {
     const el = scrollRef.current
     if (!el) return
-    if (bottomSettleFrameRef.current !== null) {
-      cancelAnimationFrame(bottomSettleFrameRef.current)
-      bottomSettleFrameRef.current = null
+    // Resize and streaming follow-ups can replace each other. Keep the
+    // initial reveal scheduled even if one of those scrolls starts.
+    const frameRef = onSettled ? initialRevealFrameRef : bottomSettleFrameRef
+    if (frameRef.current !== null) {
+      cancelAnimationFrame(frameRef.current)
+      frameRef.current = null
     }
     el.scrollTo({ top: el.scrollHeight, behavior })
     if (!settle) {
@@ -1022,12 +1115,12 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
     // remaining distance to the bottom instead, and only stop once it has stayed
     // closed for a few consecutive frames.
     let lastLayoutChange = performance.now()
-    const deadline = lastLayoutChange + BOTTOM_SETTLE_MS
+    let deadline = lastLayoutChange + BOTTOM_SETTLE_MS
     let lastTarget = el.scrollHeight
     let lastViewportHeight = el.clientHeight
     let stableFrames = 0
     const step = () => {
-      bottomSettleFrameRef.current = null
+      frameRef.current = null
       const current = scrollRef.current
       // Bail out the moment the user takes over — chasing the bottom against
       // someone scrolling up is exactly the yank detaching exists to prevent.
@@ -1041,6 +1134,10 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
       const remaining = target - current.scrollTop - viewportHeight
       const targetMoved = Math.abs(target - lastTarget) > BOTTOM_SETTLE_EPSILON_PX || viewportHeight !== lastViewportHeight
       const waitingForBackfill = onSettled != null && pendingPrependAnchorRef.current
+      // A slow first page can change a short opening window into a full
+      // viewport. Keep it covered until the prepend lands or its request
+      // rearm timer expires, then give the resulting rows time to settle.
+      if (waitingForBackfill) deadline = now + BOTTOM_SETTLE_MS
       if (remaining > BOTTOM_SETTLE_EPSILON_PX || targetMoved || waitingForBackfill) {
         stableFrames = 0
         lastLayoutChange = now
@@ -1056,7 +1153,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
       }
       const waitingForInitialLayout = onSettled != null && now - lastLayoutChange < INITIAL_LAYOUT_QUIET_MS
       if ((stableFrames < BOTTOM_SETTLE_STABLE_FRAMES || waitingForInitialLayout) && now < deadline) {
-        bottomSettleFrameRef.current = requestAnimationFrame(step)
+        frameRef.current = requestAnimationFrame(step)
         return
       }
       // Out of time with the view still short of the end: a smooth animation
@@ -1067,7 +1164,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
       updateBottomState()
       onSettled?.()
     }
-    bottomSettleFrameRef.current = requestAnimationFrame(step)
+    frameRef.current = requestAnimationFrame(step)
   }, [updateBottomState])
 
   // Manual jumps and tool-card toggles take over from stream following.
@@ -1319,23 +1416,14 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
         }
         positionConversationAtBottom(currentEl)
         setIsAtBottom(true)
-        // Rows are still being measured, so revealing now would show the list
-        // visibly sliding to its real bottom. Stay hidden until the chase
-        // settles; the timer covers a settle that another scroll cancelled.
-        const reveal = () => {
-          clearTimeout(initialRevealTimerRef.current)
-          setInitialScrollReady(true)
-        }
-        clearTimeout(initialRevealTimerRef.current)
-        initialRevealTimerRef.current = setTimeout(reveal, BOTTOM_SETTLE_MS + 100)
-        scrollToBottom('auto', true, reveal)
+        // Rows are still being measured. Show the transcript once it settles.
+        scrollToBottom('auto', true, () => setInitialScrollReady(true))
       })
     }
   }, [childItems.length, loading, initialScrollReady, scrollToBottom])
 
   useEffect(() => {
     return () => {
-      clearTimeout(initialRevealTimerRef.current)
       if (initialRevealFrameRef.current !== null) {
         cancelAnimationFrame(initialRevealFrameRef.current)
       }
@@ -1435,7 +1523,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
       )}
       <div className="chat-conversation-viewport relative flex min-h-0 flex-1 overflow-hidden" data-conversation-viewport>
         {(waitingForHistory || positioningHistory) && (
-          <span role="status" className="sr-only">{loading ? loadingLabel : 'Preparing conversation'}</span>
+          <ConversationPositioningSkeleton label={loadingLabel} />
         )}
         {!waitingForHistory && (
           <div

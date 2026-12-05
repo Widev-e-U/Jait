@@ -14,6 +14,22 @@ function Fixture() {
   return <main className="mx-auto max-w-2xl space-y-4 p-4">
     <button onClick={() => setFinished(true)}>Show answered result</button>
     <button onClick={() => { setFinished(false); setCancelled(true) }}>Cancel question</button>
+    <div data-testid="acp-tool-card-parity" className="space-y-4">
+      {[
+        { provider: 'Codex', tool: 'tools.search', args: { query: 'preview browser' } },
+        { provider: 'Antigravity', tool: 'Run mcp_jait_core_tools_search', args: {
+          title: 'Run mcp_jait_core_tools_search', query: 'preview browser',
+        } },
+      ].map(({ provider, tool, args }) => (
+        <section key={provider} aria-label={provider} className="space-y-2">
+          <h2 className="text-sm font-medium">{provider}</h2>
+          <ToolCallCard call={{ callId: provider, tool, args, startedAt: 1, completedAt: 2, status: 'success',
+            result: { ok: true, message: 'Search complete', data: { matches: [{
+              name: 'browser.open', displayName: 'Open browser', description: 'Open the project in a browser.',
+            }] } } }} />
+        </section>
+      ))}
+    </div>
     <ToolCallCard call={qa} />
     <ToolCallCard call={{ callId: 'unknown', tool: 'context.read', args: {}, startedAt: 1, completedAt: 2, status: 'success', result: { ok: true, message: 'Evidence recovered' } }} />
   </main>

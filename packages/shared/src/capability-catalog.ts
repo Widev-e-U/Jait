@@ -93,7 +93,12 @@ export const JAIT_PAGES = {
     title: "Email", path: "/emails",
     description: "Read and organize mail using connected accounts and available channel tools.",
     examples: ["Read my email", "Show mail accounts"],
-    features: [{ id: "mail", description: "Connect multiple Gmail, Outlook or secure IMAP/SMTP accounts, manage account signatures, and render messages in chat. Account setup requires the Email page; sending and deletion retain their tool consent checks.", toolRefs: ["email_accounts", "email_list", "email_read", "email_view", "email_send", "email_tag", "email_delete"] }],
+    features: [
+      { id: "mail", description: "Connect multiple Gmail, Outlook or secure IMAP/SMTP accounts, manage account signatures, save mailbox drafts, and render messages in chat. Account setup requires the Email page; drafting, sending, and deletion use tool consent checks.", toolRefs: ["email_accounts", "email_list", "email_read", "email_view", "email_draft", "email_send", "email_tag", "email_delete", "email_folders"] },
+      { id: "outlook-drafts", description: "Edit or send Outlook drafts, save replies and forwards in a conversation, and transfer attachments between Outlook and a project.", toolRefs: ["email_conversation_draft", "email_draft_update", "email_draft_send", "email_attachments", "email_attachment_save", "email_draft_attachment_add", "email_draft_attachment_remove"] },
+      { id: "outlook-organization", description: "Organize Outlook folders and messages, including archiving, read state and follow-up flags.", toolRefs: ["email_folder_create", "email_folder_rename", "email_folder_move", "email_folder_copy", "email_folder_delete", "email_message_transfer", "email_message_transfer_many", "email_message_state"] },
+      { id: "outlook-rules", description: "Manage server-side Outlook inbox rules. Microsoft may require reconnecting Outlook to grant access to mailbox settings.", toolRefs: ["email_rules", "email_rule_create", "email_rule_update", "email_rule_delete"] },
+    ],
     toolPrefixes: ["email.", "mail.", "gmail.", "outlook.", "himalaya."],
   },
   calendar: {
@@ -138,7 +143,10 @@ export const JAIT_PAGES = {
     title: "Settings", path: "/settings",
     description: "Configure Jait, providers, models, tool policies, skills, plugins, channels, and gateway services.",
     examples: ["Configure Jait", "Show tools", "Connect a provider", "Manage skills"],
-    features: [{ id: "discovery", description: "Inspect available tools and the live product capability catalog.", toolRefs: ["jait.catalog", "tools.search", "tools.list"] }],
+    features: [
+      { id: "account", description: "Read and update account preferences, provider defaults, tool availability, and API or voice options.", toolRefs: ["settings.get", "settings.update"] },
+      { id: "discovery", description: "Inspect available tools and the live product capability catalog.", toolRefs: ["jait.catalog", "tools.search", "tools.list"] },
+    ],
     toolPrefixes: ["gateway.", "provider.", "model.", "tools.", "skill.", "skills.", "plugin.", "channels.", "os.", "decision.", "jait.catalog"],
   },
 } as const satisfies Record<string, JaitPageContract>;

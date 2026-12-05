@@ -10,9 +10,11 @@ import {
   useSetFieldValue,
   useTriggerAction,
 } from '@openuidev/react-lang'
-import { AlertCircle, AlertTriangle, ArrowRight, Check, CheckCircle2, Info } from 'lucide-react'
+import { AlertCircle, AlertTriangle, ArrowRight, Check, CheckCircle2, FileText, Info } from 'lucide-react'
 import { z } from 'zod/v4'
 import { cn } from '@/lib/utils'
+import { parseInlinePathCandidate, parseProjectLinkTarget } from '@/lib/project-links'
+import type { OnOpenPath } from './assistant-markdown'
 import { Badge as UIBadge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -23,6 +25,7 @@ import { TooltipHint } from '@/components/ui/tooltip'
 export interface OpenUIActionContextValue {
   /** Sends a visible user message into the active chat session. Never executes tools directly. */
   onSendReply?: (message: string) => void
+  onOpenPath?: OnOpenPath
   /** Disables interactive submissions (e.g. while the chat is busy or read-only). */
   disabled?: boolean
 }
@@ -82,6 +85,35 @@ function formatNumber(n: number, unit?: string): string {
   return unit ? `${formatted}${unit.startsWith('%') ? '' : ' '}${unit}` : formatted
 }
 
+function OpenUIFileValue({ value }: { value: string }) {
+  const { onOpenPath } = useOpenUIAction()
+  if (!onOpenPath || typeof value !== 'string') return value
+
+  const text = value.trim()
+  const target = /^file:\/\//i.test(text)
+    ? parseProjectLinkTarget(text)
+    : parseInlinePathCandidate(text)
+  if (!target) return value
+
+  const filename = target.path.split(/[\\/]/).pop() || target.path
+  const location = target.line ? `:${target.line}${target.column ? `:${target.column}` : ''}` : ''
+
+  return (
+    <TooltipHint content={`${target.path}${location}`}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="h-auto max-w-full gap-1.5 px-2 py-1 text-xs [&_svg]:size-3.5"
+        onClick={() => void onOpenPath(target.path, target.line, target.column)}
+      >
+        <FileText aria-hidden="true" />
+        <span className="truncate">{filename}{location}</span>
+      </Button>
+    </TooltipHint>
+  )
+}
+
 // ── Tier 1: Leaf & Data Components ──────────────────────────────────────────
 
 const Text = defineComponent({
@@ -89,7 +121,7 @@ const Text = defineComponent({
   description: 'A paragraph of text',
   props: z.object({ text: z.string() }),
   component: ({ props }) => (
-    <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">{props.text}</p>
+    <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/90"><OpenUIFileValue value={props.text} /></p>
   ),
 })
 
@@ -104,9 +136,9 @@ const Metric = defineComponent({
   component: ({ props }) => (
     <Card className="min-w-0 rounded-lg bg-background p-3">
       <div className="truncate text-xs font-medium text-muted-foreground">{props.label}</div>
-      <div className="mt-0.5 truncate text-xl font-semibold tracking-tight text-foreground">{props.value}</div>
+      <div className="mt-0.5 truncate text-xl font-semibold tracking-tight text-foreground"><OpenUIFileValue value={props.value} /></div>
       {props.detail ? (
-        <div className="mt-0.5 truncate text-xs text-muted-foreground">{props.detail}</div>
+        <div className="mt-0.5 truncate text-xs text-muted-foreground"><OpenUIFileValue value={props.detail} /></div>
       ) : null}
     </Card>
   ),
@@ -199,7 +231,7 @@ const KV = defineComponent({
   component: ({ props }) => (
     <div className="flex items-baseline justify-between gap-4 border-b border-border/60 py-1.5 text-sm last:border-b-0">
       <dt className="shrink-0 text-xs font-medium text-muted-foreground">{props.label}</dt>
-      <dd className="min-w-0 truncate text-right font-mono text-xs text-foreground">{props.value}</dd>
+      <dd className="min-w-0 truncate text-right font-mono text-xs text-foreground"><OpenUIFileValue value={props.value} /></dd>
     </div>
   ),
 })
@@ -252,7 +284,7 @@ const Table = defineComponent({
               <tr key={rIdx} className="transition-colors hover:bg-muted/25">
                 {(Array.isArray(row) ? row : []).map((cell, cIdx) => (
                   <td key={cIdx} className="px-3 py-2 text-foreground/90">
-                    {cell}
+                    <OpenUIFileValue value={cell} />
                   </td>
                 ))}
               </tr>

@@ -13,6 +13,7 @@ import { ChatLoopService } from "../services/chat-loops.js";
 import { ProjectService } from "../services/projects.js";
 import { SurfaceRegistry } from "../surfaces/registry.js";
 import { createToolRegistry } from "../tools/index.js";
+import type { MobilePushService } from "../services/mobile-push.js";
 import { SessionService } from "../services/sessions.js";
 import { SessionStateService } from "../services/session-state.js";
 import { UserService } from "../services/users.js";
@@ -564,6 +565,33 @@ describe("chat external provider runtime mode selection", () => {
       expect(response.body).toContain('"type":"done"');
       expect(provider.sendTurn).toHaveBeenCalledOnce();
     } finally {
+      await app.close();
+    }
+  });
+
+  it("summarizes a CLI reply with the configured Jait model", async () => {
+    const providerRegistry = new ProviderRegistry();
+    providerRegistry.register(new MockChatProvider());
+    const sendChatCompleted = vi.fn().mockResolvedValue(undefined);
+    const app = await createServer({
+      ...testConfig, llmProvider: "ollama", ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "summary-model",
+    }, { providerRegistry, mobilePush: { sendChatCompleted } as unknown as MobilePushService });
+    const completion = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      expect(JSON.parse(String(init?.body))).toMatchObject({ model: "summary-model", stream: false });
+      expect(JSON.parse(String(init?.body)).messages[1].content).toContain("Assistant response:\nok");
+      return Response.json({ choices: [{ message: { content: "Checked the connection" } }] });
+    });
+    try {
+      const response = await app.inject({
+        method: "POST", url: "/api/chat", headers: await authHeaders(),
+        payload: { content: "Check the connection", sessionId: "codex-summary", provider: "codex" },
+      });
+      expect(response.statusCode).toBe(200);
+      await vi.waitFor(() => expect(sendChatCompleted).toHaveBeenCalledWith(
+        "chat-provider-user", expect.objectContaining({ kind: "completion", body: "Checked the connection" }),
+      ));
+    } finally {
+      completion.mockRestore();
       await app.close();
     }
   });

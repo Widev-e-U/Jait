@@ -3,6 +3,9 @@ import { canRenderEditDiff, getMcpToolLabel, getToolCallBodyKind, getToolFilePat
 
 describe('tool call body helpers', () => {
   it('normalizes multi-segment tool names used by tool cards', () => {
+    expect(normalizeToolName('project.assign_repository')).toBe('project.assign_repository')
+    expect(normalizeToolName('Run mcp_jait_core_tools_search')).toBe('tools.search')
+    expect(normalizeToolName('Run mcp_other_server_custom_tool')).not.toBe('custom.tool')
     expect(normalizeToolName('ssh_session_start')).toBe('ssh.session.start')
     expect(normalizeToolName('ssh_session_run')).toBe('ssh.session.run')
     expect(normalizeToolName('ssh_session_close')).toBe('ssh.session.close')

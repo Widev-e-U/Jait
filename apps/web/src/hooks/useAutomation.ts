@@ -811,7 +811,7 @@ export function useAutomation(enabled = true) {
     ) => {
       const {
         providerId = 'jait',
-        runtimeMode = 'full-access',
+        runtimeMode = 'supervised',
         model,
         reasoningEffort,
       } = selection

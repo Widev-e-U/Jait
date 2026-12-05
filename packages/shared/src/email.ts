@@ -35,6 +35,10 @@ export interface EmailMessageSummary {
   snippet: string;
   date: string;
   unread: boolean;
+  isDraft?: boolean;
+  importance?: "low" | "normal" | "high";
+  folderId?: string;
+  flagStatus?: "notFlagged" | "complete" | "flagged";
   /** Provider label / category names attached to the message. */
   labels: string[];
   hasAttachments: boolean;
@@ -43,6 +47,7 @@ export interface EmailMessageSummary {
 /** A fully-hydrated message including its body. */
 export interface EmailMessageFull extends EmailMessageSummary {
   cc: string;
+  bcc?: string;
   bodyText: string;
   bodyHtml: string;
 }
@@ -52,6 +57,9 @@ export interface EmailFolder {
   id: string;
   name: string;
   unreadCount?: number;
+  parentFolderId?: string;
+  childFolderCount?: number;
+  totalCount?: number;
 }
 
 export interface ListMessagesOptions {

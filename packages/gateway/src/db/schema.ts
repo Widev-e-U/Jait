@@ -4,6 +4,7 @@
  * Tables: sessions, audit_log, trust_levels, consent_log, consent_session_approvals
  * All IDs are UUIDv7 (sortable by time). Single-operator — no users table.
  */
+import { sql } from "drizzle-orm";
 import { sqliteTable, text, integer, real, index, uniqueIndex, primaryKey } from "drizzle-orm/sqlite-core";
 
 // ─── Projects ──────────────────────────────────────────────────────
@@ -361,7 +362,10 @@ export const messages = sqliteTable(
     createdAt: text("created_at").notNull(),
   },
   (table) => [
-    index("idx_messages_session").on(table.sessionId, table.createdAt),
+    index("idx_messages_session").on(table.sessionId, table.createdAt, table.id),
+    index("idx_messages_session_visible")
+      .on(table.sessionId, table.createdAt, table.id)
+      .where(sql`${table.role} <> 'tool' AND NOT (${table.role} = 'system' AND coalesce(${table.segments}, '') = '"inline-terminal-receipt"')`),
     index("idx_messages_created_at").on(table.createdAt),
   ],
 );
@@ -508,7 +512,7 @@ export const agentThreads = sqliteTable(
     providerId: text("provider_id").notNull(), // "jait" | "codex" | "claude-code"
     model: text("model"),
     reasoningEffort: text("reasoning_effort"), // Provider-specific effort ("high", "xhigh", …)
-    runtimeMode: text("runtime_mode").notNull().default("full-access"), // "full-access" | "supervised"
+    runtimeMode: text("runtime_mode").notNull().default("supervised"), // "full-access" | "supervised"
     kind: text("kind").notNull().default("delivery"), // delivery | delegation
     skillIds: text("skill_ids"), // JSON string[] override; null => use global enabled skills
     workingDirectory: text("working_directory"),

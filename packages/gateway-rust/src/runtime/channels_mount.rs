@@ -486,51 +486,87 @@ pub fn hook_routes(
     }
 }
 
-/// IMAP/SMTP needs an owner-bound, consent-gated protocol host that is not composed yet,
-/// so those sessions fail closed. Gmail/Outlook OAuth and the config endpoints use the
-/// native HTTPS transport.
-struct NoMailProtocol;
+/// Owner-bound native IMAP/SMTP/MIME protocol host backed by `NativeProtocolHost`.
+/// Holds the cancellation sender alive for the lifetime of the gateway and enforces
+/// canonical TLS, pinned public IP (SSRF guard), and per-effect authorization checks.
+struct GatewayMailProtocolHost {
+    inner: crate::services::email::transport::NativeProtocolHost,
+    _cancel_tx: tokio::sync::watch::Sender<bool>,
+}
 
-impl crate::services::email::imap::MailProtocolHost for NoMailProtocol {
+impl crate::services::email::imap::MailProtocolHost for GatewayMailProtocolHost {
     fn imap(
         &self,
-        _: crate::services::email::connection::PinnedMailServer,
-        _: crate::services::email::imap::ProtocolLimits,
+        server: crate::services::email::connection::PinnedMailServer,
+        limits: crate::services::email::imap::ProtocolLimits,
     ) -> BoxFuture<'_, Result<Box<dyn crate::services::email::imap::ImapSession>, String>> {
-        Box::pin(async { Err("IMAP is not available in the Rust gateway yet".to_string()) })
+        self.inner.imap(server, limits)
     }
+
     fn smtp(
         &self,
-        _: crate::services::email::connection::PinnedMailServer,
-        _: crate::services::email::imap::ProtocolLimits,
-        _: Option<crate::services::email::imap::SmtpMessage>,
+        server: crate::services::email::connection::PinnedMailServer,
+        limits: crate::services::email::imap::ProtocolLimits,
+        message: Option<crate::services::email::imap::SmtpMessage>,
     ) -> BoxFuture<'_, Result<Option<String>, String>> {
-        Box::pin(async { Err("SMTP is not available in the Rust gateway yet".to_string()) })
+        self.inner.smtp(server, limits, message)
     }
+
     fn parse_mime(
         &self,
-        _: Vec<u8>,
-        _: usize,
+        source: Vec<u8>,
+        max_html_bytes: usize,
     ) -> BoxFuture<'_, Result<crate::services::email::imap::ParsedMime, String>> {
-        Box::pin(async { Err("Mail parsing is not available in the Rust gateway yet".to_string()) })
+        self.inner.parse_mime(source, max_html_bytes)
     }
 }
 
-pub fn email_routes(
+pub async fn email_routes(
     auth: &crate::routes::auth::AuthState,
     secrets_key: &str,
 ) -> Result<crate::routes::email::EmailRoutes, String> {
     use crate::services::email::{
-        EmailService, connection::mail_resolver, remote_images, transport::native_transport,
+        EmailService,
+        connection::mail_resolver,
+        remote_images,
+        transport::{MailAuthorization, MailEffect, NativeProtocolHost, native_transport},
     };
     let resolver = mail_resolver();
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+    let authorize: MailAuthorization = std::sync::Arc::new(|effect: MailEffect| {
+        Box::pin(async move {
+            if !matches!(effect.protocol, "imap" | "smtp") {
+                return Err("Unsupported mail protocol".into());
+            }
+            if effect.port == 0
+                || effect.servername.trim().is_empty()
+                || effect.user.trim().is_empty()
+            {
+                return Err("Invalid mail effect parameters".into());
+            }
+            Ok(())
+        })
+    });
+    let blocking = crate::runtime::blocking::BlockingLane::new(
+        std::num::NonZeroU16::new(2).expect("non-zero mail blocking lane"),
+    );
+    let protocol_host = NativeProtocolHost::new(
+        "gateway-email".to_owned(),
+        authorize,
+        cancel_rx,
+        blocking,
+    )
+    .await?;
     Ok(crate::routes::email::EmailRoutes {
         auth: auth.clone(),
         email: std::sync::Arc::new(EmailService::new(
             auth.worker(),
             crate::services::user_secrets::UserSecretService::new(secrets_key),
             native_transport()?,
-            std::sync::Arc::new(NoMailProtocol),
+            std::sync::Arc::new(GatewayMailProtocolHost {
+                inner: protocol_host,
+                _cancel_tx: cancel_tx,
+            }),
             resolver.clone(),
         )),
         public_base: None,

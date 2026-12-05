@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { JaitDB } from "../db/connection.js";
 import { providerAccounts } from "../db/schema.js";
 import { uuidv7 } from "../db/uuidv7.js";
-import { AcpProvider, type AcpProviderConfig } from "../providers/acp-provider.js";
+import { AcpProvider, type AcpProviderConfig, type AcpMcpToolNameResolver } from "../providers/acp-provider.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { ClaudeRateLimitInfo, ProviderUsageService } from "./provider-usage.js";
 import { fetchAntigravityUsage, fetchClaudeUsage, fetchCodexRateLimits } from "./provider-quota-fetchers.js";
@@ -44,6 +44,7 @@ export class ProviderAccountService {
     private readonly accountsRoot = join(getStateDirectory(), "provider-accounts"),
     private readonly usageService?: ProviderUsageService,
     private readonly definitionsLoader?: () => Promise<AcpProviderConfig[]>,
+    private readonly resolveMcpToolName?: AcpMcpToolNameResolver,
   ) {
     this.definitions = new Map(definitions.map((definition) => [definition.id, definition]));
   }
@@ -232,7 +233,7 @@ export class ProviderAccountService {
         executionNodeId: account.nodeId,
         name: `${definition.name} — ${account.label}`,
         auth: false,
-      });
+      }, this.resolveMcpToolName);
       this.trackUsage(provider, account);
       this.registry.register(provider);
       return;
@@ -263,7 +264,7 @@ export class ProviderAccountService {
       ownerUserId: account.userId,
       name: `${definition.name} — ${account.label}`,
       env,
-    });
+    }, this.resolveMcpToolName);
     this.trackUsage(provider, account);
     this.registry.register(provider);
   }

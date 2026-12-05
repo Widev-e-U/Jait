@@ -91,8 +91,9 @@ function Fixture() {
 
 const sampleResponse = [
   '```openui',
-  'root = Panel("Projektstatus", [sync, notice, actions])',
+  'root = Panel("Projektstatus", [sync, files, notice, actions])',
   'sync = Metric("Nextcloud-Sync", "Aktiv", "Partnerliste abgeglichen")',
+  'files = Table(["Datei", "Inhalt"], [["planung/Standortkonzept-Neufeld.html", "Lageplan"], ["index.html", "Partnerliste"]])',
   'notice = Callout("info", "Änderungen vorbereitet", "Neue Partner sind bereit zur Veröffentlichung.")',
   'actions = Row([update, review])',
   'update = ActionButton("Partnerliste aktualisieren und mit Nextcloud synchronisieren", "Aktualisiere die Partnerliste", "default")',
@@ -120,6 +121,7 @@ const sampleContext: LlmContextFlow = {
 
 function MobileMessageFixture({ segmented }: { segmented: boolean }) {
   const [reply, setReply] = useState('')
+  const [openedPath, setOpenedPath] = useState('')
   return (
     <TooltipProvider>
       <ConfirmDialogProvider>
@@ -131,7 +133,9 @@ function MobileMessageFixture({ segmented }: { segmented: boolean }) {
               content={sampleResponse}
               segments={segmented ? [{ type: 'text', content: sampleResponse }] : undefined}
               contextFlow={sampleContext}
+              onOpenPath={setOpenedPath}
             />
+            {openedPath ? <output aria-label="Opened project file">{openedPath}</output> : null}
             <Message role="user" content={reply || 'Zeig mir bitte auch den E-Mail-Entwurf.'} />
           </main>
         </OpenUIActionContext.Provider>

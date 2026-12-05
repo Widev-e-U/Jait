@@ -107,6 +107,7 @@ import { toast } from 'sonner'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useConfiguredTheme } from '@/hooks/use-configured-theme'
 import { useWakeWord } from '@/hooks/useWakeWord'
+import { readWakeWordPreset, WAKE_WORD_PRESETS, type WakeWordPreset } from '@/lib/wake-word'
 import { useVoiceRecording } from '@/hooks/useVoiceRecording'
 import { useVoiceSession } from '@/hooks/useVoiceSession'
 import { useGatewayReachable } from '@/hooks/useGatewayReachable'
@@ -356,9 +357,9 @@ function App() {
   const setManagerProvider = useCallback((provider: ProviderId) => {
     setProviderSelection((current) => updateModeProviderSelection(current, 'manager', provider))
   }, [])
-  const [chatProviderRuntimeMode, setChatProviderRuntimeMode] = useState<RuntimeMode>('full-access')
+  const [chatProviderRuntimeMode, setChatProviderRuntimeMode] = useState<RuntimeMode>('supervised')
   const [chatReasoningEffort, setChatReasoningEffort] = useState<SessionReasoningEffort | null>(null)
-  const [managerProviderRuntimeMode, setManagerProviderRuntimeMode] = useState<RuntimeMode>('full-access')
+  const [managerProviderRuntimeMode, setManagerProviderRuntimeMode] = useState<RuntimeMode>('supervised')
   const [managerReasoningEffort, setManagerReasoningEffort] = useState<SessionReasoningEffort | null>(null)
   const [cliModelsByProvider, setCliModelsByProvider] = useState<Partial<Record<CliProviderId, string | null>>>(
     () => loadLegacyCliModelsByProvider('jait')
@@ -517,6 +518,14 @@ function App() {
     updateSettings,
     clearSessionArchive
   } = useAuth()
+  const managerRuntimePreferenceKey = user?.id ? `jait.manager.runtimeMode.${user.id}` : null
+  useEffect(() => {
+    let mode: RuntimeMode = 'supervised'
+    try {
+      if (managerRuntimePreferenceKey && localStorage.getItem(managerRuntimePreferenceKey) === 'full-access') mode = 'full-access'
+    } catch { /* storage may be disabled */ }
+    setManagerProviderRuntimeMode(mode)
+  }, [managerRuntimePreferenceKey])
   const meetingRecording = useMeetingRecording(isAuthenticated ? user?.id : undefined, appPlatform)
 
   const authForm = useAuthForm({
@@ -1852,7 +1861,7 @@ function App() {
         if (value === 'supervised' || value === 'full-access') {
           setChatProviderRuntimeMode(value)
         } else if (value === null) {
-          setChatProviderRuntimeMode('full-access')
+          setChatProviderRuntimeMode('supervised')
         }
         break
       case 'chat.provider':
@@ -1965,7 +1974,7 @@ function App() {
     if (cprm === 'supervised' || cprm === 'full-access') {
       setChatProviderRuntimeMode(cprm)
     } else {
-      setChatProviderRuntimeMode('full-access')
+      setChatProviderRuntimeMode('supervised')
     }
 
     const cp = state['chat.provider']
@@ -2443,7 +2452,10 @@ function App() {
 
   const handleManagerProviderRuntimeModeChange = useCallback((runtimeMode: RuntimeMode) => {
     setManagerProviderRuntimeMode(runtimeMode)
-  }, [])
+    try {
+      if (managerRuntimePreferenceKey) localStorage.setItem(managerRuntimePreferenceKey, runtimeMode)
+    } catch { /* storage may be disabled */ }
+  }, [managerRuntimePreferenceKey])
 
   const handleCliModelChange = useCallback((model: string | null) => {
     setCliModelsByProvider((current) => ({
@@ -4902,6 +4914,19 @@ function App() {
       return false
     }
   })
+  const [wakeWordPreset, setWakeWordPreset] = useState<WakeWordPreset>(() => {
+    try {
+      return readWakeWordPreset(localStorage.getItem('jait:wake-word-preset'))
+    } catch {
+      return 'jait'
+    }
+  })
+  const changeWakeWordPreset = (preset: WakeWordPreset) => {
+    setWakeWordPreset(preset)
+    try {
+      localStorage.setItem('jait:wake-word-preset', preset)
+    } catch {}
+  }
   const toggleWakeWord = useCallback(() => {
     setWakeWordEnabled((prev) => {
       const next = !prev
@@ -4916,6 +4941,7 @@ function App() {
     enabled: wakeWordEnabled && isAuthenticated && !voiceRecording && !voiceOverlayOpen,
     lang: navigator.language,
     token,
+    wakePhrases: WAKE_WORD_PRESETS[wakeWordPreset].phrases,
     onActivate: startVoiceSession,
   })
 
@@ -4924,6 +4950,7 @@ function App() {
     setVoiceOverlayOpen,
     wakeWord,
     wakeWordEnabled,
+    wakeWordPreset,
     toggleWakeWord,
     voiceAssistant,
     startVoiceSession,
@@ -5571,6 +5598,8 @@ function App() {
                   chatStreamingAction={settings.chat_streaming_action ?? 'steer'}
                   sttProvider={settings.stt_provider}
                   wakeWordEnabled={wakeWordEnabled}
+                  wakeWordPreset={wakeWordPreset}
+                  onWakeWordPresetChange={changeWakeWordPreset}
                   wakeWordSupported={wakeWord.isSupported}
                   wakeWordError={wakeWord.error}
                   onToggleWakeWord={toggleWakeWord}

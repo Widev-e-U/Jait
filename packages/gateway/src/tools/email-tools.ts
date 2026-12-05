@@ -1,7 +1,8 @@
-// Email tools — let agents read, send, tag, and delete mail across the user's
-// connected Gmail / Outlook accounts via the EmailService.
+// Email tools for reading, drafting, sending, and organizing connected mailboxes.
 
 import type { EmailService } from "../services/email/index.js";
+import type { SurfaceRegistry } from "../surfaces/registry.js";
+import { createOutlookTools } from "./outlook-tools.js";
 import type { WsControlPlane } from "../ws.js";
 import type { ToolContext, ToolDefinition, ToolResult } from "./contracts.js";
 import { ellipsizeText, formatEllipsedList } from "./list-preview.js";
@@ -59,7 +60,8 @@ export function createEmailListTool(email: EmailService): ToolDefinition<ListInp
         const lines = messages.map((message) => {
           const when = message.date.includes("T") ? message.date.slice(0, 16).replace("T", " ") : message.date;
           const flags =
-            (message.unread ? " [unread]" : "") + (message.hasAttachments ? " [attachments]" : "");
+            (message.unread ? " [unread]" : "") + (message.isDraft ? " [draft]" : "") +
+            (message.flagStatus === "flagged" ? " [flagged]" : "") + (message.hasAttachments ? " [attachments]" : "");
           return `• ${when} — ${message.from}: ${ellipsizeText(message.subject || message.snippet)}${flags}`;
         });
         return {
@@ -178,6 +180,44 @@ export function createEmailSendTool(email: EmailService, ws?: WsControlPlane): T
   };
 }
 
+export function createEmailDraftTool(
+  email: EmailService,
+  ws?: WsControlPlane,
+): ToolDefinition<Omit<SendInput, "replyToMessageId">> {
+  return {
+    name: "email_draft",
+    description: "Save a new unsent email in the selected mailbox's Drafts folder. The recipient and subject can be left blank for later editing.",
+    tier: "standard",
+    category: "web",
+    source: "builtin",
+    risk: "medium",
+    parameters: {
+      type: "object",
+      properties: {
+        accountId: { type: "string", description: "Connected account id. Required if multiple accounts are connected." },
+        to: { type: "string", description: "Recipient address(es), comma-separated." },
+        subject: { type: "string", description: "Subject line." },
+        body: { type: "string", description: "Draft body. Use blank lines between paragraphs in plain text." },
+        cc: { type: "string", description: "Cc address(es), comma-separated." },
+        bcc: { type: "string", description: "Bcc address(es), comma-separated." },
+        html: { type: "boolean", description: "Save body as HTML (default plain text)." },
+        includeSignature: { type: "boolean", description: "Include the account's enabled signature (default true)." },
+      },
+      required: ["body"],
+    },
+    async execute(input, context): Promise<ToolResult> {
+      try {
+        const { accountId, ...draft } = input;
+        const saved = await email.createDraft(userId(context), accountId, draft);
+        controlEmailPage(ws, context, { action: "refresh", accountId: saved.accountId });
+        return { ok: true, message: "Email saved to Drafts.", data: saved };
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : "Failed to save email draft" };
+      }
+    },
+  };
+}
+
 interface TagInput {
   id: string;
   add?: string[];
@@ -190,7 +230,7 @@ export function createEmailTagTool(email: EmailService, ws?: WsControlPlane): To
     name: "email_tag",
     description:
       "Add or remove labels (Gmail) / categories (Outlook) on a message. New Gmail labels are created " +
-      "automatically. Use built-in names like 'STARRED', 'IMPORTANT', or 'UNREAD' to flag/mark messages.",
+      "automatically. In Gmail, use built-in names like 'STARRED', 'IMPORTANT', or 'UNREAD'. For native Outlook follow-up flags and read state, use email_message_state.",
     tier: "standard",
     category: "web",
     source: "builtin",
@@ -314,7 +354,7 @@ export function createEmailViewTool(ws: WsControlPlane, email?: EmailService): T
   };
 }
 
-export function createEmailTools(email: EmailService, ws?: WsControlPlane): ToolDefinition[] {
+export function createEmailTools(email: EmailService, ws?: WsControlPlane, registry?: SurfaceRegistry): ToolDefinition[] {
   const tools: ToolDefinition[] = [
     {
       name: "email_accounts", description: "List connected email account ids and addresses. Use accountId when multiple mailboxes are connected.",
@@ -327,9 +367,11 @@ export function createEmailTools(email: EmailService, ws?: WsControlPlane): Tool
     createEmailListTool(email),
     createEmailReadTool(email),
     createEmailSendTool(email, ws),
+    createEmailDraftTool(email, ws),
     createEmailTagTool(email, ws),
     createEmailDeleteTool(email, ws),
   ] as ToolDefinition[];
   if (ws) tools.push(createEmailViewTool(ws, email) as ToolDefinition);
+  tools.push(...createOutlookTools(email, (context, accountId) => controlEmailPage(ws, context, { action: "refresh", accountId }), registry));
   return tools;
 }

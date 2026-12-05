@@ -1,6 +1,22 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 
+test('a branching chat keeps its loading indicator before the title as a loop starts', async ({ page }) => {
+  await page.goto('/src/e2e-fixtures/chat-loop.html?starting')
+  const rows = page.locator('main > div').first()
+  const parentRow = rows.locator(':scope > div').first()
+  const title = parentRow.getByText('Network inventory', { exact: true })
+  const initialSpinner = parentRow.locator('svg.animate-spin')
+  await expect(initialSpinner).toBeVisible()
+  expect((await initialSpinner.boundingBox())!.x).toBeLessThan((await title.boundingBox())!.x)
+
+  await page.getByRole('button', { name: 'Receive loop metadata' }).click()
+  const loopSpinner = parentRow.getByRole('status', { name: 'Goal loop running' })
+  await expect(loopSpinner).toBeVisible()
+  expect((await loopSpinner.boundingBox())!.x).toBeLessThan((await title.boundingBox())!.x)
+  await rows.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-loop-sidebar.png') })
+})
+
 for (const personal of [false, true]) {
   test(`mobile goal recovers missed updates for ${personal ? 'personal' : 'project'} chats`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 850 })

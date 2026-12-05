@@ -7,10 +7,7 @@ export function coalesceQuestionCalls(calls: ToolCallInfo[]): ToolCallInfo[] {
   const visible: ToolCallInfo[] = []
   const requests = new Map<string, number>()
   for (const call of calls) {
-    const tool = call.tool.replace(/^(?:functions[._]|default_api:)/i, '')
-    const isQuestion = normalizeToolName(tool) === 'user.ask'
-      || /^(?:mcp__(?:jait_core|jait)__|mcp_(?:jait_core|jait)_|mcp\.(?:jait_core|jait)\.|(?:jait_core|jait)[:/])user_ask$/i.test(tool)
-    if (!isQuestion) {
+    if (normalizeToolName(call.tool) !== 'user.ask') {
       visible.push(call)
       continue
     }

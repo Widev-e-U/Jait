@@ -20,6 +20,7 @@ import { SurfaceRegistry, TerminalSurfaceFactory, FileSystemSurfaceFactory, Remo
 import { attentionKey, getPersonalChatNodeId, mergeSavedProjectLayout, resolveProjectPanelOpen, type SurfaceRegistrySnapshot } from "@jait/shared";
 import { shouldSyncProjectSurfaceUi } from "./surfaces/project-ui-sync.js";
 import { createToolRegistry, type ToolRegistryDeps } from "./tools/index.js";
+import { findRegisteredMcpToolName } from "./tools/mcp-tool-names.js";
 import { notifySessionsOfGatewayRestart } from "./routes/chat.js";
 import { createRemoteToolExecutor, resolveCallNodeTarget, resolveRemoteNodeForSession } from "./tools/remote-executor.js";
 import { SchedulerService } from "./scheduler/service.js";
@@ -60,7 +61,7 @@ import { ReminderService } from "./services/reminders.js";
 import { backgroundCommandMonitor } from "./services/background-command-monitor.js";
 import { ProviderRegistry } from "./providers/registry.js";
 import { JaitProvider } from "./providers/jait-provider.js";
-import { AcpProvider, loadAcpProviderConfigs } from "./providers/acp-provider.js";
+import { AcpProvider, type AcpMcpToolNameResolver, loadAcpProviderConfigs } from "./providers/acp-provider.js";
 import { loadAcpRegistryProviderConfigs } from "./providers/acp-registry.js";
 import { VoiceAssistantService } from "./voice-assistant/service.js";
 import { verifyAuthToken } from "./security/http-auth.js";
@@ -233,9 +234,10 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   const architectureDiagramService = new ArchitectureDiagramService(db);
   const codeGraphService = new CodeGraphService(db);
   const providerRegistry = new ProviderRegistry();
+  const resolveAcpMcpToolName: AcpMcpToolNameResolver = (reference) => findRegisteredMcpToolName(toolRegistry, reference);
   const acpProviderConfigs = loadAcpProviderConfigs();
   for (const acpProvider of acpProviderConfigs) {
-    if (acpProvider.auth === false) providerRegistry.register(new AcpProvider(acpProvider));
+    if (acpProvider.auth === false) providerRegistry.register(new AcpProvider(acpProvider, resolveAcpMcpToolName));
   }
   const loadProviderAccountDefinitions = () => loadAcpRegistryProviderConfigs({
     fallbackDefinitions: acpProviderConfigs,
@@ -250,6 +252,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     undefined,
     providerUsageService,
     loadProviderAccountDefinitions,
+    resolveAcpMcpToolName,
   );
   providerAccountService.load();
 
@@ -529,7 +532,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     computerSessions,
     screenShareControl,
     ws,
-    threadMcpConfig: { host: config.host, port: config.port },
+    threadMcpConfig: { host: config.host, port: config.port, jwtSecret: config.jwtSecret },
     threadService,
     providerRegistry,
     userService,
@@ -547,6 +550,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     agentGithubAppService,
     emailService,
     calendarService,
+    getChannels: () => channelManager,
     maintenanceService,
     notifications,
     previewService,

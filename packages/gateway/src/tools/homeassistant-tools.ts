@@ -90,6 +90,71 @@ function describeError(status: number, data: unknown): string {
   return `Home Assistant request failed (HTTP ${status})${detail ? `: ${detail}` : ""}`;
 }
 
+interface AssistInput {
+  text: string;
+  language?: string;
+}
+
+interface AssistResult {
+  response?: {
+    response_type?: string;
+    speech?: { plain?: { speech?: string } };
+    data?: { failed?: unknown[] };
+  };
+}
+
+export function createHomeAssistantAssistTool(): ToolDefinition<AssistInput> {
+  return {
+    name: "homeassistant.assist",
+    description: "Send a complete smart-home request to Home Assistant Assist. It can control and query devices using their configured names, areas and aliases. Ask for the missing target before submitting an ambiguous action.",
+    tier: "standard",
+    category: "network",
+    source: "builtin",
+    risk: "medium",
+    parameters: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "Complete device command or query, e.g. 'Turn on the bedroom lights'.", maxLength: 2000 },
+        language: { type: "string", description: "Language code of the sentence, e.g. 'en' or 'de'. Defaults to Home Assistant's language." },
+      },
+      required: ["text"],
+    },
+    async execute(input, context): Promise<ToolResult> {
+      const text = input.text.trim();
+      if (!text || text.length > 2000) return { ok: false, message: "Provide a command or query of up to 2000 characters." };
+      const creds = resolveCreds(context);
+      if ("error" in creds) return { ok: false, message: creds.error };
+      const timeout = AbortSignal.timeout(10_000);
+      const signal = context.signal ? AbortSignal.any([context.signal, timeout]) : timeout;
+      try {
+        const res = await hassFetch(creds, "/conversation/process", { ...context, signal }, {
+          method: "POST",
+          body: { text, language: input.language?.trim() || undefined },
+        });
+        if (!res.ok) return { ok: false, message: describeError(res.status, res.data) };
+        const response = (res.data as AssistResult | null)?.response;
+        const speech = response?.speech?.plain?.speech;
+        const message = typeof speech === "string" && speech.trim() ? speech.trim() : undefined;
+        switch (response?.response_type) {
+          case "action_done":
+            if (response.data?.failed?.length) {
+              return { ok: true, message: "Home Assistant reported one or more failed targets.", data: response.data };
+            }
+            return { ok: true, message: message ?? "Home Assistant completed the action.", data: response.data };
+          case "query_answer":
+            return { ok: true, message: message ?? "Home Assistant returned a query answer.", data: response.data };
+          case "error":
+            return { ok: false, message: message ?? "Home Assistant Assist could not handle the request." };
+          default:
+            return { ok: false, message: "Home Assistant Assist returned an unexpected response." };
+        }
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : "Home Assistant Assist request failed" };
+      }
+    },
+  };
+}
+
 // ── homeassistant.states ─────────────────────────────────────────────
 
 interface StatesInput {

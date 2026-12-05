@@ -6,6 +6,7 @@ import { SettingsPage } from '@/components/settings/SettingsPage'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AuthProvider, type SttProvider } from '@/hooks/useAuth'
 import { setAuthToken } from '@/lib/auth-token'
+import type { WakeWordPreset } from '@/lib/wake-word'
 import '@/index.css'
 
 setAuthToken('e2e-test-token')
@@ -17,6 +18,7 @@ function Fixture() {
   const [backend, setBackend] = useState<JaitBackend>('openai')
   const [sttProvider, setSttProvider] = useState<SttProvider>('whisper')
   const [wakeWord, setWakeWord] = useState(false)
+  const [wakeWordPreset, setWakeWordPreset] = useState<WakeWordPreset>('jait')
 
   return (
     <AuthProvider>
@@ -48,6 +50,8 @@ function Fixture() {
             sttProvider={sttProvider}
             onSttProviderChange={async (provider) => { setSttProvider(provider) }}
             wakeWordEnabled={wakeWord}
+            wakeWordPreset={wakeWordPreset}
+            onWakeWordPresetChange={setWakeWordPreset}
             wakeWordSupported
             onToggleWakeWord={() => setWakeWord(enabled => !enabled)}
             chatStreamingAction="steer"

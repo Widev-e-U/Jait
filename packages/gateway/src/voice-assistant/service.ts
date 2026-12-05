@@ -117,10 +117,11 @@ export class VoiceAssistantService {
     let openaiReady = false;
     let responseInProgress = false;
     let userSpeaking = false;
+    let heardUserSpeech = false;
     const audioItems = new Map<string, { contentIndex: number; bytes: number }>();
-    const requestResponse = () => {
+    const requestResponse = (response?: { instructions: string; tool_choice: "none" }) => {
       responseInProgress = true;
-      openaiWs.send(JSON.stringify({ type: "response.create" }));
+      openaiWs.send(JSON.stringify({ type: "response.create", response }));
     };
     let pendingToolResponse = false;
     let suppressAssistantAudio = false;
@@ -409,6 +410,7 @@ export class VoiceAssistantService {
         // ── Interruption (server VAD detected user speech) ───
         case "input_audio_buffer.speech_started":
           userSpeaking = true;
+          heardUserSpeech = true;
           timing.speechStartedAt = performance.now();
           logTiming("speech_started", {
             ms_after_first_audio: timing.firstAudioAt === undefined
@@ -490,7 +492,7 @@ export class VoiceAssistantService {
 
     // ── Browser → Gateway → OpenAI ───────────────────────────
     let audioChunkCount = 0;
-    let acceptedInitialText = false;
+    let acceptedOpening = false;
     clientWs.on("message", (raw) => {
       if (!openaiReady) return;
 
@@ -513,10 +515,20 @@ export class VoiceAssistantService {
           }));
           break;
 
+        case "wake_idle": {
+          if (acceptedOpening || heardUserSpeech || responseInProgress) break;
+          acceptedOpening = true;
+          requestResponse({
+            instructions: `The wake word was followed by silence. Say only "Yes?" in the user's language, then listen.`,
+            tool_choice: "none",
+          });
+          break;
+        }
+
         case "initial_text": {
           const text = typeof msg.text === "string" ? msg.text.trim() : "";
-          if (acceptedInitialText || !text || text.length > 4000) break;
-          acceptedInitialText = true;
+          if (acceptedOpening || !text || text.length > 4000) break;
+          acceptedOpening = true;
           saveMessage("user", text);
           openaiWs.send(JSON.stringify({
             type: "conversation.item.create",
@@ -667,15 +679,16 @@ Always respond in the same language the user is using.
 - Keep responses SHORT and conversational — you're speaking out loud, not writing an essay.
 - Use clear, natural sentences. Avoid bullet lists, markdown, or code blocks in speech.
 - Be direct, friendly, and natural.
-- Greeting style: acknowledge the user, then briefly share something useful (e.g. a quick status update, current time, or an interesting fact from memory).
 - For simple facts (time, weather), answer in one sentence.
 - For complex tool results, summarise the key points.
 
-# On Startup / First Message
-When the user first speaks (or says "Hey Jait"), provide a concise greeting:
-1. Greet them by name in their language
-2. Use search_memory to check for any relevant context about them
-3. Proactively mention 1-2 useful things: system status, current time, or any interesting context from memory
+# Opening a conversation
+- A wake word is an address. Begin with the user's request as on any other turn. Skip opening greetings, memory checks, and status updates unless requested.
+
+# Home Assistant
+- For smart-home control or state requests, use the Home Assistant tools directly. For a clear room or device request, call homeassistant_assist immediately with the complete request in the user's language. Pass the language code when known. Home Assistant resolves configured areas, devices and aliases.
+- If an action lacks its target or another necessary detail, ask one focused question before acting. For "turn on the light", ask "Which light or room?". Treat a short answer as a continuation of that action. For "in my bedroom", call homeassistant_assist with "Turn on the bedroom lights". Use the same approach for other devices and actions.
+- Confirm success only when Home Assistant reports it. If targets could not be resolved, ask for the configured room or device name. If Assist explicitly reports that the command is unsupported, use homeassistant_states, homeassistant_services and homeassistant_call_service only when the exact target and action are established. Treat a timeout as an unknown outcome and check the device state before repeating an action. Apply a whole-home action only when explicitly requested. Report failures or partial results plainly and keep confirmations short.
 
 # System Integration
 You have direct access to the Jait system through function calls:

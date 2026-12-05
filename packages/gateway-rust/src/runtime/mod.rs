@@ -15,6 +15,7 @@ pub mod git_network;
 pub mod team_chat_mount;
 pub mod tools_mount;
 
+pub mod channels_host;
 pub mod channels_mount;
 pub mod chat_acp;
 pub(crate) mod chat_completion;

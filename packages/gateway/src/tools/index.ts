@@ -2,6 +2,7 @@ import { createBrowserWorkflowTools } from "./browser-workflow-tools.js";
 import type { BrowserWorkflowService } from "../services/browser-workflows.js";
 import { createChatAttachmentTools } from "./chat-attachment-tools.js";
 import type { SqliteDatabase } from "../db/sqlite-shim.js";
+import { createSettingsTools } from "./settings-tools.js";
 import { configureContextEvidence, createContextReadTool } from "./context-evidence.js";
 import { createTerminalExecutionTool } from "./terminal-execution.js";
 import { createDecisionEvaluateTool } from "./decision.js";
@@ -88,6 +89,7 @@ export { createNetworkScanTool, getLatestNetworkScan, setLatestNetworkScan } fro
 export { createEmailTools } from "./email-tools.js";
 export { createCalendarTools } from "./calendar-tools.js";
 export {
+  createHomeAssistantAssistTool,
   createHomeAssistantCallServiceTool,
   createHomeAssistantServicesTool,
   createHomeAssistantStatesTool,
@@ -254,6 +256,7 @@ import { createNetworkScanTool } from "./network-tools.js";
 import { createEmailTools } from "./email-tools.js";
 import { createCalendarTools } from "./calendar-tools.js";
 import {
+  createHomeAssistantAssistTool,
   createHomeAssistantCallServiceTool,
   createHomeAssistantServicesTool,
   createHomeAssistantStatesTool,
@@ -329,7 +332,7 @@ export interface ToolRegistryDeps {
   computerSessions?: import("../services/computer-control.js").ComputerControlSessionService;
   screenShareControl?: import("../services/screen-share-control.js").ScreenShareControlCoordinator;
   config?: AppConfig;
-  threadMcpConfig?: { host: string; port: number };
+  threadMcpConfig?: { host: string; port: number; jwtSecret?: string };
   threadService?: ThreadService;
   providerRegistry?: ProviderRegistry;
   userService?: UserService;
@@ -372,6 +375,7 @@ export interface ToolRegistryDeps {
   /** Per-agent GitHub App identities; enables agent.github and agent.github.token. */
   agentGithubAppService?: AgentGithubAppService;
   emailService?: import("../services/email/index.js").EmailService;
+  getChannels?: () => import("../channels/manager.js").ChannelManager | undefined;
   calendarService?: import("../services/calendar/index.js").CalendarService;
   skillRegistry?: import("../skills/index.js").SkillRegistry;
   /**
@@ -409,6 +413,11 @@ export function createToolRegistry(
   if (deps.browserWorkflows) for (const tool of createBrowserWorkflowTools(deps.browserWorkflows)) tools.register(tool);
   if (deps.sessionState) configureContextEvidence(deps.sessionState);
   tools.register(createContextReadTool());
+  if (deps.userService) {
+    for (const tool of createSettingsTools(deps.userService, tools, deps.secretInputService, {
+      email: deps.emailService, getChannels: deps.getChannels,
+    })) tools.register(tool);
+  }
   if (deps.chatAttachmentDatabase && deps.projectService) {
     for (const tool of createChatAttachmentTools(deps.chatAttachmentDatabase, surfaceRegistry, deps.projectService)) tools.register(tool);
   }
@@ -728,7 +737,7 @@ export function createToolRegistry(
 
   // Email tools (Gmail / Outlook) — only when an EmailService is wired
   if (deps.emailService) {
-    for (const tool of createEmailTools(deps.emailService, deps.ws)) {
+    for (const tool of createEmailTools(deps.emailService, deps.ws, surfaceRegistry)) {
       tools.register(tool);
     }
   }
@@ -739,6 +748,7 @@ export function createToolRegistry(
     }
   }
 
+  tools.register(createHomeAssistantAssistTool());
   tools.register(createHomeAssistantStatesTool());
   tools.register(createHomeAssistantServicesTool());
   tools.register(createHomeAssistantCallServiceTool());

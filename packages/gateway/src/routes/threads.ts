@@ -1080,7 +1080,7 @@ export function registerThreadRoutes(
           ? "supervised"
           : body["runtimeMode"] === "full-access"
             ? "full-access"
-            : defaults.runtimeMode ?? "full-access",
+            : defaults.runtimeMode ?? "supervised",
       kind: body["kind"] === "delegation" ? "delegation" : "delivery",
       skillIds: parseSkillIds(body["skillIds"]),
       workingDirectory: typeof body["workingDirectory"] === "string" ? body["workingDirectory"] : undefined,
@@ -1289,7 +1289,7 @@ export function registerThreadRoutes(
       threadService.update(id, {
         providerSessionId: null, providerId,
         model: agent ? typeof agent.model === "string" ? agent.model : null : thread.model,
-        runtimeMode: agent ? agent.requiresApproval ? "supervised" : "full-access" : thread.runtimeMode === "supervised" ? "supervised" : "full-access",
+        runtimeMode: agent ? agent.requiresApproval ? "supervised" : "full-access" : thread.runtimeMode === "full-access" ? "full-access" : "supervised",
       });
       const response = await app.inject({
         method: "POST", url: `/api/threads/${id}/start`,
@@ -1456,9 +1456,10 @@ export function registerThreadRoutes(
 
     // Build MCP server references so CLI agents can call Jait's tools
     const mcpServers = providerRegistry.buildJaitMcpServerRefs(config, getRequestBaseUrl(request), {
+      userId: thread.userId ?? undefined,
       sessionId: id,
       projectRoot: workingDirectory,
-      runtimeMode: (thread.runtimeMode as "full-access" | "supervised") ?? "full-access",
+      runtimeMode: (thread.runtimeMode as "full-access" | "supervised") ?? "supervised",
     });
 
     // Store remote provider for /send, /stop, /interrupt access
@@ -1470,7 +1471,7 @@ export function registerThreadRoutes(
       const session = await provider.startSession({
         threadId: id,
         workingDirectory,
-        mode: (thread.runtimeMode as "full-access" | "supervised") ?? "full-access",
+        mode: (thread.runtimeMode as "full-access" | "supervised") ?? "supervised",
         model: thread.model ?? undefined,
         reasoningEffort: thread.reasoningEffort ?? undefined,
         mcpServers,
@@ -2270,14 +2271,15 @@ export function registerThreadRoutes(
             try {
               const wdir = thread.workingDirectory ?? process.cwd();
               const mcpServers = providerRegistry.buildJaitMcpServerRefs(config, getRequestBaseUrl(request), {
+                userId: thread.userId ?? undefined,
                 sessionId: id,
                 projectRoot: wdir,
-                runtimeMode: (thread.runtimeMode as "full-access" | "supervised") ?? "full-access",
+                runtimeMode: (thread.runtimeMode as "full-access" | "supervised") ?? "supervised",
               });
               const newSession = await provider.startSession({
                 threadId: id,
                 workingDirectory: wdir,
-                mode: (thread.runtimeMode as "full-access" | "supervised") ?? "full-access",
+                mode: (thread.runtimeMode as "full-access" | "supervised") ?? "supervised",
                 model: thread.model ?? undefined,
                 reasoningEffort: thread.reasoningEffort ?? undefined,
                 mcpServers,

@@ -13,6 +13,7 @@ import type { ChatStreamingAction, JaitBackend, SttProvider } from '@/hooks/useA
 import type { AppView } from '@/lib/app-view'
 import type { ProviderId, RuntimeMode } from '@/lib/agents-api'
 import type { AutomationRepository } from '@/lib/automation-repositories'
+import type { WakeWordPreset } from '@/lib/wake-word'
 
 const MessengerPage = lazy(() => import('@/components/messenger/messenger-page'))
 
@@ -31,6 +32,8 @@ interface AppPageOutletProps {
   jaitBackend: JaitBackend
   sttProvider: SttProvider
   wakeWordEnabled?: boolean
+  wakeWordPreset?: WakeWordPreset
+  onWakeWordPresetChange?: (preset: WakeWordPreset) => void
   wakeWordSupported?: boolean
   wakeWordError?: string | null
   onToggleWakeWord?: () => void
@@ -93,6 +96,8 @@ export function AppPageOutlet({
   chatStreamingAction,
   sttProvider,
   wakeWordEnabled,
+  wakeWordPreset,
+  onWakeWordPresetChange,
   wakeWordSupported,
   wakeWordError,
   onToggleWakeWord,
@@ -147,7 +152,7 @@ export function AppPageOutlet({
           <TodoPage
             provider={chatProvider}
             model={cliModel}
-            runtimeMode={chatProvider !== 'jait' ? chatProviderRuntimeMode : 'full-access'}
+            runtimeMode={chatProviderRuntimeMode}
             onVoiceInput={onVoiceInput}
             voiceRecording={voiceRecording}
             voiceTranscribing={voiceTranscribing}
@@ -225,6 +230,8 @@ export function AppPageOutlet({
           onSaveApiKeys={onSaveApiKeys}
           sttProvider={sttProvider}
           wakeWordEnabled={wakeWordEnabled}
+          wakeWordPreset={wakeWordPreset}
+          onWakeWordPresetChange={onWakeWordPresetChange}
           wakeWordSupported={wakeWordSupported}
           wakeWordError={wakeWordError}
           onToggleWakeWord={onToggleWakeWord}

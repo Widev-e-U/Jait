@@ -112,6 +112,7 @@ export type VoiceAudioSource = 'microphone' | 'playback'
 export interface UseVoiceAssistantReturn extends VoiceAssistantState {
   micReady: boolean
   getAudioLevel: (source: VoiceAudioSource) => number
+  /** An empty string requests the idle wake acknowledgement. Omit for a silent start. */
   connect: (initialText?: string) => Promise<void>
   disconnect: () => void
   toggleMic: () => void
@@ -280,7 +281,8 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
     if (wsRef.current) disconnect()
     const generation = ++connectionGenerationRef.current
     const initialCommand = initialText?.trim() ?? ''
-    let initialCommandSent = false
+    const wakeIdle = initialText === ''
+    let openingSent = false
 
     connectingRef.current = true
     updateStatus('connecting')
@@ -314,10 +316,14 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
         switch (msg.type) {
           case 'session.started':
             updateStatus('connected')
-            if (initialCommand && !initialCommandSent) {
-              initialCommandSent = true
-              ws.send(JSON.stringify({ type: 'initial_text', text: initialCommand }))
-              setState(prev => ({ ...prev, userTranscript: initialCommand }))
+            if (!openingSent) {
+              openingSent = true
+              if (initialCommand) {
+                ws.send(JSON.stringify({ type: 'initial_text', text: initialCommand }))
+                setState(prev => ({ ...prev, userTranscript: initialCommand }))
+              } else if (wakeIdle) {
+                ws.send(JSON.stringify({ type: 'wake_idle' }))
+              }
             }
             onConnectedRef.current?.()
             break

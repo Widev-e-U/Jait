@@ -236,7 +236,7 @@ export const migrations: Migration[] = [
           title TEXT NOT NULL,
           provider_id TEXT NOT NULL,
           model TEXT,
-          runtime_mode TEXT NOT NULL DEFAULT 'full-access',
+          runtime_mode TEXT NOT NULL DEFAULT 'supervised',
           kind TEXT NOT NULL DEFAULT 'delivery',
           working_directory TEXT,
           branch TEXT,
@@ -1835,6 +1835,16 @@ export const migrations: Migration[] = [
     id: 85, name: "meeting_auto_save",
     run(db) {
       db.exec("ALTER TABLE meeting_recordings ADD COLUMN auto_save INTEGER NOT NULL DEFAULT 0");
+    },
+  },
+  {
+    id: 86, name: "messages_session_pagination_indexes",
+    run(db) {
+      db.exec("DROP INDEX IF EXISTS idx_messages_session");
+      db.exec("CREATE INDEX idx_messages_session ON messages(session_id, created_at, id)");
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_messages_session_visible
+        ON messages(session_id, created_at, id)
+        WHERE role <> 'tool' AND NOT (role = 'system' AND coalesce(segments, '') = '"inline-terminal-receipt"')`);
     },
   },
 ];
