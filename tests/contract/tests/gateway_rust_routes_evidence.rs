@@ -1734,8 +1734,8 @@ mod providers {
     use jait_gateway::routes::providers::{
         GATEWAY_NODE_NAME, MAX_CREDENTIAL_INPUT, ROUTE_TABLE, RefreshMode, account_node,
         is_secret_key, parse_fresh, parse_refresh_mode, provider_entry, redact_text, redact_value,
-        valid_account_create, valid_account_label, valid_code_input, valid_ollama_api_key,
-        valid_ollama_session, validate_base_url,
+        valid_account_create, valid_code_input, valid_ollama_api_key, valid_ollama_session,
+        validate_base_url,
     };
 
     async fn error_of(result: Result<impl std::fmt::Debug, Response>) -> (u16, Value) {
@@ -1798,20 +1798,6 @@ mod providers {
         assert_eq!(
             error_of(valid_code_input(Some(&json!(long_code)))).await,
             (400, json!({"error": "Code is too long"}))
-        );
-
-        assert_eq!(
-            valid_account_label(Some(&json!(" My work "))).unwrap(),
-            "My work"
-        );
-        assert_eq!(
-            error_of(valid_account_label(Some(&json!("")))).await,
-            (400, json!({"error": "Missing or empty label"}))
-        );
-        let long_label = "b".repeat(129);
-        assert_eq!(
-            error_of(valid_account_label(Some(&json!(long_label)))).await,
-            (400, json!({"error": "Label is too long"}))
         );
     }
 

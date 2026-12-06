@@ -165,7 +165,7 @@ async fn native(steps: &[Value]) -> Value {
         Box::pin(async move { error.map_or(Ok(()), Err) })
     }));
     let captured = state.clone();
-    options.on_executed = Some(Arc::new(move |event| {
+    options.on_executed = Some(Arc::new(move |_owner, event| {
         captured.events.lock().unwrap().push(event.clone());
         captured.step.lock().unwrap()["callbackError"]
             .as_str()

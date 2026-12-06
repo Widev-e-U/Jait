@@ -34,6 +34,8 @@ function PopoverContent({
   sideOffset?: number
   collisionPadding?: number | Partial<Record<'top' | 'right' | 'bottom' | 'left', number>>
   onOpenAutoFocus?: (event: Event) => void
+  onCloseAutoFocus?: (event: Event) => void
+  onEscapeKeyDown?: (event: KeyboardEvent) => void
   children?: React.ReactNode
   ref?: React.Ref<HTMLDivElement>
   /**

@@ -274,7 +274,7 @@ describe("ProjectService", () => {
       const child = projects.create({ userId, title: "Child", parentId: root.id });
       // Make the child the most recent so a limit of 1 would otherwise cut the
       // parent away and strand the child at the tree root.
-      projects.touch(child.id);
+      sqlite.prepare("UPDATE projects SET last_active_at = ? WHERE id = ?").run("2000-01-01T00:00:00.000Z", root.id);
       const { projects: page } = projects.listWithSessions(userId, "active", 1);
       expect(page.map((p) => p.id).sort()).toEqual([root.id, child.id].sort());
     });

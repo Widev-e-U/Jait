@@ -34,7 +34,6 @@ export interface PersonaAgentDraft {
   notificationEvents: Array<'task_done' | 'blocked' | 'question'>
   paused: boolean
   activeTasks?: number | null
-  /** Frozen agent activity vocabulary; see `agent-live-state.ts`. */
   liveState?: AgentLiveState | null
   updatedAt: string
 }

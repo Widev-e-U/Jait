@@ -143,6 +143,7 @@ async fn observed_options(steps: Value, no_checker: bool, no_sink: bool) -> (Val
                 exists_state.lock().unwrap()["agentMissing"] != true
             }) as AgentExists
         }),
+        agent_exists_async: None,
         on_webhook: (!no_sink).then(|| {
             Arc::new(move |e| {
                 sink_log

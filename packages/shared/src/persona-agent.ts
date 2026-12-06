@@ -39,4 +39,6 @@ export interface ChatPersona {
   role?: string;
   providerId: string;
   model?: string | null;
+  sourceThreadId?: string;
+  sourceSessionId?: string;
 }

@@ -55211,7 +55211,7 @@
                   ],
                   [
                     "$select",
-                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,hasAttachments,categories,from,toRecipients"
+                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,isDraft,importance,parentFolderId,flag,hasAttachments,categories,from,toRecipients"
                   ],
                   [
                     "$orderby",
@@ -55257,7 +55257,7 @@
             "requests": [
               {
                 "origin": "https://graph.microsoft.com",
-                "path": "/v1.0/me/mailFolders/inbox/messages",
+                "path": "/v1.0/me/messages",
                 "query": [
                   [
                     "$top",
@@ -55265,7 +55265,7 @@
                   ],
                   [
                     "$select",
-                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,hasAttachments,categories,from,toRecipients"
+                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,isDraft,importance,parentFolderId,flag,hasAttachments,categories,from,toRecipients"
                   ],
                   [
                     "$orderby",
@@ -55319,7 +55319,7 @@
                   ],
                   [
                     "$select",
-                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,hasAttachments,categories,from,toRecipients"
+                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,isDraft,importance,parentFolderId,flag,hasAttachments,categories,from,toRecipients"
                   ],
                   [
                     "$orderby",
@@ -55374,7 +55374,7 @@
                   ],
                   [
                     "$select",
-                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,hasAttachments,categories,from,toRecipients"
+                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,isDraft,importance,parentFolderId,flag,hasAttachments,categories,from,toRecipients"
                   ],
                   [
                     "$orderby",
@@ -55421,7 +55421,7 @@
             "requests": [
               {
                 "origin": "https://graph.microsoft.com",
-                "path": "/v1.0/me/mailFolders/inbox/messages",
+                "path": "/v1.0/me/messages",
                 "query": [
                   [
                     "$top",
@@ -55429,7 +55429,7 @@
                   ],
                   [
                     "$select",
-                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,hasAttachments,categories,from,toRecipients"
+                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,isDraft,importance,parentFolderId,flag,hasAttachments,categories,from,toRecipients"
                   ],
                   [
                     "$orderby",
@@ -55484,7 +55484,7 @@
                   ],
                   [
                     "$select",
-                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,hasAttachments,categories,from,toRecipients"
+                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,isDraft,importance,parentFolderId,flag,hasAttachments,categories,from,toRecipients"
                   ],
                   [
                     "$orderby",
@@ -55539,7 +55539,7 @@
                   ],
                   [
                     "$select",
-                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,hasAttachments,categories,from,toRecipients"
+                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,isDraft,importance,parentFolderId,flag,hasAttachments,categories,from,toRecipients"
                   ],
                   [
                     "$orderby",
@@ -55586,7 +55586,7 @@
             "requests": [
               {
                 "origin": "https://graph.microsoft.com",
-                "path": "/v1.0/me/mailFolders/inbox/messages",
+                "path": "/v1.0/me/messages",
                 "query": [
                   [
                     "$top",
@@ -55594,7 +55594,7 @@
                   ],
                   [
                     "$select",
-                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,hasAttachments,categories,from,toRecipients"
+                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,isDraft,importance,parentFolderId,flag,hasAttachments,categories,from,toRecipients"
                   ],
                   [
                     "$orderby",
@@ -55649,7 +55649,7 @@
                   ],
                   [
                     "$select",
-                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,hasAttachments,categories,from,toRecipients"
+                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,isDraft,importance,parentFolderId,flag,hasAttachments,categories,from,toRecipients"
                   ],
                   [
                     "$orderby",
@@ -57130,7 +57130,7 @@
                   ],
                   [
                     "$select",
-                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,hasAttachments,categories,from,toRecipients"
+                    "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,isDraft,importance,parentFolderId,flag,hasAttachments,categories,from,toRecipients"
                   ],
                   [
                     "$search",
@@ -57301,7 +57301,7 @@
                   ],
                   [
                     "$select",
-                    "id,displayName,unreadItemCount"
+                    "id,displayName,parentFolderId,childFolderCount,totalItemCount,unreadItemCount"
                   ]
                 ],
                 "method": "GET",
@@ -73131,6 +73131,8 @@
             "names": [
               "todo",
               "jait.catalog",
+              "settings.get",
+              "settings.update",
               "tools.search",
               "tools.list",
               "agent.profiles.inspect",
@@ -73237,6 +73239,8 @@
             "serializedNames": [
               "todo",
               "jait.catalog",
+              "settings.get",
+              "settings.update",
               "tools.search",
               "tools.list",
               "agent.profiles.inspect",
@@ -73316,6 +73320,8 @@
             "names": [
               "todo",
               "jait.catalog",
+              "settings.get",
+              "settings.update",
               "tools.search",
               "tools.list",
               "agent.profiles.inspect",
@@ -73432,6 +73438,8 @@
             "serializedNames": [
               "todo",
               "jait.catalog",
+              "settings.get",
+              "settings.update",
               "tools.search",
               "tools.list",
               "agent.profiles.inspect",
@@ -73511,6 +73519,8 @@
             "names": [
               "todo",
               "jait.catalog",
+              "settings.get",
+              "settings.update",
               "tools.search",
               "tools.list",
               "agent.profiles.inspect",
@@ -73626,6 +73636,8 @@
             "serializedNames": [
               "todo",
               "jait.catalog",
+              "settings.get",
+              "settings.update",
               "tools.search",
               "tools.list",
               "agent.profiles.inspect",

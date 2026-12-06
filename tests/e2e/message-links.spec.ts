@@ -46,7 +46,7 @@ for (const width of [1280, 390]) {
 }
 
 
-test('generated files and existing project links download binary files and show failures', async ({ page }) => {
+test('explicit download links download binary files and show failures', async ({ page }) => {
   const bytes = Buffer.from('%PDF-1.7\n\x00\xff\n%%EOF', 'latin1')
   await page.route('**/api/project/download?**', async route => {
     const file = new URL(route.request().url()).searchParams.get('path')

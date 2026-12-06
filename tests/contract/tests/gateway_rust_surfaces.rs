@@ -196,18 +196,16 @@ async fn scenario(mut input: Value) -> Value {
             }
             "getOwner" => Ok(json!(registry.owner(id))),
             "callbacks" => {
-                let cloned = registry.clone();
                 let log = events.clone();
                 let fail = step["failStarted"] == true;
-                registry.on_started(if step["started"]==false{None}else{Some(Arc::new(move|id,surface|{
-                    log.lock().unwrap().push(json!({"event":"started","id":id,"snapshot":surface.snapshot()?,"owner":cloned.owner(id)}));
+                registry.on_started(if step["started"]==false{None}else{Some(Arc::new(move|id,surface,owner|{
+                    log.lock().unwrap().push(json!({"event":"started","id":id,"snapshot":surface.snapshot()?,"owner":owner}));
                     if fail{Err("started callback".into())}else{Ok(())}
                 }))});
-                let cloned = registry.clone();
                 let log = events.clone();
                 let fail = step["failStopped"] == true;
-                registry.on_stopped(if step["stopped"]==false{None}else{Some(Arc::new(move|id,surface,reason|{
-                    log.lock().unwrap().push(json!({"event":"stopped","id":id,"snapshot":surface.snapshot()?,"state":surface.state(),"reason":reason,"owner":cloned.owner(id)}));
+                registry.on_stopped(if step["stopped"]==false{None}else{Some(Arc::new(move|id,surface,owner,reason|{
+                    log.lock().unwrap().push(json!({"event":"stopped","id":id,"snapshot":surface.snapshot()?,"state":surface.state(),"reason":reason,"owner":owner}));
                     if fail{Err("stopped callback".into())}else{Ok(())}
                 }))});
                 Ok(Value::Null)

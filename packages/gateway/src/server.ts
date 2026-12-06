@@ -2,6 +2,7 @@ import { GithubIntakeService } from "./services/github-intake.js";
 import { registerMessengerRoutes } from './routes/messenger.js';
 import { TeamsReauthService } from './services/bridge-reauth.js';
 import { bridgeStatuses } from './services/bridge-status.js';
+import { notificationAgentContext, notificationTitleWithAgent } from "@jait/shared";
 import { TeamChatService } from "./services/team-chat.js";
 import { registerTeamChatRoutes } from "./routes/team-chat.js";
 import { createTeamChatTool } from "./tools/team-chat-tools.js";
@@ -24,7 +25,7 @@ const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
 const HTML_EXTENSIONS = new Set([".html", ".htm"]);
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-import { registerChatRoutes, getPersonaChatRuntime, haltPersonaChatRuns, syncActiveCliRuntimeMode } from "./routes/chat.js";
+import { registerChatRoutes, publishInvitedReply, getPersonaChatRuntime, haltPersonaChatRuns, syncActiveCliRuntimeMode } from "./routes/chat.js";
 import { registerHealthRoutes } from "./routes/health.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
 import { registerMeetingRecordingRoutes } from "./routes/meeting-recordings.js";
@@ -445,11 +446,36 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
       return repository?.localPath;
     }) : undefined;
   if (teamChat && deps.db && deps.userService && deps.sessionService) {
+    const sessions = deps.sessionService;
+    teamChat.onDeliveryCompletion = ({ userId, deliveryId, agent, threadId, invitedReply }) => {
+      if (invitedReply) {
+        sessions.touch(invitedReply.sessionId);
+        publishInvitedReply(invitedReply.sessionId, invitedReply);
+      }
+      if (!threadId) return;
+      const notification = {
+        id: `team-complete:${deliveryId}`,
+        replaceId: `team-complete:${threadId}`,
+        kind: "completion" as const,
+        link: `/threads?threadId=${encodeURIComponent(threadId)}`,
+        title: notificationTitleWithAgent("Team task completed", agent),
+        body: "",
+        level: "success" as const,
+        includeToast: true,
+        ...notificationAgentContext(agent),
+      };
+      deps.ws?.broadcastToUser(userId, {
+        type: "notification", sessionId: "", timestamp: new Date().toISOString(), payload: notification,
+      });
+      void deps.mobilePush?.sendChatCompleted(userId, notification).catch(() => { /* best effort */ });
+    };
     if (agentControl) teamChat.setHaltGuard(userId => agentControl.isHalted(userId));
     registerTeamChatRoutes(app, config, teamChat, deps.db, deps.userService, deps.threadService!, agentControl);
     deps.toolRegistry?.register(createTeamChatTool(teamChat, deps.sessionService));
   }
+  const hasPendingConsent = (sourceId: string) => (deps.consentManager?.listPending(sourceId).length ?? 0) > 0;
   registerChatRoutes(app, config, {
+    hasPendingConsent,
     previewService: deps.previewService,
     userQuestionService: deps.userQuestionService,
     chatLoops: deps.chatLoops,
@@ -658,7 +684,8 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
   // Agent threads + provider routes
   if (deps.threadService && deps.providerRegistry) {
     registerThreadRoutes(app, config, {
-      personaChatRuntime: getPersonaChatRuntime,
+      hasPendingConsent,
+      personaChatRuntime: (userId, personaId) => getPersonaChatRuntime(userId, personaId, hasPendingConsent),
       cancelQueuedTeamDeliveries: teamChat ? (threadId, reason) => teamChat.cancelQueuedDeliveries(threadId, reason) : undefined,
       threadService: deps.threadService,
       providerRegistry: deps.providerRegistry,

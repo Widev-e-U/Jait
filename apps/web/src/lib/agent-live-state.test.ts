@@ -11,9 +11,7 @@ import {
 } from './agent-live-state'
 
 describe('agent live-state vocabulary', () => {
-  it('is exactly the seven frozen values in contract order', () => {
-    // Pin the contract (ticket 4 §2): adding/removing/reordering is a contract
-    // change, not a UI change, so it must fail here first.
+  it('is the shared runtime states in contract order', () => {
     expect(AGENT_LIVE_STATES).toEqual([
       'idle',
       'queued',
@@ -21,17 +19,18 @@ describe('agent live-state vocabulary', () => {
       'waiting',
       'blocked',
       'completed',
+      'failed',
       'interrupted',
     ])
   })
 
   it('pins the aggregation order of contract §5', () => {
     expect(AGENT_LIVE_STATE_PRECEDENCE.join(' > ')).toBe(
-      'waiting > running > blocked > queued > interrupted > completed > idle',
+      'waiting > running > blocked > queued > failed > interrupted > completed > idle',
     )
   })
 
-  it('exposes a presentation for all seven values plus null', () => {
+  it('exposes a presentation for all runtime states plus null', () => {
     for (const state of AGENT_LIVE_STATES) {
       const presentation = agentLiveStatePresentation(state)
       expect(presentation.state).toBe(state)
@@ -63,14 +62,14 @@ describe('agent live-state vocabulary', () => {
     const destructive = AGENT_LIVE_STATES.filter(
       (state) => agentLiveStatePresentation(state).tone === 'destructive',
     )
-    expect(destructive).toEqual(['blocked'])
+    expect(destructive).toEqual(['blocked', 'failed'])
   })
 
-  it('marks only waiting and blocked as alarming', () => {
+  it('marks waiting, blocked and failed as alarming', () => {
     const alarming = AGENT_LIVE_STATES.filter(
       (state) => agentLiveStatePresentation(state).alarming,
     )
-    expect(alarming).toEqual(['waiting', 'blocked'])
+    expect(alarming).toEqual(['waiting', 'blocked', 'failed'])
   })
 
   it('flags queued, running and waiting as non-terminal, and the rest as terminal', () => {

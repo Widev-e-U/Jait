@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { messages } from "../db/schema.js";
+import { MobilePushService } from "../services/mobile-push.js";
 import { SessionStateService } from "../services/session-state.js";
 import { __chatTestUtils, getPersonaChatRuntime } from "./chat.js";
 import { EventEmitter } from "node:events";
@@ -53,6 +54,7 @@ describe("team room routes and work chat integration", () => {
   let user: ReturnType<UserService["createUser"]>;
   let headers: { authorization: string };
   let provider: TeamProvider;
+  const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
   let registry: ToolRegistry;
   let roomId: string;
   const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
@@ -72,8 +74,12 @@ describe("team room routes and work chat integration", () => {
     provider = new TeamProvider();
     const providers = new ProviderRegistry(); providers.register(provider);
     registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
     app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
-      threadService: profiles, providerRegistry: providers, toolRegistry: registry, sessionState: new SessionStateService(opened.db) });
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
     await app.ready();
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     expect(created.statusCode).toBe(200); roomId = created.json().room.id;
@@ -225,6 +231,10 @@ describe("team room routes and work chat integration", () => {
     expect(state.messages.at(-1).workThreadId).toBe(workId);
     expect(state.deliveries[0]).toMatchObject({ threadId: workId, threadStatus: "completed" });
     expect(sessions.getById(workId)).toBeUndefined();
+    expect(sendPush).toHaveBeenCalledWith(user.id, expect.objectContaining({
+      agentName: "Developer", agentAvatar: "Nova", title: expect.stringContaining("Developer"),
+      link: `/threads?threadId=${workId}`,
+    }));
     // Repeating the request creates neither a second message nor work session.
     await app.inject({ method: "POST", url: "/api/team-rooms/" + roomId + "/messages", headers,
       payload: { content: "Check this ticket", recipientIds: ["Developer"], clientKey: "ticket" } });
@@ -234,6 +244,31 @@ describe("team room routes and work chat integration", () => {
       payload: { content: "Retest the change", recipientIds: ["Developer"], targetSessionId: workId, clientKey: "retest" } });
     await vi.waitFor(async () => expect((await snapshot()).deliveries.at(-1)?.status).toBe("completed"), { timeout: 10_000 });
     expect((await snapshot()).messages.filter((message: { kind: string }) => message.kind === "result")).toHaveLength(2);
+  });
+
+  it("returns the reply from a real team dispatch to the inviting chat with its thread link", async () => {
+    const source = sessions.create({ userId: user.id, name: "Project chat" });
+    const started = await app.inject({ method: "POST", url: `/api/team-rooms/${roomId}/messages`, headers,
+      payload: { content: "Review the changes", recipientIds: ["Developer"], clientKey: "review" } });
+    expect(started.statusCode).toBe(201);
+    await vi.waitFor(async () => expect((await snapshot()).deliveries[0]?.status).toBe("completed"));
+    const threadId = (await snapshot()).deliveries[0].threadId;
+    provider.replyContent = "Only approval remains.";
+    const tool = registry.get("team.chat")!;
+    const result = await tool.execute({ action: "send", roomId, content: "What remains?", kind: "question",
+      recipientIds: ["Developer"], targetSessionId: threadId },
+    { userId: user.id, sessionId: source.id, projectRoot: process.cwd(), actionId: "ask" });
+    expect(result.ok).toBe(true);
+    await vi.waitFor(async () => {
+      const history = await app.inject({ method: "GET", url: `/api/sessions/${source.id}/messages`, headers });
+      expect(history.json().messages).toEqual([expect.objectContaining({
+        role: "assistant", content: "Only approval remains.",
+        persona: expect.objectContaining({ id: "Developer", name: "Developer", avatar: "Nova", sourceThreadId: threadId }),
+      })]);
+    }, { timeout: 10_000 });
+    expect(provider.sendTurn).toHaveBeenCalledTimes(2);
+    expect(provider.startSession).toHaveBeenCalledTimes(1);
+    expect(sessions.getById(threadId)).toBeUndefined();
   });
 
   it("runs independent tasks for a busy member and stops only the selected thread's queued work", async () => {

@@ -21,7 +21,7 @@ export function createTeamChatTool(service: TeamChatService, _sessions: SessionS
   return {
     name: "team.chat", displayName: "Team group chat", page: "agents", tier: "standard", category: "agent", source: "builtin",
     risk: "medium", defaultConsentLevel: "once",
-    description: "Read persistent hierarchy team rooms, relay the user's instructions from this chat, and coordinate with named agents. Normal chats speak as a neutral gray-circle chat persona with their source chat name. Agent work chats speak as their saved agent identity. Address recipientIds for handoffs; Jait runs assignments, questions and reviews in persona-linked Threads. Agent discussion, result, verification and blocked messages are passive updates even when addressed. Use kind=assignment, question or review only for new work; avoid acknowledgement handoffs. Do not start agents yourself. Set a goal with criteria and close it only with evidence and independent verification.",
+    description: "Read persistent hierarchy team rooms, relay the user's instructions from this chat, and coordinate with named agents. Normal chats speak as a neutral gray-circle chat persona with their source chat name. Agent work chats speak as their saved agent identity. To ask a saved agent working in an existing thread for a reply in this normal chat, find the thread and use kind=question with that targetSessionId and its owner in recipientIds. Address recipientIds for handoffs; Jait runs assignments, questions and reviews in persona-linked Threads. Agent discussion, result, verification and blocked messages are passive updates even when addressed. Use kind=assignment, question or review only for new work; avoid acknowledgement handoffs. Do not start agents yourself. Set a goal with criteria and close it only with evidence and independent verification.",
     discovery: { aliases: ["team room", "group chat", "handoff", "tell the team", "relay to agents"], examples: ["Tell the developer team what Jakob asked", "Ask QA to review my implementation"] },
     parameters: { type: "object", properties: {
       action: { type: "string", enum: ["list", "get", "send", "goal", "complete"] },
@@ -63,7 +63,7 @@ export function createTeamChatTool(service: TeamChatService, _sessions: SessionS
         if (sender.kind === "chat") service.ensureRoom(userId, room.rootAgentId, context.sessionId);
         const message = await service.postRouted(userId, roomId, {
           sender, content: input.content,
-          kind: sender.kind === "chat" ? "relay" : input.kind,
+          kind: sender.kind === "chat" && !(input.kind === "question" && input.targetSessionId) ? "relay" : input.kind,
           recipientIds: input.recipientIds, targetSessionId: input.targetSessionId, clientKey: input.clientKey ?? context.actionId ?? uuidv7(), parentMessageId: work?.messageId,
           workSessionId: work ? context.sessionId : undefined,
           workThreadId: service.threadById(userId, context.sessionId)?.id,

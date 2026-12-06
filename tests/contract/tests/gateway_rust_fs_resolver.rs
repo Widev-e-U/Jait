@@ -169,7 +169,7 @@ async fn compare(mut cases: Vec<Value>) {
         let current = Arc::new(Mutex::new(Value::Null));
         let log = events.clone();
         let active = current.clone();
-        registry.on_started(Some(Arc::new(move |id, surface| {
+        registry.on_started(Some(Arc::new(move |id, surface, _owner| {
             log.lock()
                 .unwrap()
                 .push(json!({"id":id,"snapshot":surface.snapshot()?}));

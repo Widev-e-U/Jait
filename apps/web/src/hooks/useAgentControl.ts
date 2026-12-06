@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { agentsApi } from '@/lib/agents-api'
+import type { TeamActivityMember } from '@/lib/team-activity'
 import { agentControlApi, type AgentControlState, type AgentHaltResult } from '@/lib/agent-control-api'
+
+const NO_MEMBERS: TeamActivityMember[] = []
 
 const RUNNING: AgentControlState = { halted: false, reason: null, haltedAt: null, updatedAt: null }
 
@@ -21,6 +24,7 @@ export interface UseAgentControlOptions {
   token?: string | null
   /** Whether the client is allowed to call the gateway right now. */
   enabled?: boolean
+  profileRefreshKey?: string
 }
 
 /**
@@ -31,9 +35,10 @@ export interface UseAgentControlOptions {
  * re-reads the current state. So a second tab, a phone or a fresh load all
  * agree, and a resume performed anywhere clears the banner everywhere.
  */
-export function useAgentControl({ token, enabled = true }: UseAgentControlOptions = {}) {
+export function useAgentControl({ token, enabled = true, profileRefreshKey }: UseAgentControlOptions = {}) {
   const [state, setState] = useState<AgentControlState>(RUNNING)
-  const [avatars, setAvatars] = useState<string[]>([])
+  const [profiles, setProfiles] = useState<{ token: string | null | undefined; members: TeamActivityMember[] }>()
+  const members = enabled && profiles?.token === token ? (profiles?.members ?? NO_MEMBERS) : NO_MEMBERS
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const mountedRef = useRef(true)
@@ -45,12 +50,11 @@ export function useAgentControl({ token, enabled = true }: UseAgentControlOption
 
   useEffect(() => {
     let active = true
-    setAvatars([])
     if (enabled) void agentsApi.listPersonaAgents().then(agents => {
-      if (active) setAvatars(agents.map(agent => agent.avatar))
+      if (active) setProfiles({ token, members: agents.map(({ id, name, avatar }) => ({ id, name, avatar })) })
     }).catch(() => {})
     return () => { active = false }
-  }, [token, enabled])
+  }, [token, enabled, profileRefreshKey])
 
   const refresh = useCallback(async () => {
     if (!enabled) return
@@ -109,5 +113,5 @@ export function useAgentControl({ token, enabled = true }: UseAgentControlOption
     }
   }, [])
 
-  return { state, avatars, halted: state.halted, pending, error, refresh, applyEvent, stopAll, resume }
+  return { state, members, avatars: members.map(agent => agent.avatar), halted: state.halted, pending, error, refresh, applyEvent, stopAll, resume }
 }

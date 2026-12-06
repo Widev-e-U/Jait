@@ -26,9 +26,10 @@ test('manager pages have separate routes and keep server saved agents', async ({
       if (attempt === 1) throw error
     }
   }
-  await expect(page.getByRole('button', { name: 'Threads', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Agents', exact: true })).toBeVisible()
-  await expect(page.getByRole('tablist', { name: 'View mode' })).toBeVisible()
+  const mainNav = page.getByRole('navigation', { name: 'Main navigation' })
+  await expect(mainNav.getByRole('button', { name: 'Chat', exact: true })).toBeVisible()
+  await expect(mainNav.getByRole('button', { name: 'Threads', exact: true })).toBeVisible()
+  await expect(mainNav.getByRole('button', { name: 'Agents', exact: true })).toBeVisible()
   await expect(page.locator('header').getByText('Pull Requests')).toHaveCount(0)
 
   await page.addLocatorHandler(page.getByRole('heading', { name: 'Set up your first project', exact: true }), async () => { await page.getByRole('button', { name: 'Skip for now', exact: true }).click() })
@@ -63,8 +64,8 @@ test('manager pages have separate routes and keep server saved agents', async ({
   await sections.getByRole('button', { name: 'Tasks & runs' }).click()
   await expect(page.getByText('Weekly brief', { exact: true })).toBeVisible()
 
-  await page.getByRole('tablist', { name: 'View mode' }).getByRole('tab', { name: 'Developer' }).click()
+  await mainNav.getByRole('button', { name: 'Chat', exact: true }).click()
   await expect(page).toHaveURL(/\/$/)
-  await page.getByRole('tablist', { name: 'View mode' }).getByRole('tab', { name: 'Manager' }).click()
+  await mainNav.getByRole('button', { name: 'Agents', exact: true }).click()
   await expect(page).toHaveURL(/\/agents$/)
 })

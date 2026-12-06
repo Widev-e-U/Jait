@@ -168,7 +168,7 @@ async fn compare(mut call: Value) {
     options.log = Arc::new(|_| {});
     let captured_events = events.clone();
     let captured_step = step.clone();
-    options.on_executed = Some(Arc::new(move |event| {
+    options.on_executed = Some(Arc::new(move |_owner, event| {
         captured_events.lock().unwrap().push(event.clone());
         captured_step.lock().unwrap()["callbackError"]
             .as_str()

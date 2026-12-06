@@ -1,6 +1,6 @@
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { useEffect, useRef, useState } from 'react'
-import type { TeamRoom } from '@jait/shared'
+import type { AgentRuntimeState, TeamRoom } from '@jait/shared'
 import { Check, MessagesSquare, Plus, Search, X } from 'lucide-react'
 import { agentsApi } from '@/lib/agents-api'
 import { teamChatApi } from '@/lib/team-chat-api'
@@ -29,7 +29,7 @@ export function TeamChatsPanel({ isMobile = false, onHide }: { isMobile?: boolea
   const [saving, setSaving] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const drafts = useRef(new Map<string, string>())
-  const [runtime, setRuntime] = useState<{ roomId: string; runningIds: ReadonlySet<string> } | null>(null)
+  const [runtime, setRuntime] = useState<{ roomId: string; memberStates: ReadonlyMap<string, AgentRuntimeState> } | null>(null)
   const selectRoom = (id: string) => {
     setSelectedId(id); setMobileList(false)
   }
@@ -71,7 +71,7 @@ export function TeamChatsPanel({ isMobile = false, onHide }: { isMobile?: boolea
         {error && <p role="alert" className="px-2 text-sm text-destructive">{error}</p>}
         {!loading && !error && !rooms.length && <p className="px-2 text-sm text-muted-foreground">Create a team chat and choose its agents.</p>}
         {rooms.filter(room => room.name.toLowerCase().includes(search.toLowerCase())).map(room => <button key={room.id} type="button" aria-current={selectedId === room.id ? 'page' : undefined} onClick={() => selectRoom(room.id)} className={`flex w-full items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-accent ${selectedId === room.id ? 'bg-accent' : ''}`}>
-          <TeamAvatar members={membersFor(room)} runningIds={runtime?.roomId === room.id ? runtime.runningIds : undefined} size={32} />
+          <TeamAvatar members={membersFor(room)} memberStates={runtime?.roomId === room.id ? runtime.memberStates : undefined} size={32} />
           <span className="min-w-0"><span className="block truncate text-sm font-medium">{room.name}</span><span className="block truncate text-xs text-muted-foreground">{membersFor(room).map(agent => agent.name).join(', ') || 'No members'}</span></span>
         </button>)}
       </nav>

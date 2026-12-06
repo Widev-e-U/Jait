@@ -17,8 +17,16 @@ export interface SessionCreateParams {
   projectPath?: string;
 }
 
+export const AGENT_RUNTIME_STATES = [
+  "idle", "queued", "running", "waiting", "blocked", "completed", "failed", "interrupted",
+] as const;
+
+export type AgentRuntimeState = (typeof AGENT_RUNTIME_STATES)[number];
+
 /** Lightweight activity snapshot; startedAt comes from durable turn state. */
 export interface AgentRuntime {
   running: boolean;
   startedAt: string | null;
+  /** Optional for compatibility with gateways that still return the legacy snapshot. */
+  state?: AgentRuntimeState;
 }
