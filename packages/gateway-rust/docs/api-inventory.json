@@ -1,21 +1,21 @@
 {
   "summary": {
-    "httpTotal": 474,
+    "httpTotal": 470,
     "native-tested": 422,
-    "missing": 28,
+    "missing": 24,
     "mounted-fail-closed": 19,
     "mounted-incomplete": 5,
-    "nativeRouteReferencePct": 89,
+    "nativeRouteReferencePct": 89.8,
     "nativeTested": 592,
-    "nativeTestedDenominator": 657,
-    "nativeTestedPct": 90.11,
+    "nativeTestedDenominator": 653,
+    "nativeTestedPct": 90.66,
     "wsTotal": 149,
     "wsUpgrades": 6,
     "wsInbound": 46,
     "wsOutboundCandidates": 97,
     "wsWithoutDirectionalRustReference": 16,
     "clientPathCandidates": 271,
-    "clientOnlyRoutes": 4,
+    "clientOnlyRoutes": 0,
     "rustOnlyRoutes": 18,
     "clientRequestCalls": 408,
     "clientNonLiteralRequestCalls": 89,
@@ -25,7 +25,7 @@
     "httpRustStatus": {
       "native-tested": 422,
       "native-untested": 0,
-      "missing": 52
+      "missing": 48
     },
     "wsRustStatus": {
       "native-tested": 141,
@@ -8044,59 +8044,6 @@
         }
       ],
       "rustStatus": "native-tested"
-    },
-    {
-      "method": "ANY",
-      "path": "/api/dev-file",
-      "clientOnly": true,
-      "nodeFiles": [],
-      "clientFiles": [
-        "apps/web/src/lib/version-watchdog.ts"
-      ],
-      "status": "missing",
-      "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
-    },
-    {
-      "method": "ANY",
-      "path": "/api/dev-proxy",
-      "clientOnly": true,
-      "nodeFiles": [],
-      "clientFiles": [
-        "apps/web/src/lib/chat-image-url.ts",
-        "apps/web/src/lib/version-watchdog.ts"
-      ],
-      "status": "missing",
-      "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
-    },
-    {
-      "method": "ANY",
-      "path": "/api/meeting-recordings",
-      "clientOnly": true,
-      "nodeFiles": [],
-      "clientFiles": [
-        "packages/api-client/src/meeting-recordings.ts"
-      ],
-      "status": "missing",
-      "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
-    },
-    {
-      "method": "ANY",
-      "path": "/api/security/findings",
-      "clientOnly": true,
-      "nodeFiles": [],
-      "clientFiles": [
-        "packages/api-client/src/client.ts"
-      ],
-      "status": "missing",
-      "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
     }
   ],
   "ws": [
@@ -11414,7 +11361,8 @@
         "apps/web/src/lib/version-watchdog.ts"
       ],
       "serverPathReference": false,
-      "serverRoutes": []
+      "serverRoutes": [],
+      "reviewedPrefix": true
     },
     {
       "path": "/api/dev-file/{}",
@@ -11433,7 +11381,8 @@
         "apps/web/src/lib/version-watchdog.ts"
       ],
       "serverPathReference": false,
-      "serverRoutes": []
+      "serverRoutes": [],
+      "reviewedPrefix": true
     },
     {
       "path": "/api/dev-proxy/{}",
@@ -11743,7 +11692,8 @@
         "packages/api-client/src/meeting-recordings.ts"
       ],
       "serverPathReference": false,
-      "serverRoutes": []
+      "serverRoutes": [],
+      "reviewedPrefix": true
     },
     {
       "path": "/api/messenger",
@@ -13135,7 +13085,8 @@
         "packages/api-client/src/client.ts"
       ],
       "serverPathReference": false,
-      "serverRoutes": []
+      "serverRoutes": [],
+      "reviewedPrefix": true
     },
     {
       "path": "/api/security/monitors",

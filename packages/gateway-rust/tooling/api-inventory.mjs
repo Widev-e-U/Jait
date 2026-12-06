@@ -4,7 +4,7 @@
 import { readdirSync, readFileSync, statSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { clientPathCandidates, clientRequestSites, clientRouteShape, clientShapeMatchesRoute, normalizeClientPath, reviewClientRequests } from './client-inventory.mjs';
+import { clientEndpointCandidates, clientPathCandidates, clientRequestSites, clientRouteShape, clientShapeMatchesRoute, normalizeClientPath, reviewClientRequests } from './client-inventory.mjs';
 import { applyBinaryEvidence } from './binary-test-evidence.mjs';
 import { broadcastHelperLiterals, clientFrameLiterals, objectTypeValues, parseTs, stringLiteralUnion, switchArms, websocketCandidates } from './ws-inventory.mjs';
 import { backgroundInventory } from './services-inventory.mjs';
@@ -502,6 +502,7 @@ const nodeEntries = [...nodeRoutes.entries()].sort(([a], [b]) => a.localeCompare
 // TypeScript compiler API, and each non-literal request path must be reviewed in tooling/client-inventory.mjs.
 const repo = join(pkgs, '..');
 const clientFiles = new Map();
+const clientEndpoints = new Set();
 const requestSites = [];
 for (const root of ['apps/web/src', 'apps/desktop/src', 'apps/desktop/src-tauri/src', 'packages/cli/src', 'packages/api-client/src']) {
   const directory = join(repo, root);
@@ -509,26 +510,30 @@ for (const root of ['apps/web/src', 'apps/desktop/src', 'apps/desktop/src-tauri/
   for (const file of walk(directory, ['.ts', '.tsx', '.rs'])) {
     if (/\.(test|spec)\.[^.]+$/.test(file)) continue;
     const text = readFileSync(file, 'utf8');
+    const sourcePath = relative(repo, file);
+    for (const path of clientEndpointCandidates(sourcePath, text)) clientEndpoints.add(clientRouteShape(path));
     for (const path of clientPathCandidates(text)) {
       const shape = clientRouteShape(path);
       if (!shape.startsWith('/api/')) continue;
       if (!clientFiles.has(shape)) clientFiles.set(shape, new Set());
-      clientFiles.get(shape).add(relative(repo, file));
+      clientFiles.get(shape).add(sourcePath);
     }
-    if (/\.tsx?$/.test(file)) requestSites.push(...clientRequestSites(relative(repo, file), text));
+    if (/\.tsx?$/.test(file)) requestSites.push(...clientRequestSites(sourcePath, text));
   }
 }
 const clientRequests = reviewClientRequests(requestSites);
 const nonLiteralRequestCalls = requestSites.filter((site) => !site.literal).length;
-// Each client route shape is one inventory row. A shape the Node gateway registers references that route;
-// any other shape is a client-only row, counted as missing unless a Rust route has the same shape.
+// Actual endpoint candidates without a registered Node path get their own inventory row.
+// Reviewed URL prefixes stay visible in the client path list.
 const clientCandidates = [...clientFiles.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([shape, files]) => {
   const serverRoutes = nodeEntries
     .filter((entry) => clientShapeMatchesRoute(shape, normalizeClientPath(entry.path)))
     .map((entry) => `${entry.method} ${entry.path}`);
-  return { path: shape, files: [...files].sort(), serverPathReference: serverRoutes.length > 0, serverRoutes };
+  const candidate = { path: shape, files: [...files].sort(), serverPathReference: serverRoutes.length > 0, serverRoutes };
+  if (!candidate.serverPathReference && !clientEndpoints.has(shape)) candidate.reviewedPrefix = true;
+  return candidate;
 });
-const clientOnlyEntries = clientCandidates.filter((candidate) => !candidate.serverPathReference).map((candidate) => {
+const clientOnlyEntries = clientCandidates.filter((candidate) => !candidate.serverPathReference && !candidate.reviewedPrefix).map((candidate) => {
   // A client call names no method; take the status of the first Rust route with the same shape, if any.
   const rustKey = [...rustRoutes].sort().find((key) => clientShapeMatchesRoute(candidate.path, key.slice(key.indexOf(' ') + 1)));
   return {
@@ -678,9 +683,9 @@ if (write || check) {
     '',
     '## Client path candidates (heuristic)',
     '',
-    'Lexical `/api/` references from web, desktop, CLI and API-client source may include comments, partial expressions and non-requests. Shapes are normalized (glued query suffixes and trailing punctuation dropped). A shape that matches a Node route references it; any other shape has its own row in the HTTP table with an empty Node source. A matching path does not identify a method or establish parity. Dynamic constructions that are not literal may still be omitted.',
+    'Lexical `/api/` references from web, desktop, CLI and API-client source may include comments, partial expressions and non-requests. Shapes are normalized (glued query suffixes and trailing punctuation dropped). A shape that matches a Node route references it. Reviewed URL prefixes used to build or recognize subpaths appear here only. Other unmatched candidates have a row in the HTTP table with an empty Node source. A matching path does not identify a method or establish parity. Dynamic constructions that are not literal may still be omitted.',
     '',
-    ...clientCandidates.map((candidate) => `- \`${candidate.path}\` — ${candidate.serverPathReference ? candidate.serverRoutes.join(', ') : 'client-only row (see HTTP table)'} — ${candidate.files.join(', ')}`),
+    ...clientCandidates.map((candidate) => `- \`${candidate.path}\` — ${candidate.serverPathReference ? candidate.serverRoutes.join(', ') : candidate.reviewedPrefix ? 'reviewed URL prefix' : 'client-only row (see HTTP table)'} — ${candidate.files.join(', ')}`),
     '',
     '## Client request reviews (non-literal request paths)',
     '',

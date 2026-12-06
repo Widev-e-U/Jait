@@ -16,6 +16,26 @@ export function clientPathCandidates(source) {
   return [...paths].sort();
 }
 
+// Remove specific, reviewed non-request uses before deciding which lexical candidates
+// need an HTTP row. The original scan still supplies the client-path review list.
+// A new use of the same path outside these expressions remains a candidate.
+const CLIENT_PATH_PREFIX_USES = new Map([
+  ['apps/web/src/lib/version-watchdog.ts', [
+    "pathname.startsWith('/api/dev-proxy/')",
+    "pathname.startsWith('/api/dev-file/')",
+  ]],
+  ['apps/web/src/lib/chat-image-url.ts', ["value.startsWith('/api/dev-proxy/')"]],
+  ['packages/api-client/src/meeting-recordings.ts', ["fetchRequest('/api/meeting-recordings' + path,"]],
+  ['packages/api-client/src/client.ts', ['this.assessmentRequest("/api/security/findings/" + encodeURIComponent(id) +']],
+]);
+
+export function clientEndpointCandidates(path, source) {
+  for (const prefixUse of CLIENT_PATH_PREFIX_USES.get(path) ?? []) {
+    source = source.replaceAll(prefixUse, ' ');
+  }
+  return clientPathCandidates(source);
+}
+
 export function normalizeClientPath(path) {
   return path.replace(/:[A-Za-z_]\w*\??/g, "{}")
     .replace(/\{[^}/]*\}/g, "{}")

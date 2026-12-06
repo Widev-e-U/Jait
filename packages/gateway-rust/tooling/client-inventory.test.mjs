@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clientPathCandidates, clientRequestSites, clientRouteShape, clientShapeMatchesRoute, normalizeClientPath, reviewClientRequests } from './client-inventory.mjs';
+import { clientEndpointCandidates, clientPathCandidates, clientRequestSites, clientRouteShape, clientShapeMatchesRoute, normalizeClientPath, reviewClientRequests } from './client-inventory.mjs';
 
 test('collects lexical API path candidates and normalizes template segments', () => {
   const source = [
@@ -23,6 +23,14 @@ test('wildcard prefixes do not introduce a concrete HTTP candidate', () => {
     'fetch("/api/project/open")',
   ].join('\n');
   assert.deepEqual(clientPathCandidates(source), ['/api/project/open']);
+});
+
+test('a reviewed prefix does not hide a separate request to the same path', () => {
+  const file = 'apps/web/src/lib/version-watchdog.ts';
+  const prefix = "if (pathname.startsWith('/api/dev-file/')) return";
+  assert.deepEqual(clientPathCandidates(prefix), ['/api/dev-file']);
+  assert.deepEqual(clientEndpointCandidates(file, prefix), []);
+  assert.deepEqual(clientEndpointCandidates(file, prefix + "\nfetch('/api/dev-file')"), ['/api/dev-file']);
 });
 
 test('client route shapes drop glued suffixes and prose punctuation before matching routes', () => {
