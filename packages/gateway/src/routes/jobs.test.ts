@@ -162,6 +162,14 @@ describe("job routes", () => {
     const runsPayload = runsResponse.json() as { total: number; items: Array<{ status: string }> };
     expect(runsPayload.total).toBe(1);
     expect(runsPayload.items[0]?.status).toBe("completed");
+    const run = triggerResponse.json() as { id: string };
+    const exactRunUrl = `/api/jobs/${created.id}/runs/${run.id}`;
+    const exactRun = await app.inject({ method: "GET", url: exactRunUrl, headers });
+    expect(exactRun.statusCode).toBe(200);
+    expect(exactRun.json()).toMatchObject({ id: run.id, status: "completed" });
+    const foreignHeaders = await authHeader(config.jwtSecret, "user-2");
+    expect((await app.inject({ method: "GET", url: exactRunUrl, headers: foreignHeaders })).statusCode).toBe(404);
+
 
     await app.close();
     sqlite.close();

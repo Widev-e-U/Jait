@@ -135,7 +135,7 @@ export class GmailClient implements MailboxClient {
   }
 
   async getMessage(accessToken: string, id: string): Promise<EmailMessageFull> {
-    const m = (await this.gfetch(accessToken, `/messages/${id}?format=full`)) as GmailMessage;
+    const m = (await this.gfetch(accessToken, `/messages/${encodeURIComponent(id)}?format=full`)) as GmailMessage;
     const { byId } = await this.labelMaps(accessToken);
     const summary = this.summarize(m, byId);
     const bodies = { text: "", html: "", attachments: false };

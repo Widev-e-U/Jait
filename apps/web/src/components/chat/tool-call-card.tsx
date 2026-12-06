@@ -5,12 +5,12 @@ import { EmailToolView } from '@/components/email/email-tool-view'
 import { MermaidToolResult } from './mermaid-tool-result'
 import { ImageViewerContent } from './image-viewer'
 import { memo, useCallback, useContext, createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type UIEvent } from 'react'
-import { Shield, Terminal, CheckCircle2, XCircle, Loader2, Clock, ChevronDown, ChevronRight, FileText, Globe, Monitor, Server, ExternalLink, Search, ListTodo, Network, Zap, BookOpen, Brain, Circle, HelpCircle } from 'lucide-react'
+import { Shield, ShieldAlert, Terminal, CheckCircle2, XCircle, Loader2, Clock, ChevronDown, ChevronRight, FileText, Globe, Monitor, Server, ExternalLink, Search, ListTodo, Network, Zap, BookOpen, Brain, Circle, HelpCircle } from 'lucide-react'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger , TooltipHint } from '@/components/ui/tooltip'
-import { JaitLinkResult } from '@/components/chat/jait-link-result'
+import { JaitLinkResult, ToolDestinationLinks } from '@/components/chat/jait-link-result'
 import { CatalogToolResult } from '@/components/chat/catalog-tool-result'
 import { SecurityToolResult } from '@/components/chat/security-tool-result'
 import { SECURITY_TOOL_LABELS, getSecurityResultSummary, isSecurityToolName } from '@/lib/security-tool-results'
@@ -460,6 +460,39 @@ export function getJaitMcpToolName(
     ?? parseJaitMcpToolReference(toolName)
     ?? parseJaitMcpToolReference(title)
   return reference ? decodeLegacyJaitMcpToolName(reference.name) : null
+}
+
+export const GatewayToolApprovalContext = createContext<{
+  requestsByCallId: ReadonlyMap<string, string>
+  review: (id: string) => void
+} | null>(null)
+
+const terminalCommandTools = new Set(['jait.terminal', 'terminal.run', 'execute'])
+
+export function matchGatewayToolApprovals(
+  calls: ToolCallInfo[],
+  requests: ReadonlyArray<{ id: string; actionId: string; toolName: string; preview?: Record<string, unknown> }>,
+): ReadonlyMap<string, string> {
+  const active = calls.filter((call) => (call.status === 'running' || call.status === 'pending') && !call.approvalRequestId)
+  const matches = new Map<string, string>()
+  for (const request of requests) {
+    const exact = active.find((call) => call.callId === request.actionId)
+    if (exact) {
+      matches.set(exact.callId, request.id)
+      continue
+    }
+    // External providers give their MCP calls a different ID than the gateway.
+    // Only link a terminal command when both sides identify it unambiguously.
+    const command = request.preview?.command
+    if (!terminalCommandTools.has(request.toolName) || typeof command !== 'string') continue
+    if (requests.some((other) => other.id !== request.id && other.toolName === request.toolName && other.preview?.command === command)) continue
+    const candidates = active.filter((call) => {
+      const tool = getJaitMcpToolName(call.tool, undefined, call.args) ?? call.tool
+      return tool === request.toolName && getJaitMcpToolArgs(call.args).command === command
+    })
+    if (candidates.length === 1 && !matches.has(candidates[0].callId)) matches.set(candidates[0].callId, request.id)
+  }
+  return matches
 }
 
 function getMemoryResultCount(value: unknown, depth = 0): number | null {
@@ -4050,6 +4083,9 @@ function ToolCallCardInner({
   const hasInlineSecretPrompt = resolvedInlineSecretPrompt != null
   const isPending = call.status === 'pending'
   const isApprovalPending = !!call.approvalRequestId && call.status === 'pending'
+  const gatewayApproval = useContext(GatewayToolApprovalContext)
+  const gatewayRequestId = gatewayApproval?.requestsByCallId.get(call.callId)
+  const waitingForApproval = isApprovalPending || !!gatewayRequestId
   const handleApprovalResponse = useCallback(async (approved: boolean) => {
     if (!call.approvalRequestId || !onApprovalResponse || approvalSubmittingRef.current) return
     approvalSubmittingRef.current = true
@@ -4084,9 +4120,6 @@ function ToolCallCardInner({
   })
   const bodyKind = isPersistentTerminal ? 'terminal' : inferredBodyKind
   const inlineBody = isInlineToolBodyKind(bodyKind)
-  const hasExpandableContent = bodyKind === 'terminal'
-    ? true
-    : bodyKind !== 'none' && !inlineBody
   const threadListItems = bodyKind === 'threadList'
     ? getThreadControlListItems(normalizedArgs, resultData, call.status, threadControlThreads)
     : []
@@ -4118,6 +4151,9 @@ function ToolCallCardInner({
     ? currentTerminalExecution
     : null
   const terminalExecution = completedTerminalExecution ?? matchingTerminalExecution
+  const preparingTerminal = (call.status === 'running' || call.status === 'pending') && terminalCommandTools.has(displayTool) && !!terminalCommand
+    && !waitingForApproval && !terminalExecution && !displayOutput
+  const hasExpandableContent = !gatewayRequestId && bodyKind !== 'none' && !inlineBody
   const terminalOutputOffset = resultOutputOffset ?? terminalExecution?.outputOffset ?? null
   const terminalOutputEndOffset = resolveToolTerminalOutputEndOffset(
     call,
@@ -4171,8 +4207,8 @@ function ToolCallCardInner({
     setOpen(nextOpen)
   }, [anchorToggle, hasInlineSecretPrompt])
 
-  const StatusIcon = isApprovalPending
-    ? Clock
+  const StatusIcon = waitingForApproval
+    ? ShieldAlert
     : call.status === 'pending'
       ? Loader2
       : call.status === 'running'
@@ -4181,8 +4217,8 @@ function ToolCallCardInner({
           ? CheckCircle2
           : XCircle
 
-  const statusColor = isApprovalPending
-    ? 'text-amber-400'
+  const statusColor = waitingForApproval
+    ? 'text-amber-700 dark:text-amber-400'
     : call.status === 'pending'
       ? 'text-blue-400'
       : call.status === 'running'
@@ -4191,7 +4227,14 @@ function ToolCallCardInner({
           ? 'text-green-500'
           : 'text-red-500'
 
-  const stateClasses = call.status === 'error'
+  const stateClasses = waitingForApproval
+    ? {
+        row: 'bg-amber-500/[0.08] hover:bg-amber-500/[0.13]',
+        icon: 'bg-amber-500/10',
+        connector: 'bg-amber-500/30',
+        body: 'bg-amber-500/[0.04]',
+      }
+    : call.status === 'error'
     ? {
         row: 'bg-red-500/[0.035] hover:bg-red-500/[0.06]',
         icon: 'bg-red-500/10',
@@ -4276,10 +4319,11 @@ function ToolCallCardInner({
   ])
 
   useEffect(() => {
-    if (call.status !== 'running' && call.status !== 'pending') return
+    if (waitingForApproval || (call.status !== 'running' && call.status !== 'pending')) return
+    setNow(Date.now())
     const id = window.setInterval(() => setNow(Date.now()), 250)
     return () => window.clearInterval(id)
-  }, [call.status])
+  }, [call.status, waitingForApproval])
 
   const invocationLabels = getToolInvocationLabels(displayTool, normalizedArgs, call.result?.data, call.result?.message)
   const isActive = call.status === 'running' || call.status === 'pending'
@@ -4292,9 +4336,7 @@ function ToolCallCardInner({
       <StatusIcon className={cn(
         'h-4 w-4 shrink-0',
         statusColor,
-        isApprovalPending
-          ? 'animate-pulse'
-          : (call.status === 'running' || call.status === 'pending') && 'animate-spin'
+        !waitingForApproval && isActive && 'animate-spin'
       )} />
       {terminalOutcomeBadge && !backgroundWaiting && (
         <span
@@ -4375,9 +4417,11 @@ function ToolCallCardInner({
           <span>{invocationLabel}: <code className="text-[11px] font-mono">{summary}</code></span>
         )}
       </span>
-      <span className="text-xs text-muted-foreground/60 tabular-nums shrink-0">
-        <ElapsedLabel startedAt={call.startedAt} completedAt={call.completedAt} now={now} />
-      </span>
+      {!waitingForApproval && (
+        <span className="text-xs text-muted-foreground/60 tabular-nums shrink-0">
+          <ElapsedLabel startedAt={call.startedAt} completedAt={call.completedAt} now={now} />
+        </span>
+      )}
       {editDiffCounts && (editDiffCounts.insertions > 0 || editDiffCounts.deletions > 0) && (
         <EditDiffCountBadge counts={editDiffCounts} />
       )}
@@ -4605,6 +4649,19 @@ function ToolCallCardInner({
         </div>
       </div>
 
+      {(preparingTerminal || gatewayRequestId) && (
+        <div className="ml-8 mr-1.5 flex flex-wrap items-center justify-between gap-x-2 px-2 py-1 text-xs sm:mr-3">
+          <span role="status" className={gatewayRequestId ? 'font-medium text-amber-700 dark:text-amber-400' : 'text-muted-foreground'}>
+            {gatewayRequestId ? 'Waiting for approval' : 'Preparing terminal…'}
+          </span>
+          {gatewayRequestId && (
+            <button type="button" className="min-h-8 rounded px-1.5 font-medium text-foreground underline-offset-2 hover:underline"
+              onClick={() => gatewayApproval?.review(gatewayRequestId)}>
+              Review approval
+            </button>
+          )}
+        </div>
+      )}
       {hasExpandableContent && (
         <CollapsibleContent
           className={cn('tool-call-collapsible', streamingMounted && 'tool-call-collapsible-streaming')}
@@ -4619,6 +4676,7 @@ function ToolCallCardInner({
           </div>
         </CollapsibleContent>
       )}
+      {call.result?.ok && bodyKind !== 'jaitLink' && (isJaitMcpTool || !isMcpToolName(normalizedTool)) && <ToolDestinationLinks data={call.result.data ?? call.result.message} />}
       {inlineBody && (
         <div className={cn(
           'ml-8 mr-3 mb-2 rounded-md',

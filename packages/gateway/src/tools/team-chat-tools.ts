@@ -1,4 +1,4 @@
-import type { TeamMessageKind } from "@jait/shared";
+import { withJaitDestination, type TeamMessageKind } from "@jait/shared";
 import { type TeamChatService } from "../services/team-chat.js";
 import type { SessionService } from "../services/sessions.js";
 import type { ToolDefinition } from "./contracts.js";
@@ -55,8 +55,9 @@ export function createTeamChatTool(service: TeamChatService, _sessions: SessionS
         const room = service.get(userId, roomId);
         if (input.action === "get") return { ok: true, message: room.name, data: { room, members: service.roomMembers(userId, room.id), messages: service.history(userId, roomId), deliveries: service.deliveries(userId, roomId) } };
         const sender = service.sender(userId, context.sessionId, roomId);
-        if (input.action === "goal") return { ok: true, message: "Team goal recorded.", data: { room: service.setGoal(userId, roomId, input.content ?? "", input.criteria ?? [], sender) } };
-        if (input.action === "complete") return { ok: true, message: "Team goal completed with verification.", data: { room: service.completeGoal(userId, roomId, input.evidence ?? [], sender) } };
+        const destination = { teamRoom: roomId };
+        if (input.action === "goal") return { ok: true, message: "Team goal recorded.", changeFields: ["goal", "criteria"], data: withJaitDestination({ room: service.setGoal(userId, roomId, input.content ?? "", input.criteria ?? [], sender) }, "agents.team", destination, "View team goal") };
+        if (input.action === "complete") return { ok: true, message: "Team goal completed with verification.", changeFields: ["goalStatus", "verificationEvidence"], data: withJaitDestination({ room: service.completeGoal(userId, roomId, input.evidence ?? [], sender) }, "agents.team", destination, "View completed team goal") };
         if (input.action !== "send") return { ok: false, message: "Unknown team chat action." };
         if (!input.content?.trim()) return { ok: false, message: "Message content is required." };
         if (sender.kind === "chat") service.ensureRoom(userId, room.rootAgentId, context.sessionId);
@@ -67,8 +68,8 @@ export function createTeamChatTool(service: TeamChatService, _sessions: SessionS
           workSessionId: work ? context.sessionId : undefined,
           workThreadId: service.threadById(userId, context.sessionId)?.id,
         });
-        return { ok: true, message: "Posted to " + room.name + ".", data: { room, message, deliveries: service.deliveries(userId, roomId).filter(delivery => delivery.messageId === message.id),
-          pageLinks: [{ pageId: "agents", title: room.name, href: "/agents" }] } };
+        return { ok: true, message: "Posted to " + room.name + ".", data: withJaitDestination({ room, message, deliveries: service.deliveries(userId, roomId).filter(delivery => delivery.messageId === message.id),
+          }, "agents.team", destination, "Open team chat") };
       } catch (error) { return { ok: false, message: error instanceof Error ? error.message : "Unable to update team chat." }; }
     },
   };

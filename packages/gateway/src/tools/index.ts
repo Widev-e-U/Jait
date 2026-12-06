@@ -129,6 +129,7 @@ export {
 } from "./chat-modes.js";
 export {
   buildSystemPrompt,
+  isLocalModelBackend,
   getReminderInstructions,
   promptRegistry,
   type ModelEndpoint,

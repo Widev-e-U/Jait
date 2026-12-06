@@ -79,7 +79,9 @@ export function registerSessionRoutes(
       });
       projectId = project.id;
     }
+    const runtimeMode = body["runtimeMode"];
     const session = sessionService.create({
+      runtimeMode: runtimeMode === "supervised" || runtimeMode === "full-access" ? runtimeMode : undefined,
       userId: authUser.id,
       projectId,
       name: typeof body["name"] === "string" ? body["name"] : undefined,

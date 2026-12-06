@@ -146,6 +146,31 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("Project: /tmp/project");
   });
 
+  it("uses the compact local prompt for vLLM models instead of the full external-provider prompt", () => {
+    const prompt = buildSystemPrompt("agent", {
+      model: "qwen4-35b-a3b",
+      baseUrl: "http://172.16.0.6:11555/v1",
+      backend: "vllm",
+    }, {
+      projectRoot: "/tmp/project",
+      backend: "vllm",
+    });
+
+    const ollamaPrompt = buildSystemPrompt("agent", {
+      model: "llama3.2",
+      baseUrl: "http://localhost:11434/v1",
+      backend: "ollama",
+    }, {
+      projectRoot: "/tmp/project",
+      backend: "ollama",
+    });
+
+    expect(prompt).toBe(ollamaPrompt);
+    expect(prompt).not.toContain("<jaitExternalProvider>");
+    expect(prompt).not.toContain("<projectArchitecture>");
+    expect(prompt).toContain("Project: /tmp/project");
+  });
+
 
   it("includes structured user-question guidance", () => {
     const prompt = buildSystemPrompt("agent", {

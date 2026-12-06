@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateA
 import { type JaitPageId } from '@jait/shared'
 import { parseAppView } from '@/lib/app-view'
 
-const URL_SEARCH_CHANGE = 'jait:url-search-change'
+export const URL_SEARCH_CHANGE = 'jait:url-search-change'
 
 function isCurrentPage(page: JaitPageId): boolean {
   if (typeof window === 'undefined' || !window.location) return false

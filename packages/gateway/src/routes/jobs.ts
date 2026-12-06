@@ -430,7 +430,7 @@ export function registerJobRoutes(
     const { id } = request.params as { id: string };
     try {
       const execution = await scheduler.trigger(id, authUser.id);
-      const run = scheduler.listRuns(id).find((item) => item.id === execution.actionId);
+      const run = scheduler.getRun(id, execution.actionId);
       if (!run) {
         return reply.status(500).send({ detail: "Job run was not persisted" });
       }
@@ -440,6 +440,14 @@ export function registerJobRoutes(
       const statusCode = /job not found/i.test(message) ? 404 : 500;
       return reply.status(statusCode).send({ detail: message });
     }
+  });
+
+  app.get<{ Params: { id: string; runId: string } }>("/api/jobs/:id/runs/:runId", async (request, reply) => {
+    const user = await requireAuth(request, reply, config.jwtSecret);
+    if (!user) return;
+    const { id, runId } = request.params;
+    const run = scheduler.get(id, user.id) ? scheduler.getRun(id, runId) : undefined;
+    return run ? mapRun(run) : reply.status(404).send({ detail: "Job run not found" });
   });
 
   app.get("/api/jobs/:id/runs", async (request, reply) => {

@@ -1,4 +1,4 @@
-import { JAIT_PAGES, JAIT_PAGE_IDS, isJaitPageTool, jaitPageLink, type JaitPageContract } from "@jait/shared";
+import { JAIT_PAGES, JAIT_PAGE_IDS, isJaitPageTool, jaitPageLink, listJaitDestinations, type JaitPageContract } from "@jait/shared";
 import type { ToolDefinition } from "./contracts.js";
 import type { ToolRegistry } from "./registry.js";
 import { toOpenAIName } from "./agent-loop.js";
@@ -23,10 +23,11 @@ export function createJaitCatalogTool(registry: ToolRegistry): ToolDefinition<{ 
       const detailedPages = JAIT_PAGE_IDS.filter((id) => !input.pageId || input.pageId === id).map((id) => {
         const page: JaitPageContract = JAIT_PAGES[id];
         const resolved = tools.filter((tool) => isJaitPageTool(tool, id));
-        const searchText = [id, page.title, page.description, ...page.examples, ...Object.values(page.queryParameters ?? {}), ...page.features.map((f) => f.description), ...resolved.map((t) => t.description)].join(" ").toLowerCase();
+        const destinations = listJaitDestinations(id);
+        const searchText = [id, page.title, page.description, ...page.examples, ...destinations.map((destination) => destination.title), ...Object.values(page.queryParameters ?? {}), ...page.features.map((f) => f.description), ...resolved.map((t) => t.description)].join(" ").toLowerCase();
         const score = words.filter((word) => searchText.includes(word)).length;
         return { id, title: page.title, description: page.description, examples: page.examples,
-          link: jaitPageLink(id), queryParameters: page.queryParameters, features: page.features.map((feature) => ({
+          link: jaitPageLink(id), destinationCount: destinations.length, destinations, queryParameters: page.queryParameters, features: page.features.map((feature) => ({
             ...feature, availableToolRefs: feature.toolRefs.filter((name) => tools.some((tool) => tool.name === name)),
             missingToolRefs: feature.toolRefs.filter((name) => !tools.some((tool) => tool.name === name)),
           })),
@@ -37,7 +38,8 @@ export function createJaitCatalogTool(registry: ToolRegistry): ToolDefinition<{ 
       }).filter((page) => words.length === 0 || page.score > 0).sort((a, b) => b.score - a.score);
       const selectedPages = words.length && !input.pageId ? detailedPages.slice(0, 3) : detailedPages;
       const pages = selectedPages.map(page => input.pageId ? page : ({
-        id: page.id, title: page.title, description: page.description, link: page.link, toolCount: page.toolCount,
+        id: page.id, title: page.title, description: page.description, link: page.link, toolCount: page.toolCount, destinationCount: page.destinations.length,
+        ...(query ? { destinations: page.destinations } : {}),
       }));
       const candidates = tools.filter((tool) => pages.some((page) => isJaitPageTool(tool, page.id)));
       // Keep the overview compact; targeted lookups activate at most 12 schemas.

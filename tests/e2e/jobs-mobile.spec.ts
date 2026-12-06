@@ -28,3 +28,25 @@ for (const width of [320, 390]) {
     await expect(row.getByRole('button', { name: /Run job/ })).toBeDisabled()
   })
 }
+
+
+test('direct job and run links reach a job outside the list page', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('jait-gateway-url', window.location.origin))
+  const job = { id: 'hidden-job', name: 'Report delivery', cron_expression: '0 * * * *', job_type: 'system_job', enabled: true }
+  await page.route('**/api/jobs**', async route => {
+    const { pathname } = new URL(route.request().url())
+    if (pathname === '/api/jobs/hidden-job') return route.fulfill({ json: job })
+    if (pathname === '/api/jobs/hidden-job/runs/old-run') return route.fulfill({ json: { id: 'old-run', status: 'completed', started_at: '2026-10-16T12:00:00Z' } })
+    return route.fulfill({ json: { items: [], total: 0, page: 1, size: 20 } })
+  })
+  await page.goto('/src/e2e-fixtures/jobs-mobile.html?jobId=hidden-job')
+  const editor = page.getByRole('dialog', { name: 'Edit Job' })
+  await expect(editor.getByLabel('Job Name')).toHaveValue(job.name)
+  await expect(editor.getByRole('button', { name: 'Copy job link' })).toBeVisible()
+  await page.goto('/src/e2e-fixtures/jobs-mobile.html?jobId=hidden-job&runId=old-run')
+  const history = page.getByRole('dialog', { name: 'Job Run' })
+  await expect(history.getByText('completed', { exact: true })).toBeVisible()
+  await expect(history.getByRole('button', { name: 'Copy job run link' })).toBeVisible()
+  await history.getByRole('button', { name: 'Close history dialog' }).click()
+  await expect(page).toHaveURL(/\/jobs$/)
+})

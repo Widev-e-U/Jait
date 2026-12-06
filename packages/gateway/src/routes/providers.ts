@@ -356,6 +356,30 @@ export function registerProviderRoutes(
     }) };
   });
 
+  app.post("/api/provider-usage/codex/:accountId/reset-credit", async (request, reply) => {
+    const authUser = await requireAuth(request, reply, config.jwtSecret);
+    if (!authUser) return;
+    if (!deps.providerAccountService) return reply.status(503).send({ error: "Provider accounts are unavailable" });
+    const { accountId } = request.params as { accountId: string };
+    const body = (request.body ?? {}) as { idempotencyKey?: unknown; creditId?: unknown };
+    if (typeof body.idempotencyKey !== "string" || !body.idempotencyKey.trim() || body.idempotencyKey.length > 128) {
+      return reply.status(400).send({ error: "An idempotency key is required." });
+    }
+    if (body.creditId != null && (typeof body.creditId !== "string" || body.creditId.length > 256)) {
+      return reply.status(400).send({ error: "Invalid reset credit." });
+    }
+    try {
+      const outcome = await deps.providerAccountService.consumeCodexResetCredit(accountId, authUser.id, {
+        idempotencyKey: body.idempotencyKey.trim(),
+        creditId: (body.creditId as string | null | undefined) ?? null,
+      });
+      return { outcome };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not spend the reset.";
+      return reply.status(message.includes("not found") ? 404 : 502).send({ error: message });
+    }
+  });
+
   app.post("/api/provider-usage/ollama/session", async (request, reply) => {
     const authUser = await requireAuth(request, reply, config.jwtSecret);
     if (!authUser) return;

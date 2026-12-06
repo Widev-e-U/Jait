@@ -109,10 +109,13 @@ export function fetchStateBatched(
   entityId: string,
   key: string,
   token: string,
+  { preferFresh = false }: { preferFresh?: boolean } = {},
 ): Promise<unknown> {
   const cacheKey = getValueKey(entityType, entityId, token, key)
-  const cached = readCachedValue(cacheKey)
-  if (cached.hit) return Promise.resolve(cached.value)
+  if (!preferFresh) {
+    const cached = readCachedValue(cacheKey)
+    if (cached.hit) return Promise.resolve(cached.value)
+  }
 
   const currentInFlight = inFlight.get(cacheKey)
   if (currentInFlight) return currentInFlight

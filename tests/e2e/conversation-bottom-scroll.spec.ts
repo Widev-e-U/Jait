@@ -50,3 +50,64 @@ test('returning from bottom overscroll keeps following new output', async ({ pag
   await expect.poll(() => scroll.evaluate(el => el.scrollHeight)).toBeGreaterThan(height + 100)
   await expect.poll(distance).toBeLessThan(1)
 })
+
+test('an idle chat stays at the latest message when the composer takes more space', async ({ page }) => {
+  await page.goto(`${fixture}?idle`)
+  const scroll = page.locator('[data-conversation-scroll]')
+  await expect(scroll).toHaveCSS('visibility', 'visible')
+  const results = await scroll.evaluate(async el => {
+    const container = el.closest<HTMLElement>('[data-test-transcript-host]')!
+    const latest = [...el.querySelectorAll<HTMLElement>('[data-index]')].at(-1)!
+    const distance = () => el.scrollHeight - el.clientHeight - el.scrollTop
+    const bottomInset = () => el.getBoundingClientRect().bottom - latest.getBoundingClientRect().bottom
+    // Wait for initial reveal settle frames to finish so the chat is genuinely idle.
+    for (let frame = 0; frame < 10; frame++) {
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    }
+    const before = { height: el.clientHeight, inset: bottomInset() }
+    container.style.height = `${container.clientHeight - 32}px`
+    const frames = []
+    // Sample what is rendered instead of waiting for the 500 ms fallback to fix it.
+    for (let frame = 0; frame < 8; frame++) {
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      frames.push({ distance: distance(), inset: bottomInset() })
+    }
+    return { before, afterHeight: el.clientHeight, frames }
+  })
+  expect(results.before.height - results.afterHeight).toBe(32)
+  for (const frame of results.frames.slice(1)) {
+    expect(frame.distance).toBeLessThan(1)
+    expect(frame.inset).toBeCloseTo(results.before.inset, 0)
+  }
+})
+
+test('idle chat stays pinned when row heights change without changing total height', async ({ page }) => {
+  await page.goto(`${fixture}?idle`)
+  const scroll = page.locator('[data-conversation-scroll]')
+  await expect(scroll).toHaveCSS('visibility', 'visible')
+  const result = await scroll.evaluate(async el => {
+    const rows = [...el.querySelectorAll<HTMLElement>('[data-index]')]
+    const first = rows[0]!.firstElementChild as HTMLElement
+    const latest = rows.at(-1)!
+    const latestContent = latest.firstElementChild as HTMLElement
+    const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    const latestBottom = () => latest.getBoundingClientRect().bottom
+    const distance = () => el.scrollHeight - el.clientHeight - el.scrollTop
+    for (let frame = 0; frame < 4; frame++) await nextFrame()
+    const before = { height: el.scrollHeight, bottom: latestBottom(), distance: distance() }
+    first.style.height = `${first.offsetHeight - 40}px`
+    latestContent.style.height = `${latestContent.offsetHeight + 40}px`
+    const frames = []
+    for (let frame = 0; frame < 8; frame++) {
+      await nextFrame()
+      frames.push({ height: el.scrollHeight, bottom: latestBottom(), distance: distance() })
+    }
+    return { before, frames }
+  })
+  expect(result.before.distance).toBeLessThan(1)
+  for (const frame of result.frames.slice(2)) {
+    expect(frame.height).toBe(result.before.height)
+    expect(frame.distance).toBeLessThan(1)
+    expect(frame.bottom).toBeCloseTo(result.before.bottom, 0)
+  }
+})

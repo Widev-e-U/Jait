@@ -10,6 +10,7 @@ const failFirstTwoStreams = search.has('fail-first-two')
 const stallAfterSnapshot = search.has('stall-after-snapshot')
 const initialDirect = search.has('stall-initial-direct')
 const earlyStart = search.has('early-start')
+const initialDirectMessage = Promise.withResolvers<string>()
 let eventController: ReadableStreamDefaultController<Uint8Array> | undefined
 const counters = { streams: 0, snapshots: 0, direct: 0, times: [] as number[] }
 Object.assign(window, { __resumeStreamFetchTimes: counters.times })
@@ -23,10 +24,11 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   if (url.includes('/api/sessions/') && url.includes('/messages')) {
     counters.snapshots += 1
     if (failFirstSnapshot && counters.snapshots === 1) return Promise.resolve(new Response('unavailable', { status: 503 }))
-    return Promise.resolve(Response.json({
+    const clientMessageId = initialDirect ? initialDirectMessage.promise : Promise.resolve(undefined)
+    return clientMessageId.then(id => Response.json({
       streaming: !initialDirect, seq: 0, total: 2, hasMore: false,
       messages: [
-        { id: 'user-1', role: 'user', content: 'run a command' },
+        { id: 'user-1', clientMessageId: id, role: 'user', content: 'run a command' },
         { id: 'assistant-1', role: 'assistant', content: initialDirect ? 'latest content recovered without reload' : 'partial' },
       ],
     }))
@@ -63,6 +65,7 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   }
   if (initialDirect && url.includes('/api/chat')) {
     counters.direct += 1
+    initialDirectMessage.resolve(JSON.parse(String(init?.body)).clientMessageId)
     // A legacy response that never finishes must not own the UI stream.
     const stream = new ReadableStream<Uint8Array>({
       start(controller) { controller.enqueue(encoder.encode('data: {"type":"token","content":"ignored legacy token"}\n\n')) },
@@ -76,13 +79,19 @@ function UseChatResumeRepro() {
   const [sessionId, setSessionId] = useState<string | null>(initialDirect ? null : 'resume-repro-session')
   const chat = useChat(sessionId)
   const [, update] = useState(0)
+  const [sendResult, setSendResult] = useState('')
   const sent = useRef(false)
   useEffect(() => {
     if (!initialDirect || sent.current) return
     sent.current = true
-    const sessionIdPromise = Promise.resolve('initial-direct-session')
-    void sessionIdPromise.then(setSessionId)
-    void chat.sendMessage('run a command', { sessionIdPromise })
+    void chat.sendMessage('run a command', {
+      createSession: async (beforeActivate) => {
+        const id = 'initial-direct-session'
+        beforeActivate(id)
+        setSessionId(id)
+        return id
+      },
+    })
   }, [chat.sendMessage])
   useEffect(() => {
     const timer = setInterval(() => update(value => value + 1), 25)
@@ -90,7 +99,7 @@ function UseChatResumeRepro() {
   }, [])
   return <main className="mx-auto max-w-xl p-6">
     <h1 className="mb-4 text-xl font-semibold">useChat Resume Repro</h1>
-    {earlyStart && <button onClick={() => { void chat.sendMessage('race prompt') }}>Send race prompt</button>}
+    {earlyStart && <button onClick={() => { void chat.sendMessage('race prompt').then(setSendResult) }}>Send race prompt</button>}
     <dl className="space-y-2 text-sm">
       <dd data-testid="stream-fetch-count">{counters.streams}</dd>
       <dd data-testid="snapshot-fetch-count">{counters.snapshots}</dd>
@@ -99,6 +108,7 @@ function UseChatResumeRepro() {
       <dd data-testid="history-loading">{String(chat.isLoadingHistory)}</dd>
       <dd data-testid="message-count">{chat.messages.length}</dd>
       <dd data-testid="race-user-count">{chat.messages.filter(message => message.role === 'user' && message.content === 'race prompt').length}</dd>
+      <dd data-testid="race-send-result">{sendResult}</dd>
       <dd data-testid="race-send-state">{chat.messages.find(message => message.role === 'user' && message.content === 'race prompt')?.sendState ?? ''}</dd>
       <dd data-testid="assistant-content">{chat.messages.find(message => message.role === 'assistant')?.content ?? ''}</dd>
     </dl>

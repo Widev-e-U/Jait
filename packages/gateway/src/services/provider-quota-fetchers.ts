@@ -282,6 +282,67 @@ export function fetchCodexRateLimits(accountHome: string, options: { command?: s
   });
 }
 
+export type CodexResetCreditOutcome = "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed";
+
+const CODEX_RESET_OUTCOMES: readonly string[] = ["reset", "nothingToReset", "noCredit", "alreadyRedeemed"];
+
+/** Spend one Codex rate-limit reset credit through the app server. */
+export function consumeCodexRateLimitResetCredit(
+  accountHome: string,
+  params: { idempotencyKey: string; creditId?: string | null },
+  options: { command?: string; timeoutMs?: number } = {},
+): Promise<CodexResetCreditOutcome> {
+  const command = options.command ?? "codex";
+  const timeoutMs = options.timeoutMs ?? 15_000;
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, ["app-server", "--stdio"], {
+      env: { ...process.env, HOME: accountHome, CODEX_HOME: accountHome, OPENAI_API_KEY: "" },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const lines = createInterface({ input: child.stdout });
+    let stderr = "";
+    let settled = false;
+    const finish = (error?: Error, result?: CodexResetCreditOutcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      lines.close();
+      if (!child.killed) child.kill();
+      if (error) reject(error);
+      else resolve(result!);
+    };
+    const timer = setTimeout(() => finish(new Error("Codex reset request timed out")), timeoutMs);
+    timer.unref();
+    child.stderr.on("data", (chunk) => { if (stderr.length < 2_000) stderr += String(chunk); });
+    child.on("error", (error) => finish(error));
+    child.on("exit", (code) => {
+      if (!settled) finish(new Error(stderr.trim() || `Codex app server exited with code ${code ?? "unknown"}`));
+    });
+    lines.on("line", (line) => {
+      let message: { id?: number; result?: { outcome?: unknown }; error?: { message?: string } };
+      try { message = JSON.parse(line) as typeof message; } catch { return; }
+      if (message.id === 1) {
+        child.stdin.write(`${JSON.stringify({
+          id: 2,
+          method: "account/rateLimitResetCredit/consume",
+          params: { idempotencyKey: params.idempotencyKey, creditId: params.creditId ?? null },
+        })}\n`);
+      } else if (message.id === 2) {
+        const outcome = message.result?.outcome;
+        if (message.error) finish(new Error(message.error.message || "Codex reset request failed"));
+        else if (typeof outcome === "string" && CODEX_RESET_OUTCOMES.includes(outcome)) finish(undefined, outcome as CodexResetCreditOutcome);
+        else finish(new Error("Codex returned an unexpected reset response"));
+      }
+    });
+    child.stdin.write(`${JSON.stringify({
+      id: 1,
+      method: "initialize",
+      params: { clientInfo: { name: "jait", version: "1.0.0" }, capabilities: { experimentalApi: true } },
+    })}\n`);
+  });
+}
+
 function isOllamaUsageLimit(value: unknown): value is OllamaUsageLimit {
   if (!value || typeof value !== "object") return false;
   const limit = value as Record<string, unknown>;

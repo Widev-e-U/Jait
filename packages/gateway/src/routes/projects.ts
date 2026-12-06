@@ -561,7 +561,9 @@ export function registerProjectEntityRoutes(
       return reply.status(404).send({ error: "NOT_FOUND", details: "Project not found" });
     }
     const body = (request.body as Record<string, unknown>) ?? {};
+    const runtimeMode = body["runtimeMode"];
     const session = sessionService.create({
+      runtimeMode: runtimeMode === "supervised" || runtimeMode === "full-access" ? runtimeMode : undefined,
       userId: authUser.id,
       projectId: id,
       projectPath: project.rootPath ?? undefined,

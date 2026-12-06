@@ -137,7 +137,7 @@ export class JobsApi {
   }
 
   async getJob(jobId: string): Promise<ScheduledJob> {
-    const response = await fetch(`${API_URL}/api/jobs/${jobId}`, {
+    const response = await fetch(`${API_URL}/api/jobs/${encodeURIComponent(jobId)}`, {
       headers: this.getHeaders(),
     })
 
@@ -164,7 +164,7 @@ export class JobsApi {
   }
 
   async updateJob(jobId: string, data: UpdateJobRequest): Promise<ScheduledJob> {
-    const response = await fetch(`${API_URL}/api/jobs/${jobId}`, {
+    const response = await fetch(`${API_URL}/api/jobs/${encodeURIComponent(jobId)}`, {
       method: 'PATCH',
       headers: this.getHeaders(true),
       body: JSON.stringify(data),
@@ -179,7 +179,7 @@ export class JobsApi {
   }
 
   async deleteJob(jobId: string): Promise<void> {
-    const response = await fetch(`${API_URL}/api/jobs/${jobId}`, {
+    const response = await fetch(`${API_URL}/api/jobs/${encodeURIComponent(jobId)}`, {
       method: 'DELETE',
       headers: this.getHeaders(),
     })
@@ -190,7 +190,7 @@ export class JobsApi {
   }
 
   async triggerJob(jobId: string): Promise<JobRun> {
-    const response = await fetch(`${API_URL}/api/jobs/${jobId}/trigger`, {
+    const response = await fetch(`${API_URL}/api/jobs/${encodeURIComponent(jobId)}/trigger`, {
       method: 'POST',
       headers: this.getHeaders(true),
       body: JSON.stringify({}),
@@ -204,13 +204,21 @@ export class JobsApi {
     return response.json()
   }
 
+  async getJobRun(jobId: string, runId: string): Promise<JobRun> {
+    const response = await fetch(`${API_URL}/api/jobs/${encodeURIComponent(jobId)}/runs/${encodeURIComponent(runId)}`, {
+      headers: this.getHeaders(),
+    })
+    if (!response.ok) throw new Error(response.status === 404 ? 'This job run is unavailable.' : 'Failed to load job run')
+    return response.json()
+  }
+
   async getJobRuns(jobId: string, size = 20, page = 1): Promise<JobRun[]> {
     const params = new URLSearchParams({
       page: page.toString(),
       size: size.toString(),
     })
 
-    const response = await fetch(`${API_URL}/api/jobs/${jobId}/runs?${params}`, {
+    const response = await fetch(`${API_URL}/api/jobs/${encodeURIComponent(jobId)}/runs?${params}`, {
       headers: this.getHeaders(),
     })
 

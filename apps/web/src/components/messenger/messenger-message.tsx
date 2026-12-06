@@ -182,6 +182,7 @@ export function MessengerAttachment({ attachment, large = false, moreAttachments
 }
 
 const LONG_PRESS_MS = 420
+const MESSAGE_HAPTIC_MS = 10
 
 function ReactionBar({ position, onPick, onSearch, disabled, barRef, actions }: {
   position: { x: number; y: number }
@@ -357,7 +358,14 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
         clearLongPress()
         const point = { x: event.clientX, y: event.clientY }
         touchStart.current = point
-        longPress.current = window.setTimeout(() => { held.current = true; swipeStart.current = null; setPosition(point); longPress.current = null }, LONG_PRESS_MS)
+        const isTouch = event.pointerType === 'touch'
+        longPress.current = window.setTimeout(() => {
+          clearLongPress()
+          held.current = true
+          swipeStart.current = null
+          setPosition(point)
+          if (isTouch) navigator.vibrate?.(MESSAGE_HAPTIC_MS)
+        }, LONG_PRESS_MS)
       }}
       onPointerMove={event => {
         const start = touchStart.current
@@ -371,7 +379,7 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
           setSwipeOffset(Math.min(dx * 0.55, 48))
           if (dx >= 60 && !swipeFeedback.current) {
             swipeFeedback.current = true
-            navigator.vibrate?.(10)
+            navigator.vibrate?.(MESSAGE_HAPTIC_MS)
           }
         } else setSwipeOffset(0)
       }}
@@ -390,7 +398,8 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
       onContextMenu={event => {
         if (unavailable || !store.react || editing || (event.target as HTMLElement).closest('button:not([aria-label^="Open image "]), a, textarea, input')) return
         event.preventDefault()
-        clearLongPress()
+        // The finger hold owns menu timing, even if the browser fires a context menu first.
+        if (longPress.current !== null || held.current) return
         setPosition({ x: event.clientX, y: event.clientY })
       }}
       style={{ transform: `translateX(${swipeOffset}px)`, transition: swipeOffset ? 'none' : 'transform 180ms ease-out', width: editing && editWidth ? editWidth : undefined }}
@@ -405,7 +414,8 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button type="button" disabled={unavailable} aria-label="Message options" className={'rounded p-0.5 text-muted-foreground/70 transition hover:bg-background/60 hover:text-muted-foreground '
-                + (optionsVisibility)}><ChevronDown className="h-3.5 w-3.5" /></button>
+                + '[@media(pointer:coarse)]:sr-only [@media(pointer:coarse)]:focus-visible:not-sr-only '
+                + optionsVisibility}><ChevronDown className="h-3.5 w-3.5" /></button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (replyingFromMenu.current) { event.preventDefault(); replyingFromMenu.current = false } }}><DropdownMenuItem onSelect={() => void run(() => navigator.clipboard.writeText(message.body))}>Copy text</DropdownMenuItem>
               {onReply && !message.own && !message.unableToDecrypt && <DropdownMenuItem onSelect={() => { replyingFromMenu.current = true; onReply(message) }}><Reply className="mr-2 h-4 w-4" />Reply</DropdownMenuItem>}

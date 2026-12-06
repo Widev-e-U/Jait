@@ -449,6 +449,31 @@ describe('gateway Messenger refresh and notifications', () => {
     expect(triggerSystemNotification).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Nehyba Thomas', body: 'Hello' }))
   })
 
+  it('groups reaction notifications into the same room notification as messages', async () => {
+    const store = await start()
+    vi.spyOn(store, 'avatarBlob').mockResolvedValue(new Blob([new Uint8Array([0xff, 0xd8, 0xff, 1])]))
+    remote = {
+      ...remote,
+      rooms: [{
+        ...remote.rooms[0]!,
+        name: 'Vanessa (WhatsApp)',
+        peer: { userId: '@vanessa:test', name: 'Vanessa', presence: 'unknown', avatarUrl: 'mxc://matrix.test/vanessa' },
+        reactionsToMe: 1,
+        latestReaction: { emoji: '😍', messageBody: 'Carbonara', latestEventId: '$msg1' },
+      }],
+    }
+    await poll()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(triggerSystemNotification).toHaveBeenLastCalledWith(expect.objectContaining({
+      id: 'matrix-reaction:' + ROOM_ID + ':1',
+      replaceId: 'matrix-room:' + ROOM_ID,
+      title: 'Vanessa',
+      body: '😍 Reacted to your message: Carbonara',
+      iconUrl: 'data:image/jpeg;base64,/9j/AQ==',
+      link: '/messenger?roomId=' + encodeURIComponent(ROOM_ID),
+    }))
+  })
+
   it('detects unread messages received while the gateway was reconnecting', async () => {
     const store = await start()
     await store.enableNotifications(true)

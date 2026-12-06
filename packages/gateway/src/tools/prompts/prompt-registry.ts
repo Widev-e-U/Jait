@@ -148,9 +148,13 @@ export interface PromptContext {
   projectInstructions?: string;
 }
 
+export function isLocalModelBackend(backend?: string): boolean {
+  return backend === "ollama" || backend === "vllm";
+}
+
 export function buildSystemPrompt(mode: ChatMode, endpoint: ModelEndpoint, ctx?: PromptContext): string {
   const resolver = promptRegistry.resolve(endpoint);
-  const isLocalModel = ctx?.backend === "ollama" || endpoint.backend === "ollama";
+  const isLocalModel = isLocalModelBackend(ctx?.backend) || isLocalModelBackend(endpoint.backend);
   // Internal Jait providers (e.g. GLM via OpenRouter / BigModel OpenAI-compatible
   // API) run natively inside Jait's agent loop with Jait tools registered directly.
   // They have no provider-native shell-command fallback, so the

@@ -1,7 +1,7 @@
 /**
  * Audit log writer — records every tool call / action to SQLite.
  */
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { JaitDB } from "../db/connection.js";
 import { auditLog } from "../db/schema.js";
 import { uuidv7 } from "../db/uuidv7.js";
@@ -61,6 +61,19 @@ export class AuditWriter {
       .where(eq(auditLog.actionId, actionId))
       .get();
     return row !== undefined;
+  }
+
+  getRecordedChange(sessionId: string, id: string) {
+    const entry = this.db.select({ timestamp: auditLog.timestamp, tool: auditLog.toolName, effect: auditLog.sideEffects })
+      .from(auditLog).where(and(eq(auditLog.id, id), eq(auditLog.sessionId, sessionId),
+        eq(auditLog.actionType, "tool.result"), eq(auditLog.status, "completed"))).get();
+    if (!entry?.effect) return null;
+    try {
+      const effect = JSON.parse(entry.effect) as { kind?: string; fields?: unknown } | null;
+      if (effect?.kind !== "jait-change" || !Array.isArray(effect.fields) ||
+          !effect.fields.every(field => typeof field === "string" && /^[a-z][a-zA-Z0-9_]{0,63}$/.test(field))) return null;
+      return { tool: entry.tool, timestamp: entry.timestamp, fields: effect.fields as string[] };
+    } catch { return null; }
   }
 
   /** Get all audit entries for a session, newest first. */

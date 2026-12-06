@@ -2,6 +2,7 @@ import type { ChannelManager } from "../channels/manager.js";
 import { extractBotToken } from "../channels/telegram/connector.js";
 import type { ChannelConfig } from "../channels/types.js";
 import { emailAccountSettingsSchema } from "../services/email/connection.js";
+import { jaitDestinationHref, withJaitDestination } from "@jait/shared";
 import type { EmailService } from "../services/email/index.js";
 import type { ToolPropertySchema, ToolResult } from "./contracts.js";
 
@@ -52,7 +53,13 @@ export function updateEmailSettings(email: AccountSettings | undefined, userId: 
   if (!parsed.success) return { ok: false, message: "Invalid email account settings." };
   if (!email.getAccount(userId, id)) return { ok: false, message: "Email account not found." };
   email.updateAccount(userId, id, parsed.data);
-  return { ok: true, message: "Saved email settings", data: { id, changed: Object.keys(patch), href: "/settings?tab=email" } };
+  const signatureChanged = parsed.data.signature !== undefined || parsed.data.signatureEnabled !== undefined;
+  const destination = signatureChanged ? "email.signature" : "email.account";
+  const parameters = { accountId: id };
+  const href = jaitDestinationHref(destination, parameters) ?? "/settings?tab=email";
+  const data = withJaitDestination({ id, changed: Object.keys(patch), href }, destination, parameters,
+    signatureChanged ? "View updated signature" : "View updated email account");
+  return { ok: true, message: "Saved email settings", data, changeFields: Object.keys(parsed.data) };
 }
 
 export async function updateChannelSettings(
@@ -73,5 +80,8 @@ export async function updateChannelSettings(
   }
   if (signal?.aborted) return { ok: false, message: "Cancelled" };
   channels.setConfig(id, update);
-  return { ok: true, message: "Saved channel settings", data: { id, changed: Object.keys(update), href: "/settings?tab=channels" } };
+  const parameters = { channelId: id };
+  const href = jaitDestinationHref("settings.channel", parameters) ?? "/settings?tab=channels";
+  return { ok: true, message: "Saved channel settings", changeFields: Object.keys(patch).concat(credential ? ["credential"] : []),
+    data: withJaitDestination({ id, changed: Object.keys(update), href }, "settings.channel", parameters, "View updated channel") };
 }

@@ -1,3 +1,7 @@
+import { jaitDestinationHref } from '@jait/shared'
+import { useJaitDestination } from '@/hooks/useJaitDestination'
+import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
+import { cn } from '@/lib/utils'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, Check, Copy, ExternalLink, Loader2, MessageCircle, Plug, Power, QrCode, RefreshCw, CheckCircle2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -120,7 +124,13 @@ function channelHelpText(channel: ChannelInfo): string {
   return 'Connect this messaging channel so the assistant can reply through it.'
 }
 
-function ChannelCard({ token, channel, onChanged }: { token: string | null; channel: ChannelInfo; onChanged: () => void }) {
+function ChannelCard({ token, channel, onChanged, focused }: { token: string | null; channel: ChannelInfo; onChanged: () => void; focused: boolean }) {
+  const card = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!focused) return
+    card.current?.scrollIntoView({ block: 'center' })
+    card.current?.focus({ preventScroll: true })
+  }, [focused])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [qr, setQr] = useState<string | null>(channel.qr)
@@ -303,7 +313,7 @@ function ChannelCard({ token, channel, onChanged }: { token: string | null; chan
   const linking = status === 'qr'
 
   return (
-    <Card className="space-y-4 p-5">
+    <Card ref={card} tabIndex={-1} aria-label={`${channel.label} settings`} className={cn("space-y-4 p-5", focused && "border-primary")}>
       <div className="flex items-start gap-3">
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
           <MessageCircle className="h-5 w-5" />
@@ -312,6 +322,7 @@ function ChannelCard({ token, channel, onChanged }: { token: string | null; chan
           <div className="flex items-center gap-2">
             <span className="font-medium">{channel.label}</span>
             <Badge variant={badge.variant} className="text-2xs">{badge.label}</Badge>
+            <CopyDestinationLink href={jaitDestinationHref('settings.channel', { channelId: channel.id })} label="Copy channel settings link" />
           </div>
           <p className="mt-0.5 text-sm text-muted-foreground">
             {channelHelpText(channel)}
@@ -526,6 +537,7 @@ function ChannelCard({ token, channel, onChanged }: { token: string | null; chan
 }
 
 export function ChannelSettings({ token }: { token: string | null }) {
+  const channelId = useJaitDestination('settings.channel')?.channelId
   const [channels, setChannels] = useState<ChannelInfo[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -552,6 +564,7 @@ export function ChannelSettings({ token }: { token: string | null }) {
         </p>
       </Card>
 
+      {!loading && !error && channelId && !channels.some(channel => channel.id === channelId) && <p role="status" className="text-sm text-muted-foreground">This channel is unavailable.</p>}
       {error && (
         <Card className="flex items-start gap-2 border-destructive/50 bg-destructive/5 p-4">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
@@ -568,7 +581,7 @@ export function ChannelSettings({ token }: { token: string | null }) {
           </p>
         </Card>
       ) : (
-        channels.map((c) => <ChannelCard key={c.id} token={token} channel={c} onChanged={load} />)
+        channels.map((c) => <ChannelCard key={c.id} token={token} channel={c} onChanged={load} focused={channelId === c.id} />)
       )}
     </div>
   )

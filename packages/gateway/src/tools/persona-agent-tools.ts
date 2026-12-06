@@ -1,3 +1,4 @@
+import { withJaitDestination } from "@jait/shared";
 import { personaAgentProfileSchema } from "@jait/shared";
 import { uuidv7 } from "../db/uuidv7.js";
 import type { ThreadService } from "../services/threads.js";
@@ -72,7 +73,7 @@ export function createPersonaAgentTool(deps: {
       if (!deps.providerAvailable(parsed.data.providerId, userId)) return { ok: false, message: "Provider unavailable for this user." };
       try {
         const agent = service.savePersonaAgent(userId, parsed.data);
-        return { ok: true, message: `Agent ${input.action === "create" ? "created" : "updated"}: ${agent.name}`, data: { agent } };
+        return { ok: true, message: `Agent ${input.action === "create" ? "created" : "updated"}: ${agent.name}`, changeFields: Object.keys(input.profile), data: withJaitDestination({ agent }, "agents.profile", { agentId: id }, "View agent profile") };
       } catch (error) {
         return { ok: false, message: error instanceof Error ? error.message : "Unable to save agent profile." };
       }

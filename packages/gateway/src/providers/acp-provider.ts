@@ -1,6 +1,7 @@
 import { compactProviderContext, type ProviderContextState } from "./context-control.js";
 import { parseAcpUsage } from "./usage.js";
 import { cliSessionIdle } from "./session-idle.js";
+import { resolveAgentSpawnSpec, stopAgentScope } from "./provider-isolation.js";
 import { stopSessionProcess, stopSessionProcessAndWait } from "./session-process.js";
 import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -298,12 +299,14 @@ interface AcpSessionState {
   contextControl?: ProviderContextState;
   session: ProviderSession;
   child: ChildProcess;
+  scopeUnit?: string;
   connection: ClientSideConnection;
   agent: Agent;
   client: JaitAcpClient;
   acpSessionId: string;
   /** Provider failures may arrive as notifications before the prompt resolves. */
   turnError?: string;
+  quotaError?: Error;
   promptInFlight?: boolean;
   acceptingSteering?: boolean;
   steeringTransport?: AcpSteeringTransport;
@@ -1098,12 +1101,18 @@ export class AcpProvider implements CliProviderAdapter {
       }
     }
 
-    const child = spawn(this.config.command, this.spawnArgs(), {
+    const spawnSpec = resolveAgentSpawnSpec(
+      this.config.command,
+      this.spawnArgs(),
+      `${this.providerType}-${sessionId}`,
+      { kind: "agent" },
+    );
+    const child = spawn(spawnSpec.command, spawnSpec.args, {
       cwd: options.workingDirectory,
       detached: process.platform !== "win32",
       stdio: ["pipe", "pipe", "pipe"],
       env,
-      shell: needsShell(this.config.command),
+      shell: spawnSpec.scopeUnit ? false : needsShell(this.config.command),
     });
 
     child.on("error", () => {}); // prevent unhandled ENOENT on Windows
@@ -1133,18 +1142,21 @@ export class AcpProvider implements CliProviderAdapter {
     }, stream);
 
     child.once("exit", (code, signal) => {
+      stopAgentScope(spawnSpec.scopeUnit);
       cliSessionIdle.forget(sessionId);
       const current = this.sessions.get(sessionId);
       if (!current) return;
-      current.session.status = current.session.status === "completed" ? "completed" : "interrupted";
       current.session.completedAt = new Date().toISOString();
-      this.emitEvent({
-        type: current.session.status === "completed" ? "session.completed" : "session.error",
-        sessionId,
-        ...(current.session.status === "completed"
-          ? {}
-          : { error: `ACP provider exited (${signal ?? code ?? "unknown"})` }),
-      } as ProviderEvent);
+      if (!current.quotaError) {
+        current.session.status = current.session.status === "completed" ? "completed" : "interrupted";
+        this.emitEvent({
+          type: current.session.status === "completed" ? "session.completed" : "session.error",
+          sessionId,
+          ...(current.session.status === "completed"
+            ? {}
+            : { error: `ACP provider exited (${signal ?? code ?? "unknown"})` }),
+        } as ProviderEvent);
+      }
       this.sessions.delete(sessionId);
       this.contextControls.delete(sessionId);
       current.piProvisionCleanup?.();
@@ -1236,7 +1248,7 @@ export class AcpProvider implements CliProviderAdapter {
       }
     } catch (error) {
       this.contextControls.delete(sessionId);
-      stopSessionProcess(child);
+      stopSessionProcess(child, { scopeUnit: spawnSpec.scopeUnit });
       const detail = extractErrorMessage(error, "unknown error");
       if (stderrTail && /connection closed|unavailable/i.test(detail)) {
         throw new Error(`${this.info.name} failed to start: ${detail} — ${stderrTail}`);
@@ -1248,6 +1260,7 @@ export class AcpProvider implements CliProviderAdapter {
     const state: AcpSessionState = {
       session,
       child,
+      scopeUnit: spawnSpec.scopeUnit,
       connection,
       agent: capturedAgent ?? connection,
       client,
@@ -1270,6 +1283,7 @@ export class AcpProvider implements CliProviderAdapter {
 
   async sendTurn(sessionId: string, message: string, attachments?: ProviderTurnAttachment[]): Promise<void> {
     const state = this.getSession(sessionId);
+    if (state.quotaError) throw state.quotaError;
     state.turnError = undefined;
     state.turnInterrupted = false;
     state.session.error = undefined;
@@ -1316,11 +1330,12 @@ export class AcpProvider implements CliProviderAdapter {
             }
             const usage = parseAcpUsage(result.usage, uuidv7());
             if (usage) this.emitEvent({ type: "usage", sessionId, usage });
+            if (state.quotaError) throw state.quotaError;
             const failure = state.turnError ?? readAcpSessionFailure(result._meta);
             if (failure || result.stopReason === "cancelled") throw new Error(failure ?? "Context compaction cancelled");
           });
         } catch (error) {
-          if (state.turnInterrupted || (error instanceof Error && error.message === "Compaction timed out and the provider did not stop")) throw error;
+          if (state.quotaError || state.turnInterrupted || (error instanceof Error && error.message === "Compaction timed out and the provider did not stop")) throw error;
           // Compaction is auxiliary. A settled failure must not poison the real turn.
           state.turnError = undefined;
         }
@@ -1340,6 +1355,7 @@ export class AcpProvider implements CliProviderAdapter {
         // after the original prompt resolves. Keep its owning turn open.
         await state.pendingSteering?.catch(() => undefined);
       }
+      if (state.quotaError) throw state.quotaError;
       const failure = state.turnError ?? readAcpSessionFailure(result._meta);
       if (failure) throw new Error(failure);
       if (result.stopReason === "cancelled") {
@@ -1348,11 +1364,12 @@ export class AcpProvider implements CliProviderAdapter {
       await this.trackDanglingTerminals(state);
       this.emitEvent({ type: "turn.completed", sessionId });
     } catch (error) {
-      const messageText = error instanceof Error ? error.message : "ACP prompt failed";
+      const turnError = state.quotaError ?? error;
+      const messageText = turnError instanceof Error ? turnError.message : "ACP prompt failed";
       state.session.status = "error";
       state.session.error = messageText;
       this.emitEvent({ type: "session.error", sessionId, error: messageText });
-      throw error;
+      throw turnError;
     } finally {
       state.promptInFlight = false;
     }
@@ -1482,8 +1499,8 @@ export class AcpProvider implements CliProviderAdapter {
       state.connection.closeSession?.({ sessionId: state.acpSessionId }) ?? Promise.resolve(),
       2_000,
     ).catch(() => {});
-    if (options.awaitExit) await stopSessionProcessAndWait(state.child);
-    else stopSessionProcess(state.child);
+    if (options.awaitExit) await stopSessionProcessAndWait(state.child, { scopeUnit: state.scopeUnit });
+    else stopSessionProcess(state.child, { scopeUnit: state.scopeUnit });
     state.piProvisionCleanup?.();
     this.emitEvent({ type: "session.completed", sessionId });
   }
@@ -1514,10 +1531,10 @@ export class AcpProvider implements CliProviderAdapter {
 
   handleSessionUpdate(sessionId: string, params: SessionNotification): void {
     const update = params.update;
-    if (isTransientJaitMcpStartupCancellation(update)) return;
+    const state = this.sessions.get(sessionId);
+    if (state?.quotaError || isTransientJaitMcpStartupCancellation(update)) return;
     const failure = readAcpSessionFailure(update._meta);
     if (failure) {
-      const state = this.sessions.get(sessionId);
       if (state) state.turnError = failure;
       else this.emitEvent({ type: "session.error", sessionId, error: failure });
       return;
@@ -1525,12 +1542,24 @@ export class AcpProvider implements CliProviderAdapter {
     switch (update.sessionUpdate) {
       case "agent_message_chunk":
         if (update.content.type === "text") {
+          const text = update.content.text.trim();
+          // AGY streams its quota warning as a message and can keep retrying
+          // without answering session/prompt. Stop the process on the first warning.
+          if (this.providerType === "antigravity-acp") {
+            const warning = /^⚠\uFE0F?\s+(Individual quota reached\. Please upgrade your subscription to increase your limits\.(?: Resets in (?:\d+[dhms]\s*)+\.)?)$/.exec(text)?.[1];
+            if (warning) {
+              if (state?.promptInFlight) {
+                state.quotaError = new Error(warning);
+                state.acceptingSteering = false;
+                stopSessionProcess(state.child, { scopeUnit: state.scopeUnit });
+              }
+              break;
+            }
+          }
           // Older Codex adapters send this complete service error with no
           // message id. Real assistant deltas carry an id; preserve quotations.
-          const text = update.content.text.trim();
           if (this.providerType === "codex" && !update.messageId
             && text === "Selected model is at capacity. Please try a different model.") {
-            const state = this.sessions.get(sessionId);
             if (state) state.turnError = text;
             else this.emitEvent({ type: "session.error", sessionId, error: text });
             break;
@@ -1679,12 +1708,19 @@ export class AcpProvider implements CliProviderAdapter {
     initialized: InitializeResponse;
     authMethods: AuthMethod[];
   }> {
-    const child = spawn(this.config.command, this.spawnArgs(), {
+    const spawnSpec = resolveAgentSpawnSpec(
+      this.config.command,
+      this.spawnArgs(),
+      `${this.providerType}-${uuidv7()}`,
+      { kind: "probe" },
+    );
+    const child = spawn(spawnSpec.command, spawnSpec.args, {
       cwd: process.cwd(),
       stdio: ["pipe", "pipe", "pipe"],
       env: this.childEnv(),
-      shell: needsShell(this.config.command),
+      shell: spawnSpec.scopeUnit ? false : needsShell(this.config.command),
     });
+    child.once("exit", () => stopAgentScope(spawnSpec.scopeUnit));
 
     // Prevent unhandled 'error' events from crashing the process (e.g. ENOENT on Windows)
     const spawnError = new Promise<never>((_, reject) => {
@@ -1722,6 +1758,7 @@ export class AcpProvider implements CliProviderAdapter {
       return { child, connection, initialized, authMethods: initialized.authMethods ?? [] };
     } catch (error) {
       child.kill();
+      stopAgentScope(spawnSpec.scopeUnit);
       throw error;
     }
   }

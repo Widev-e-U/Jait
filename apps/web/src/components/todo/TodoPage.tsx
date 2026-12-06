@@ -1,3 +1,6 @@
+import { jaitDestinationHref } from '@jait/shared'
+import { useJaitDestination } from '@/hooks/useJaitDestination'
+import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, ArrowUpDown, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Circle, CircleDashed, Filter, Flag, GripVertical, History, ListChecks, Loader2, Mic, MicOff, Play, Plus, RefreshCw, Search, Tags, Trash2, X } from 'lucide-react'
@@ -706,6 +709,11 @@ export function TodoPage({
   voiceLevels,
   onVoiceStop,
 }: TodoPageProps) {
+  const destination = useJaitDestination('todo.item')
+  const linkedRepoId = destination?.repoId
+  const linkedTodoId = destination?.todoId
+  const [, setLinkedTodoId] = useUrlSearchState('todo', 'todoId')
+  const [, setLinkedRepoId] = useUrlSearchState('todo', 'repoId')
   const [repos, setRepos] = useState<AutomationRepo[]>([])
   const [repoId, setRepoId] = useState('')
   const [todos, setTodos] = useState<JaitTodo[]>([])
@@ -744,6 +752,18 @@ export function TodoPage({
     setRepos(nextRepos)
     setRepoId((current) => resolveTodoRepoSelection(nextRepos, current) ?? '')
   }, [])
+
+  useEffect(() => {
+    if (!linkedRepoId || !repos.some(repo => repo.id === linkedRepoId)) return
+    setRepoId(linkedRepoId)
+    setMode('list')
+    setTodoPage(0)
+  }, [linkedRepoId, linkedTodoId, repos])
+
+  const clearDestination = useCallback(() => {
+    setLinkedTodoId('')
+    setLinkedRepoId('')
+  }, [setLinkedRepoId, setLinkedTodoId])
 
   const loadTodos = useCallback(async (targetRepoId: string) => {
     if (!targetRepoId) {
@@ -803,6 +823,7 @@ export function TodoPage({
   }, [hydratedFilterRepoId, metadataSearch, repoId, sort])
 
   const filteredTodos = useMemo(() => {
+    if (linkedTodoId) return linkedRepoId === repoId ? todos.filter(todo => todo.id === linkedTodoId) : []
     const filtered = todos.filter((todo) => {
       if (statusFilter !== 'all' && todo.status !== statusFilter) return false
       if (!matchesMetadataSearch(todo, metadataSearch)) return false
@@ -813,7 +834,7 @@ export function TodoPage({
       const difference = Date.parse(a.createdAt) - Date.parse(b.createdAt)
       return sort === 'oldest' ? difference : -difference
     })
-  }, [metadataSearch, statusFilter, todos, sort])
+  }, [linkedRepoId, linkedTodoId, metadataSearch, repoId, statusFilter, todos, sort])
 
   const todoPageCount = Math.max(1, Math.ceil(filteredTodos.length / TODO_PAGE_SIZE))
   const currentTodoPage = Math.min(todoPage, todoPageCount - 1)
@@ -853,10 +874,11 @@ export function TodoPage({
   }, [todos])
 
   const handleRepoChange = useCallback((nextRepoId: string) => {
+    clearDestination()
     setRepoId(nextRepoId)
     const repo = repos.find((item) => item.id === nextRepoId)
     persistTodoRepoSelection(nextRepoId, repo?.localPath ?? null)
-  }, [repos])
+  }, [clearDestination, repos])
 
   useEffect(() => {
     if (isLoading || !selectedRepo || mode !== 'list') return
@@ -1566,6 +1588,8 @@ export function TodoPage({
             })}
           </div>
         </div>
+      ) : linkedTodoId && filteredTodos.length === 0 ? (
+        <p role="status" className="p-4 text-sm text-muted-foreground">This todo is unavailable. <Button type="button" size="sm" variant="outline" onClick={clearDestination}>Show all todos</Button></p>
       ) : filteredTodos.length === 0 ? (
         <div className="rounded-lg border-2 border-dashed px-4 py-16 text-center">
           <Tags className="mx-auto mb-4 h-10 w-10 text-muted-foreground" />
@@ -1601,8 +1625,10 @@ export function TodoPage({
                 )}
               <div
                 data-todo-id={todo.id}
+                aria-current={linkedTodoId === todo.id ? 'true' : undefined}
                 className={cn(
                   'group border-b px-1 py-3 transition-colors duration-150 hover:bg-muted/30 sm:px-2',
+                  linkedTodoId === todo.id && 'bg-primary/5',
                   dragSourceId && 'touch-none',
                   dragSourceId === todo.id && 'border-dashed border-primary/35 bg-primary/5 opacity-0',
                 )}
@@ -1650,6 +1676,8 @@ export function TodoPage({
                     />
                   </div>
                   <div className="col-start-2 flex flex-wrap gap-0.5 text-xs text-muted-foreground sm:col-start-auto sm:grid sm:w-[4.25rem] sm:grid-cols-2">
+                    <CopyDestinationLink href={jaitDestinationHref('todo.item', { repoId, todoId: todo.id })} label="Copy todo link" />
+                    {linkedTodoId === todo.id && <Button type="button" size="sm" variant="ghost" onClick={clearDestination}>Show all todos</Button>}
                     <ControlTooltip label={`Status: ${statusMeta.label}`}>
                       <OptionSelect
                         value={todo.status}

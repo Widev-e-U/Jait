@@ -27,9 +27,10 @@ test.describe('useChat stream resume lifecycle', () => {
     await page.goto('/use-chat-resume-repro.html?early-start=1')
     await expect(page.getByTestId('stream-fetch-count')).toHaveText('1')
     await page.getByRole('button', { name: 'Send race prompt' }).click()
-    await expect(page.getByTestId('race-send-state')).toHaveText('sending')
+    await expect(page.getByTestId('race-send-state')).toHaveText('received')
     await expect(page.getByTestId('race-user-count')).toHaveText('1')
-    await expect(page.getByTestId('race-send-state')).toHaveText('sent')
+    await expect(page.getByTestId('race-send-result')).toHaveText('sent')
+    await expect(page.getByTestId('race-send-state')).toHaveText('received')
     await expect(page.getByTestId('race-user-count')).toHaveText('1')
   })
 

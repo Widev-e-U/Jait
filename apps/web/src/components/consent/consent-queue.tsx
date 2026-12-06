@@ -1,6 +1,6 @@
-import { ActionCard, ToolIcon, useConsentQueue, type ConsentRequestInfo } from './action-card'
-import { ShieldAlert, ShieldCheck, ShieldX, CheckCircle2, XCircle, Clock, Loader2 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { ActionCard, useConsentQueue, type ConsentRequestInfo } from './action-card'
+import { ShieldAlert, ChevronRight, CheckCircle2, XCircle, Clock, Loader2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { TooltipHint } from '@/components/ui/tooltip'
 
 // ── StatusBadge ──────────────────────────────────────────────────────
@@ -50,6 +50,8 @@ function StatusBadge({ status }: { status: QueueItemStatus }) {
 
 export interface ConsentQueueProps {
   className?: string
+  controller?: ReturnType<typeof useConsentQueue>
+  reviewRequest?: { id: string }
   /** If true, shows compact action cards instead of full cards */
   compact?: boolean
   /** If provided, only show consent requests for this session */
@@ -62,86 +64,120 @@ export interface ConsentQueueProps {
   onVisibleChange?: (present: boolean) => void
 }
 
-export function ConsentQueue({ className = '', compact = false, sessionId, onApproveAll, merged, onVisibleChange }: ConsentQueueProps) {
-  const { queue, approve, reject, approvePendingForRequest } = useConsentQueue(sessionId)
+export function ConsentQueue(props: ConsentQueueProps) {
+  return props.controller
+    ? <ConsentQueueContent {...props} controller={props.controller} />
+    : <ConnectedConsentQueue {...props} />
+}
+
+function ConnectedConsentQueue(props: ConsentQueueProps) {
+  const controller = useConsentQueue(props.sessionId)
+  return <ConsentQueueContent {...props} controller={controller} />
+}
+
+function ConsentQueueContent({ className = '', compact = false, sessionId, onApproveAll, merged, onVisibleChange, controller, reviewRequest }: ConsentQueueProps & { controller: ReturnType<typeof useConsentQueue> }) {
+  const { queue, approve, reject, approvePendingForRequest } = controller
   const [approvingAll, setApprovingAll] = useState(false)
+  const [selectedId, setSelectedId] = useState<string>()
+  const [decision, setDecision] = useState<'approve' | 'reject'>()
+  const [failedRequestId, setFailedRequestId] = useState<string>()
+  const reviewTitle = useRef<HTMLDivElement>(null)
 
   const visibleQueue = useMemo(
     () => (sessionId ? queue.filter((r) => r.sessionId === sessionId) : queue),
     [queue, sessionId],
   )
 
+  const first = visibleQueue.find((request) => request.id === selectedId) ?? visibleQueue[0]
+
   const handleApproveAllInSession = async () => {
-    const firstRequest = visibleQueue[0]
-    if (!sessionId || !firstRequest || approvingAll) return
+    if (!sessionId || !first || approvingAll || decision) return
     setApprovingAll(true)
-    const ok = await approvePendingForRequest(firstRequest.id, { switchToFullAccess: true })
+    setFailedRequestId(undefined)
+    const ok = await approvePendingForRequest(first.id, { switchToFullAccess: true })
     if (ok) onApproveAll?.(sessionId)
+    else setFailedRequestId(first.id)
     setApprovingAll(false)
+  }
+
+  const handleDecision = async (choice: 'approve' | 'reject') => {
+    if (!first || approvingAll || decision) return
+    setDecision(choice)
+    setFailedRequestId(undefined)
+    const ok = await (choice === 'approve' ? approve(first.id) : reject(first.id))
+    if (!ok) setFailedRequestId(first.id)
+    setDecision(undefined)
   }
 
   const isPresent = visibleQueue.length > 0
   useEffect(() => { onVisibleChange?.(isPresent) }, [isPresent, onVisibleChange])
+  useEffect(() => {
+    if (!reviewRequest) return
+    setSelectedId(reviewRequest.id)
+    reviewTitle.current?.focus()
+  }, [reviewRequest])
 
-  if (visibleQueue.length === 0) {
-    return null
-  }
+  if (!first) return null
 
-  // Single-row layout for the merged composer surface above the chat.
   if (merged) {
-    const first = visibleQueue[0]
+    const index = visibleQueue.indexOf(first)
     const extra = visibleQueue.length - 1
+    const busy = approvingAll || decision !== undefined
+    const actionClass = 'inline-flex min-h-10 items-center justify-center whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition-colors disabled:opacity-50'
+    const command = first.preview?.command
+    const showCommand = typeof command === 'string' && first.summary === `Run command: ${command}`
     return (
-      <div className={`flex flex-nowrap items-center gap-x-2 gap-y-1.5 px-3.5 py-2 bg-background dark:bg-card ${className}`}>
-        <ToolIcon toolName={first.toolName} />
-        <span className="text-xs font-semibold text-foreground truncate shrink-0 max-w-[30%]">{first.toolName}</span>
-        <span className="text-xs text-muted-foreground truncate flex-1 min-w-0">{first.summary}</span>
-        {extra > 0 && (
-          <TooltipHint content={`${extra} more pending ${extra === 1 ? 'request' : 'requests'}`}>
-          <span
-            className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-muted text-muted-foreground shrink-0"
-          >
-            +{extra}
-          </span>
-          </TooltipHint>
-        )}
-        <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-          <TooltipHint content="Reject this request">
-          <button
-            type="button"
-            onClick={() => reject(first.id)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium bg-muted text-muted-foreground hover:bg-muted/70 hover:text-foreground transition-colors"
-          >
-            <ShieldX className="h-3.5 w-3.5" />
-            Reject
-          </button>
-          </TooltipHint>
-          <TooltipHint content="Approve this request">
-          <button
-            type="button"
-            onClick={() => approve(first.id)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium bg-green-600 text-white hover:bg-green-500 transition-colors"
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            Approve
-          </button>
-          </TooltipHint>
-          {sessionId && (
-            <TooltipHint content="Approve pending requests and switch this chat to Full access">
-            <button
-              type="button"
-              aria-label="Approve all and switch to Full access"
-              onClick={handleApproveAllInSession}
-              disabled={approvingAll}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-green-500/30 bg-green-500/10 text-green-600 dark:text-green-400 hover:bg-green-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{approvingAll ? 'Approving...' : 'Approve all · Full access'}</span>
+      <section aria-label="Tool approval" className={`border-l-2 border-amber-500/60 bg-amber-500/[0.05] px-3 py-2.5 ${className}`}>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
+          <div className="flex min-w-0 flex-[1_1_13rem] items-center gap-2.5">
+            <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-400">
+              <ShieldAlert className="size-[18px]" aria-hidden="true" />
+            </div>
+            <div ref={reviewTitle} tabIndex={-1} className="min-w-0 flex-1 rounded-sm">
+              <div role="status" className="text-[13px] font-semibold leading-5 text-foreground">Approval required</div>
+              <div className="max-h-16 overflow-y-auto whitespace-pre-wrap text-xs leading-4 text-muted-foreground [overflow-wrap:anywhere]">
+                {showCommand ? <code className="font-mono">{command}</code> : first.summary || first.toolName}
+              </div>
+            </div>
+            {extra > 0 && (
+              <button
+                type="button"
+                aria-label={`Next approval request (${index + 1} of ${visibleQueue.length})`}
+                disabled={busy}
+                onClick={() => setSelectedId(visibleQueue[(index + 1) % visibleQueue.length].id)}
+                className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-lg px-2 text-xs tabular-nums text-muted-foreground hover:bg-muted"
+              >
+                {index + 1}/{visibleQueue.length}
+                <ChevronRight className="size-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <div className="flex flex-[1_0_auto] flex-wrap items-center justify-end gap-1.5">
+            {sessionId && (
+              <TooltipHint content="Approve pending requests and switch this chat to Full access">
+                <button
+                  type="button"
+                  aria-label="Approve all and switch to Full access"
+                  onClick={handleApproveAllInSession}
+                  disabled={busy}
+                  className={`${actionClass} mr-auto text-muted-foreground hover:bg-muted hover:text-foreground sm:mr-2`}
+                >
+                  {approvingAll ? 'Approving…' : 'Full access'}
+                </button>
+              </TooltipHint>
+            )}
+            <button type="button" disabled={busy} onClick={() => handleDecision('reject')}
+              className={`${actionClass} border border-border bg-background text-foreground hover:bg-muted`}>
+              {decision === 'reject' ? 'Rejecting…' : 'Reject'}
             </button>
-            </TooltipHint>
-          )}
+            <button type="button" disabled={busy} onClick={() => handleDecision('approve')}
+              className={`${actionClass} bg-green-700 text-white hover:bg-green-800 dark:bg-green-600 dark:hover:bg-green-500`}>
+              {decision === 'approve' ? 'Approving…' : 'Approve once'}
+            </button>
+          </div>
         </div>
-      </div>
+        {failedRequestId === first.id && <p role="alert" className="mt-1.5 text-xs text-destructive">Couldn’t send the decision. Try again.</p>}
+      </section>
     )
   }
 

@@ -71,6 +71,8 @@ export interface ToolResult {
   ok: boolean;
   message: string;
   data?: unknown;
+  /** Optional non-secret field names for an audited built-in mutation. */
+  changeFields?: readonly string[];
   /** Ephemeral visual content for a model; non-enumerable so it is not persisted in tool data. */
   modelImage?: { base64: string; mimeType: string };
 }

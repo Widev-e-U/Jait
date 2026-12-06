@@ -17,6 +17,7 @@ import type { ThreadService } from "../services/threads.js";
 import type { UserService } from "../services/users.js";
 import {
   buildSystemPrompt,
+  isLocalModelBackend,
   buildSystemOneToolSchemas,
   computeContextUsage,
   CONTEXT_COMPACT_TRIGGER_RATIO,
@@ -265,8 +266,8 @@ export class JaitProvider implements CliProviderAdapter {
     const llm = this.buildLlmConfig(userId, options.model);
     const prompt = buildSystemPrompt(
       "agent",
-      { model: llm.openaiModel, baseUrl: llm.openaiBaseUrl },
-      { projectRoot: options.workingDirectory },
+      { model: llm.openaiModel, baseUrl: llm.openaiBaseUrl, backend: llm.backend },
+      { projectRoot: options.workingDirectory, backend: llm.backend },
     ) + `\n\n${buildJaitThreadSandboxPrompt()}`;
     const session: ProviderSession = {
       id: uuidv7(),
@@ -334,12 +335,13 @@ export class JaitProvider implements CliProviderAdapter {
           const selected = (await registry.rankSearchWithSystemOne(message, { disabledTools, limit: 10, candidates: registry.list().filter(tool => (tool.tier ?? "standard") !== "core") }, userSettings?.apiKeys)).map(match => match.tool);
           rememberActivatedToolNames(state.activatedToolNames, selected.map((tool) => tool.name));
         }
+        const llm = this.buildLlmConfig(state.userId, state.model);
         const toolSchemas = registry
           ? await buildSystemOneToolSchemas(registry, disabledTools, {
+              ollamaEssentials: isLocalModelBackend(llm.backend),
               activatedToolNames: state.activatedToolNames,
             }, userSettings?.apiKeys)
           : [];
-        const llm = this.buildLlmConfig(state.userId, state.model);
         const result = await runAgentLoop(
           {
             llm,

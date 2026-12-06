@@ -11,7 +11,7 @@ test('team conversation follows content growth, lets readers detach, and resumes
     kind: 'discussion', recipientIds: [], createdAt: '2026-10-07T09:00:00Z', depth: 0,
   })
   const messages = Array.from({ length: 200 }, (_, i) => makeMessage(i))
-  await page.route('**/api/team-rooms/fixture-room', route => route.fulfill({ json: {
+  await page.route(/\/api\/team-rooms\/fixture-room(?:\?|$)/, route => route.fulfill({ json: {
     room: { id: 'fixture-room', name: 'Scroll room', rootAgentId: 'lead', goal: null },
     members: [{ id: 'lead', name: 'Actual agent', avatar: 'Atlas' }], messages, deliveries: [],
   } }))

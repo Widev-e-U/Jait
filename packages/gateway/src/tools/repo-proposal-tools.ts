@@ -1,3 +1,4 @@
+import { withJaitDestination } from "@jait/shared";
 import type { ToolContext, ToolDefinition, ToolResult } from "./contracts.js";
 import { ellipsizeText, summarizeWithPreview } from "./list-preview.js";
 import type { RepositoryService, RepoRow } from "../services/repositories.js";
@@ -164,7 +165,8 @@ export function createJaitTodosTool(deps: {
         return {
           ok: true,
           message: `Saved a Jait todo for ${repo.name}.`,
-          data: { repo, todo: proposal },
+          changeFields: ["message", "status", "priority", "dueDate", "tags"],
+          data: withJaitDestination({ repo, todo: proposal }, "todo.item", { repoId: repo.id, todoId: proposal.id }, "View saved todo"),
         };
       }
 
@@ -186,7 +188,8 @@ export function createJaitTodosTool(deps: {
         return {
           ok: true,
           message: `Updated Jait todo for ${repo.name}.`,
-          data: { repo, todo },
+          changeFields: ["message", "status", "priority", "dueDate", "tags"].filter(key => Object.hasOwn(body, key)),
+          data: withJaitDestination({ repo, todo }, "todo.item", { repoId: repo.id, todoId }, "View updated todo"),
         };
       }
 

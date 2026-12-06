@@ -90,34 +90,51 @@ export async function reconcileBulkApproval(
 
 // ── useConsentQueue hook ─────────────────────────────────────────────
 
-export function useConsentQueue(sessionId?: string | null) {
+export function useConsentQueue(sessionId?: string | null, enabled = true) {
   const [queue, setQueue] = useState<ConsentRequestInfo[]>([])
-  const refreshRef = useRef<() => Promise<void>>(async () => {})
-  const sessionIdRef = useRef<string | null | undefined>(sessionId)
+  const refreshId = useRef(0)
+  const queueRevision = useRef(0)
+  const sessionIdRef = useRef(sessionId)
   sessionIdRef.current = sessionId
 
-  // Fetch pending consent requests
+  const updateQueue = useCallback((update: (previous: ConsentRequestInfo[]) => ConsentRequestInfo[]) => {
+    queueRevision.current += 1
+    setQueue(update)
+  }, [])
+
   const refresh = useCallback(async () => {
+    if (!enabled) return
+    const id = ++refreshId.current
+    const url = sessionId
+      ? `${GATEWAY}/api/consent/pending/${sessionId}`
+      : `${GATEWAY}/api/consent/pending`
     try {
-      const url = sessionId
-        ? `${GATEWAY}/api/consent/pending/${sessionId}`
-        : `${GATEWAY}/api/consent/pending`
-      const res = await consentFetch(url)
-      if (!res.ok) return
-      const data = (await res.json()) as { requests: ConsentRequestInfo[] }
-      if (Array.isArray(data.requests)) setQueue(data.requests)
+      while (id === refreshId.current && sessionId === sessionIdRef.current) {
+        const revision = queueRevision.current
+        const res = await consentFetch(url)
+        if (!res.ok) return
+        const data = (await res.json()) as { requests: ConsentRequestInfo[] }
+        if (id !== refreshId.current || sessionId !== sessionIdRef.current) return
+        // A live request or decision can arrive while a snapshot is in flight.
+        if (revision !== queueRevision.current) continue
+        if (Array.isArray(data.requests)) setQueue(data.requests)
+        return
+      }
     } catch {
-      // gateway down
+      // The socket reconnect will refresh the queue.
     }
-  }, [sessionId])
+  }, [enabled, sessionId])
+  const refreshRef = useRef(refresh)
   refreshRef.current = refresh
 
   useEffect(() => {
     void refresh()
+    return () => { refreshId.current += 1 }
   }, [refresh])
 
   // Listen for WS events (authenticated so consent.required reaches the UI in real time)
   useEffect(() => {
+    if (!enabled) return
     let disposed = false
     let ws: WebSocket | null = null
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null
@@ -132,13 +149,13 @@ export function useConsentQueue(sessionId?: string | null) {
           const currentSessionId = sessionIdRef.current
           // Plan-run worker approvals also appear in the chat that started the run.
           if (!currentSessionId || request.sessionId === currentSessionId || request.originSessionId === currentSessionId) {
-            setQueue((prev) => [...prev, request])
+            updateQueue((prev) => prev.some((item) => item.id === request.id) ? prev : [...prev, request])
           }
         }
 
         if (msg.type === 'consent.resolved') {
           const decision = msg.payload as ConsentDecisionInfo
-          setQueue((prev) => prev.filter((r) => r.id !== decision.requestId))
+          updateQueue((prev) => prev.filter((r) => r.id !== decision.requestId))
         }
       } catch {
         // ignore parse errors
@@ -185,23 +202,23 @@ export function useConsentQueue(sessionId?: string | null) {
         }
       }
     }
-  }, [])
+  }, [enabled, updateQueue])
 
   const approve = useCallback(async (requestId: string) => {
     try {
-      await submitConsentDecision(requestId, 'approve', setQueue)
+      return await submitConsentDecision(requestId, 'approve', updateQueue)
     } catch {
-      // retry or show error
+      return false
     }
-  }, [])
+  }, [updateQueue])
 
   const reject = useCallback(async (requestId: string, reason?: string) => {
     try {
-      await submitConsentDecision(requestId, 'reject', setQueue, reason)
+      return await submitConsentDecision(requestId, 'reject', updateQueue, reason)
     } catch {
-      // retry or show error
+      return false
     }
-  }, [])
+  }, [updateQueue])
 
   const approvePendingForRequest = useCallback(async (requestId: string, options?: { switchToFullAccess?: boolean }) => {
     try {
@@ -214,12 +231,11 @@ export function useConsentQueue(sessionId?: string | null) {
             }
           : {}),
       })
-      return await reconcileBulkApproval(res, setQueue)
+      return await reconcileBulkApproval(res, updateQueue)
     } catch {
-      // retry or show error
       return false
     }
-  }, [])
+  }, [updateQueue])
 
   return { queue, approve, reject, approvePendingForRequest, refresh }
 }

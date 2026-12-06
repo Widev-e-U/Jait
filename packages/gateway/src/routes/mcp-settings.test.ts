@@ -156,8 +156,12 @@ describe("account settings through MCP", () => {
     expect(await call("settings_update", { emailAccount: { id: "unknown", signature: "Example" } }, signed))
       .toMatchObject({ result: { isError: true } });
     expect(updateAccount).not.toHaveBeenCalled();
-    expect(await call("settings_update", { emailAccount: { id: "mail-account", signature: "Example" } }, signed))
-      .toMatchObject({ result: { isError: false } });
+    const update = await call("settings_update", { emailAccount: { id: "mail-account", signature: "Example" } }, signed);
+    expect(update).toMatchObject({ result: { isError: false } });
+    const response = JSON.stringify(update);
+    expect(response).toContain("/settings?tab=email&section=signature&accountId=mail-account");
+    expect(response).toContain("View updated signature");
+    expect(response).not.toContain("Example");
     expect(updateAccount).toHaveBeenCalledWith(owner.id, "mail-account", { signature: "Example" });
 
     const otherSession = sessionService.create({ userId: other.id, projectPath: projectRoot });

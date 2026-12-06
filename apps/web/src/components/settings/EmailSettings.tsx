@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { Eye, EyeOff, CheckCircle2, Loader2 } from 'lucide-react'
-import { emailApi, type OAuthEmailProvider as EmailProvider } from '@/lib/email-api'
+import { emailApi, type EmailAccount, type OAuthEmailProvider as EmailProvider } from '@/lib/email-api'
+
+import { toast } from 'sonner'
+import { getApiUrl } from '@/lib/gateway-url'
+import { EmailAccountManager } from './email-account-manager'
 
 const PROVIDER_LABEL: Record<EmailProvider, string> = {gmail: 'Gmail', outlook: 'Outlook'}
 const PROVIDER_CONFIG_URL: Record<EmailProvider, string> = {
@@ -23,6 +27,10 @@ interface ProviderState {
 }
 
 export function EmailSettings({ token }: { token: string | null }) {
+  const [accounts, setAccounts] = useState<EmailAccount[] | null>(null)
+  const [accountsError, setAccountsError] = useState(false)
+  const [connecting, setConnecting] = useState<EmailProvider | null>(null)
+  const cancelConnection = useRef<(() => void) | null>(null)
   const [providers, setProviders] = useState<Record<EmailProvider, boolean>>({gmail: false, outlook: false})
   const [drafts, setDrafts] = useState<{[K in EmailProvider]: ProviderState}>({
     gmail: buildState(false),
@@ -47,6 +55,65 @@ export function EmailSettings({ token }: { token: string | null }) {
 
   useEffect(() => { void loadConfig() }, [loadConfig])
 
+  const loadAccounts = useCallback(async () => {
+    if (!token) return
+    try {
+      setAccounts(await emailApi.accounts())
+      setAccountsError(false)
+    } catch (error) {
+      setAccountsError(true)
+      toast.error(error instanceof Error ? error.message : 'Failed to load email accounts')
+    }
+  }, [token])
+
+  useEffect(() => { void loadAccounts() }, [loadAccounts])
+  useEffect(() => () => cancelConnection.current?.(), [token])
+
+  async function connect(provider: EmailProvider) {
+    if (cancelConnection.current) return
+    const popup = window.open('about:blank', 'jait-email-oauth', 'width=520,height=680')
+    if (!popup) {
+      toast.error('Allow popups to connect an email account.')
+      return
+    }
+    const origin = new URL(getApiUrl(), window.location.href).origin
+    const cleanup = () => {
+      window.clearInterval(timer)
+      window.removeEventListener('message', onMessage)
+      cancelConnection.current = null
+      popup.close()
+    }
+    const finish = () => {
+      cleanup()
+      setConnecting(null)
+    }
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== popup || event.origin !== origin || event.data?.type !== 'jait-email-oauth') return
+      finish()
+      if (event.data.ok) {
+        toast.success('Mailbox connected')
+        void loadAccounts()
+      }
+    }
+    const timer = window.setInterval(() => {
+      if (popup.closed) {
+        finish()
+        void loadAccounts()
+      }
+    }, 1000)
+    cancelConnection.current = cleanup
+    window.addEventListener('message', onMessage)
+    setConnecting(provider)
+    try {
+      const authUrl = await emailApi.connectUrl(provider)
+      if (cancelConnection.current === cleanup) popup.location.href = authUrl
+    } catch (error) {
+      if (cancelConnection.current !== cleanup) return
+      finish()
+      toast.error(error instanceof Error ? error.message : 'Failed to start connection')
+    }
+  }
+
   const handleChange = useCallback((provider: EmailProvider, field: 'clientId' | 'clientSecret', value: string) => {
     setDrafts((prev) => ({...prev, [provider]: {...prev[provider], [field]: value}}))
   }, [])
@@ -61,7 +128,7 @@ export function EmailSettings({ token }: { token: string | null }) {
     setDrafts((prev) => ({...prev, [provider]: {...prev[provider], saving: true, status: null, error: null}}))
     try {
       await emailApi.saveAppCredentials(provider, d.clientId.trim(), d.clientSecret.trim())
-      setDrafts((prev) => ({...prev, [provider]: {...prev[provider], saving: false, configured: true, status: 'Credentials saved. Reload the Email page.', error: null}}))
+      setDrafts((prev) => ({...prev, [provider]: {...prev[provider], saving: false, configured: true, status: 'Credentials saved.', error: null}}))
       loadConfig()
     } catch (err) {
       setDrafts((prev) => ({...prev, [provider]: {...prev[provider], saving: false, status: null, error: err instanceof Error ? err.message : 'Failed to save'}}))
@@ -82,6 +149,10 @@ export function EmailSettings({ token }: { token: string | null }) {
 
   return (
     <div className="space-y-6">
+      {accountsError && <p role="alert" className="text-sm">Could not load email accounts. <Button type="button" size="sm" variant="outline" onClick={() => { void loadAccounts() }}>Retry</Button></p>}
+      {accounts ? <EmailAccountManager accounts={accounts} providers={providers} connecting={connecting} onConnect={provider => { void connect(provider) }} onChanged={loadAccounts} />
+        : token && !accountsError && <p role="status" className="text-sm text-muted-foreground">Loading email accounts…</p>}
+      <h2 className="text-lg font-semibold">OAuth app credentials</h2>
       <p className="text-sm text-muted-foreground">
         Configure OAuth credentials for Gmail or Outlook here. When set via the UI they persist in your account's encrypted secrets store.
         Env vars (GMAIL_OAUTH_CLIENT_ID, etc.) are used as a fallback when no user-level credentials exist.

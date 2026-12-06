@@ -1,5 +1,5 @@
 import { isValidCronExpression } from "./cron.js";
-import { eq, desc } from "drizzle-orm";
+import { and, eq, desc } from "drizzle-orm";
 import type { JaitDB } from "../db/index.js";
 import { scheduledJobRuns, scheduledJobs } from "../db/schema.js";
 import { uuidv7 } from "../db/uuidv7.js";
@@ -368,6 +368,11 @@ export class SchedulerService {
     }).where(eq(scheduledJobs.id, id)).run();
 
     return this.get(id, userId);
+  }
+
+  getRun(jobId: string, runId: string): typeof scheduledJobRuns.$inferSelect | undefined {
+    return this.options.db.select().from(scheduledJobRuns)
+      .where(and(eq(scheduledJobRuns.jobId, jobId), eq(scheduledJobRuns.id, runId))).get();
   }
 
   listRuns(jobId: string): Array<typeof scheduledJobRuns.$inferSelect> {

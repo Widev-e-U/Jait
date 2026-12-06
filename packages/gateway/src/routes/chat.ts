@@ -82,7 +82,7 @@ import {
   type PlannedAction,
   isValidChatMode,
 } from "../tools/chat-modes.js";
-import { buildSystemPrompt, loadGlobalJaitInstructions, type ModelEndpoint, type PromptContext } from "../tools/prompts/index.js";
+import { buildSystemPrompt, isLocalModelBackend, loadGlobalJaitInstructions, type ModelEndpoint, type PromptContext } from "../tools/prompts/index.js";
 import { JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE, getModeInstructions, getResponseStyleInstructions, isResponseStyle, type ResponseStyle } from "../tools/prompts/shared-sections.js";
 import { formatSkillsForPrompt, type Skill, type SkillRegistry } from "../skills/index.js";
 import type { ArchitectureDiagramService } from "../services/architecture-diagrams.js";
@@ -415,6 +415,7 @@ export function isNonRecoverableProviderRequestError(error: unknown): boolean {
 
 export function normalizeProviderSessionError(message: string): string {
   const compact = message.trim() || "Session error";
+  if (compact.startsWith("Individual quota reached.")) return compact;
   const lower = compact.toLowerCase();
   const isAuthOrLimitError = [
     "authentication required",
@@ -5620,10 +5621,10 @@ export function registerChatRoutes(
         const disabledTools = userSettings?.disabledTools?.length
           ? new Set(userSettings.disabledTools)
           : undefined;
-        const isOllama = llmRuntime.backend === "ollama";
+        const isLocalBackend = isLocalModelBackend(llmRuntime.backend);
         const toolSchemas = toolRegistry
           ? await buildSystemOneToolSchemas(toolRegistry, disabledTools, {
-              ollamaEssentials: isOllama,
+              ollamaEssentials: isLocalBackend,
               query: content,
             }, userApiKeys)
           : [];
@@ -6560,6 +6561,15 @@ export function registerChatRoutes(
         .filter(message => message.role === "user" || message.role === "assistant")
         .map(message => ({ id: message.id, role: message.role, content: message.content, ...(message.authorUserId ? { authorUserId: message.authorUserId } : {}) })),
     };
+  });
+
+  app.get<{ Params: { sessionId: string; changeId: string } }>("/api/sessions/:sessionId/changes/:changeId", async (request, reply) => {
+    const user = await requireAuth(request, reply, config.jwtSecret);
+    if (!user) return;
+    const { sessionId, changeId } = request.params;
+    const session = sessionService?.getById(sessionId);
+    const change = session?.userId === user.id ? audit?.getRecordedChange(sessionId, changeId) : null;
+    return change ? { change } : reply.status(404).send({ error: "NOT_FOUND", details: "Change record not found" });
   });
 
   // ── GET /api/sessions/:sessionId/messages/:index/context-flow ─────────

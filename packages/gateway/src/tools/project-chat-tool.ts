@@ -1,3 +1,4 @@
+import { withJaitDestination } from "@jait/shared";
 import { getInternalChatRequestHeaders } from "../services/internal-chat-request.js";
 import { isAbsolute, win32 } from "node:path";
 import type { Readable } from "node:stream";
@@ -129,7 +130,7 @@ export function createProjectChatTool(deps: ProjectMessageToolDeps): ToolDefinit
         }
         const queued = response.statusCode === 202;
         if (!await waitForChatAcceptance(stream, queued, context.signal)) return { ok: false, message: "Created the chat, but submission status is unknown. Open the chat before retrying.", data: { project, session, href, pageLinks, accepted: null } };
-        return { ok: true, message: "Created a separate project chat and accepted its initial message. Open the chat to follow the agent's progress.", data: { project, session, href, pageLinks, accepted: true, queued } };
+        return { ok: true, message: "Created a separate project chat and accepted its initial message. Open the chat to follow the agent's progress.", data: withJaitDestination({ project, session, href, pageLinks, accepted: true, queued }, "chat.session", { sessionId: session.id }, "Open new project chat") };
       } catch {
         return { ok: false, message: "Created the chat, but submission status is unknown. Open the chat before retrying.", data: { project, session, href, pageLinks, accepted: null } };
       }

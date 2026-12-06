@@ -1,3 +1,4 @@
+import { withJaitDestination } from "@jait/shared";
 // Email tools for reading, drafting, sending, and organizing connected mailboxes.
 
 import type { EmailService } from "../services/email/index.js";
@@ -103,11 +104,12 @@ export function createEmailReadTool(email: EmailService): ToolDefinition<ReadInp
     async execute(input, context): Promise<ToolResult> {
       try {
         const message = await email.getMessage(userId(context), input?.accountId, input.id);
+        const accountId = input?.accountId ?? email.resolveAccount?.(userId(context)).id;
         const body = message.bodyText || message.bodyHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
         return {
           ok: true,
           message: `${message.subject} — from ${message.from}`,
-          data: { ...message, body, accountId: input?.accountId ?? email.resolveAccount?.(userId(context)).id },
+          data: accountId ? withJaitDestination({ ...message, body, accountId }, "email.message", { accountId, messageId: message.id }, "Open in Email") : { ...message, body, accountId },
         };
       } catch (err) {
         return { ok: false, message: err instanceof Error ? err.message : "Failed to read email" };

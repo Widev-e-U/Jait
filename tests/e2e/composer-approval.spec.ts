@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type WebSocketRoute } from '@playwright/test'
 import path from 'node:path'
 
 const shots = path.resolve(__dirname, '../../.jait/shots')
@@ -42,5 +42,72 @@ for (const width of [390, 1280]) {
     await expect(page.getByRole('menuitem', { name: /Supervised/ })).toBeVisible()
     await page.getByRole('menuitem', { name: /Supervised/ }).click()
     await expect(supervised).toBeVisible()
+  })
+}
+
+for (const width of [390, 1280]) {
+  test(`Live terminal approval stays attached to its command at ${width}px`, async ({ page }) => {
+    const request = {
+      id: 'sample-request',
+      actionId: 'gateway-action-pwd',
+      sessionId: 'sample-chat',
+      toolName: 'jait.terminal',
+      summary: 'Run command: pwd',
+      preview: { command: 'pwd' },
+      risk: 'medium',
+      status: 'pending',
+    }
+    let pending = false
+    const staleFetches: Array<() => void> = []
+    await page.route('**/api/consent/pending/sample-chat', async (route) => {
+      const requests = pending ? [request] : []
+      if (!pending) await new Promise<void>(resolve => staleFetches.push(resolve))
+      await route.fulfill({ json: { requests } })
+    })
+    await page.route('**/api/sessions/sample-chat', route => route.fulfill({ json: {} }))
+    const sockets: WebSocketRoute[] = []
+    await page.routeWebSocket(url => ['/', '/ws'].includes(url.pathname), socket => { sockets.push(socket) })
+    await page.route('**/api/consent/sample-request/approve', async (route) => {
+      expect(route.request().method()).toBe('POST')
+      pending = false
+      for (const socket of sockets) socket.send(JSON.stringify({ type: 'consent.resolved', payload: { requestId: request.id } }))
+      await route.fulfill({ json: {} })
+    })
+    await page.setViewportSize({ width, height: 660 })
+    await page.goto('/src/e2e-fixtures/queue-edit-workspace.html?approval', { waitUntil: 'domcontentloaded' })
+    const capture = async (frame: string) => {
+      if (process.env.APPROVAL_GIF_FRAMES) {
+        await page.screenshot({ path: path.join(shots, `approval-${width}-${frame}.png`), animations: 'disabled' })
+      }
+    }
+    await expect(page.getByText('Preparing terminal…')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Chat node' })).toBeVisible()
+    await expect.poll(() => sockets.length).toBeGreaterThan(0)
+    await expect.poll(() => staleFetches.length).toBeGreaterThan(0)
+    if (process.env.APPROVAL_GIF_FRAMES) await page.evaluate(() => document.documentElement.classList.add('dark'))
+    await capture('prepare')
+    pending = true
+    for (const socket of sockets) socket.send(JSON.stringify({ type: 'consent.required', payload: request }))
+    const approval = page.getByRole('region', { name: 'Tool approval' })
+    await expect(approval.getByText('pwd', { exact: true })).toBeVisible()
+    await expect(page.getByText('Waiting for approval', { exact: true })).toBeVisible()
+    const freshFetch = page.waitForResponse(response => response.url().endsWith('/api/consent/pending/sample-chat')
+      && response.json().then(data => data.requests.length === 1))
+    staleFetches.forEach(resolve => resolve())
+    await freshFetch
+    await expect(approval.getByRole('button', { name: 'Approve once' })).toBeVisible()
+    const buttonTop = async (name: string) => (await approval.getByRole('button', { name, exact: true }).boundingBox())?.y
+    expect(await buttonTop('Reject')).toBe(await buttonTop('Approve once'))
+    await capture('wait')
+    await page.getByRole('button', { name: 'Review approval' }).click()
+    await expect(approval.getByText('Approval required').locator('..')).toBeFocused()
+    await capture('review')
+    await approval.getByRole('button', { name: 'Approve once' }).click()
+    await expect(approval).toHaveCount(0)
+    await expect(page.getByText('Waiting for approval', { exact: true })).toHaveCount(0)
+    await page.evaluate(() => window.dispatchEvent(new Event('approval-fixture-complete')))
+    await page.getByRole('button', { name: /pwd/ }).click()
+    await expect(page.getByText('/home/jakob/jait', { exact: true })).toBeVisible()
+    await capture('done')
   })
 }

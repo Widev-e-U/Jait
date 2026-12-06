@@ -1,9 +1,10 @@
-import { useRef, useState, type ComponentProps } from 'react'
+import { useEffect, useRef, useState, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AuthProvider } from '@/hooks/useAuth'
 import { DeveloperChatWorkspace } from '@/components/app-shell/developer-chat-workspace'
 import type { PromptInputHandle } from '@/components/chat/prompt-input'
 import type { QueuedMessage } from '@/components/chat/message-queue'
+import type { ToolCallInfo } from '@/components/chat/tool-call-card'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ConfirmDialogProvider } from '@/components/ui/confirm-dialog'
 import '@/index.css'
@@ -15,6 +16,25 @@ function Harness() {
   const goalMode = new URLSearchParams(window.location.search).get('goal')
   const messageRailMode = new URLSearchParams(window.location.search).has('message-rail')
   const longConversation = new URLSearchParams(window.location.search).has('long')
+  const approvalMode = new URLSearchParams(window.location.search).has('approval')
+  const [approvalCall, setApprovalCall] = useState<ToolCallInfo>(() => ({
+    callId: 'provider-tool-pwd',
+    tool: 'mcp__jait_core__jait_terminal',
+    args: { command: 'pwd' },
+    status: 'running',
+    startedAt: Date.now(),
+  }))
+  useEffect(() => {
+    if (!approvalMode) return
+    const complete = () => setApprovalCall(call => ({
+      ...call,
+      status: 'success',
+      completedAt: Date.now(),
+      result: { ok: true, message: '/home/jakob/jait', data: { output: '/home/jakob/jait' } },
+    }))
+    window.addEventListener('approval-fixture-complete', complete)
+    return () => window.removeEventListener('approval-fixture-complete', complete)
+  }, [approvalMode])
   const [showGoal, setShowGoal] = useState(true)
   const providerError = 'The model provider is experiencing issues (502). Please try again later.'
   const [retryLoading, setRetryLoading] = useState(false)
@@ -27,7 +47,16 @@ function Harness() {
     retryResolveRef.current?.()
     retryResolveRef.current = null
   }
-  const fixtureMessages = messageRailMode ? [
+  const fixtureMessages = approvalMode ? [
+    { id: 'terminal-request', role: 'user', content: 'Show me the project directory.' },
+    {
+      id: 'terminal-reply', role: 'assistant', content: 'I’ll run `pwd` in the project terminal.', toolCalls: [approvalCall],
+      segments: [
+        { type: 'text', content: 'I’ll run `pwd` in the project terminal.' },
+        { type: 'toolGroup', callIds: [approvalCall.callId] },
+      ],
+    },
+  ] : messageRailMode ? [
     { id: 'rail-first', role: 'user', content: 'Review the deployment logs' },
     { id: 'rail-notice', role: 'user', kind: 'system-notice', content: 'Background log collection completed' },
     { id: 'rail-error', role: 'assistant', content: '', segments: [
@@ -47,7 +76,7 @@ function Harness() {
     { id: 'latest-error', role: 'assistant', content: '', segments: retryMode === 'footer' ? [] : [{ type: 'error', content: providerError }] },
     ...(retryCompleted ? [{ id: 'success', role: 'assistant', content: 'Continued successfully' }] : []),
   ] : [{ id: 'assistant-1', role: 'assistant', content: longConversation ? Array.from({ length: 50 }, (_, i) => `Conversation paragraph ${i}`).join('\n\n') : 'Queue editing conversation' }]
-  const inputValueRef = useRef('Keep my unsent draft')
+  const inputValueRef = useRef(approvalMode ? '' : 'Keep my unsent draft')
   const promptRef = useRef<PromptInputHandle>(null)
   const [items, setItems] = useState<QueuedMessage[]>([{ id: 'queued-1', content: 'Edit this queued message', queuedAt: 1, held: true }])
   const props: ComponentProps<typeof DeveloperChatWorkspace> = {
@@ -55,7 +84,7 @@ function Harness() {
     activeProjectId: null,
     activeProjectDisplayName: null,
     activeProjectRoot: null,
-    activeSessionId: 'queue-edit-fixture',
+    activeSessionId: approvalMode ? 'sample-chat' : 'queue-edit-fixture',
     sessionMetadata: goalMode && showGoal ? JSON.stringify({ loop: { id: 'layout-goal', goal: 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur.', criteria: goalMode === 'long' ? Array.from({ length: 20 }, (_, i) => `Criterion ${i + 1}: Verify the migration preserves authorization boundaries and records deterministic evidence.`) : ['Chat stays in place'], status: 'running', iteration: 1, revision: 1, checkedIteration: 0, summary: '', nextMessage: '', evidence: [], updatedAt: new Date().toISOString() } }) : null,
     availableFilesForMention: [{ path: 'src/queue-example.ts', name: 'queue-example.ts' }],
     availableSkills: [],
@@ -64,7 +93,7 @@ function Harness() {
     chatCollapsed: false,
     chatPanelWidth: window.innerWidth,
     chatMode: 'build',
-    chatProvider: 'jait',
+    chatProvider: approvalMode ? 'codex' : 'jait',
     chatProviderRuntimeMode: 'supervised',
     chatResponseStyle: 'normal',
     showDebugPanel: false,
@@ -76,8 +105,8 @@ function Harness() {
     developerChatPanelStyle: { height: '100dvh', width: '100%' },
     developerChatSubmitLoading: false,
     developerChatUiState: { showTodoList: false },
-    developerComposerControlRow: <span data-testid="normal-composer-controls">Normal composer</span>,
-    developerPlaceholder: 'Normal composer draft',
+    developerComposerControlRow: approvalMode ? null : <span data-testid="normal-composer-controls">Normal composer</span>,
+    developerPlaceholder: approvalMode ? 'Ask anything…' : 'Normal composer draft',
     editComposerBag: {},
     error: retryMode && !retryCompleted ? providerError : null,
     hasMessages: true,
@@ -86,14 +115,14 @@ function Harness() {
     inputSegments: undefined,
     inputValueRef: inputValueRef,
     inputVersion: 0,
-    isLoading: retryLoading,
+    isLoading: approvalMode ? approvalCall.status === 'running' : retryLoading,
     isLoadingHistory: false,
     isMobile: isMobile,
     loadOlderMessages: noop,
     limitReached: false,
     managerThreads: [],
     messageContents: fixtureMessages.map(message => message.content),
-    messageQueue: retryMode || goalMode || messageRailMode ? [] : items,
+    messageQueue: approvalMode || retryMode || goalMode || messageRailMode ? [] : items,
     messages: fixtureMessages,
     pendingPlan: null,
     previewOpen: false,
@@ -163,7 +192,7 @@ function Harness() {
     onVoiceInput: noop,
   }
   return <TooltipProvider><ConfirmDialogProvider>
-    {goalMode ? <button className="fixed right-2 bottom-2 z-[80]" onClick={() => setShowGoal(value => !value)}>Toggle goal overlay</button> : !messageRailMode && <button className="fixed left-2 top-2 z-[80]" onClick={() => setItems([])}>Remove queued item externally</button>}
+    {goalMode ? <button className="fixed right-2 bottom-2 z-[80]" onClick={() => setShowGoal(value => !value)}>Toggle goal overlay</button> : !approvalMode && !messageRailMode && <button className="fixed left-2 top-2 z-[80]" onClick={() => setItems([])}>Remove queued item externally</button>}
     {retryMode && <div className="fixed right-2 top-2 z-[80] flex gap-2 bg-background">
       <output data-testid="retry-calls">{JSON.stringify(retryCalls)}</output>
       <button onClick={() => finishRetry(true)}>Complete retry</button>

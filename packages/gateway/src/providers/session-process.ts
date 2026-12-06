@@ -1,8 +1,14 @@
 import type { ChildProcess } from "node:child_process";
 import { killChildTree } from "./provider-auth.js";
+import { stopAgentScope, stopAgentScopeAndWait } from "./provider-isolation.js";
+
+export interface StopSessionProcessOptions {
+  scopeUnit?: string;
+}
 
 /** ACP sessions run in their own POSIX process group, separate from the gateway. */
-export function stopSessionProcess(child: ChildProcess): void {
+export function stopSessionProcess(child: ChildProcess, options: StopSessionProcessOptions = {}): void {
+  stopAgentScope(options.scopeUnit);
   if (process.platform === "win32" || child.pid === undefined) {
     killChildTree(child);
     return;
@@ -30,10 +36,14 @@ const KILL_AFTER_MS = 5_000;
  * its own, so a group that cannot be killed holds its caller, as a stopped command
  * holds its worker until its terminal reports an exit. It never rejects.
  */
-export function stopSessionProcessAndWait(child: ChildProcess, options: { killAfterMs?: number } = {}): Promise<void> {
+export function stopSessionProcessAndWait(
+  child: ChildProcess,
+  options: { killAfterMs?: number; scopeUnit?: string } = {},
+): Promise<void> {
+  const scopeWait = stopAgentScopeAndWait(options.scopeUnit);
   if (child.pid === undefined) {
     stopSessionProcess(child);
-    return Promise.resolve();
+    return scopeWait;
   }
   if (process.platform === "win32") {
     killChildTree(child);
@@ -56,7 +66,7 @@ export function stopSessionProcessAndWait(child: ChildProcess, options: { killAf
     try { process.kill(group, 0); return true; }
     catch { return false; }
   };
-  return new Promise<void>((resolve) => {
+  const groupWait = new Promise<void>((resolve) => {
     if (!send("SIGTERM")) {
       resolve();
       return;
@@ -76,4 +86,5 @@ export function stopSessionProcessAndWait(child: ChildProcess, options: { killAf
     };
     setTimeout(poll, 50);
   });
+  return Promise.all([groupWait, scopeWait]).then(() => {});
 }

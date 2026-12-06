@@ -1,3 +1,4 @@
+import { withJaitDestination } from "@jait/shared";
 import type { ToolDefinition, ToolResult } from "./contracts.js";
 import type { SchedulerService } from "../scheduler/service.js";
 import { formatEllipsedList } from "./list-preview.js";
@@ -44,7 +45,7 @@ export function createCronAddTool(scheduler: SchedulerService): ToolDefinition {
         sessionId: normalizeString(body["sessionId"], "default"),
         projectRoot: normalizeString(body["projectRoot"], context.projectRoot),
       });
-      return { ok: true, message: "Cron job created", data: job };
+      return { ok: true, message: "Cron job created", changeFields: ["schedule", "toolName", "input"], data: withJaitDestination(job, "jobs.job", { jobId: job.id }, "View scheduled job") };
     },
   };
 }
@@ -122,7 +123,8 @@ export function createCronUpdateTool(scheduler: SchedulerService): ToolDefinitio
       return {
         ok: !!updated,
         message: updated ? "Cron job updated" : "Cron job not found",
-        data: updated ?? { id },
+        ...(updated ? { changeFields: ["name", "cron", "enabled", "input"].filter(key => Object.hasOwn(body, key)) } : {}),
+        data: updated ? withJaitDestination(updated, "jobs.job", { jobId: updated.id }, "View updated job") : { id },
       };
     },
   };

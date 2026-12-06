@@ -1,3 +1,4 @@
+import { RecordedChangeDialog } from '@/components/chat/recorded-change-dialog'
 import { getChatComposerDraftKey } from '@/lib/chat-composer-draft'
 import { latestUserTurnId } from '@/lib/conversation-turn'
 import { readChatLoop } from '@jait/shared'
@@ -36,7 +37,8 @@ import {
 } from '@/components/chat/new-chat-composer-layout'
 import { GitDiffIndicator } from '@/components/chat/git-diff-indicator'
 import { PlanReview } from '@/components/chat/plan-review'
-import { ConsentQueue } from '@/components/consent'
+import { ConsentQueue, useConsentQueue } from '@/components/consent'
+import { GatewayToolApprovalContext, matchGatewayToolApprovals } from '@/components/chat/tool-call-card'
 import { TrajectoryPanel } from '@/components/debug/trajectory-panel'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { Button } from '@/components/ui/button'
@@ -65,6 +67,7 @@ interface DeveloperChatWorkspaceProps {
   onLatestContentViewed?: () => void
   sessionMetadata?: string | null
   activeSessionId: string | null
+  transcriptKey?: string
   availableFilesForMention: any[]
   availableSkills: any[]
   changedFiles: any[]
@@ -134,6 +137,7 @@ interface DeveloperChatWorkspaceProps {
   onClearTodoList: () => void
   onCliModelChange: (model: string | null) => void
   onReasoningEffortChange: (reasoningEffort: SessionReasoningEffort | null) => void
+  waitingForRuntimeMode?: boolean
   onContinueChat: (options: { token: string | null; sessionId: string | null }) => Promise<unknown> | void
   onDequeueMessage: (id: string) => void
   onEditPreviousMessage: (...args: any[]) => void
@@ -188,6 +192,7 @@ export function DeveloperChatWorkspace({
   onLatestContentViewed,
   sessionMetadata,
   activeSessionId,
+  transcriptKey = activeSessionId ?? 'developer-empty',
   availableFilesForMention,
   availableSkills,
   changedFiles,
@@ -258,6 +263,7 @@ export function DeveloperChatWorkspace({
   onCliModelChange,
   onReasoningEffortChange,
   onContinueChat,
+  waitingForRuntimeMode = false,
   onDequeueMessage,
   onEditPreviousMessage,
   onExecutePlan,
@@ -297,10 +303,20 @@ export function DeveloperChatWorkspace({
   onVoiceInput,
   renderInlineSecretPrompt,
 }: DeveloperChatWorkspaceProps) {
+  const consent = useConsentQueue(activeSessionId, !!activeSessionId && !readOnly)
+  const [reviewRequest, setReviewRequest] = useState<{ id: string }>()
+  const gatewayApproval = useMemo(() => {
+    const pending = readOnly || !activeSessionId ? [] : consent.queue.filter((request) => request.sessionId === activeSessionId)
+    if (!pending.length) return null
+    return {
+      requestsByCallId: matchGatewayToolApprovals(messages.flatMap((message) => message.toolCalls ?? []), pending),
+      review: (id: string) => setReviewRequest({ id }),
+    }
+  }, [activeSessionId, consent.queue, messages, readOnly])
   const [isContinuing, setIsContinuing] = useState(false)
   const continuationPendingRef = useRef(false)
   const handleErrorRetry = useCallback(async () => {
-    if (!activeSessionId || isLoading || isLoadingHistory || limitReached || continuationPendingRef.current) return
+    if (!activeSessionId || isLoading || isLoadingHistory || limitReached || waitingForRuntimeMode || continuationPendingRef.current) return
     continuationPendingRef.current = true
     setIsContinuing(true)
     try {
@@ -309,8 +325,8 @@ export function DeveloperChatWorkspace({
       continuationPendingRef.current = false
       setIsContinuing(false)
     }
-  }, [activeSessionId, isLoading, isLoadingHistory, limitReached, onContinueChat, token])
-  const retryDisabled = isLoading || isLoadingHistory || limitReached || isContinuing
+  }, [activeSessionId, isLoading, isLoadingHistory, limitReached, onContinueChat, token, waitingForRuntimeMode])
+  const retryDisabled = isLoading || isLoadingHistory || limitReached || waitingForRuntimeMode || isContinuing
   const latestMessage = messages.at(-1)
   const latestMessageHasError = latestMessage?.role === 'assistant'
     && Array.isArray(latestMessage.segments) && latestMessage.segments.at(-1)?.type === 'error'
@@ -762,6 +778,7 @@ export function DeveloperChatWorkspace({
   const goalTop = isMobile ? 56 : gitDiffIndicatorVisible ? 48 : 8
 
   return (
+    <GatewayToolApprovalContext.Provider value={gatewayApproval}>
     <div
       ref={setChatPanelElement}
       data-browser-chat-scope
@@ -799,6 +816,7 @@ export function DeveloperChatWorkspace({
               <ContextIndicator usage={contextUsage} messages={messages} compact={isMobile} />
             </div>
           )}
+          <RecordedChangeDialog activeSessionId={activeSessionId} />
           {showDebugPanel ? (
             // Trajectory/debug mode replaces only the transcript — the composer
             // and its controls stay, and auto-scroll keeps matching the chat.
@@ -809,7 +827,7 @@ export function DeveloperChatWorkspace({
             <ErrorBoundary name="Chat transcript" variant="section" className={getChatTranscriptBoundaryClassName()} resetKeys={[activeSessionId, messages.length, messageQueue.length, showDesktopProject]}>
               <OpenUIActionContext.Provider value={openUIActionContext}>
                 <Conversation
-                  key={activeSessionId ?? 'developer-empty'}
+                  key={transcriptKey}
                   sessionId={activeSessionId}
                   authToken={token}
                   onLatestContentViewed={onLatestContentViewed}
@@ -869,6 +887,7 @@ export function DeveloperChatWorkspace({
               {hitMaxRounds && !isLoading && (
                 <div className="flex flex-wrap items-center justify-center gap-2 py-1.5">
                   <button
+                    disabled={waitingForRuntimeMode}
                     onClick={() => onContinueChat({ token, sessionId: activeSessionId })}
                     className="inline-flex items-center gap-1.5 rounded-md border bg-background px-3 py-1.5 text-xs font-medium text-foreground shadow-sm transition-colors hover:bg-accent"
                   >
@@ -912,7 +931,7 @@ export function DeveloperChatWorkspace({
                     merged
                   />
                 )}
-                <ConsentQueue compact merged sessionId={activeSessionId} onApproveAll={onApproveAll} />
+                <ConsentQueue compact merged sessionId={activeSessionId} controller={consent} reviewRequest={reviewRequest} onApproveAll={onApproveAll} />
               </div>
               {inlinePrompts && <div className="border-b border-border p-2">{inlinePrompts}</div>}
               <ErrorBoundary name="Chat composer" variant="section" resetKeys={[activeSessionId, inputVersion, sendTarget]}>
@@ -968,5 +987,6 @@ export function DeveloperChatWorkspace({
         </>
       )}
     </div>
+    </GatewayToolApprovalContext.Provider>
   )
 }

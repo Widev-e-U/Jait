@@ -8,7 +8,7 @@
 
 import type { ChatMode } from "../chat-modes.js";
 import type { IAgentPrompt, ModelEndpoint } from "./prompt-registry.js";
-import { promptRegistry } from "./prompt-registry.js";
+import { isLocalModelBackend, promptRegistry } from "./prompt-registry.js";
 import { getModeInstructions } from "./shared-sections.js";
 
 function resolveSystemPrompt(mode: ChatMode, _endpoint: ModelEndpoint): string {
@@ -31,7 +31,7 @@ const OllamaPromptResolver: IAgentPrompt = {
   familyPrefixes: [],
 
   matchesModel(endpoint: ModelEndpoint): boolean {
-    return endpoint.backend === "ollama";
+    return isLocalModelBackend(endpoint.backend);
   },
 
   resolveSystemPrompt,

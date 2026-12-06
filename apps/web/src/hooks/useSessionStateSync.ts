@@ -7,12 +7,10 @@ interface UseSessionStateSyncOptions {
   activeSessionId: string | null
   chatMode: unknown
   chatResponseStyle: unknown
-  chatProviderRuntimeMode: unknown
   consumeSuppressedUiSync: (key: string) => boolean
   loadingChatMode: boolean
   loadingChatResponseStyle: boolean
   loadingChatView: boolean
-  loadingProviderRuntimeMode: boolean
   managerMessageQueues: Record<string, unknown[]>
   messageQueue: unknown[]
   sendUIState: any
@@ -21,7 +19,6 @@ interface UseSessionStateSyncOptions {
   setSavedChatMode: any
   setSavedChatResponseStyle: any
   setSavedChatView: any
-  setSavedProviderRuntimeMode: any
   setSavedQueuedMessages: any
   setSavedQueuedThreadMessages: any
   setSavedTodoList: any
@@ -36,12 +33,10 @@ export function useSessionStateSync({
   activeSessionId,
   chatMode,
   chatResponseStyle,
-  chatProviderRuntimeMode,
   consumeSuppressedUiSync,
   loadingChatMode,
   loadingChatResponseStyle,
   loadingChatView,
-  loadingProviderRuntimeMode,
   managerMessageQueues,
   messageQueue,
   sendUIState,
@@ -50,7 +45,6 @@ export function useSessionStateSync({
   setSavedChatMode,
   setSavedChatResponseStyle,
   setSavedChatView,
-  setSavedProviderRuntimeMode,
   setSavedQueuedMessages,
   setSavedQueuedThreadMessages,
   setSavedTodoList,
@@ -63,22 +57,15 @@ export function useSessionStateSync({
   const prevChatModePayloadRef = useRef<string | null>(null)
   const prevFooterMenuPayloadRef = useRef<string | null>(null)
   const prevChatResponseStylePayloadRef = useRef<string | null>(null)
-  const prevProviderRuntimeModePayloadRef = useRef<string | null>(null)
   const prevChatViewPayloadRef = useRef<string | null>(null)
   const prevQueuePayloadRef = useRef<string | null>(null)
   const prevTodoListPayloadRef = useRef<string | null>(null)
   const prevThreadQueuePayloadRef = useRef<string | null>(null)
 
-  // Reset dedup refs on session switch so the persistence effects re-save
-  // the current value for the new session instead of short-circuiting when
-  // the value happens to match the previous session's (e.g. both
-  // 'full-access'). Without this, chat.providerRuntimeMode / chat.mode /
-  // chat.responseStyle / chat.view are never written for chats opened after
-  // the first one, so they "reset to default" on every reload.
+  // Compare persisted UI values within the current session.
   useEffect(() => {
     prevChatModePayloadRef.current = null
     prevChatResponseStylePayloadRef.current = null
-    prevProviderRuntimeModePayloadRef.current = null
     prevChatViewPayloadRef.current = null
   }, [activeSessionId])
 
@@ -109,15 +96,6 @@ export function useSessionStateSync({
     setSavedChatResponseStyle(chatResponseStyle)
     sendUIState('chat.responseStyle', chatResponseStyle, activeSessionId)
   }, [chatResponseStyle, setSavedChatResponseStyle, sendUIState, activeSessionId, loadingChatResponseStyle, token, consumeSuppressedUiSync, wsFullStateReceivedRef])
-
-  useEffect(() => {
-    if (activeSessionId && token && (!wsFullStateReceivedRef.current || loadingProviderRuntimeMode)) return
-    if (chatProviderRuntimeMode === prevProviderRuntimeModePayloadRef.current) return
-    prevProviderRuntimeModePayloadRef.current = chatProviderRuntimeMode as string
-    if (consumeSuppressedUiSync('chat.providerRuntimeMode')) return
-    setSavedProviderRuntimeMode(chatProviderRuntimeMode)
-    sendUIState('chat.providerRuntimeMode', chatProviderRuntimeMode, activeSessionId)
-  }, [chatProviderRuntimeMode, setSavedProviderRuntimeMode, sendUIState, activeSessionId, loadingProviderRuntimeMode, token, consumeSuppressedUiSync, wsFullStateReceivedRef])
 
   useEffect(() => {
     if (activeSessionId && token && (!wsFullStateReceivedRef.current || loadingChatView)) return

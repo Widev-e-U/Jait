@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type { ProjectKind } from '@jait/shared'
 import { getApiUrl } from '@/lib/gateway-url'
-import type { AutomationRepo } from '@/lib/agents-api'
+import type { AutomationRepo, RuntimeMode } from '@/lib/agents-api'
 import { getLatestProjectSessionId } from '@/lib/project-sessions'
 import {
   getChatCacheScope,
@@ -630,7 +630,11 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
   const createSession = useCallback(async (
     projectIdOverride?: string | null,
     name?: string,
-    { activate = true }: { activate?: boolean } = {},
+    { activate = true, beforeActivate, runtimeMode }: {
+      activate?: boolean
+      beforeActivate?: (sessionId: string) => void
+      runtimeMode?: RuntimeMode
+    } = {},
   ) => {
     if (!token) {
       onLoginRequired?.()
@@ -646,7 +650,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
       const res = await fetch(url, {
         method: 'POST',
         headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({ name, runtimeMode }),
       })
       if (res.status === 401) {
         onLoginRequired?.()
@@ -668,6 +672,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
         setPersonalSessions((prev) => [session, ...prev.filter((entry) => entry.id !== session.id)])
       }
       if (activate) {
+        beforeActivate?.(session.id)
         selectionVersionRef.current++
         projectDraftRef.current = undefined
         setActiveProjectId(targetProjectId ?? null)

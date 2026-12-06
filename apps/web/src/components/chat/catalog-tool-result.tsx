@@ -1,4 +1,4 @@
-import { JAIT_PAGES, JAIT_PAGE_IDS, type JaitPageId } from '@jait/shared'
+import { JAIT_PAGES, JAIT_PAGE_IDS, listJaitDestinations, type JaitPageId } from '@jait/shared'
 
 /** External providers may preserve the MCP text envelope rather than raw data. */
 export function unwrapCatalogData(value: unknown, depth = 0): Record<string, unknown> {
@@ -16,7 +16,7 @@ export function unwrapCatalogData(value: unknown, depth = 0): Record<string, unk
   }
   if (typeof value !== 'object') return {}
   const record = value as Record<string, unknown>
-  if (Array.isArray(record.pages) || Array.isArray(record.pageLinks) || record.kind === 'jait-link' || record.kind === 'mermaid-diagram') return record
+  if (Array.isArray(record.pages) || Array.isArray(record.pageLinks) || Array.isArray(record.destinationLinks) || record.kind === 'jait-link' || record.kind === 'mermaid-diagram') return record
   for (const key of ['data', 'result', 'structuredContent', 'content', 'text']) {
     const result = unwrapCatalogData(record[key], depth + 1)
     if (Object.keys(result).length) return result
@@ -40,6 +40,12 @@ export function CatalogToolResult({ data }: { data: unknown }) {
           <p>{feature.description}</p>
           {!!feature.missingToolRefs?.length && <p className="mt-1 text-muted-foreground">Tools unavailable: {feature.missingToolRefs.join(', ')}</p>}
         </div>)}
+        {Array.isArray((entry as { destinations?: unknown }).destinations) && <details className="mt-2 text-xs">
+          <summary className="cursor-pointer">Direct links</summary>
+          <ul className="mt-1 list-disc space-y-1 pl-4">{listJaitDestinations(page.id as JaitPageId).map(destination => <li key={destination.id}>
+            {destination.title} <code>{destination.id}</code>{Object.keys(destination.parameters).length > 0 && ` (${Object.keys(destination.parameters).join(', ')})`}
+          </li>)}</ul>
+        </details>}
         {page.hasMoreTools && <p className="mt-2 text-xs text-muted-foreground">Showing {page.tools?.length ?? 0} of {page.toolCount} tools. Ask Jait for more tools on this page.</p>}
         {Array.isArray(page.tools) && page.tools.length > 0 && <p className="mt-2 break-words text-xs text-muted-foreground">Tools: {page.tools.map((tool) => tool.name).join(', ')}</p>}
       </section>

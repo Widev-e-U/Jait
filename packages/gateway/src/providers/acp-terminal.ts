@@ -12,7 +12,9 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import type { EnvVariable, TerminalExitStatus } from "@agentclientprotocol/sdk";
+import { uuidv7 } from "../db/uuidv7.js";
 import { extractCompletionOutput } from "../services/background-command-monitor.js";
+import { resolveAgentSpawnSpec, stopAgentScope } from "./provider-isolation.js";
 
 export interface AcpTerminalOptions {
   command: string;
@@ -27,6 +29,7 @@ export class AcpTerminal {
   readonly startedAt = Date.now();
 
   private readonly child: ChildProcess;
+  private readonly scopeUnit?: string;
   private readonly outputByteLimit: number | null;
   private output = "";
   private truncated = false;
@@ -45,7 +48,11 @@ export class AcpTerminal {
       this.resolveExit = resolve;
     });
 
-    this.child = spawn(opts.command, opts.args ?? [], {
+    const spawnSpec = resolveAgentSpawnSpec(opts.command, opts.args ?? [], uuidv7(), {
+      kind: "terminal",
+    });
+    this.scopeUnit = spawnSpec.scopeUnit;
+    this.child = spawn(spawnSpec.command, spawnSpec.args, {
       cwd: opts.cwd ?? undefined,
       env,
     });
@@ -60,6 +67,7 @@ export class AcpTerminal {
     this.child.stdout?.on("data", (chunk: Buffer) => this.appendOutput(chunk.toString("utf8")));
     this.child.stderr?.on("data", (chunk: Buffer) => this.appendOutput(chunk.toString("utf8")));
     this.child.on("exit", (code, signal) => {
+      stopAgentScope(this.scopeUnit);
       if (this.exitStatus !== null) return;
       this.exitStatus = { exitCode: code, signal: signal ?? null };
       this.resolveExit(this.exitStatus);
@@ -105,6 +113,7 @@ export class AcpTerminal {
   }
 
   kill(): void {
+    stopAgentScope(this.scopeUnit);
     if (this.isRunning) {
       try {
         this.child.kill();

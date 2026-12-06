@@ -1,14 +1,25 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { jaitDestinationHref } from '@jait/shared'
+import { useJaitDestination } from '@/hooks/useJaitDestination'
+import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
+import { cn } from '@/lib/utils'
 import { toast } from 'sonner'
 import { Mail, Plus, Loader2 } from 'lucide-react'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { emailApi, type EmailAccount, type OAuthEmailProvider, type ConnectMailboxInput } from '@/lib/email-api'
 
-function AccountEditor({ account, onSaved }: { account: EmailAccount; onSaved: () => Promise<void> }) {
+function AccountEditor({ account, onSaved, focus }: { account: EmailAccount; onSaved: () => Promise<void>; focus?: 'account' | 'signature' }) {
+  const section = useRef<HTMLElement>(null)
+  const signatureField = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (!focus) return
+    const target = focus === 'signature' ? signatureField.current : section.current
+    target?.scrollIntoView({ block: 'center' })
+    target?.focus({ preventScroll: true })
+  }, [focus])
   const [signature, setSignature] = useState(account.signature || '')
   const [enabled, setEnabled] = useState(account.signatureEnabled !== false)
   const [name, setName] = useState(account.displayName)
@@ -28,13 +39,14 @@ function AccountEditor({ account, onSaved }: { account: EmailAccount; onSaved: (
     finally { setDisconnecting(false) }
   }
   return (
-    <section className="space-y-3 rounded-xl border p-4" aria-label={`Settings for ${account.email}`}>
-      <div className="flex flex-wrap items-center gap-2"><Mail className="h-4 w-4" /><strong className="min-w-0 break-all text-sm">{account.email}</strong><span className="text-xs text-muted-foreground">{account.provider === 'imap' ? 'IMAP / SMTP' : account.provider === 'gmail' ? 'Gmail' : 'Outlook'}</span></div>
+    <section ref={section} tabIndex={-1} className={cn("space-y-3 rounded-xl border p-4", focus && "border-primary")} aria-label={`Settings for ${account.email}`}>
+      <div className="flex flex-wrap items-center gap-2"><Mail className="h-4 w-4" /><strong className="min-w-0 break-all text-sm">{account.email}</strong><span className="text-xs text-muted-foreground">{account.provider === 'imap' ? 'IMAP / SMTP' : account.provider === 'gmail' ? 'Gmail' : 'Outlook'}</span><CopyDestinationLink href={jaitDestinationHref('email.account', { accountId: account.id })} label="Copy account settings link" /></div>
       <Label className="block space-y-1"><span>Sender name</span><Input value={name} onChange={event => setName(event.target.value)} maxLength={200} /></Label>
-      <Label className="block space-y-1"><span>Signature for {account.email}</span><Textarea value={signature} onChange={event => setSignature(event.target.value)} rows={4} maxLength={10000} placeholder="Your name, role, phone, website…" /></Label>
+      <Label className="block space-y-1"><span>Signature for {account.email}</span><Textarea ref={signatureField} value={signature} onChange={event => setSignature(event.target.value)} rows={4} maxLength={10000} placeholder="Your name, role, phone, website…" /></Label>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />Automatically include this signature</label>
       <p className="text-xs text-muted-foreground">Applies to new messages and replies from this account, including messages sent through chat.</p>
       <div className="flex flex-wrap gap-2">
+        <CopyDestinationLink href={jaitDestinationHref('email.signature', { accountId: account.id })} label="Copy signature link" />
         <Button size="sm" onClick={() => { void save() }} disabled={saving}>{saving ? 'Saving…' : 'Save signature'}</Button>
         {!confirmDisconnect ? <Button size="sm" variant="ghost" onClick={() => setConfirmDisconnect(true)}>Disconnect…</Button> : <>
           <Button size="sm" variant="destructive" onClick={() => { void disconnect() }} disabled={disconnecting}>Disconnect {account.email}</Button>
@@ -102,27 +114,29 @@ function ConnectMailboxForm({ onConnected }: { onConnected: () => Promise<void> 
   )
 }
 
-export function EmailAccountManager({ open, onOpenChange, accounts, providers, connecting, onConnect, onChanged }: {
-  open: boolean; onOpenChange: (open: boolean) => void; accounts: EmailAccount[];
+export function EmailAccountManager({ accounts, providers, connecting, onConnect, onChanged }: {
+  accounts: EmailAccount[];
   providers: Record<OAuthEmailProvider, boolean>; connecting: OAuthEmailProvider | null;
   onConnect: (provider: OAuthEmailProvider) => void; onChanged: () => Promise<void>;
 }) {
   const [adding, setAdding] = useState(false)
+  const linkedAccount = useJaitDestination('email.account')?.accountId
+  const linkedSignature = useJaitDestination('email.signature')?.accountId
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto">
-        <DialogHeader><DialogTitle>Email accounts & signatures</DialogTitle></DialogHeader>
-        <div className="space-y-4">
-          {accounts.map(account => <AccountEditor key={account.id} account={account} onSaved={onChanged} />)}
-          <div className="space-y-3 rounded-xl border p-4">
-            <h3 className="flex items-center gap-2 font-medium"><Plus className="h-4 w-4" />Add another account</h3>
-            <div className="flex flex-wrap gap-2">{(['gmail', 'outlook'] as const).map(provider => <Button key={provider} size="sm" variant="outline" disabled={!providers[provider] || connecting !== null} onClick={() => onConnect(provider)}>{connecting === provider ? 'Connecting…' : `Connect ${provider === 'gmail' ? 'Gmail / Google Workspace' : 'Outlook / Microsoft 365'}`}</Button>)}</div>
-            {(!providers.gmail || !providers.outlook) && <p className="text-xs text-muted-foreground">OAuth connections need app credentials in Settings → Email. You can also connect a provider below if it supports app-password access.</p>}
-            <Button size="sm" variant="secondary" onClick={() => setAdding(value => !value)}>{adding ? 'Hide server settings' : 'Connect another provider'}</Button>
-          </div>
-          {(adding || accounts.length === 0) && <ConnectMailboxForm onConnected={onChanged} />}
+    <section className="space-y-4" aria-labelledby="email-accounts-heading">
+      <h2 id="email-accounts-heading" className="text-lg font-semibold">Email accounts &amp; signatures</h2>
+      <div className="space-y-4">
+        {linkedAccount && !accounts.some(account => account.id === linkedAccount) && <p role="status" className="text-sm text-muted-foreground">This email account is unavailable. You can manage your connected accounts here.</p>}
+        {accounts.map(account => <AccountEditor key={account.id} account={account} onSaved={onChanged}
+          focus={linkedSignature === account.id ? 'signature' : linkedAccount === account.id ? 'account' : undefined} />)}
+        <div className="space-y-3 rounded-xl border p-4">
+          <h3 className="flex items-center gap-2 font-medium"><Plus className="h-4 w-4" />Add an account</h3>
+          <div className="flex flex-wrap gap-2">{(['gmail', 'outlook'] as const).map(provider => <Button key={provider} size="sm" variant="outline" disabled={!providers[provider] || connecting !== null} onClick={() => onConnect(provider)}>{connecting === provider ? 'Connecting…' : `Connect ${provider === 'gmail' ? 'Gmail / Google Workspace' : 'Outlook / Microsoft 365'}`}</Button>)}</div>
+          {(!providers.gmail || !providers.outlook) && <p className="text-xs text-muted-foreground">Configure OAuth app credentials below to enable Gmail or Outlook connections.</p>}
+          <Button size="sm" variant="secondary" onClick={() => setAdding(value => !value)}>{adding ? 'Hide server settings' : 'Connect another provider'}</Button>
         </div>
-      </DialogContent>
-    </Dialog>
+        {(adding || accounts.length === 0) && <ConnectMailboxForm onConnected={onChanged} />}
+      </div>
+    </section>
   )
 }

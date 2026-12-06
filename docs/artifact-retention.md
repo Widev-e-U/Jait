@@ -1,5 +1,14 @@
 # Generated output retention
 
+## Artifact paths and screenshots
+
+- Save screenshots under `.jait/shots/` and reports, logs, exports, recordings, and other generated artifacts under `.jait/artifacts/`. Create the directories when needed.
+- Give browser and preview screenshot helpers an explicit project-local output path. Use project-local paths for other tools too. If a tool can only emit to a system temp path, copy the result into `.jait/` and report that project path.
+- Anchor paths on `__dirname` or `import.meta.dirname` to keep them independent of the working directory. E2E specs must use `path.resolve(__dirname, '../../.jait/shots')` for screenshots.
+- Run `bun run check:artifacts` after changing spec output paths. The check is also part of `bun run healthcheck` and rejects system-temp output, CWD-anchored paths, and screenshots outside `.jait/shots/`.
+
+## Disposable build output and test sandboxes
+
 Normal editing access is unchanged. Throwaway builds and test copies go in
 `.jait/artifacts/disposable/<task>-<unique-id>/`; source, review work and useful
 reports stay outside it. Existing source locations and report consumers continue
@@ -17,7 +26,11 @@ The helper creates unique output, exports `JAIT_DISPOSABLE_DIR`, `CARGO_TARGET_D
 and `TMPDIR`/`TEMP`/`TMP`, and holds a shared retention lock inherited by children.
 The daily cleaner takes an exclusive lock without waiting. Managed active builds
 therefore prevent cleanup, even when output is quiet. Existing dedicated test
-entrypoints can keep their isolation conventions.
+entrypoints can keep their isolation conventions. Put copied fixtures inside
+`$JAIT_DISPOSABLE_DIR`. Keep evidence, patches, exports, and authored reviews in
+their established project locations outside `disposable`. Copy useful results
+out before finishing. Pin unfinished work with `.keep` and remove it when done.
+Keep valuable source changes in their normal source locations.
 
 The default is seven days since **all** contents were last modified. `.keep` or
 any nested Git checkout protects a candidate. Live same-user processes using the

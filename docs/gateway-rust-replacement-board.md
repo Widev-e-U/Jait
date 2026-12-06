@@ -19,6 +19,31 @@ in `gateway-rust-migration.md` pass and activation is separately authorized.
   guide is not evidence for the current source snapshot. The incomplete,
   heuristic API inventory cannot yield a reliable tested API percentage.
 
+## Coverage claim gate
+
+Before selecting a port or reporting progress, reconcile the
+[native component ledger](../packages/gateway-rust/native-coverage.json) with live
+source. Several TypeScript files can map to one canonical Rust module. Reuse that
+module and award coverage only for supported behavior. Track native components,
+reconstructed contract tests, and cutover readiness independently.
+
+Preserve observable contracts with differential tests. For intentional changes
+to ordering, overload, disconnect, retries, or recovery, record the compatibility
+decision and client evidence. Apply the [session ownership design](gateway-rust-architecture.md#session-ownership-and-concurrency)
+incrementally. Use the [capacity guide](gateway-rust-capacity.md) to distinguish
+connected sessions, active provider turns, and heavyweight effects, and to measure
+progress at each load stage. Read the [migration guide](gateway-rust-migration.md)
+for gates and the [Rust README](../packages/gateway-rust/README.md) for runtime
+commands and checkpoint evidence.
+
+Run `bun run hooks:install` once per clone. It sets `core.hooksPath` to
+`tests/contract/hooks`. When the native ledger, `tests/contract/coverage.json`,
+or `tests/contract/source-reviews.json` is staged, the pre-commit hook runs
+`node tests/contract/run.mjs coverage` and blocks a failing commit. Other commits
+only pay for the staged diff check. `SKIP_COVERAGE_GATE=1 git commit ...` is the
+reviewed exception. The [contract workflow](../.github/workflows/contract.yml)
+runs the same gate on push.
+
 ## In-place pilot decision
 
 A Bun-only FFI pilot is not a viable shipped integration boundary: gateway

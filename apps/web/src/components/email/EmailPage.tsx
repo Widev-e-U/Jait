@@ -1,8 +1,10 @@
+import { jaitDestinationHref } from '@jait/shared'
+import { useJaitDestination } from '@/hooks/useJaitDestination'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft, Inbox, Loader2, Mail, Paperclip, Pencil, RefreshCw, Reply, Search,
-  Send, Star, Trash2, X, Settings2, Plus,
+  Send, Star, Trash2, X, Settings2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -13,18 +15,17 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import {
   emailApi, type EmailAccount, type EmailFolder, type EmailMessageFull,
-  type EmailMessageSummary, type OAuthEmailProvider as EmailProvider,
+  type EmailMessageSummary,
 } from '@/lib/email-api'
 import { cn } from '@/lib/utils'
-import { EmailAccountManager } from './email-account-manager'
+import { MessageLink } from '@/components/ui/message-link'
 import { EmailContent } from './email-content'
-import { getApiUrl } from '@/lib/gateway-url'
 
 interface EmailPageProps {
   isMobile?: boolean
 }
 
-const PROVIDER_LABEL: Record<EmailProvider, string> = { gmail: 'Gmail', outlook: 'Outlook' }
+const EMAIL_SETTINGS_HREF = jaitDestinationHref('email.settings', {}) ?? '/settings?tab=email'
 
 function senderName(from: string): string {
   const m = from.match(/^\s*"?([^"<]+?)"?\s*<.*>$/)
@@ -42,8 +43,11 @@ function formatDate(raw: string): string {
 }
 
 export function EmailPage({ isMobile = false }: EmailPageProps) {
+  const messageDestination = useJaitDestination('email.message')
+  const linkedAccountId = messageDestination?.accountId
+  const linkedMessageId = messageDestination?.messageId
+  const [, setLinkedMessageId] = useUrlSearchState('email', 'messageId')
   const [accounts, setAccounts] = useState<EmailAccount[] | null>(null)
-  const [providers, setProviders] = useState<Record<EmailProvider, boolean>>({ gmail: false, outlook: false })
   const [activeAccountId, setActiveAccountId] = useUrlSearchState('email', 'accountId')
   const [folders, setFolders] = useState<EmailFolder[]>([])
   const [activeFolder, setActiveFolder] = useUrlSearchState('email', 'folder', 'inbox')
@@ -57,11 +61,9 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
   const listScope = useRef('')
   const [loadingList, setLoadingList] = useState(false)
   const [loadingMsg, setLoadingMsg] = useState(false)
-  const [connecting, setConnecting] = useState<EmailProvider | null>(null)
 
   const [compose, setCompose] = useState<null | { to: string; subject: string; body: string; accountId?: string; includeSignature?: boolean; replyToMessageId?: string }>(null)
   const [sending, setSending] = useState(false)
-  const [manageAccounts, setManageAccounts] = useState(false)
   const messageRequest = useRef(0)
   const activeAccountRef = useRef<string | null>(null)
 
@@ -73,6 +75,7 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
   activeAccountRef.current = activeAccount?.id ?? null
   const composeAccount = accounts?.find(account => account.id === (compose?.accountId ?? activeAccount?.id))
   const changeAccount = (id: string) => {
+    if (linkedMessageId) setLinkedMessageId('')
     activeAccountRef.current = id
     messageRequest.current++
     listRequest.current++
@@ -87,10 +90,9 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
 
   const loadAccounts = useCallback(async () => {
     try {
-      const [accs, cfg] = await Promise.all([emailApi.accounts(), emailApi.config()])
+      const accs = await emailApi.accounts()
       setAccounts(accs)
-      setProviders(cfg)
-      setActiveAccountId((prev) => accs.some(account => account.id === prev) ? prev : accs[0]?.id ?? '')
+      setActiveAccountId(prev => prev || accs[0]?.id || '')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load email accounts')
       setAccounts([])
@@ -141,39 +143,12 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
     else if (activeAccount) void loadMessages(activeAccount.id, activeFolder, appliedQuery)
   }
 
-  const connect = useCallback(async (provider: EmailProvider) => {
-    setConnecting(provider)
-    try {
-      const popup = window.open('about:blank', 'jait-email-oauth', 'width=520,height=680')
-      if (!popup) throw new Error('Allow popups to connect an email account.')
-      let authUrl: string
-      try { authUrl = await emailApi.connectUrl(provider) }
-      catch (error) { popup.close(); throw error }
-      popup.location.href = authUrl
-      const onMessage = (ev: MessageEvent) => {
-        if (ev.source === popup && ev.origin === new URL(getApiUrl(), window.location.href).origin && ev.data?.type === 'jait-email-oauth') {
-          window.removeEventListener('message', onMessage)
-          setConnecting(null)
-          if (ev.data.ok) { toast.success('Mailbox connected'); void loadAccounts() }
-          try { popup?.close() } catch { /* ignore */ }
-        }
-      }
-      window.addEventListener('message', onMessage)
-      // Fallback: clear the spinner if the popup is closed manually.
-      const timer = setInterval(() => {
-        if (popup?.closed) { clearInterval(timer); window.removeEventListener('message', onMessage); setConnecting(null); void loadAccounts() }
-      }, 1000)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to start connection')
-      setConnecting(null)
-    }
-  }, [loadAccounts])
-
   const openMsg = useCallback(async (id: string, accountId?: string) => {
     const acct = accountId ?? activeAccount?.id
     if (!acct) return
     const request = ++messageRequest.current
     setSelectedId(id)
+    setOpenMessage(null)
     setLoadingMsg(true)
     try {
       const msg = await emailApi.getMessage(id, acct)
@@ -181,11 +156,23 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
       setOpenMessage(msg)
       setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, unread: false } : m)))
     } catch (err) {
-      if (request === messageRequest.current) toast.error(err instanceof Error ? err.message : 'Failed to open message')
+      if (request === messageRequest.current) {
+        setSelectedId(null)
+        toast.error(err instanceof Error ? err.message : 'Failed to open message')
+      }
     } finally {
       if (request === messageRequest.current) setLoadingMsg(false)
     }
   }, [activeAccount])
+
+  useEffect(() => {
+    if (!linkedAccountId || !linkedMessageId || !accounts) return
+    if (!accounts.some(account => account.id === linkedAccountId)) {
+      toast.error('The mailbox for this message is unavailable.')
+      return
+    }
+    void openMsg(linkedMessageId, linkedAccountId)
+  }, [accounts, linkedAccountId, linkedMessageId, openMsg])
 
   const toggleStar = useCallback(async (msg: EmailMessageSummary | EmailMessageFull) => {
     if (!activeAccount) return
@@ -275,7 +262,6 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
     })
   }, [activeAccount])
 
-  const accountManager = <EmailAccountManager open={manageAccounts} onOpenChange={setManageAccounts} accounts={accounts ?? []} providers={providers} connecting={connecting} onConnect={provider => { void connect(provider) }} onChanged={loadAccounts} />
 
   // ── Empty / connect state ─────────────────────────────────────────
   if (accounts === null) {
@@ -292,23 +278,7 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
             Connect your mailboxes to read, send and organize email here and in chat.
           </p>
         </div>
-        <div className="flex flex-col gap-3 sm:flex-row">
-          {(['gmail', 'outlook'] as EmailProvider[]).map((p) => (
-            <Button key={p} size="lg" disabled={!providers[p] || connecting !== null} onClick={() => connect(p)} className="min-w-[200px]">
-              {connecting === p ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Mail className="mr-2 h-4 w-4" />}
-              Connect {PROVIDER_LABEL[p]}
-            </Button>
-          ))}
-        </div>
-        <Button variant="outline" onClick={() => setManageAccounts(true)}><Plus className="mr-2 h-4 w-4" />Add email account · other providers</Button>
-        {accountManager}
-        {(!providers.gmail || !providers.outlook) && (
-          <p className="max-w-md text-xs text-muted-foreground">
-            {!providers.gmail && !providers.outlook
-              ? 'Gmail and Outlook OAuth need app credentials in Settings → Email. Other providers can use IMAP/SMTP setup above.'
-              : `${providers.gmail ? 'Outlook' : 'Gmail'} needs OAuth credentials before it can be connected.`}
-          </p>
-        )}
+        <Button size="lg" asChild><MessageLink className="no-underline" href={EMAIL_SETTINGS_HREF}>Open email settings</MessageLink></Button>
       </div>
     )
   }
@@ -339,7 +309,7 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
             {[{ id: 'inbox', name: 'Inbox' }, ...folders.filter((f) => f.name.toLowerCase() !== 'inbox')].map((f) => (
               <button
                 key={f.id}
-                onClick={() => { setActiveFolder(f.id === 'inbox' ? 'inbox' : f.id); setSelectedId(null); setOpenMessage(null) }}
+                onClick={() => { if (linkedMessageId) setLinkedMessageId(''); setActiveFolder(f.id === 'inbox' ? 'inbox' : f.id); setSelectedId(null); setOpenMessage(null) }}
                 className={cn(
                   'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent',
                   (activeFolder === f.id || (activeFolder === 'inbox' && f.id === 'inbox')) && 'bg-accent font-medium',
@@ -350,7 +320,7 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
               </button>
             ))}
           </nav>
-          <div className="border-t p-2"><Button variant="ghost" size="sm" className="w-full justify-start gap-2" onClick={() => setManageAccounts(true)}><Settings2 className="h-4 w-4" />Accounts & signatures</Button></div>
+          <div className="border-t p-2"><Button variant="ghost" size="sm" className="w-full justify-start gap-2" asChild><MessageLink className="no-underline" href={EMAIL_SETTINGS_HREF}><Settings2 className="h-4 w-4" />Email settings</MessageLink></Button></div>
         </aside>
       ))}
 
@@ -362,7 +332,7 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
               <SelectTrigger aria-label="Email account" className="min-w-0 flex-1 text-xs"><SelectValue /></SelectTrigger>
               <SelectContent>{accounts.map(account => <SelectItem key={account.id} value={account.id}>{account.email}</SelectItem>)}</SelectContent>
             </Select>
-            <Button size="icon" variant="ghost" aria-label="Accounts & signatures" onClick={() => setManageAccounts(true)}><Settings2 className="h-4 w-4" /></Button>
+            <Button size="icon" variant="ghost" asChild><MessageLink aria-label="Email settings" href={EMAIL_SETTINGS_HREF}><Settings2 className="h-4 w-4" /></MessageLink></Button>
           </div>}
           <div className="flex items-center gap-2 border-b p-2">
             <div className="relative min-w-0 flex-1">
@@ -392,7 +362,7 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
             {messages.map((m) => (
               <button
                 key={m.id}
-                onClick={() => openMsg(m.id)}
+                onClick={() => { if (linkedMessageId) setLinkedMessageId(''); void openMsg(m.id) }}
                 className={cn(
                   'flex w-full flex-col gap-0.5 border-b px-3 py-2 text-left hover:bg-accent/50',
                   selectedId === m.id && 'bg-accent',
@@ -424,7 +394,7 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
             <>
               <div className="flex items-center gap-1 border-b p-2">
                 {isMobile && (
-                  <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => { setSelectedId(null); setOpenMessage(null) }}>
+                  <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => { if (linkedMessageId) setLinkedMessageId(''); setSelectedId(null); setOpenMessage(null) }}>
                     <ArrowLeft className="h-4 w-4" />
                   </Button>
                 )}
@@ -467,7 +437,6 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
         </section>
       )}
 
-      {accountManager}
       {/* Compose / reply dialog */}
       <Dialog open={compose !== null} onOpenChange={(o) => { if (!o) setCompose(null) }}>
         <DialogContent className="max-w-xl">

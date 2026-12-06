@@ -15,8 +15,9 @@ import { TeamRoomView } from './team-room'
 export function TeamChatsPanel({ isMobile = false, onHide }: { isMobile?: boolean; onHide?: () => void }) {
   const [rooms, setRooms] = useState<TeamRoom[]>([])
   const [agents, setAgents] = useState<PersonaAgentDraft[]>([])
-  const [selectedId, setSelectedId] = useState<string | null>(() => typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('teamRoom'))
+  const [selectedId, setSelectedId] = useUrlSearchState('agents', 'teamRoom')
   const [mobileList, setMobileList] = useState(!selectedId)
+  useEffect(() => { setMobileList(!selectedId) }, [selectedId])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
@@ -31,18 +32,12 @@ export function TeamChatsPanel({ isMobile = false, onHide }: { isMobile?: boolea
   const [runtime, setRuntime] = useState<{ roomId: string; runningIds: ReadonlySet<string> } | null>(null)
   const selectRoom = (id: string) => {
     setSelectedId(id); setMobileList(false)
-    const url = new URL(window.location.href)
-    url.searchParams.set('teamRoom', id)
-    window.history.replaceState(window.history.state, '', url)
   }
   useEffect(() => {
     let active = true
     Promise.all([teamChatApi.list(), agentsApi.listPersonaAgents()]).then(([result, profiles]) => {
       if (!active) return
       setRooms(result.rooms); setAgents(profiles)
-      // Opening the panel must not open a chat on its own: only a room the user
-      // picked (or a deep link) becomes the selected conversation.
-      setSelectedId(id => id && result.rooms.some(room => room.id === id) ? id : null)
     }).catch(error => { if (active) setError(error instanceof Error ? error.message : 'Could not load team chats') })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
@@ -59,10 +54,11 @@ export function TeamChatsPanel({ isMobile = false, onHide }: { isMobile?: boolea
   const openCreate = () => { setName(''); setMemberIds([]); setAgentSearch(''); setCreateError(null); setCreating(true) }
   const selected = rooms.find(room => room.id === selectedId)
   const membersFor = (room: TeamRoom) => room.memberIds ? agents.filter(agent => room.memberIds!.includes(agent.id)) : teamMembers(room.rootAgentId, agents)
+  const missingRoom = !loading && !error && !!selectedId && !selected
   return <section aria-label="Team chats" className={isMobile
     ? 'flex min-h-0 min-w-0 flex-1'
     : `absolute inset-y-0 left-0 z-30 flex min-h-0 border-r bg-background shadow-2xl transition-[width] duration-200 ${selected ? 'w-[min(56rem,100%)]' : 'w-80'}`}>
-    {(isMobile ? mobileList : true) && <aside aria-label="Team chats panel" className={`flex min-h-0 shrink-0 flex-col bg-background ${isMobile ? 'w-full' : `w-80 ${selected ? 'border-r' : ''}`}`}>
+    {(isMobile ? mobileList || !selected : true) && <aside aria-label="Team chats panel" className={`flex min-h-0 shrink-0 flex-col bg-background ${isMobile ? 'w-full' : `w-80 ${selected ? 'border-r' : ''}`}`}>
       <header className="flex min-h-11 items-center gap-2 border-b px-3">
         <MessagesSquare className="h-4 w-4 text-muted-foreground" /><h1 className="flex-1 text-sm font-semibold">Team Chats</h1>
         <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="New team chat" onClick={openCreate}><Plus className="h-4 w-4" /></Button>
@@ -71,6 +67,7 @@ export function TeamChatsPanel({ isMobile = false, onHide }: { isMobile?: boolea
       <label className="relative m-3"><Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" /><input aria-label="Search team chats" placeholder="Search team chats" value={search} onChange={event => setSearch(event.target.value)} className="h-9 w-full rounded-md border bg-background pl-8 pr-2 text-sm" /></label>
       <nav aria-label="Team chat list" className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-3">
         {loading && <p className="px-2 text-sm text-muted-foreground">Loading team chats…</p>}
+        {missingRoom && <p role="status" className="px-2 text-sm text-muted-foreground">This team room is unavailable.</p>}
         {error && <p role="alert" className="px-2 text-sm text-destructive">{error}</p>}
         {!loading && !error && !rooms.length && <p className="px-2 text-sm text-muted-foreground">Create a team chat and choose its agents.</p>}
         {rooms.filter(room => room.name.toLowerCase().includes(search.toLowerCase())).map(room => <button key={room.id} type="button" aria-current={selectedId === room.id ? 'page' : undefined} onClick={() => selectRoom(room.id)} className={`flex w-full items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-accent ${selectedId === room.id ? 'bg-accent' : ''}`}>

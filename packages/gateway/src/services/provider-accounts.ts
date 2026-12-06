@@ -11,7 +11,7 @@ import { uuidv7 } from "../db/uuidv7.js";
 import { AcpProvider, type AcpProviderConfig, type AcpMcpToolNameResolver } from "../providers/acp-provider.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { ClaudeRateLimitInfo, ProviderUsageService } from "./provider-usage.js";
-import { fetchAntigravityUsage, fetchClaudeUsage, fetchCodexRateLimits } from "./provider-quota-fetchers.js";
+import { consumeCodexRateLimitResetCredit, fetchAntigravityUsage, fetchClaudeUsage, fetchCodexRateLimits, type CodexResetCreditOutcome } from "./provider-quota-fetchers.js";
 
 export interface ProviderAccountRecord {
   id: string;
@@ -85,6 +85,22 @@ export class ProviderAccountService {
 
   getType(providerType: string): ProviderAccountType | null {
     return this.listTypes().find((type) => type.providerType === providerType) ?? null;
+  }
+
+  /** Spend a Codex reset credit for a gateway-owned profile, then record the fresh limits. */
+  async consumeCodexResetCredit(
+    id: string,
+    userId: string,
+    params: { idempotencyKey: string; creditId?: string | null },
+  ): Promise<CodexResetCreditOutcome> {
+    const account = this.get(id, userId);
+    if (!account || account.providerType !== "codex") throw new Error("Codex profile not found");
+    if (account.nodeId !== "gateway") throw new Error("Resets can only be spent for profiles on this gateway.");
+    const outcome = await consumeCodexRateLimitResetCredit(this.accountHome(account.id), params);
+    try {
+      this.usageService?.recordCodexRateLimits(account.id, await fetchCodexRateLimits(this.accountHome(account.id)));
+    } catch { /* the next usage refresh will pick it up */ }
+    return outcome;
   }
 
   /** Refresh exact subscription quota for providers with a side-effect-free API. */

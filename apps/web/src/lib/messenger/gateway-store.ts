@@ -263,24 +263,32 @@ export class GatewayMessengerStore implements MessengerStoreApi {
           document.hasFocus();
         // Reactions never raise unread counts, so they get their own signal.
         if (old && !focused && (room.reactionsToMe ?? 0) > (old.reactionsToMe ?? 0)) {
-          void triggerSystemNotification({
-            id: 'matrix-reaction:' + room.id + ':' + room.reactionsToMe,
-            title: room.name,
-            body: messengerNotificationPreview(room.latestReaction
-              ? room.latestReaction.emoji + ' Reacted to your message: ' + room.latestReaction.messageBody
-              : 'Reacted to your message'),
-            independentOfAttention: true,
-            link: '/messenger?roomId=' + encodeURIComponent(room.id),
-            ...(room.latestReaction?.latestEventId && snapshot.session
-              ? {
-                  markReadLink: messengerReadLink(
-                    room.id,
-                    room.latestReaction.latestEventId,
-                    snapshot.session.userId,
-                    snapshot.session.homeserver,
-                  ),
-                }
-              : {}),
+          const peerName = notificationSenderName(room.peer?.name);
+          const reactionAvatar = room.peer?.avatarUrl || room.avatarUrl;
+          void notificationAvatarUrl(reactionAvatar, url => this.avatarBlob(url)).then(iconUrl => {
+            if (this.stopped || !this.remoteSnapshot.notifications ||
+                (this.visible === room.id && document.visibilityState === 'visible' && document.hasFocus())) return;
+            return triggerSystemNotification({
+              ...(iconUrl ? { iconUrl } : {}),
+              id: 'matrix-reaction:' + room.id + ':' + room.reactionsToMe,
+              replaceId: roomNotificationId(room.id),
+              title: room.peer ? peerName ?? room.name : room.name,
+              body: messengerNotificationPreview(room.latestReaction
+                ? room.latestReaction.emoji + ' Reacted to your message: ' + room.latestReaction.messageBody
+                : 'Reacted to your message'),
+              independentOfAttention: true,
+              link: '/messenger?roomId=' + encodeURIComponent(room.id),
+              ...(room.latestReaction?.latestEventId && snapshot.session
+                ? {
+                    markReadLink: messengerReadLink(
+                      room.id,
+                      room.latestReaction.latestEventId,
+                      snapshot.session.userId,
+                      snapshot.session.homeserver,
+                    ),
+                  }
+                : {}),
+            });
           }).catch(() => {});
         }
         if (

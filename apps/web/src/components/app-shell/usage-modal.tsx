@@ -7,6 +7,8 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { getAuthToken } from '@/lib/auth-token'
+import { getApiUrl } from '@/lib/gateway-url'
+import { Button } from '@/components/ui/button'
 import { providerIcon } from '@/components/icons/provider-icons'
 import { describeResetCredits, describeUsageReset, quotaLabel, type UsageResetCredits } from '@/lib/usage-resets'
 
@@ -152,7 +154,58 @@ function groupQuotas(quotas: UsageQuotaSnapshot[]): Array<{
   return groups
 }
 
+const RESET_MESSAGES: Record<string, string> = {
+  reset: 'Reset spent. Your limits were cleared.',
+  nothingToReset: 'Nothing to reset right now: no limit window is eligible.',
+  noCredit: 'No reset credits are available.',
+  alreadyRedeemed: 'This reset was already spent.',
+}
+
+function SpendResetButton({ profile, retry, disabled, onMessage }: { profile: UsageProfile; retry: () => Promise<void>; disabled: boolean; onMessage: (message: string | null) => void }) {
+  const [confirming, setConfirming] = useState(false)
+  const [spending, setSpending] = useState(false)
+  const setMessage = onMessage
+
+  async function spend() {
+    setSpending(true)
+    setMessage(null)
+    try {
+      const token = getAuthToken()
+      if (!token) throw new Error('Sign in to Jait again to spend a reset.')
+      const response = await fetch(`${getApiUrl()}/api/provider-usage/codex/${encodeURIComponent(profile.id)}/reset-credit`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idempotencyKey: crypto.randomUUID() }),
+      })
+      const body = await response.json().catch(() => null) as { outcome?: string; error?: string } | null
+      if (!response.ok) throw new Error(body?.error ?? 'Could not spend the reset.')
+      setMessage(RESET_MESSAGES[body?.outcome ?? ''] ?? 'Reset request finished.')
+      setConfirming(false)
+      await retry()
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not spend the reset.')
+    } finally {
+      setSpending(false)
+    }
+  }
+
+  return (
+    <div className="mt-1 space-y-1">
+      {confirming ? (
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-muted-foreground">Spend one reset and clear your limits now?</span>
+          <Button size="sm" onClick={spend} disabled={spending || disabled}>{spending ? 'Spending…' : 'Confirm'}</Button>
+          <Button size="sm" variant="outline" onClick={() => setConfirming(false)} disabled={spending}>Cancel</Button>
+        </div>
+      ) : (
+        <Button size="sm" variant="outline" onClick={() => { setMessage(null); setConfirming(true) }} disabled={disabled}>Use reset</Button>
+      )}
+    </div>
+  )
+}
+
 function ProfileUsage({ profile, retry, loading }: { profile: UsageProfile; retry: () => Promise<void>; loading: boolean }) {
+  const [resetMessage, setResetMessage] = useState<string | null>(null)
   const plan = profile.planType ?? profile.quotas.find((quota) => quota.planType)?.planType
   const credits = profile.quotas.find((quota) => quota.credits)?.credits
   const resetCredits = describeResetCredits(profile.quotas.find((quota) => quota.resetCredits)?.resetCredits)
@@ -181,13 +234,19 @@ function ProfileUsage({ profile, retry, loading }: { profile: UsageProfile; retr
             </p>
           )}
           {resetCredits && (
-            <TooltipHint content={`${resetCredits.title}\nSpend a reset in the provider's app to clear your limits immediately.`}>
+            <TooltipHint content={`${resetCredits.title}\nSpend a reset to clear your limits immediately.`}>
               <p
                 className="text-xs text-emerald-600 dark:text-emerald-400"
               >
                 ↺ {resetCredits.text}
               </p>
             </TooltipHint>
+          )}
+          {resetCredits && profile.providerType === 'codex' && profile.locationLabel === 'Gateway profile' && (
+            <SpendResetButton profile={profile} retry={retry} disabled={loading} onMessage={setResetMessage} />
+          )}
+          {resetMessage && (
+            <p role="status" className="mt-1 text-xs text-muted-foreground">{resetMessage}</p>
           )}
         </div>
         {plan && (

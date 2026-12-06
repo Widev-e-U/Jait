@@ -1,3 +1,6 @@
+import { AuditWriter } from "../services/audit.js";
+import { ToolRegistry } from "../tools/registry.js";
+import { withJaitDestination } from "@jait/shared";
 import { describe, expect, it } from "vitest";
 import { createServer } from "../server.js";
 import { loadConfig } from "../config.js";
@@ -35,6 +38,44 @@ describe("chat route auth guards", () => {
     expect(stream.statusCode).toBe(401);
     expect(cancel.statusCode).toBe(401);
 
+    await app.close();
+  });
+
+  it("returns only the recorded change summary to the session owner", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const sessionService = new SessionService(db);
+    const userService = new UserService(db);
+    const owner = userService.createUser("change-owner", "password123");
+    const other = userService.createUser("change-other", "password123");
+    const session = sessionService.create({ userId: owner.id, name: "Recorded changes" });
+    const audit = new AuditWriter(db);
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "settings.change-test", category: "meta", source: "builtin", description: "Test a recorded settings change",
+      parameters: { type: "object", properties: {} },
+      async execute() {
+        return {
+          ok: true, message: "Updated settings", changeFields: ["signature"],
+          data: withJaitDestination({ privateValue: "private value" }, "email.signature", { accountId: "work" }, "View signature"),
+        };
+      },
+    });
+    const result = await registry.execute("settings.change-test", { privateInput: "private input" }, {
+      sessionId: session.id, userId: owner.id, projectRoot: "/project", requestedBy: "test",
+    }, audit);
+    const { destinationLinks } = result.data as { destinationLinks: Array<{ href: string; label: string }> };
+    const recorded = destinationLinks.find(link => link.label === "View recorded change");
+    expect(recorded).toBeDefined();
+    const changeId = new URL(recorded!.href, "https://jait.test").searchParams.get("changeId");
+    const app = await createServer(testConfig, { db, sqlite, userService, sessionService, audit });
+    const forUser = async (id: string) => ({ authorization: `Bearer ${await signAuthToken({ id, username: "tester" }, testConfig.jwtSecret)}` });
+    const url = `/api/sessions/${session.id}/changes/${changeId}`;
+    const response = await app.inject({ url, headers: await forUser(owner.id) });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ change: { tool: "settings.change-test", timestamp: expect.any(String), fields: ["signature"] } });
+    expect((await app.inject({ url, headers: await forUser(other.id) })).statusCode).toBe(404);
+    expect((await app.inject({ url })).statusCode).toBe(401);
     await app.close();
   });
 

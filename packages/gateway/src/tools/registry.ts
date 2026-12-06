@@ -24,7 +24,7 @@ import type { PluginDescriptor, PluginToolDeclaration } from "../plugins/contrac
 import type { AuditWriter } from "../services/audit.js";
 import { uuidv7 } from "../db/uuidv7.js";
 import { validateToolInput } from "./validate.js";
-import { getToolPageId, jaitPageLink } from "@jait/shared";
+import { getToolPageId, jaitDestinationLink, jaitPageLink } from "@jait/shared";
 
 /** Summary of a tool for the settings UI and discovery endpoints */
 export interface ToolInfo {
@@ -550,17 +550,28 @@ export class ToolRegistry {
         if (!Array.isArray(data.pageLinks)) result.data = { ...data, pageLinks: [jaitPageLink(pageId)] };
       }
 
-      // Log result
-      audit?.write({
+      const data = result.data as Record<string, unknown> | undefined;
+      const changeFields = result.ok && tool.source === "builtin" && Array.isArray(data?.destinationLinks)
+        ? result.changeFields?.filter(field => /^[a-z][a-zA-Z0-9_]{0,63}$/.test(field)).slice(0, 40)
+        : undefined;
+      delete result.changeFields;
+      // Record the change separately from the live item's destination. The history
+      // endpoint returns only the summary, never the recorded inputs or outputs.
+      const changeId = audit?.write({
         sessionId: context.sessionId,
         actionId: uuidv7(), // separate audit entry for completion
         actionType: "tool.result",
         toolName: name,
         inputs: input,
         outputs: result.data,
+        ...(changeFields?.length ? { sideEffects: { kind: "jait-change", fields: changeFields } } : {}),
         status: result.ok ? "completed" : "failed",
         parentActionId: actionId,
       });
+      if (changeId && changeFields?.length && Array.isArray(data?.destinationLinks)) {
+        const history = jaitDestinationLink("chat.change", { sessionId: context.sessionId, changeId }, "View recorded change");
+        if (history) result.data = { ...data, destinationLinks: [...data.destinationLinks, history] };
+      }
 
       return result;
     } catch (err) {

@@ -13,6 +13,13 @@ Public project documentation for Jait lives primarily in the repository root and
 - [CONTRIBUTING.md](../CONTRIBUTING.md)
 - [SECURITY.md](../SECURITY.md)
 
+## Working on Jait
+
+- [System Map](map/AGENTS.md) — find the owning code and downstream effects by task
+- [Tracked terminal commands](terminal-execution.md) — initial wait, deadline, inspection, and cancellation
+- [Public releases](releasing.md) — automated version bump and publishing
+- [Verified local deployment](local-deployment.md) — verification, activation, and rollback
+
 ## Why So Small
 
 This directory intentionally stays minimal.

@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 test.use({ screenshot: 'off' })
+const shotsDir = path.resolve(__dirname, '../../.jait/shots')
 
 const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aPt0AAAAASUVORK5CYII='
 const html = `<meta http-equiv="refresh" content="0;url=https://tracker.example.test/redirect"><base href="https://tracker.example.test"><script>parent.emailCompromised=true</script><form action="https://tracker.example.test/form"><input name="password"></form><iframe src="https://tracker.example.test/frame"></iframe><style>@import url('https://tracker.example.test/style');</style><table style="border-collapse:collapse;width:900px;min-width:900px;font-family:Arial"><tr><td>averylongunbrokentextaverylongunbrokentextaverylongunbrokentextaverylongunbrokentext</td></tr><tr><td style="background:#2563eb;color:white;padding:22px"><h1>Welcome aboard</h1></td></tr><tr><td style="padding:20px"><p>This email keeps its <b>formatting</b> inside chat.</p><img alt="Embedded logo" width="40" height="40" src="${pixel}"><img alt="External banner" src="https://tracker.example.test/banner.png"><img alt="Private host" src="http://127.0.0.1:9999/private"><a href="javascript:parent.emailCompromised=true">Unsafe link</a><a href="https://example.com">Read more</a></td></tr></table>`
@@ -30,6 +31,7 @@ for (const width of [390, 1280]) {
     await page.route('**/api/**', async route => {
       const url = new URL(route.request().url())
       const method = route.request().method()
+      if (url.pathname === '/api/sessions/fixture-chat/changes/fixture-change') return route.fulfill({ json: { change: { tool: 'settings.update', timestamp: '2026-10-16T12:00:00Z', fields: ['signature'] } } })
       if (url.pathname === '/api/email/accounts' && method === 'GET') return route.fulfill({ json: { accounts } })
       if (url.pathname === '/api/email/config') return route.fulfill({ json: { providers: { gmail: true, outlook: true } } })
       if (url.pathname.startsWith('/api/email/accounts/') && method === 'PATCH') {
@@ -57,8 +59,9 @@ for (const width of [390, 1280]) {
     await page.getByRole('combobox', { name: 'Email account' }).click()
     await page.getByRole('option', { name: 'work@example.test' }).click()
     await expect(page.getByRole('button', { name: /Work inbox/ })).toBeVisible()
-    await page.getByRole('button', { name: 'Accounts & signatures', exact: true }).click()
-    const manager = page.getByRole('dialog', { name: 'Email accounts & signatures' })
+    await page.getByRole('link', { name: 'Email settings', exact: true }).click()
+    await expect(page).toHaveURL(/\/settings\?tab=email$/)
+    const manager = page.getByRole('region', { name: 'Email accounts & signatures' })
     await expect(manager.getByText('personal@example.test', { exact: true })).toBeVisible()
     const editor = manager.getByRole('region', { name: 'Settings for work@example.test' })
     await editor.getByLabel('Signature for work@example.test').fill('Alice\nUpdated work signature')
@@ -68,7 +71,8 @@ for (const width of [390, 1280]) {
     await manager.getByRole('button', { name: 'Connect another provider' }).click()
     await expect(manager.getByRole('button', { name: 'Verify and add account' })).toBeVisible()
     await expect(manager.getByText('Automatic setup sends only the email domain', { exact: false })).toBeVisible()
-    await page.keyboard.press('Escape')
+    await page.goto('/src/e2e-fixtures/email-workspace.html?accountId=work')
+    await expect(page.getByRole('button', { name: /Work inbox/ })).toBeVisible()
     await page.getByRole('button', { name: 'Compose', exact: true }).click()
     const compose = page.getByRole('dialog', { name: 'New message', exact: true })
     await expect(compose.getByRole('combobox', { name: 'From account' })).toContainText('work@example.test')
@@ -80,6 +84,28 @@ for (const width of [390, 1280]) {
     await compose.getByRole('button', { name: 'Send', exact: true }).click()
     await expect.poll(() => sent).toMatchObject({ accountId: 'work', includeSignature: false, body: 'Draft body' })
     await expect(compose).not.toBeVisible()
+
+    await page.goto('/src/e2e-fixtures/email-workspace.html?preview=change')
+    const destination = page.getByRole('link', { name: 'View updated signature' })
+    await expect(destination).toHaveAttribute('href', '/settings?tab=email&section=signature&accountId=work')
+    await page.getByRole('link', { name: 'View recorded change' }).click()
+    const record = page.getByRole('dialog', { name: 'Recorded change' })
+    await expect(record.getByText('signature', { exact: true })).toBeVisible()
+    if (width === 1280) {
+      await page.screenshot({ path: path.join(shotsDir, 'email-recorded-change.png') })
+    }
+    await record.getByRole('button', { name: 'Close' }).click()
+    await expect(record).not.toBeVisible()
+    await expect(page).toHaveURL(/\/chat\?sessionId=fixture-chat$/)
+    await destination.click()
+    const linkedSignature = page.getByLabel('Signature for work@example.test')
+    await expect(linkedSignature).toBeFocused()
+    await expect(linkedSignature).toHaveValue('Alice\nUpdated work signature')
+    await page.goto('/src/e2e-fixtures/email-workspace.html?preview=settings&accountId=work')
+    await expect(linkedSignature).toBeFocused()
+    if (width === 1280) {
+      await page.screenshot({ path: path.join(shotsDir, 'email-signature-settings.png') })
+    }
 
     await page.goto('/src/e2e-fixtures/email-workspace.html?preview=chat')
     const preview = page.getByRole('article', { name: 'Email preview' })

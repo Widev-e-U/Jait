@@ -156,9 +156,16 @@ impl AcpTerminalPool {
         };
         tokio::spawn(async move {
             let _permit = permit;
-            let mut builder = Command::new(&options.command);
+            let scope_key = crate::providers::provider_isolation::unique_scope_key("acp-term");
+            let spawn_spec = crate::providers::provider_isolation::resolve_agent_spawn_spec(
+                &options.command,
+                &options.args,
+                &scope_key,
+                crate::providers::provider_isolation::AgentIsolationKind::Terminal,
+            );
+            let mut builder = Command::new(&spawn_spec.command);
             builder
-                .args(&options.args)
+                .args(&spawn_spec.args)
                 .envs(&options.env)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -204,12 +211,20 @@ impl AcpTerminalPool {
                     request=requests.recv(),if owner=>{
                         match child.try_wait() {
                             Ok(Some(status))=>break Ok(status),
-                            Ok(None)=>if request.is_some(){terminate(&mut child)}else{owner=false;let _=child.start_kill();},
+                            Ok(None)=>if request.is_some(){
+                                crate::providers::provider_isolation::stop_agent_scope(spawn_spec.scope_unit.as_deref());
+                                terminate(&mut child)
+                            }else{
+                                owner=false;
+                                crate::providers::provider_isolation::stop_agent_scope(spawn_spec.scope_unit.as_deref());
+                                let _=child.start_kill();
+                            },
                             Err(e)=>break Err(e),
                         }
                     }
                 }
             };
+            crate::providers::provider_isolation::stop_agent_scope(spawn_spec.scope_unit.as_deref());
             let status = match result {
                 Ok(status) => exit_status(status),
                 Err(e) => {

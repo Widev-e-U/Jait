@@ -1,3 +1,6 @@
+import { jaitDestinationHref } from '@jait/shared'
+import { useJaitDestination } from '@/hooks/useJaitDestination'
+import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -121,6 +124,16 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
   const chatMessages = activeChatSessionId ? sessionChat.messages : legacyMessages
   const latestAssistant = [...chatMessages].reverse().find((message) => message.role === 'assistant' && message.content.trim())
   const activeChatStatus = activeChatSessionId ? (sessionChat.isLoading ? 'running' : 'idle') : chatStatus ?? agentThreads.find((thread) => thread.id === activeChatThreadId)?.status ?? null
+
+  const linkedAgentId = useJaitDestination('agents.profile')?.agentId
+  useEffect(() => {
+    if (!linkedAgentId) return
+    setCreating(null)
+    setConversationThreadId(null)
+    setChatFullscreen(false)
+    setSelectedId(linkedAgentId)
+    setTab('profile')
+  }, [linkedAgentId])
 
   useEffect(() => {
     if (typeof window !== 'undefined') window.sessionStorage.setItem(AGENT_VIEW_KEY, JSON.stringify({ id: selectedId, tab }))
@@ -436,6 +449,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
     <div className="relative flex min-h-0 flex-1">
     <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${current && !chatFullscreen ? "sm:mr-[min(560px,50%)]" : ""}`}>
       <div className="flex min-h-0 flex-1 flex-col">
+        {!loading && selectedId && linkedAgentId === selectedId && !selected && <p role="status" className="p-4 text-sm text-muted-foreground">This agent profile is unavailable.</p>}
         {loading && <p className="mt-8 text-center text-sm text-muted-foreground">Loading agents…</p>}
         {!loading && agents.length === 0 && <p className="mt-12 text-center text-sm text-muted-foreground">Create an agent to start a conversation or schedule work.</p>}
         <div className="flex min-h-0 min-w-0 flex-1">
@@ -450,6 +464,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
       <div className="shrink-0 border-b px-3 py-2">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2"><Button variant="ghost" size="sm" onClick={() => { setChatFullscreen(false); setCreating(null); setSelectedId(null); setConversationThreadId(null) }}><ArrowLeft className="mr-1 h-4 w-4" /> All agents</Button><div className="flex items-center gap-1">{selected && tab === 'chat' && <TooltipHint content={chatFullscreen ? 'Exit full screen' : 'Full screen chat'}><Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setChatFullscreen((value) => !value)} aria-label={chatFullscreen ? 'Exit full screen' : 'Full screen chat'}>{chatFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}</Button></TooltipHint>}{selected && <Button variant="ghost" size="icon" className="h-8 w-8" disabled={busy} onClick={() => { setDeleteName(''); setDeleteOpen(true) }} aria-label="Delete agent"><Trash2 className="h-4 w-4" /></Button>}</div></div>
         <div className="mx-auto mt-1 flex max-w-5xl items-center gap-2"><AgentAvatar avatar={current.avatar} running={activeChatStatus === 'running'} className="h-8 w-8" /><div className="min-w-0"><h2 className="truncate text-base font-semibold">{creating ? 'Create agent' : current.name}</h2><p className="truncate text-sm text-muted-foreground">{creating ? 'Set up your agent' : current.persona || 'Ask about their work or assign a task'}</p></div></div>
+        {!creating && <div className="mx-auto flex max-w-5xl justify-end"><CopyDestinationLink href={jaitDestinationHref('agents.profile', { agentId: current.id })} label="Copy agent profile link" /></div>}
       </div>
       {creating ? <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6"><div className="mx-auto max-w-2xl space-y-5">
         <label className="block text-sm font-medium">Name<input value={current.name} onChange={(event) => change({ name: event.target.value })} placeholder="Research assistant" className="mt-1 w-full rounded-md border bg-background px-3 py-2" /></label>

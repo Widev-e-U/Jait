@@ -3,8 +3,9 @@
  */
 import { and, eq, desc, not, sql, isNull } from "drizzle-orm";
 import { isSessionUnread } from "@jait/shared";
+import type { RuntimeMode } from "@jait/shared/types";
 import type { JaitDB } from "../db/connection.js";
-import { messageContextMetadata, messages, sessions } from "../db/schema.js";
+import { messageContextMetadata, messages, sessions, sessionState } from "../db/schema.js";
 import { uuidv7 } from "../db/uuidv7.js";
 
 export interface CreateSessionParams {
@@ -13,6 +14,7 @@ export interface CreateSessionParams {
   name?: string;
   projectPath?: string;
   metadata?: Record<string, unknown>;
+  runtimeMode?: RuntimeMode;
 }
 
 export interface SessionForkLiveSnapshot {
@@ -48,18 +50,28 @@ export class SessionService {
     const id = uuidv7();
     const now = new Date().toISOString();
 
-    this.db.insert(sessions).values({
-      id,
-      userId: params.userId ?? null,
-      projectId: params.projectId ?? null,
-      name: params.name ?? "New Chat",
-      projectPath: params.projectPath ?? null,
-      createdAt: now,
-      lastActiveAt: now,
-      viewedAt: now,
-      status: "active",
-      metadata: params.metadata ? JSON.stringify(params.metadata) : null,
-    }).run();
+    this.db.transaction((tx) => {
+      tx.insert(sessions).values({
+        id,
+        userId: params.userId ?? null,
+        projectId: params.projectId ?? null,
+        name: params.name ?? "New Chat",
+        projectPath: params.projectPath ?? null,
+        createdAt: now,
+        lastActiveAt: now,
+        viewedAt: now,
+        status: "active",
+        metadata: params.metadata ? JSON.stringify(params.metadata) : null,
+      }).run();
+      if (params.runtimeMode) {
+        tx.insert(sessionState).values({
+          sessionId: id,
+          key: "chat.providerRuntimeMode",
+          value: JSON.stringify(params.runtimeMode),
+          updatedAt: now,
+        }).run();
+      }
+    });
 
     return this.getById(id)!;
   }

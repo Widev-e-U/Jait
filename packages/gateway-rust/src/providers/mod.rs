@@ -11,6 +11,7 @@ pub mod opencode_credentials;
 pub mod snapshot;
 
 pub mod provider_auth;
+pub mod provider_isolation;
 
 pub mod pi_mcp_provision;
 

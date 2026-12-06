@@ -1772,10 +1772,15 @@ fn one_time_permission_outcome(request: &AcpPermissionRequest, approved: bool) -
     }
 }
 
+use crate::providers::provider_isolation::{
+    AgentIsolationKind, resolve_agent_spawn_spec, stop_agent_scope, unique_scope_key,
+};
+
 /// A live ACP child process plus its request plumbing.
 pub struct AcpTransport {
     provider_type: String,
     child: Child,
+    scope_unit: Option<String>,
     writer: AcpWriter,
     pending: Pending,
     closed: watch::Sender<bool>,
@@ -1790,6 +1795,7 @@ pub struct AcpTransport {
 
 impl Drop for AcpTransport {
     fn drop(&mut self) {
+        stop_agent_scope(self.scope_unit.as_deref());
         self._reader.abort();
         self._stderr.abort();
         // The reader no longer runs its normal EOF cleanup after abort. Close
@@ -1888,9 +1894,16 @@ impl AcpTransport {
         cwd: &str,
         env: &BTreeMap<String, String>,
     ) -> Result<(Self, mpsc::Receiver<AcpEvent>, CancelToken), TransportError> {
-        let mut command = Command::new(&config.command);
+        let scope_key = unique_scope_key(&config.provider_type);
+        let spawn_spec = resolve_agent_spawn_spec(
+            &config.command,
+            &config.args,
+            &scope_key,
+            AgentIsolationKind::Agent,
+        );
+        let mut command = Command::new(&spawn_spec.command);
         command
-            .args(&config.args)
+            .args(&spawn_spec.args)
             .current_dir(cwd)
             .env_clear()
             .envs(env)
@@ -1898,6 +1911,17 @@ impl AcpTransport {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        // `systemd-run --user` needs the user bus env vars even when the
+        // caller passed a minimal environment map.
+        if spawn_spec.scope_unit.is_some() {
+            for key in ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] {
+                if !env.contains_key(key) {
+                    if let Ok(value) = std::env::var(key) {
+                        command.env(key, value);
+                    }
+                }
+            }
+        }
         // Own process group, so shutdown can reach descendants the agent spawned.
         #[cfg(unix)]
         command.process_group(0);
@@ -2092,6 +2116,7 @@ impl AcpTransport {
             Self {
                 provider_type: config.provider_type.clone(),
                 child,
+                scope_unit: spawn_spec.scope_unit,
                 writer,
                 pending,
                 closed,
@@ -2209,6 +2234,7 @@ impl AcpTransport {
     /// Terminate the child; bounded so a wedged agent cannot hang shutdown.
     pub async fn shutdown(&mut self) {
         self.cancel.cancel();
+        stop_agent_scope(self.scope_unit.as_deref());
         // `id()` is `None` once the child is reaped, so the group id cannot have been
         // reused: an unreaped child (even a zombie) keeps its pid, and with it the pgid.
         #[cfg(unix)]

@@ -1,3 +1,5 @@
+import { useJaitDestination } from '@/hooks/useJaitDestination'
+import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useState, useEffect, useCallback } from 'react'
 import { Button } from '../ui/button'
@@ -28,6 +30,32 @@ export function JobsPage() {
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [editingJob, setEditingJob] = useState<ScheduledJob | null>(null)
   const [historyJob, setHistoryJob] = useState<ScheduledJob | null>(null)
+
+  const linkedJobId = useJaitDestination('jobs.job')?.jobId
+  const linkedRunId = useJaitDestination('jobs.run')?.runId
+  const [, setJobParam] = useUrlSearchState('jobs', 'jobId')
+  const [, setRunParam] = useUrlSearchState('jobs', 'runId')
+  const [linkedJob, setLinkedJob] = useState<{ id: string; job: ScheduledJob | null } | null>(null)
+  const resolvedJob = linkedJob && linkedJob.id === linkedJobId ? linkedJob.job : null
+
+  useEffect(() => {
+    if (!linkedJobId) {
+      setLinkedJob(null)
+      return
+    }
+    let active = true
+    void api.getJob(linkedJobId).then(job => {
+      if (active) setLinkedJob({ id: linkedJobId, job })
+    }).catch(() => {
+      if (active) setLinkedJob({ id: linkedJobId, job: null })
+    })
+    return () => { active = false }
+  }, [linkedJobId, linkedRunId])
+
+  function clearDestination() {
+    setJobParam('')
+    setRunParam('')
+  }
 
   const loadJobs = useCallback(async (targetPage: number, targetSize: number) => {
     setIsLoading(true)
@@ -261,22 +289,28 @@ export function JobsPage() {
         </div>
       </div>
 
+      {linkedJobId && linkedJob?.id === linkedJobId && !resolvedJob && <p role="status" className="p-4 text-sm text-muted-foreground">This scheduled job is unavailable.</p>}
       {/* Dialogs */}
       <CreateJobDialog
-        isOpen={isCreateOpen || !!editingJob}
+        isOpen={isCreateOpen || !!editingJob || (!!resolvedJob && !linkedRunId)}
         onClose={() => {
           setIsCreateOpen(false)
           setEditingJob(null)
+          if (resolvedJob && !linkedRunId) clearDestination()
         }}
         onCreated={handleCreated}
-        editJob={editingJob}
+        editJob={editingJob ?? (!linkedRunId ? resolvedJob : null)}
         onUpdated={handleUpdated}
       />
 
       <JobHistoryDialog
-        job={historyJob}
-        isOpen={!!historyJob}
-        onClose={() => setHistoryJob(null)}
+        job={historyJob ?? (linkedRunId ? resolvedJob : null)}
+        runId={historyJob ? undefined : linkedRunId}
+        isOpen={!!historyJob || (!!resolvedJob && !!linkedRunId)}
+        onClose={() => {
+          setHistoryJob(null)
+          if (linkedRunId) clearDestination()
+        }}
       />
     </div>
   )

@@ -194,11 +194,15 @@ export class MessengerStore {
       client.on(sdk.RoomEvent.Receipt, (_event, room) => {
         if (this.client !== client) return
         this.refresh()
-        for (const id of this.notifiedEvents.get(room.roomId) ?? []) {
+        const notified = this.notifiedEvents.get(room.roomId)
+        for (const id of notified ?? []) {
           if (room.hasUserReadEvent(this.session!.userId, id)) {
-            void revokeSystemNotification('matrix:' + id)
-            this.notifiedEvents.get(room.roomId)?.delete(id)
+            notified?.delete(id)
           }
+        }
+        if (notified && notified.size === 0) {
+          this.notifiedEvents.delete(room.roomId)
+          void revokeSystemNotification('matrix-room:' + room.roomId)
         }
       })
       client.on(sdk.RoomEvent.AccountData, (_event, room) => {
@@ -373,9 +377,12 @@ export class MessengerStore {
       const ids = this.notifiedEvents.get(roomId)
       for (const id of ids ?? []) {
         if (!eventId || id === eventId || room.hasUserReadEvent(this.session!.userId, id)) {
-          void revokeSystemNotification('matrix:' + id)
           ids?.delete(id)
         }
+      }
+      if (ids && ids.size === 0) {
+        this.notifiedEvents.delete(roomId)
+        void revokeSystemNotification('matrix-room:' + roomId)
       }
       this.refresh()
     })
@@ -418,7 +425,8 @@ export class MessengerStore {
     if (this.visibleRoom === room.roomId && document.visibilityState === 'visible' && document.hasFocus()) return
     await triggerSystemNotification({
       ...(iconUrl ? { iconUrl } : {}),
-      id: 'matrix:' + id, title: !isGroup && sender ? sender : room.name, body: isGroup && sender ? `${sender}: New message` : 'New message',
+      id: 'matrix:' + id, replaceId: 'matrix-room:' + room.roomId,
+      title: !isGroup && sender ? sender : room.name, body: isGroup && sender ? `${sender}: New message` : 'New message',
       independentOfAttention: true,
       link: '/messenger?roomId=' + encodeURIComponent(room.roomId),
       markReadLink: messengerReadLink(room.roomId, id, this.session!.userId, this.session!.homeserver),
@@ -661,7 +669,7 @@ export class MessengerStore {
     this.readOperations.clear()
     this.unreadOverrides.clear()
     this.automaticReadPaused.clear()
-    for (const ids of this.notifiedEvents.values()) for (const id of ids) void revokeSystemNotification('matrix:' + id)
+    for (const roomId of this.notifiedEvents.keys()) void revokeSystemNotification('matrix-room:' + roomId)
     this.notifiedEvents.clear()
     this.clearTyping()
     this.update({ typing: [], status: 'disconnected', session: null, rooms: [], messages: [], selectedRoomId: null, error: null, notifications: false, assistantAccess: false })

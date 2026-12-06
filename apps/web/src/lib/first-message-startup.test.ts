@@ -8,15 +8,15 @@ describe('first-message startup', () => {
     const end = source.indexOf('/** Submit to an automation thread', start)
     const handleSubmit = source.slice(start, end)
 
-    expect(handleSubmit).not.toContain('const session = await createSession(undefined)')
-    expect(handleSubmit).toContain('sessionIdPromise')
+    expect(handleSubmit).toContain('createSession: sid ? undefined : async (beforeActivate) =>')
+    expect(handleSubmit).toContain('createSession(undefined, undefined, { beforeActivate })')
 
     const chatSource = readFileSync(new URL('../hooks/useChat.ts', import.meta.url), 'utf8')
     const sendStart = chatSource.indexOf('const sendMessage = useCallback(async')
     const sendEnd = chatSource.indexOf('// --- Message queue', sendStart)
     const sendMessage = chatSource.slice(sendStart, sendEnd)
     expect(sendMessage.indexOf('setState(prev => {')).toBeLessThan(
-      sendMessage.indexOf('await options.sessionIdPromise'),
+      sendMessage.indexOf('await options.createSession'),
     )
   })
 

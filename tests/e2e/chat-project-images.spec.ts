@@ -16,13 +16,18 @@ test('persisted image cards load with their owning chat and refetch on chat chan
   await page.route('**/src/main.tsx', route => route.fulfill({ contentType: 'text/javascript', body: '' }))
   await page.goto('/', { waitUntil: 'domcontentloaded' })
   await page.evaluate(() => import('/src/e2e-fixtures/chat-project-images.tsx'))
+  await expect(page.getByTestId('file.stat').getByText(/Inspected new-chat-first-send/)).toBeVisible()
+  await expect(page.getByTestId('file.stat').locator('img')).toHaveCount(0)
   for (const tool of ['image.view', 'browser.screenshot']) {
     const image = page.getByTestId(tool).locator('img')
     await expect(image).toBeVisible()
     await expect.poll(() => image.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(1)
   }
   expect(requests).toHaveLength(2)
-  expect(requests.every(r => r.path === '.jait/shots/provider-selector-390.png' && r.sessionId === 'image-chat')).toBe(true)
+  expect(requests).toEqual(expect.arrayContaining([
+    { path: '.jait/artifacts/new-chat-first-send.gif', sessionId: 'image-chat' },
+    { path: '.jait/shots/provider-selector-390.png', sessionId: 'image-chat' },
+  ]))
   await page.getByRole('button', { name: 'Switch chat' }).click()
   await expect.poll(() => requests.filter(r => r.sessionId === 'second-chat').length).toBe(2)
   for (const tool of ['image.view', 'browser.screenshot']) {

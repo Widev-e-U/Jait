@@ -21,6 +21,7 @@ import {
   scrollAnchorDelta,
   shouldLoadOlderMessages,
   shouldShowPreviousMessagePreview,
+  shouldSuppressVirtualScrollAdjustment,
   unwrapConversationChildKey,
 } from './conversation'
 
@@ -410,6 +411,49 @@ describe('computeNewTurnTailPadding', () => {
       messageStart: 4_000,
       totalSize: 5_200,
     })).toBe(0)
+  })
+})
+
+describe('shouldSuppressVirtualScrollAdjustment', () => {
+  it('suppresses per-row scroll adjustments while pinned to the bottom', () => {
+    expect(shouldSuppressVirtualScrollAdjustment({
+      stickToBottom: true,
+      detached: false,
+      suppressAutoScroll: false,
+      hasTopAnchor: false,
+      toolCardAnchoring: false,
+    })).toBe(true)
+  })
+
+  it('keeps native scroll adjustments when detached, top-anchored, click-suppressed, or tool-card anchoring', () => {
+    expect(shouldSuppressVirtualScrollAdjustment({
+      stickToBottom: false,
+      detached: true,
+      suppressAutoScroll: false,
+      hasTopAnchor: false,
+      toolCardAnchoring: false,
+    })).toBe(false)
+    expect(shouldSuppressVirtualScrollAdjustment({
+      stickToBottom: true,
+      detached: false,
+      suppressAutoScroll: true,
+      hasTopAnchor: false,
+      toolCardAnchoring: false,
+    })).toBe(false)
+    expect(shouldSuppressVirtualScrollAdjustment({
+      stickToBottom: true,
+      detached: false,
+      suppressAutoScroll: false,
+      hasTopAnchor: true,
+      toolCardAnchoring: false,
+    })).toBe(false)
+    expect(shouldSuppressVirtualScrollAdjustment({
+      stickToBottom: true,
+      detached: false,
+      suppressAutoScroll: false,
+      hasTopAnchor: false,
+      toolCardAnchoring: true,
+    })).toBe(false)
   })
 })
 

@@ -1,0 +1,18 @@
+# Jait System Map
+
+Start with the behavior you want to change. Each page links to the owning code or guide and lists the first places to check for downstream effects.
+
+| If you are changing… | Open |
+| --- | --- |
+| Sending, queuing, streaming, or reconnecting a chat | [Chat turns](chat-sessions-threads.md#chat-turns) |
+| Chat history, session state, search, or traces | [Sessions and history](chat-sessions-threads.md#sessions-and-history) |
+| Starting, routing, stopping, or recovering an execution worker | [Execution threads](chat-sessions-threads.md#execution-threads) |
+| A tool name, schema, registration, or how a provider sees it | [Tool discovery and dispatch](tools-consent-execution.md#tool-discovery-and-dispatch) |
+| Approval or execution authority | [Consent](tools-consent-execution.md#consent) |
+| Terminal initial wait, timeouts, inspection, or cancellation | [Tracked terminal commands](tools-consent-execution.md#tracked-terminal-commands) |
+| A version bump, public publishing, or local gateway activation | [Public releases](release-deployment-rust.md#public-releases) or [Local deployment](release-deployment-rust.md#local-deployment) |
+| Rust gateway parity, resource limits, or cutover readiness | [Rust gateway migration](release-deployment-rust.md#rust-gateway-migration) |
+
+A chat is backed by a session. An execution thread is a worker run. Persistent personas and teams are managed under Agents. The TypeScript gateway serves production.
+
+When ownership moves, update the affected route here and follow it from [the repository entry](../../AGENTS.md) to the current source, guide, or verification check.

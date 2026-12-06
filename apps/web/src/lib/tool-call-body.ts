@@ -334,6 +334,9 @@ export function getToolImagePath(
   resultMessage?: string | null,
 ): string | null {
   const normalizedTool = normalizeToolName(tool)
+  // Metadata checks echo the image path without producing a preview.
+  if (normalizedTool === 'file.stat') return null
+
   const normalizedArgs = normalizeToolArgs(normalizedTool, args, resultData)
   const nested = getInvocationObject(args, resultData)
 

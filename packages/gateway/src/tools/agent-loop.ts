@@ -332,11 +332,13 @@ export function formatConnectionError(
 
   const where = `${llm.backend ?? "the model backend"} at ${llm.openaiBaseUrl}`;
   // Self-hosted backends are the ones the user can actually start again.
-  const selfHosted = llm.backend === "omniroute" || llm.backend === "ollama";
+  const selfHosted = llm.backend === "omniroute" || llm.backend === "ollama" || llm.backend === "vllm";
   const hint = selfHosted
     ? llm.backend === "omniroute"
       ? "Start the OmniRoute router, or correct OMNIROUTE_BASE_URL in Settings → API keys. The \"Test connection\" button there checks it."
-      : "Start Ollama, or correct OLLAMA_URL in Settings → API keys."
+      : llm.backend === "vllm"
+        ? "Start the vLLM server, or check its base URL in Settings → API keys."
+        : "Start Ollama, or correct OLLAMA_URL in Settings → API keys."
     : "Check your network connection and the configured base URL.";
 
   if (isTimeout) return `No response from ${where} in time. ${hint}`;

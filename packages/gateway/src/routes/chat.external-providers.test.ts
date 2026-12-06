@@ -98,6 +98,11 @@ describe("getExternalFileMutationPath", () => {
 });
 
 describe("normalizeProviderSessionError", () => {
+  it("preserves the reset time of an Antigravity quota error", () => {
+    const error = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m25s.";
+    expect(normalizeProviderSessionError(error)).toBe(error);
+  });
+
   it("keeps auth and provider limit errors stable as authentication required", () => {
     expect(normalizeProviderSessionError("Usage limit reached for this provider")).toBe("Authentication required");
     expect(normalizeProviderSessionError("Please log in before continuing")).toBe("Authentication required");

@@ -37,6 +37,14 @@ describe("explicit Jait links", () => {
     expect((await jaitLinkTool.execute({ href: "/jobs", label: "Jobs", search: "test" }, context)).ok).toBe(false);
     expect((await jaitLinkTool.execute({ href: "/emails", label: "Mail", search: "a".repeat(4096) }, context)).ok).toBe(false);
   });
+  it("builds an exact link from a catalog destination and rejects extra parameters", async () => {
+    const input = { destination: "email.signature", parameters: { accountId: "work & home" }, label: "View signature" };
+    await expect(jaitLinkTool.execute(input, context)).resolves.toMatchObject({
+      ok: true, data: { href: "/settings?tab=email&section=signature&accountId=work+%26+home" },
+    });
+    await expect(jaitLinkTool.execute({ ...input, parameters: { accountId: "work", tab: "general" } }, context)).resolves.toMatchObject({ ok: false });
+  });
+
   it("publishes supported search parameters through the catalog and MCP schema", async () => {
     const registry = new ToolRegistry();
     registry.register(jaitLinkTool);

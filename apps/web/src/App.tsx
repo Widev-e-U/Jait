@@ -356,7 +356,7 @@ function App() {
   const setManagerProvider = useCallback((provider: ProviderId) => {
     setProviderSelection((current) => updateModeProviderSelection(current, 'manager', provider))
   }, [])
-  const [chatProviderRuntimeMode, setChatProviderRuntimeMode] = useState<RuntimeMode>('supervised')
+  const [draftRuntimeMode, setDraftRuntimeMode] = useState<RuntimeMode>('supervised')
   const [chatReasoningEffort, setChatReasoningEffort] = useState<SessionReasoningEffort | null>(null)
   const [managerProviderRuntimeMode, setManagerProviderRuntimeMode] = useState<RuntimeMode>('supervised')
   const [managerReasoningEffort, setManagerReasoningEffort] = useState<SessionReasoningEffort | null>(null)
@@ -367,7 +367,6 @@ function App() {
   const managerCliModel = cliModelsByProvider[managerProvider] ?? null
   const viewMode: ViewMode = currentView === 'threads' || currentView === 'agents' ? 'manager' : 'developer'
   const threadProvider = viewMode === 'manager' ? managerProvider : chatProvider
-  const threadProviderRuntimeMode = viewMode === 'manager' ? managerProviderRuntimeMode : chatProviderRuntimeMode
   const threadCliModel = viewMode === 'manager' ? managerCliModel : cliModel
   const threadReasoningEffort = viewMode === 'manager' ? managerReasoningEffort : chatReasoningEffort
   const [serverHasUsers, setServerHasUsers] = useState<boolean | null>(null)
@@ -632,6 +631,12 @@ function App() {
     token,
     onLoginRequired
   )
+  const [savedProviderRuntimeMode, setSavedProviderRuntimeMode, loadingProviderRuntimeMode, applySavedProviderRuntimeMode] =
+    useBackendState<RuntimeMode>('sessions', activeSessionId, 'chat.providerRuntimeMode', token, { preferFresh: true })
+  const chatProviderRuntimeMode = activeSessionId
+    ? (savedProviderRuntimeMode === 'full-access' ? 'full-access' : 'supervised')
+    : draftRuntimeMode
+  const threadProviderRuntimeMode = viewMode === 'manager' ? managerProviderRuntimeMode : chatProviderRuntimeMode
   // Local read receipts and list mutations must also refresh the badge when the
   // websocket is disconnected; off-page chats are covered by chat events below.
   useEffect(() => { scheduleUnreadChatsRefresh() }, [projects, personalSessions, scheduleUnreadChatsRefresh])
@@ -836,6 +841,7 @@ function App() {
   const {
     messages,
     viewedActivityAt,
+    transcriptKey,
     isLoading,
     isLoadingHistory,
     remainingPrompts,
@@ -1309,9 +1315,6 @@ function App() {
   )
   const [, setSavedChatResponseStyle, loadingChatResponseStyle] = useBackendState<ResponseStyle>('sessions',
     activeSessionId, 'chat.responseStyle', token
-  )
-  const [, setSavedProviderRuntimeMode, loadingProviderRuntimeMode] = useBackendState<RuntimeMode>('sessions',
-    activeSessionId, 'chat.providerRuntimeMode', token
   )
   const [, setSavedChatProvider, loadingChatProvider] = useBackendState<ProviderId>('sessions',
     activeSessionId, 'chat.provider', token
@@ -1859,9 +1862,9 @@ function App() {
         break
       case 'chat.providerRuntimeMode':
         if (value === 'supervised' || value === 'full-access') {
-          setChatProviderRuntimeMode(value)
+          applySavedProviderRuntimeMode(value)
         } else if (value === null) {
-          setChatProviderRuntimeMode('supervised')
+          applySavedProviderRuntimeMode(null)
         }
         break
       case 'chat.provider':
@@ -1922,7 +1925,7 @@ function App() {
         break
       }
     }
-  }, [activeSessionId, token, setTodoList, addChangedFile, setChangedFiles, setMessageQueueState, routePreviewToProject, closeProjectPreview, isMobile, suppressNextUiSync, activeProject?.nodeId, activeProject?.surfaceId, activeProject?.projectRoot],)
+  }, [activeSessionId, token, setTodoList, addChangedFile, setChangedFiles, setMessageQueueState, routePreviewToProject, closeProjectPreview, isMobile, suppressNextUiSync, applySavedProviderRuntimeMode, activeProject?.nodeId, activeProject?.surfaceId, activeProject?.projectRoot],)
 
   // ── Full state hydration from backend (authoritative, pushed on subscribe) ──
   // This is called when the WebSocket delivers the initial full-state push.
@@ -1970,11 +1973,10 @@ function App() {
       setChatResponseStyle('normal')
     }
 
+    // A snapshot without this key leaves the session's REST value in place.
     const cprm = state['chat.providerRuntimeMode']
-    if (cprm === 'supervised' || cprm === 'full-access') {
-      setChatProviderRuntimeMode(cprm)
-    } else {
-      setChatProviderRuntimeMode('supervised')
+    if (cprm === 'supervised' || cprm === 'full-access' || cprm === null) {
+      applySavedProviderRuntimeMode(cprm)
     }
 
     const cp = state['chat.provider']
@@ -2068,7 +2070,7 @@ function App() {
     if (wsEnvelope?.id && wsEnvelope.state && token) {
       primeStateCache('projects', wsEnvelope.id, token, wsEnvelope.state)
     }
-  }, [activeSessionId, token, activeProjectId, setTodoList, setChangedFiles, setMessageQueueState, chatProvider, isLoading, settings?.reasoning_effort, suppressNextUiSync],)
+  }, [activeSessionId, token, activeProjectId, setTodoList, setChangedFiles, setMessageQueueState, chatProvider, isLoading, settings?.reasoning_effort, suppressNextUiSync, applySavedProviderRuntimeMode],)
 
   const loadArchitectureDiagramForProject = useCallback((projectRoot: string, signal?: AbortSignal) => {
     return fetch(`${API_URL}/api/architecture?projectRoot=${encodeURIComponent(projectRoot)}`, {
@@ -2336,12 +2338,10 @@ function App() {
     activeSessionId,
     chatMode,
     chatResponseStyle,
-    chatProviderRuntimeMode,
     consumeSuppressedUiSync,
     loadingChatMode,
     loadingChatResponseStyle,
     loadingChatView,
-    loadingProviderRuntimeMode,
     managerMessageQueues,
     messageQueue,
     sendUIState,
@@ -2350,7 +2350,6 @@ function App() {
     setSavedChatMode,
     setSavedChatResponseStyle,
     setSavedChatView,
-    setSavedProviderRuntimeMode,
     setSavedQueuedMessages,
     setSavedQueuedThreadMessages,
     setSavedTodoList,
@@ -2442,14 +2441,12 @@ function App() {
   }, [])
 
   const handleChatProviderRuntimeModeChange = useCallback((runtimeMode: RuntimeMode) => {
-    setChatProviderRuntimeMode(runtimeMode)
-    if (activeSessionId) {
-      // A server snapshot can leave a suppression flag when its value matches
-      // the composer. Persist explicit selections independently of that flag.
-      suppressNextUiSync('chat.providerRuntimeMode')
-      setSavedProviderRuntimeMode(runtimeMode, { immediate: true })
-      sendUIState('chat.providerRuntimeMode', runtimeMode, activeSessionId)
+    if (!activeSessionId) {
+      setDraftRuntimeMode(runtimeMode)
+      return
     }
+    setSavedProviderRuntimeMode(runtimeMode, { immediate: true })
+    sendUIState('chat.providerRuntimeMode', runtimeMode, activeSessionId)
     if (runtimeMode !== 'supervised' || !activeSessionId) return
 
     // Clear any session bypass saved by the old Approve all control.
@@ -2459,7 +2456,7 @@ function App() {
     }).then((response) => {
       if (!response.ok) throw new Error('Could not clear previous approvals')
     }).catch(() => toast.error('Could not clear previous approvals for this chat.'))
-  }, [activeSessionId, sendUIState, setSavedProviderRuntimeMode, suppressNextUiSync, token])
+  }, [activeSessionId, sendUIState, setSavedProviderRuntimeMode, token])
 
   const handleChatReasoningEffortChange = useCallback((reasoningEffort: SessionReasoningEffort | null) => {
     setChatReasoningEffort(reasoningEffort)
@@ -4085,17 +4082,9 @@ function App() {
     const outboundMode: ChatMode = sendTarget === 'swarm' ? 'swarm' : chatMode
 
     const sid = activeSessionId
-    const sessionIdPromise = sid ? undefined : createSession(undefined).then((session) => session?.id ?? null)
-    if (shouldAutoTitleSession(activeSessionRecord?.name)) {
-      const titleModel = chatProvider === 'jait' ? (cliModel ?? undefined) : undefined
-      if (sid) {
-        void generateSessionTitle(sid, displayContent, titleModel)
-      } else {
-        void sessionIdPromise?.then((createdSessionId) => {
-          if (createdSessionId) void generateSessionTitle(createdSessionId, displayContent, titleModel)
-        })
-      }
-    }
+    const shouldAutoTitle = shouldAutoTitleSession(activeSessionRecord?.name)
+    const titleModel = chatProvider === 'jait' ? (cliModel ?? undefined) : undefined
+    if (sid && shouldAutoTitle) void generateSessionTitle(sid, displayContent, titleModel)
 
     if (isLoading || messageQueue.length > 0) {
       enqueueMessage({
@@ -4121,7 +4110,14 @@ function App() {
       token,
       personaAgentId: sendTarget === 'agent' ? chatPersonaAgentId : undefined,
       sessionId: sid,
-      sessionIdPromise,
+      createSession: sid ? undefined : async (beforeActivate) => {
+        const session = await createSession(undefined, undefined, { beforeActivate, runtimeMode: draftRuntimeMode })
+        if (session) {
+          setDraftRuntimeMode('supervised')
+          if (shouldAutoTitle) void generateSessionTitle(session.id, displayContent, titleModel)
+        }
+        return session?.id ?? null
+      },
       mode: outboundMode,
       provider: chatProvider,
       runtimeMode: chatProviderRuntimeMode,
@@ -4269,8 +4265,9 @@ function App() {
 
   const handleContinueChat = useCallback(
     (options: { token: string | null; sessionId: string | null }) => {
+      if (loadingProviderRuntimeMode || options.sessionId !== activeSessionId) return
       setAllowQueuedMessageAfterInterruptedExit(false)
-      continueChat({
+      return continueChat({
         ...options,
         mode: sendTarget === 'swarm' ? 'swarm' : chatMode,
         provider: chatProvider,
@@ -4279,7 +4276,7 @@ function App() {
         reasoningEffort: chatReasoningEffort,
       })
     },
-    [chatMode, chatProvider, chatProviderRuntimeMode, chatReasoningEffort, cliModel, continueChat, sendTarget],
+    [activeSessionId, chatMode, chatProvider, chatProviderRuntimeMode, chatReasoningEffort, cliModel, continueChat, loadingProviderRuntimeMode, sendTarget],
   )
 
   const handleSendQueuedAfterInterruptedExit = useCallback(() => {
@@ -5809,6 +5806,7 @@ function App() {
                         activeProjectDisplayName={activeProjectDisplayName}
                         activeProjectRoot={activeProjectRoot}
                         activeSessionId={activeSessionId}
+                        transcriptKey={transcriptKey}
                         sessionMetadata={activeSessionRecord?.metadata}
                         availableFilesForMention={availableFilesForMention}
                         availableSkills={availableSkills}
@@ -5878,6 +5876,7 @@ function App() {
                         onCliModelChange={handleCliModelChange}
                         onReasoningEffortChange={handleChatReasoningEffortChange}
                         onContinueChat={handleContinueChat}
+                        waitingForRuntimeMode={loadingProviderRuntimeMode}
                         onDequeueMessage={dequeueMessage}
                         onEditPreviousMessage={handleEditPreviousMessage}
                         onExecutePlan={executePlan}

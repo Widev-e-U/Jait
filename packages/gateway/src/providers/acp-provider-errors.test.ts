@@ -3,6 +3,7 @@ import { AcpProvider } from "./acp-provider.js";
 import type { ProviderEvent } from "./contracts.js";
 
 const capacityError = "Selected model is at capacity. Please try a different model.";
+const quotaError = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h22m25s.";
 const failureMeta = {
   jetbrains: { air: { version: 1, sessionFailure: {
     id: "turn:error", severity: "error", title: capacityError,
@@ -15,6 +16,7 @@ function agentScript(scenario: string): string {
     const readline = require("node:readline");
     const scenario = ${JSON.stringify(scenario)};
     const errorText = ${JSON.stringify(capacityError)};
+    const quotaText = ${JSON.stringify(quotaError)};
     const meta = ${JSON.stringify(failureMeta)};
     const send = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
     readline.createInterface({ input: process.stdin }).on("line", (line) => {
@@ -34,6 +36,19 @@ function agentScript(scenario: string): string {
         } else if (scenario === "quote") {
           update({ sessionUpdate: "agent_message_chunk", messageId: "reply", content: { type: "text", text: errorText } });
         }
+        if (scenario.startsWith("quota")) {
+          const warning = (text) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+          if (scenario === "quota-quote") {
+            warning("The CLI said: ⚠ " + quotaText);
+          } else {
+            warning("⚠ " + quotaText + "\\n\\n");
+            warning("⚠ " + quotaText.replace("25s", "23s"));
+            if (scenario === "quota-no-response") {
+              setTimeout(() => process.exit(1), 1000);
+              return;
+            }
+          }
+        }
         if (scenario === "diagnostic") {
           meta.jetbrains.air.sessionFailure.jaitDiagnostic = { name: "TypeError", code: -32603, method: "turn/start", frames: ["resume (index.js:123:4)", "secret /private/path:1:2"] };
         }
@@ -48,6 +63,39 @@ function agentScript(scenario: string): string {
 }
 
 describe("ACP provider error display", () => {
+  it.each(["quota-end-turn", "quota-no-response"])("reports the first AGY quota warning once (%s)", async (scenario) => {
+    const provider = new AcpProvider({
+      id: "agy-test", providerType: "antigravity-acp", name: "Antigravity", description: "Test",
+      command: process.execPath, args: ["-e", agentScript(scenario)],
+    });
+    const events: ProviderEvent[] = [];
+    const unsubscribe = provider.onEvent((event) => events.push(event));
+    try {
+      const session = await provider.startSession({ threadId: "quota-repro", workingDirectory: process.cwd() });
+      await expect(provider.sendTurn(session.id, "test")).rejects.toThrow(quotaError);
+      await expect.poll(() => provider.hasSession(session.id)).toBe(false);
+      expect(events.filter((event) => event.type === "token").map((event) => event.content).join("")).toBe("Checking now. ");
+      expect(events.filter((event) => event.type === "session.error")).toEqual([{ type: "session.error", sessionId: session.id, error: quotaError }]);
+      expect(events.some((event) => event.type === "turn.completed")).toBe(false);
+      expect(session.status).toBe("error");
+    } finally { unsubscribe(); await provider.dispose(); }
+  });
+
+  it("preserves AGY assistant text quoting the quota warning", async () => {
+    const provider = new AcpProvider({
+      id: "agy-test", providerType: "antigravity-acp", name: "Antigravity", description: "Test",
+      command: process.execPath, args: ["-e", agentScript("quota-quote")],
+    });
+    const events: ProviderEvent[] = [];
+    const unsubscribe = provider.onEvent((event) => events.push(event));
+    try {
+      const session = await provider.startSession({ threadId: "quota-quote", workingDirectory: process.cwd() });
+      await provider.sendTurn(session.id, "test");
+      expect(events.filter((event) => event.type === "token").map((event) => event.content).join("")).toBe(`Checking now. The CLI said: ⚠ ${quotaError}`);
+      expect(events.some((event) => event.type === "turn.completed")).toBe(true);
+    } finally { unsubscribe(); await provider.dispose(); }
+  });
+
   it.each(["legacy", "notification", "result"])("routes %s failure to error instead of assistant text/completion", async (scenario) => {
     const provider = new AcpProvider({ id: "codex", name: "Codex", description: "Test", command: process.execPath, args: ["-e", agentScript(scenario)] });
     const events: ProviderEvent[] = [];

@@ -9,8 +9,10 @@ const original = Array.from({ length: 30 }, (_, index) => ({
   content: `Message ${index}`,
 }))
 
+const idle = new URLSearchParams(location.search).has('idle')
+
 function Harness() {
-  const [messages, setMessages] = useState(original)
+  const [messages, setMessages] = useState(() => idle ? original.slice(-4) : original)
   const [replyGrowth, setReplyGrowth] = useState(0)
   const latestUserId = [...messages].reverse().find(message => message.role === 'user')?.id
   return <>
@@ -18,8 +20,8 @@ function Harness() {
     <button onClick={() => setMessages([...original.slice(0, 10), {
       id: 'edited-message', role: 'user', content: 'Edited message',
     }])}>Edit and send</button>
-    <div style={{ height: 400, display: 'flex' }}>
-      <Conversation className="h-full w-full" messageContents={messages.map(message => message.content)}
+    <div data-test-transcript-host style={{ height: 400, display: 'flex' }}>
+      <Conversation isStreaming={idle ? false : undefined} className="h-full w-full" messageContents={messages.map(message => message.content)}
         messageEstimateInputs={messages} scrollToMessageId={latestUserId}>
         {messages.map((message, index) => <div key={message.id} style={{ height: 160 + (index === messages.length - 1 ? replyGrowth : 0) }}>{message.content}</div>)}
       </Conversation>

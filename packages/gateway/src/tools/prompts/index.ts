@@ -28,6 +28,7 @@ import "./deepseek-prompt.js";
 // ── Public API re-exports ────────────────────────────────────────────
 export {
   promptRegistry,
+  isLocalModelBackend,
   buildSystemPrompt,
   getReminderInstructions,
   loadGlobalJaitInstructions,

@@ -117,6 +117,22 @@ const TOUCH_DETACH_THRESHOLD_PX = 4
 const ESTIMATE_TEXT_LIMIT = 12_000
 export const INITIAL_CONVERSATION_SCROLL_OFFSET = Number.MAX_SAFE_INTEGER
 
+export function shouldSuppressVirtualScrollAdjustment({
+  stickToBottom,
+  detached,
+  suppressAutoScroll,
+  hasTopAnchor,
+  toolCardAnchoring,
+}: {
+  stickToBottom: boolean
+  detached: boolean
+  suppressAutoScroll: boolean
+  hasTopAnchor: boolean
+  toolCardAnchoring: boolean
+}): boolean {
+  return stickToBottom && !detached && !suppressAutoScroll && !hasTopAnchor && !toolCardAnchoring
+}
+
 export function positionConversationAtBottom(
   element: Pick<HTMLElement, 'scrollHeight' | 'scrollTop'>,
 ): void {
@@ -745,6 +761,29 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
   // without needing the (identity-unstable) virtualizer in their deps.
   const virtualizerRef = useRef(virtualizer)
   virtualizerRef.current = virtualizer
+
+  // While pinned to the bottom, the bottom-pinning layout effect owns scrollTop.
+  // Letting TanStack Virtual shift scrollTop for individual upper-row resizes
+  // pulls the viewport away from the end (for example when an upper row shrinks
+  // while a lower row grows by the same amount, leaving totalSize unchanged so
+  // neither committedSize nor the sizer ResizeObserver fires). Leave the hook
+  // unset when detached or top-anchored so native anchoring stays intact.
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange =
+    stickToBottom && topAnchoredMessageId == null
+      ? (item, _delta, instance) => {
+          if (shouldSuppressVirtualScrollAdjustment({
+            stickToBottom: stickToBottomRef.current,
+            detached: detachedRef.current,
+            suppressAutoScroll: suppressAutoScrollRef.current,
+            hasTopAnchor: pendingTopAlignIdRef.current != null || topAnchoredMessageId != null,
+            toolCardAnchoring: Date.now() < toolCardAnchorUntilRef.current,
+          })) {
+            return false
+          }
+          const scrollOffset = instance.scrollOffset ?? 0
+          return item.start + item.size <= scrollOffset && instance.scrollDirection !== 'backward'
+        }
+      : undefined
   const receiptGroupLayout = [...receiptGroups].map(([start, receipts]) => `${start}:${receipts.length}`).join(",")
   useLayoutEffect(() => { virtualizerRef.current.measure() }, [receiptGroupLayout])
 
@@ -1456,8 +1495,9 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
   }, [stickToBottom, loading, topAnchoredMessageId])
 
   // Keep scrollTop pinned to the bottom in the same layout commit that updates
-  // virtual row transforms and sizer height, so a measured row growth never
-  // paints a frame at the old scrollTop before the ResizeObserver catches up.
+  // virtual row transforms, sizer height, or viewport height, so a measured row
+  // growth or composer resize never paints a frame at the old scrollTop before
+  // the ResizeObserver or fallback sync catches up.
   useLayoutEffect(() => {
     if (!initialScrollReady || loading) return
     if (!stickToBottomRef.current || detachedRef.current || suppressAutoScrollRef.current) return
@@ -1468,7 +1508,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
     if (el.scrollHeight - el.scrollTop - el.clientHeight > BOTTOM_SETTLE_EPSILON_PX) {
       positionConversationAtBottom(el)
     }
-  }, [committedSize, initialScrollReady, loading, topAnchoredMessageId])
+  }, [committedSize, conversationViewportHeight, initialScrollReady, loading, topAnchoredMessageId])
 
   // Observe the virtual sizer for immediate stick-to-bottom response
   // when virtualizer recalculates total height.

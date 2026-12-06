@@ -1,3 +1,5 @@
+import { jaitDestinationHref } from '@jait/shared'
+import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
 import { MessageText } from '@/components/ui/message-text'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
@@ -201,6 +203,7 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
         : <span role="img" aria-label="Loading team members" className="h-12 w-12 shrink-0 rounded-full bg-muted" />}
       <div className="min-w-0"><h1 className="truncate font-semibold">{identity?.name ?? 'Team conversation'}</h1>
         <p className="truncate text-xs text-muted-foreground">{identity?.members.map(member => member.name).join(', ')}</p></div>
+      <CopyDestinationLink href={jaitDestinationHref('agents.team', { teamRoom: roomId })} label="Copy team link" />
     </header>}
     {snapshot?.room.goal && <TeamGoalPanel key={roomId} roomId={roomId} goal={snapshot.room.goal} />}
     <div className="relative min-h-0 flex-1">

@@ -1,4 +1,6 @@
-import { useState, useEffect } from 'react'
+import { jaitDestinationHref } from '@jait/shared'
+import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { Button } from '../ui/button'
 import { Badge } from '../ui/badge'
 import { JobsApi, type ScheduledJob, type JobRun } from '@/lib/jobs-api'
@@ -6,36 +8,40 @@ import { X, CheckCircle2, AlertCircle, Loader2, Clock, RefreshCw } from 'lucide-
 
 interface JobHistoryDialogProps {
   job: ScheduledJob | null
+  runId?: string
   isOpen: boolean
   onClose: () => void
 }
 
 const api = new JobsApi()
 
-export function JobHistoryDialog({ job, isOpen, onClose }: JobHistoryDialogProps) {
+export function JobHistoryDialog({ job, runId, isOpen, onClose }: JobHistoryDialogProps) {
   const [runs, setRuns] = useState<JobRun[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const loadRuns = async () => {
-    if (!job) return
+  const jobId = job?.id
+  const request = useRef(0)
+  const loadRuns = useCallback(async () => {
+    if (!jobId) return
+    const generation = ++request.current
     setIsLoading(true)
     setError(null)
     try {
-      const data = await api.getJobRuns(job.id, 50)
-      setRuns(data)
+      const data = runId ? [await api.getJobRun(jobId, runId)] : await api.getJobRuns(jobId, 50)
+      if (generation === request.current) setRuns(data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load history')
+      if (generation === request.current) setError(err instanceof Error ? err.message : 'Failed to load history')
     } finally {
-      setIsLoading(false)
+      if (generation === request.current) setIsLoading(false)
     }
-  }
+  }, [jobId, runId])
 
   useEffect(() => {
-    if (isOpen && job) {
-      loadRuns()
-    }
-  }, [isOpen, job?.id])
+    setRuns([])
+    if (isOpen) void loadRuns()
+    return () => { request.current++ }
+  }, [isOpen, loadRuns])
 
   if (!isOpen || !job) return null
 
@@ -87,7 +93,7 @@ export function JobHistoryDialog({ job, isOpen, onClose }: JobHistoryDialogProps
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b px-4 py-3 sm:p-4">
           <div className="min-w-0">
-            <h2 id="job-history-dialog-title" className="text-lg font-semibold sm:text-xl">Job History</h2>
+            <h2 id="job-history-dialog-title" className="text-lg font-semibold sm:text-xl">{runId ? 'Job Run' : 'Job History'}</h2>
             <p className="text-sm text-muted-foreground">{job.name}</p>
           </div>
           <div className="flex items-center gap-2">
@@ -109,7 +115,7 @@ export function JobHistoryDialog({ job, isOpen, onClose }: JobHistoryDialogProps
             </div>
           )}
 
-          {isLoading && runs.length === 0 ? (
+          {error && runs.length === 0 ? null : isLoading && runs.length === 0 ? (
             <div className="flex items-center justify-center py-12">
               <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
             </div>
@@ -128,6 +134,7 @@ export function JobHistoryDialog({ job, isOpen, onClose }: JobHistoryDialogProps
                     <div className="flex flex-wrap items-center gap-2">
                       {getStatusIcon(run.status)}
                       {getStatusBadge(run.status)}
+                      <CopyDestinationLink href={jaitDestinationHref('jobs.run', { jobId: job.id, runId: run.id })} label="Copy job run link" />
                       {run.triggered_by && (
                         <span className="text-xs text-muted-foreground">
                           by {run.triggered_by}

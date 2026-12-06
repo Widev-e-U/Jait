@@ -709,7 +709,8 @@ interface SendMessageOptions {
   personaAgentId?: string
   token?: string | null
   sessionId?: string | null  // explicit override — avoids stale-closure race after createSession
-  sessionIdPromise?: Promise<string | null>
+  /** Register the new ID before activating it so the draft transcript can follow it. */
+  createSession?: (adoptDraft: (sessionId: string) => void) => Promise<string | null>
   onLoginRequired?: () => void
   mode?: ChatMode
   /** CLI provider to use for this message (jait, codex, claude-code) */
@@ -844,6 +845,8 @@ export function useChat(
   // `undefined` = "re-run the session effect"; `null` = deliberately no chat (a new-chat draft).
   const prevSessionIdRef = useRef<string | null | undefined>(undefined)
   const prevSharedReadOnlyRef = useRef(sharedReadOnly)
+  const draftSessionIdRef = useRef<string | null>(null)
+  const draftTranscriptVersionRef = useRef(0)
   const subscriptionRunIdRef = useRef(0)
   const requestVersionRef = useRef(0)
   /**
@@ -935,7 +938,11 @@ export function useChat(
   useLayoutEffect(() => {
     if (sessionId === prevSessionIdRef.current && sharedReadOnly === prevSharedReadOnlyRef.current) return
     prevSharedReadOnlyRef.current = sharedReadOnly
-    const preserveExistingMessages = preserveMessagesOnNextResumeRef.current
+    const sessionAdoptedDraft = sessionId != null && sessionId === draftSessionIdRef.current && !sharedReadOnly
+    const adoptingDraft = sessionAdoptedDraft && prevSessionIdRef.current === null
+    const preserveExistingMessages = adoptingDraft || preserveMessagesOnNextResumeRef.current
+    if (!sessionAdoptedDraft) draftSessionIdRef.current = null
+    if (sessionId === null && prevSessionIdRef.current != null) draftTranscriptVersionRef.current += 1
     preserveMessagesOnNextResumeRef.current = false
     requestVersionRef.current += 1
     prevSessionIdRef.current = sessionId
@@ -967,7 +974,7 @@ export function useChat(
     setSessionInfo(null)
     if (messageQueueSessionRef.current !== sessionId) {
       messageQueueSessionRef.current = sessionId
-      updateQueue([])
+      if (!adoptingDraft) updateQueue([])
     }
 
     let cancelled = false
@@ -975,13 +982,13 @@ export function useChat(
     const runId = ++subscriptionRunIdRef.current
     const isCurrent = () => !cancelled && subscriptionRunIdRef.current === runId
 
-    // Wait for the fresh server snapshot before showing history. Rendering
-    // cached messages first makes the transcript jump when fresh data arrives.
+    // A just-sent draft already has its transcript. For other chats, wait for
+    // the fresh snapshot so cached history cannot cause a layout jump.
     setState(prev => ({
       ...prev,
       readActivity: undefined,
       messages: preserveExistingMessages ? prev.messages : [],
-      isLoading: false,
+      isLoading: adoptingDraft && prev.isLoading,
       isLoadingHistory: !preserveExistingMessages,
       error: null,
       hasMore: false,
@@ -1486,6 +1493,7 @@ export function useChat(
         if (recoveredTodoList !== null) setTodoList(recoveredTodoList)
       }
 
+      const pendingPlaceholder = pendingAssistantPlaceholderRef.current
       setState(prev => {
         const totalMessages = typeof data.total === 'number' ? data.total : msgs.length
         const reconciledMessages = reconcileChatHistory(prev.messages, msgs, totalMessages)
@@ -1498,7 +1506,8 @@ export function useChat(
           messages: nextMessages,
           readActivity: data.lastActiveAt ? { sessionId, cacheScope, at: data.lastActiveAt } : undefined,
           isLoadingHistory: false,
-          isLoading: snapshotStreaming,
+          isLoading: snapshotStreaming || (pendingPlaceholder?.sessionId === sessionId
+            && nextMessages.some(message => message.id === pendingPlaceholder.messageId)),
           error: null,
           hasMore: reconciledMessages.length < totalMessages,
           totalMessages,
@@ -1874,8 +1883,10 @@ export function useChat(
     // review state survives across follow-up prompts until the user decides.
     setTodoList([])
 
-    if (!requestSessionId && options.sessionIdPromise) {
-      requestSessionId = await options.sessionIdPromise
+    if (!requestSessionId && options.createSession) {
+      requestSessionId = await options.createSession(createdSessionId => {
+        if (prevSessionIdRef.current === null) draftSessionIdRef.current = createdSessionId
+      })
     }
     if (!requestSessionId) {
       const errorMessage = 'Failed to create chat session'
@@ -2769,11 +2780,13 @@ export function useChat(
     })
   }, [])
 
-  const isSwitchingSession = Boolean(sessionId && sessionId !== prevSessionIdRef.current)
+  const sessionAdoptedDraft = sessionId != null && sessionId === draftSessionIdRef.current && !sharedReadOnly
+  const isSwitchingSession = Boolean(sessionId && sessionId !== prevSessionIdRef.current && !sessionAdoptedDraft)
   const isLoadingHistory = state.isLoadingHistory || isSwitchingSession
 
   return {
     messages: isSwitchingSession ? [] : state.messages,
+    transcriptKey: sessionAdoptedDraft || !sessionId ? `draft-${draftTranscriptVersionRef.current}` : `session-${sessionId}`,
     viewedActivityAt: !isLoadingHistory && !state.isLoading
       && state.readActivity?.sessionId === sessionId && state.readActivity?.cacheScope === cacheScope
       ? state.readActivity.at : null,

@@ -93,6 +93,7 @@ async function notifyWithBrowserApi(
   NotificationCtor: BrowserNotificationCtor | undefined,
   notif: {
     id: string
+    eventKey?: string
     title: string
     body: string
     link?: string
@@ -231,6 +232,7 @@ export async function triggerSystemNotification(input: SystemNotificationInput):
   const browserInput = {
     ...nativeInput,
     id: notif.replaceId ?? notif.id,
+    eventKey: notif.id,
     browserImageUrl: notif.browserImageUrl,
   }
   const capacitorLocalNotifications = capacitorNotifications()

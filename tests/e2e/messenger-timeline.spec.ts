@@ -63,7 +63,7 @@ test('Messenger opens at the bottom and animates only live messages', async ({ p
 
   const editor = page.getByRole('textbox', { name: 'Message', exact: true })
   await editor.fill('Live outgoing message')
-  await editor.press('Enter')
+  await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(log.locator('[data-message-id="$outgoing"]')).toBeVisible()
   await expect.poll(async () => (await animations())?.match(/Live outgoing message/g)?.length).toBe(1)
 
@@ -94,6 +94,15 @@ test('Messenger groups consecutive messages and keeps their actions accessible',
     rooms: [{ id: roomId, name: 'Riley', membership: 'join', unread: 0, service: 'WhatsApp', network: '', timestamp, preview: messages.at(-1)?.body }],
     selectedRoomId: roomId, messages, typing: [],
   } } }))
+  if (hasTouch) {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'vibrate', { value: (duration: number) => {
+        const data = document.documentElement.dataset
+        data.vibrations = data.vibrations ? `${data.vibrations},${duration}` : String(duration)
+        return true
+      } })
+    })
+  }
   await page.setViewportSize({ width: 440, height: 705 })
   await page.goto('/src/e2e-fixtures/messenger-gateway.html?roomId=%21room%3Atest')
   const log = page.getByRole('log', { name: 'Messages' })
@@ -106,16 +115,31 @@ test('Messenger groups consecutive messages and keeps their actions accessible',
   const messageOptions = (id: string) => row(id).getByRole('button', { name: 'Message options' })
   const followUp = row('$second').getByText(messages[1].body, { exact: true })
   const options = messageOptions('$second')
-  await expect(messageOptions('$first')).toHaveCSS('opacity', '1')
+  await expect(messageOptions('$first')).toHaveCSS('clip', hasTouch ? 'rect(0px, 0px, 0px, 0px)' : 'auto')
   await expect(options).toHaveCSS('opacity', '0')
   await expect(messageOptions('$own-second')).toHaveCSS('opacity', '0')
   await page.screenshot({ path: resolve(shotsDir, hasTouch ? 'messenger-grouped-messages-touch.png' : 'messenger-grouped-messages.png') })
   if (hasTouch) {
     await expect(options).toHaveCSS('pointer-events', 'none')
-    await followUp.dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true, clientX: 100, clientY: 200 })
+    const bounds = (await followUp.boundingBox())!
+    const touch = { pointerType: 'touch', isPrimary: true, clientX: bounds.x + 8, clientY: bounds.y + 8 }
+    await followUp.dispatchEvent('pointerdown', touch)
+    await followUp.dispatchEvent('contextmenu', touch)
     await expect(page.getByRole('button', { name: 'Forward', exact: true })).toBeVisible()
-    await followUp.dispatchEvent('pointerup', { pointerType: 'touch' })
+    await followUp.dispatchEvent('contextmenu', touch)
+    await expect(page.locator('html')).toHaveAttribute('data-vibrations', '10')
+    await followUp.dispatchEvent('pointerup', touch)
+    await page.screenshot({ path: resolve(shotsDir, 'messenger-touch-hold-menu.png') })
     await page.keyboard.press('Escape')
+    await expect(page.getByRole('toolbar', { name: 'Message reactions' })).toHaveCount(0)
+
+    const swipeEnd = { ...touch, clientX: touch.clientX + 80 }
+    await followUp.dispatchEvent('pointerdown', touch)
+    await followUp.dispatchEvent('pointermove', swipeEnd)
+    await followUp.dispatchEvent('pointerup', swipeEnd)
+    await expect(page.locator('[data-reply-preview]')).toContainText(messages[1].body)
+    await expect(page.locator('html')).toHaveAttribute('data-vibrations', '10,10')
+    await page.getByRole('button', { name: 'Cancel reply' }).click()
   } else {
     await followUp.hover()
     await expect(options).toHaveCSS('opacity', '1')

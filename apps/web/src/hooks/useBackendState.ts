@@ -23,7 +23,7 @@ export type BackendStateSetterOptions = { immediate?: boolean }
 
 export type BackendStateSetter<T> = (value: T | null, options?: BackendStateSetterOptions) => void
 
-export type BackendState<T> = [T | null, BackendStateSetter<T>, boolean]
+export type BackendState<T> = [T | null, BackendStateSetter<T>, boolean, (value: T | null) => void]
 
 function authHeaders(token?: string | null): Record<string, string> {
   const h: Record<string, string> = { 'Content-Type': 'application/json' }
@@ -81,12 +81,12 @@ export function useBackendState<T>(
   id: string | null,
   key: string,
   token?: string | null,
+  { preferFresh = false }: { preferFresh?: boolean } = {},
 ): BackendState<T> {
   const [value, setValueLocal] = useState<T | null>(null)
   const [loading, setLoading] = useState(false)
   const [loadedRequestKey, setLoadedRequestKey] = useState<string | null>(null)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const latestRef = useRef<T | null>(null)
   const localWriteVersionRef = useRef(0)
   const requestKey = getBackendStateRequestKey(id, key, token)
 
@@ -99,9 +99,7 @@ export function useBackendState<T>(
       return
     }
 
-    // Cancel any pending debounced PATCH from the previous entity —
-    // otherwise it fires after latestRef is reset to null below and
-    // silently deletes the key for the old entity (e.g. chat.providerRuntimeMode).
+    // Cancel pending debounced writes when changing entities.
     if (debounceRef.current) {
       clearTimeout(debounceRef.current)
       debounceRef.current = null
@@ -110,7 +108,6 @@ export function useBackendState<T>(
     // Reset to null immediately so stale values from the previous entity
     // don't briefly leak into UI while the fetch for the new one completes.
     setValueLocal(null)
-    latestRef.current = null
     setLoadedRequestKey(null)
 
     let cancelled = false
@@ -118,16 +115,15 @@ export function useBackendState<T>(
     const nextRequestKey = getBackendStateRequestKey(id, key, token)
     setLoading(true)
 
-    fetchStateBatched(scope, id, key, token)
+    fetchStateBatched(scope, id, key, token, { preferFresh })
       .then((val) => {
         if (cancelled) return
         if (!shouldApplyBackendStateFetchResult(fetchVersion, localWriteVersionRef.current)) return
         const next = val as T | null
         setValueLocal(next)
-        latestRef.current = next
       })
       .catch(() => {
-        if (!cancelled) setValueLocal(null)
+        if (!cancelled && shouldApplyBackendStateFetchResult(fetchVersion, localWriteVersionRef.current)) setValueLocal(null)
       })
       .finally(() => {
         if (!cancelled) {
@@ -139,24 +135,28 @@ export function useBackendState<T>(
     return () => {
       cancelled = true
     }
-  }, [scope, id, key, token])
+  }, [scope, id, key, token, preferFresh])
 
-  // Setter: optimistic local + debounced (or immediate) PATCH
+  const updateValue = useCallback((next: T | null) => {
+    localWriteVersionRef.current += 1
+    setValueLocal(next)
+    setLoadedRequestKey(requestKey)
+    if (id && token) primeStateValue(scope, id, token, key, next)
+  }, [scope, id, key, token, requestKey])
+
+  const applyRemoteValue = useCallback((next: T | null) => {
+    updateValue(next)
+    setLoading(false)
+  }, [updateValue])
+
   const setValue = useCallback<BackendStateSetter<T>>(
     (next, options) => {
-      localWriteVersionRef.current += 1
-      setValueLocal(next)
-      latestRef.current = next
-      // Keep the optimistic value visible: an in-flight fetch for this entity
-      // would otherwise null it out once the snapshot guard re-evaluates.
-      setLoadedRequestKey(requestKey)
-
+      updateValue(next)
       if (!id || !token) return
-      primeStateValue(scope, id, token, key, next)
 
       const persist = () => {
         fetch(`${API_URL}/api/${scope}/${id}/state`, {
-          ...createBackendStatePersistRequestInit(token, key, latestRef.current, options),
+          ...createBackendStatePersistRequestInit(token, key, next, options),
         }).catch(() => {
           // Silently ignore write failures - local state stays optimistic
         })
@@ -168,7 +168,7 @@ export function useBackendState<T>(
       }
       debounceRef.current = setTimeout(persist, 300)
     },
-    [scope, id, key, token, requestKey],
+    [scope, id, key, token, updateValue],
   )
 
   // Flush on unmount
@@ -179,5 +179,5 @@ export function useBackendState<T>(
   }, [])
 
   const snapshot = resolveBackendStateSnapshot(value, loading, requestKey, loadedRequestKey)
-  return [snapshot.value, setValue, snapshot.loading]
+  return [snapshot.value, setValue, snapshot.loading, applyRemoteValue]
 }

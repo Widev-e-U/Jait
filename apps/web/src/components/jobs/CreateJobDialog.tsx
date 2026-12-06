@@ -1,3 +1,5 @@
+import { jaitDestinationHref } from '@jait/shared'
+import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
 import { useState, useEffect } from 'react'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
@@ -209,9 +211,12 @@ export function CreateJobDialog({
           <h2 id="create-job-dialog-title" className="text-lg font-semibold sm:text-xl">
             {editJob ? 'Edit Job' : 'Create New Job'}
           </h2>
-          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close dialog">
-            <X className="h-5 w-5" />
-          </Button>
+          <div className="flex items-center gap-1">
+            {editJob && <CopyDestinationLink href={jaitDestinationHref('jobs.job', { jobId: editJob.id })} label="Copy job link" />}
+            <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close dialog">
+              <X className="h-5 w-5" />
+            </Button>
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5 p-4 sm:space-y-6">

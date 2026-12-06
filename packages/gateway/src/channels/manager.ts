@@ -19,7 +19,7 @@ import {
   type AgentMessage,
   type ToolExecutor,
 } from "../tools/agent-loop.js";
-import { buildSystemPrompt, type ModelEndpoint, type PromptContext } from "../tools/prompts/index.js";
+import { buildSystemPrompt, isLocalModelBackend, type ModelEndpoint, type PromptContext } from "../tools/prompts/index.js";
 import { MUTATING_TOOLS } from "../tools/chat-modes.js";
 import { classifyIrreversibleCommand } from "../security/tool-permissions.js";
 import type { Skill } from "../skills/index.js";
@@ -1429,11 +1429,12 @@ export class AgentLoopReplyGenerator implements ReplyGenerator {
     // (respecting the owner's disabled tools). The per-channel `tools` allowlist,
     // when non-empty, narrows further; empty/undefined → full access.
     const restrictTo = ctx.allowedTools.size > 0 ? ctx.allowedTools : undefined;
-    const isOllama = (auth?.jaitBackend ?? "") === "ollama";
+    const resolvedBackend = llm.backend ?? auth?.jaitBackend;
+    const isLocalBackend = isLocalModelBackend(resolvedBackend);
     const latestUserQuery = [...history].reverse().find((message) => message.role === "user")?.content ?? "";
     let toolSchemas = toolRegistry
       ? await buildSystemOneToolSchemas(toolRegistry, disabledTools, {
-          ollamaEssentials: isOllama,
+          ollamaEssentials: isLocalBackend,
           query: latestUserQuery,
           allowedTools: restrictTo,
           // Memory, reminders and skill authoring are what make this an
@@ -1458,13 +1459,13 @@ export class AgentLoopReplyGenerator implements ReplyGenerator {
       const modelEndpoint: ModelEndpoint = {
         model: llm.openaiModel,
         baseUrl: llm.openaiBaseUrl,
-        backend: auth?.jaitBackend,
+        backend: resolvedBackend,
       };
       const promptCtx: PromptContext = {
         systemOne: systemOneEnabled(auth?.apiKeys) && !disabledTools?.has("decision.evaluate") && (!restrictTo || restrictTo.has("decision.evaluate")),
         projectRoot: this.deps.projectRoot ?? process.cwd(),
         skills: await rankSystemOne(auth?.apiKeys, latestUserQuery, this.deps.resolveSkills?.() ?? [], skill => `${skill.name}: ${skill.description}`, "skill for the system prompt"),
-        backend: auth?.jaitBackend,
+        backend: resolvedBackend,
       };
       const channelNote = this.deps.systemPrompt ?? CHANNEL_ASSISTANT_NOTE;
       const systemPrompt = [
