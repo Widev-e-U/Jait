@@ -1362,6 +1362,7 @@ async fn full_consumer_channel_detaches_without_cancelling_turn() {
             delivery_failed: delivery_failed.clone(),
             stream_failed: Arc::new(AtomicBool::new(false)),
         },
+        None,
     );
     sink(json!({"type":"token","content":"one"})).await.unwrap();
     sink(json!({"type":"token","content":"two"})).await.unwrap();
@@ -1403,6 +1404,7 @@ async fn abandoned_sink_keeps_serial_guard_until_started_write_finishes() {
         store,
         serial.clone(),
         StreamFlags::default(),
+        None,
     );
     let task = tokio::spawn(async move { sink(json!({"type":"token","content":"partial"})).await });
     started_rx.await.unwrap();
