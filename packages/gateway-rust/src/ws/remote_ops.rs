@@ -189,8 +189,13 @@ impl WsHub {
     ) -> Result<Value, FilesystemRequestError> {
         let request_id = Uuid::new_v4();
         payload["requestId"] = json!(request_id.to_string());
+        let timeout = if kind == RemoteOpKind::Provider && payload["op"] == "update" {
+            Duration::from_millis(crate::services::provider_updates::UPDATE_TIMEOUT_MS)
+        } else {
+            REMOTE_OP_TIMEOUT
+        };
         let frame = envelope(kind.request_type(), Some(session_id), payload);
-        tokio::time::timeout(REMOTE_OP_TIMEOUT, async {
+        tokio::time::timeout(timeout, async {
             let client_id = self.capability_target(user, node, capability).await?;
             let (reply, result) = oneshot::channel();
             let _guard = {

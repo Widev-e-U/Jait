@@ -45,7 +45,9 @@
 use crate::providers::{contracts::ProviderAuthStatus, provider_auth::AuthResult};
 use crate::routes::auth::{self, AuthState};
 use crate::services::jait_models::{JaitBackend, normalize_jait_backend_base_url};
+use crate::services::provider_updates::{ProviderUpdateService, supports_provider_update};
 use crate::services::subscription_usage_fetchers::normalize_ollama_session;
+use crate::ws::{FilesystemRequestError, WsHub};
 use axum::{
     Router,
     body::Body,
@@ -57,7 +59,7 @@ use axum::{
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// TS `GATEWAY_NODE_NAME`; stamped on every locally-owned provider row.
 pub const GATEWAY_NODE_NAME: &str = "gateway";
@@ -85,6 +87,8 @@ pub struct ProviderRoutes {
     pub settings: Option<Arc<dyn SettingsStore>>,
     /// TS direct `fetch` calls used by the Ollama / OmniRoute / backend probes.
     pub probes: Option<Arc<dyn ProviderProbes>>,
+    pub ws_hub: Arc<Mutex<Option<Arc<WsHub>>>>,
+    pub updates: Option<ProviderUpdateService>,
 }
 
 impl ProviderRoutes {
@@ -259,17 +263,6 @@ pub trait ProviderRuntime: Send + Sync {
         _user: &str,
     ) -> BoxFuture<'static, Result<Option<AuthResult>, String>> {
         Box::pin(async { Ok(None) })
-    }
-    /// TS `provider.update(body)` from `POST /api/providers/:id/update`.
-    fn update_config(
-        &self,
-        _id: &str,
-        _user: &str,
-        _body: &Map<String, Value>,
-    ) -> Result<Value, StoreError> {
-        Err(StoreError::Unavailable(
-            "Provider update is unavailable".into(),
-        ))
     }
     /// TS `provider.listModels()`.
     fn list_models(
@@ -1118,30 +1111,63 @@ async fn update_provider(
     State(state): State<ProviderRoutes>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    body: Body,
 ) -> Response {
     let user = match auth::require_user(&state.auth, &headers).await {
         Ok(user) => user,
         Err(response) => return *response,
     };
-    let runtime = match state.runtime() {
-        Ok(runtime) => runtime.clone(),
-        Err(response) => return response,
+    let account = match &state.directory {
+        Some(directory) => directory.get_account(&id, &user.id).await,
+        None => None,
     };
-    if runtime.info(&id, &user.id).is_none() {
-        return fail(404, "Unknown provider");
+    let provider = state
+        .providers
+        .as_ref()
+        .and_then(|runtime| runtime.info(&id, &user.id));
+    if account.is_none() && provider.is_none() {
+        return fail(404, format!("Unknown provider: {id}"));
     }
-    let payload = match auth::parse_body(body, &headers).await {
-        Ok(payload) => payload,
-        Err(response) => return *response,
+    let provider_type = account
+        .as_ref()
+        .and_then(|value| value["providerType"].as_str())
+        .or_else(|| {
+            provider
+                .as_ref()
+                .and_then(|value| value["providerType"].as_str())
+        })
+        .unwrap_or(&id);
+    if !supports_provider_update(provider_type) {
+        return fail(
+            404,
+            format!("Updates are not supported for provider {provider_type}"),
+        );
+    }
+    let node = account_node(account.as_ref());
+    if node == GATEWAY_NODE_NAME {
+        let Some(updates) = &state.updates else {
+            return fail(503, "Provider update is unavailable");
+        };
+        return match updates.update(provider_type).await {
+            Ok(result) => ok_json(json!(result)),
+            Err(error) => fail(500, redact_text(&error.message)),
+        };
+    }
+    let Some(hub) = state.ws_hub.lock().ok().and_then(|slot| slot.clone()) else {
+        return fail(503, "Remote provider routing is unavailable");
     };
-    let map = match payload {
-        Value::Object(map) => map,
-        _ => return fail(400, "Invalid request body"),
-    };
-    match runtime.update_config(&id, &user.id, &map) {
-        Ok(info) => ok_json(provider_entry(&info, None)),
-        Err(error) => error.into_response(),
+    match hub
+        .request_provider_op(
+            &user.id,
+            &node,
+            "update",
+            json!({"providerId": id, "providerType": provider_type}),
+        )
+        .await
+    {
+        Ok(result) => ok_json(result),
+        Err(FilesystemRequestError::Permission) => fail(403, "Remote node agent permission denied"),
+        Err(FilesystemRequestError::Remote(error)) => fail(500, redact_text(&error)),
+        Err(_) => fail(503, "Remote provider update is unavailable"),
     }
 }
 

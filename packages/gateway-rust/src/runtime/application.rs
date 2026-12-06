@@ -1433,6 +1433,9 @@ impl Application {
                         crate::providers::http_probes::HttpProviderProbes::from_env()
                             .map_err(ApplicationError::from)?,
                     )),
+                    ws_hub: ws_hub.clone(),
+                    updates: super::provider_updates::local_service()
+                        .map_err(ApplicationError::from)?,
                 },
             ))
             .merge(RepoProposalRoutes::new(auth.clone()).router())

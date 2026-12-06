@@ -331,6 +331,24 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
     .await;
     let _ = ws_wait_type(&mut paired_ws, "node.registration").await;
 
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        conn.execute(
+            "INSERT INTO provider_accounts (id, user_id, provider_type, node_id, label, created_at, updated_at)
+             VALUES ('remote-codex', ?1, 'codex', 'remote-node-1', 'Remote Codex', '2026-01-01', '2026-01-01')",
+            [&owner_id],
+        )
+        .unwrap();
+    }
+    let update_url = format!("{}/api/providers/remote-codex/update", gw.base);
+    for (token, expected) in [("", 401), (&foreign_token, 404), (&owner_token, 403)] {
+        let mut request = http.post(&update_url);
+        if !token.is_empty() {
+            request = request.bearer_auth(token);
+        }
+        assert_eq!(request.send().await.unwrap().status().as_u16(), expected);
+    }
+
     // Connect owner browser WS and grant terminal, filesystem, and agent permissions.
     let mut owner_ws = ws_connect(&gw.base, Some(&owner_token)).await;
     assert_eq!(ws_recv_json(&mut owner_ws).await["payload"]["authenticated"], true);
@@ -356,6 +374,31 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
     )
     .await;
     let _ = ws_wait_type(&mut owner_ws, "nodes.permissions").await;
+
+    let update_request = tokio::spawn(http.post(update_url).bearer_auth(&owner_token).send());
+    let update = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+    assert_eq!(update["payload"]["op"], "update");
+    assert_eq!(update["payload"]["providerId"], "remote-codex");
+    assert_eq!(update["payload"]["providerType"], "codex");
+    let result = json!({
+        "ok": true,
+        "message": "Updated Codex to 1.2.3",
+        "currentVersion": "1.2.3",
+        "latestVersion": "1.2.3",
+        "updateAvailable": false,
+        "checkedAt": "2026-01-01T00:00:00.000Z",
+    });
+    ws_send(
+        &mut paired_ws,
+        json!({
+            "type": "provider.op-response",
+            "payload": {"requestId": update["payload"]["requestId"], "result": result}
+        }),
+    )
+    .await;
+    let response = update_request.await.unwrap().unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.json::<Value>().await.unwrap(), result);
 
     // Create an owned session for tool & thread calls.
     let session_resp: Value = http

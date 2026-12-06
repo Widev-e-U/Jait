@@ -6,6 +6,8 @@ pub use server::Gateway;
 
 pub mod command;
 
+mod provider_updates;
+
 pub mod application;
 
 pub mod skills_mount;

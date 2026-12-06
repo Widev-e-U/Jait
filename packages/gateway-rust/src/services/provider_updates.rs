@@ -151,6 +151,10 @@ fn spec(provider: &str) -> Option<(&'static str, &'static str, &'static str)> {
         _ => None,
     }
 }
+pub(crate) fn supports_provider_update(provider: &str) -> bool {
+    spec(provider).is_some()
+}
+
 pub fn is_native_claude_install(path: Option<&str>) -> bool {
     path.is_some_and(|p| {
         let p = p.replace('\\', "/").to_lowercase();
@@ -238,7 +242,7 @@ impl ProviderUpdateService {
         }
     }
     pub fn supports(&self, provider: &str) -> bool {
-        spec(provider).is_some()
+        supports_provider_update(provider)
     }
     pub fn start(&self) {
         let _lifecycle = self.lifecycle.lock().unwrap();

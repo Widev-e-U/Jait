@@ -62,12 +62,20 @@ fn inspect_argument(value: &str) -> String {
 pub struct CommandPool {
     permits: Arc<Semaphore>,
     environment: HashMap<String, String>,
+    inherit_environment: bool,
 }
 impl CommandPool {
     pub fn new(parallelism: NonZeroU16, environment: HashMap<String, String>) -> Self {
         Self {
             permits: Arc::new(Semaphore::new(usize::from(parallelism.get()))),
             environment,
+            inherit_environment: true,
+        }
+    }
+    pub(crate) fn isolated(parallelism: NonZeroU16, environment: HashMap<String, String>) -> Self {
+        Self {
+            inherit_environment: false,
+            ..Self::new(parallelism, environment)
         }
     }
     pub fn close(&self) {
@@ -88,6 +96,9 @@ impl CommandPool {
             }
         }
         let mut builder = Command::new(&spec.program);
+        if !self.inherit_environment {
+            builder.env_clear();
+        }
         builder
             .args(&spec.args)
             .envs(&self.environment)

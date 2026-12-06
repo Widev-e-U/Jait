@@ -538,6 +538,88 @@ fn script(path: &std::path::Path, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn local_provider_cli_update_through_the_binary() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/disposable")
+        .join(format!("provider-update-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    script(
+        &root.join("npm"),
+        r#"[ "$#" = 3 ] && [ "$1" = install ] && [ "$2" = --global ] && [ "$3" = '@openai/codex@latest' ] || exit 9
+[ -z "$JWT_SECRET" ] || exit 8
+printf '%s' "$3" > "$HOME/installed-package""#,
+    );
+    script(
+        &root.join("codex"),
+        r#"[ "$1" = --version ] && [ -f "$HOME/installed-package" ] || exit 9
+printf 'codex-cli 1.2.3\n'"#,
+    );
+    let registry = axum::Router::new().route(
+        "/{package}/latest",
+        axum::routing::get(
+            |axum::extract::Path(package): axum::extract::Path<String>| async move {
+                assert_eq!(package, "@openai/codex");
+                axum::Json(json!({"version":"1.2.3"}))
+            },
+        ),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let registry = tokio::spawn(async move { axum::serve(listener, registry).await.unwrap() });
+    let gateway = Gateway::start_with(&[
+        ("PATH", root.to_string_lossy().into_owned()),
+        ("JAIT_RUST_PROVIDER_REGISTRY_TEST_ORIGIN", origin),
+        (
+            "JAIT_ACP_PROVIDERS",
+            json!([{"id":"codex-test","providerType":"codex","command":"codex"}]).to_string(),
+        ),
+    ]);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = format!("{}/api/providers/codex-test/update", gateway.base);
+    assert_eq!(client.post(&url).send().await.unwrap().status(), 401);
+    assert!(!gateway.directory.join("installed-package").exists());
+    let signup: Value = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"update-owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = signup["access_token"].as_str().unwrap();
+    let unsupported = client
+        .post(format!("{}/api/providers/jait/update", gateway.base))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unsupported.status(), 404);
+    assert!(!gateway.directory.join("installed-package").exists());
+    let response = client.post(&url).bearer_auth(token).send().await.unwrap();
+    let status = response.status();
+    let result: Value = response.json().await.unwrap();
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["currentVersion"], "1.2.3");
+    assert_eq!(result["latestVersion"], "1.2.3");
+    assert_eq!(result["updateAvailable"], false);
+    assert_eq!(
+        std::fs::read_to_string(gateway.directory.join("installed-package")).unwrap(),
+        "@openai/codex@latest"
+    );
+    registry.abort();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// A fake ACP agent that answers the first `initialize` request with `result`.
 #[cfg(unix)]
 fn fake_acp_agent(path: &std::path::Path, result: Value) {
