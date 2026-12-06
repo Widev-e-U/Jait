@@ -53,12 +53,12 @@ test('store routes cite native binary tests', () => {
   }
 });
 
-test('pull request reads cite binary evidence and mutations fail closed', () => {
+test('pull request routes cite binary evidence and conflict resolution fails closed', () => {
   const { http } = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   const routes = http.filter((route) => route.path.startsWith('/api/repos/:id/pull-requests'));
   assert.equal(routes.length, 8);
   for (const route of routes) {
-    if (route.method === 'GET') {
+    if (!route.path.endsWith('/resolve-conflicts')) {
       assert.equal(route.status, 'native-tested', route.path);
       assert.equal(route.rustStatus, 'native-tested', route.path);
       assert.ok(route.binaryTests.some(({ file, name }) =>

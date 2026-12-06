@@ -288,9 +288,7 @@ const FAIL_CLOSED_ROUTES = new Set([
   'GET /api/live-view/{}/focus', 'GET /preview/{}/live/{}/focus',
   // The composed skill installer refuses installation and the update backend is read-only.
   'POST /api/skills/{}/install-tool', 'POST /api/update/apply',
-  // The composed PR port permits reads only. Conflict workspaces and outward writes lack effect authority.
-  'PATCH /api/repos/{}/pull-requests/{}', 'POST /api/repos/{}/pull-requests/{}/comments',
-  'POST /api/repos/{}/pull-requests/{}/reviews', 'POST /api/repos/{}/pull-requests/{}/merge',
+  // Conflict resolution requires production authority for isolated Git workspaces.
   'POST /api/repos/{}/pull-requests/{}/resolve-conflicts',
   // The production maintenance authority (ReadOnlyAuthority) refuses every repository, so no run starts.
   'POST /api/maintenance/run',
