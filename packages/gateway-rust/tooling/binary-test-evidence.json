@@ -5862,6 +5862,36 @@
           "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
         }
       ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "session.closed",
+      "tests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "ws_session_closed_message_delta_and_tool_call_stream_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "message.delta",
+      "tests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "ws_session_closed_message_delta_and_tool_call_stream_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "tool.call",
+      "tests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "ws_session_closed_message_delta_and_tool_call_stream_through_the_binary"
+        }
+      ]
     }
   ],
   "services": [
@@ -6082,6 +6112,42 @@
         {
           "file": "tests/binary_session_routes.rs",
           "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "pluginBootstrap",
+      "tests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "graphifyBootstrap",
+      "tests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "sandboxMaintenance",
+      "tests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "mcpConfiguredConnections",
+      "tests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary"
         }
       ]
     }

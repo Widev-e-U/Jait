@@ -1373,6 +1373,7 @@
         "packages/gateway-rust/tests/binary_agent_github_apps.rs",
         "packages/gateway-rust/tests/binary_assistant_profiles.rs",
         "packages/gateway-rust/tests/binary_auth.rs",
+        "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_calendar_routes.rs",
         "packages/gateway-rust/tests/binary_chat_session_routes.rs",
         "packages/gateway-rust/tests/binary_code_graph.rs",
@@ -1521,6 +1522,7 @@
         "packages/gateway-rust/tests/binary_architecture.rs",
         "packages/gateway-rust/tests/binary_assistant_profiles.rs",
         "packages/gateway-rust/tests/binary_auth.rs",
+        "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_calendar_routes.rs",
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_chat_session_routes.rs",
@@ -1618,6 +1620,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_agent_tool_policy.rs",
         "packages/gateway-rust/tests/binary_auth.rs",
+        "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_git_commit_message.rs",
         "packages/gateway-rust/tests/binary_plans_routes.rs",
         "packages/gateway-rust/tests/binary_providers_routes.rs",
@@ -1650,6 +1653,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_agent_tool_policy.rs",
         "packages/gateway-rust/tests/binary_auth.rs",
+        "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_git_commit_message.rs",
         "packages/gateway-rust/tests/binary_plans_routes.rs",
         "packages/gateway-rust/tests/binary_providers_routes.rs",
@@ -1985,6 +1989,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_agent_tool_policy.rs",
+        "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_repos.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
@@ -4655,6 +4660,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_plugins_routes.rs"
@@ -6755,6 +6761,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_agent_tool_policy.rs",
         "packages/gateway-rust/tests/binary_auth.rs",
+        "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_chat_session_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
@@ -6802,6 +6809,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_agent_tool_policy.rs",
         "packages/gateway-rust/tests/binary_auth.rs",
+        "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_chat_session_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
@@ -6847,6 +6855,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_project_membership.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
         "packages/gateway-rust/tests/binary_sessions_projects.rs",
@@ -6872,6 +6881,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_project_membership.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
         "packages/gateway-rust/tests/binary_sessions_projects.rs",
@@ -6897,6 +6907,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_project_membership.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
         "packages/gateway-rust/tests/binary_sessions_projects.rs",
@@ -8506,7 +8517,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1448
+        "line": 1450
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8651,7 +8662,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1348
+        "line": 1350
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8726,6 +8737,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_tool_policy.rs"
       ],
@@ -8746,6 +8758,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_tool_policy.rs"
       ],
@@ -8766,6 +8779,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_tool_policy.rs"
       ],

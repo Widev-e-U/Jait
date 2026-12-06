@@ -1,5 +1,6 @@
 //! Process lifecycle and bounded work. Domain services do not own the runtime.
 pub mod blocking;
+pub mod boot_services;
 mod server;
 
 pub use server::Gateway;

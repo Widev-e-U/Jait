@@ -525,6 +525,12 @@ fn dispatch(
                 json!({"projectId":session.project_id,"sessionId":id}),
                 &now,
             );
+            state.event(
+                &user.id,
+                "session.closed",
+                json!({"sessionId":id,"reason":"deleted"}),
+                &now,
+            );
             response(200, json!({"ok":true}))
         }
         ("POST", "archive") => {

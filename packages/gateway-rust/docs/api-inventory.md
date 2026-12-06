@@ -12,14 +12,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "mounted-fail-closed": 23,
   "mounted-incomplete": 7,
   "nativeRouteReferencePct": 87.3,
-  "nativeTested": 576,
+  "nativeTested": 583,
   "nativeTestedDenominator": 657,
-  "nativeTestedPct": 87.67,
+  "nativeTestedPct": 88.74,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
   "wsOutboundCandidates": 97,
-  "wsWithoutDirectionalRustReference": 19,
+  "wsWithoutDirectionalRustReference": 16,
   "clientPathCandidates": 271,
   "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 18,
@@ -27,21 +27,21 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "clientNonLiteralRequestCalls": 89,
   "clientReviewedRequestSites": 74,
   "backgroundServices": 34,
-  "backgroundServicesMissing": 10,
+  "backgroundServicesMissing": 6,
   "httpRustStatus": {
     "native-tested": 414,
     "native-untested": 0,
     "missing": 60
   },
   "wsRustStatus": {
-    "native-tested": 138,
+    "native-tested": 141,
     "native-untested": 0,
-    "missing": 11
+    "missing": 8
   },
   "serviceRustStatus": {
-    "native-tested": 24,
+    "native-tested": 28,
     "native-untested": 0,
-    "missing": 10
+    "missing": 6
   }
 }
 ```
@@ -542,11 +542,11 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `wsHub` (service) — native-tested; Rust keyword hint present; Node: index.ts:1591 ws.start, ws.ts:273 setInterval; Rust: runtime/application.rs; tests: tests/binary_ws_messages.rs::hub_heartbeat_pings_idle_sockets_through_the_binary
 - `databaseRetention` (service) — native-tested; Rust keyword hint present; Node: index.ts:1613 databaseRetention.start, services/database-retention.ts:623 setTimeout; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::gateway_schedules_database_retention_using_host_policy, tests/binary_session_routes.rs::gateway_skips_disabled_retention_and_cancels_the_initial_delay_on_shutdown
 - `diskJanitor` (service) — native-tested; Rust keyword hint present; Node: index.ts:1614 diskJanitor.start, services/disk-janitor.ts:291 setTimeout; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
-- `sandboxMaintenance` (service) — missing; Rust keyword hint absent; Node: index.ts:1618 jaitProvider.startSandboxMaintenance, providers/jait-provider.ts:196 setInterval
+- `sandboxMaintenance` (service) — native-tested; Rust keyword hint present; Node: index.ts:1618 jaitProvider.startSandboxMaintenance, providers/jait-provider.ts:196 setInterval; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
 - `channelAutoStart` (service) — native-tested; Rust keyword hint present; Node: index.ts:1628 channelManager.startEnabled; Rust: runtime/application.rs; tests: tests/binary_channels_routes.rs::enabled_channels_auto_start_on_gateway_restart_through_the_binary
-- `mcpConfiguredConnections` (service) — missing; Rust keyword hint present; Node: index.ts:1226 mcpManager.connectAll
-- `pluginBootstrap` (boot-task) — missing; Rust keyword hint present; Node: index.ts:1184 pluginManager.syncAndLoad
-- `graphifyBootstrap` (boot-task) — missing; Rust keyword hint absent; Node: index.ts:1609 ensureGraphifyRuntime
+- `mcpConfiguredConnections` (service) — native-tested; Rust keyword hint present; Node: index.ts:1226 mcpManager.connectAll; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
+- `pluginBootstrap` (boot-task) — native-tested; Rust keyword hint present; Node: index.ts:1184 pluginManager.syncAndLoad; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
+- `graphifyBootstrap` (boot-task) — native-tested; Rust keyword hint present; Node: index.ts:1609 ensureGraphifyRuntime; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
 - `terminalReaper` (service) — native-tested; Rust keyword hint present; Node: index.ts:1645 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `browserReaper` (service) — native-tested; Rust keyword hint present; Node: index.ts:1710 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `cliSessionIdleReaper` (service) — native-tested; Rust keyword hint present; Node: providers/session-idle.ts:33 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
@@ -1035,7 +1035,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `fs.op-request` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - server-to-client-candidate: `fs.roots-request` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - server-to-client-candidate: `message.complete` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
-- server-to-client-candidate: `message.delta` — missing — no binary test — clientOnly
+- server-to-client-candidate: `message.delta` — native-tested — `tests/binary_boot_services.rs::ws_session_closed_message_delta_and_tool_call_stream_through_the_binary` — clientOnly
 - server-to-client-candidate: `message.started` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
 - server-to-client-candidate: `messenger.request` — missing — no binary test
 - server-to-client-candidate: `node.credential` — native-tested — `tests/binary_node_credentials.rs::authenticated_node_hello_bootstraps_a_revocable_credential`, `tests/binary_node_credentials.rs::outbound_primary_link_reconnects_with_saved_credential_after_registration`
@@ -1073,7 +1073,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `secret.resolved` — native-tested — `tests/binary_thread_turns.rs::chat_terminal_password_prompt_asks_the_owner_for_a_secret_through_the_binary`
 - server-to-client-candidate: `session-wait.snapshot` — native-tested — `tests/binary_thread_turns.rs::session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary`
 - server-to-client-candidate: `session-wait.updated` — native-tested — `tests/binary_thread_turns.rs::session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary`
-- server-to-client-candidate: `session.closed` — missing — no binary test — clientOnly
+- server-to-client-candidate: `session.closed` — native-tested — `tests/binary_boot_services.rs::ws_session_closed_message_delta_and_tool_call_stream_through_the_binary` — clientOnly
 - server-to-client-candidate: `session.created` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`
 - server-to-client-candidate: `session.error` — native-tested — `tests/binary_thread_turns.rs::failed_thread_turn_persists_public_error_before_broadcasting_status`
 - server-to-client-candidate: `session.started` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
@@ -1094,7 +1094,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `thread.updated` — native-tested — `tests/binary_ws_messages.rs::thread_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`, `tests/binary_ws_messages.rs::thread_registry_reconnect_snapshot_is_bounded_and_owner_scoped`
 - server-to-client-candidate: `tool_call` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
 - server-to-client-candidate: `tool.approval-required` — native-tested — `tests/binary_thread_turns.rs::acp_thread_saves_approval_before_consent_and_fences_stopped_requests`
-- server-to-client-candidate: `tool.call` — missing — no binary test — clientOnly
+- server-to-client-candidate: `tool.call` — native-tested — `tests/binary_boot_services.rs::ws_session_closed_message_delta_and_tool_call_stream_through_the_binary` — clientOnly
 - server-to-client-candidate: `tool.op-request` — native-tested — `tests/binary_ws_remote_ops.rs::ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary`
 - server-to-client-candidate: `tool.result` — native-tested — `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`
 - server-to-client-candidate: `tool.start` — native-tested — `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`

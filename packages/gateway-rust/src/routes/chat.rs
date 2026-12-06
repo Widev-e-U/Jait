@@ -1127,6 +1127,10 @@ async fn start_turn(
         store.clone(),
         serial.clone(),
         flags.clone(),
+        state
+            .session_events
+            .clone()
+            .map(|sink| (sink, owner.clone(), input.session_id.clone())),
     );
     let manager = state.manager.clone();
     let events = state.events.clone();
@@ -2336,6 +2340,10 @@ async fn admit_thread_turn(
         store.clone(),
         serial.clone(),
         flags.clone(),
+        state
+            .session_events
+            .clone()
+            .map(|sink| (sink, context.user_id.clone(), session_id.clone())),
     );
     let manager = state.manager.clone();
     let auth_state = state.auth.clone();
@@ -2482,6 +2490,7 @@ fn event_sink(
     store: SqliteTurnStore,
     serial: Arc<tokio::sync::Mutex<()>>,
     flags: StreamFlags,
+    ws_session_events: Option<(SessionEventSink, String, String)>,
 ) -> EventSink {
     let bytes = Arc::new(AtomicUsize::new(0));
     Arc::new(move |event| {
@@ -2492,6 +2501,7 @@ fn event_sink(
         let store = store.clone();
         let serial = serial.clone();
         let flags = flags.clone();
+        let ws_session_events = ws_session_events.clone();
         Box::pin(async move {
             // Acquire before spawning, so abandoned waiters cannot queue detached
             // tasks. Once acquired, the task keeps the guard until SQLite replies
@@ -2518,10 +2528,34 @@ fn event_sink(
                     cancellation.cancel();
                     return Err("Chat stream limit reached".into());
                 }
+                let ws_mirror = ws_session_events.as_ref().and_then(|_| {
+                    match event.get("type").and_then(Value::as_str) {
+                        Some("token") => Some((
+                            "message.delta",
+                            json!({
+                                "content": event.get("content").cloned().unwrap_or(Value::Null),
+                            }),
+                        )),
+                        Some("tool_start") => Some((
+                            "tool.call",
+                            json!({
+                                "callId": event.get("call_id").cloned().unwrap_or(Value::Null),
+                                "tool": event.get("tool").cloned().unwrap_or(Value::Null),
+                                "args": event.get("args").cloned().unwrap_or(Value::Null),
+                            }),
+                        )),
+                        _ => None,
+                    }
+                });
                 if store.append_stream_event(event).await.is_err() {
                     flags.stream_failed.store(true, Ordering::Release);
                     cancellation.cancel();
                     return Err("Chat stream could not be persisted".into());
+                }
+                if let (Some((ws_sink, owner, session)), Some((kind, payload))) =
+                    (&ws_session_events, ws_mirror)
+                {
+                    ws_sink(owner, session, kind, payload);
                 }
                 if !flags.delivery_failed.load(Ordering::Acquire) {
                     let delivered = tokio::select! {

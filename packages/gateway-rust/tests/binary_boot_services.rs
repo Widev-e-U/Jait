@@ -1,0 +1,565 @@
+//! End-to-end binary verification of startup/maintenance background services
+//! (`pluginBootstrap`, `graphifyBootstrap`, `sandboxMaintenance`, `mcpConfiguredConnections`)
+//! and owner-scoped session WS frames (`session.closed`, `message.delta`, `tool.call`).
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use std::{
+    net::TcpListener,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+use tokio::net::TcpStream;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+
+type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+fn reserve_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn scratch_dir(prefix: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/disposable")
+        .join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+struct Gateway {
+    child: Child,
+    base: String,
+    directory: PathBuf,
+    state_dir: PathBuf,
+}
+
+impl Gateway {
+    async fn spawn_in(directory: PathBuf, state_dir: PathBuf, extra_env: &[(&str, &str)]) -> Self {
+        let port = reserve_port();
+        let base = format!("http://127.0.0.1:{port}");
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_jait-gateway"));
+        cmd.env_clear()
+            .env("HOME", &directory)
+            .env("JAIT_STATE_DIR", &state_dir)
+            .env("JAIT_RUST_APPLICATION", "1")
+            .env("JAIT_RUST_PORT", port.to_string())
+            .env("JWT_SECRET", "boot-services-test-secret-0123456789")
+            .env("JAIT_RUST_DB", state_dir.join("gateway.sqlite"))
+            .env("JAIT_RUST_PROJECT_ROOT", &directory)
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit());
+        for (k, v) in extra_env {
+            cmd.env(k, v);
+        }
+        let mut child = cmd.spawn().expect("spawn jait-gateway");
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_millis(500))
+            .build()
+            .unwrap();
+        while Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("jait-gateway exited early with {status}");
+            }
+            if client
+                .get(format!("{base}/health"))
+                .send()
+                .await
+                .is_ok_and(|res| res.status().is_success())
+            {
+                return Self {
+                    child,
+                    base,
+                    directory,
+                    state_dir,
+                };
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("jait-gateway failed to become healthy within 15s");
+    }
+}
+
+impl Drop for Gateway {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
+async fn ws_connect(base: &str, token: &str) -> WsStream {
+    let ws_base = base.replacen("http://", "ws://", 1);
+    let (stream, _) = connect_async(format!("{ws_base}/ws?token={token}"))
+        .await
+        .unwrap();
+    stream
+}
+
+async fn ws_send(stream: &mut WsStream, value: Value) {
+    stream
+        .send(Message::Text(value.to_string().into()))
+        .await
+        .unwrap();
+}
+
+async fn ws_recv_json(stream: &mut WsStream) -> Value {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(msg) = stream.next().await {
+            if let Ok(Message::Text(text)) = msg {
+                return serde_json::from_str::<Value>(&text).unwrap();
+            }
+        }
+        panic!("websocket closed before message");
+    })
+    .await
+    .expect("timed out waiting for ws json")
+}
+
+async fn ws_wait_type(stream: &mut WsStream, expected: &str) -> Value {
+    let mut seen = Vec::new();
+    let res = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(msg) = stream.next().await {
+            if let Ok(Message::Text(text)) = msg {
+                let parsed = serde_json::from_str::<Value>(&text).unwrap();
+                if parsed["type"].as_str() == Some(expected) {
+                    return parsed;
+                }
+                seen.push(parsed);
+            }
+        }
+        panic!("websocket closed before {expected}; seen={seen:?}");
+    })
+    .await;
+    res.unwrap_or_else(|_| panic!("timed out waiting for ws frame type {expected}; seen={seen:?}"))
+}
+
+async fn register_owner_and_foreign(http: &reqwest::Client, base: &str) -> (String, String) {
+    let owner: Value = http
+        .post(format!("{base}/api/auth/register"))
+        .json(&json!({"username": "boot-owner", "password": "StrongPass123!"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let owner_token = owner["access_token"].as_str().unwrap().to_owned();
+
+    let inv: Value = http
+        .post(format!("{base}/api/auth/invitations"))
+        .bearer_auth(&owner_token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let foreign: Value = http
+        .post(format!("{base}/api/auth/register"))
+        .json(&json!({
+            "username": "boot-foreign",
+            "password": "StrongPass123!",
+            "invitation": inv["invitation"]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let foreign_token = foreign["access_token"].as_str().unwrap().to_owned();
+    (owner_token, foreign_token)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary() {
+    let dir = scratch_dir("boot-services");
+    let state_dir = dir.join(".jait");
+    std::fs::create_dir_all(&state_dir).unwrap();
+
+    // 1. Seed a valid plugin manifest under <state_dir>/extensions/boot-ext/jait.plugin.json.
+    let ext_dir = state_dir.join("extensions/boot-ext");
+    std::fs::create_dir_all(&ext_dir).unwrap();
+    std::fs::write(
+        ext_dir.join("jait.plugin.json"),
+        serde_json::to_vec(&json!({
+            "id": "boot-ext",
+            "displayName": "Boot Extension",
+            "version": "1.0.0",
+            "main": "index.js"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    std::fs::write(ext_dir.join("index.js"), "export default {};\n").unwrap();
+
+    // 2. Seed an executable stub for JAIT_GRAPHIFY_COMMAND printing pinned version.
+    let graphify_stub = dir.join("fake-graphify.sh");
+    std::fs::write(
+        &graphify_stub,
+        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then printf 'graphify 0.9.30\\n'; exit 0; fi\nexit 1\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&graphify_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    // 3. Seed an expired sandbox directory and an active (fresh) sandbox directory.
+    let stale_sandbox = state_dir.join("sandboxes/stale-sandbox");
+    let keep_sandbox = state_dir.join("sandboxes/keep-sandbox");
+    std::fs::create_dir_all(&stale_sandbox).unwrap();
+    std::fs::create_dir_all(&keep_sandbox).unwrap();
+    std::fs::write(stale_sandbox.join(".expired"), b"1").unwrap();
+    std::fs::write(keep_sandbox.join("active.txt"), b"keep").unwrap();
+
+    // 4. Start a local mock HTTP JSON-RPC MCP server and write <state_dir>/mcp-servers.json.
+    let mcp_methods: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let mcp_log = mcp_methods.clone();
+    let disabled_hits = Arc::new(AtomicUsize::new(0));
+    let disabled_hits_route = disabled_hits.clone();
+    let mcp_app = axum::Router::new()
+        .route(
+            "/mcp",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                let mcp_log = mcp_log.clone();
+                async move {
+                    let method = body["method"].as_str().unwrap_or("").to_owned();
+                    mcp_log.lock().unwrap().push(method.clone());
+                    let result = match method.as_str() {
+                        "initialize" => json!({
+                            "jsonrpc": "2.0",
+                            "id": body["id"],
+                            "result": {
+                                "protocolVersion": "2024-11-05",
+                                "capabilities": {},
+                                "serverInfo": { "name": "boot-mcp", "version": "1.0.0" }
+                            }
+                        }),
+                        "tools/list" => json!({
+                            "jsonrpc": "2.0",
+                            "id": body["id"],
+                            "result": {
+                                "tools": [{ "name": "ping", "description": "Ping", "inputSchema": { "type": "object" } }]
+                            }
+                        }),
+                        _ => json!({ "jsonrpc": "2.0", "id": body["id"], "result": {} }),
+                    };
+                    axum::Json(result)
+                }
+            }),
+        )
+        .route(
+            "/disabled-mcp",
+            axum::routing::post(move || {
+                disabled_hits_route.fetch_add(1, Ordering::SeqCst);
+                async { axum::Json(json!({ "jsonrpc": "2.0", "id": 1, "result": {} })) }
+            }),
+        );
+    let mcp_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mcp_addr = mcp_listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(mcp_listener, mcp_app).await.unwrap() });
+
+    std::fs::write(
+        state_dir.join("mcp-servers.json"),
+        serde_json::to_vec(&json!({
+            "servers": [
+                {
+                    "id": "boot-mcp",
+                    "name": "Boot MCP",
+                    "transport": "http",
+                    "url": format!("http://{mcp_addr}/mcp")
+                },
+                {
+                    "id": "disabled-mcp",
+                    "name": "Disabled MCP",
+                    "transport": "http",
+                    "enabled": false,
+                    "url": format!("http://{mcp_addr}/disabled-mcp")
+                }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let graphify_str = graphify_stub.to_string_lossy().into_owned();
+    let gw = Gateway::spawn_in(
+        dir,
+        state_dir,
+        &[
+            ("JAIT_GRAPHIFY_COMMAND", &graphify_str),
+            ("JAIT_SANDBOX_MAINTENANCE_INTERVAL_MS", "100"),
+            ("JAIT_SANDBOX_MAX_AGE_SECS", "3600"),
+        ],
+    )
+    .await;
+
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let (owner_token, _foreign_token) = register_owner_and_foreign(&http, &gw.base).await;
+
+    // Poll up to 5s for all 4 background services to finish their boot/maintenance work.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut plugin_found = false;
+    let mut graphify_ready = false;
+    let mut sandbox_swept = false;
+    let mut mcp_connected = false;
+    while Instant::now() < deadline {
+        if !plugin_found {
+            let res: Value = http
+                .get(format!("{}/api/plugins", gw.base))
+                .bearer_auth(&owner_token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if res
+                .as_array()
+                .is_some_and(|arr| arr.iter().any(|p| p["id"] == "boot-ext"))
+            {
+                plugin_found = true;
+            }
+        }
+        if !graphify_ready
+            && let Ok(bytes) = std::fs::read(gw.state_dir.join("runtime/graphify/runtime.json"))
+            && let Ok(meta) = serde_json::from_slice::<Value>(&bytes)
+            && meta["ready"] == true
+            && meta["version"] == "graphify 0.9.30"
+        {
+            graphify_ready = true;
+        }
+        if !sandbox_swept && !stale_sandbox.exists() && keep_sandbox.exists() {
+            sandbox_swept = true;
+        }
+        if !mcp_connected
+            && let Ok(bytes) = std::fs::read(gw.state_dir.join("mcp-connections-status.json"))
+            && let Ok(status) = serde_json::from_slice::<Value>(&bytes)
+            && status["servers"].as_array().is_some_and(|arr| {
+                arr.iter().any(|s| {
+                    s["id"] == "boot-mcp" && s["status"] == "connected" && s["toolCount"] == 1
+                })
+            })
+        {
+            mcp_connected = true;
+        }
+        if plugin_found && graphify_ready && sandbox_swept && mcp_connected {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(80)).await;
+    }
+
+    assert!(
+        plugin_found,
+        "pluginBootstrap did not auto-discover boot-ext"
+    );
+    assert!(
+        graphify_ready,
+        "graphifyBootstrap did not probe and write runtime.json"
+    );
+    assert!(
+        sandbox_swept,
+        "sandboxMaintenance did not sweep expired sandbox while preserving active sandbox"
+    );
+    assert!(
+        mcp_connected,
+        "mcpConfiguredConnections did not connect boot-mcp"
+    );
+    let methods = mcp_methods.lock().unwrap().clone();
+    assert!(
+        methods.iter().any(|m| m == "initialize"),
+        "methods={methods:?}"
+    );
+    assert!(
+        methods.iter().any(|m| m == "tools/list"),
+        "methods={methods:?}"
+    );
+    assert_eq!(
+        disabled_hits.load(Ordering::SeqCst),
+        0,
+        "disabled MCP server must not be contacted on boot"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ws_session_closed_message_delta_and_tool_call_stream_through_the_binary() {
+    // Mock OpenAI server: first request emits a `file_list` tool call, second emits a text delta.
+    let turn_counter = Arc::new(AtomicUsize::new(0));
+    let counter_clone = turn_counter.clone();
+    let openai_app = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move || {
+            let count = counter_clone.fetch_add(1, Ordering::SeqCst);
+            async move {
+                let sse = if count == 0 {
+                    concat!(
+                        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_ws_1\",\"type\":\"function\",\"function\":{\"name\":\"file_list\",\"arguments\":\"{\\\"path\\\":\\\".\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n",
+                        "data: [DONE]\n\n"
+                    )
+                } else {
+                    concat!(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"streamed delta ok\"},\"finish_reason\":\"stop\"}]}\n\n",
+                        "data: [DONE]\n\n"
+                    )
+                };
+                ([("content-type", "text/event-stream")], sse)
+            }
+        }),
+    );
+    let openai_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_base = format!("http://{}/v1", openai_listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(openai_listener, openai_app).await.unwrap() });
+
+    let dir = scratch_dir("ws-chat-frames");
+    let state_dir = dir.join(".jait");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let gw = Gateway::spawn_in(dir, state_dir, &[]).await;
+
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let (owner_token, foreign_token) = register_owner_and_foreign(&http, &gw.base).await;
+
+    // Configure owner's OpenAI-compatible provider settings.
+    let saved = http
+        .patch(format!("{}/api/auth/settings", gw.base))
+        .bearer_auth(&owner_token)
+        .json(&json!({
+            "api_keys": { "OPENAI_BASE_URL": model_base, "OPENAI_API_KEY": "test-key" },
+            "selected_model": "test-model"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status().as_u16(), 200);
+
+    // Create an owned session.
+    let session: Value = http
+        .post(format!("{}/api/sessions", gw.base))
+        .bearer_auth(&owner_token)
+        .json(&json!({ "name": "WS Stream Session" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session_id = session["id"].as_str().unwrap().to_owned();
+
+    // Connect owner and foreign WS sockets and subscribe owner to the session.
+    let mut owner_ws = ws_connect(&gw.base, &owner_token).await;
+    assert_eq!(
+        ws_recv_json(&mut owner_ws).await["payload"]["authenticated"],
+        true
+    );
+    let mut foreign_ws = ws_connect(&gw.base, &foreign_token).await;
+    assert_eq!(
+        ws_recv_json(&mut foreign_ws).await["payload"]["authenticated"],
+        true
+    );
+    ws_send(
+        &mut owner_ws,
+        json!({ "type": "subscribe", "sessionId": session_id }),
+    )
+    .await;
+
+    // Trigger chat turn in background while collecting owner WS frames.
+    let http_chat = http.clone();
+    let base_chat = gw.base.clone();
+    let tok_chat = owner_token.clone();
+    let sid_chat = session_id.clone();
+    let chat_task = tokio::spawn(async move {
+        let res = http_chat
+            .post(format!("{base_chat}/api/chat"))
+            .bearer_auth(&tok_chat)
+            .json(&json!({ "sessionId": sid_chat, "content": "list project files" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status().as_u16(), 200);
+        res.text().await.unwrap()
+    });
+
+    let mut saw_tool_call = false;
+    let mut saw_delta = false;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && !(saw_tool_call && saw_delta) {
+        let frame = tokio::time::timeout(Duration::from_secs(5), ws_recv_json(&mut owner_ws))
+            .await
+            .expect("timed out waiting for chat WS frames");
+        match frame["type"].as_str() {
+            Some("tool.call") => {
+                assert_eq!(frame["sessionId"], session_id);
+                assert_eq!(frame["payload"]["tool"], "file.list");
+                saw_tool_call = true;
+            }
+            Some("message.delta") => {
+                assert_eq!(frame["sessionId"], session_id);
+                if frame["payload"]["content"]
+                    .as_str()
+                    .is_some_and(|c| c.contains("streamed delta ok"))
+                {
+                    saw_delta = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    let sse_body = chat_task.await.unwrap();
+    assert!(sse_body.contains("streamed delta ok"), "sse={sse_body}");
+    assert!(saw_tool_call, "expected tool.call WS frame");
+    assert!(saw_delta, "expected message.delta WS frame");
+
+    // Delete the session and verify owner receives `session.closed`.
+    let del = http
+        .delete(format!("{}/api/sessions/{session_id}", gw.base))
+        .bearer_auth(&owner_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del.status().as_u16(), 200);
+    let closed = ws_wait_type(&mut owner_ws, "session.closed").await;
+    assert_eq!(closed["payload"]["sessionId"], session_id);
+    assert_eq!(closed["payload"]["reason"], "deleted");
+
+    // Foreign user must not receive any of owner's private chat/session frames.
+    while let Ok(Some(Ok(Message::Text(text)))) =
+        tokio::time::timeout(Duration::from_millis(250), foreign_ws.next()).await
+    {
+        let frame: Value = serde_json::from_str(&text).unwrap();
+        let kind = frame["type"].as_str().unwrap_or("");
+        assert!(
+            !matches!(kind, "tool.call" | "message.delta" | "session.closed"),
+            "private frame leaked to foreign client: {frame}"
+        );
+    }
+}

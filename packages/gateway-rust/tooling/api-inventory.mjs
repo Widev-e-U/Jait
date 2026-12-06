@@ -587,6 +587,11 @@ const composedServices = new Map([
   ['emailInboxRefresh', 'runtime/application.rs'],
   // Application::serve auto-starts enabled channels on boot via NativeChannelHost::start_enabled.
   ['channelAutoStart', 'runtime/application.rs'],
+  // Application::serve runs plugin discovery, Graphify runtime probe, sandbox maintenance, and configured MCP connections.
+  ['pluginBootstrap', 'runtime/application.rs'],
+  ['graphifyBootstrap', 'runtime/application.rs'],
+  ['sandboxMaintenance', 'runtime/application.rs'],
+  ['mcpConfiguredConnections', 'runtime/application.rs'],
 ]);
 const services = background.services.map((service) => {
   const rustFile = composedServices.get(service.name);

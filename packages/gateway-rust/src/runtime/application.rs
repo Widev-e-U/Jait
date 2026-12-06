@@ -503,6 +503,8 @@ pub struct Application {
     email: Arc<crate::services::email::EmailService>,
     /// Shared with the channel routes; `serve` owns auto-starting enabled channels.
     channels: Arc<super::channels_host::NativeChannelHost>,
+    /// Shared with the plugin routes; `serve` owns startup plugin discovery (`pluginBootstrap`).
+    plugins: crate::routes::plugins::PluginManagerPort,
 }
 
 struct SchedulerOwner {
@@ -1633,6 +1635,7 @@ impl Application {
                 )
                 .map_err(std::io::Error::other)?,
             );
+        let plugins = super::channels_mount::plugin_manager_port(&auth, &config.project_root);
         let devtools = crate::routes::browser_devtools::BrowserDevToolsState::new(
             auth.clone(),
             secrets_key.clone(),
@@ -1650,10 +1653,7 @@ impl Application {
             .merge(
                 crate::routes::plugins::PluginRoutes {
                     auth: auth.clone(),
-                    manager: super::channels_mount::plugin_manager_port(
-                        &auth,
-                        &config.project_root,
-                    ),
+                    manager: plugins.clone(),
                 }
                 .router(),
             )
@@ -1809,6 +1809,7 @@ impl Application {
                 devtools,
                 email,
                 channels,
+                plugins,
             }),
             Err(error) => {
                 scheduler_stop.cancel();
@@ -2067,13 +2068,50 @@ impl Application {
             })
         });
         let background_sweeps_stop = background_sweeps.stopped.clone();
+        // sandboxMaintenance: periodically sweep expired sandbox directories under `<state_dir>/sandboxes`.
+        let sandbox_interval = std::env::var("JAIT_SANDBOX_MAINTENANCE_INTERVAL_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(10 * 60 * 1000);
+        let sandbox_max_age_secs = std::env::var("JAIT_SANDBOX_MAX_AGE_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(3600);
+        let sandbox_state_dir = self.state_dir.clone();
+        let mut sandbox_maintenance = PeriodicSweepOwner::start(sandbox_interval, move || {
+            let sandbox_state_dir = sandbox_state_dir.clone();
+            Box::pin(async move {
+                let _ = super::boot_services::sweep_stale_sandboxes(
+                    &sandbox_state_dir,
+                    sandbox_max_age_secs,
+                )
+                .await;
+            })
+        });
+        let sandbox_maintenance_stop = sandbox_maintenance.stopped.clone();
         // Startup recovery for interrupted chat loops, team chat handoffs, and stale sandbox state.
         let recovery_auth = self.auth.clone();
         let recovery_state_dir = self.state_dir.clone();
         let auto_start_channels = self.channels.clone();
+        let boot_plugins = self.plugins.clone();
+        let boot_stop = scheduler_stop.clone();
         let startup_recovery = tokio::spawn(async move {
             // channelAutoStart: start persisted channels marked enabled (Node ChannelManager.startEnabled).
             auto_start_channels.start_enabled().await;
+            // pluginBootstrap: discover and sync local plugin manifests on boot (Node pluginManager.syncAndLoad).
+            let _ = boot_plugins(crate::routes::plugins::PluginOperation::SyncAndLoad).await;
+            // graphifyBootstrap: probe/ensure Graphify runtime on boot (Node ensureGraphifyRuntime).
+            super::boot_services::ensure_graphify_runtime_on_boot(
+                recovery_state_dir.clone(),
+                boot_stop.clone(),
+            )
+            .await;
+            // mcpConfiguredConnections: connect configured HTTP MCP servers on boot (Node mcpManager.connectAll).
+            super::boot_services::connect_configured_mcp_servers(
+                recovery_state_dir.clone(),
+                boot_stop,
+            )
+            .await;
             // browserSandboxBootCleanup: remove empty stale sandbox directories on boot.
             let sandboxes = recovery_state_dir.join("sandboxes");
             if let Ok(mut entries) = tokio::fs::read_dir(&sandboxes).await {
@@ -2162,6 +2200,7 @@ impl Application {
             email_refresh_stop.cancel();
             terminal_reaper_stop.cancel();
             background_sweeps_stop.cancel();
+            sandbox_maintenance_stop.cancel();
             shutdown_channels.shutdown().await;
             meetings.close();
             if let Some(worker) = plan_worker {
@@ -2194,12 +2233,14 @@ impl Application {
         email_refresh.stopped.cancel();
         terminal_reaper.stopped.cancel();
         background_sweeps.stopped.cancel();
+        sandbox_maintenance.stopped.cancel();
         let retention_result = (&mut retention.task).await;
         let _ = (&mut disk_janitor.task).await;
         let _ = (&mut devtools_cleanup.task).await;
         let _ = (&mut email_refresh.task).await;
         let _ = (&mut terminal_reaper.task).await;
         let _ = (&mut background_sweeps.task).await;
+        let _ = (&mut sandbox_maintenance.task).await;
         let _ = startup_recovery.await;
         let scheduler_result = match (&mut scheduler_owner.task).await {
             Ok(result) => result,
