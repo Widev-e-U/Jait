@@ -431,12 +431,20 @@ async fn stored_github_token(state: &GitRoutes, owner: &str) -> HandlerResult<Op
         .map_err(|_| Box::new(error_response(500, "Secret storage failed")))
 }
 
-pub(crate) fn pull_request_reads(
+pub(crate) fn pull_request_port(
     state: GitRoutes,
     authority: GitAuthority,
 ) -> super::pull_requests::PullRequestPort {
-    use super::pull_requests::{PullRequestOperation, PullRequestRequest};
-    use crate::services::github_pull_requests::{GitHubPullRequestService, ListState};
+    use super::pull_requests::{
+        MergeMethod, PullRequestOperation, PullRequestRequest, ReviewEvent,
+    };
+    use crate::runtime::git_network::{
+        PR_COMMENT_OPERATION, PR_EDIT_OPERATION, PR_MERGE_OPERATION, PR_READ_OPERATION,
+        PR_REVIEW_OPERATION,
+    };
+    use crate::services::github_pull_requests::{
+        self as forge, GitHubPullRequestService, ListState,
+    };
     use std::sync::Arc;
 
     Arc::new(move |request: PullRequestRequest, cancel| {
@@ -457,26 +465,42 @@ pub(crate) fn pull_request_reads(
                 .and_then(github_auth_repository)
                 .ok_or("A github.com repository URL is required")?;
             let repository_target = target.target();
+            let scope = match &operation {
+                PullRequestOperation::List { .. }
+                | PullRequestOperation::Get { .. }
+                | PullRequestOperation::Diff { .. } => PR_READ_OPERATION,
+                PullRequestOperation::Comment { .. } => PR_COMMENT_OPERATION,
+                PullRequestOperation::Review { .. } => PR_REVIEW_OPERATION,
+                PullRequestOperation::Update { .. } | PullRequestOperation::SetState { .. } => {
+                    PR_EDIT_OPERATION
+                }
+                PullRequestOperation::Merge { .. } => PR_MERGE_OPERATION,
+                PullRequestOperation::ResolveConflicts { .. } => {
+                    return Err("Pull request operation is unavailable".into());
+                }
+            };
             execution::pull_request_scope(
                 &state,
                 &authority,
                 &owner,
                 repository_target.clone(),
+                scope,
                 cancel.clone(),
                 async {
                     let token = stored_github_token(&state, &owner)
                         .await
                         .map_err(|_| "Secret storage failed")?
-                        .ok_or("Connect GitHub before reading pull requests")?;
+                        .ok_or(if scope == PR_READ_OPERATION {
+                            "Connect GitHub before reading pull requests"
+                        } else {
+                            "Connect GitHub before changing pull requests"
+                        })?;
                     let service = GitHubPullRequestService::new(
                         execution::forge_auth_session(target, token)
                             .map_err(|error| error.to_string())?,
                     );
                     state
-                        .authorize_network(
-                            crate::runtime::git_network::PR_READ_OPERATION,
-                            vec![repository_target],
-                        )
+                        .authorize_network(scope, vec![repository_target])
                         .await
                         .map_err(|_| "GitHub network access was not approved")?;
                     let result = match operation {
@@ -491,7 +515,62 @@ pub(crate) fn pull_request_reads(
                         }
                         PullRequestOperation::Get { number } => service.get(number, cancel).await,
                         PullRequestOperation::Diff { number } => service.diff(number, cancel).await,
-                        _ => return Err("Pull request operation is unavailable".into()),
+                        PullRequestOperation::Comment { number, body } => service
+                            .comment(number, &body, cancel)
+                            .await
+                            .map(|()| Value::Null),
+                        PullRequestOperation::Review {
+                            number,
+                            event,
+                            body,
+                        } => {
+                            let event = match event {
+                                ReviewEvent::Approve => forge::ReviewEvent::Approve,
+                                ReviewEvent::Comment => forge::ReviewEvent::Comment,
+                                ReviewEvent::RequestChanges => forge::ReviewEvent::RequestChanges,
+                            };
+                            service
+                                .review(number, event, &body, cancel)
+                                .await
+                                .map(|()| Value::Null)
+                        }
+                        PullRequestOperation::Merge {
+                            number,
+                            method,
+                            delete_branch,
+                        } => {
+                            let method = match method {
+                                MergeMethod::Merge => forge::MergeMethod::Merge,
+                                MergeMethod::Squash => forge::MergeMethod::Squash,
+                                MergeMethod::Rebase => forge::MergeMethod::Rebase,
+                            };
+                            service
+                                .merge(number, method, delete_branch, cancel)
+                                .await
+                                .map(|()| Value::Null)
+                        }
+                        PullRequestOperation::Update {
+                            number,
+                            title,
+                            body,
+                        } => service
+                            .update(number, title.as_deref(), body.as_deref(), cancel)
+                            .await
+                            .map(|()| Value::Null),
+                        PullRequestOperation::SetState { number, state } => {
+                            let state = match state.as_str() {
+                                "open" => forge::NextState::Open,
+                                "closed" => forge::NextState::Closed,
+                                _ => return Err("Invalid pull request state".into()),
+                            };
+                            service
+                                .set_state(number, state, cancel)
+                                .await
+                                .map(|()| Value::Null)
+                        }
+                        PullRequestOperation::ResolveConflicts { .. } => {
+                            return Err("Pull request operation is unavailable".into());
+                        }
                     };
                     result.map_err(|error| error.to_string())
                 },

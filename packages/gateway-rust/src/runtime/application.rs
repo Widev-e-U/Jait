@@ -1332,10 +1332,12 @@ impl Application {
                 &secrets_key,
             )));
         let mut pull_requests = crate::routes::pull_requests::PullRequestRoutes::new(auth.clone());
-        pull_requests.reads = Some(crate::routes::git::pull_request_reads(
+        let pull_request_port = crate::routes::git::pull_request_port(
             git_routes.clone(),
             super::git_mount::pull_request_authority(state_dir.clone(), git_network),
-        ));
+        );
+        pull_requests.reads = Some(pull_request_port.clone());
+        pull_requests.writes = Some(pull_request_port);
         let email_routes = super::channels_mount::email_routes(&auth, &secrets_key)
             .await
             .map_err(std::io::Error::other)?;

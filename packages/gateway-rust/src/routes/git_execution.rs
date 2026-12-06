@@ -293,6 +293,7 @@ pub(super) async fn pull_request_scope<T>(
     authority: &GitAuthority,
     owner: &str,
     target: String,
+    operation: &str,
     cancel: ProcessCancellation,
     work: impl Future<Output = Result<T, String>>,
 ) -> Result<T, String> {
@@ -306,7 +307,7 @@ pub(super) async fn pull_request_scope<T>(
         authority(
             GitAuthorizationRequest {
                 owner: owner.to_owned(),
-                operation: "pull-request-read".into(),
+                operation: operation.into(),
                 body: Map::from_iter([("repository".into(), Value::String(target))]),
             },
             cancel.clone(),
@@ -317,7 +318,7 @@ pub(super) async fn pull_request_scope<T>(
     if grant.owner != owner || !grant.root.is_absolute() || cancel.is_cancelled() {
         return Err("Git authority owner/root mismatch".into());
     }
-    let context = request_context(state, "pull-request-read".into(), grant, cancel);
+    let context = request_context(state, operation.into(), grant, cancel);
     REQUEST_CONTEXT.scope(context, work).await
 }
 
@@ -609,14 +610,13 @@ impl Command {
     }
 }
 /// Routes that may open a forge session; the session is built from the request scope only.
-const FORGE_OPERATIONS: [&str; 7] = [
+const FORGE_OPERATIONS: [&str; 6] = [
     "forge-auth",
     "gh-auth",
     "forge-status",
     "gh-status",
     "forge-pr-checks",
     "pr-checks",
-    "pull-request-read",
 ];
 
 /// Return the authenticated owner only for a matching forge-auth grant.
@@ -655,7 +655,11 @@ pub(super) fn forge_auth_session(
     let ctx = REQUEST_CONTEXT
         .try_with(Clone::clone)
         .map_err(|_| ForgeError::Denied)?;
-    if !FORGE_OPERATIONS.contains(&ctx.operation.as_str()) || ctx.grant.owner != ctx.owner {
+    let operation = ctx.operation.as_str();
+    if !(FORGE_OPERATIONS.contains(&operation)
+        || crate::runtime::git_network::PR_OPERATIONS.contains(&operation))
+        || ctx.grant.owner != ctx.owner
+    {
         return Err(ForgeError::Denied);
     }
     ForgeSession::new_scoped(

@@ -49,12 +49,21 @@ pub(crate) const PINNED_CONFIG: &[(&str, &str)] = &[
 pub(crate) const FORGE_OPERATION: &str = "forge";
 pub(crate) const PR_READ_OPERATION: &str = "forge-pr-read";
 
-pub(super) fn pr_read_scope(target: &str) -> String {
+pub(crate) const PR_EDIT_OPERATION: &str = "forge-pr-edit";
+pub(crate) const PR_COMMENT_OPERATION: &str = "forge-pr-comment";
+pub(crate) const PR_REVIEW_OPERATION: &str = "forge-pr-review";
+pub(crate) const PR_MERGE_OPERATION: &str = "forge-pr-merge";
+pub(crate) const PR_OPERATIONS: [&str; 5] = [
+    PR_READ_OPERATION,
+    PR_EDIT_OPERATION,
+    PR_COMMENT_OPERATION,
+    PR_REVIEW_OPERATION,
+    PR_MERGE_OPERATION,
+];
+
+pub(super) fn pr_scope(operation: &str, target: &str) -> String {
     use sha2::{Digest, Sha256};
-    format!(
-        "{PR_READ_OPERATION}:{:x}",
-        Sha256::digest(target.as_bytes())
-    )
+    format!("{operation}:{:x}", Sha256::digest(target.as_bytes()))
 }
 
 /// The only forge destination: github.com over https.
@@ -303,7 +312,10 @@ impl NetworkGuard {
         cancel: &ProcessCancellation,
         repository: Option<&str>,
     ) -> Result<(), String> {
-        let scope = repository.map_or_else(|| operation.to_owned(), pr_read_scope);
+        let scope = repository.map_or_else(
+            || operation.to_owned(),
+            |target| pr_scope(operation, target),
+        );
         if self.permits(owner, root, &scope, destination) {
             return Ok(());
         }
@@ -329,7 +341,7 @@ impl NetworkGuard {
                 GRANT_TTL.as_secs() / 60
             ),
             preview,
-            risk: if operation == "push" {
+            risk: if matches!(operation, "push" | PR_MERGE_OPERATION) {
                 Risk::High
             } else {
                 Risk::Medium
@@ -395,7 +407,7 @@ pub fn gate(guard: Arc<NetworkGuard>) -> NetworkGate {
                         )
                         .await;
                 }
-                if request.operation == PR_READ_OPERATION {
+                if PR_OPERATIONS.contains(&request.operation.as_str()) {
                     let [target] = request.remotes.as_slice() else {
                         return Err("A GitHub repository is required".into());
                     };
@@ -406,7 +418,7 @@ pub fn gate(guard: Arc<NetworkGuard>) -> NetworkGate {
                         .authorize_scope(
                             &request.owner,
                             &request.root,
-                            PR_READ_OPERATION,
+                            &request.operation,
                             &forge_destination(),
                             &cancel,
                             Some(target),

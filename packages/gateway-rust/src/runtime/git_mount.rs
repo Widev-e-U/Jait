@@ -248,8 +248,20 @@ fn gh_request(
 ) -> Result<ProcessRequest, String> {
     let contacts_github =
         gh_permitted(&request.arguments).ok_or("GitHub command is not authorized")?;
-    if request.input.is_some()
-        || request.environment.get("GH_HOST").map(String::as_str) != Some("github.com")
+    if request.input.is_some() {
+        return Err("GitHub command is not authorized".into());
+    }
+    gh_process_request(root, request, network, scope, contacts_github)
+}
+
+fn gh_process_request(
+    root: &Path,
+    request: GitCommandRequest,
+    network: Option<&Arc<network::NetworkGuard>>,
+    scope: &str,
+    contacts_github: bool,
+) -> Result<ProcessRequest, String> {
+    if request.environment.get("GH_HOST").map(String::as_str) != Some("github.com")
         || request
             .environment
             .keys()
@@ -275,7 +287,7 @@ fn gh_request(
         argv: [vec![gh.to_string_lossy().into_owned()], request.arguments].concat(),
         cwd: request.cwd,
         environment,
-        input: None,
+        input: request.input,
         timeout: Duration::from_secs(30),
         output_limit: 512 * 1024,
     })
@@ -346,14 +358,17 @@ pub(super) fn pull_request_authority(
                 .and_then(|v| v.as_str())
                 .filter(|target| gh_target(target))
                 .ok_or("A GitHub repository is required")?;
-            if request.operation != "pull-request-read" || cancel.is_cancelled() {
-                return Err("GitHub pull request read is unavailable".into());
+            if !network::PR_OPERATIONS.contains(&request.operation.as_str())
+                || cancel.is_cancelled()
+            {
+                return Err("GitHub pull request operation is unavailable".into());
             }
             let root = state_dir
                 .canonicalize()
                 .map_err(|_| "GitHub execution directory is unavailable")?;
             let target = target.to_owned();
-            let scope = network::pr_read_scope(&target);
+            let operation = request.operation;
+            let scope = network::pr_scope(&operation, &target);
             let owner = request.owner.clone();
             let cwd = root.clone();
             let command_authority: GitCommandAuthority = Arc::new(move |command, cancel| {
@@ -362,6 +377,7 @@ pub(super) fn pull_request_authority(
                 let scope = scope.clone();
                 let target = target.clone();
                 let owner = owner.clone();
+                let operation = operation.clone();
                 Box::pin(async move {
                     let args: Vec<_> = command.arguments.iter().map(String::as_str).collect();
                     use crate::services::github_pull_requests::{DETAIL_FIELDS, LIST_FIELDS};
@@ -382,7 +398,25 @@ pub(super) fn pull_request_authority(
                         | ["pr", "diff", _, "--repo", repo, "--patch"] => *repo == target,
                         _ => false,
                     };
-                    if !matches_target
+                    let read = operation == network::PR_READ_OPERATION;
+                    let allowed = if read {
+                        matches_target
+                    } else {
+                        let ["pr", action, number, "--repo", repo, options @ ..] = args.as_slice()
+                        else {
+                            return Err("GitHub pull request command is not authorized".into());
+                        };
+                        *repo == target
+                            && number.bytes().all(|b| b.is_ascii_digit())
+                            && number.parse::<u64>().is_ok_and(|number| number > 0)
+                            && pr_write_allowed(
+                                &operation,
+                                action,
+                                options,
+                                command.input.as_deref(),
+                            )
+                    };
+                    if !allowed
                         || command.program != "gh"
                         || command.cwd != root
                         || command.owner != owner
@@ -390,7 +424,11 @@ pub(super) fn pull_request_authority(
                     {
                         return Err("GitHub pull request command is not authorized".into());
                     }
-                    let mut process = gh_request(&root, command, Some(&network), &scope)?;
+                    let mut process = if read {
+                        gh_request(&root, command, Some(&network), &scope)?
+                    } else {
+                        gh_process_request(&root, command, Some(&network), &scope, true)?
+                    };
                     process.environment.insert(
                         "GIT_CEILING_DIRECTORIES".into(),
                         root.to_string_lossy().into_owned(),
@@ -406,6 +444,44 @@ pub(super) fn pull_request_authority(
             })
         })
     })
+}
+
+fn pr_write_allowed(operation: &str, action: &str, options: &[&str], input: Option<&[u8]>) -> bool {
+    use network::{
+        PR_COMMENT_OPERATION, PR_EDIT_OPERATION, PR_MERGE_OPERATION, PR_REVIEW_OPERATION,
+    };
+
+    let body = input.is_some_and(|body| body.len() <= 1024 * 1024);
+    let title = |arg: &str| {
+        arg.strip_prefix("--title=")
+            .is_some_and(|value| !value.trim().is_empty() && value.len() <= 4096)
+    };
+    match (operation, action, options) {
+        (PR_COMMENT_OPERATION, "comment", ["--body-file", "-"]) => body,
+        (PR_REVIEW_OPERATION, "review", ["--approve" | "--request-changes" | "--comment"]) => {
+            input.is_none()
+        }
+        (
+            PR_REVIEW_OPERATION,
+            "review",
+            [
+                "--approve" | "--request-changes" | "--comment",
+                "--body-file",
+                "-",
+            ],
+        ) => body,
+        (PR_EDIT_OPERATION, "edit", [arg]) => title(arg) && input.is_none(),
+        (PR_EDIT_OPERATION, "edit", ["--body-file", "-"]) => body,
+        (PR_EDIT_OPERATION, "edit", [arg, "--body-file", "-"]) => title(arg) && body,
+        (PR_EDIT_OPERATION, "close" | "reopen", []) => input.is_none(),
+        (
+            PR_MERGE_OPERATION,
+            "merge",
+            ["--merge" | "--squash" | "--rebase"]
+            | ["--merge" | "--squash" | "--rebase", "--delete-branch"],
+        ) => input.is_none(),
+        _ => false,
+    }
 }
 
 /// Validates a safe sibling worktree command scoped strictly to `root`'s parent directory.

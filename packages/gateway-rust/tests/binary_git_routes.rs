@@ -491,6 +491,10 @@ case "$1 $2" in
       *) printf '%s' '{"number":7,"url":"https://github.com/acme/widget/pull/7","title":"Feature","body":"Feature notes","state":"OPEN","baseRefName":"main","headRefName":"feature"}' ;;
     esac ;;
   "pr diff") printf '%s' 'diff --git a/example.txt b/example.txt' ;;
+  "pr comment"|"pr review"|"pr edit"|"pr close"|"pr merge")
+    case "$*" in
+      *"--body-file -") cat > "${0%/*}/$2-body" ;;
+    esac ;;
   *) exit 2 ;;
 esac
 "#;
@@ -809,7 +813,94 @@ async fn github_forge_routes_use_the_owner_token_after_network_consent_through_t
         }
     }
 
+    for (method, suffix, tool, payload, expected_args) in [
+        (
+            reqwest::Method::POST,
+            "/7/comments",
+            "git.forge-pr-comment",
+            json!({"body":"  Nice work  "}),
+            "pr comment 7 --repo github.com/acme/widget --body-file -",
+        ),
+        (
+            reqwest::Method::POST,
+            "/7/reviews",
+            "git.forge-pr-review",
+            json!({"event":"request_changes","body":"Fix the edge case"}),
+            "pr review 7 --repo github.com/acme/widget --request-changes --body-file -",
+        ),
+        (
+            reqwest::Method::PATCH,
+            "/7",
+            "git.forge-pr-edit",
+            json!({"title":"--repo example.invalid/other","body":"Updated notes","state":"closed"}),
+            "pr edit 7 --repo github.com/acme/widget --title=--repo example.invalid/other --body-file -",
+        ),
+        (
+            reqwest::Method::POST,
+            "/7/merge",
+            "git.forge-pr-merge",
+            json!({"method":"rebase","deleteBranch":false}),
+            "pr merge 7 --repo github.com/acme/widget --rebase",
+        ),
+    ] {
+        let url = format!("{pull_requests}{suffix}");
+        let request = || client.request(method.clone(), &url).json(&payload);
+        assert_eq!(request().send().await.unwrap().status(), 401, "{url}");
+        assert_eq!(
+            request()
+                .bearer_auth(&other.token)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            404,
+            "{url}"
+        );
+
+        let before = std::fs::read_to_string(&log).unwrap();
+        let (response, ()) = tokio::join!(
+            request().bearer_auth(&api.token).send(),
+            decide_next_consent(&api, tool, "reject", Some("github.com/acme/widget")),
+        );
+        assert_eq!(response.unwrap().status(), 502, "{url}");
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), before, "{url}");
+
+        let (response, ()) = tokio::join!(
+            request().bearer_auth(&api.token).send(),
+            decide_next_consent(&api, tool, "approve", Some("github.com/acme/widget")),
+        );
+        let response = response.unwrap();
+        assert_eq!(
+            response.status(),
+            200,
+            "{url}: {}",
+            response.text().await.unwrap()
+        );
+        assert_eq!(response.json::<Value>().await.unwrap(), json!({"ok":true}));
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            calls
+                .lines()
+                .any(|line| line == format!("good-token|{expected_args}")),
+            "{calls}"
+        );
+    }
+
+    for (file, expected) in [
+        ("comment-body", "Nice work"),
+        ("review-body", "Fix the edge case"),
+        ("edit-body", "Updated notes"),
+    ] {
+        assert_eq!(
+            std::fs::read_to_string(gateway.directory.join("fake-bin").join(file)).unwrap(),
+            expected
+        );
+    }
     let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        calls.contains("good-token|pr close 7 --repo github.com/acme/widget"),
+        "{calls}"
+    );
     assert!(
         calls.contains("bad-token|api --hostname github.com user"),
         "{calls}"
@@ -1068,7 +1159,10 @@ async fn git_worktree_routes_create_and_remove_sibling_worktrees_through_the_bin
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["ok"], json!(true));
     let worktree = gateway.directory.join("wt-repo-feat-wt");
-    assert!(worktree.is_dir(), "expected sibling worktree at {worktree:?}");
+    assert!(
+        worktree.is_dir(),
+        "expected sibling worktree at {worktree:?}"
+    );
 
     // Path traversal outside the sibling directory is refused.
     let (status, _) = api
