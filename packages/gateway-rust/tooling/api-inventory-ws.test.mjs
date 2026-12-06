@@ -195,13 +195,15 @@ test('the generated inventory lists the voice, relay and client frames, and no D
 });
 
 
-test('the inventory requires gateway senders for frames received by the Rust primary link', () => {
+test('paired-node gateway sends have composed binary evidence', () => {
   const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
-  const credential = inventory.ws.find((row) => row.type === 'node.credential' && row.direction === 'server-to-client-candidate');
-  assert.equal(credential?.rustStatus, 'native-tested');
+  const findOutbound = (type) => inventory.ws.find((row) => row.type === type && row.direction === 'server-to-client-candidate');
+  assert.equal(findOutbound('node.credential')?.rustStatus, 'native-tested');
   for (const type of ['terminal.op-request', 'tool.op-request']) {
-    const entry = inventory.ws.find((row) => row.type === type && row.direction === 'server-to-client-candidate');
-    assert.equal(entry?.rustStatus, 'missing', type);
+    const entry = findOutbound(type);
+    assert.equal(entry?.rustStatus, 'native-tested', type);
+    assert.ok(entry.binaryTests.some(({ file, name }) =>
+      file === 'tests/binary_ws_remote_ops.rs' && name === 'ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary'), type);
   }
 });
 
