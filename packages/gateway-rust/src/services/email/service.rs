@@ -192,6 +192,7 @@ pub struct EmailService {
     resolver: ImageResolver,
     effects: Arc<tokio::sync::Semaphore>,
     refresh_gate: tokio::sync::Mutex<()>,
+    inbox_refresh: tokio::sync::Mutex<()>,
     inboxes: Mutex<HashMap<String, InboxEntry>>,
 }
 impl EmailService {
@@ -234,6 +235,7 @@ impl EmailService {
             pending: Mutex::new(HashMap::new()),
             effects: Arc::new(tokio::sync::Semaphore::new(8)),
             refresh_gate: tokio::sync::Mutex::new(()),
+            inbox_refresh: tokio::sync::Mutex::new(()),
             inboxes: Mutex::new(HashMap::new()),
         }
     }
@@ -693,6 +695,46 @@ impl EmailService {
             .unwrap()
             .get(&account.id)
             .and_then(|entry| entry.messages.clone()))
+    }
+
+    /// Background inbox refresh (Node `EmailService.startInboxRefresh`): reload the first inbox
+    /// page of the most recently updated accounts into the owner-scoped cache. One mailbox
+    /// failing does not stop the others, and an overlapping run is skipped. Returns the number
+    /// of accounts whose inbox was reloaded.
+    pub async fn refresh_inboxes(&self) -> usize {
+        let Ok(_running) = self.inbox_refresh.try_lock() else {
+            return 0;
+        };
+        let accounts = self
+            .sql(|db, _| {
+                let mut stmt = db.prepare(
+                    "SELECT id, user_id FROM email_accounts ORDER BY updated_at DESC, id LIMIT ?",
+                )?;
+                let rows = stmt
+                    .query_map([MAX_CACHED_INBOXES as i64], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows)
+            })
+            .await
+            .unwrap_or_default();
+        let mut refreshed = 0;
+        for (id, user) in accounts {
+            let opts = ListMessagesOptions {
+                folder: Some("inbox".into()),
+                query: None,
+                limit: Some(30.0),
+            };
+            if self
+                .list_messages(user.as_deref(), Some(&id), opts)
+                .await
+                .is_ok()
+            {
+                refreshed += 1;
+            }
+        }
+        refreshed
     }
 
     fn begin_inbox_load(&self, id: &str) -> Arc<()> {

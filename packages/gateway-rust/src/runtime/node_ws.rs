@@ -377,7 +377,7 @@ impl WsNodeControl for ComposedNodes {
             Ok(Some(message))
         })
         // A failed lookup denies.
-        .unwrap_or_else(|error| Some(error))
+        .unwrap_or_else(Some)
     }
 
     fn update_permissions(

@@ -156,7 +156,7 @@ impl NativeChannelHost {
     {
         tokio::task::block_in_place(|| {
             self.runtime.block_on(self.db.run(move |conn| {
-                job(conn).map_err(|error| Box::<dyn std::error::Error + Send + Sync>::from(error))
+                job(conn).map_err(Box::<dyn std::error::Error + Send + Sync>::from)
             }))
         })
         .map_err(|error| ChannelError::Message(error.to_string()))

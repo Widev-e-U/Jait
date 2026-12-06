@@ -499,6 +499,8 @@ pub struct Application {
     session_waits: super::session_waits_host::SessionWaits,
     state_dir: PathBuf,
     devtools: crate::routes::browser_devtools::BrowserDevToolsState,
+    /// Shared with the email routes; `serve` owns its background inbox refresh.
+    email: Arc<crate::services::email::EmailService>,
 }
 
 struct SchedulerOwner {
@@ -581,9 +583,7 @@ struct DiskJanitorOwner {
 
 impl DiskJanitorOwner {
     fn start(db: db::worker::DatabaseWorker, state_dir: PathBuf) -> Self {
-        use crate::services::disk_janitor::{
-            DiskJanitor, DiskJanitorPolicy, DiskJanitorRoots,
-        };
+        use crate::services::disk_janitor::{DiskJanitor, DiskJanitorPolicy, DiskJanitorRoots};
         let env: std::collections::BTreeMap<String, String> = std::env::vars_os()
             .filter_map(|(k, v)| {
                 let k = k.into_string().ok()?;
@@ -647,12 +647,34 @@ struct PeriodicSweepOwner {
 impl PeriodicSweepOwner {
     fn start(
         interval_ms: u64,
+        sweep: impl FnMut() -> futures_util::future::BoxFuture<'static, ()> + Send + 'static,
+    ) -> Self {
+        Self::spawn(interval_ms, false, sweep)
+    }
+
+    /// Like `start`, but runs the first sweep immediately instead of after one interval.
+    fn start_now(
+        interval_ms: u64,
+        sweep: impl FnMut() -> futures_util::future::BoxFuture<'static, ()> + Send + 'static,
+    ) -> Self {
+        Self::spawn(interval_ms, true, sweep)
+    }
+
+    fn spawn(
+        interval_ms: u64,
+        immediate: bool,
         mut sweep: impl FnMut() -> futures_util::future::BoxFuture<'static, ()> + Send + 'static,
     ) -> Self {
         let stopped = crate::execution::process_runner::ProcessCancellation::default();
         let cancel = stopped.clone();
         let interval = std::time::Duration::from_millis(interval_ms.clamp(25, 3_600_000));
         let task = tokio::spawn(async move {
+            if immediate {
+                tokio::select! {
+                    _ = cancel.wait_cancelled() => return,
+                    _ = sweep() => {}
+                }
+            }
             loop {
                 tokio::select! {
                     _ = cancel.wait_cancelled() => break,
@@ -1298,6 +1320,10 @@ impl Application {
             git_routes.clone(),
             super::git_mount::pull_request_authority(state_dir.clone(), git_network),
         ));
+        let email_routes = super::channels_mount::email_routes(&auth, &secrets_key)
+            .await
+            .map_err(std::io::Error::other)?;
+        let email = email_routes.email.clone();
         let router = Router::new()
             .route("/health", get(application_health))
             .with_state((auth.clone(), health))
@@ -1544,12 +1570,7 @@ impl Application {
                 super::channels_mount::hook_routes(&auth, scheduler.clone(), &config.project_root)
                     .router(),
             )
-            .merge(
-                super::channels_mount::email_routes(&auth, &secrets_key)
-                    .await
-                    .map_err(std::io::Error::other)?
-                    .router(),
-            )
+            .merge(email_routes.router())
             .merge(
                 super::preview_mount::preview_routes(
                     auth.clone(),
@@ -1613,7 +1634,10 @@ impl Application {
             .merge(
                 crate::routes::plugins::PluginRoutes {
                     auth: auth.clone(),
-                    manager: super::channels_mount::plugin_manager_port(&auth, &config.project_root),
+                    manager: super::channels_mount::plugin_manager_port(
+                        &auth,
+                        &config.project_root,
+                    ),
                 }
                 .router(),
             )
@@ -1639,10 +1663,18 @@ impl Application {
                         Arc::new(move |id| {
                             let provider = registry.get(&id);
                             Box::pin(async move {
-                                let Some(provider) = provider else { return Ok(Vec::new()) };
-                                provider.catalogue_models().await?.into_iter().map(|model| {
-                                    serde_json::from_value(model).map_err(|error| error.to_string())
-                                }).collect()
+                                let Some(provider) = provider else {
+                                    return Ok(Vec::new());
+                                };
+                                provider
+                                    .catalogue_models()
+                                    .await?
+                                    .into_iter()
+                                    .map(|model| {
+                                        serde_json::from_value(model)
+                                            .map_err(|error| error.to_string())
+                                    })
+                                    .collect()
                             })
                         })
                     },
@@ -1654,8 +1686,13 @@ impl Application {
                             Arc::new(move |user| {
                                 let settings = settings.clone();
                                 Box::pin(async move {
-                                    Ok(settings.api_keys(&user).await.into_iter()
-                                        .filter_map(|(key, value)| value.as_str().map(|v| (key, v.to_owned())))
+                                    Ok(settings
+                                        .api_keys(&user)
+                                        .await
+                                        .into_iter()
+                                        .filter_map(|(key, value)| {
+                                            value.as_str().map(|v| (key, v.to_owned()))
+                                        })
                                         .collect())
                                 })
                             })
@@ -1755,6 +1792,7 @@ impl Application {
                 session_waits,
                 state_dir,
                 devtools,
+                email,
             }),
             Err(error) => {
                 scheduler_stop.cancel();
@@ -1920,6 +1958,20 @@ impl Application {
             })
         });
         let devtools_cleanup_stop = devtools_cleanup.stopped.clone();
+        // emailInboxRefresh: warm each mailbox's first inbox page at startup and every
+        // 10 minutes (Node EmailService.startInboxRefresh).
+        let email_refresh_interval = std::env::var("JAIT_EMAIL_INBOX_REFRESH_INTERVAL_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(10 * 60 * 1000);
+        let email = self.email.clone();
+        let mut email_refresh = PeriodicSweepOwner::start_now(email_refresh_interval, move || {
+            let email = email.clone();
+            Box::pin(async move {
+                email.refresh_inboxes().await;
+            })
+        });
+        let email_refresh_stop = email_refresh.stopped.clone();
         let terminal_reaper_interval = std::env::var("JAIT_TERMINAL_REAPER_INTERVAL_MS")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
@@ -1993,9 +2045,7 @@ impl Application {
                     })
                     .await
                     .unwrap_or(false);
-                if wake_worker
-                    && let Some(worker) = &bg_plan_worker
-                {
+                if wake_worker && let Some(worker) = &bg_plan_worker {
                     worker.wake();
                 }
             })
@@ -2062,9 +2112,7 @@ impl Application {
             SchedulerOwner {
                 stopped: stopped.clone(),
                 task: tokio::spawn(async move {
-                    local_terminals
-                        .run_idle_reaper(registry, stopped)
-                        .await
+                    local_terminals.run_idle_reaper(registry, stopped).await
                 }),
             }
         };
@@ -2091,6 +2139,7 @@ impl Application {
             retention_stop.cancel();
             disk_janitor_stop.cancel();
             devtools_cleanup_stop.cancel();
+            email_refresh_stop.cancel();
             terminal_reaper_stop.cancel();
             background_sweeps_stop.cancel();
             meetings.close();
@@ -2121,11 +2170,13 @@ impl Application {
         retention.stopped.cancel();
         disk_janitor.stopped.cancel();
         devtools_cleanup.stopped.cancel();
+        email_refresh.stopped.cancel();
         terminal_reaper.stopped.cancel();
         background_sweeps.stopped.cancel();
         let retention_result = (&mut retention.task).await;
         let _ = (&mut disk_janitor.task).await;
         let _ = (&mut devtools_cleanup.task).await;
+        let _ = (&mut email_refresh.task).await;
         let _ = (&mut terminal_reaper.task).await;
         let _ = (&mut background_sweeps.task).await;
         let _ = startup_recovery.await;

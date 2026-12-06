@@ -335,7 +335,11 @@ mod unix_impl {
                 } => {
                     let port = match port {
                         None => None,
-                        Some(p) if p.is_finite() && p >= 1.0 && p <= 65535.0 && p.fract() == 0.0 => {
+                        Some(p)
+                            if p.is_finite()
+                                && (1.0..=65535.0).contains(&p)
+                                && p.fract() == 0.0 =>
+                        {
                             Some(p as u16)
                         }
                         Some(_) => return Err(PreviewFailure::InvalidDestination),

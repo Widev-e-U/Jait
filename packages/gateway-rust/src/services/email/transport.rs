@@ -86,6 +86,78 @@ pub fn native_transport() -> Result<Transport, String> {
     }))
 }
 
+/// Local-testing transport selected by `JAIT_EMAIL_API_BASE`. Requests are still limited
+/// to the canonical provider URLs; each one is forwarded to `{base}/{host}{path}` on a
+/// loopback `http://` origin, so bearer tokens never leave the machine.
+pub fn loopback_transport(raw_base: &str) -> Result<Transport, String> {
+    let base = raw_base.trim().trim_end_matches('/').to_owned();
+    let parsed = url::Url::parse(&base).map_err(|_| "Invalid email API base")?;
+    if parsed.scheme() != "http"
+        || !matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+    {
+        return Err("JAIT_EMAIL_API_BASE must be a loopback http:// URL for local testing".into());
+    }
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|_| "Cannot initialize email HTTP client")?;
+    Ok(Arc::new(move |r| {
+        let client = client.clone();
+        let base = base.clone();
+        Box::pin(async move {
+            let url = url::Url::parse(&r.url).map_err(|_| "Invalid email URL")?;
+            let host = match url.host_str() {
+                Some(
+                    host @ ("gmail.googleapis.com"
+                    | "graph.microsoft.com"
+                    | "oauth2.googleapis.com"
+                    | "login.microsoftonline.com"),
+                ) if url.scheme() == "https" && url.port().is_none() => host.to_owned(),
+                _ => return Err("Email HTTP destination is not authorized".into()),
+            };
+            let mut target = format!("{base}/{host}{}", url.path());
+            if let Some(query) = url.query() {
+                target.push('?');
+                target.push_str(query);
+            }
+            let method = reqwest::Method::from_bytes(r.method.as_bytes())
+                .map_err(|_| "Invalid email HTTP method")?;
+            let mut request = client.request(method, target);
+            for (key, value) in r.headers {
+                request = request.header(key, value.as_str().ok_or("Invalid email header")?);
+            }
+            if let Some(body) = r.body {
+                request = request.body(body);
+            }
+            let response = request
+                .send()
+                .await
+                .map_err(|_| "Email HTTP request failed")?;
+            let status = response.status().as_u16();
+            let bytes = response
+                .bytes()
+                .await
+                .map_err(|_| "Email response read failed")?;
+            if bytes.len() > MAX_RESPONSE_BYTES {
+                return Err("Email response is too large".into());
+            }
+            let data = if bytes.is_empty() {
+                Ok(json!({}))
+            } else {
+                serde_json::from_slice(&bytes)
+                    .map_err(|_| "Invalid email provider JSON".to_string())
+            };
+            Ok(Response { status, data })
+        })
+    }))
+}
+
 pub(crate) async fn api(
     http: &Transport,
     provider: &str,

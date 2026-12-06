@@ -524,7 +524,13 @@ pub async fn email_routes(
         EmailService,
         connection::mail_resolver,
         remote_images,
-        transport::{MailAuthorization, MailEffect, NativeProtocolHost, native_transport},
+        transport::{
+            MailAuthorization, MailEffect, NativeProtocolHost, loopback_transport, native_transport,
+        },
+    };
+    let http = match std::env::var("JAIT_EMAIL_API_BASE") {
+        Ok(raw) if !raw.trim().is_empty() => loopback_transport(&raw)?,
+        _ => native_transport()?,
     };
     let resolver = mail_resolver();
     let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
@@ -545,19 +551,14 @@ pub async fn email_routes(
     let blocking = crate::runtime::blocking::BlockingLane::new(
         std::num::NonZeroU16::new(2).expect("non-zero mail blocking lane"),
     );
-    let protocol_host = NativeProtocolHost::new(
-        "gateway-email".to_owned(),
-        authorize,
-        cancel_rx,
-        blocking,
-    )
-    .await?;
+    let protocol_host =
+        NativeProtocolHost::new("gateway-email".to_owned(), authorize, cancel_rx, blocking).await?;
     Ok(crate::routes::email::EmailRoutes {
         auth: auth.clone(),
         email: std::sync::Arc::new(EmailService::new(
             auth.worker(),
             crate::services::user_secrets::UserSecretService::new(secrets_key),
-            native_transport()?,
+            http,
             std::sync::Arc::new(GatewayMailProtocolHost {
                 inner: protocol_host,
                 _cancel_tx: cancel_tx,

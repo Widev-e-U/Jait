@@ -596,6 +596,8 @@ const composedServices = new Map([
   ['orchestratorStandby', 'runtime/application.rs'],
   ['threadReviewSync', 'runtime/application.rs'],
   ['browserSandboxBootCleanup', 'runtime/application.rs'],
+  // Application::serve runs EmailService::refresh_inboxes at startup and every 10 minutes.
+  ['emailInboxRefresh', 'runtime/application.rs'],
 ]);
 const services = background.services.map((service) => {
   const rustFile = composedServices.get(service.name);

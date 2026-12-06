@@ -5550,6 +5550,15 @@
       ]
     },
     {
+      "name": "emailInboxRefresh",
+      "tests": [
+        {
+          "file": "tests/binary_email_refresh.rs",
+          "name": "email_inbox_refresh_warms_owner_cache_through_the_binary"
+        }
+      ]
+    },
+    {
       "name": "primaryLink",
       "tests": [
         {

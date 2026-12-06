@@ -12,9 +12,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "mounted-fail-closed": 40,
   "mounted-incomplete": 13,
   "nativeRouteReferencePct": 83,
-  "nativeTested": 536,
+  "nativeTested": 537,
   "nativeTestedDenominator": 654,
-  "nativeTestedPct": 81.96,
+  "nativeTestedPct": 82.11,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -27,7 +27,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "clientNonLiteralRequestCalls": 89,
   "clientReviewedRequestSites": 74,
   "backgroundServices": 34,
-  "backgroundServicesMissing": 12,
+  "backgroundServicesMissing": 11,
   "httpRustStatus": {
     "native-tested": 391,
     "native-untested": 0,
@@ -39,9 +39,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 26
   },
   "serviceRustStatus": {
-    "native-tested": 22,
+    "native-tested": 23,
     "native-untested": 0,
-    "missing": 12
+    "missing": 11
   }
 }
 ```
@@ -528,7 +528,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 
 - `primaryLink` (service) — native-tested; Rust keyword hint present; Node: index.ts:180 primaryLink.start, index.ts:1640 primaryLink.start; Rust: main.rs; tests: tests/binary_node_credentials.rs::outbound_primary_link_reconnects_with_saved_credential_after_registration
 - `threadRestartRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: index.ts:214 threadService.queueRestartRecovery; Rust: runtime/application.rs; tests: tests/binary_thread_routes.rs::gateway_restart_claims_and_runs_the_saved_local_thread
-- `emailInboxRefresh` (service) — missing; Rust keyword hint present; Node: index.ts:233 emailService.startInboxRefresh, services/email/service.ts:75 setInterval
+- `emailInboxRefresh` (service) — native-tested; Rust keyword hint present; Node: index.ts:233 emailService.startInboxRefresh, services/email/service.ts:75 setInterval; Rust: runtime/application.rs; tests: tests/binary_email_refresh.rs::email_inbox_refresh_warms_owner_cache_through_the_binary
 - `projectWatcher` (service) — native-tested; Rust keyword hint present; Node: index.ts:384 projectWatcher.watch; Rust: runtime/application.rs; tests: tests/binary_ws_messages.rs::filesystem_changes_follow_the_owned_surface_through_the_binary
 - `scheduler` (service) — native-tested; Rust keyword hint present; Node: index.ts:913 scheduler.start, scheduler/service.ts:280 setInterval; Rust: runtime/application.rs; tests: tests/binary_jobs_routes.rs::jobs_routes_through_the_binary
 - `meetingJobs` (service) — native-tested; Rust keyword hint present; Node: routes/meeting-recordings.ts:44 jobs.start; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary

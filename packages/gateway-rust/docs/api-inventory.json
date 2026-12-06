@@ -6,9 +6,9 @@
     "mounted-fail-closed": 40,
     "mounted-incomplete": 13,
     "nativeRouteReferencePct": 83,
-    "nativeTested": 536,
+    "nativeTested": 537,
     "nativeTestedDenominator": 654,
-    "nativeTestedPct": 81.96,
+    "nativeTestedPct": 82.11,
     "wsTotal": 149,
     "wsUpgrades": 6,
     "wsInbound": 46,
@@ -21,7 +21,7 @@
     "clientNonLiteralRequestCalls": 89,
     "clientReviewedRequestSites": 74,
     "backgroundServices": 34,
-    "backgroundServicesMissing": 12,
+    "backgroundServicesMissing": 11,
     "httpRustStatus": {
       "native-tested": 391,
       "native-untested": 0,
@@ -33,9 +33,9 @@
       "missing": 26
     },
     "serviceRustStatus": {
-      "native-tested": 22,
+      "native-tested": 23,
       "native-untested": 0,
-      "missing": 12
+      "missing": 11
     }
   },
   "http": [
@@ -9854,9 +9854,15 @@
         "services/email/service.ts:75 setInterval"
       ],
       "rustKeywordHint": true,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_email_refresh.rs",
+          "name": "email_inbox_refresh_warms_owner_cache_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "projectWatcher",
