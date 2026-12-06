@@ -334,7 +334,12 @@ mod tests {
                 ("JAIT_AGENT_SWAP_MAX", "0"),
             ]),
         );
-        assert!(valid.args.iter().any(|a| a == "--slice=custom-agents.slice"));
+        assert!(
+            valid
+                .args
+                .iter()
+                .any(|a| a == "--slice=custom-agents.slice")
+        );
         assert!(valid.args.iter().any(|a| a == "--property=MemoryHigh=6G"));
         assert!(valid.args.iter().any(|a| a == "--property=MemoryMax=8G"));
         assert!(valid.args.iter().any(|a| a == "--property=MemorySwapMax=0"));
@@ -356,7 +361,12 @@ mod tests {
                 ("JAIT_AGENT_MEMORY_MAX", "8G --property=Delegate=yes"),
             ]),
         );
-        assert!(injected.args.iter().any(|a| a == "--slice=jait-agents.slice"));
+        assert!(
+            injected
+                .args
+                .iter()
+                .any(|a| a == "--slice=jait-agents.slice")
+        );
         assert!(injected.args.iter().any(|a| a == "--property=MemoryMax=6G"));
     }
 }

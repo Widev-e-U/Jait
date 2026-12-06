@@ -224,7 +224,9 @@ impl AcpTerminalPool {
                     }
                 }
             };
-            crate::providers::provider_isolation::stop_agent_scope(spawn_spec.scope_unit.as_deref());
+            crate::providers::provider_isolation::stop_agent_scope(
+                spawn_spec.scope_unit.as_deref(),
+            );
             let status = match result {
                 Ok(status) => exit_status(status),
                 Err(e) => {
