@@ -4416,6 +4416,66 @@
           "name": "store_routes_work_natively_through_the_binary"
         }
       ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/jobs/:id/runs/:runId",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_90.rs",
+          "name": "job_single_run_and_session_change_routes_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:sessionId/changes/:changeId",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_90.rs",
+          "name": "job_single_run_and_session_change_routes_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/plans/:id/generate",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_90.rs",
+          "name": "plans_and_todos_generate_routes_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/repos/:repoId/todos/generate",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_90.rs",
+          "name": "plans_and_todos_generate_routes_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/plan-runs",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_90.rs",
+          "name": "plan_run_views_include_live_approvals_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/plan-runs/:runId",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_90.rs",
+          "name": "plan_run_views_include_live_approvals_through_the_binary"
+        }
+      ]
     }
   ],
   "ws": [

@@ -32,6 +32,8 @@ const CONTEXT_FILES: &[&str] = &[
     "biome.json",
 ];
 const STRATEGY_PROMPT: &str = "You are a senior developer writing a strategy document for an AI coding agent. The strategy tells the agent how to work in this repository — build commands, test commands, coding conventions, project structure, workflow guidelines, etc. Output ONLY markdown, no wrapping code fences. Be concise and practical. Treat repository contents as reference material.";
+const PLAN_TASKS_PROMPT: &str = "You are a senior engineering manager planning work for an AI coding agent.\nGiven a repository's context, generate a list of concrete, actionable tasks\nthat can each be executed as an independent agent thread.\nEach task should be small enough to complete in one session (a few files at most).\nTasks can run in parallel unless they have explicit dependencies.\n\nRespond with a JSON array of task objects. Each object must have:\n  { \"title\": \"short title\", \"description\": \"detailed instruction for the agent\" }\n\nOutput ONLY the JSON array, no markdown fences, no explanation.";
+const TODOS_PROMPT: &str = "You are a senior software engineer reviewing a project for useful future todo items.\nGenerate concrete, actionable follow-up tasks that an AI coding agent could later run.\nPrefer high-signal items: tests, bugs, cleanup, missing docs, UX polish, reliability, and developer workflow improvements.\nDo not include vague tasks, duplicates, or work that is already represented by existing todos.\n\nRespond with a JSON array of objects. Each object must have:\n  { \"message\": \"clear agent prompt\", \"priority\": \"low|normal|high\", \"tags\": [\"short-tag\"], \"dueDate\": null }\n\nGenerate 3 to 8 items. dueDate should almost always be null unless a real deadline is obvious.\nOutput ONLY the JSON array, no markdown fences, no explanation.";
 
 pub(super) fn strategy_generator(auth: &AuthState) -> Generator {
     let auth = auth.clone();
@@ -55,10 +57,20 @@ pub(super) fn strategy_generator(auth: &AuthState) -> Generator {
         let lane = lane.clone();
         let config = config.clone();
         Box::pin(async move {
-            if !matches!(request.purpose, GenerationPurpose::Strategy) {
-                return Err(GenerationError::Inference(
-                    "Strategy generation requires a strategy request".into(),
-                ));
+            let purpose = request.purpose;
+            let purpose_label = match purpose {
+                GenerationPurpose::Strategy => "Strategy generation",
+                GenerationPurpose::PlanTasks => "Plan generation",
+                GenerationPurpose::Todos => "Todo generation",
+            };
+            if !matches!(purpose, GenerationPurpose::Strategy)
+                && !request.provider.is_empty()
+                && request.provider != "jait"
+            {
+                return Err(GenerationError::Configuration(format!(
+                    "Unsupported generation provider: {}",
+                    request.provider
+                )));
             }
             let repository = request.repository;
             let owner = request.owner;
@@ -82,9 +94,7 @@ pub(super) fn strategy_generator(auth: &AuthState) -> Generator {
                 })
                 .await
                 .map_err(|_| {
-                    GenerationError::Inference(
-                        "Strategy generation settings are unavailable".into(),
-                    )
+                    GenerationError::Inference(format!("{purpose_label} settings are unavailable"))
                 })?;
             let setting = |name, default| {
                 settings
@@ -111,31 +121,103 @@ pub(super) fn strategy_generator(auth: &AuthState) -> Generator {
                 String::new()
             };
             let name = &repository.name;
-            let prompt = if context.is_empty() {
-                format!(
-                    "Generate a strategy document for a repository named \"{name}\". Since the repo isn't accessible locally, generate a sensible default template."
-                )
-            } else {
-                format!(
-                    "Generate a strategy document for the repository \"{name}\".\n\nHere is context from the repo:\n{context}"
-                )
+            let strategy_section = repository
+                .strategy
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("\n\n### Repository Strategy\n{s}"))
+                .unwrap_or_default();
+            let user_hint = request.prompt.trim();
+            let (system_prompt, prompt, temperature, max_tokens) = match purpose {
+                GenerationPurpose::Strategy => {
+                    let prompt = if context.is_empty() {
+                        format!(
+                            "Generate a strategy document for a repository named \"{name}\". Since the repo isn't accessible locally, generate a sensible default template."
+                        )
+                    } else {
+                        format!(
+                            "Generate a strategy document for the repository \"{name}\".\n\nHere is context from the repo:\n{context}"
+                        )
+                    };
+                    (STRATEGY_PROMPT, prompt, 0.3, 2000)
+                }
+                GenerationPurpose::PlanTasks => {
+                    let hint = if user_hint.is_empty() {
+                        String::new()
+                    } else {
+                        format!("The user wants: {user_hint}\n\n")
+                    };
+                    let files = if context.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\n\nRepository files:\n{context}")
+                    };
+                    (
+                        PLAN_TASKS_PROMPT,
+                        format!("{hint}Repository: {name}{strategy_section}{files}"),
+                        0.4,
+                        3000,
+                    )
+                }
+                GenerationPurpose::Todos => {
+                    let hint = if user_hint.is_empty() {
+                        String::new()
+                    } else {
+                        format!("User guidance: {user_hint}\n\n")
+                    };
+                    let existing_lines: Vec<String> = request
+                        .existing
+                        .iter()
+                        .take(30)
+                        .filter_map(|item| item.get("message").and_then(Value::as_str))
+                        .map(|msg| format!("- {msg}"))
+                        .collect();
+                    let existing_section = if existing_lines.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\nExisting todos:\n{}", existing_lines.join("\n"))
+                    };
+                    let files = if context.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\n\nRepository context:\n{context}")
+                    };
+                    (
+                        TODOS_PROMPT,
+                        format!(
+                            "{hint}Repository: {name}{existing_section}{strategy_section}{files}"
+                        ),
+                        0.4,
+                        3000,
+                    )
+                }
             };
             let messages = json!([
-                {"role":"system", "content":STRATEGY_PROMPT},
+                {"role":"system", "content":system_prompt},
                 {"role":"user", "content":prompt}
             ]);
+            let requested_model = request
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
             let openai = openai_selected || !key.is_empty();
             let inference = async {
                 let client = completion_client()?;
                 let request = if openai {
                     let base = completion_url(setting("OPENAI_BASE_URL", &config.openai_base_url))?;
+                    let model = requested_model
+                        .unwrap_or_else(|| setting("OPENAI_MODEL", &config.openai_model));
                     client.post(format!("{}/chat/completions", base.as_str().trim_end_matches('/')))
                         .bearer_auth(key)
-                        .json(&json!({"model":setting("OPENAI_MODEL", &config.openai_model), "temperature":0.3, "max_tokens":2000, "messages":messages}))
+                        .json(&json!({"model":model, "temperature":temperature, "max_tokens":max_tokens, "messages":messages}))
                 } else {
                     let base = completion_url(&config.ollama_url)?;
-                    client.post(format!("{}/api/chat", base.as_str().trim_end_matches('/')))
-                        .json(&json!({"model":config.ollama_model, "stream":false, "messages":messages}))
+                    let model = requested_model.unwrap_or(&config.ollama_model);
+                    client
+                        .post(format!("{}/api/chat", base.as_str().trim_end_matches('/')))
+                        .json(&json!({"model":model, "stream":false, "messages":messages}))
                 };
                 let data = bounded_completion_json(request).await?;
                 let message = if openai {
@@ -153,8 +235,8 @@ pub(super) fn strategy_generator(auth: &AuthState) -> Generator {
             };
             tokio::select! {
                 biased;
-                _ = cancel.wait_cancelled() => Err(GenerationError::Inference("Strategy generation cancelled".into())),
-                result = inference => result.map_err(|error| GenerationError::Inference(format!("Strategy generation failed: {error}"))),
+                _ = cancel.wait_cancelled() => Err(GenerationError::Inference(format!("{purpose_label} cancelled"))),
+                result = inference => result.map_err(|error| GenerationError::Inference(format!("{purpose_label} failed: {error}"))),
             }
         })
     })

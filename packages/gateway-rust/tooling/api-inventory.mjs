@@ -292,8 +292,6 @@ const FAIL_CLOSED_ROUTES = new Set([
   'POST /api/repos/{}/pull-requests/{}/resolve-conflicts',
   // The production maintenance authority (ReadOnlyAuthority) refuses every repository, so no run starts.
   'POST /api/maintenance/run',
-  // The composed plan and todo routes lack a generator with CLI and remote provider authority.
-  'POST /api/plans/{}/generate', 'POST /api/repos/{}/todos/generate',
   // The composed provider directory has no account launcher (FailClosedFactory.build) or process quiescence, so
   // an account is never created, deleted or connected to OpenCode Go (no connect_opencode_go on the directory).
   'POST /api/provider-accounts', 'DELETE /api/provider-accounts/{}', 'POST /api/provider-accounts/{}/opencode-go',
@@ -311,8 +309,6 @@ const INCOMPLETE_ROUTES = new Set([
   'POST /api/git/run-stacked-action',
   // Plan dispatch handles one tool-free task. Dependency graphs, workspaces and verification remain missing.
   'POST /api/plans/{}/runs', 'POST /api/plan-runs/{}/resume',
-  // The persisted views omit live workflow consent requests.
-  'GET /api/plan-runs', 'GET /api/plan-runs/{}',
   // A scan records discovered manifests, but enabled plugins are not loaded (no plugin code runs natively).
   'POST /api/plugins/scan', 'POST /api/plugins/{}/enable',
 ]);

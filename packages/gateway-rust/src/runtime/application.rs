@@ -1231,9 +1231,10 @@ impl Application {
         project_collection.filesystem_hub = Some(ws_hub.clone());
         project_collection.project_activity = Some(project_activity);
         project_collection.project_events = Some(owner_events.clone());
+        let repo_generator = super::repository_generation::strategy_generator(&auth);
         let mut repository_routes = RepositoryRoutes::new(auth.clone());
         repository_routes.events = Some(repository_events.clone());
-        repository_routes.generator = Some(super::repository_generation::strategy_generator(&auth));
+        repository_routes.generator = Some(repo_generator.clone());
         let provider_runtime = Arc::new(crate::providers::registry_runtime::RegistryRuntime {
             registry: provider_registry.clone(),
             settings: Arc::new(crate::routes::providers::DbSettingsStore::new(&auth)),
@@ -1393,12 +1394,14 @@ impl Application {
             .merge({
                 let mut plans = PlanRoutes::new(auth.clone());
                 plans.events = Some(repository_events.clone());
+                plans.generator = Some(repo_generator.clone());
                 plans.router()
             })
             .merge(crate::routes::plan_runs::PlanRunRoutes {
                 auth: auth.clone(),
                 worker: plan_worker.clone(),
                 integration: super::plan_integration::PlanIntegration::new(config.project_root.clone(), &state_dir),
+                consent: Some(consent.clone()),
             }.router())
             .merge(meeting_routes.router())
             .merge(super::team_chat_mount::TeamChatRoutes { auth: auth.clone() }.router())
@@ -1442,7 +1445,11 @@ impl Application {
                         .map_err(ApplicationError::from)?,
                 },
             ))
-            .merge(RepoProposalRoutes::new(auth.clone()).router())
+            .merge({
+                let mut proposals = RepoProposalRoutes::new(auth.clone());
+                proposals.generator = Some(repo_generator.clone());
+                proposals.router()
+            })
             .merge(repository_routes.router())
             .merge(voice.router())
             .merge(

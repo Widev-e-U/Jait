@@ -9,6 +9,7 @@ use crate::services::{
     },
     plan_templates,
     plan_worker::PlanWorker,
+    sessions::SessionService,
 };
 use axum::{
     Json, Router,
@@ -25,6 +26,7 @@ pub struct PlanRunRoutes {
     pub auth: AuthState,
     pub worker: Option<PlanWorker>,
     pub(crate) integration: PlanIntegration,
+    pub consent: Option<crate::security::consent_manager::ConsentManager>,
 }
 
 impl PlanRunRoutes {
@@ -256,15 +258,54 @@ fn template_parameters(body: &Value) -> Result<Map<String, Value>, String> {
         .collect()
 }
 
+fn attach_pending_approvals(
+    db: &rusqlite::Connection,
+    owner: &str,
+    consent: Option<&crate::security::consent_manager::ConsentManager>,
+    run: &mut Value,
+) -> rusqlite::Result<()> {
+    let (Some(consent), Some(worker_session)) = (consent, run["workerSessionId"].as_str()) else {
+        return Ok(());
+    };
+    if SessionService::new(db)
+        .get(worker_session, Some(owner))?
+        .is_none()
+    {
+        return Ok(());
+    }
+    let approvals = consent
+        .list_pending(Some(worker_session))
+        .into_iter()
+        .map(|req| {
+            let req = req.snapshot();
+            json!({
+                "id": req.id,
+                "toolName": req.tool_name,
+                "summary": req.summary,
+                "createdAt": req.created_at,
+            })
+        })
+        .collect();
+    run["pendingApprovals"] = Value::Array(approvals);
+    Ok(())
+}
+
 async fn list(State(state): State<PlanRunRoutes>, headers: HeaderMap) -> Response {
     let user = match auth::require_user(&state.auth, &headers).await {
         Ok(user) => user,
         Err(response) => return *response,
     };
+    let consent = state.consent;
     match state
         .auth
         .worker()
-        .run(move |db| Ok(PlanRunStore(db).list(&user.id)?))
+        .run(move |db| {
+            let mut runs = PlanRunStore(db).list(&user.id)?;
+            for run in &mut runs {
+                attach_pending_approvals(db, &user.id, consent.as_ref(), run)?;
+            }
+            Ok(runs)
+        })
         .await
     {
         Ok(runs) => response(200, json!({"runs":runs})),
@@ -281,10 +322,17 @@ async fn get_run(
         Ok(user) => user,
         Err(response) => return *response,
     };
+    let consent = state.consent;
     match state
         .auth
         .worker()
-        .run(move |db| Ok(PlanRunStore(db).get(&user.id, &id)?))
+        .run(move |db| {
+            let mut run = PlanRunStore(db).get(&user.id, &id)?;
+            if let Some(run) = &mut run {
+                attach_pending_approvals(db, &user.id, consent.as_ref(), run)?;
+            }
+            Ok(run)
+        })
         .await
     {
         Ok(Some(run)) => response(200, json!({"run":run})),

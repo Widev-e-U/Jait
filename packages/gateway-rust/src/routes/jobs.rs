@@ -66,6 +66,7 @@ impl JobRoutes {
             .route("/api/jobs/{id}", get(handle).patch(handle).delete(handle))
             .route("/api/jobs/{id}/trigger", axum::routing::post(handle))
             .route("/api/jobs/{id}/runs", get(handle))
+            .route("/api/jobs/{id}/runs/{runId}", get(handle))
             .with_state(self)
     }
     async fn available_providers(&self, owner: &str) -> Value {
@@ -614,6 +615,20 @@ async fn dispatch(state: JobRoutes, request: Request) -> Response {
                 .map(map_run)
                 .collect();
             return Ok(response(200, page(runs, &query, 20.0)));
+        }
+        if let Some(raw_run_id) = operation.strip_prefix("runs/") {
+            let run_id = percent_encoding::percent_decode_str(raw_run_id)
+                .decode_utf8_lossy()
+                .into_owned();
+            let run = state
+                .repository(move |r| r.list_runs(&id))
+                .await?
+                .into_iter()
+                .find(|r| r["id"].as_str() == Some(run_id.as_str()));
+            return Ok(match run {
+                Some(run) => response(200, map_run(run)),
+                None => detail(404, "Job run not found"),
+            });
         }
         Ok(if method == Method::DELETE {
             let owner = user.id;

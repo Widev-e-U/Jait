@@ -354,6 +354,10 @@ impl ChatRoutes {
             .route("/api/chat/cancel", post(cancel))
             .route("/api/sessions/{id}/cancel", post(cancel_path))
             .route("/api/sessions/{id}/messages", get(messages))
+            .route(
+                "/api/sessions/{id}/changes/{change_id}",
+                get(session_change),
+            )
             .route("/api/sessions/{id}/runtime", get(runtime))
             .route("/api/sessions/streaming", get(streaming_sessions))
             .route(
@@ -2134,10 +2138,7 @@ async fn admit_thread_turn(
     if let Err(error) = check_thread_halt(&state, &user.id, action).await {
         return *error;
     }
-    if let Some(node) = execution_node
-        .as_deref()
-        .filter(|node| *node != "gateway")
-    {
+    if let Some(node) = execution_node.as_deref().filter(|node| *node != "gateway") {
         if let (Some(hub), Some(session_id)) = (
             state
                 .ws_hub
@@ -3595,6 +3596,90 @@ async fn prewarm(State(state): State<ChatRoutes>, request: Request) -> Response 
         Err(_) => auth::internal_error(),
     }
 }
+fn valid_change_field(field: &str) -> bool {
+    let bytes = field.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 64
+        && bytes[0].is_ascii_lowercase()
+        && bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+}
+
+async fn session_change(
+    State(state): State<ChatRoutes>,
+    Path((session_id, change_id)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(error) => return *error,
+    };
+    let owner = user.id;
+    let found = state
+        .auth
+        .with_database(move |db| {
+            let owned = db
+                .query_row(
+                    "SELECT user_id FROM sessions WHERE id = ?1",
+                    [&session_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .ok()
+                .is_some_and(|session_owner| session_owner == owner);
+            if !owned {
+                return Ok(None);
+            }
+            let row = db
+                .query_row(
+                    "SELECT timestamp, tool_name, side_effects FROM audit_log \
+                     WHERE id = ?1 AND session_id = ?2 AND action_type = 'tool.result' AND status = 'completed'",
+                    rusqlite::params![&change_id, &session_id],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                        ))
+                    },
+                )
+                .ok();
+            let Some((timestamp, tool, Some(effect_raw))) = row else {
+                return Ok(None);
+            };
+            let Ok(effect) = serde_json::from_str::<Value>(&effect_raw) else {
+                return Ok(None);
+            };
+            if effect.get("kind").and_then(Value::as_str) != Some("jait-change") {
+                return Ok(None);
+            }
+            let Some(fields_arr) = effect.get("fields").and_then(Value::as_array) else {
+                return Ok(None);
+            };
+            let mut fields = Vec::with_capacity(fields_arr.len());
+            for item in fields_arr {
+                let Some(field) = item.as_str().filter(|f| valid_change_field(f)) else {
+                    return Ok(None);
+                };
+                fields.push(Value::String(field.to_owned()));
+            }
+            Ok(Some(json!({
+                "tool": tool,
+                "timestamp": timestamp,
+                "fields": fields,
+            })))
+        })
+        .await;
+    match found {
+        Ok(Some(change)) => response(200, json!({"change": change})),
+        Ok(None) => response(
+            404,
+            json!({"error":"NOT_FOUND","details":"Change record not found"}),
+        ),
+        Err(_) => auth::internal_error(),
+    }
+}
+
 async fn messages(
     State(state): State<ChatRoutes>,
     Path(session): Path<String>,
