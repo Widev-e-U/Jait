@@ -505,6 +505,8 @@ pub struct Application {
     channels: Arc<super::channels_host::NativeChannelHost>,
     /// Shared with the plugin routes; `serve` owns startup plugin discovery (`pluginBootstrap`).
     plugins: crate::routes::plugins::PluginManagerPort,
+    /// Shared with the provider routes; `serve` owns periodic CLI update checks.
+    provider_updates: Option<crate::services::provider_updates::ProviderUpdateService>,
 }
 
 struct SchedulerOwner {
@@ -1345,8 +1347,10 @@ impl Application {
             .await
             .map_err(std::io::Error::other)?;
         let email = email_routes.email.clone();
-        let channels = super::channels_host::native_channel_host(&auth)
-            .map_err(std::io::Error::other)?;
+        let channels =
+            super::channels_host::native_channel_host(&auth).map_err(std::io::Error::other)?;
+        let provider_updates =
+            super::provider_updates::local_service().map_err(ApplicationError::from)?;
         let router = Router::new()
             .route("/health", get(application_health))
             .with_state((auth.clone(), health))
@@ -1441,8 +1445,7 @@ impl Application {
                             .map_err(ApplicationError::from)?,
                     )),
                     ws_hub: ws_hub.clone(),
-                    updates: super::provider_updates::local_service()
-                        .map_err(ApplicationError::from)?,
+                    updates: provider_updates.clone(),
                 },
             ))
             .merge({
@@ -1817,6 +1820,7 @@ impl Application {
                 email,
                 channels,
                 plugins,
+                provider_updates,
             }),
             Err(error) => {
                 scheduler_stop.cancel();
@@ -1996,6 +2000,14 @@ impl Application {
             })
         });
         let email_refresh_stop = email_refresh.stopped.clone();
+        // providerUpdateChecks: check installed provider CLI versions at startup and
+        // periodically in the background (Node ProviderUpdateService.start).
+        let provider_updates = self.provider_updates.clone();
+        if let Some(updates) = &provider_updates
+            && super::provider_updates::background_checks_enabled()
+        {
+            updates.start();
+        }
         let terminal_reaper_interval = std::env::var("JAIT_TERMINAL_REAPER_INTERVAL_MS")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
@@ -2197,6 +2209,7 @@ impl Application {
         });
         let store_close = self.store_supervisor.as_ref().map(|owner| owner.0.clone());
         let shutdown_channels = self.channels.clone();
+        let shutdown_provider_updates = provider_updates.clone();
         let ws = self.ws_transport.clone();
         let shutdown = async move {
             shutdown.await;
@@ -2208,6 +2221,9 @@ impl Application {
             terminal_reaper_stop.cancel();
             background_sweeps_stop.cancel();
             sandbox_maintenance_stop.cancel();
+            if let Some(updates) = &shutdown_provider_updates {
+                updates.stop();
+            }
             shutdown_channels.shutdown().await;
             meetings.close();
             if let Some(worker) = plan_worker {
@@ -2241,6 +2257,9 @@ impl Application {
         terminal_reaper.stopped.cancel();
         background_sweeps.stopped.cancel();
         sandbox_maintenance.stopped.cancel();
+        if let Some(updates) = &provider_updates {
+            updates.stop();
+        }
         let retention_result = (&mut retention.task).await;
         let _ = (&mut disk_janitor.task).await;
         let _ = (&mut devtools_cleanup.task).await;

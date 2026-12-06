@@ -4476,6 +4476,30 @@
           "name": "plan_run_views_include_live_approvals_through_the_binary"
         }
       ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills/:id/install-tool",
+      "tests": [
+        {
+          "file": "tests/binary_skills_discovery.rs",
+          "name": "skill_tool_install_executes_npm_and_refreshes_bin_cache_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/providers/:id/update",
+      "tests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "local_provider_cli_update_through_the_binary"
+        },
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
+        }
+      ]
     }
   ],
   "ws": [
@@ -6208,6 +6232,15 @@
         {
           "file": "tests/binary_boot_services.rs",
           "name": "boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "providerUpdateChecks",
+      "tests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "provider_update_checks_background_service_populates_and_refreshes_provider_updates"
         }
       ]
     }

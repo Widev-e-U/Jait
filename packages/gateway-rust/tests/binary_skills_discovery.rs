@@ -220,18 +220,203 @@ async fn skill_toggle_updates_the_discovered_registry_through_the_binary() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
-async fn discovered_skill_installation_is_disabled_through_the_binary() {
-    let gateway = start_gateway("directory");
-    let (client, token) = authenticated_client(&gateway).await;
-    let url = format!("{}/api/skills/example/install-tool", gateway.base);
-    let request = || client.post(&url).json(&json!({}));
-    assert_eq!(request().send().await.unwrap().status(), 401);
+async fn skill_tool_install_executes_npm_and_refreshes_bin_cache_through_the_binary() {
+    use std::os::unix::fs::PermissionsExt;
 
-    let response = request().bearer_auth(token).send().await.unwrap();
-    assert_eq!(response.status(), 500);
-    assert_eq!(
-        response.json::<Value>().await.unwrap(),
-        json!({"error": "Skill tool installation is not enabled in the Rust gateway; install the required tools manually"})
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/binary-skills-tests")
+        .join(uuid::Uuid::new_v4().to_string());
+    let project = root.join("project");
+    let bin_dir = root.join("bin");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&bin_dir).unwrap();
+
+    let write_skill = |id: &str, content: &str| {
+        let dir = project.join(".jait/skills").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), content).unwrap();
+    };
+    write_skill(
+        "no-install",
+        "---\nname: No install\ndescription: Skill without install metadata\n---\n",
     );
+    write_skill(
+        "brew-only",
+        "---\nname: Brew only\ndescription: Uses brew\ninstall:\n  - id: brew-opt\n    kind: brew\n    bins:\n      - jq\n---\n",
+    );
+    write_skill(
+        "bad-pkg",
+        "---\nname: Bad package\ndescription: Malicious npm arg\ninstall:\n  - id: bad\n    kind: node\n    package: \"--prefix=/tmp\"\n---\n",
+    );
+    write_skill(
+        "demo",
+        "---\nname: Demo tool\ndescription: Needs demo-tool binary\nrequires:\n  bins:\n    - demo-tool\ninstall:\n  - id: npm-demo\n    kind: node\n    package: \"@scope/demo-tool\"\n    bins:\n      - demo-tool\n---\n",
+    );
+    write_skill(
+        "failing",
+        "---\nname: Failing install\ndescription: Fails npm install\ninstall:\n  - id: npm-fail\n    kind: node\n    package: fail-pkg\n---\n",
+    );
+
+    let root = root.canonicalize().unwrap();
+    let project = project.canonicalize().unwrap();
+    let bin_dir = bin_dir.canonicalize().unwrap();
+
+    let npm_path = bin_dir.join("npm");
+    std::fs::write(
+        &npm_path,
+        format!(
+            "#!/bin/sh\nset -eu\n[ -z \"${{JWT_SECRET:-}}\" ] || exit 8\n[ \"$#\" = 4 ] && [ \"$1\" = install ] && [ \"$2\" = -g ] && [ \"$3\" = -- ] || exit 9\nif [ \"$4\" = fail-pkg ]; then\n  echo \"simulated npm failure\" >&2\n  exit 7\nfi\nif [ \"$4\" = '@scope/demo-tool' ]; then\n  printf '%s' \"$4\" > \"{}/installed-pkg\"\n  printf '#!/bin/sh\\nexit 0\\n' > \"{}/demo-tool\"\n  /bin/chmod 755 \"{}/demo-tool\"\n  echo \"installed $4\"\n  exit 0\nfi\nexit 10\n",
+            root.display(),
+            bin_dir.display(),
+            bin_dir.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&npm_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+        .env_clear()
+        .env("HOME", &root)
+        .env("PATH", &bin_dir)
+        .env("JAIT_RUST_APPLICATION", "1")
+        .env("JAIT_RUST_PORT", "0")
+        .env("JAIT_RUST_PROJECT_ROOT", &project)
+        .env("JAIT_RUST_DB", root.join("gateway.sqlite"))
+        .env("JWT_SECRET", "isolated-binary-skills-test-secret")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Ok(value) = serde_json::from_str::<Value>(&line)
+                && value["event"] == "gateway.ready"
+            {
+                let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
+                return;
+            }
+        }
+    });
+    let address = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+    let gateway = Gateway {
+        child,
+        root: root.clone(),
+        base: format!("http://{address}"),
+    };
+    let (client, token) = authenticated_client(&gateway).await;
+
+    // Unauthenticated call is rejected.
+    assert_eq!(
+        client
+            .post(format!("{}/api/skills/demo/install-tool", gateway.base))
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+
+    // Unknown skill returns 404.
+    assert_eq!(
+        client
+            .post(format!("{}/api/skills/missing/install-tool", gateway.base))
+            .bearer_auth(&token)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+
+    // Missing install option, unsupported kind, and invalid npm specifier all return 400.
+    for (skill_id, expected_substring) in [
+        ("no-install", "No matching install option"),
+        ("brew-only", "Unsupported install kind \"brew\""),
+        ("bad-pkg", "Invalid or unsupported npm package specifier"),
+    ] {
+        let response = client
+            .post(format!(
+                "{}/api/skills/{skill_id}/install-tool",
+                gateway.base
+            ))
+            .bearer_auth(&token)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 400, "{skill_id}");
+        let body: Value = response.json().await.unwrap();
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains(expected_substring),
+            "{skill_id}: {body}"
+        );
+    }
+    assert!(!root.join("installed-pkg").exists());
+
+    // Confirm demo-tool is initially reported missing.
+    let skills: Vec<Value> = client
+        .get(format!("{}/api/skills", gateway.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let demo_before = skills.iter().find(|s| s["id"] == "demo").unwrap();
+    assert_eq!(demo_before["toolsSatisfied"], false);
+    assert_eq!(demo_before["missingTools"], json!(["demo-tool"]));
+
+    // Install demo-tool via npm and verify BinCache invalidation updates skill status.
+    let installed = client
+        .post(format!("{}/api/skills/demo/install-tool", gateway.base))
+        .bearer_auth(&token)
+        .json(&json!({"installId": "npm-demo"}))
+        .send()
+        .await
+        .unwrap();
+    let status = installed.status();
+    let body: Value = installed.json().await.unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["ok"], true, "{body}");
+    assert_eq!(body["package"], "@scope/demo-tool");
+    assert!(
+        body["output"]
+            .as_str()
+            .unwrap_or("")
+            .contains("installed @scope/demo-tool"),
+        "{body}"
+    );
+    assert_eq!(body["skill"]["toolsSatisfied"], true, "{body}");
+    assert_eq!(body["skill"]["missingTools"], json!([]), "{body}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("installed-pkg")).unwrap(),
+        "@scope/demo-tool"
+    );
+
+    // Non-zero npm exit code returns 500 with exit code and stderr.
+    let failed = client
+        .post(format!("{}/api/skills/failing/install-tool", gateway.base))
+        .bearer_auth(&token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(failed.status(), 500);
+    let err_body: Value = failed.json().await.unwrap();
+    let err_msg = err_body["error"].as_str().unwrap_or("");
+    assert!(
+        err_msg.contains("npm install exited with code 7"),
+        "{err_body}"
+    );
+    assert!(err_msg.contains("simulated npm failure"), "{err_body}");
 }

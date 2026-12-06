@@ -155,6 +155,7 @@ async fn install(
         Err(message) => {
             let status = if message.contains("Unsupported install kind")
                 || message.contains("No matching install option")
+                || message.contains("Invalid or unsupported npm package specifier")
             {
                 400
             } else {

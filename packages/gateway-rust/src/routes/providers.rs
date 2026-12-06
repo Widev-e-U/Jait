@@ -1054,33 +1054,49 @@ async fn list_providers(
         Err(response) => return *response,
     };
     let query = query_params(&uri);
-    let _force = parse_fresh(query.get("fresh").map(String::as_str));
+    let force = parse_fresh(query.get("fresh").map(String::as_str));
     let runtime = match state.runtime() {
         Ok(runtime) => runtime.clone(),
         Err(response) => return response,
     };
     let directory = state.directory.clone();
-    let providers: Vec<Value> = runtime
-        .list()
-        .into_iter()
-        .filter(|entry| {
-            entry
-                .get("id")
-                .and_then(Value::as_str)
-                .map(|id| runtime.is_visible_to(id, &user.id))
-                .unwrap_or(false)
-        })
-        .map(|entry| {
-            let id = entry
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let info = runtime.info(&id, &user.id).unwrap_or(entry);
-            let icon = directory.as_ref().and_then(|directory| directory.icon(&id));
-            provider_entry(&info, icon.as_deref())
-        })
-        .collect();
+    let updates = state.updates.clone();
+    let mut providers: Vec<Value> = Vec::new();
+    for entry in runtime.list().into_iter().filter(|entry| {
+        entry
+            .get("id")
+            .and_then(Value::as_str)
+            .map(|id| runtime.is_visible_to(id, &user.id))
+            .unwrap_or(false)
+    }) {
+        let id = entry
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let info = runtime.info(&id, &user.id).unwrap_or(entry);
+        let icon = directory.as_ref().and_then(|directory| directory.icon(&id));
+        let mut item = provider_entry(&info, icon.as_deref());
+        let provider_type = info
+            .get("providerType")
+            .and_then(Value::as_str)
+            .unwrap_or(&id);
+        if let Some(updates) = updates.as_ref()
+            && updates.supports(provider_type)
+        {
+            let update = if force {
+                updates.get_status(provider_type, true).await.ok().flatten()
+            } else {
+                updates.cached_status(provider_type)
+            };
+            if let Some(update) = update
+                && let Value::Object(map) = &mut item
+            {
+                map.insert("update".into(), json!(update));
+            }
+        }
+        providers.push(item);
+    }
     let listed = match directory.as_ref() {
         Some(directory) => directory.list_accounts(&user.id).await.ok(),
         None => None,

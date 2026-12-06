@@ -2,17 +2,22 @@
 //!
 //! Discovery mirrors the Node scan order (bundled, user, project) and is repeated on demand
 //! (throttled), so skills added or removed on disk need no restart. Enabled flags are in-memory,
-//! as in the Node registry, and survive rescans. Tool installation runs a package manager and therefore needs a
-//! consent-gated authority that is not wired yet; that route fails closed instead.
+//! as in the Node registry, and survive rescans. Tool installation validates npm package specs
+//! and runs `npm install -g -- <package>` in an isolated environment via a bounded process pool.
 use std::collections::HashMap;
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::execution::process_runner::ProcessCancellation;
+use crate::execution::process_runner::{ProcessCancellation, ProcessPool, ProcessRequest};
+use crate::integrations::skills::install::{
+    SkillAuthority, SkillEffect, SkillEffectResource, run_skill_tool_install, tool_install_request,
+};
 use crate::integrations::skills::{BinCache, Skill, SkillRegistry, SkillSource, user_skills_dir};
 use crate::routes::auth::AuthState;
 use crate::routes::skills::{SkillRecord, SkillRoutes, ToolStatus};
+use crate::services::provider_updates::{UpdateError, resolve_command_path};
 
 fn scan_dirs(project_root: &Path, home: &Path, state: Option<&str>) -> Vec<(PathBuf, SkillSource)> {
     let mut dirs = vec![(
@@ -93,6 +98,112 @@ impl LiveSkills {
     }
 }
 
+struct LocalSkillToolAuthority {
+    expected_skill_id: String,
+    expected_npm: String,
+    expected_cwd: PathBuf,
+}
+
+impl LocalSkillToolAuthority {
+    fn verify(&self, skill_id: &str, request: &ProcessRequest) -> Result<(), String> {
+        if skill_id != self.expected_skill_id {
+            return Err("Skill tool install authority mismatch".into());
+        }
+        if request.cwd != self.expected_cwd || request.input.is_some() {
+            return Err("Skill tool install request context mismatch".into());
+        }
+        if request.argv.len() != 5
+            || request.argv[0] != self.expected_npm
+            || request.argv[1] != "install"
+            || request.argv[2] != "-g"
+            || request.argv[3] != "--"
+            || request.argv[4].is_empty()
+        {
+            return Err("Skill tool install command mismatch".into());
+        }
+        Ok(())
+    }
+}
+
+impl SkillAuthority for LocalSkillToolAuthority {
+    fn authorize(&self, effect: SkillEffect<'_>) -> Result<(), String> {
+        match effect {
+            SkillEffect::InstallTool { skill_id, request } => self.verify(skill_id, request),
+            _ => Err("Unsupported skill effect".into()),
+        }
+    }
+
+    fn authorize_resource(&self, resource: SkillEffectResource<'_>) -> Result<(), String> {
+        match resource {
+            SkillEffectResource::InstallTool { skill_id, request } => {
+                self.verify(skill_id, request)
+            }
+            _ => Err("Unsupported skill resource effect".into()),
+        }
+    }
+}
+
+fn isolated_npm_env() -> HashMap<String, String> {
+    [
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "LANG",
+        "LC_ALL",
+        "TMPDIR",
+        "NPM_CONFIG_PREFIX",
+        "npm_config_prefix",
+        "NPM_CONFIG_USERCONFIG",
+        "npm_config_userconfig",
+    ]
+    .into_iter()
+    .filter_map(|name| std::env::var(name).ok().map(|value| (name.into(), value)))
+    .collect()
+}
+
+fn executable_realpath(path: &str) -> Result<String, UpdateError> {
+    let path = Path::new(path);
+    #[cfg(unix)]
+    {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+        let arg = CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| UpdateError::new("Invalid executable path"))?;
+        // SAFETY: CString is NUL terminated and remains alive during access().
+        if unsafe { libc::access(arg.as_ptr(), libc::X_OK) } != 0 || !path.is_file() {
+            return Err(UpdateError::new("Executable is unavailable"));
+        }
+    }
+    #[cfg(not(unix))]
+    if !path.is_file() {
+        return Err(UpdateError::new("Executable is unavailable"));
+    }
+    path.canonicalize()
+        .map(|path| path.to_string_lossy().into_owned())
+        .map_err(|error| UpdateError::new(error.to_string()))
+}
+
+fn resolve_npm(path: &str) -> Option<String> {
+    resolve_command_path(
+        "npm",
+        path,
+        cfg!(windows),
+        |dir, name| Path::new(dir).join(name).to_string_lossy().into_owned(),
+        executable_realpath,
+    )
+}
+
+fn tail_utf8(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut start = text.len() - max_bytes;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    &text[start..]
+}
+
 pub fn composed_skill_routes(
     auth: AuthState,
     project_root: &Path,
@@ -109,11 +220,18 @@ pub fn composed_skill_routes(
         &std::env::var_os("PATH").unwrap_or_default(),
         std::env::var("PATHEXT").ok().as_deref(),
     )));
+    let npm_env = isolated_npm_env();
+    let install_cwd = project_root
+        .canonicalize()
+        .unwrap_or_else(|_| project_root.to_path_buf());
+    let install_pool = ProcessPool::new(NonZeroU16::MIN);
     let find = {
         let live = live.clone();
         move |id: &str| live.lock().ok().and_then(|mut live| live.find(id))
     };
     let set_enabled_live = live.clone();
+    let check_bins = bins.clone();
+    let install_bins = bins;
     SkillRoutes {
         auth,
         list: {
@@ -140,7 +258,7 @@ pub fn composed_skill_routes(
         }),
         check_tools: Arc::new(move |value| {
             let skill: Skill = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-            let status = bins
+            let status = check_bins
                 .lock()
                 .map_err(|_| "Bin cache lock poisoned")?
                 .check(&skill);
@@ -149,9 +267,94 @@ pub fn composed_skill_routes(
                 missing: status.missing,
             })
         }),
-        install_tool: Arc::new(|_, _| {
-            Box::pin(async {
-                Err("Skill tool installation is not enabled in the Rust gateway; install the required tools manually".into())
+        install_tool: Arc::new(move |record, install_id| {
+            let npm_env = npm_env.clone();
+            let install_cwd = install_cwd.clone();
+            let install_pool = install_pool.clone();
+            let install_bins = install_bins.clone();
+            Box::pin(async move {
+                let skill_value = record
+                    .lock()
+                    .map_err(|_| "Skill record lock poisoned".to_string())?
+                    .clone();
+                let skill: Skill =
+                    serde_json::from_value(skill_value).map_err(|e| e.to_string())?;
+                let install_id = install_id
+                    .as_ref()
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let path = npm_env.get("PATH").map(String::as_str).unwrap_or("");
+                let npm = resolve_npm(path);
+                let cwd = if install_cwd.is_absolute() {
+                    install_cwd
+                } else {
+                    std::env::current_dir().map_err(|e| e.to_string())?
+                };
+                // Validate install spec and package specifier before checking npm presence
+                // so missing/unsupported/invalid specs always return the exact 400 error.
+                let npm_path = match npm {
+                    Some(path) => path,
+                    None => {
+                        let probe = ProcessRequest {
+                            argv: vec!["/npm-unavailable".into()],
+                            cwd: cwd.clone(),
+                            environment: HashMap::new(),
+                            input: None,
+                            timeout: Duration::from_secs(180),
+                            output_limit: 64 * 1024,
+                        };
+                        let _ = tool_install_request(&skill, install_id.as_deref(), probe)?;
+                        return Err("npm is not installed or not available on PATH".into());
+                    }
+                };
+                let host = ProcessRequest {
+                    argv: vec![npm_path.clone()],
+                    cwd: cwd.clone(),
+                    environment: npm_env,
+                    input: None,
+                    timeout: Duration::from_secs(180),
+                    output_limit: 64 * 1024,
+                };
+                let authority = LocalSkillToolAuthority {
+                    expected_skill_id: skill.id.clone(),
+                    expected_npm: npm_path,
+                    expected_cwd: cwd,
+                };
+                let run = run_skill_tool_install(
+                    &skill,
+                    install_id.as_deref(),
+                    host,
+                    &install_pool,
+                    &authority,
+                    &ProcessCancellation::default(),
+                )
+                .await;
+                if let Ok(mut cache) = install_bins.lock() {
+                    cache.invalidate(None);
+                }
+                let run = run?;
+                if run.output.timed_out {
+                    return Err("npm install timed out after 180s".into());
+                }
+                if run.output.cancelled {
+                    return Err("npm install was cancelled".into());
+                }
+                if run.output.exit_code != Some(0) {
+                    let code = run
+                        .output
+                        .exit_code
+                        .map_or_else(|| "unknown".into(), |c| c.to_string());
+                    return Err(format!(
+                        "npm install exited with code {code}\n{}",
+                        tail_utf8(&run.output.output, 2000)
+                    ));
+                }
+                Ok(serde_json::json!({
+                    "ok": true,
+                    "package": run.package,
+                    "output": tail_utf8(&run.output.output, 4000),
+                }))
             })
         }),
     }

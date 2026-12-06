@@ -620,6 +620,112 @@ printf 'codex-cli 1.2.3\n'"#,
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn provider_update_checks_background_service_populates_and_refreshes_provider_updates() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/disposable")
+        .join(format!("provider-update-bg-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    script(
+        &root.join("codex"),
+        r#"[ "$1" = --version ] && [ -z "$JWT_SECRET" ] || exit 9
+printf 'codex-cli 1.0.0\n'"#,
+    );
+    let latest_version = std::sync::Arc::new(std::sync::Mutex::new("1.2.0".to_owned()));
+    let state_version = latest_version.clone();
+    let registry = axum::Router::new().route(
+        "/{package}/latest",
+        axum::routing::get(
+            move |axum::extract::Path(package): axum::extract::Path<String>| {
+                let state_version = state_version.clone();
+                async move {
+                    assert_eq!(package, "@openai/codex");
+                    let version = state_version.lock().unwrap().clone();
+                    axum::Json(json!({"version": version}))
+                }
+            },
+        ),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let registry = tokio::spawn(async move { axum::serve(listener, registry).await.unwrap() });
+    let gateway = Gateway::start_with(&[
+        ("PATH", root.to_string_lossy().into_owned()),
+        ("JAIT_RUST_PROVIDER_REGISTRY_TEST_ORIGIN", origin),
+        ("JAIT_PROVIDER_UPDATE_CHECK_INTERVAL_MS", "150".into()),
+        (
+            "JAIT_ACP_PROVIDERS",
+            json!([{"id":"codex-bg","providerType":"codex","command":"codex"}]).to_string(),
+        ),
+    ]);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let signup: Value = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"bg-update-owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = signup["access_token"].as_str().unwrap().to_owned();
+
+    let wait_for_latest = |expected: &'static str| {
+        let client = client.clone();
+        let base = gateway.base.clone();
+        let token = token.clone();
+        async move {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                let body: Value = client
+                    .get(format!("{base}/api/providers"))
+                    .bearer_auth(&token)
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                if let Some(provider) = body["providers"]
+                    .as_array()
+                    .and_then(|list| list.iter().find(|p| p["id"] == "codex-bg"))
+                    && provider["update"]["latestVersion"] == expected
+                {
+                    return provider["update"].clone();
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "timed out waiting for background providerUpdateChecks version {expected}"
+                );
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    };
+
+    // Startup background check populates cached update metadata on GET /api/providers.
+    let first = wait_for_latest("1.2.0").await;
+    assert_eq!(first["currentVersion"], "1.0.0");
+    assert_eq!(first["updateAvailable"], true);
+
+    // Periodic timer re-checks in the background and observes the new version.
+    *latest_version.lock().unwrap() = "1.3.0".to_owned();
+    let refreshed = wait_for_latest("1.3.0").await;
+    assert_eq!(refreshed["currentVersion"], "1.0.0");
+    assert_eq!(refreshed["updateAvailable"], true);
+
+    registry.abort();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// A fake ACP agent that answers the first `initialize` request with `result`.
 #[cfg(unix)]
 fn fake_acp_agent(path: &std::path::Path, result: Value) {

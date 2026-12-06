@@ -226,11 +226,12 @@ test('the scoped webhook comes from the AST route scan, and every non-literal cl
   assert.match(readFileSync(join(here, '..', 'docs', 'api-inventory.md'), 'utf8'), /## Client request reviews \(non-literal request paths\)/);
 });
 
-test('disabled skill installation and gateway activation receive no native credit', () => {
+test('native skill tool installation is verified while disabled gateway activation receives no native credit', () => {
   const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
-  for (const path of ['/api/skills/:id/install-tool', '/api/update/apply']) {
-    const route = inventory.http.find((entry) => entry.method === 'POST' && entry.path === path);
-    assert.equal(route?.status, 'mounted-fail-closed', path);
-    assert.equal(route.rustStatus, 'missing', path);
-  }
+  const skillInstall = inventory.http.find((entry) => entry.method === 'POST' && entry.path === '/api/skills/:id/install-tool');
+  assert.equal(skillInstall?.status, 'native-tested', '/api/skills/:id/install-tool');
+  assert.equal(skillInstall.rustStatus, 'native-tested', '/api/skills/:id/install-tool');
+  const updateApply = inventory.http.find((entry) => entry.method === 'POST' && entry.path === '/api/update/apply');
+  assert.equal(updateApply?.status, 'mounted-fail-closed', '/api/update/apply');
+  assert.equal(updateApply.rustStatus, 'missing', '/api/update/apply');
 });

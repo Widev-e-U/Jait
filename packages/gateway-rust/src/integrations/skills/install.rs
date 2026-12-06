@@ -610,15 +610,18 @@ pub fn tool_install_request(
     host.output_limit = 64 * 1024;
     Ok((package.into(), host))
 }
-pub async fn install_skill_tool(
+pub struct SkillToolRun {
+    pub package: String,
+    pub output: crate::execution::process_runner::ProcessResult,
+}
+pub async fn run_skill_tool_install(
     skill: &Skill,
     install_id: Option<&str>,
     host: ProcessRequest,
     pool: &ProcessPool,
-    cache: &mut BinCache,
     authority: &dyn SkillAuthority,
     cancel: &ProcessCancellation,
-) -> SkillResult<SkillToolInstallResult> {
+) -> SkillResult<SkillToolRun> {
     let (package, request) = tool_install_request(skill, install_id, host)?;
     cancelled(cancel)?;
     authority.authorize(SkillEffect::InstallTool {
@@ -633,16 +636,29 @@ pub async fn install_skill_tool(
             })
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::PermissionDenied, error))
     };
-    let result = pool
+    let output = pool
         .run_revalidated(request, cancel.clone(), &revalidate)
-        .await;
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(SkillToolRun { package, output })
+}
+pub async fn install_skill_tool(
+    skill: &Skill,
+    install_id: Option<&str>,
+    host: ProcessRequest,
+    pool: &ProcessPool,
+    cache: &mut BinCache,
+    authority: &dyn SkillAuthority,
+    cancel: &ProcessCancellation,
+) -> SkillResult<SkillToolInstallResult> {
+    let run = run_skill_tool_install(skill, install_id, host, pool, authority, cancel).await;
     // Even a process that failed while being collected may have changed binaries.
     cache.invalidate(None);
-    let result = result.map_err(|error| error.to_string())?;
+    let SkillToolRun { package, output } = run?;
     Ok(SkillToolInstallResult {
-        ok: result.exit_code == Some(0) && !result.timed_out && !result.cancelled,
+        ok: output.exit_code == Some(0) && !output.timed_out && !output.cancelled,
         package,
-        output: result.output,
+        output: output.output,
     })
 }
 

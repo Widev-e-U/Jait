@@ -104,34 +104,6 @@ async fn plugin_routes_discover_persist_configure_and_toggle_through_the_binary(
     let native_dir = state_dir.join("extensions/hello-plugin");
     let openclaw_dir = state_dir.join("extensions/oc-sample");
 
-    std::fs::write(
-        native_dir.join("jait.plugin.json"),
-        serde_json::to_string_pretty(&json!({
-            "id": "hello-plugin",
-            "displayName": "Hello Plugin",
-            "version": "1.2.3",
-            "description": "Test native plugin",
-            "author": "Jait Test",
-            "main": "index.js"
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    std::fs::write(native_dir.join("index.js"), "export default {};\n").unwrap();
-
-    std::fs::write(
-        openclaw_dir.join("openclaw.plugin.json"),
-        serde_json::to_string_pretty(&json!({
-            "id": "oc-sample",
-            "name": "OC Sample",
-            "version": "0.4.0",
-            "description": "OpenClaw test plugin"
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    std::fs::write(openclaw_dir.join("index.js"), "export default {};\n").unwrap();
-
     let gateway = Gateway::spawn(&state_dir);
     let http = client();
 
@@ -169,6 +141,35 @@ async fn plugin_routes_discover_persist_configure_and_toggle_through_the_binary(
         .await
         .unwrap();
     assert_eq!(initial, json!([]));
+
+    // Add manifests after startup discovery so this test exercises the explicit scan.
+    std::fs::write(
+        native_dir.join("jait.plugin.json"),
+        serde_json::to_string_pretty(&json!({
+            "id": "hello-plugin",
+            "displayName": "Hello Plugin",
+            "version": "1.2.3",
+            "description": "Test native plugin",
+            "author": "Jait Test",
+            "main": "index.js"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(native_dir.join("index.js"), "export default {};\n").unwrap();
+
+    std::fs::write(
+        openclaw_dir.join("openclaw.plugin.json"),
+        serde_json::to_string_pretty(&json!({
+            "id": "oc-sample",
+            "name": "OC Sample",
+            "version": "0.4.0",
+            "description": "OpenClaw test plugin"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(openclaw_dir.join("index.js"), "export default {};\n").unwrap();
 
     // Scan discovers both native and OpenClaw manifests.
     let scanned_res = http

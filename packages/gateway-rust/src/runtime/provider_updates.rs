@@ -12,6 +12,23 @@ use std::{
 const MAX_REGISTRY_RESPONSE: usize = 1024 * 1024;
 const REGISTRY: &str = "https://registry.npmjs.org";
 
+pub(super) fn background_checks_enabled() -> bool {
+    if std::env::var_os("JAIT_RUST_PROVIDER_REGISTRY_TEST_ORIGIN").is_some() {
+        return true;
+    }
+    if std::env::var("JAIT_DISABLE_PROVIDER_UPDATE_CHECKS")
+        .is_ok_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+    {
+        return false;
+    }
+    if std::env::var("NODE_ENV").is_ok_and(|value| value == "test")
+        || std::env::var("VITEST").is_ok_and(|value| value == "true")
+    {
+        return false;
+    }
+    true
+}
+
 pub(super) fn local_service() -> Result<Option<ProviderUpdateService>, String> {
     if !cfg!(unix) {
         return Ok(None);
@@ -57,6 +74,11 @@ pub(super) fn local_service() -> Result<Option<ProviderUpdateService>, String> {
     .filter_map(|name| std::env::var(name).ok().map(|value| (name.into(), value)))
     .collect();
     let path = environment.get("PATH").cloned().unwrap_or_default();
+    let interval_ms = std::env::var("JAIT_PROVIDER_UPDATE_CHECK_INTERVAL_MS")
+        .ok()
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value >= 50.0)
+        .unwrap_or(CHECK_INTERVAL_MS);
     Ok(Some(ProviderUpdateService::new(
         Arc::new(LocalUpdateHost {
             client: client.build().map_err(|error| error.to_string())?,
@@ -65,7 +87,7 @@ pub(super) fn local_service() -> Result<Option<ProviderUpdateService>, String> {
             checks: CommandPool::isolated(NonZeroU16::new(4).unwrap(), environment.clone()),
             installs: CommandPool::isolated(NonZeroU16::MIN, environment),
         }),
-        CHECK_INTERVAL_MS,
+        interval_ms,
     )))
 }
 
@@ -113,6 +135,16 @@ impl UpdateHost for LocalUpdateHost {
         let Some(path) = request.url.strip_prefix(REGISTRY) else {
             return async { Err(UpdateError::new("Invalid provider registry URL")) }.boxed();
         };
+        let command = match path {
+            "/%40openai%2Fcodex/latest" => Some("codex"),
+            "/%40anthropic-ai%2Fclaude-code/latest" => Some("claude"),
+            _ => None,
+        };
+        if let Some(command) = command
+            && self.resolve_path(command).ok().flatten().is_none()
+        {
+            return async { Err(UpdateError::new("Provider CLI is not installed")) }.boxed();
+        }
         let fetch = self
             .client
             .get(format!("{}{path}", self.registry))

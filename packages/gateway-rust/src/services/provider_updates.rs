@@ -244,6 +244,12 @@ impl ProviderUpdateService {
     pub fn supports(&self, provider: &str) -> bool {
         supports_provider_update(provider)
     }
+    pub fn cached_status(&self, provider: &str) -> Option<UpdateStatus> {
+        self.state
+            .lock()
+            .ok()
+            .and_then(|state| state.statuses.get(provider).map(|c| c.status.clone()))
+    }
     pub fn start(&self) {
         let _lifecycle = self.lifecycle.lock().unwrap();
         if self.state.lock().unwrap().timer.is_some() {

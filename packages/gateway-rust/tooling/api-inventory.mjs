@@ -286,8 +286,8 @@ const FAIL_CLOSED_ROUTES = new Set([
   'POST /api/preview/navigate', 'POST /api/preview/reopen',
   'POST /api/preview/history', 'POST /api/preview/reload',
   'GET /api/live-view/{}/focus', 'GET /preview/{}/live/{}/focus',
-  // The composed skill installer refuses installation and the update backend is read-only.
-  'POST /api/skills/{}/install-tool', 'POST /api/update/apply',
+  // The gateway update backend is read-only.
+  'POST /api/update/apply',
   // Conflict resolution requires production authority for isolated Git workspaces.
   'POST /api/repos/{}/pull-requests/{}/resolve-conflicts',
   // The production maintenance authority (ReadOnlyAuthority) refuses every repository, so no run starts.
@@ -295,9 +295,6 @@ const FAIL_CLOSED_ROUTES = new Set([
   // The composed provider directory has no account launcher (FailClosedFactory.build) or process quiescence, so
   // an account is never created, deleted or connected to OpenCode Go (no connect_opencode_go on the directory).
   'POST /api/provider-accounts', 'DELETE /api/provider-accounts/{}', 'POST /api/provider-accounts/{}/opencode-go',
-  // Auth status, sign-in (device, terminal and ACP authenticate) and sign-out are native for ACP
-  // providers (providers/acp_adapter.rs). Provider config update still returns 501.
-  'POST /api/providers/{}/update',
   // Screen-share state and signaling are relayed through the socket hub, but server-side capture and
   // recording have no native media host (runtime/channels_mount.rs screen_share_routes).
   'POST /api/screen-share/capture', 'POST /api/screen-share/record',
@@ -583,6 +580,8 @@ const composedServices = new Map([
   ['emailInboxRefresh', 'runtime/application.rs'],
   // Application::serve auto-starts enabled channels on boot via NativeChannelHost::start_enabled.
   ['channelAutoStart', 'runtime/application.rs'],
+  // Application::serve starts and stops periodic provider CLI update checks.
+  ['providerUpdateChecks', 'runtime/application.rs'],
   // Application::serve runs plugin discovery, Graphify runtime probe, sandbox maintenance, and configured MCP connections.
   ['pluginBootstrap', 'runtime/application.rs'],
   ['graphifyBootstrap', 'runtime/application.rs'],

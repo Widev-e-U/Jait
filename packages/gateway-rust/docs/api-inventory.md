@@ -7,14 +7,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 474,
-  "native-tested": 420,
+  "native-tested": 422,
   "missing": 28,
-  "mounted-fail-closed": 21,
+  "mounted-fail-closed": 19,
   "mounted-incomplete": 5,
-  "nativeRouteReferencePct": 88.6,
-  "nativeTested": 589,
+  "nativeRouteReferencePct": 89,
+  "nativeTested": 592,
   "nativeTestedDenominator": 657,
-  "nativeTestedPct": 89.65,
+  "nativeTestedPct": 90.11,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -27,11 +27,11 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "clientNonLiteralRequestCalls": 89,
   "clientReviewedRequestSites": 74,
   "backgroundServices": 34,
-  "backgroundServicesMissing": 6,
+  "backgroundServicesMissing": 5,
   "httpRustStatus": {
-    "native-tested": 420,
+    "native-tested": 422,
     "native-untested": 0,
-    "missing": 54
+    "missing": 52
   },
   "wsRustStatus": {
     "native-tested": 141,
@@ -39,9 +39,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 8
   },
   "serviceRustStatus": {
-    "native-tested": 28,
+    "native-tested": 29,
     "native-untested": 0,
-    "missing": 6
+    "missing": 5
   }
 }
 ```
@@ -427,7 +427,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/providers/:id/auth/login` | native-tested | native-tested | `tests/binary_providers_routes.rs::acp_provider_login_and_logout_through_the_binary`, `tests/binary_providers_routes.rs::configured_acp_agent_managed_auth_status_through_the_binary` | routes/providers.ts |
 | POST | `/api/providers/:id/auth/login/input` | native-tested | native-tested | `tests/binary_providers_routes.rs::acp_provider_login_and_logout_through_the_binary` | routes/providers.ts |
 | POST | `/api/providers/:id/auth/logout` | native-tested | native-tested | `tests/binary_providers_routes.rs::acp_provider_login_and_logout_through_the_binary`, `tests/binary_providers_routes.rs::configured_acp_agent_managed_auth_status_through_the_binary` | routes/providers.ts |
-| POST | `/api/providers/:id/update` | missing | mounted-fail-closed |  | routes/providers.ts |
+| POST | `/api/providers/:id/update` | native-tested | native-tested | `tests/binary_providers_routes.rs::local_provider_cli_update_through_the_binary`, `tests/binary_ws_remote_ops.rs::ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary` | routes/providers.ts |
 | POST | `/api/providers/backend/test` | native-tested | native-tested | `tests/binary_providers_routes.rs::backend_probe_reads_each_backend_catalogue_through_the_binary` | routes/providers.ts |
 | POST | `/api/providers/models/reset` | native-tested | native-tested | `tests/binary_providers_routes.rs::builtin_provider_models_and_reset_through_the_binary` | routes/providers.ts |
 | POST | `/api/providers/omniroute/test` | native-tested | native-tested | `tests/binary_providers_routes.rs::omniroute_probe_prefers_the_draft_then_saved_settings_then_the_gateway_config` | routes/providers.ts |
@@ -479,7 +479,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/sessions/:sessionId/retry-tool` | native-tested | native-tested | `tests/binary_session_routes.rs::session_loop_checks_plan_and_retry_tool_work_through_the_binary` | routes/chat.ts |
 | POST | `/api/sessions/:sessionId/steer` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/chat.ts |
 | POST | `/api/sessions/:id/viewed` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/sessions.ts |
-| POST | `/api/skills/:id/install-tool` | missing | mounted-fail-closed |  | routes/skills.ts |
+| POST | `/api/skills/:id/install-tool` | native-tested | native-tested | `tests/binary_skills_discovery.rs::skill_tool_install_executes_npm_and_refreshes_bin_cache_through_the_binary` | routes/skills.ts |
 | POST | `/api/store/skills/:slug/install` | native-tested | native-tested | `tests/binary_store_routes.rs::store_routes_work_natively_through_the_binary` | routes/store.ts |
 | POST | `/api/team-rooms` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages` | routes/team-chat.ts |
 | POST | `/api/team-rooms/:id/messages` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages` | routes/team-chat.ts |
@@ -558,7 +558,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `orchestratorStandby` (service) — native-tested; Rust keyword hint present; Node: services/orchestration/orchestrator.ts:961 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `orchestratorWorktreeSweep` (service) — native-tested; Rust keyword hint absent; Node: services/orchestration/orchestrator.ts:832 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `orchestratorLeaseHeartbeat` (service) — native-tested; Rust keyword hint absent; Node: services/orchestration/orchestrator.ts:907 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
-- `providerUpdateChecks` (service) — missing; Rust keyword hint present; Node: services/provider-updates.ts:93 setInterval
+- `providerUpdateChecks` (service) — native-tested; Rust keyword hint present; Node: services/provider-updates.ts:93 setInterval; Rust: runtime/application.rs; tests: tests/binary_providers_routes.rs::provider_update_checks_background_service_populates_and_refreshes_provider_updates
 - `telegramLongPolling` (service) — native-tested; Rust keyword hint present; Node: channels/telegram/connector.ts:453 for (!signal.aborted), channels/telegram/connector.ts:726 while (!signal.aborted); Rust: integrations/telegram.rs; tests: tests/binary_channels_routes.rs::channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary
 - `browserSandboxBootCleanup` (boot-task) — native-tested; Rust keyword hint absent; Node: index.ts:1619 browserSandboxManager.cleanupBrowserSandboxes; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `teamsWebhookListener` (service) — missing; Rust keyword hint present; Node: channels/msteams/connector.ts:371 server.listen
