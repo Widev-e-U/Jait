@@ -190,6 +190,7 @@ pub struct EmailService {
     outlook: Client,
     host: Arc<dyn MailProtocolHost>,
     resolver: ImageResolver,
+    loopback_test_host: Option<String>,
     effects: Arc<tokio::sync::Semaphore>,
     refresh_gate: tokio::sync::Mutex<()>,
     inbox_refresh: tokio::sync::Mutex<()>,
@@ -232,12 +233,17 @@ impl EmailService {
             env,
             host,
             resolver,
+            loopback_test_host: None,
             pending: Mutex::new(HashMap::new()),
             effects: Arc::new(tokio::sync::Semaphore::new(8)),
             refresh_gate: tokio::sync::Mutex::new(()),
             inbox_refresh: tokio::sync::Mutex::new(()),
             inboxes: Mutex::new(HashMap::new()),
         }
+    }
+    pub fn with_loopback_test_host(mut self, host: Option<String>) -> Self {
+        self.loopback_test_host = host;
+        self
     }
     pub fn operation_permit(&self) -> Result<tokio::sync::OwnedSemaphorePermit, Error> {
         self.effects
@@ -519,8 +525,8 @@ impl EmailService {
     ) -> Result<EmailAccount, Error> {
         let _permit = self.operation_permit()?;
         let config = super::connection::connect_mailbox(input)?;
-        let client =
-            ImapMailboxClient::new(config.clone(), self.host.clone(), self.resolver.clone())?;
+        let client = ImapMailboxClient::new(config.clone(), self.host.clone(), self.resolver.clone())?
+            .with_loopback_test_host(self.loopback_test_host.clone());
         client.verify().await.map_err(|_| {
             fail("Connection failed. Check server names, TLS, username and app password.")
         })?;
@@ -588,11 +594,10 @@ impl EmailService {
             let mut config = super::connection::connect_mailbox(serde_json::from_str(&raw)?)?;
             config.display_name = Some(a.display_name.clone());
             return Ok((
-                Arc::new(ImapMailboxClient::new(
-                    config,
-                    self.host.clone(),
-                    self.resolver.clone(),
-                )?),
+                Arc::new(
+                    ImapMailboxClient::new(config, self.host.clone(), self.resolver.clone())?
+                        .with_loopback_test_host(self.loopback_test_host.clone()),
+                ),
                 String::new(),
             ));
         }

@@ -289,6 +289,7 @@ pub struct NativeProtocolHost {
     admission: Arc<Semaphore>,
     blocking: BlockingLane,
     sends: SendJournal,
+    loopback_test_host: Option<String>,
 }
 /// Bounded local effect evidence. An outer timeout may drop the SMTP future;
 /// Uncertain remains observable even when that caller cannot receive its error.
@@ -388,6 +389,54 @@ impl NativeProtocolHost {
             admission: Arc::new(Semaphore::new(8)),
             blocking,
             sends: SendJournal::default(),
+            loopback_test_host: None,
+        })
+    }
+
+    /// Local-testing constructor accepting a single RFC 2606 `.test` hostname on
+    /// loopback with an explicit DER root certificate. Real TLS and SNI verification
+    /// remain enforced, and every other destination still passes `SsrfGuard`.
+    pub fn new_for_loopback_test(
+        owner: String,
+        authorize: MailAuthorization,
+        cancel: watch::Receiver<bool>,
+        blocking: BlockingLane,
+        loopback_host: String,
+        ca_cert_der: Vec<u8>,
+    ) -> Result<Self, String> {
+        if owner.is_empty() || owner.len() > 512 {
+            return Err("Invalid email owner".into());
+        }
+        let host = loopback_host.trim().to_ascii_lowercase();
+        if host.is_empty()
+            || host.len() > 253
+            || !host.ends_with(".test")
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+        {
+            return Err("Loopback mail test host must be an RFC 2606 .test hostname".into());
+        }
+        let mut roots = RootCertStore::empty();
+        roots
+            .add(tokio_rustls::rustls::pki_types::CertificateDer::from(
+                ca_cert_der,
+            ))
+            .map_err(|_| "Invalid email test CA certificate")?;
+        let tls = TlsConnector::from(Arc::new(
+            ClientConfig::builder()
+                .with_root_certificates(roots)
+                .with_no_client_auth(),
+        ));
+        Ok(Self {
+            owner,
+            authorize,
+            cancel,
+            tls,
+            admission: Arc::new(Semaphore::new(8)),
+            blocking,
+            sends: SendJournal::default(),
+            loopback_test_host: Some(host),
         })
     }
     /// Caller-owned transport evidence, with no bodies, recipients or credentials.
@@ -409,13 +458,20 @@ impl NativeProtocolHost {
             .host
             .parse::<IpAddr>()
             .map_err(|_| "Mail destination must be pinned")?;
-        let target = match address {
-            IpAddr::V4(a) => format!("https://{a}/"),
-            IpAddr::V6(a) => format!("https://[{a}]/"),
-        };
-        crate::security::ssrf_guard::SsrfGuard::default()
-            .validate(&target)
-            .map_err(|_| "Mail destination is not public")?;
+        let allow_loopback = self
+            .loopback_test_host
+            .as_deref()
+            .is_some_and(|host| host.eq_ignore_ascii_case(&server.servername))
+            && address.is_loopback();
+        if !allow_loopback {
+            let target = match address {
+                IpAddr::V4(a) => format!("https://{a}/"),
+                IpAddr::V6(a) => format!("https://[{a}]/"),
+            };
+            crate::security::ssrf_guard::SsrfGuard::default()
+                .validate(&target)
+                .map_err(|_| "Mail destination is not public")?;
+        }
         ServerName::try_from(server.servername.clone())
             .map_err(|_| "Invalid mail TLS servername")?;
         Ok(MailEffect {

@@ -479,6 +479,7 @@ fn test_host(authorize: MailAuthorization, cancel: watch::Receiver<bool>) -> Nat
         admission: Arc::new(Semaphore::new(8)),
         blocking: BlockingLane::new(std::num::NonZeroU16::new(1).unwrap()),
         sends: SendJournal::default(),
+        loopback_test_host: None,
     }
 }
 fn pinned(ip: &str) -> PinnedMailServer {

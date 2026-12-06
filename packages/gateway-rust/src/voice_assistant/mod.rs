@@ -37,6 +37,7 @@ pub struct RealtimeSession {
     ready: bool,
     response_in_progress: bool,
     user_speaking: bool,
+    heard_user_speech: bool,
     pending_tool_response: bool,
     suppress_audio: bool,
     accepted_initial_text: bool,
@@ -85,6 +86,23 @@ impl RealtimeSession {
                     self.accepted_initial_text = true;
                     effects.push(Effect::Provider(json!({"type":"conversation.item.create","item":{"type":"message","role":"user","content":[{"type":"input_text","text":text}]}})));
                     self.request_response(&mut effects);
+                    effects.push(status("thinking"));
+                }
+            }
+            "wake_idle" => {
+                if !self.accepted_initial_text
+                    && !self.heard_user_speech
+                    && !self.response_in_progress
+                {
+                    self.accepted_initial_text = true;
+                    self.response_in_progress = true;
+                    effects.push(Effect::Provider(json!({
+                        "type": "response.create",
+                        "response": {
+                            "tool_choice": "none",
+                            "instructions": "The wake word was followed by silence. Say only \"Yes?\" in the user's language, then listen."
+                        }
+                    })));
                     effects.push(status("thinking"));
                 }
             }
@@ -188,16 +206,19 @@ impl RealtimeSession {
             "response.audio.done" | "response.output_audio.done" => {
                 effects.push(Effect::Client(json!({"type":"audio.done"})));
             }
-            "conversation.item.input_audio_transcription.completed" => effects.push(transcript(
-                "user",
-                &crate::voice::normalize_transcript(
-                    event
-                        .get("transcript")
-                        .and_then(Value::as_str)
-                        .unwrap_or(""),
-                ),
-                true,
-            )),
+            "conversation.item.input_audio_transcription.completed" => {
+                self.heard_user_speech = true;
+                effects.push(transcript(
+                    "user",
+                    &crate::voice::normalize_transcript(
+                        event
+                            .get("transcript")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                    ),
+                    true,
+                ));
+            }
             "response.audio_transcript.delta" | "response.output_audio_transcript.delta" => effects
                 .push(transcript(
                     "assistant",
@@ -270,6 +291,7 @@ impl RealtimeSession {
             "input_audio_buffer.speech_started" => {
                 // Provider VAD cancels generation itself; the browser drops queued playback.
                 self.user_speaking = true;
+                self.heard_user_speech = true;
                 if self.response_in_progress {
                     self.suppress_audio = true;
                 }

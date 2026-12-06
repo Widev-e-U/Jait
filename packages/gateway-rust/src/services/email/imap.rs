@@ -5,7 +5,7 @@
 //! verify certificates using `servername`, connect only to the pinned IP, disable
 //! protocol logging, and never load files or URLs while constructing MIME.
 use super::{
-    connection::{PinnedMailServer, public_mail_server},
+    connection::{PinnedMailServer, pin_mail_server},
     contracts::*,
     remote_images::ImageResolver,
 };
@@ -195,6 +195,7 @@ pub struct ImapMailboxClient {
     config: ConnectMailboxInput,
     host: Arc<dyn MailProtocolHost>,
     resolve: ImageResolver,
+    loopback_test_host: Option<String>,
 }
 fn summary(state: &MailboxState, m: &HostMessage) -> EmailMessageSummary {
     EmailMessageSummary {
@@ -240,17 +241,32 @@ impl ImapMailboxClient {
             config,
             host,
             resolve,
+            loopback_test_host: None,
         })
     }
+    pub fn with_loopback_test_host(mut self, host: Option<String>) -> Self {
+        self.loopback_test_host = host;
+        self
+    }
     async fn connect(&self) -> Result<Box<dyn ImapSession>, String> {
-        let server = public_mail_server(&self.config.imap, &self.resolve).await?;
+        let server = pin_mail_server(
+            &self.config.imap,
+            &self.resolve,
+            self.loopback_test_host.as_deref(),
+        )
+        .await?;
         self.host.imap(server, ProtocolLimits::default()).await
     }
     pub async fn verify(&self) -> Result<(), String> {
         bounded(async {
             let session = self.connect().await?;
             drop(session);
-            let server = public_mail_server(&self.config.smtp, &self.resolve).await?;
+            let server = pin_mail_server(
+                &self.config.smtp,
+                &self.resolve,
+                self.loopback_test_host.as_deref(),
+            )
+            .await?;
             self.host
                 .smtp(server, ProtocolLimits::default(), None)
                 .await?;
@@ -415,7 +431,12 @@ impl ImapMailboxClient {
                 }
                 references.push(id.clone());
             }
-            let server = public_mail_server(&self.config.smtp, &self.resolve).await?;
+            let server = pin_mail_server(
+                &self.config.smtp,
+                &self.resolve,
+                self.loopback_test_host.as_deref(),
+            )
+            .await?;
             let id = self
                 .host
                 .smtp(

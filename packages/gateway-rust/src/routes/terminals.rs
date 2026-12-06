@@ -209,6 +209,7 @@ pub struct TerminalRoutes {
     control: Arc<dyn TerminalControl>,
     sessions: Arc<dyn SessionAccess>,
     project_root: Arc<str>,
+    ws_hub: Option<Arc<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>>,
 }
 
 impl TerminalRoutes {
@@ -219,7 +220,16 @@ impl TerminalRoutes {
             control: Arc::new(NoTerminalControl),
             sessions: Arc::new(DenyNonDefaultSessions),
             project_root: Arc::from(default_project_root()),
+            ws_hub: None,
         }
+    }
+
+    pub fn with_ws_hub(
+        mut self,
+        ws_hub: Arc<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>,
+    ) -> Self {
+        self.ws_hub = Some(ws_hub);
+        self
     }
 
     pub fn with_registry(mut self, registry: SurfaceRegistry) -> Self {
@@ -614,6 +624,69 @@ async fn create_terminal(
 
     if !state.sessions.can_access_session(&user.id, &session_id) {
         return auth::response(404, json!({ "error": "Session not found" }));
+    }
+    if !node_id.is_empty()
+        && let Some(hub) = state
+            .ws_hub
+            .as_ref()
+            .and_then(|slot| slot.lock().ok().and_then(|g| g.clone()))
+    {
+        match hub
+            .request_terminal_op(
+                &user.id,
+                &node_id,
+                "create",
+                json!({
+                    "sessionId": session_id,
+                    "cwd": project_root,
+                    "cols": cols,
+                    "rows": rows,
+                    "shell": shell,
+                }),
+            )
+            .await
+        {
+            Ok(result) => {
+                let term_id = result
+                    .get("id")
+                    .or_else(|| result.get("terminalId"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("term-{}", uuidv7()));
+                state
+                    .audit(
+                        &session_id,
+                        "terminal.create",
+                        json!({ "cols": cols, "rows": rows, "shell": shell, "nodeId": node_id }),
+                        json!({ "terminalId": term_id }),
+                    )
+                    .await;
+                return auth::response(
+                    201,
+                    json!({
+                        "id": term_id,
+                        "kind": TERMINAL_KIND,
+                        "sessionId": session_id,
+                        "nodeId": node_id,
+                        "state": "running",
+                        "metadata": result,
+                    }),
+                );
+            }
+            Err(crate::ws::FilesystemRequestError::Permission) => {
+                return auth::response(
+                    403,
+                    json!({ "error": "PERMISSION_DENIED", "details": "Node terminal permission denied" }),
+                );
+            }
+            Err(crate::ws::FilesystemRequestError::Unavailable) => {}
+            Err(error) => {
+                return auth::response(
+                    503,
+                    json!({ "error": "REMOTE_NODE_UNAVAILABLE", "details": error.message(&node_id) }),
+                );
+            }
+        }
     }
     if !node_id.is_empty()
         && state.control.node_owner(&node_id).as_deref() != Some(user.id.as_str())

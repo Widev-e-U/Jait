@@ -18,6 +18,7 @@ use tokio::{net::TcpListener, sync::mpsc as async_mpsc};
 struct Gateway {
     child: Child,
     directory: PathBuf,
+    cleanup_dir: bool,
     base: String,
 }
 
@@ -28,6 +29,10 @@ impl Gateway {
             .join(format!("binary-channels-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
+        Self::spawn_in(directory, true, telegram_api_base)
+    }
+
+    fn spawn_in(directory: PathBuf, cleanup_dir: bool, telegram_api_base: &str) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
             .env_clear()
             .env("HOME", &directory)
@@ -65,6 +70,7 @@ impl Gateway {
         Self {
             child,
             directory,
+            cleanup_dir,
             base: format!("http://{address}"),
         }
     }
@@ -74,7 +80,9 @@ impl Drop for Gateway {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.directory);
+        if self.cleanup_dir {
+            let _ = std::fs::remove_dir_all(&self.directory);
+        }
     }
 }
 
@@ -312,4 +320,62 @@ async fn channel_routes_configure_start_pair_status_and_stop_telegram_through_th
             .is_err(),
         "getUpdates should stop after the channel is stopped"
     );
+}
+
+#[tokio::test]
+async fn enabled_channels_auto_start_on_gateway_restart_through_the_binary() {
+    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/disposable")
+        .join(format!("binary-channels-autostart-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let directory = directory.canonicalize().unwrap();
+
+    let (telegram_base_1, mut polls_1) = spawn_mock_telegram().await;
+    let http = client();
+    let token = {
+        let gw1 = Gateway::spawn_in(directory.clone(), false, &telegram_base_1);
+        let token = sign_in(&http, &gw1.base, "autostart-owner", "StrongPass123!").await;
+        let res = http
+            .patch(format!("{}/api/channels/telegram/config", gw1.base))
+            .bearer_auth(&token)
+            .json(&json!({
+                "token": "12345678:ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status().as_u16(), 200);
+        let res = http
+            .post(format!("{}/api/channels/telegram/start", gw1.base))
+            .bearer_auth(&token)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status().as_u16(), 200);
+        let _ = tokio::time::timeout(Duration::from_secs(5), polls_1.recv())
+            .await
+            .expect("first gateway should poll Telegram");
+        token
+    };
+
+    // Restart the gateway on the same SQLite database; Telegram must auto-start without calling /start.
+    let (telegram_base_2, mut polls_2) = spawn_mock_telegram().await;
+    let gw2 = Gateway::spawn_in(directory, true, &telegram_base_2);
+    let poll = tokio::time::timeout(Duration::from_secs(10), polls_2.recv())
+        .await
+        .expect("restarted gateway should auto-start enabled Telegram channel")
+        .expect("second Telegram fixture should remain open");
+    assert_eq!(poll["offset"], 0);
+
+    let res = http
+        .get(format!("{}/api/channels/telegram/status", gw2.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    let status: Value = res.json().await.unwrap();
+    assert_eq!(status["config"]["enabled"], json!(true));
+    assert_ne!(status["status"], json!("stopped"));
 }

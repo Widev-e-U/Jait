@@ -198,6 +198,37 @@ pub async fn public_mail_server(
         servername: config.host,
     })
 }
+
+/// Pins a mail server using `public_mail_server`, unless a local-testing `.test`
+/// loopback host is explicitly configured and matches `config.host`.
+pub async fn pin_mail_server(
+    config: &MailServerConfig,
+    resolve: &ImageResolver,
+    loopback_test_host: Option<&str>,
+) -> Result<PinnedMailServer, String> {
+    if let Some(expected) = loopback_test_host
+        && expected.ends_with(".test")
+        && config.host.trim().eq_ignore_ascii_case(expected)
+    {
+        let config = validate_server(config.clone())?;
+        let addresses = tokio::time::timeout(Duration::from_secs(8), resolve(config.host.clone()))
+            .await
+            .map_err(|_| "Mail server DNS timed out")??;
+        let first = addresses.first().ok_or("Mail server did not resolve")?;
+        let parsed: IpAddr = first.parse().map_err(|_| "Invalid mail server address")?;
+        if !parsed.is_loopback() {
+            return Err("Loopback test mail host must resolve to loopback".into());
+        }
+        let mut pinned = config.clone();
+        pinned.host = first.clone();
+        return Ok(PinnedMailServer {
+            config: pinned,
+            servername: config.host,
+        });
+    }
+    public_mail_server(config, resolve).await
+}
+
 pub fn mail_resolver() -> ImageResolver {
     native_resolver()
 }

@@ -28,9 +28,15 @@ struct ToolsState {
     auth: AuthState,
     consent: ConsentManager,
     project_root: PathBuf,
+    ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
 }
 
-pub fn tools_routes(auth: &AuthState, consent: ConsentManager, project_root: PathBuf) -> Router {
+pub fn tools_routes(
+    auth: &AuthState,
+    consent: ConsentManager,
+    project_root: PathBuf,
+    ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
+) -> Router {
     Router::new()
         .route("/api/tools", get(list_tools))
         .route("/api/tools/execute", post(execute_tool))
@@ -38,6 +44,7 @@ pub fn tools_routes(auth: &AuthState, consent: ConsentManager, project_root: Pat
             auth: auth.clone(),
             consent,
             project_root,
+            ws_hub,
         })
 }
 
@@ -212,14 +219,67 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
             json!({"error": "VALIDATION_ERROR", "details": "tool name is required"}),
         );
     }
-    if body["nodeId"]
+    let remote_node = body["nodeId"]
         .as_str()
-        .is_some_and(|n| !n.trim().is_empty() && n.trim() != "gateway")
-    {
-        return auth::response(
-            503,
-            json!({"error": "REMOTE_NODE_UNAVAILABLE", "details": "Remote node execution is not available"}),
-        );
+        .map(str::trim)
+        .filter(|n| !n.is_empty() && *n != "gateway")
+        .map(str::to_owned);
+    if let Some(node_id) = remote_node {
+        let session_id = body["sessionId"].as_str().unwrap_or_default().to_owned();
+        let hub = state.ws_hub.lock().ok().and_then(|g| g.clone());
+        let Some(hub) = hub else {
+            return auth::response(
+                503,
+                json!({"error": "REMOTE_NODE_UNAVAILABLE", "details": "Remote node execution is not available"}),
+            );
+        };
+        if session_id.is_empty() || session_id.len() > 256 || session_id.chars().any(char::is_control) {
+            return auth::response(
+                503,
+                json!({"error": "REMOTE_NODE_UNAVAILABLE", "details": "Remote node execution is not available"}),
+            );
+        }
+        let (owner, lookup) = (user.id.clone(), session_id.clone());
+        let owned_session = state
+            .auth
+            .with_database(move |db| {
+                Ok(SessionService::new(db)
+                    .get(&lookup, Some(&owner))?
+                    .filter(|s| s.status.as_deref() == Some("active")))
+            })
+            .await;
+        let Ok(Some(session)) = owned_session else {
+            return auth::response(
+                503,
+                json!({"error": "REMOTE_NODE_UNAVAILABLE", "details": "Remote node execution is not available"}),
+            );
+        };
+        let args = body
+            .get("input")
+            .or_else(|| body.get("args"))
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        return match hub
+            .request_tool_op(
+                &user.id,
+                &node_id,
+                &tool,
+                args,
+                &session_id,
+                session.project_path.as_deref(),
+            )
+            .await
+        {
+            Ok(result) => auth::response(200, json!({"ok": true, "result": result})),
+            Err(crate::ws::FilesystemRequestError::Permission) => auth::response(
+                403,
+                json!({"error": "PERMISSION_DENIED", "details": format!("permission_denied: node {node_id}")}),
+            ),
+            Err(_) => auth::response(
+                503,
+                json!({"error": "REMOTE_NODE_UNAVAILABLE", "details": "Remote node execution is not available"}),
+            ),
+        };
     }
     let session_id = body["sessionId"].as_str().unwrap_or_default().to_owned();
     if session_id.is_empty() || session_id.len() > 256 || session_id.chars().any(char::is_control) {

@@ -501,6 +501,8 @@ pub struct Application {
     devtools: crate::routes::browser_devtools::BrowserDevToolsState,
     /// Shared with the email routes; `serve` owns its background inbox refresh.
     email: Arc<crate::services::email::EmailService>,
+    /// Shared with the channel routes; `serve` owns auto-starting enabled channels.
+    channels: Arc<super::channels_host::NativeChannelHost>,
 }
 
 struct SchedulerOwner {
@@ -1060,7 +1062,8 @@ impl Application {
         );
         // Chat commands run in the same terminal registry the terminal routes and sockets serve.
         let terminals = TerminalRoutes::new(auth.clone())
-            .with_project_root(config.project_root.to_string_lossy().into_owned());
+            .with_project_root(config.project_root.to_string_lossy().into_owned())
+            .with_ws_hub(ws_hub.clone());
         #[cfg(unix)]
         let local_terminals = crate::surfaces::local_terminal::LocalTerminalControl::new();
         #[cfg(unix)]
@@ -1166,6 +1169,7 @@ impl Application {
                         .with_user_events(repository_events.clone())
                         .with_thread_events(thread_events.clone())
                         .with_session_events(session_events.clone())
+                        .with_ws_hub(ws_hub.clone())
                 })
             })
             .transpose()?;
@@ -1324,6 +1328,8 @@ impl Application {
             .await
             .map_err(std::io::Error::other)?;
         let email = email_routes.email.clone();
+        let channels = super::channels_host::native_channel_host(&auth)
+            .map_err(std::io::Error::other)?;
         let router = Router::new()
             .route("/health", get(application_health))
             .with_state((auth.clone(), health))
@@ -1334,6 +1340,7 @@ impl Application {
                 &auth,
                 consent.clone(),
                 config.project_root.clone(),
+                ws_hub.clone(),
             ))
             .merge(projects.router())
             .merge(project_collection.router())
@@ -1353,7 +1360,13 @@ impl Application {
             .merge(ReminderRoutes::new(auth.clone()).with_native_projects().with_native_threads().with_native_memory().router())
             .merge(composed_filesystem_routes(auth.clone(), &config.project_root, filesystem_nodes.clone()).router())
             .merge(AssistantProfileRoutes { auth: auth.clone() }.router())
-            .merge(ArchitectureRoutes { auth: auth.clone() }.router())
+            .merge(
+                ArchitectureRoutes {
+                    auth: auth.clone(),
+                    ws_hub: Some(ws_hub.clone()),
+                }
+                .router(),
+            )
             .merge(
                 UserQuestionRoutes {
                     auth: auth.clone(),
@@ -1644,8 +1657,7 @@ impl Application {
             .merge(
                 crate::routes::channels::ChannelRoutes {
                     auth: auth.clone(),
-                    host: super::channels_host::native_channel_host(&auth)
-                        .map_err(std::io::Error::other)?,
+                    host: channels.clone(),
                 }
                 .router(),
             )
@@ -1793,6 +1805,7 @@ impl Application {
                 state_dir,
                 devtools,
                 email,
+                channels,
             }),
             Err(error) => {
                 scheduler_stop.cancel();
@@ -2054,7 +2067,10 @@ impl Application {
         // Startup recovery for interrupted chat loops, team chat handoffs, and stale sandbox state.
         let recovery_auth = self.auth.clone();
         let recovery_state_dir = self.state_dir.clone();
+        let auto_start_channels = self.channels.clone();
         let startup_recovery = tokio::spawn(async move {
+            // channelAutoStart: start persisted channels marked enabled (Node ChannelManager.startEnabled).
+            auto_start_channels.start_enabled().await;
             // browserSandboxBootCleanup: remove empty stale sandbox directories on boot.
             let sandboxes = recovery_state_dir.join("sandboxes");
             if let Ok(mut entries) = tokio::fs::read_dir(&sandboxes).await {
@@ -2132,6 +2148,7 @@ impl Application {
             tokio::spawn(async move { worker.run_thread_restart_recovery(stopped).await })
         });
         let store_close = self.store_supervisor.as_ref().map(|owner| owner.0.clone());
+        let shutdown_channels = self.channels.clone();
         let ws = self.ws_transport.clone();
         let shutdown = async move {
             shutdown.await;
@@ -2142,6 +2159,7 @@ impl Application {
             email_refresh_stop.cancel();
             terminal_reaper_stop.cancel();
             background_sweeps_stop.cancel();
+            shutdown_channels.shutdown().await;
             meetings.close();
             if let Some(worker) = plan_worker {
                 worker.close();

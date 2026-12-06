@@ -408,6 +408,66 @@ pub(super) fn pull_request_authority(
     })
 }
 
+/// Validates a safe sibling worktree command scoped strictly to `root`'s parent directory.
+fn worktree_permitted(root: &Path, arguments: &[String]) -> Result<(), &'static str> {
+    if arguments.iter().any(|a| dangerous(a)) {
+        return Err("Git option is not authorized");
+    }
+    let Some(parent) = root.parent() else {
+        return Err("Worktree parent directory is unavailable");
+    };
+    let Some(repo_name) = root.file_name().and_then(|n| n.to_str()) else {
+        return Err("Worktree repository name is unavailable");
+    };
+    let rest: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let safe_branch = |branch: &str| {
+        !branch.is_empty()
+            && branch.len() <= 200
+            && !branch.starts_with('-')
+            && !branch.contains("..")
+            && !branch.contains(['/', '\\', '\0', '\r', '\n', ' ', '\t'])
+    };
+    let safe_ref = |branch: &str| {
+        !branch.is_empty()
+            && branch.len() <= 200
+            && !branch.starts_with('-')
+            && !branch.contains("..")
+            && !branch.contains(['\\', '\0', '\r', '\n', ' ', '\t'])
+    };
+    match rest.as_slice() {
+        ["worktree", "add", "-b", new_branch, target, base_branch]
+            if safe_branch(new_branch) && safe_ref(base_branch) =>
+        {
+            let expected = parent.join(format!("{repo_name}-{new_branch}"));
+            if Path::new(target) != expected || expected == root {
+                return Err("Worktree target must be a direct sibling of the project root");
+            }
+            Ok(())
+        }
+        ["worktree", "remove", "--force", target] => {
+            let target_path = Path::new(target);
+            let name = target_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or("Invalid worktree target")?;
+            let prefix = format!("{repo_name}-");
+            if !name.starts_with(&prefix)
+                || name.len() <= prefix.len()
+                || target_path.parent() != Some(parent)
+                || target_path == root
+                || target_path
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                return Err("Worktree target must be a direct sibling of the project root");
+            }
+            Ok(())
+        }
+        ["worktree", "prune"] => Ok(()),
+        _ => Err("Git command is not authorized"),
+    }
+}
+
 fn command_authority(
     root: PathBuf,
     network: Option<Arc<network::NetworkGuard>>,
@@ -453,6 +513,8 @@ fn command_authority(
                 }
                 extra = network::PINNED_CONFIG;
                 protocols = Some("https");
+            } else if request.arguments.first().map(String::as_str) == Some("worktree") {
+                worktree_permitted(&root, &request.arguments)?;
             } else {
                 permitted(&request.arguments)?;
             }

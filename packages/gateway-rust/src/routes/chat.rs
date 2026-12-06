@@ -228,6 +228,7 @@ pub struct ChatRoutes {
     /// Publishes the completion notification of a chat turn that finished normally.
     pub(crate) completion: Option<crate::runtime::chat_completion::CompletionSink>,
     pub(crate) consent: Option<crate::security::consent_manager::ConsentManager>,
+    pub(crate) ws_hub: Option<Arc<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>>,
 }
 impl ChatRoutes {
     /// Resolve access before joining the event bus; the projection and delivery
@@ -293,7 +294,15 @@ impl ChatRoutes {
             project_activity: None,
             completion: None,
             consent: None,
+            ws_hub: None,
         })
+    }
+    pub(crate) fn with_ws_hub(
+        mut self,
+        ws_hub: Arc<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>,
+    ) -> Self {
+        self.ws_hub = Some(ws_hub);
+        self
     }
     pub(crate) fn device_change_lease(&self, session: &str) -> Option<Box<dyn Send>> {
         let turns = self.active.turns.lock().ok()?;
@@ -2121,10 +2130,46 @@ async fn admit_thread_turn(
     if let Err(error) = check_thread_halt(&state, &user.id, action).await {
         return *error;
     }
-    if execution_node
+    if let Some(node) = execution_node
         .as_deref()
-        .is_some_and(|node| node != "gateway")
+        .filter(|node| *node != "gateway")
     {
+        if let (Some(hub), Some(session_id)) = (
+            state
+                .ws_hub
+                .as_ref()
+                .and_then(|slot| slot.lock().ok().and_then(|g| g.clone())),
+            session_id.as_deref().filter(|s| valid_session(s)),
+        ) {
+            return match hub
+                .request_provider_op(
+                    &user.id,
+                    node,
+                    "send-turn",
+                    json!({
+                        "threadId": id,
+                        "sessionId": session_id,
+                        "message": message,
+                    }),
+                )
+                .await
+            {
+                Ok(result) => response(
+                    200,
+                    json!({
+                        "ok": true,
+                        "remote": true,
+                        "nodeId": node,
+                        "sessionId": session_id,
+                        "result": result,
+                    }),
+                ),
+                Err(crate::ws::FilesystemRequestError::Permission) => {
+                    response(403, json!({"error": "PERMISSION_DENIED"}))
+                }
+                Err(_) => response(503, json!({"error": "REMOTE_NODE_UNAVAILABLE"})),
+            };
+        }
         return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
     }
     let Some(session_id) = session_id.filter(|s| valid_session(s)) else {

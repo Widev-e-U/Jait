@@ -591,3 +591,44 @@ async fn voice_assistant_stop_closes_the_provider_and_browser() {
     );
     assert_eq!(close, Some((1000, "OpenAI disconnected".into())));
 }
+
+#[tokio::test]
+async fn voice_assistant_wake_idle_prompts_once_when_silent() {
+    let (realtime_url, _seen, mut upstreams) = mock_realtime().await;
+    let gateway = Gateway::start(&realtime_url);
+    let http = reqwest::Client::new();
+    let owner = register(&http, &gateway.base, "owner", None).await;
+    let saved = http
+        .patch(format!("{}/api/auth/settings", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"api_keys": {"OPENAI_API_KEY": "owner-key"}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), 200);
+    let (mut client, mut upstream, _) = open_session(&gateway.base, &owner, &mut upstreams).await;
+
+    // Duplicate wake_idle frames produce only a single prompt upstream.
+    send(&mut client, json!({"type": "wake_idle"})).await;
+    send(&mut client, json!({"type": "wake_idle"})).await;
+    let prompt = next_json(&mut upstream).await;
+    assert_eq!(prompt["type"], "response.create");
+    assert_eq!(prompt["response"]["tool_choice"], "none");
+    assert!(
+        prompt["response"]["instructions"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Yes?")
+    );
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "status", "status": "thinking"})
+    );
+
+    // Follow-up frame confirms no duplicate response.create was queued.
+    send(&mut client, json!({"type": "commit"})).await;
+    assert_eq!(
+        next_json(&mut upstream).await,
+        json!({"type": "input_audio_buffer.commit"})
+    );
+}

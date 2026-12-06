@@ -247,6 +247,34 @@ impl NativeChannelHost {
             .get(id)
             .ok_or_else(|| ChannelError::Message(format!("Channel '{id}' not found")))
     }
+
+    /// Auto-start every persisted channel marked `enabled` (Node `ChannelManager.startEnabled`).
+    pub async fn start_enabled(&self) {
+        let ids: Vec<String> = self.channels.keys().cloned().collect();
+        for id in ids {
+            let enabled = self
+                .read_config_sync(&id)
+                .ok()
+                .and_then(|fields| fields.get("enabled").cloned())
+                .and_then(|v| serde_json::from_str::<Value>(v.get()).ok())
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if enabled {
+                let _ = self.start(id, ChannelPairOptions::default()).await;
+            }
+        }
+    }
+
+    /// Best-effort connector shutdown on gateway stop without clearing persisted `enabled`.
+    pub async fn shutdown(&self) {
+        for entry in self.channels.values() {
+            let _ = entry.connector.stop_connector().await;
+            if let Ok(mut guard) = entry.record.lock() {
+                guard.status = ChannelStatus::Stopped;
+                guard.detail.clear();
+            }
+        }
+    }
 }
 
 fn detail_to_map(detail: Option<ChannelStatusDetail>) -> Map<String, Value> {
@@ -451,7 +479,7 @@ impl ChannelHost for NativeChannelHost {
     }
 }
 
-pub fn native_channel_host(auth: &AuthState) -> Result<Arc<dyn ChannelHost>, String> {
+pub fn native_channel_host(auth: &AuthState) -> Result<Arc<NativeChannelHost>, String> {
     let authority: TelegramAuthority = Arc::new(|action| {
         Box::pin(async move {
             match action {

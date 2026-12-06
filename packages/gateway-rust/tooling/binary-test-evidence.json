@@ -13,6 +13,66 @@
     },
     {
       "method": "GET",
+      "path": "/api/channels",
+      "tests": [
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/channels/:id/status",
+      "tests": [
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/channels/:id/config",
+      "tests": [
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/channels/:id/pair",
+      "tests": [
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/channels/:id/start",
+      "tests": [
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/channels/:id/stop",
+      "tests": [
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/repos/:id/pull-requests",
       "tests": [
         {
@@ -240,6 +300,76 @@
         {
           "file": "tests/binary_state_consent.rs",
           "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/email/accounts",
+      "tests": [
+        {
+          "file": "tests/binary_email_routes.rs",
+          "name": "email_imap_smtp_mailbox_routes_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/email/folders",
+      "tests": [
+        {
+          "file": "tests/binary_email_routes.rs",
+          "name": "email_imap_smtp_mailbox_routes_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/email/messages",
+      "tests": [
+        {
+          "file": "tests/binary_email_routes.rs",
+          "name": "email_imap_smtp_mailbox_routes_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/email/messages/:id",
+      "tests": [
+        {
+          "file": "tests/binary_email_routes.rs",
+          "name": "email_imap_smtp_mailbox_routes_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/email/messages/:id/tag",
+      "tests": [
+        {
+          "file": "tests/binary_email_routes.rs",
+          "name": "email_imap_smtp_mailbox_routes_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/email/messages/:id/delete",
+      "tests": [
+        {
+          "file": "tests/binary_email_routes.rs",
+          "name": "email_imap_smtp_mailbox_routes_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/email/send",
+      "tests": [
+        {
+          "file": "tests/binary_email_routes.rs",
+          "name": "email_imap_smtp_mailbox_routes_work_through_the_binary"
         }
       ]
     },
@@ -2568,6 +2698,26 @@
         {
           "file": "tests/binary_git_routes.rs",
           "name": "git_routes_operate_on_owned_repositories_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/git/create-worktree",
+      "tests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "git_worktree_routes_create_and_remove_sibling_worktrees_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/git/remove-worktree",
+      "tests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "git_worktree_routes_create_and_remove_sibling_worktrees_through_the_binary"
         }
       ]
     },
@@ -5231,6 +5381,156 @@
     },
     {
       "direction": "client-to-server-candidate",
+      "type": "wake_idle",
+      "tests": [
+        {
+          "file": "tests/binary_voice_assistant_ws.rs",
+          "name": "voice_assistant_wake_idle_prompts_once_when_silent"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "browser.updated",
+      "tests": [
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "ws_browser_snapshot_ui_command_and_architecture_render_result_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "ui.command",
+      "tests": [
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "ws_browser_snapshot_ui_command_and_architecture_render_result_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "architecture.render-result",
+      "tests": [
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "ws_browser_snapshot_ui_command_and_architecture_render_result_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "terminal.op-request",
+      "tests": [
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "terminal.op-response",
+      "tests": [
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "terminal.output",
+      "tests": [
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "terminal.exit",
+      "tests": [
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "tool.op-request",
+      "tests": [
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "tool.op-output",
+      "tests": [
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "tool.op-response",
+      "tests": [
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "tool.background-complete",
+      "tests": [
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "provider.op-request",
+      "tests": [
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "provider.op-response",
+      "tests": [
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "provider.event",
+      "tests": [
+        {
+          "file": "tests/binary_ws_remote_ops.rs",
+          "name": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
       "type": "announce",
       "tests": [
         {
@@ -5573,6 +5873,15 @@
         {
           "file": "tests/binary_channels_routes.rs",
           "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "channelAutoStart",
+      "tests": [
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "enabled_channels_auto_start_on_gateway_restart_through_the_binary"
         }
       ]
     },

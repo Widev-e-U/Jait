@@ -532,7 +532,6 @@ pub async fn email_routes(
         Ok(raw) if !raw.trim().is_empty() => loopback_transport(&raw)?,
         _ => native_transport()?,
     };
-    let resolver = mail_resolver();
     let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
     let authorize: MailAuthorization = std::sync::Arc::new(|effect: MailEffect| {
         Box::pin(async move {
@@ -551,22 +550,74 @@ pub async fn email_routes(
     let blocking = crate::runtime::blocking::BlockingLane::new(
         std::num::NonZeroU16::new(2).expect("non-zero mail blocking lane"),
     );
-    let protocol_host =
-        NativeProtocolHost::new("gateway-email".to_owned(), authorize, cancel_rx, blocking).await?;
+    let loopback_host = std::env::var("JAIT_EMAIL_LOOPBACK_HOST")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let loopback_ca = std::env::var("JAIT_EMAIL_LOOPBACK_CA_DER_B64")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let base_resolver = mail_resolver();
+    let (protocol_host, resolver, loopback_test_host) = match (loopback_host, loopback_ca) {
+        (Some(host), Some(ca_b64)) => {
+            use base64::Engine;
+            let ca_der = base64::engine::general_purpose::STANDARD
+                .decode(&ca_b64)
+                .map_err(|_| "Invalid JAIT_EMAIL_LOOPBACK_CA_DER_B64".to_owned())?;
+            let protocol_host = NativeProtocolHost::new_for_loopback_test(
+                "gateway-email".to_owned(),
+                authorize,
+                cancel_rx,
+                blocking,
+                host.clone(),
+                ca_der,
+            )?;
+            let expected = host.clone();
+            let fallback = base_resolver.clone();
+            let resolver: remote_images::ImageResolver = std::sync::Arc::new(move |query| {
+                let expected = expected.clone();
+                let fallback = fallback.clone();
+                Box::pin(async move {
+                    if query.trim().eq_ignore_ascii_case(&expected) {
+                        Ok(vec!["127.0.0.1".to_owned()])
+                    } else {
+                        fallback(query).await
+                    }
+                })
+            });
+            (protocol_host, resolver, Some(host))
+        }
+        (None, None) => (
+            NativeProtocolHost::new("gateway-email".to_owned(), authorize, cancel_rx, blocking)
+                .await?,
+            base_resolver.clone(),
+            None,
+        ),
+        _ => {
+            return Err(
+                "JAIT_EMAIL_LOOPBACK_HOST and JAIT_EMAIL_LOOPBACK_CA_DER_B64 must be set together"
+                    .into(),
+            );
+        }
+    };
     Ok(crate::routes::email::EmailRoutes {
         auth: auth.clone(),
-        email: std::sync::Arc::new(EmailService::new(
-            auth.worker(),
-            crate::services::user_secrets::UserSecretService::new(secrets_key),
-            http,
-            std::sync::Arc::new(GatewayMailProtocolHost {
-                inner: protocol_host,
-                _cancel_tx: cancel_tx,
-            }),
-            resolver.clone(),
-        )),
+        email: std::sync::Arc::new(
+            EmailService::new(
+                auth.worker(),
+                crate::services::user_secrets::UserSecretService::new(secrets_key),
+                http,
+                std::sync::Arc::new(GatewayMailProtocolHost {
+                    inner: protocol_host,
+                    _cancel_tx: cancel_tx,
+                }),
+                resolver,
+            )
+            .with_loopback_test_host(loopback_test_host),
+        ),
         public_base: None,
-        image_resolver: resolver,
+        image_resolver: base_resolver,
         image_transport: remote_images::native_transport(),
     })
 }

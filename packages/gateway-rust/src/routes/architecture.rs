@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 #[derive(Clone)]
 pub struct ArchitectureRoutes {
     pub auth: AuthState,
+    pub ws_hub: Option<std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>>,
 }
 impl ArchitectureRoutes {
     pub fn router(self) -> Router {
@@ -135,6 +136,9 @@ async fn handle(State(state): State<ArchitectureRoutes>, request: Request) -> Re
     if method == Method::PUT && diagram.as_deref().is_none_or(str::is_empty) {
         return response(400, json!({"error":"diagram is required"}));
     }
+    let owner_id = user.id.clone();
+    let root_for_ui = root.clone();
+    let diagram_for_ui = diagram.clone();
     let result = state
         .auth
         .with_database(move |db| {
@@ -148,7 +152,29 @@ async fn handle(State(state): State<ArchitectureRoutes>, request: Request) -> Re
         })
         .await;
     match result {
-        Ok(response) => response,
+        Ok(response) => {
+            if !is_get
+                && let Some(hub) = state
+                    .ws_hub
+                    .as_ref()
+                    .and_then(|slot| slot.lock().ok().and_then(|g| g.clone()))
+            {
+                let request_id = uuid::Uuid::new_v4().to_string();
+                hub.send_ui_command(
+                    &owner_id,
+                    None,
+                    json!({
+                        "command": "open-architecture",
+                        "args": {
+                            "requestId": request_id,
+                            "projectRoot": root_for_ui,
+                            "diagram": diagram_for_ui.unwrap_or_default(),
+                        }
+                    }),
+                );
+            }
+            response
+        }
         Err(error) => failure(&error),
     }
 }

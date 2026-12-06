@@ -1,0 +1,576 @@
+//! Black-box WebSocket tests through the composed `jait-gateway` binary for:
+//! - `browser.updated`, `ui.command`, `architecture.render-result`
+//! - Paired-node `terminal.op-request`, `terminal.op-response`, `terminal.output`, `terminal.exit`
+//! - Paired-node `tool.op-request`, `tool.op-output`, `tool.op-response`, `tool.background-complete`
+//! - Paired-node `provider.op-request`, `provider.op-response`, `provider.event`
+
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    time::Duration,
+};
+use tokio::net::TcpStream;
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message,
+};
+
+type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+struct Gateway {
+    child: Child,
+    directory: PathBuf,
+    db_path: PathBuf,
+    base: String,
+}
+
+impl Gateway {
+    fn start() -> Self {
+        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("binary-ws-remote-ops-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let directory = directory.canonicalize().unwrap();
+        let db_path = directory.join("gateway.sqlite");
+        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+            .env_clear()
+            .env("HOME", &directory)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("JAIT_RUST_APPLICATION", "1")
+            .env("JAIT_RUST_PORT", "0")
+            .env("JAIT_RUST_PROJECT_ROOT", &directory)
+            .env("JAIT_RUST_DB", &db_path)
+            .env("JWT_SECRET", "binary-ws-remote-ops-secret")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Ok(value) = serde_json::from_str::<Value>(&line)
+                    && value["event"] == "gateway.ready"
+                {
+                    let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
+                    return;
+                }
+            }
+        });
+        let address = match rx.recv_timeout(Duration::from_secs(30)) {
+            Ok(address) => address,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("gateway failed to become ready: {error}");
+            }
+        };
+        assert!(address.starts_with("127.0.0.1:"));
+        Self {
+            child,
+            directory,
+            db_path,
+            base: format!("http://{address}"),
+        }
+    }
+}
+
+impl Drop for Gateway {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
+async fn ws_connect(base: &str, token: Option<&str>) -> WsStream {
+    let ws_base = base.replacen("http://", "ws://", 1);
+    let url = match token {
+        Some(t) => format!("{ws_base}/ws?token={t}"),
+        None => format!("{ws_base}/ws"),
+    };
+    let (stream, _) = connect_async(url).await.unwrap();
+    stream
+}
+
+async fn ws_send(stream: &mut WsStream, value: Value) {
+    stream.send(Message::Text(value.to_string().into())).await.unwrap();
+}
+
+async fn ws_recv_json(stream: &mut WsStream) -> Value {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(msg) = stream.next().await {
+            if let Ok(Message::Text(text)) = msg {
+                return serde_json::from_str::<Value>(&text).unwrap();
+            }
+        }
+        panic!("websocket closed before message");
+    })
+    .await
+    .expect("timed out waiting for ws json")
+}
+
+async fn ws_wait_type(stream: &mut WsStream, expected: &str) -> Value {
+    let mut seen = Vec::new();
+    let res = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(msg) = stream.next().await {
+            if let Ok(Message::Text(text)) = msg {
+                let parsed = serde_json::from_str::<Value>(&text).unwrap();
+                if parsed["type"].as_str() == Some(expected) {
+                    return parsed;
+                }
+                seen.push(parsed);
+            }
+        }
+        panic!("websocket closed before {expected}; seen={seen:?}");
+    })
+    .await;
+    res.unwrap_or_else(|_| panic!("timed out waiting for ws frame type {expected}; seen={seen:?}"))
+}
+
+async fn register_owner_and_foreign(
+    http: &reqwest::Client,
+    base: &str,
+) -> (String, String, String) {
+    let owner: Value = http
+        .post(format!("{base}/api/auth/register"))
+        .json(&json!({"username": "owner", "password": "StrongPass123!"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let owner_token = owner["access_token"].as_str().unwrap().to_owned();
+    let owner_id = owner["user"]["id"].as_str().unwrap().to_owned();
+
+    let inv: Value = http
+        .post(format!("{base}/api/auth/invitations"))
+        .bearer_auth(&owner_token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let foreign: Value = http
+        .post(format!("{base}/api/auth/register"))
+        .json(&json!({
+            "username": "foreign",
+            "password": "StrongPass123!",
+            "invitation": inv["invitation"]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let foreign_token = foreign["access_token"].as_str().unwrap().to_owned();
+    (owner_token, owner_id, foreign_token)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ws_browser_snapshot_ui_command_and_architecture_render_result_through_the_binary() {
+    let gw = Gateway::start();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let (owner_token, _owner_id, foreign_token) =
+        register_owner_and_foreign(&http, &gw.base).await;
+
+    let mut owner_ws = ws_connect(&gw.base, Some(&owner_token)).await;
+    assert_eq!(ws_recv_json(&mut owner_ws).await["payload"]["authenticated"], true);
+    let mut foreign_ws = ws_connect(&gw.base, Some(&foreign_token)).await;
+    assert_eq!(
+        ws_recv_json(&mut foreign_ws).await["payload"]["authenticated"],
+        true
+    );
+
+    // 1. resource.subscribe root:/browser emits `browser.updated`.
+    ws_send(
+        &mut owner_ws,
+        json!({"type": "resource.subscribe", "payload": {"resource": "root:/browser"}}),
+    )
+    .await;
+    let browser_updated = ws_wait_type(&mut owner_ws, "browser.updated").await;
+    assert!(browser_updated["payload"]["sessions"].is_array());
+
+    // 2. PUT /api/architecture emits owner-scoped `ui.command`.
+    let arch_project = gw.directory.join("arch-project");
+    std::fs::create_dir_all(&arch_project).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&arch_project, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let res = http
+        .put(format!("{}/api/architecture", gw.base))
+        .bearer_auth(&owner_token)
+        .json(&json!({
+            "projectRoot": arch_project.to_string_lossy(),
+            "diagram": "graph TD\n  A --> B"
+        }))
+        .send()
+        .await
+        .unwrap();
+    let status = res.status().as_u16();
+    let body_text = res.text().await.unwrap();
+    assert_eq!(status, 200, "PUT /api/architecture failed: {body_text}");
+    let ui_cmd = ws_wait_type(&mut owner_ws, "ui.command").await;
+    assert_eq!(ui_cmd["payload"]["command"], "open-architecture");
+    let req_id = ui_cmd["payload"]["args"]["requestId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Foreign user must not receive owner's ui.command.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), foreign_ws.next())
+            .await
+            .is_err(),
+        "foreign client should not receive owner's ui.command"
+    );
+
+    // 3. Client sends `architecture.render-result` without error.
+    ws_send(
+        &mut owner_ws,
+        json!({
+            "type": "architecture.render-result",
+            "payload": { "requestId": req_id, "ok": true }
+        }),
+    )
+    .await;
+    ws_send(
+        &mut owner_ws,
+        json!({"type": "resource.subscribe", "payload": {"resource": "root:/browser"}}),
+    )
+    .await;
+    let follow_up = ws_wait_type(&mut owner_ws, "browser.updated").await;
+    assert_eq!(follow_up["type"], "browser.updated");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary() {
+    let gw = Gateway::start();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let (owner_token, owner_id, foreign_token) =
+        register_owner_and_foreign(&http, &gw.base).await;
+
+    // Pair `remote-node-1` owned by `owner`.
+    let mut issuer = ws_connect(&gw.base, Some(&owner_token)).await;
+    assert_eq!(ws_recv_json(&mut issuer).await["payload"]["authenticated"], true);
+    ws_send(
+        &mut issuer,
+        json!({
+            "type": "node.hello",
+            "payload": {
+                "id": "remote-node-1",
+                "name": "Remote Node 1",
+                "platform": "linux",
+                "role": "remote",
+                "pairCredential": true
+            }
+        }),
+    )
+    .await;
+    let paired_resp = ws_wait_type(&mut issuer, "node.credential").await;
+    let node_cred = paired_resp["payload"]["credential"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    drop(issuer);
+
+    // Connect paired node with its node credential and register it live.
+    let mut paired_ws = ws_connect(&gw.base, Some(&node_cred)).await;
+    assert_eq!(
+        ws_recv_json(&mut paired_ws).await["payload"]["authenticated"],
+        true
+    );
+    ws_send(
+        &mut paired_ws,
+        json!({
+            "type": "node.hello",
+            "payload": {
+                "id": "remote-node-1",
+                "name": "Remote Node 1",
+                "platform": "linux",
+                "role": "remote",
+                "capabilities": { "surfaces": ["terminal", "filesystem"], "providers": ["claude"] }
+            }
+        }),
+    )
+    .await;
+    ws_send(
+        &mut paired_ws,
+        json!({
+            "type": "fs.register-node",
+            "payload": {
+                "id": "remote-node-1",
+                "name": "Remote Node 1",
+                "platform": "linux",
+                "providers": ["claude"],
+                "confirmRegistration": true
+            }
+        }),
+    )
+    .await;
+    let _ = ws_wait_type(&mut paired_ws, "node.registration").await;
+
+    // Connect owner browser WS and grant terminal, filesystem, and agent permissions.
+    let mut owner_ws = ws_connect(&gw.base, Some(&owner_token)).await;
+    assert_eq!(ws_recv_json(&mut owner_ws).await["payload"]["authenticated"], true);
+    let mut foreign_ws = ws_connect(&gw.base, Some(&foreign_token)).await;
+    assert_eq!(
+        ws_recv_json(&mut foreign_ws).await["payload"]["authenticated"],
+        true
+    );
+
+    ws_send(
+        &mut owner_ws,
+        json!({
+            "type": "nodes.update-permissions",
+            "payload": {
+                "nodeId": "remote-node-1",
+                "grants": {
+                    "terminal": true,
+                    "filesystem": true,
+                    "agent": true
+                }
+            }
+        }),
+    )
+    .await;
+    let _ = ws_wait_type(&mut owner_ws, "nodes.permissions").await;
+
+    // Create an owned session for tool & thread calls.
+    let session_resp: Value = http
+        .post(format!("{}/api/sessions", gw.base))
+        .bearer_auth(&owner_token)
+        .json(&json!({"name": "Remote Ops Session"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session_id = session_resp["id"].as_str().unwrap().to_owned();
+
+    // 1. Remote terminal op: POST /api/terminals -> terminal.op-request -> terminal.op-response.
+    let http_term = http.clone();
+    let base_term = gw.base.clone();
+    let tok_term = owner_token.clone();
+    let term_req = tokio::spawn(async move {
+        http_term
+            .post(format!("{base_term}/api/terminals"))
+            .bearer_auth(&tok_term)
+            .json(&json!({
+                "nodeId": "remote-node-1",
+                "cols": 100,
+                "rows": 30
+            }))
+            .send()
+            .await
+            .unwrap()
+    });
+    let op_req = ws_wait_type(&mut paired_ws, "terminal.op-request").await;
+    assert_eq!(op_req["payload"]["op"], "create");
+    let req_id = op_req["payload"]["requestId"].as_str().unwrap().to_owned();
+    ws_send(
+        &mut paired_ws,
+        json!({
+            "type": "terminal.op-response",
+            "payload": {
+                "requestId": req_id,
+                "result": { "terminalId": "remote-term-42" }
+            }
+        }),
+    )
+    .await;
+    let term_res = term_req.await.unwrap();
+    assert_eq!(term_res.status().as_u16(), 201);
+    let term_body: Value = term_res.json().await.unwrap();
+    assert_eq!(term_body["id"], "remote-term-42");
+
+    // 2. Paired node pushes terminal.output and terminal.exit -> owner WS receives both, foreign does not.
+    ws_send(
+        &mut paired_ws,
+        json!({
+            "type": "terminal.output",
+            "payload": { "terminalId": "remote-term-42", "data": "hello-remote\r\n" }
+        }),
+    )
+    .await;
+    let term_out = ws_wait_type(&mut owner_ws, "terminal.output").await;
+    assert_eq!(term_out["payload"]["terminalId"], "remote-term-42");
+    assert_eq!(term_out["payload"]["data"], "hello-remote\r\n");
+
+    ws_send(
+        &mut paired_ws,
+        json!({
+            "type": "terminal.exit",
+            "payload": { "terminalId": "remote-term-42", "exitCode": 0, "signal": null }
+        }),
+    )
+    .await;
+    let term_exit = ws_wait_type(&mut owner_ws, "terminal.exit").await;
+    assert_eq!(term_exit["payload"]["terminalId"], "remote-term-42");
+    assert_eq!(term_exit["payload"]["exitCode"], 0);
+
+    // 3. Remote tool op: POST /api/tools/execute -> tool.op-request -> tool.op-output -> tool.op-response.
+    let http_tool = http.clone();
+    let base_tool = gw.base.clone();
+    let tok_tool = owner_token.clone();
+    let sid_tool = session_id.clone();
+    let tool_req = tokio::spawn(async move {
+        http_tool
+            .post(format!("{base_tool}/api/tools/execute"))
+            .bearer_auth(&tok_tool)
+            .json(&json!({
+                "nodeId": "remote-node-1",
+                "sessionId": sid_tool,
+                "tool": "terminal.run",
+                "input": { "command": "echo ok" }
+            }))
+            .send()
+            .await
+            .unwrap()
+    });
+    let tool_op = ws_wait_type(&mut paired_ws, "tool.op-request").await;
+    assert_eq!(tool_op["payload"]["tool"], "terminal.run");
+    let tool_req_id = tool_op["payload"]["requestId"].as_str().unwrap().to_owned();
+    ws_send(
+        &mut paired_ws,
+        json!({
+            "type": "tool.op-output",
+            "payload": { "requestId": tool_req_id, "chunk": "ok\n" }
+        }),
+    )
+    .await;
+    let tool_chunk = ws_wait_type(&mut owner_ws, "tool.output").await;
+    assert_eq!(tool_chunk["payload"]["chunk"], "ok\n");
+    ws_send(
+        &mut paired_ws,
+        json!({
+            "type": "tool.op-response",
+            "payload": {
+                "requestId": tool_req_id,
+                "result": { "exitCode": 0, "output": "ok\n" }
+            }
+        }),
+    )
+    .await;
+    let tool_res = tool_req.await.unwrap();
+    assert_eq!(tool_res.status().as_u16(), 200);
+    let tool_body: Value = tool_res.json().await.unwrap();
+    assert_eq!(tool_body["ok"], true);
+    assert_eq!(tool_body["result"]["output"], "ok\n");
+
+    // 4. Paired node pushes tool.background-complete -> owner WS receives completion.
+    ws_send(
+        &mut paired_ws,
+        json!({
+            "type": "tool.background-complete",
+            "payload": {
+                "backgroundId": "bg-job-9",
+                "sessionId": session_id,
+                "exitCode": 0,
+                "output": "background done"
+            }
+        }),
+    )
+    .await;
+    let bg_done = ws_wait_type(&mut owner_ws, "tool.result").await;
+    assert_eq!(bg_done["payload"]["backgroundId"], "bg-job-9");
+    assert_eq!(bg_done["payload"]["output"], "background done");
+
+    // 5. Remote provider op: seed owned remote thread, POST /api/threads/:id/turns ->
+    //    provider.op-request -> provider.event -> provider.op-response.
+    let thread_id = "remote-thread-1";
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        let now = "2026-12-06T10:00:00Z";
+        conn.execute(
+            "INSERT INTO agent_threads (id, user_id, title, provider_id, session_id, status, execution_node_id, created_at, updated_at)
+             VALUES (?1, ?2, 'Remote Thread', 'claude', ?3, 'idle', 'remote-node-1', ?4, ?4)",
+            rusqlite::params![thread_id, &owner_id, &session_id, now],
+        )
+        .unwrap();
+    }
+    let http_prov = http.clone();
+    let base_prov = gw.base.clone();
+    let tok_prov = owner_token.clone();
+    let prov_req = tokio::spawn(async move {
+        http_prov
+            .post(format!("{base_prov}/api/threads/{thread_id}/send"))
+            .bearer_auth(&tok_prov)
+            .json(&json!({ "message": "hello remote provider" }))
+            .send()
+            .await
+            .unwrap()
+    });
+    let prov_op = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+    assert_eq!(prov_op["payload"]["op"], "send-turn");
+    let prov_req_id = prov_op["payload"]["requestId"].as_str().unwrap().to_owned();
+    ws_send(
+        &mut paired_ws,
+        json!({
+            "type": "provider.event",
+            "payload": {
+                "sessionId": session_id,
+                "event": { "type": "token", "text": "remote-reply" }
+            }
+        }),
+    )
+    .await;
+    let prov_evt = ws_wait_type(&mut owner_ws, "session.event").await;
+    assert_eq!(prov_evt["payload"]["event"]["text"], "remote-reply");
+    ws_send(
+        &mut paired_ws,
+        json!({
+            "type": "provider.op-response",
+            "payload": {
+                "requestId": prov_req_id,
+                "result": { "turnId": "remote-turn-1" }
+            }
+        }),
+    )
+    .await;
+    let prov_res = prov_req.await.unwrap();
+    assert_eq!(prov_res.status().as_u16(), 200);
+    let prov_body: Value = prov_res.json().await.unwrap();
+    assert_eq!(prov_body["ok"], true);
+    assert_eq!(prov_body["remote"], true);
+    assert_eq!(prov_body["result"]["turnId"], "remote-turn-1");
+
+    // Drain any unrelated initial node events on foreign_ws and verify none of owner's private relay frames leaked.
+    while let Ok(Some(Ok(Message::Text(text)))) =
+        tokio::time::timeout(Duration::from_millis(200), foreign_ws.next()).await
+    {
+        let frame: Value = serde_json::from_str(&text).unwrap();
+        let kind = frame["type"].as_str().unwrap_or("");
+        assert!(
+            !matches!(
+                kind,
+                "terminal.output" | "terminal.exit" | "tool.output" | "tool.result" | "session.event"
+            ),
+            "private remote node frame leaked to foreign client: {frame}"
+        );
+    }
+}

@@ -1021,3 +1021,78 @@ exec "${0%/*}/real-git" "$@"
         "fetch --prune origin\npull --ff-only origin\n"
     );
 }
+
+#[tokio::test]
+async fn git_worktree_routes_create_and_remove_sibling_worktrees_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let registered: Value = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"wt-owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let api = Api {
+        client: client.clone(),
+        base: gateway.base.clone(),
+        token: registered["access_token"].as_str().unwrap().to_owned(),
+    };
+
+    let repo = gateway.directory.join("wt-repo");
+    std::fs::create_dir(&repo).unwrap();
+    git_cli(&repo, &["init", "-b", "main"]);
+    git_cli(&repo, &["config", "user.name", "Owner"]);
+    git_cli(&repo, &["config", "user.email", "owner@example.com"]);
+    std::fs::write(repo.join("README.md"), "hello\n").unwrap();
+    git_cli(&repo, &["add", "README.md"]);
+    git_cli(&repo, &["commit", "-m", "initial"]);
+    register_project(&api, "wt-repo", &repo).await;
+
+    // Creating a sibling worktree succeeds for an owned project root.
+    let (status, body) = api
+        .post(
+            "/api/git/create-worktree",
+            json!({
+                "cwd": repo,
+                "baseBranch": "main",
+                "newBranch": "feat-wt"
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["ok"], json!(true));
+    let worktree = gateway.directory.join("wt-repo-feat-wt");
+    assert!(worktree.is_dir(), "expected sibling worktree at {worktree:?}");
+
+    // Path traversal outside the sibling directory is refused.
+    let (status, _) = api
+        .post(
+            "/api/git/remove-worktree",
+            json!({
+                "cwd": repo,
+                "path": gateway.directory.join("other-dir")
+            }),
+        )
+        .await;
+    assert_ne!(status, 200);
+
+    // Removing the created sibling worktree succeeds and cleans up the directory.
+    let (status, body) = api
+        .post(
+            "/api/git/remove-worktree",
+            json!({
+                "cwd": repo,
+                "path": worktree
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["ok"], json!(true));
+    assert!(!worktree.exists(), "worktree should be removed");
+}

@@ -286,18 +286,12 @@ const FAIL_CLOSED_ROUTES = new Set([
   'POST /api/preview/navigate', 'POST /api/preview/reopen',
   'POST /api/preview/history', 'POST /api/preview/reload',
   'GET /api/live-view/{}/focus', 'GET /preview/{}/live/{}/focus',
-  // The channels mount serves the offline Telegram setup guide. Other operations need a connector host.
-  'GET /api/channels', 'GET /api/channels/{}/status', 'PATCH /api/channels/{}/config',
-  'POST /api/channels/{}/pair', 'POST /api/channels/{}/start', 'POST /api/channels/{}/stop',
-  // Adding a manual mailbox requires the unavailable native IMAP/SMTP host.
-  'POST /api/email/accounts',
   // The composed skill installer refuses installation and the update backend is read-only.
   'POST /api/skills/{}/install-tool', 'POST /api/update/apply',
   // The composed PR port permits reads only. Conflict workspaces and outward writes lack effect authority.
   'PATCH /api/repos/{}/pull-requests/{}', 'POST /api/repos/{}/pull-requests/{}/comments',
   'POST /api/repos/{}/pull-requests/{}/reviews', 'POST /api/repos/{}/pull-requests/{}/merge',
   'POST /api/repos/{}/pull-requests/{}/resolve-conflicts',
-  'POST /api/git/create-worktree', 'POST /api/git/remove-worktree',
   // The production maintenance authority (ReadOnlyAuthority) refuses every repository, so no run starts.
   'POST /api/maintenance/run',
   // The composed plan and todo routes lack a generator with CLI and remote provider authority.
@@ -316,10 +310,6 @@ const FAIL_CLOSED_ROUTES = new Set([
 // Mounted endpoints with a working subset and missing production collaborators. An empty
 // success is not evidence that the omitted backend has no data. Keys use normalized paths.
 const INCOMPLETE_ROUTES = new Set([
-  // OAuth mail works over HTTPS. The equivalent operations for existing IMAP/SMTP
-  // accounts still require the native protocol host.
-  'GET /api/email/folders', 'GET /api/email/messages', 'GET /api/email/messages/{}',
-  'POST /api/email/messages/{}/delete', 'POST /api/email/messages/{}/tag', 'POST /api/email/send',
   // Local stacked commits work; the commit_push_pr action still returns 501.
   'POST /api/git/run-stacked-action',
   // Plan dispatch handles one tool-free task. Dependency graphs, workspaces and verification remain missing.
@@ -598,6 +588,8 @@ const composedServices = new Map([
   ['browserSandboxBootCleanup', 'runtime/application.rs'],
   // Application::serve runs EmailService::refresh_inboxes at startup and every 10 minutes.
   ['emailInboxRefresh', 'runtime/application.rs'],
+  // Application::serve auto-starts enabled channels on boot via NativeChannelHost::start_enabled.
+  ['channelAutoStart', 'runtime/application.rs'],
 ]);
 const services = background.services.map((service) => {
   const rustFile = composedServices.get(service.name);

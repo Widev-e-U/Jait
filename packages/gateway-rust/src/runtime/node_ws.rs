@@ -326,6 +326,38 @@ impl WsNodeControl for ComposedNodes {
         })
     }
 
+    fn capability_target(
+        &self,
+        user_id: String,
+        node_id: String,
+        capability: NodeCapability,
+    ) -> BoxFuture<'_, Result<String, crate::ws::FilesystemRequestError>> {
+        use crate::ws::FilesystemRequestError::{Permission, Unavailable};
+        Box::pin(async move {
+            let registry = self.registry.clone();
+            self.worker
+                .run(move |db| {
+                    if NodeCredentialsService::new(Some(db))
+                        .owner(&node_id)?
+                        .as_deref()
+                        != Some(user_id.as_str())
+                    {
+                        return Ok(Err(Unavailable));
+                    }
+                    let registry = registry.lock().map_err(|_| "node registry lock poisoned")?;
+                    let Some(client_id) = registry.get_client_id(&node_id) else {
+                        return Ok(Err(Unavailable));
+                    };
+                    if !NodePermissionsService::new(Some(db)).is_granted(&node_id, capability) {
+                        return Ok(Err(Permission));
+                    }
+                    Ok(Ok(client_id.to_owned()))
+                })
+                .await
+                .unwrap_or(Err(Unavailable))
+        })
+    }
+
     fn is_registered_socket(&self, node_id: &str, client_id: &str) -> bool {
         self.registry
             .lock()
@@ -390,7 +422,14 @@ impl WsNodeControl for ComposedNodes {
         self.database(move |db| {
             let service = NodePermissionsService::new(Some(db));
             service.update_permissions(&node_id, &grants, None);
-            for capability in [NodeCapability::Update, NodeCapability::Filesystem] {
+            for capability in [
+                NodeCapability::Update,
+                NodeCapability::Filesystem,
+                NodeCapability::Terminal,
+                NodeCapability::Agent,
+                NodeCapability::Browser,
+                NodeCapability::Screen,
+            ] {
                 if grants.contains_key(capability.as_str())
                     && !service.is_granted(&node_id, capability)
                 {

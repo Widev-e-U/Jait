@@ -5,9 +5,11 @@
 //! integrated, and transport, node lifecycle and client parity remain open.
 //! Dispatcher cancellation depends on the injected implementation honoring drop.
 mod filesystem_requests;
+mod remote_ops;
 
 pub use filesystem_requests::FilesystemRequestError;
 use filesystem_requests::{FilesystemRead, PendingFilesystemRead};
+use remote_ops::{PendingRemoteOp, RemoteOpKind};
 
 use crate::{
     runtime::node_ws::GATEWAY_NODE_ID,
@@ -830,6 +832,10 @@ enum DeliveryScope {
         request_id: uuid::Uuid,
         generation: u64,
     },
+    RemoteOp {
+        request_id: uuid::Uuid,
+        generation: u64,
+    },
     Unscoped {
         generation: u64,
         requires_auth: bool,
@@ -1153,6 +1159,14 @@ pub trait WsNodeControl: Send + Sync {
         user_id: String,
         node_id: String,
     ) -> BoxFuture<'_, Result<String, FilesystemRequestError>>;
+    fn capability_target(
+        &self,
+        _user_id: String,
+        _node_id: String,
+        _capability: NodeCapability,
+    ) -> BoxFuture<'_, Result<String, FilesystemRequestError>> {
+        Box::pin(async { Err(FilesystemRequestError::Unavailable) })
+    }
     /// Registry-only lookup that can run under the hub mutex.
     fn is_registered_socket(&self, node_id: &str, client_id: &str) -> bool;
     /// Mirrors the reference `canAccessNode`: the gateway belongs to its owner, any other node to
@@ -1284,6 +1298,8 @@ struct HubInner {
     clients: HashMap<String, ClientEntry>,
     node_updates: HashMap<uuid::Uuid, PendingNodeUpdate>,
     filesystem_reads: HashMap<uuid::Uuid, PendingFilesystemRead>,
+    remote_ops: HashMap<uuid::Uuid, PendingRemoteOp>,
+    architecture_renders: HashMap<String, (String, oneshot::Sender<Result<(), String>>)>,
     stopped: bool,
 }
 
@@ -2328,7 +2344,8 @@ impl WsHub {
     fn matches_scope(client: &ClientEntry, scope: &DeliveryScope) -> bool {
         match scope {
             DeliveryScope::NodeUpdate { generation, .. }
-            | DeliveryScope::FilesystemRead { generation, .. } => {
+            | DeliveryScope::FilesystemRead { generation, .. }
+            | DeliveryScope::RemoteOp { generation, .. } => {
                 Self::credential_current(client)
                     && client.generation == *generation
                     && client.node.is_some()
@@ -2414,6 +2431,7 @@ impl WsHub {
         match scope {
             DeliveryScope::NodeUpdate { .. }
             | DeliveryScope::FilesystemRead { .. }
+            | DeliveryScope::RemoteOp { .. }
             | DeliveryScope::Unscoped { .. } => true,
             DeliveryScope::ProjectActivity { .. } => self.config.session_authority.is_some(),
             DeliveryScope::OwnerSessions {
@@ -2525,6 +2543,12 @@ impl WsHub {
             DeliveryScope::FilesystemRead { request_id, .. } => {
                 return self
                     .check_filesystem_socket(client_id, *request_id)
+                    .await
+                    .is_some();
+            }
+            DeliveryScope::RemoteOp { request_id, .. } => {
+                return self
+                    .check_remote_op_socket(client_id, *request_id)
                     .await
                     .is_some();
             }
@@ -2939,6 +2963,8 @@ impl WsHub {
             inner.stopped = true;
             inner.node_updates.clear();
             inner.filesystem_reads.clear();
+            inner.remote_ops.clear();
+            inner.architecture_renders.clear();
         }
         let _ = self.shutdown.send("gateway shutting down".into());
     }
@@ -3020,6 +3046,9 @@ impl WsHub {
             .retain(|_, pending| pending.socket.client_id != id);
         inner
             .filesystem_reads
+            .retain(|_, pending| pending.socket.client_id != id);
+        inner
+            .remote_ops
             .retain(|_, pending| pending.socket.client_id != id);
         if let Some(nodes) = &self.config.nodes {
             for (node, filesystem_owner) in nodes.disconnect_client(id) {
@@ -4006,6 +4035,38 @@ async fn handle_message(
             if let Some(payload) = parsed.get("payload") {
                 hub.receive_node_update(client_id, payload).await;
             }
+        } else if current
+            && matches!(
+                kind,
+                Some("terminal.op-response" | "tool.op-response" | "provider.op-response")
+            )
+        {
+            if let (Some(op_kind), Some(payload)) =
+                (kind.and_then(RemoteOpKind::from_response), parsed.get("payload"))
+            {
+                hub.receive_remote_op_response(client_id, op_kind, payload)
+                    .await;
+            }
+        } else if current && kind == Some("tool.op-output") {
+            if let Some(payload) = parsed.get("payload") {
+                hub.receive_tool_op_output(client_id, payload).await;
+            }
+        } else if current && kind == Some("terminal.output") {
+            if let Some(payload) = parsed.get("payload") {
+                hub.receive_remote_terminal_output(client_id, payload);
+            }
+        } else if current && kind == Some("terminal.exit") {
+            if let Some(payload) = parsed.get("payload") {
+                hub.receive_remote_terminal_exit(client_id, payload);
+            }
+        } else if current && kind == Some("tool.background-complete") {
+            if let Some(payload) = parsed.get("payload") {
+                hub.receive_remote_tool_background_complete(client_id, payload);
+            }
+        } else if current && kind == Some("provider.event") {
+            if let Some(payload) = parsed.get("payload") {
+                hub.receive_remote_provider_event(client_id, payload);
+            }
         } else {
             let _ = hub.send_to_client(
                 client_id,
@@ -4060,6 +4121,9 @@ async fn handle_message(
             }
         }
         "ui.state" => update_ui_state(hub, client_id, payload).await,
+        "architecture.render-result" => {
+            hub.receive_architecture_render_result(client_id, &payload);
+        }
         "screen-share:offer" | "screen-share:answer" | "screen-share:ice-candidate" => {
             relay_share_signal(hub, client_id, kind, payload).await;
         }
@@ -4089,6 +4153,9 @@ async fn handle_message(
                 hub.send_streaming_snapshot(client_id).await;
             } else if resource == "root:/surfaces" {
                 hub.send_surface_registry_snapshot(client_id).await;
+            } else if resource == "root:/browser" {
+                hub.send_browser_snapshot(client_id, session.as_deref())
+                    .await;
             } else if resource == "root:/pending-consents"
                 && let Some(consent) = &hub.config.pending_consents
             {
@@ -4649,6 +4716,9 @@ async fn handle_paired_node_registration(
                 inner.filesystem_reads.retain(|_, pending| {
                     pending.socket.node_id != node.id || pending.socket.client_id == client_id
                 });
+                inner.remote_ops.retain(|_, pending| {
+                    pending.socket.node_id != node.id || pending.socket.client_id == client_id
+                });
                 if let Some(registration) = filesystem_registration {
                     WsHub::enqueue_node_event(
                         &mut inner,
@@ -4842,8 +4912,25 @@ async fn handle_node_message(
                                             .reply
                                             .send(Err(FilesystemRequestError::Permission));
                                     }
+                                    for (_, pending) in inner.remote_ops.extract_if(|_, pending| {
+                                        pending.socket.node_id == node_id
+                                            && pending.capability == NodeCapability::Filesystem
+                                    }) {
+                                        let _ = pending
+                                            .reply
+                                            .send(Err(FilesystemRequestError::Permission));
+                                    }
                                 }
-                                _ => {}
+                                other => {
+                                    for (_, pending) in inner.remote_ops.extract_if(|_, pending| {
+                                        pending.socket.node_id == node_id
+                                            && pending.capability == other
+                                    }) {
+                                        let _ = pending
+                                            .reply
+                                            .send(Err(FilesystemRequestError::Permission));
+                                    }
+                                }
                             }
                         }),
                     )
