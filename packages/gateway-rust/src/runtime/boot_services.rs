@@ -240,7 +240,12 @@ pub async fn connect_configured_mcp_servers(state_dir: PathBuf, stop: ProcessCan
             }));
             continue;
         }
-        let Some(url_str) = server.url.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        let Some(url_str) = server
+            .url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
             snapshots.push(json!({
                 "id": id,
                 "name": name,
@@ -283,7 +288,10 @@ pub async fn connect_configured_mcp_servers(state_dir: PathBuf, stop: ProcessCan
         }
         let mut init_req = client
             .post(url.clone())
-            .header(reqwest::header::ACCEPT, "application/json, text/event-stream")
+            .header(
+                reqwest::header::ACCEPT,
+                "application/json, text/event-stream",
+            )
             .json(&json!({
                 "jsonrpc": "2.0",
                 "id": 1,
@@ -327,7 +335,10 @@ pub async fn connect_configured_mcp_servers(state_dir: PathBuf, stop: ProcessCan
         // Best-effort tools/list probe so connected status includes discovered tool count.
         let mut list_req = client
             .post(url)
-            .header(reqwest::header::ACCEPT, "application/json, text/event-stream")
+            .header(
+                reqwest::header::ACCEPT,
+                "application/json, text/event-stream",
+            )
             .json(&json!({
                 "jsonrpc": "2.0",
                 "id": 2,

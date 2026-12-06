@@ -326,7 +326,10 @@ async fn channel_routes_configure_start_pair_status_and_stop_telegram_through_th
 async fn enabled_channels_auto_start_on_gateway_restart_through_the_binary() {
     let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../.jait/artifacts/disposable")
-        .join(format!("binary-channels-autostart-{}", uuid::Uuid::new_v4()));
+        .join(format!(
+            "binary-channels-autostart-{}",
+            uuid::Uuid::new_v4()
+        ));
     std::fs::create_dir_all(&directory).unwrap();
     let directory = directory.canonicalize().unwrap();
 

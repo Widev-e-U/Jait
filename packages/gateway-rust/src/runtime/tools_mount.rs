@@ -233,7 +233,10 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
                 json!({"error": "REMOTE_NODE_UNAVAILABLE", "details": "Remote node execution is not available"}),
             );
         };
-        if session_id.is_empty() || session_id.len() > 256 || session_id.chars().any(char::is_control) {
+        if session_id.is_empty()
+            || session_id.len() > 256
+            || session_id.chars().any(char::is_control)
+        {
             return auth::response(
                 503,
                 json!({"error": "REMOTE_NODE_UNAVAILABLE", "details": "Remote node execution is not available"}),

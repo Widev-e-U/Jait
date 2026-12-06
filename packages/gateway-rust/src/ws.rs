@@ -4041,9 +4041,10 @@ async fn handle_message(
                 Some("terminal.op-response" | "tool.op-response" | "provider.op-response")
             )
         {
-            if let (Some(op_kind), Some(payload)) =
-                (kind.and_then(RemoteOpKind::from_response), parsed.get("payload"))
-            {
+            if let (Some(op_kind), Some(payload)) = (
+                kind.and_then(RemoteOpKind::from_response),
+                parsed.get("payload"),
+            ) {
                 hub.receive_remote_op_response(client_id, op_kind, payload)
                     .await;
             }
