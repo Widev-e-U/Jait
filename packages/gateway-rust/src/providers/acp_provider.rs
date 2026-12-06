@@ -1915,10 +1915,10 @@ impl AcpTransport {
         // caller passed a minimal environment map.
         if spawn_spec.scope_unit.is_some() {
             for key in ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] {
-                if !env.contains_key(key) {
-                    if let Ok(value) = std::env::var(key) {
-                        command.env(key, value);
-                    }
+                if !env.contains_key(key)
+                    && let Ok(value) = std::env::var(key)
+                {
+                    command.env(key, value);
                 }
             }
         }
