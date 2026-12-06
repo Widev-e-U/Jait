@@ -295,12 +295,8 @@ const FAIL_CLOSED_ROUTES = new Set([
 // Mounted endpoints with a working subset and missing production collaborators. An empty
 // success is not evidence that the omitted backend has no data. Keys use normalized paths.
 const INCOMPLETE_ROUTES = new Set([
-  // Local stacked commits work; the commit_push_pr action still returns 501.
-  'POST /api/git/run-stacked-action',
   // Plan dispatch handles one tool-free task. Dependency graphs, workspaces and verification remain missing.
   'POST /api/plans/{}/runs', 'POST /api/plan-runs/{}/resume',
-  // A scan records discovered manifests, but enabled plugins are not loaded (no plugin code runs natively).
-  'POST /api/plugins/scan', 'POST /api/plugins/{}/enable',
 ]);
 
 // --- Rust routes (axum) ---

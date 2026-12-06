@@ -989,8 +989,8 @@
   "summary": {
     "total": 380,
     "unreviewed": 380,
-    "rustSourceMatches": 315,
-    "withoutRustSourceMatch": 65,
+    "rustSourceMatches": 317,
+    "withoutRustSourceMatch": 63,
     "percentNativeTested": null,
     "rustOnlyRoutes": 77,
     "clientPathsWithoutNodeRoute": 6,
@@ -1378,6 +1378,7 @@
         "packages/gateway-rust/tests/binary_chat_session_routes.rs",
         "packages/gateway-rust/tests/binary_code_graph.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch1.rs",
+        "packages/gateway-rust/tests/binary_coverage_100_batch1b.rs",
         "packages/gateway-rust/tests/binary_coverage_90.rs",
         "packages/gateway-rust/tests/binary_email_refresh.rs",
         "packages/gateway-rust/tests/binary_email_routes.rs",
@@ -1530,6 +1531,7 @@
         "packages/gateway-rust/tests/binary_chat_session_routes.rs",
         "packages/gateway-rust/tests/binary_code_graph.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch1.rs",
+        "packages/gateway-rust/tests/binary_coverage_100_batch1b.rs",
         "packages/gateway-rust/tests/binary_coverage_90.rs",
         "packages/gateway-rust/tests/binary_email_refresh.rs",
         "packages/gateway-rust/tests/binary_email_routes.rs",
@@ -2193,6 +2195,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_coverage_100_batch1.rs",
+        "packages/gateway-rust/tests/binary_coverage_100_batch1b.rs",
         "packages/gateway-rust/tests/binary_git_routes.rs",
         "packages/gateway-rust/tests/binary_repos.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
@@ -2289,6 +2292,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_coverage_100_batch1.rs",
+        "packages/gateway-rust/tests/binary_coverage_100_batch1b.rs",
         "packages/gateway-rust/tests/binary_git_routes.rs",
         "packages/gateway-rust/tests/binary_repos.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
@@ -2932,7 +2936,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 119
+        "line": 120
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -2953,7 +2957,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 120
+        "line": 121
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -2974,7 +2978,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 132
+        "line": 133
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -2995,7 +2999,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 121
+        "line": 122
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -3016,7 +3020,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 126
+        "line": 127
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -3037,7 +3041,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 128
+        "line": 129
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -3079,7 +3083,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 127
+        "line": 128
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -3100,7 +3104,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 137
+        "line": 138
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -3121,7 +3125,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 139
+        "line": 140
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -3142,7 +3146,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 136
+        "line": 137
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -3163,7 +3167,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 122
+        "line": 123
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -3184,11 +3188,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 135
+        "line": 136
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_coverage_100_batch1.rs",
+        "packages/gateway-rust/tests/binary_coverage_100_batch1b.rs",
         "packages/gateway-rust/tests/binary_git_routes.rs"
       ],
       "inProcessTests": [
@@ -3206,7 +3211,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 134
+        "line": 135
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -3227,7 +3232,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 118
+        "line": 119
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -3248,7 +3253,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 131
+        "line": 132
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -3269,7 +3274,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 138
+        "line": 139
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -3311,7 +3316,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 133
+        "line": 134
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -3330,10 +3335,17 @@
         "file": "packages/gateway/src/routes/git.ts",
         "line": 474
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/git.rs",
+        "line": 118
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
-      "inProcessTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch1b.rs"
+      ],
+      "inProcessTests": [
+        "packages/gateway-rust/tests/application_mounts.rs"
+      ],
       "clients": []
     },
     {
@@ -3350,6 +3362,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch1b.rs",
         "packages/gateway-rust/tests/binary_git_routes.rs"
       ],
       "inProcessTests": [
@@ -3367,7 +3380,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 129
+        "line": 130
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -3431,7 +3444,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/git.rs",
-        "line": 130
+        "line": 131
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4561,7 +4574,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 118
+        "line": 139
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4583,7 +4596,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 119
+        "line": 140
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4606,7 +4619,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 119
+        "line": 140
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4698,6 +4711,7 @@
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch1b.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_plugins_routes.rs"
       ],
@@ -5315,6 +5329,7 @@
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_code_graph.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch1.rs",
+        "packages/gateway-rust/tests/binary_coverage_100_batch1b.rs",
         "packages/gateway-rust/tests/binary_coverage_90.rs",
         "packages/gateway-rust/tests/binary_git_commit_message.rs",
         "packages/gateway-rust/tests/binary_git_routes.rs",
@@ -5359,6 +5374,7 @@
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_code_graph.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch1.rs",
+        "packages/gateway-rust/tests/binary_coverage_100_batch1b.rs",
         "packages/gateway-rust/tests/binary_coverage_90.rs",
         "packages/gateway-rust/tests/binary_git_commit_message.rs",
         "packages/gateway-rust/tests/binary_git_routes.rs",
@@ -7883,11 +7899,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 123
+        "line": 144
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_coverage_100_batch1b.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_reminders.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs",
@@ -7911,11 +7928,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 123
+        "line": 144
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_coverage_100_batch1b.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_reminders.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs",
@@ -7939,7 +7957,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 124
+        "line": 145
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -7963,7 +7981,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 124
+        "line": 145
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -7987,7 +8005,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 124
+        "line": 145
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8011,7 +8029,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 131
+        "line": 153
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8054,10 +8072,19 @@
         "file": "packages/gateway/src/routes/threads.ts",
         "line": 2138
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/threads.rs",
+        "line": 151
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
-      "inProcessTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch1b.rs",
+        "packages/gateway-rust/tests/binary_thread_routes.rs",
+        "packages/gateway-rust/tests/binary_thread_turns.rs"
+      ],
+      "inProcessTests": [
+        "packages/gateway-rust/tests/application_mounts.rs"
+      ],
       "clients": []
     },
     {
@@ -8070,7 +8097,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 129
+        "line": 150
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8114,7 +8141,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 130
+        "line": 152
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8205,7 +8232,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 128
+        "line": 149
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8553,7 +8580,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1461
+        "line": 1478
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -9436,7 +9463,7 @@
       "method": "POST",
       "path": "/chat/completions",
       "file": "packages/gateway-rust/src/routes/git_execution.rs",
-      "line": 2661
+      "line": 2710
     }
   ],
   "clientPathsWithoutNodeRoute": [

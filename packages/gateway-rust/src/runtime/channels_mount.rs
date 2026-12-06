@@ -68,12 +68,165 @@ impl crate::plugins::contracts::PluginLog for TracingPluginLog {
 
 struct NativePluginHost {
     registered: std::sync::Mutex<std::collections::HashSet<String>>,
+    tools: std::sync::Mutex<std::collections::HashMap<String, String>>,
 }
 
 impl NativePluginHost {
     fn new() -> Self {
         Self {
             registered: std::sync::Mutex::new(std::collections::HashSet::new()),
+            tools: std::sync::Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+}
+
+async fn run_pinned_plugin_setup(
+    plugin_id: &str,
+    display_name: &str,
+    bytes: &[u8],
+    config: &Value,
+    gateway_version: &str,
+    project_root: &str,
+) -> crate::plugins::manager::Result<Vec<String>> {
+    use base64::Engine as _;
+    use crate::plugins::contracts::PluginError;
+    use std::process::Stdio;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    if let Ok(json_manifest) = serde_json::from_slice::<Value>(bytes)
+        && let Some(obj) = json_manifest.as_object()
+    {
+        let tools = obj
+            .get("tools")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        item.as_str()
+                            .or_else(|| item.get("name").and_then(Value::as_str))
+                            .map(str::trim)
+                            .filter(|name| !name.is_empty())
+                            .map(str::to_owned)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        return Ok(tools);
+    }
+
+    let runner = r#"
+import { readFileSync } from "node:fs";
+const input = JSON.parse(readFileSync(0, "utf8"));
+const url = "data:text/javascript;base64," + input.sourceBase64;
+const mod = await import(url);
+const plugin = mod.default ?? mod;
+const ctx = {
+  gatewayVersion: input.gatewayVersion,
+  projectRoot: input.projectRoot,
+  getConfig: () => input.config ?? {},
+  setConfig: async () => {},
+  log: { info: () => {}, warn: () => {}, error: () => {} },
+};
+let contribution = null;
+if (typeof plugin?.setup === "function") {
+  contribution = await plugin.setup(ctx);
+}
+const tools = Array.isArray(contribution?.tools)
+  ? contribution.tools.map((t) => (typeof t === "string" ? t : t?.name)).filter((n) => typeof n === "string" && n.trim().length > 0)
+  : [];
+process.stdout.write(JSON.stringify({ ok: true, tools }));
+"#;
+
+    let payload = serde_json::json!({
+        "pluginId": plugin_id,
+        "displayName": display_name,
+        "gatewayVersion": gateway_version,
+        "projectRoot": project_root,
+        "config": config,
+        "sourceBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
+    })
+    .to_string();
+
+    let node_bin = std::env::var("JAIT_PLUGIN_NODE_BIN")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "node".to_owned());
+
+    let mut child = tokio::process::Command::new(&node_bin)
+        .args(["--input-type=module", "-e", runner])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| PluginError::Error(format!("Plugin runtime unavailable: {error}")))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(payload.as_bytes())
+            .await
+            .map_err(|error| PluginError::Error(error.to_string()))?;
+    }
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| PluginError::Error("Plugin stdout unavailable".into()))?
+        .take(262_145);
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| PluginError::Error("Plugin stderr unavailable".into()))?
+        .take(65_537);
+
+    let result = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let (out, err, status) = tokio::join!(
+            async {
+                let mut buf = Vec::new();
+                stdout.read_to_end(&mut buf).await.map(|_| buf)
+            },
+            async {
+                let mut buf = Vec::new();
+                stderr.read_to_end(&mut buf).await.map(|_| buf)
+            },
+            child.wait()
+        );
+        let out = out.map_err(|e| PluginError::Error(e.to_string()))?;
+        let err = err.map_err(|e| PluginError::Error(e.to_string()))?;
+        let status = status.map_err(|e| PluginError::Error(e.to_string()))?;
+        if out.len() > 262_144 {
+            return Err(PluginError::Error("Plugin setup output exceeded limit".into()));
+        }
+        if !status.success() {
+            let msg = String::from_utf8_lossy(&err).trim().to_owned();
+            return Err(PluginError::Error(if msg.is_empty() {
+                format!("Plugin setup failed with exit status {status}")
+            } else {
+                msg
+            }));
+        }
+        let parsed: Value = serde_json::from_slice(&out)
+            .map_err(|error| PluginError::Error(format!("Invalid plugin setup response: {error}")))?;
+        let tools = parsed
+            .get("tools")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(tools)
+    })
+    .await;
+
+    match result {
+        Ok(inner) => inner,
+        Err(_) => {
+            let _ = child.kill().await;
+            Err(PluginError::Error("Plugin setup timed out".into()))
         }
     }
 }
@@ -127,11 +280,52 @@ impl crate::plugins::manager::PluginHost<(), ()> for NativePluginHost {
                 .as_str()
                 .unwrap_or(&id)
                 .to_owned();
+            let setup_id = id.clone();
+            let setup_name = display_name.clone();
+            let pinned_bytes = std::sync::Arc::new(bytes);
             Ok(crate::plugins::contracts::define_plugin(
                 crate::plugins::contracts::PluginEntry {
                     id,
                     display_name,
-                    setup: std::sync::Arc::new(|_ctx| Box::pin(async { Ok(None) })),
+                    setup: std::sync::Arc::new(move |ctx| {
+                        let setup_id = setup_id.clone();
+                        let setup_name = setup_name.clone();
+                        let pinned_bytes = pinned_bytes.clone();
+                        let config = ctx.get_config().unwrap_or(Value::Null);
+                        let gateway_version = ctx.gateway_version().to_owned();
+                        let project_root = ctx.project_root().to_owned();
+                        Box::pin(async move {
+                            let tools = run_pinned_plugin_setup(
+                                &setup_id,
+                                &setup_name,
+                                &pinned_bytes,
+                                &config,
+                                &gateway_version,
+                                &project_root,
+                            )
+                            .await?
+                            .into_iter()
+                            .map(|name| crate::plugins::contracts::PluginToolDeclaration {
+                                name,
+                                description: String::new(),
+                                parameters: serde_json::json!({ "type": "object", "properties": {} }),
+                                tier: crate::plugins::contracts::ToolTier::External,
+                                category: crate::plugins::contracts::ToolCategory::External,
+                                risk: crate::security::contracts::Risk::Medium,
+                                default_consent_level:
+                                    crate::security::tool_permissions::ConsentLevel::Always,
+                                extra: serde_json::Map::new(),
+                                execute: (),
+                            })
+                            .collect::<Vec<_>>();
+                            Ok(Some(crate::plugins::contracts::PluginContribution {
+                                tools: (!tools.is_empty()).then_some(tools),
+                                channels: None,
+                                permissions: None,
+                                settings_schema: None,
+                            }))
+                        })
+                    }),
                     dispose: None,
                 },
             ))
@@ -141,24 +335,42 @@ impl crate::plugins::manager::PluginHost<(), ()> for NativePluginHost {
     fn register(
         &self,
         plugin: &crate::plugins::contracts::PluginDescriptor,
-        _contribution: &crate::plugins::contracts::PluginContribution<(), ()>,
+        contribution: &crate::plugins::contracts::PluginContribution<(), ()>,
     ) -> crate::plugins::manager::Result<()> {
-        let mut guard = self.registered.lock().map_err(|_| {
+        let mut reg = self.registered.lock().map_err(|_| {
             crate::plugins::contracts::PluginError::Error("Plugin registry lock poisoned".into())
         })?;
-        if !guard.insert(plugin.id.clone()) {
+        let mut tools = self.tools.lock().map_err(|_| {
+            crate::plugins::contracts::PluginError::Error("Plugin tool registry lock poisoned".into())
+        })?;
+        if reg.contains(&plugin.id) {
             return Err(crate::plugins::contracts::PluginError::Error(format!(
                 "Plugin '{}' is already registered",
                 plugin.id
             )));
+        }
+        for tool in contribution.tools.iter().flatten() {
+            if let Some(existing_owner) = tools.get(&tool.name) {
+                return Err(crate::plugins::contracts::PluginError::Error(format!(
+                    "Plugin tool '{}' collides with plugin '{}'",
+                    tool.name, existing_owner
+                )));
+            }
+        }
+        reg.insert(plugin.id.clone());
+        for tool in contribution.tools.iter().flatten() {
+            tools.insert(tool.name.clone(), plugin.id.clone());
         }
         Ok(())
     }
 
     fn unregister<'a>(&'a self, id: &'a str) -> BoxFuture<'a, crate::plugins::manager::Result<()>> {
         Box::pin(async move {
-            if let Ok(mut guard) = self.registered.lock() {
-                guard.remove(id);
+            if let Ok(mut reg) = self.registered.lock() {
+                reg.remove(id);
+            }
+            if let Ok(mut tools) = self.tools.lock() {
+                tools.retain(|_, owner| owner != id);
             }
             Ok(())
         })

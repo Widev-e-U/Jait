@@ -1376,6 +1376,23 @@ impl Application {
                 .with_thread_events(thread_events.clone())
                 .with_thread_lifecycle(owner_events)
                 .with_turn_cancel(turn_cancel.clone())
+                .with_pr_runner({
+                    let git_routes = git_routes.clone();
+                    Arc::new(move |owner, cwd, commit_message, base_branch, expected_branch| {
+                        let git_routes = git_routes.clone();
+                        Box::pin(async move {
+                            git_routes
+                                .execute_stacked_pr(
+                                    &owner,
+                                    &cwd,
+                                    commit_message,
+                                    base_branch,
+                                    expected_branch,
+                                )
+                                .await
+                        })
+                    })
+                })
                 .router(),
             )
             .merge(ReminderRoutes::new(auth.clone()).with_native_projects().with_native_threads().with_native_memory().router())

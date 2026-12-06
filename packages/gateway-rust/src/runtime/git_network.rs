@@ -54,13 +54,15 @@ pub(crate) const PR_COMMENT_OPERATION: &str = "forge-pr-comment";
 pub(crate) const PR_REVIEW_OPERATION: &str = "forge-pr-review";
 pub(crate) const PR_MERGE_OPERATION: &str = "forge-pr-merge";
 pub(crate) const PR_CONFLICT_OPERATION: &str = "forge-pr-resolve-conflicts";
-pub(crate) const PR_OPERATIONS: [&str; 6] = [
+pub(crate) const PR_CREATE_OPERATION: &str = "forge-pr-create";
+pub(crate) const PR_OPERATIONS: [&str; 7] = [
     PR_READ_OPERATION,
     PR_EDIT_OPERATION,
     PR_COMMENT_OPERATION,
     PR_REVIEW_OPERATION,
     PR_MERGE_OPERATION,
     PR_CONFLICT_OPERATION,
+    PR_CREATE_OPERATION,
 ];
 
 pub(super) fn pr_scope(operation: &str, target: &str) -> String {

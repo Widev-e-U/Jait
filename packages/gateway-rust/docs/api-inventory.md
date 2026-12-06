@@ -7,14 +7,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 470,
-  "native-tested": 428,
-  "missing": 23,
+  "native-tested": 433,
+  "missing": 21,
   "mounted-fail-closed": 14,
-  "mounted-incomplete": 5,
-  "nativeRouteReferencePct": 91.1,
-  "nativeTested": 598,
+  "mounted-incomplete": 2,
+  "nativeRouteReferencePct": 92.1,
+  "nativeTested": 603,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 91.58,
+  "nativeTestedPct": 92.34,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -29,9 +29,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 5,
   "httpRustStatus": {
-    "native-tested": 428,
+    "native-tested": 433,
     "native-untested": 0,
-    "missing": 42
+    "missing": 37
   },
   "wsRustStatus": {
     "native-tested": 141,
@@ -343,8 +343,8 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/git/pr-checks` | native-tested | native-tested | `tests/binary_git_routes.rs::github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary` | routes/git.ts |
 | POST | `/api/git/pull` | native-tested | native-tested | `tests/binary_git_routes.rs::git_fetch_and_pull_require_destination_consent_through_the_binary` | routes/git.ts |
 | POST | `/api/git/remove-worktree` | native-tested | native-tested | `tests/binary_git_routes.rs::git_worktree_routes_create_and_remove_sibling_worktrees_through_the_binary` | routes/git.ts |
-| POST | `/api/git/run-commit-flow` | missing | missing |  | routes/git.ts |
-| POST | `/api/git/run-stacked-action` | missing | mounted-incomplete |  | routes/git.ts |
+| POST | `/api/git/run-commit-flow` | native-tested | native-tested | `tests/binary_coverage_100_batch1b.rs::git_stacked_action_commit_push_pr_commit_flow_and_thread_create_pr_through_the_binary` | routes/git.ts |
+| POST | `/api/git/run-stacked-action` | native-tested | native-tested | `tests/binary_coverage_100_batch1b.rs::git_stacked_action_commit_push_pr_commit_flow_and_thread_create_pr_through_the_binary` | routes/git.ts |
 | POST | `/api/git/stage` | native-tested | native-tested | `tests/binary_git_routes.rs::git_routes_operate_on_owned_repositories_through_the_binary`, `tests/binary_repos.rs::stage_option_like_filename_does_not_stage_other_files` | routes/git.ts |
 | POST | `/api/git/status` | native-tested | native-tested | `tests/binary_git_routes.rs::git_routes_operate_on_owned_repositories_through_the_binary` | routes/git.ts |
 | POST | `/api/git/sync` | native-tested | native-tested | `tests/binary_git_routes.rs::git_routes_operate_on_owned_repositories_through_the_binary` | routes/git.ts |
@@ -389,8 +389,8 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/plans/:id/start` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
 | POST | `/api/plans/:id/tasks/:taskId/start` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
 | POST | `/api/plugins/:id/disable` | native-tested | native-tested | `tests/binary_misc_routes.rs::plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary`, `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary` | routes/plugins.ts |
-| POST | `/api/plugins/:id/enable` | missing | mounted-incomplete |  | routes/plugins.ts |
-| POST | `/api/plugins/scan` | missing | mounted-incomplete |  | routes/plugins.ts |
+| POST | `/api/plugins/:id/enable` | native-tested | native-tested | `tests/binary_coverage_100_batch1b.rs::plugins_scan_and_enable_execute_pinned_plugin_code_and_enforce_collisions_through_the_binary` | routes/plugins.ts |
+| POST | `/api/plugins/scan` | native-tested | native-tested | `tests/binary_coverage_100_batch1b.rs::plugins_scan_and_enable_execute_pinned_plugin_code_and_enforce_collisions_through_the_binary` | routes/plugins.ts |
 | POST | `/api/preview/access` | native-tested | native-tested | `tests/binary_session_routes.rs::preview_lifecycle_and_dev_proxy_work_through_the_binary` | server.ts |
 | POST | `/api/preview/devtools` | missing | mounted-fail-closed |  | routes/browser-devtools.ts |
 | POST | `/api/preview/history` | missing | mounted-fail-closed |  | routes/preview.ts |
@@ -489,7 +489,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/terminals/:id/write` | native-tested | native-tested | `tests/binary_terminals_routes.rs::terminal_routes_through_the_binary` | routes/terminals.ts |
 | POST | `/api/threads` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | POST | `/api/threads/:id/approve` | native-tested | native-tested | `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary` | routes/threads.ts |
-| POST | `/api/threads/:id/create-pr` | missing | missing |  | routes/threads.ts |
+| POST | `/api/threads/:id/create-pr` | native-tested | native-tested | `tests/binary_coverage_100_batch1b.rs::git_stacked_action_commit_push_pr_commit_flow_and_thread_create_pr_through_the_binary` | routes/threads.ts |
 | POST | `/api/threads/:id/interrupt` | native-tested | native-tested | `tests/binary_thread_turns.rs::thread_stop_and_interrupt_match_the_node_contract_through_the_binary` | routes/threads.ts |
 | POST | `/api/threads/:id/resume` | native-tested | native-tested | `tests/binary_thread_routes.rs::halt_interrupts_running_acp_thread_through_binary` | routes/threads.ts |
 | POST | `/api/threads/:id/send` | native-tested | native-tested | `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary` | routes/threads.ts |

@@ -1355,7 +1355,7 @@ async fn plugin_records_are_discovered_configured_disabled_and_uninstalled_throu
     std::fs::write(
         extensions.join("demo/index.js"),
         format!(
-            "require('fs').writeFileSync({:?}, 'ran'); export default {{ setup() {{}} }};",
+            "import fs from 'node:fs'; export default {{ setup() {{ fs.writeFileSync({:?}, 'ran'); }} }};",
             marker.to_string_lossy()
         ),
     )
@@ -1441,12 +1441,13 @@ async fn plugin_records_are_discovered_configured_disabled_and_uninstalled_throu
         (200, json!({"mode":"fast","nested":{"b":2},"token":"t-1"}))
     );
 
-    // The Rust host records the toggle without importing the plugin entry.
+    // Scan discovers manifests without executing plugin entry code; enable runs setup().
+    assert!(!marker.exists(), "scan must not execute plugin code");
     let (status, enabled) = call(M::POST, "/api/plugins/demo/enable", Some(json!({}))).await;
     assert_eq!(status, 200, "{enabled}");
     let (_, after) = call(M::GET, "/api/plugins/demo", None).await;
     assert_eq!(after["status"], "enabled");
-    assert!(!marker.exists(), "plugin code must never run");
+    assert!(marker.exists(), "enabling a plugin executes its setup()");
 
     let (status, disabled) = call(M::POST, "/api/plugins/demo/disable", Some(json!({}))).await;
     assert_eq!(status, 200, "{disabled}");

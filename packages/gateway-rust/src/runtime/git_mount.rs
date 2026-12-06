@@ -105,6 +105,11 @@ fn permitted(arguments: &[String]) -> Result<(), &'static str> {
     match subcommand {
         "rev-parse" | "rev-list" | "merge-base" | "for-each-ref" | "status" | "show" | "diff"
         | "symbolic-ref" | "branch" | "add" | "reset" | "checkout" | "init" => Ok(()),
+        "rebase" => match rest.as_slice() {
+            ["--abort"] => Ok(()),
+            [target] if !target.is_empty() && !target.starts_with('-') => Ok(()),
+            _ => Err("Git rebase option is not authorized"),
+        },
         // Local commit with a message only; hooks are disabled by the command environment.
         "commit" => match rest.as_slice() {
             ["-m", _] => Ok(()),
@@ -240,12 +245,60 @@ const GH_ENVIRONMENT: [&str; 6] = [
     "GH_TOKEN",
 ];
 
+fn gh_pr_create_permitted<'a>(request: &'a GitCommandRequest) -> Option<&'a str> {
+    let rest: Vec<&str> = request.arguments.iter().map(String::as_str).collect();
+    let safe_arg = |value: &str| {
+        !value.is_empty()
+            && value.len() <= 512
+            && !value.starts_with('-')
+            && !value.contains(['\0', '\r', '\n'])
+    };
+    match rest.as_slice() {
+        [
+            "pr",
+            "create",
+            "--repo",
+            target,
+            "--base",
+            base,
+            "--head",
+            head,
+            title_arg,
+            "--body-file",
+            "-",
+        ] => {
+            let title = title_arg.strip_prefix("--title=")?;
+            if gh_target(target)
+                && request.operation == format!("forge.github.create-pr:{target}")
+                && safe_arg(base)
+                && safe_arg(head)
+                && !title.trim().is_empty()
+                && title.len() <= 4096
+                && !title.contains('\0')
+                && request
+                    .input
+                    .as_ref()
+                    .is_some_and(|body| body.len() <= 1024 * 1024 && !body.contains(&0))
+            {
+                Some(*target)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 fn gh_request(
     root: &Path,
     request: GitCommandRequest,
     network: Option<&Arc<network::NetworkGuard>>,
     scope: &str,
 ) -> Result<ProcessRequest, String> {
+    if let Some(target) = gh_pr_create_permitted(&request) {
+        let create_scope = network::pr_scope(network::PR_CREATE_OPERATION, target);
+        return gh_process_request(root, request, network, &create_scope, true);
+    }
     let contacts_github =
         gh_permitted(&request.arguments).ok_or("GitHub command is not authorized")?;
     if request.input.is_some() {
@@ -336,10 +389,39 @@ pub(crate) fn git_environment(
 /// destination that was consented to is the one contacted. Returns `(operation, remote)`.
 fn network_command(arguments: &[String]) -> Option<(&'static str, &str)> {
     let rest: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let safe_branch = |branch: &str| {
+        !branch.is_empty()
+            && branch.len() <= 255
+            && !branch.starts_with('-')
+            && !branch.contains(['\0', '\r', '\n', ' ', '\t'])
+    };
     match rest.as_slice() {
         ["fetch", "--prune", remote] if network::valid_remote(remote) => Some(("fetch", remote)),
+        ["fetch", remote, branch] if network::valid_remote(remote) && safe_branch(branch) => {
+            Some(("fetch", remote))
+        }
         ["pull", "--ff-only", remote] if network::valid_remote(remote) => Some(("fetch", remote)),
+        ["pull", "--rebase", "--autostash", remote, branch]
+            if network::valid_remote(remote) && safe_branch(branch) =>
+        {
+            Some(("fetch", remote))
+        }
         ["push", remote] if network::valid_remote(remote) => Some(("push", remote)),
+        ["push", "--no-verify", remote, branch]
+            if network::valid_remote(remote) && safe_branch(branch) =>
+        {
+            Some(("push", remote))
+        }
+        ["push", "--no-verify", "--force-with-lease", remote, branch]
+            if network::valid_remote(remote) && safe_branch(branch) =>
+        {
+            Some(("push", remote))
+        }
+        ["push", "--no-verify", "--set-upstream", remote, branch]
+            if network::valid_remote(remote) && safe_branch(branch) =>
+        {
+            Some(("push", remote))
+        }
         _ => None,
     }
 }

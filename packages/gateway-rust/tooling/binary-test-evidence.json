@@ -4560,6 +4560,56 @@
           "name": "gateway_update_apply_stages_validates_and_hands_off_to_systemd_through_the_binary"
         }
       ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugins/scan",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1b.rs",
+          "name": "plugins_scan_and_enable_execute_pinned_plugin_code_and_enforce_collisions_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugins/:id/enable",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1b.rs",
+          "name": "plugins_scan_and_enable_execute_pinned_plugin_code_and_enforce_collisions_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/git/run-stacked-action",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1b.rs",
+          "name": "git_stacked_action_commit_push_pr_commit_flow_and_thread_create_pr_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/git/run-commit-flow",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1b.rs",
+          "name": "git_stacked_action_commit_push_pr_commit_flow_and_thread_create_pr_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/threads/:id/create-pr",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1b.rs",
+          "name": "git_stacked_action_commit_push_pr_commit_flow_and_thread_create_pr_through_the_binary"
+        }
+      ]
     }
   ],
   "ws": [

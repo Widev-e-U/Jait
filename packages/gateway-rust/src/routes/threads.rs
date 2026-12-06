@@ -65,6 +65,19 @@ pub type ThreadLifecycleSink = Arc<dyn Fn(&str, &str, Value) + Send + Sync>;
 pub type TurnCancel =
     Arc<dyn Fn(&str, &str) -> Option<tokio::sync::watch::Receiver<bool>> + Send + Sync>;
 
+/// Executes a thread's `commit_push_pr` action via the composed Git routes.
+pub type ThreadPrRunner = Arc<
+    dyn Fn(
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ) -> futures_util::future::BoxFuture<'static, Result<Value, (u16, String)>>
+        + Send
+        + Sync,
+>;
+
 #[derive(Clone)]
 pub struct ThreadRoutes {
     auth: AuthState,
@@ -72,6 +85,7 @@ pub struct ThreadRoutes {
     events: Option<ThreadEventSink>,
     lifecycle: Option<ThreadLifecycleSink>,
     cancel_turn: Option<TurnCancel>,
+    pr_runner: Option<ThreadPrRunner>,
 }
 
 impl ThreadRoutes {
@@ -82,6 +96,7 @@ impl ThreadRoutes {
             events: None,
             lifecycle: None,
             cancel_turn: None,
+            pr_runner: None,
         }
     }
 
@@ -92,7 +107,13 @@ impl ThreadRoutes {
             events: None,
             lifecycle: None,
             cancel_turn: None,
+            pr_runner: None,
         }
+    }
+
+    pub fn with_pr_runner(mut self, runner: ThreadPrRunner) -> Self {
+        self.pr_runner = Some(runner);
+        self
     }
 
     /// Broadcasts `thread.status` when a thread is stopped, so every socket sees the interruption.
@@ -127,6 +148,7 @@ impl ThreadRoutes {
             )
             .route("/api/threads/{id}/stop", post(stop_thread))
             .route("/api/threads/{id}/interrupt", post(interrupt_thread))
+            .route("/api/threads/{id}/create-pr", post(create_thread_pr))
             .route("/api/threads/{id}/runtime", get(thread_runtime))
             .route("/api/threads/{id}/activities", get(thread_activities))
             .with_state(self)
@@ -1396,6 +1418,252 @@ async fn delete_thread(
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(response) => *response,
     }
+}
+
+async fn create_thread_pr(
+    State(state): State<ThreadRoutes>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let headers = request.headers().clone();
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(response) => return *response,
+    };
+    let body = match json_body(request).await {
+        Ok(body) => body,
+        Err(response) => return *response,
+    };
+    let lookup_id = id.clone();
+    let lookup_user = user.id.clone();
+    let thread = match run(&state, move |conn| {
+        Ok(select_thread(conn, &lookup_id)?
+            .filter(|row| row["userId"].as_str() == Some(lookup_user.as_str())))
+    })
+    .await
+    {
+        Ok(Some(thread)) => thread,
+        Ok(None) => return error_response(404, "Thread not found"),
+        Err(response) => return *response,
+    };
+    if thread["completedAt"].is_null() {
+        return error_response(409, "Thread must be completed before creating a pull request.");
+    }
+    if thread["kind"].as_str() == Some("delegation") {
+        return error_response(400, "Delegation threads do not support pull request creation.");
+    }
+    let Some(cwd) = thread["workingDirectory"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+    else {
+        return error_response(400, "Thread has no working directory configured.");
+    };
+    let Some(runner) = state.pr_runner.clone() else {
+        return error_response(503, "Pull request creation is unavailable.");
+    };
+
+    let commit_message = body
+        .get("commitMessage")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let requested_base = body
+        .get("baseBranch")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let recorded_base = thread["prBaseBranch"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let base_branch = requested_base.or(recorded_base);
+    let expected_branch = thread["branch"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
+    let mark_id = id.clone();
+    if let Ok(Some(creating)) = run(&state, move |conn| {
+        let updated = update_thread(conn, &mark_id, &[("pr_state", SqlValue::Text("creating".into()))])?;
+        add_activity(
+            conn,
+            &mark_id,
+            "activity",
+            "Creating pull request",
+            Some(json!({ "action": "create_pr_started" })),
+        )?;
+        Ok(updated)
+    })
+    .await
+    {
+        if let Some(lifecycle) = state.lifecycle.as_ref() {
+            lifecycle(&user.id, "thread.updated", json!({ "thread": creating }));
+        }
+    }
+
+    let result = match runner(
+        user.id.clone(),
+        cwd,
+        commit_message,
+        base_branch.clone(),
+        expected_branch,
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err((status, message)) => {
+            let fail_id = id.clone();
+            let fail_msg = message.clone();
+            if let Ok(Some(failed)) = run(&state, move |conn| {
+                let updated = update_thread(conn, &fail_id, &[("pr_state", SqlValue::Null)])?;
+                add_activity(
+                    conn,
+                    &fail_id,
+                    "error",
+                    &fail_msg,
+                    Some(json!({ "action": "create_pr_failed" })),
+                )?;
+                Ok(updated)
+            })
+            .await
+            {
+                if let Some(lifecycle) = state.lifecycle.as_ref() {
+                    lifecycle(&user.id, "thread.updated", json!({ "thread": failed }));
+                }
+            }
+            return error_response(status, &message);
+        }
+    };
+
+    if result["push"]["status"] == "failed" {
+        let push_error = result["push"]["error"]
+            .as_str()
+            .unwrap_or("Unknown push error")
+            .to_owned();
+        let fail_id = id.clone();
+        let err_copy = push_error.clone();
+        let res_copy = result.clone();
+        let updated = run(&state, move |conn| {
+            add_activity(
+                conn,
+                &fail_id,
+                "activity",
+                &format!("Push failed: {err_copy}"),
+                Some(json!({ "action": "push_failed", "error": err_copy, "result": res_copy })),
+            )?;
+            update_thread(conn, &fail_id, &[("pr_state", SqlValue::Null)])
+        })
+        .await
+        .ok()
+        .flatten();
+        if let (Some(lifecycle), Some(thread_val)) = (state.lifecycle.as_ref(), &updated) {
+            lifecycle(&user.id, "thread.updated", json!({ "thread": thread_val }));
+        }
+        return json_response(
+            200,
+            json!({
+                "error": format!("Push failed: {push_error}"),
+                "pushFailed": true,
+                "resumed": false,
+                "result": result,
+                "thread": updated,
+            }),
+        );
+    }
+
+    let pr_url = result["pr"]["url"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| result["push"]["createPrUrl"].as_str().filter(|s| !s.is_empty()))
+        .map(str::to_owned);
+    let pr_status = result["pr"]["status"].as_str().unwrap_or("");
+    let pr_state_val = if matches!(pr_status, "created" | "opened_existing") {
+        SqlValue::Text("open".into())
+    } else {
+        SqlValue::Null
+    };
+    let push_branch = result["push"]["branch"].as_str().map(str::to_owned);
+    let pr_number = result["pr"]["number"].as_i64();
+    let pr_title = result["pr"]["title"].as_str().map(str::to_owned);
+    let pr_base = result["pr"]["baseBranch"]
+        .as_str()
+        .map(str::to_owned)
+        .or(base_branch);
+    let pr_url_for_db = result["pr"]["url"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
+    let save_id = id.clone();
+    let pr_url_copy = pr_url.clone();
+    let result_copy = result.clone();
+    let updated_thread = match run(&state, move |conn| {
+        let mut assignments: Vec<(&'static str, SqlValue)> = vec![("pr_state", pr_state_val)];
+        if let Some(branch) = push_branch {
+            assignments.push(("branch", SqlValue::Text(branch)));
+        }
+        if let Some(url) = pr_url_for_db {
+            assignments.push(("pr_url", SqlValue::Text(url)));
+        }
+        if let Some(number) = pr_number {
+            assignments.push(("pr_number", SqlValue::Integer(number)));
+        }
+        if let Some(title) = pr_title {
+            assignments.push(("pr_title", SqlValue::Text(title)));
+        }
+        if let Some(base) = pr_base {
+            assignments.push(("pr_base_branch", SqlValue::Text(base)));
+        }
+        let updated = update_thread(conn, &save_id, &assignments)?;
+        if let Some(url) = pr_url_copy {
+            let summary = if result_copy["pr"]["url"].as_str().is_some_and(|s| !s.is_empty()) {
+                format!("Pull request created: {url}")
+            } else {
+                format!("Open pull request: {url}")
+            };
+            add_activity(
+                conn,
+                &save_id,
+                "activity",
+                &summary,
+                Some(json!({ "action": "commit_push_pr", "prUrl": url, "result": result_copy })),
+            )?;
+        }
+        Ok(updated)
+    })
+    .await
+    {
+        Ok(thread) => thread,
+        Err(response) => return *response,
+    };
+
+    if let (Some(lifecycle), Some(thread_val)) = (state.lifecycle.as_ref(), &updated_thread) {
+        lifecycle(&user.id, "thread.updated", json!({ "thread": thread_val }));
+    }
+
+    let message = if let Some(url) = result["pr"]["url"].as_str().filter(|s| !s.is_empty()) {
+        format!("Pull request ready: {url}")
+    } else if let Some(url) = pr_url.as_deref() {
+        format!("Create pull request here: {url}")
+    } else {
+        "Git action completed, but no pull request link is available.".to_owned()
+    };
+
+    json_response(
+        200,
+        json!({
+            "message": message,
+            "prUrl": pr_url,
+            "result": result,
+            "thread": updated_thread,
+        }),
+    )
 }
 
 async fn thread_runtime(
