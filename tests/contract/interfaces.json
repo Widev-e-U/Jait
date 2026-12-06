@@ -29778,7 +29778,7 @@
     },
     {
       "path": "packages/gateway/src/services/email/outlook.ts",
-      "fingerprint": "e204d4903e41e024",
+      "fingerprint": "d9c31ebf6d50746b",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],

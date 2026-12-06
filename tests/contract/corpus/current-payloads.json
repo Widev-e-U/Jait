@@ -267,7 +267,8 @@
       "segments": "{\"fixture\":\"α🙂\",\"zero\":0,\"empty\":\"\"}",
       "context_flow": "{\"fixture\":\"α🙂\",\"zero\":0,\"empty\":\"\"}",
       "thinking": "messages:thinking:α🙂",
-      "persona": "messages:persona:α🙂"
+      "persona": "messages:persona:α🙂",
+      "author_user_id": "users:id:α🙂"
     },
     "mobile_push_registrations": {
       "device_id": "mobile_push_registrations:device_id:α🙂",
@@ -474,7 +475,8 @@
       "status": "sessions:status:α🙂",
       "metadata": "{\"fixture\":\"α🙂\",\"zero\":0,\"empty\":\"\"}",
       "project_id": "projects:id:α🙂",
-      "viewed_at": "sessions:viewed_at:α🙂"
+      "viewed_at": "sessions:viewed_at:α🙂",
+      "shared_with_project": 0
     },
     "sub_agent_history": {
       "sub_agent_id": "sub_agent_history:sub_agent_id:α🙂",

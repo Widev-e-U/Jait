@@ -123,7 +123,14 @@ async fn sign_in_invited(
         .json()
         .await
         .unwrap();
-    sign_in(client, base, username, password, invite["token"].as_str()).await
+    sign_in(
+        client,
+        base,
+        username,
+        password,
+        invite["invitation"].as_str(),
+    )
+    .await
 }
 
 #[tokio::test]
@@ -145,8 +152,14 @@ async fn email_routes_enforce_auth_ownership_and_native_protocol_host_through_th
 
     let (owner_token, owner_id) =
         sign_in(&http, &gw.base, "email-owner", "StrongPass123!", None).await;
-    let (other_token, _other_id) =
-        sign_in_invited(&http, &gw.base, &owner_token, "email-other", "StrongPass123!").await;
+    let (other_token, _other_id) = sign_in_invited(
+        &http,
+        &gw.base,
+        &owner_token,
+        "email-other",
+        "StrongPass123!",
+    )
+    .await;
 
     // 1. GET /api/email/config — initially unconfigured.
     let res = http
@@ -182,7 +195,10 @@ async fn email_routes_enforce_auth_ownership_and_native_protocol_host_through_th
         .await
         .unwrap();
     assert_eq!(res.status().as_u16(), 200);
-    assert_eq!(res.json::<Value>().await.unwrap()["providers"]["gmail"], json!(true));
+    assert_eq!(
+        res.json::<Value>().await.unwrap()["providers"]["gmail"],
+        json!(true)
+    );
 
     let res = http
         .get(format!("{}/api/email/config", gw.base))
@@ -191,7 +207,10 @@ async fn email_routes_enforce_auth_ownership_and_native_protocol_host_through_th
         .await
         .unwrap();
     assert_eq!(res.status().as_u16(), 200);
-    assert_eq!(res.json::<Value>().await.unwrap()["providers"]["gmail"], json!(false));
+    assert_eq!(
+        res.json::<Value>().await.unwrap()["providers"]["gmail"],
+        json!(false)
+    );
 
     // 3. GET /api/email/connect/:provider — returns Google OAuth URL.
     let res = http
@@ -202,7 +221,7 @@ async fn email_routes_enforce_auth_ownership_and_native_protocol_host_through_th
         .unwrap();
     assert_eq!(res.status().as_u16(), 200);
     let connect_body: Value = res.json().await.unwrap();
-    let auth_url = connect_body["url"].as_str().unwrap();
+    let auth_url = connect_body["authUrl"].as_str().unwrap();
     assert!(
         auth_url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"),
         "unexpected auth url: {auth_url}"
@@ -211,7 +230,10 @@ async fn email_routes_enforce_auth_ownership_and_native_protocol_host_through_th
 
     // 4. GET /api/email/oauth/callback — rejects forged Origin, handles error & missing code.
     let res = http
-        .get(format!("{}/api/email/oauth/callback?error=access_denied", gw.base))
+        .get(format!(
+            "{}/api/email/oauth/callback?error=access_denied",
+            gw.base
+        ))
         .header("Origin", "https://evil.example")
         .send()
         .await
@@ -219,7 +241,10 @@ async fn email_routes_enforce_auth_ownership_and_native_protocol_host_through_th
     assert_eq!(res.status().as_u16(), 403);
 
     let res = http
-        .get(format!("{}/api/email/oauth/callback?error=access_denied", gw.base))
+        .get(format!(
+            "{}/api/email/oauth/callback?error=access_denied",
+            gw.base
+        ))
         .send()
         .await
         .unwrap();
@@ -234,7 +259,12 @@ async fn email_routes_enforce_auth_ownership_and_native_protocol_host_through_th
         .await
         .unwrap();
     assert_eq!(res.status().as_u16(), 200);
-    assert!(res.text().await.unwrap().contains("Missing authorization code."));
+    assert!(
+        res.text()
+            .await
+            .unwrap()
+            .contains("Missing authorization code.")
+    );
 
     // 5. GET /api/email/accounts — empty initially.
     let res = http
@@ -387,10 +417,16 @@ async fn email_routes_enforce_auth_ownership_and_native_protocol_host_through_th
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(!err.contains("not available in the Rust gateway yet"), "{err}");
+    assert!(
+        !err.contains("not available in the Rust gateway yet"),
+        "{err}"
+    );
 
     let res = http
-        .get(format!("{}/api/email/messages?folder=INBOX&limit=10", gw.base))
+        .get(format!(
+            "{}/api/email/messages?folder=INBOX&limit=10",
+            gw.base
+        ))
         .bearer_auth(&owner_token)
         .send()
         .await
@@ -400,7 +436,10 @@ async fn email_routes_enforce_auth_ownership_and_native_protocol_host_through_th
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(!err.contains("not available in the Rust gateway yet"), "{err}");
+    assert!(
+        !err.contains("not available in the Rust gateway yet"),
+        "{err}"
+    );
 
     let res = http
         .get(format!("{}/api/email/messages/msg-1", gw.base))
@@ -413,7 +452,10 @@ async fn email_routes_enforce_auth_ownership_and_native_protocol_host_through_th
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(!err.contains("not available in the Rust gateway yet"), "{err}");
+    assert!(
+        !err.contains("not available in the Rust gateway yet"),
+        "{err}"
+    );
 
     let res = http
         .post(format!("{}/api/email/messages/msg-1/tag", gw.base))
@@ -427,7 +469,10 @@ async fn email_routes_enforce_auth_ownership_and_native_protocol_host_through_th
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(!err.contains("not available in the Rust gateway yet"), "{err}");
+    assert!(
+        !err.contains("not available in the Rust gateway yet"),
+        "{err}"
+    );
 
     let res = http
         .post(format!("{}/api/email/messages/msg-1/delete", gw.base))
@@ -441,7 +486,10 @@ async fn email_routes_enforce_auth_ownership_and_native_protocol_host_through_th
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(!err.contains("not available in the Rust gateway yet"), "{err}");
+    assert!(
+        !err.contains("not available in the Rust gateway yet"),
+        "{err}"
+    );
 
     let res = http
         .post(format!("{}/api/email/send", gw.base))

@@ -215,6 +215,7 @@ async fn native_composition(steps: Value, init_error: bool, observe: bool) -> Va
         auth: AuthState::new(auth_db, "github-route-fixture".into()).unwrap(),
         port,
         agent_exists: Some(Arc::new(|u, a| u == "u" && a == "a")),
+        agent_exists_async: None,
         on_webhook: Some(Arc::new(move |event| {
             sink_events.lock().unwrap().push(event);
             let fail = sink_active.lock().unwrap()["sinkError"] == true;

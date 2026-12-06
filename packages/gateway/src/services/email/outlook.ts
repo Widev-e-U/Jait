@@ -154,6 +154,7 @@ export class OutlookClient implements MailboxClient {
       const data = await response.json().catch(() => undefined) as { error?: { message?: string } } | undefined;
       throw new OutlookGraphError(response.status, data?.error?.message ?? `HTTP ${response.status}`);
     }
+    if (response.status === 204) return undefined as T;
     const body = await response.text();
     return (body ? JSON.parse(body) : undefined) as T;
   }

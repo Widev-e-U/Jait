@@ -77,20 +77,22 @@ impl OutlookClient {
         token: &str,
         opts: ListMessagesOptions,
     ) -> Result<Vec<EmailMessageSummary>, String> {
-        let folder = opts
-            .folder
-            .as_deref()
-            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
-            .unwrap_or("inbox");
+        let folder = opts.folder.as_deref().unwrap_or("inbox");
+        let collection = if folder.eq_ignore_ascii_case("all") {
+            "/me/messages".to_owned()
+        } else {
+            format!("/me/mailFolders/{}/messages", enc(folder))
+        };
         let path = {
             let mut q = url::form_urlencoded::Serializer::new(String::new());
-            q.append_pair("$top",&transport::limit(opts.limit,25,50).to_string()).append_pair("$select","id,conversationId,subject,bodyPreview,receivedDateTime,isRead,hasAttachments,categories,from,toRecipients");
+            q.append_pair("$top", &transport::limit(opts.limit, 25, 50).to_string())
+                .append_pair("$select", "id,conversationId,subject,bodyPreview,receivedDateTime,isRead,isDraft,importance,parentFolderId,flag,hasAttachments,categories,from,toRecipients");
             if let Some(query) = opts.query.as_deref().filter(|s| !s.is_empty()) {
                 q.append_pair("$search", &format!("\"{}\"", query.replace('"', "")));
             } else {
                 q.append_pair("$orderby", "receivedDateTime desc");
             }
-            format!("/me/mailFolders/{}/messages?{}", enc(folder), q.finish())
+            format!("{collection}?{}", q.finish())
         };
         let data = transport::api(&self.http, "outlook", token, &path, "GET", None, true).await?;
         let items = array(&data, "value")?;
@@ -205,7 +207,7 @@ impl OutlookClient {
         let data = self
             .request(
                 token,
-                "/me/mailFolders?$top=50&$select=id,displayName,unreadItemCount",
+                "/me/mailFolders?$top=50&$select=id,displayName,parentFolderId,childFolderCount,totalItemCount,unreadItemCount",
                 "GET",
                 None,
             )
