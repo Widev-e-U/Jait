@@ -8,5 +8,7 @@ export function parseChatPersona(value: unknown): ChatPersona | undefined {
   return { id: p.id, name: p.name, avatar: p.avatar, providerId: p.providerId,
     ...(typeof p.role === 'string' ? { role: p.role } : {}),
     ...(p.model === null || typeof p.model === 'string' ? { model: p.model } : {}),
+    ...(typeof p.sourceThreadId === 'string' && p.sourceThreadId ? { sourceThreadId: p.sourceThreadId } : {}),
+    ...(typeof p.sourceSessionId === 'string' && p.sourceSessionId ? { sourceSessionId: p.sourceSessionId } : {}),
   }
 }

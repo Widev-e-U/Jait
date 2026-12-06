@@ -15,6 +15,7 @@ import { uuidv7 } from "../db/uuidv7.js";
 import { limitUtf8, serializeBoundedJson } from "../lib/bounded-json.js";
 import type { ProviderEvent } from "../providers/contracts.js";
 import type {
+  AgentRuntime,
   CreateThreadParams,
   RoutingPlan,
   ThreadActivity,
@@ -413,6 +414,37 @@ export class ThreadService {
   deleteActivity(threadId: string, activityId: string): void {
     this.db.delete(agentThreadActivities)
       .where(and(eq(agentThreadActivities.id, activityId), eq(agentThreadActivities.threadId, threadId))).run();
+  }
+
+  getRuntime(thread: ThreadRow, hasPendingConsent = false): AgentRuntime {
+    if (thread.status === "running") {
+      const startedAt = this.getRunStartedAt(thread.id);
+      const waiting = hasPendingConsent || this.hasUnansweredRunApproval(thread.id, startedAt);
+      return { running: true, startedAt, state: waiting ? "waiting" : "running" };
+    }
+    const queued = this.getRecovery(thread.id)?.pending || this.db.select({ id: teamDeliveries.id })
+      .from(teamDeliveries).where(and(eq(teamDeliveries.sessionId, thread.id), eq(teamDeliveries.status, "queued"))).get();
+    if (queued) return { running: false, startedAt: null, state: "queued" };
+    const status = thread.status;
+    const state = status === "error" ? "failed"
+      : status === "completed" || status === "blocked" || status === "interrupted" ? status
+      : "idle";
+    return { running: false, startedAt: null, state };
+  }
+
+  private hasUnansweredRunApproval(threadId: string, startedAt: string | null): boolean {
+    if (!startedAt) return false;
+    const activities = this.getActivities(threadId, 100);
+    return activities.some(approval => {
+      if (approval.kind !== "tool.approval" || approval.createdAt < startedAt) return false;
+      const { requestId, tool } = (approval.payload ?? {}) as { requestId?: string; tool?: string };
+      return !activities.some(event => {
+        if (event.createdAt < approval.createdAt) return false;
+        const result = (event.payload ?? {}) as { requestId?: string; tool?: string };
+        return (event.kind === "tool.approval-response" && !!requestId && result.requestId === requestId)
+          || ((event.kind === "tool.result" || event.kind === "tool.error") && !!tool && result.tool === tool);
+      });
+    });
   }
 
   getRunStartedAt(threadId: string): string | null {

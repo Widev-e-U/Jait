@@ -1132,6 +1132,17 @@ export function useChat(
         pushSSEDebugEvent(String(data.type ?? 'unknown'), JSON.stringify(data))
       }
 
+      if (data.type === 'invited_reply') {
+        const persona = parseChatPersona(data.persona)
+        const { id, content } = data
+        if (!persona || typeof id !== 'string' || typeof content !== 'string') return
+        const message: ChatMessage = { id, content, persona, role: 'assistant' }
+        setState(prev => prev.messages.some(row => row.id === id) ? prev : {
+          ...prev, messages: [...prev.messages, message], totalMessages: prev.totalMessages + 1,
+        })
+        return
+      }
+
       if (isTurnStartEvent(data.type)) {
         // Queue state is broadcast over WebSocket while turn events arrive over
         // SSE, so the started turn can render before the queue-removal packet.

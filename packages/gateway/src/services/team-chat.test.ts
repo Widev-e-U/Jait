@@ -1,5 +1,7 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { migrateDatabase, openDatabase } from "../db/index.js";
+import { eq } from "drizzle-orm";
+import { messages } from "../db/schema.js";
 import { ThreadService } from "./threads.js";
 import { SessionService } from "./sessions.js";
 import { TeamChatService, rankTeamRecipients } from "./team-chat.js";
@@ -516,6 +518,37 @@ describe("persistent team coordination", () => {
     expect(dispatcher).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "QA" }), content);
     expect(service.history(owner, room.id)[0]).toMatchObject({ content, kind: "relay",
       sender: { kind: "chat", name: "Long source chat title", sourceSessionId: source.id } });
+  });
+
+  it("returns an attributed reply to the inviting chat from the existing work thread", async () => {
+    const source = sessions.create({ userId: owner, name: "Project chat" });
+    const tool = createTeamChatTool(service, sessions);
+    const completion = vi.fn();
+    service.onDeliveryCompletion = completion;
+    const question = "What remains?";
+    const dispatch = vi.fn(async (_delivery: unknown, _agent: unknown, prompt: string) => ({
+      content: prompt === question ? "Only the review remains." : "Build complete.",
+    }));
+    service.setDispatcher(dispatch);
+    post("Build", "build", ["Developer"]);
+    const work = service.deliveries(owner, room.id)[0]!;
+    const input = {
+      action: "send" as const, roomId: room.id, content: question, kind: "question" as const,
+      recipientIds: ["Developer"], targetSessionId: work.sessionId, clientKey: "invite",
+    };
+    const context = { sessionId: source.id, userId: owner, requestedBy: "agent", projectRoot: "/tmp/repo" };
+    expect((await tool.execute(input, context)).ok).toBe(true);
+    expect((await tool.execute(input, context)).ok).toBe(true);
+    await vi.waitFor(() => expect(completion).toHaveBeenCalledWith(expect.objectContaining({
+      threadId: work.sessionId,
+      invitedReply: expect.objectContaining({ sessionId: source.id, content: "Only the review remains." }),
+    })));
+    expect(dispatch).toHaveBeenCalledTimes(2);
+    expect(service.deliveries(owner, room.id).map(delivery => delivery.sessionId)).toEqual([work.sessionId, work.sessionId]);
+    const stored = opened.db.select().from(messages).where(eq(messages.sessionId, source.id)).all();
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ role: "assistant", content: "Only the review remains." });
+    expect(JSON.parse(stored[0]!.persona!)).toMatchObject({ id: "Developer", avatar: "Nova", sourceThreadId: work.sessionId });
   });
 
   it("runs independent threads for the same agent without duplicate execution", async () => {

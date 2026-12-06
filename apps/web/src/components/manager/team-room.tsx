@@ -1,7 +1,7 @@
 import { MessageText } from '@/components/ui/message-text'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { teamMessageDeliveryState, type TeamRoomMessage } from '@jait/shared'
+import { teamMessageDeliveryState, type AgentRuntimeState, type TeamDelivery, type TeamRoomMessage } from '@jait/shared'
 import { DeliveryIndicator } from '@/components/chat/delivery-indicator'
 import { ArrowDown, ArrowLeft, ExternalLink, MoreHorizontal } from 'lucide-react'
 import { teamChatApi, type TeamRoomSnapshot } from '@/lib/team-chat-api'
@@ -14,7 +14,15 @@ import { AgentAvatar } from './agent-avatar'
 import { TeamAvatar, type TeamAvatarMember } from './team-avatar'
 import { segmentTeamMentions, type TeamMentionMember } from '@/lib/team-mentions'
 import { agentsApi } from '@/lib/agents-api'
+import { agentLiveStatePresentation, aggregateAgentLiveState } from '@/lib/agent-live-state'
+import { agentRuntimeState } from '@/lib/agent-runtime'
 import { useStickToBottom } from '@/components/chat/use-stick-to-bottom'
+
+function deliveryRuntimeState(delivery: TeamDelivery): AgentRuntimeState {
+  if (delivery.status === 'cancelled') return 'interrupted'
+  if (delivery.status === 'delivered' || delivery.status === 'running') return 'idle'
+  return delivery.status
+}
 
 export function TeamMessageAvatar({ message }: { message: TeamRoomMessage }) {
   if (message.sender.kind === 'chat') return <span role="img" aria-label="Neutral chat persona" className="mt-1 h-8 w-8 shrink-0 rounded-full bg-gray-400" />
@@ -81,11 +89,11 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
   embedded?: boolean
   initialInput?: string
   onInputChange?: (text: string) => void
-  onRuntimeChange?: (state: { roomId: string; runningIds: ReadonlySet<string> }) => void
+  onRuntimeChange?: (state: { roomId: string; memberStates: ReadonlyMap<string, AgentRuntimeState> }) => void
 }) {
   const [snapshot, setSnapshot] = useState<TeamRoomSnapshot | null>(null)
-  const [runningIds, setRunningIds] = useState<Set<string>>(new Set())
-  useEffect(() => { onRuntimeChange?.({ roomId, runningIds }) }, [roomId, runningIds, onRuntimeChange])
+  const [memberStates, setMemberStates] = useState<ReadonlyMap<string, AgentRuntimeState>>(new Map())
+  useEffect(() => { onRuntimeChange?.({ roomId, memberStates }) }, [roomId, memberStates, onRuntimeChange])
   const [decisionMessage, setDecisionMessage] = useState<TeamRoomMessage | null>(null)
   const [input, setInput] = useState(initialInput)
   const changeInput = (text: string) => { setInput(text); onInputChange?.(text) }
@@ -138,12 +146,32 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
           addSource(delivery.threadId ? 'threads' : 'sessions', delivery.threadId || delivery.sessionId, delivery.agentId)
         }
         const results = await Promise.allSettled([...sources.values()].map(async ({ kind, id, agentId }) => ({ agentId, runtime: await agentsApi.getAgentRuntime(kind, id) })))
-        if (active) setRunningIds(new Set(results.flatMap(result => result.status === 'fulfilled' && result.value.runtime.running ? [result.value.agentId] : [])))
+        if (!active) return
+        const states = new Map<string, AgentRuntimeState>()
+        const live = new Map<string, AgentRuntimeState[]>()
+        const addLive = (agentId: string, state: AgentRuntimeState) => {
+          const runs = live.get(agentId) ?? []
+          runs.push(state)
+          live.set(agentId, runs)
+        }
+        for (const delivery of next.deliveries) {
+          const state = deliveryRuntimeState(delivery)
+          if (state !== 'idle') states.set(delivery.agentId, state)
+          if (state === 'queued') addLive(delivery.agentId, state)
+        }
+        for (const result of results) {
+          if (result.status !== 'fulfilled') continue
+          const { agentId, runtime } = result.value
+          const state = agentRuntimeState(runtime)
+          if (state === 'waiting' || state === 'running' || state === 'queued') addLive(agentId, state)
+        }
+        for (const [agentId, runs] of live) states.set(agentId, aggregateAgentLiveState(runs))
+        setMemberStates(states)
       }
-      catch (error) { if (active) { setRunningIds(new Set()); setListError(error instanceof Error ? error.message : 'Could not load conversation') } }
+      catch (error) { if (active) { setMemberStates(new Map()); setListError(error instanceof Error ? error.message : 'Could not load conversation') } }
       finally { if (active) timer = setTimeout(() => { void refresh() }, 2000) }
     }
-    setSnapshot(null); setRunningIds(new Set()); setDecisionMessage(null)
+    setSnapshot(null); setMemberStates(new Map()); setDecisionMessage(null)
     setInput(initialInput); setError(null); retryKey.current = null
     void refresh()
     return () => { active = false; clearTimeout(timer) }
@@ -197,10 +225,13 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
   return <div className="flex min-h-0 flex-1 flex-col">
     {!embedded && <header className="flex shrink-0 items-center gap-3 border-b px-4 py-3">
       {showBack && <Button size="icon" variant="ghost" onClick={onBack} aria-label={backLabel}><ArrowLeft className="h-4 w-4" /></Button>}
-      {identity ? <TeamAvatar members={identity.members} runningIds={runningIds} />
+      {identity ? <TeamAvatar members={identity.members} memberStates={memberStates} />
         : <span role="img" aria-label="Loading team members" className="h-12 w-12 shrink-0 rounded-full bg-muted" />}
       <div className="min-w-0"><h1 className="truncate font-semibold">{identity?.name ?? 'Team conversation'}</h1>
-        <p className="truncate text-xs text-muted-foreground">{identity?.members.map(member => member.name).join(', ')}</p></div>
+        <p className="truncate text-xs text-muted-foreground">{identity?.members.map(member => {
+          const state = memberStates.get(member.id)
+          return state && state !== 'idle' ? `${member.name} · ${agentLiveStatePresentation(state).label}` : member.name
+        }).join(', ')}</p></div>
     </header>}
     {snapshot?.room.goal && <TeamGoalPanel key={roomId} roomId={roomId} goal={snapshot.room.goal} />}
     <div className="relative min-h-0 flex-1">

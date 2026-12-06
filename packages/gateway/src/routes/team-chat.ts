@@ -55,7 +55,8 @@ export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, 
         const response = await app.inject({ method: "POST", url: "/api/threads/" + encodeURIComponent(thread.id) + "/" + operation, headers, payload });
         if (response.statusCode === 409 && response.json().code === "agent_halted") throw new AgentHaltedError(undefined, "team_delivery");
         if (response.statusCode >= 400) throw new Error("Thread delivery failed (" + response.statusCode + "): " + response.body.slice(0, 500));
-        if (operation === "steer") return { content: "", delivered: true };
+        const invited = message.sender.kind === "chat" && message.kind === "question" && Boolean(message.targetSessionId);
+        if (operation === "steer" && !invited) return { content: "", delivered: true };
         // /start returns as soon as execution is scheduled. Completion must reflect the real turn.
         while (!service.isClosed()) {
           const current = service.threadById(user.id, thread.id);

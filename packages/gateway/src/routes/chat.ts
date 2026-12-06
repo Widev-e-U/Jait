@@ -1172,12 +1172,14 @@ function parseQueuedChatMessages(raw: unknown): QueuedChatMessage[] {
 // ── In-memory state ──────────────────────────────────────────────────
 
 const sessionHistory = new Map<string, ChatMessage[]>();
+const pendingInvitedReplies = new Map<string, ChatMessage[]>();
 const activeStreams = new Set<string>();
 const activeAssistantCheckpointIds = new Map<string, string>();
 const sessionAbortControllers = new Map<string, AbortController>();
 const drainingQueuedSessions = new Set<string>();
 
 const ACTIVE_TURN_STATE_KEY = "chat.activeTurn";
+const TURN_OUTCOME_STATE_KEY = "chat.turnOutcome";
 const MAX_AUTOMATIC_RECOVERY_ATTEMPTS = 3;
 const INTERRUPTED_TURN_RECOVERY_CONCURRENCY = 2;
 
@@ -1284,10 +1286,14 @@ export async function haltPersonaChatRuns(userId: string): Promise<AgentStopResu
   return result;
 }
 
-export function getPersonaChatRuntime(userId: string, personaId: string): { count: number; state: "running" | "waiting" | "idle" } {
+export function getPersonaChatRuntime(userId: string, personaId: string, hasPendingConsent?: ChatRouteDeps["hasPendingConsent"]): { count: number; state: "running" | "waiting" | "idle" } {
   const active = [...activeStreams].filter(id => activePersonaOwners.get(id) === userId && sessionStreamingState.get(id)?.persona?.id === personaId);
-  const waiting = active.some(id => sessionStreamingState.get(id)?.toolCalls.some(call => call.approvalState === "pending"));
+  const waiting = active.some(id => isSessionWaiting(id, hasPendingConsent));
   return { count: active.length, state: waiting ? "waiting" : active.length ? "running" : "idle" };
+}
+function isSessionWaiting(sessionId: string, hasPendingConsent?: ChatRouteDeps["hasPendingConsent"]): boolean {
+  return hasPendingConsent?.(sessionId) === true
+    || sessionStreamingState.get(sessionId)?.toolCalls.some(call => call.approvalState === "pending") === true;
 }
 const sessionStreamSeq = new Map<string, number>();
 
@@ -1810,7 +1816,20 @@ function getRequestBaseUrl(request: FastifyRequest): string | undefined {
   return `${proto}://${host}`;
 }
 
+export function publishInvitedReply(sessionId: string, reply: { id: string; content: string; persona: ChatPersona }): void {
+  const history = sessionHistory.get(sessionId);
+  if (history) {
+    // Keep an active tool-call sequence together. The next turn can see the reply.
+    const entries = activeStreams.has(sessionId) ? pendingInvitedReplies.get(sessionId) ?? [] : history;
+    entries.push({ role: "assistant", content: reply.content, persona: reply.persona });
+    if (entries !== history) pendingInvitedReplies.set(sessionId, entries);
+  }
+  emitToSubscribers(sessionId, { type: "invited_reply", ...reply });
+  flushPendingSessionEvents(sessionId);
+}
+
 type StreamEvent =
+  | ({ type: "invited_reply" } & { id: string; content: string; persona: PersonaChatSnapshot })
   | { type: "request"; turnId?: string; authorUserId?: string; persona?: PersonaChatSnapshot; content: string; provider: string; model?: string; mode: string; runtimeMode?: string; attachmentCount?: number; queuedMessageId?: string; systemNotice?: boolean; noticeText?: string; displaySegments?: ReturnType<typeof parseUserDisplaySegments> }
   | { type: "token"; content: string }
   | { type: "thinking"; content: string }
@@ -2226,7 +2245,7 @@ function rowToUIMsg(sessionId: string, row: PersistedUIMessageRow, visibleIndex:
     };
   }
   const msg: UIMsg = {
-    id: `${sessionId}-${visibleIndex}`,
+    id: row.id.startsWith("team-reply-") ? row.id : `${sessionId}-${visibleIndex}`,
     role: row.role as "user" | "assistant",
     persona: readPersonaSnapshot(row.persona),
     content,
@@ -2754,6 +2773,7 @@ export const __chatTestUtils = {
 };
 
 export interface ChatRouteDeps {
+  hasPendingConsent?: (ownerId: string) => boolean;
   previewService?: Pick<import("../services/preview.js").PreviewService, "setSharedWithAgent">;
   userQuestionService?: UserQuestionService;
   chatLoops?: ChatLoopService;
@@ -2808,9 +2828,11 @@ export function registerChatRoutes(
   let chatLoops: ChatLoopService | undefined;
   let userQuestionService: UserQuestionService | undefined;
   let previewService: ChatRouteDeps["previewService"];
+  let hasPendingConsent: ChatRouteDeps["hasPendingConsent"];
 
   if (depsOrDb && typeof depsOrDb === "object" && "sessionService" in depsOrDb) {
     const deps = depsOrDb as ChatRouteDeps;
+    hasPendingConsent = deps.hasPendingConsent;
     db = deps.db;
     sessionService = deps.sessionService;
     userService = deps.userService;
@@ -3146,7 +3168,7 @@ export function registerChatRoutes(
       }
 
       if (exhausted || !continuation) {
-        sessionStateService.set(sessionId, { [ACTIVE_TURN_STATE_KEY]: null });
+        sessionStateService.set(sessionId, { [ACTIVE_TURN_STATE_KEY]: null, [TURN_OUTCOME_STATE_KEY]: "interrupted" });
         if (!continuation && !exhausted) {
           notifyLoopAttention(
             sessionId,
@@ -3188,7 +3210,7 @@ export function registerChatRoutes(
       if (error instanceof LoopSelectionRequiredError) {
         // Autonomous recovery must not pick a provider or model. Drop the
         // marker so it is not retried, and leave the chat for the user.
-        sessionStateService?.set(sessionId, { [ACTIVE_TURN_STATE_KEY]: null });
+        sessionStateService?.set(sessionId, { [ACTIVE_TURN_STATE_KEY]: null, [TURN_OUTCOME_STATE_KEY]: "interrupted" });
         app.log.warn({ sessionId }, "Interrupted turn not resumed: no user-selected provider/model");
         notifyLoopAttention(sessionId, "Turn not resumed", error.message);
         return;
@@ -6007,7 +6029,9 @@ export function registerChatRoutes(
     // are stopped even when the persistence above throws.
 
     try {
-      sessionStateService?.set(sessionId, { [ACTIVE_TURN_STATE_KEY]: null });
+      const interrupted = sessionAbortControllers.get(sessionId)?.signal.aborted;
+      const outcome = turnErrorMessage || loopErrorMessage ? "failed" : interrupted || turnCancelledOrErrored ? "interrupted" : "completed";
+      sessionStateService?.set(sessionId, { [ACTIVE_TURN_STATE_KEY]: null, [TURN_OUTCOME_STATE_KEY]: outcome });
     } catch (error) {
       app.log.error({ error, sessionId }, "Failed to clear durable active-turn marker");
     }
@@ -6046,6 +6070,11 @@ export function registerChatRoutes(
       }
 
       activeStreams.delete(sessionId);
+      const invitedReplies = pendingInvitedReplies.get(sessionId);
+      if (invitedReplies) {
+        sessionHistory.get(sessionId)?.push(...invitedReplies);
+        pendingInvitedReplies.delete(sessionId);
+      }
       activePersonaOwners.delete(sessionId);
       activeAssistantCheckpointIds.delete(sessionId);
       activeCliTurns.delete(sessionId);
@@ -6504,10 +6533,18 @@ export function registerChatRoutes(
     if (sessionService && !sessionService.getById(sessionId, authUser.id)) {
       return reply.status(404).send({ error: "NOT_FOUND", details: "Session not found" });
     }
-    const running = activeStreams.has(sessionId);
-    const state = sessionStateService?.get(sessionId, [ACTIVE_TURN_STATE_KEY]);
-    const turn = parseDurableActiveTurn(state?.[ACTIVE_TURN_STATE_KEY]);
-    return { running, startedAt: running ? turn?.startedAt ?? null : null } satisfies import("@jait/shared").AgentRuntime;
+    const running = activeStreams.has(sessionId) && !sessionAbortControllers.get(sessionId)?.signal.aborted;
+    const saved = sessionStateService?.get(sessionId, [ACTIVE_TURN_STATE_KEY, TURN_OUTCOME_STATE_KEY, "queued_messages"]);
+    const turn = parseDurableActiveTurn(saved?.[ACTIVE_TURN_STATE_KEY]);
+    if (running) {
+      return { running, startedAt: turn?.startedAt ?? null,
+        state: isSessionWaiting(sessionId, hasPendingConsent) ? "waiting" : "running" } satisfies import("@jait/shared").AgentRuntime;
+    }
+    const outcome = saved?.[TURN_OUTCOME_STATE_KEY];
+    const queued = parseQueuedChatMessages(saved?.queued_messages).some(message => !message.held);
+    const state = turn ? "interrupted" : queued ? "queued"
+      : outcome === "failed" || outcome === "interrupted" || outcome === "completed" ? outcome : "idle";
+    return { running, startedAt: null, state } satisfies import("@jait/shared").AgentRuntime;
   });
 
   // List messages in a session

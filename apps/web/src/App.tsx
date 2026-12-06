@@ -19,6 +19,7 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog'
 import type { ChatAttachment } from '@/hooks/useChat'
 import type { QueuedMessage as QueuedChatMessage } from '@/components/chat/message-queue'
 import { AppHeader } from '@/components/app-shell/app-header'
+import { TeamActivity } from '@/components/chat/team-activity'
 import { VoiceCallPanel } from '@/components/voice/voice-header-controls'
 import { LinuxWindowControls } from '@/components/desktop/linux-window-controls'
 import { WinCaptionButtons } from '@/components/desktop/win-caption-buttons'
@@ -28,6 +29,7 @@ import { useMessengerListHidden } from '@/lib/messenger/list-visibility'
 import { UpdateButton } from '@/components/app-shell/update-button'
 import { AgentControlButton } from '@/components/app-shell/agent-control-button'
 import { useAgentControl } from '@/hooks/useAgentControl'
+import { useTeamActivity } from '@/hooks/useTeamActivity'
 import type { ModeSidebarItem, SidebarAccount } from '@/components/app-shell/mode-sidebar'
 import { AppPageOutlet } from '@/components/app-shell/app-page-outlet'
 import { ChatToolbar } from '@/components/app-shell/chat-toolbar'
@@ -2086,7 +2088,8 @@ function App() {
 
   // Owner-wide stop switch. Server-backed: the banner reflects a broadcast, so
   // every device agrees and a reload cannot show a stale "running".
-  const agentControl = useAgentControl({ token, enabled: !!token })
+  const agentControl = useAgentControl({ token, enabled: !!token, profileRefreshKey: currentView })
+  const teamActivityEntries = useTeamActivity(currentView === 'chat' && Boolean(token), automation.threads, agentControl.members)
 
   const { sendUIState, sendArchitectureRenderResult, deviceNameSetup, submitDeviceName } = useUICommands({
     sessionId: activeSessionId,
@@ -5252,6 +5255,9 @@ function App() {
     onStopAll={() => { void agentControl.stopAll() }}
     onResume={() => { void agentControl.resume() }}
   /> : null
+  const teamActivity = teamActivityEntries.length ? (
+    <TeamActivity entries={teamActivityEntries} members={agentControl.members} />
+  ) : null
   const sidebarAccount: SidebarAccount = {
     agentControl: renderAgentControl,
     updateControl: (collapsed) => <UpdateButton desktopUpdateLabel={desktopUpdateLabel} appPlatform={appPlatform} updateInfo={updateInfo} releases={releases} updateApplying={updateApplying} updateAwaitingRestart={updateAwaitingRestart} onApplyUpdate={handleApplyUpdate} collapsed={collapsed} />,
@@ -5361,6 +5367,7 @@ function App() {
             )}
             {isMobile && <AppHeader
               agentControl={renderAgentControl(true, 'header')}
+              teamActivity={teamActivity}
               activeManagerThreads={activeManagerThreads}
               appPlatform={appPlatform}
               automation={automation}
@@ -5786,6 +5793,7 @@ function App() {
                   !showMobileTerminalFullscreen &&
                   (<>
                       <DeveloperChatWorkspace
+                        teamActivity={isMobile ? null : teamActivity}
                         readOnly={isReadOnlyChatSession(activeSessionRecord)}
                         newChatContext={
                           <NewChatContextSelector

@@ -1,32 +1,7 @@
-/**
- * Agent activity vocabulary and presentation (Sprint v2 ticket 3).
- *
- * The seven values are frozen by the ticket 4 contract (§2): the gateway derives
- * them with a single `deriveAgentLiveState(input)` and the web must render every
- * one of them, plus `null` for "the gateway has no execution for this agent".
- *
- * This module is deliberately dependency-free and React-free so the vocabulary,
- * the presentation and the aggregation rule (§5) can be unit-tested without a DOM
- * and reused by any surface (chip, panel, agent list).
- *
- * Owner note (Lady Merge-a-Lot): the union is duplicated from the gateway on
- * purpose today — `@jait/shared` does not export `AgentLiveState` yet (§2.4 is the
- * implementation ticket). When that export lands this declaration becomes
- * `export type { AgentLiveState } from '@jait/shared'` and nothing else changes.
- */
+import { AGENT_RUNTIME_STATES as AGENT_LIVE_STATES, type AgentRuntimeState } from '@jait/shared'
 
-/** Contract §2 — frozen vocabulary. Order here is the contract's own listing. */
-export const AGENT_LIVE_STATES = [
-  'idle',
-  'queued',
-  'running',
-  'waiting',
-  'blocked',
-  'completed',
-  'interrupted',
-] as const
-
-export type AgentLiveState = (typeof AGENT_LIVE_STATES)[number]
+export { AGENT_LIVE_STATES }
+export type AgentLiveState = AgentRuntimeState
 
 /** Delivery rows (contract §4) are a separate axis with a separate vocabulary. */
 export const DELIVERY_STATUSES = [
@@ -119,6 +94,15 @@ const PRESENTATION: Record<AgentLiveState, AgentLiveStatePresentation> = {
     terminal: true,
     alarming: true,
     needsOperator: true,
+  },
+  failed: {
+    state: 'failed',
+    label: 'Failed',
+    description: 'This agent’s last run failed.',
+    tone: 'destructive',
+    terminal: true,
+    alarming: true,
+    needsOperator: false,
   },
   completed: {
     state: 'completed',
@@ -257,6 +241,7 @@ export const AGENT_LIVE_STATE_PRECEDENCE = [
   'running',
   'blocked',
   'queued',
+  'failed',
   'interrupted',
   'completed',
   'idle',

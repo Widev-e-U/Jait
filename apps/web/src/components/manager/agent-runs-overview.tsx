@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AgentRuntime } from '@jait/shared'
+import { agentRuntimeState } from '@/lib/agent-runtime'
 import { Activity, MessageSquare } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { agentsApi, type AgentThread } from '@/lib/agents-api'
@@ -45,7 +46,7 @@ export function AgentRunsOverview({ agent, threads, onOpenThread, onChat, onDisc
   return <>
     <section aria-label="Current runs" className="space-y-3">
       <div className="flex items-center justify-between gap-2"><h2 className="flex items-center gap-2 font-semibold"><Activity className="h-4 w-4 text-primary" />Current runs</h2><span className="rounded-full bg-muted px-2 py-0.5 text-xs tabular-nums">{current.length + Number(chatRunning)} active</span></div>
-      {chatRunning && <div className="flex items-center justify-between gap-3 rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm"><div><p className="flex items-center gap-2 font-medium"><MessageSquare className="h-4 w-4" />Agent chat</p><p className="mt-1 text-xs text-muted-foreground">{chatUnavailable ? 'Last known running · activity unavailable' : 'Working in the main conversation'}</p></div><Button size="sm" variant="outline" onClick={onChat}>Open chat</Button></div>}
+      {chatRunning && <div className="flex items-center justify-between gap-3 rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm"><div><p className="flex items-center gap-2 font-medium"><MessageSquare className="h-4 w-4" />Agent chat</p><p className="mt-1 text-xs text-muted-foreground">{chatUnavailable ? 'Activity unavailable' : chatRuntime && agentRuntimeState(chatRuntime) === 'waiting' ? 'Waiting for you' : 'Working in the main conversation'}</p></div><Button size="sm" variant="outline" onClick={onChat}>Open chat</Button></div>}
       {current.map(renderRun)}
       {chatChecking && <p role="status" className="text-xs text-muted-foreground">Checking chat activity…</p>}
       {chatUnavailable && !chatRunning && <p role="status" className="text-xs text-muted-foreground">Chat activity is unavailable. <button type="button" className="underline" onClick={onChat}>Open chat</button></p>}

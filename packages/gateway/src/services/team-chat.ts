@@ -1,9 +1,9 @@
 import { evaluateDecision, systemOneEnabled } from "./system-one.js";
 import { personaAgentProfileSchema } from "@jait/shared";
 import { and, eq, desc, inArray, or, sql } from "drizzle-orm";
-import type { PersonaAgentProfile, TeamRoom, TeamRoomMessage, TeamSender, TeamMessageKind, TeamDelivery, TeamWorkContext } from "@jait/shared";
+import type { ChatPersona, PersonaAgentProfile, TeamRoom, TeamRoomMessage, TeamSender, TeamMessageKind, TeamDelivery, TeamWorkContext } from "@jait/shared";
 import type { JaitDB } from "../db/connection.js";
-import { teamRooms, teamMessages, teamDeliveries } from "../db/schema.js";
+import { messages, teamRooms, teamMessages, teamDeliveries } from "../db/schema.js";
 import { uuidv7 } from "../db/uuidv7.js";
 import type { SessionService } from "./sessions.js";
 import type { ThreadService } from "./threads.js";
@@ -61,7 +61,23 @@ function deliveryLimit(): number {
   return Number.isSafeInteger(value) && value <= 100 ? value : 4;
 }
 
+interface InvitedReply {
+  id: string;
+  sessionId: string;
+  content: string;
+  persona: ChatPersona;
+}
+
+interface DeliveryCompletion {
+  userId: string;
+  deliveryId: string;
+  agent: PersonaAgentProfile;
+  threadId?: string;
+  invitedReply?: InvitedReply;
+}
+
 export class TeamChatService {
+  onDeliveryCompletion?: (completion: DeliveryCompletion) => void;
   private dispatch?: (delivery: TeamDelivery, agent: PersonaAgentProfile, prompt: string) => Promise<{ content: string; delivered?: boolean }>;
   private decisionKeys?: (userId: string) => Record<string, string> | undefined;
   setDecisionKeys(reader: NonNullable<TeamChatService["decisionKeys"]>) { this.decisionKeys = reader; }
@@ -518,6 +534,20 @@ export class TeamChatService {
       "Keep the detailed verification record in this thread. Reply to your teammate in the room with a short outcome or next action.",
     ].join("\n");
   }
+  private invitedReply(userId: string, delivery: TeamDelivery, agent: PersonaAgentProfile, message: TeamRoomMessage, content: string, threadId?: string): InvitedReply | undefined {
+    if (!content || message.sender.kind !== "chat" || message.kind !== "question" || !message.targetSessionId || !message.sender.sourceSessionId) return;
+    const source = this.sessions.getById(message.sender.sourceSessionId, userId);
+    if (!source || source.userId !== userId || source.id === delivery.sessionId) return;
+    return {
+      id: `team-reply-${delivery.id}`, sessionId: source.id, content,
+      persona: {
+        id: agent.id, name: agent.name, avatar: agent.avatar, role: agent.role,
+        providerId: agent.providerId, model: agent.model,
+        ...(threadId ? { sourceThreadId: threadId } : { sourceSessionId: delivery.sessionId }),
+      },
+    };
+  }
+
   private async runDelivery(delivery: TeamDelivery) {
     const row = this.db.select().from(teamRooms).where(eq(teamRooms.id, delivery.roomId)).get()!;
     const userId = row.userId;
@@ -532,14 +562,27 @@ export class TeamChatService {
         item.sender.sourceSessionId === delivery.sessionId && ["result", "verification", "blocked"].includes(item.kind));
       const latest = explicit.at(-1);
       if (!response.delivered && latest?.kind === "blocked") throw new Error(latest.content);
-      this.db.update(teamDeliveries).set({ status: response.delivered ? "delivered" : "completed", error: null }).where(eq(teamDeliveries.id, delivery.id)).run();
-      // Explicit tool posts are preferred. A final answer still becomes visible to the team.
-      const alreadyPosted = this.historyAfter(userId, delivery.roomId, message.id).some(item => item.sender.sourceSessionId === delivery.sessionId && ["result", "verification", "blocked"].includes(item.kind));
+      const thread = this.threadById(userId, delivery.sessionId);
       const result = response.content.trim();
+      const invitedReply = response.delivered ? undefined : this.invitedReply(
+        userId, delivery, agent, message, result || latest?.content || "", thread?.id,
+      );
+      this.db.transaction(tx => {
+        if (invitedReply) tx.insert(messages).values({
+          id: invitedReply.id, sessionId: invitedReply.sessionId, role: "assistant",
+          content: invitedReply.content, persona: JSON.stringify(invitedReply.persona), createdAt: new Date().toISOString(),
+        }).onConflictDoNothing().run();
+        tx.update(teamDeliveries).set({ status: response.delivered ? "delivered" : "completed", error: null })
+          .where(eq(teamDeliveries.id, delivery.id)).run();
+      });
+      if (!response.delivered && (thread || invitedReply)) {
+        this.onDeliveryCompletion?.({ userId, deliveryId: delivery.id, agent, threadId: thread?.id, invitedReply });
+      }
+      // Explicit tool posts are preferred. A final answer still becomes visible to the team.
+      const alreadyPosted = explicit.length > 0;
       // Detailed final answers are retained by the task thread. Never infer a
       // successful outcome from a turn ending or truncate away its qualifications.
-      const hasThread = !!this.threadById(userId, delivery.sessionId);
-      const roomResult = hasThread && (result.length > 600 || /^#{1,6}\s/m.test(result) || result.split("\n").length > 4)
+      const roomResult = thread && (result.length > 600 || /^#{1,6}\s/m.test(result) || result.split("\n").length > 4)
         ? "I've left a detailed update in my task thread. Please check it for the outcome and next steps."
         : result;
       if (result && !alreadyPosted) this.post(userId, delivery.roomId, {

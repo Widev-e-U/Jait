@@ -106,6 +106,7 @@ function resolveThreadProviderId(
 }
 
 export interface ThreadRouteDeps {
+  hasPendingConsent?: (ownerId: string) => boolean;
   personaChatRuntime?: (userId: string, personaId: string, chatSessionId?: string) => { count: number; state: "running" | "waiting" | "idle" };
   /** When present, refuses new autonomous work while the user is halted. */
   agentControl?: AgentControlService;
@@ -956,23 +957,14 @@ export function registerThreadRoutes(
     if (!authUser) return;
     const threads = threadService.list(authUser.id);
     return { agents: threadService.listPersonaAgents(authUser.id).map(agent => {
-      const runs = threads.filter(thread => thread.status === "running" && (thread.personaAgentId === agent.id || thread.id === agent.chatThreadId));
+      const ownThreads = threads.filter(thread => thread.personaAgentId === agent.id || thread.id === agent.chatThreadId);
+      const runs = ownThreads.map(thread => threadService.getRuntime(thread, deps.hasPendingConsent?.(thread.id)));
       const chat = deps.personaChatRuntime?.(authUser.id, String(agent.id), typeof agent.chatSessionId === "string" ? agent.chatSessionId : undefined);
-      const waiting = runs.some(thread => {
-        const events = threadService.getActivities(thread.id, 100);
-        const approvals = events.filter(event => event.kind === "tool.approval");
-        return approvals.some(approval => {
-          const payload = (approval.payload ?? {}) as { requestId?: string; tool?: string };
-          return !events.some(event => {
-            const result = (event.payload ?? {}) as { requestId?: string; tool?: string };
-            return event.createdAt >= approval.createdAt && (
-              event.kind === "tool.approval-response" && result.requestId === payload.requestId ||
-              (event.kind === "tool.result" || event.kind === "tool.error") && result.tool === payload.tool);
-          });
-        });
-      });
-      return { ...agent, activeTasks: chat ? runs.length + chat.count : null,
-        liveState: !chat ? null : waiting || chat.state === "waiting" ? "waiting" : runs.length + chat.count > 0 ? "running" : "idle" };
+      const activeTasks = runs.filter(runtime => runtime.running).length + (chat?.count ?? 0);
+      const waiting = chat?.state === "waiting" || runs.some(runtime => runtime.state === "waiting");
+      const queued = runs.some(runtime => runtime.state === "queued");
+      const liveState = waiting ? "waiting" : activeTasks > 0 ? "running" : queued ? "queued" : runs[0]?.state ?? "idle";
+      return { ...agent, activeTasks, liveState };
     }) };
 
   });
@@ -2409,8 +2401,7 @@ export function registerThreadRoutes(
     const { id } = request.params as { id: string };
     const thread = getOwnedThread(id, authUser.id);
     if (!assertOwnership(reply, thread, authUser.id, "Thread not found")) return;
-    const running = thread.status === "running";
-    return { running, startedAt: running ? threadService.getRunStartedAt(id) : null } satisfies import("@jait/shared").AgentRuntime;
+    return threadService.getRuntime(thread, deps.hasPendingConsent?.(id));
   });
 
   app.get("/api/threads/:id/activities", async (request, reply) => {

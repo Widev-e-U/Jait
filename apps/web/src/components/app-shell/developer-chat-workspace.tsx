@@ -57,6 +57,7 @@ const GIT_DIFF_INDICATOR_LEFT_INSET_PX = 8
 
 interface DeveloperChatWorkspaceProps {
   readOnly?: boolean
+  teamActivity?: ReactNode
   newChatContext?: ReactNode
   activeProject: any
   activeProjectId: string | null
@@ -180,6 +181,7 @@ interface DeveloperChatWorkspaceProps {
 
 export function DeveloperChatWorkspace({
   readOnly = false,
+  teamActivity,
   newChatContext,
   activeProject,
   activeProjectId,
@@ -759,7 +761,9 @@ export function DeveloperChatWorkspace({
   const gitDiffIndicatorVisible = !showDebugPanel && isProjectChat && activeProjectHasRepo && showGitDiffIndicator
   // The mobile header is a fixed pill (top-2, h-10, bottom edge at 48px), so the
   // goal always starts 8px below it, whether or not the diff indicator is shown.
-  const goalTop = isMobile ? 56 : gitDiffIndicatorVisible ? 48 : 8
+  const activityHeaderHeight = teamActivity ? 40 : 0
+  const indicatorTop = activityHeaderHeight + 8
+  const goalTop = activityHeaderHeight + (isMobile ? 56 : gitDiffIndicatorVisible ? 48 : 8)
 
   return (
     <div
@@ -771,8 +775,13 @@ export function DeveloperChatWorkspace({
       {panelHideButton}
       {!chatCollapsed && (
         <>
+          {teamActivity && (
+            <header aria-label="Chat activity" className="flex shrink-0 items-center border-b border-border/60 px-3" style={{ height: activityHeaderHeight }}>
+              {teamActivity}
+            </header>
+          )}
           {!showDebugPanel && isProjectChat && activeProjectHasRepo && (
-            <div ref={attachGitDiffIndicator} className={`absolute top-2 left-2 z-10 ${showGitDiffIndicator ? '' : 'hidden'}`}>
+            <div ref={attachGitDiffIndicator} className={`absolute left-2 z-10 ${showGitDiffIndicator ? '' : 'hidden'}`} style={{ top: indicatorTop }}>
               <GitDiffIndicator
                 projectRoot={activeProjectRoot}
                 nodeId={activeProject?.nodeId}
@@ -795,7 +804,7 @@ export function DeveloperChatWorkspace({
             // On desktop the conversation shows the minimap scrollbar (96px) flush to
             // the right edge, and the previous-user-message chip hangs just below the
             // indicator at the same inset; keep the indicator above it, not under.
-            <div className={`absolute top-2 z-10 ${isMobile ? 'right-2' : 'right-[156px]'} ${showFloatingChatIndicators ? '' : 'hidden'}`}>
+            <div className={`absolute z-10 ${isMobile ? 'right-2' : 'right-[156px]'} ${showFloatingChatIndicators ? '' : 'hidden'}`} style={{ top: indicatorTop }}>
               <ContextIndicator usage={contextUsage} messages={messages} compact={isMobile} />
             </div>
           )}

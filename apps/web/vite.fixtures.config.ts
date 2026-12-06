@@ -17,6 +17,7 @@ export default defineConfig({
       'src/e2e-fixtures/browser-controls.tsx',
       'src/e2e-fixtures/messenger-tools.tsx',
       'src/e2e-fixtures/agent-controls.tsx',
+      'src/e2e-fixtures/team-chat.tsx',
       'src/e2e-fixtures/voice-controls.tsx',
       'src/e2e-fixtures/agent-github-connection.tsx',
       'src/e2e-fixtures/agents-graph-layout.tsx',

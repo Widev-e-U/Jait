@@ -46,7 +46,7 @@ describe("agent runtime snapshots", () => {
         expect((await app.inject({ method: "GET", url, headers: otherHeaders })).statusCode).toBe(404);
         const response = await app.inject({ method: "GET", url, headers });
         expect(response.statusCode).toBe(200);
-        expect(response.json()).toEqual({ running: true, startedAt });
+        expect(response.json()).toEqual({ running: true, startedAt, state: "running" });
       }
       // A bound session streaming without this persona must not count toward it.
       const readProfiles = async () => (await app.inject({ method: "GET", url: "/api/persona-agents", headers })).json().agents;
@@ -54,6 +54,8 @@ describe("agent runtime snapshots", () => {
       expect((await app.inject({ method: "GET", url: "/api/persona-agents", headers: otherHeaders })).json().agents).toEqual([]);
       threadService.addActivity(thread.id, "tool.approval", "Approval required", { requestId: "approval-one", tool: "terminal.run" });
       expect(await readProfiles()).toEqual([expect.objectContaining({ activeTasks: 1, liveState: "waiting" })]);
+      expect((await app.inject({ method: "GET", url: `/api/threads/${thread.id}/runtime`, headers })).json())
+        .toEqual({ running: true, startedAt, state: "waiting" });
       // An unrelated result cannot clear this approval.
       threadService.addActivity(thread.id, "tool.result", "Other tool finished", { tool: "file.read" });
       expect(await readProfiles()).toEqual([expect.objectContaining({ liveState: "waiting" })]);
@@ -61,10 +63,10 @@ describe("agent runtime snapshots", () => {
       expect(await readProfiles()).toEqual([expect.objectContaining({ liveState: "running" })]);
       __chatTestUtils.activeStreams.delete(session.id);
       // A stale durable marker alone must not show a stopped chat as working.
-      expect((await app.inject({ method: "GET", url: `/api/sessions/${session.id}/runtime`, headers })).json()).toEqual({ running: false, startedAt: null });
+      expect((await app.inject({ method: "GET", url: `/api/sessions/${session.id}/runtime`, headers })).json()).toEqual({ running: false, startedAt: null, state: "interrupted" });
       threadService.markInterrupted(thread.id);
-      expect(await readProfiles()).toEqual([expect.objectContaining({ activeTasks: 0, liveState: "idle" })]);
-      expect((await app.inject({ method: "GET", url: `/api/threads/${thread.id}/runtime`, headers })).json()).toEqual({ running: false, startedAt: null });
+      expect(await readProfiles()).toEqual([expect.objectContaining({ activeTasks: 0, liveState: "interrupted" })]);
+      expect((await app.inject({ method: "GET", url: `/api/threads/${thread.id}/runtime`, headers })).json()).toEqual({ running: false, startedAt: null, state: "interrupted" });
     } finally {
       __chatTestUtils.activeStreams.delete(session.id);
       await app.close();

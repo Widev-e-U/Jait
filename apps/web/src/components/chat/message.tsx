@@ -42,7 +42,7 @@ import type { SendTarget } from './send-target-selector'
 import type { ReferencedFile } from './prompt-input'
 import { getInjectedMemoryProvenanceEntries, type MemoryProvenanceSource } from '@/lib/memory-provenance'
 import { getMemoryFeedbackLabel, type MemoryFeedbackKind } from '@/lib/memory-feedback'
-import type { ResponseStyle } from '@jait/shared'
+import { chatNotificationLink, type ResponseStyle } from '@jait/shared'
 import { hasRenderableUserMessageContent } from './message-render-state'
 import {
   getMobileUserMessageEditTop,
@@ -881,6 +881,11 @@ function MessageInner({
     </div>
   ) : assistantActions
 
+  const conversationId = persona?.sourceSessionId || sessionId
+  const personaSource = persona?.sourceThreadId
+    ? { href: `/threads?threadId=${encodeURIComponent(persona.sourceThreadId)}`, label: 'Work thread' }
+    : conversationId ? { href: chatNotificationLink(conversationId), label: 'Conversation' } : undefined
+
   // Visible system notices (e.g. a background terminal command finishing) are
   // rendered as a small right-aligned gray line, not a full message bubble.
   if (kind === 'system-notice') {
@@ -896,10 +901,11 @@ function MessageInner({
         isUser ? 'max-w-[85%]' : 'w-full max-w-full',
         isUser && 'order-1',
       )}>
-        {!isUser && persona && <div data-persona-agent-id={persona.id} className="flex items-center gap-2 text-xs text-muted-foreground">
+        {!isUser && persona && <div data-persona-agent-id={persona.id} className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <AgentAvatar avatar={persona.avatar} className="h-8 w-8" />
           <span className="font-medium text-foreground">{persona.name}</span>
           <span>{persona.providerId} · {persona.model ?? 'Default model'}</span>
+          {personaSource && <a className="text-primary underline-offset-2 hover:underline focus-visible:underline" href={personaSource.href} aria-label={`Open ${persona.name}’s ${personaSource.label.toLowerCase()}`}>{personaSource.label}</a>}
           <MessageAgentActivity agent={{ id: persona.id, name: persona.name, avatar: persona.avatar }} />
         </div>}
         {!isUser && thinking && !hasThinkingSegment && (
