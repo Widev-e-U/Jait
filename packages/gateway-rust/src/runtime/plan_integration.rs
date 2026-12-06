@@ -299,7 +299,8 @@ impl PlanIntegration {
         let text = |args: &[&str]| args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
         let branch = format!("jait/wf/{run}/integration");
         let reference = format!("refs/heads/{branch}^{{commit}}");
-        let (code, head_out) = run_git(text(&["rev-parse", "--verify", "--quiet", &reference])).await?;
+        let (code, head_out) =
+            run_git(text(&["rev-parse", "--verify", "--quiet", &reference])).await?;
         if code != Some(0) {
             return Err(Conflict("Review branch does not exist".into()));
         }
@@ -313,14 +314,18 @@ impl PlanIntegration {
                 Some(trimmed.to_owned())
             }
         };
-        let (_, target_head_out) = run_git(text(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])).await?;
+        let (_, target_head_out) =
+            run_git(text(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])).await?;
         let target_head = target_head_out.trim().to_owned();
         if !target_head.is_empty() {
-            let (anc_code, _) = run_git(text(&["merge-base", "--is-ancestor", &head, &target_head])).await?;
+            let (anc_code, _) =
+                run_git(text(&["merge-base", "--is-ancestor", &head, &target_head])).await?;
             if anc_code == Some(0) {
                 drop(_permit);
                 let cleaned = if cleanup {
-                    self.cleanup(run, path, false).await.map_or(0, |c| c.removed_worktrees)
+                    self.cleanup(run, path, false)
+                        .await
+                        .map_or(0, |c| c.removed_worktrees)
                 } else {
                     0
                 };
@@ -336,9 +341,12 @@ impl PlanIntegration {
             }
         }
         // Reject uncommitted changes to tracked files before merging.
-        let (dirty_code, dirty_out) = run_git(text(&["status", "--porcelain", "--untracked-files=no"])).await?;
+        let (dirty_code, dirty_out) =
+            run_git(text(&["status", "--porcelain", "--untracked-files=no"])).await?;
         if dirty_code != Some(0) || !dirty_out.trim().is_empty() {
-            return Err(Conflict("Repository has uncommitted changes to tracked files".into()));
+            return Err(Conflict(
+                "Repository has uncommitted changes to tracked files".into(),
+            ));
         }
         let (merge_code, _) = run_git(text(&[
             "merge",
@@ -350,12 +358,16 @@ impl PlanIntegration {
         .await?;
         if merge_code != Some(0) {
             let _ = run_git(text(&["merge", "--abort"])).await;
-            return Err(Conflict("Merge conflict; merge was aborted without changes".into()));
+            return Err(Conflict(
+                "Merge conflict; merge was aborted without changes".into(),
+            ));
         }
         let (_, new_head) = run_git(text(&["rev-parse", "HEAD"])).await?;
         drop(_permit);
         let cleaned = if cleanup {
-            self.cleanup(run, path, false).await.map_or(0, |c| c.removed_worktrees)
+            self.cleanup(run, path, false)
+                .await
+                .map_or(0, |c| c.removed_worktrees)
         } else {
             0
         };

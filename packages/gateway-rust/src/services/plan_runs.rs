@@ -631,13 +631,14 @@ impl PlanRunStore<'_> {
         tx.commit()
     }
 
-    pub(crate) fn pause_text_runs(&self, owner: &str) -> rusqlite::Result<()> {
+    /// Mirrors Node `OrchestrationStore.pauseRunsForUser`: a halt pauses every
+    /// unfinished run so an operator can inspect and resume it; it never cancels.
+    pub(crate) fn pause_owner_runs(&self, owner: &str) -> rusqlite::Result<usize> {
         self.0.execute(
-            "UPDATE orchestration_runs SET paused = 1, updated_at = ?3 WHERE user_id = ?1
-               AND status = 'running' AND json_valid(definition) AND json_extract(definition, '$.rustQueue') = ?2",
-            params![owner, TEXT_QUEUE, now()],
-        )?;
-        Ok(())
+            "UPDATE orchestration_runs SET paused = 1, updated_at = ?2
+             WHERE user_id = ?1 AND status IN ('running', 'interrupted')",
+            params![owner, now()],
+        )
     }
 
     pub fn recover_interrupted(&self, now: &str) -> rusqlite::Result<()> {

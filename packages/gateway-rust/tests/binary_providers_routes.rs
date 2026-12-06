@@ -151,6 +151,7 @@ async fn provider_routes_through_the_binary() {
 
     for (m, p) in [
         (M::GET, "/api/providers"),
+        (M::GET, "/api/providers/jait/auth/status"),
         (M::GET, "/api/provider-accounts"),
         (M::GET, "/api/provider-usage"),
         (M::GET, "/api/provider-usage/summary"),
@@ -314,6 +315,44 @@ async fn provider_routes_through_the_binary() {
     )
     .await;
     assert_eq!(st, 404, "{b}");
+    assert_eq!(b, json!({"error": "Unknown provider: nope"}));
+
+    let (st, b) = call(
+        M::GET,
+        "/api/providers/jait/auth/status".into(),
+        o.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{b}");
+    assert_eq!(
+        b,
+        json!({
+            "login": false,
+            "logout": false,
+            "deviceCode": false,
+            "authenticated": null,
+            "detail": "Jait uses API keys configured in Jait settings rather than a CLI login.",
+        }),
+    );
+    let (st, b) = call(
+        M::GET,
+        "/api/providers/pi/auth/status".into(),
+        o.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{b}");
+    assert_eq!(
+        b,
+        json!({
+            "login": false,
+            "logout": false,
+            "deviceCode": false,
+            "authenticated": null,
+            "detail": "Auth is managed by the ACP agent.",
+        }),
+    );
     let (st, b) = call(
         M::POST,
         "/api/providers/omniroute/test".into(),
@@ -489,6 +528,432 @@ async fn provider_routes_through_the_binary() {
     let (status, body) = call(M::GET, "/api/provider-accounts".into(), o, None).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(saved(body)["label"], "Renamed account");
+}
+
+/// Writes an executable `/bin/sh` script.
+#[cfg(unix)]
+fn script(path: &std::path::Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A fake ACP agent that answers the first `initialize` request with `result`.
+#[cfg(unix)]
+fn fake_acp_agent(path: &std::path::Path, result: Value) {
+    let reply = json!({"jsonrpc":"2.0","id":1,"result":result}).to_string();
+    script(
+        path,
+        // Blocks on stdin (a builtin, as PATH holds only fakes) until the probe shuts it down.
+        &format!("IFS= read -r request\nprintf '%s\\n' '{reply}'\nIFS= read -r more"),
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn configured_acp_agent_managed_auth_status_through_the_binary() {
+    let bin = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/binary-providers-tests")
+        .join(format!("fake-bin-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&bin).unwrap();
+    let bin = bin.canonicalize().unwrap();
+    // Provider CLIs: Codex reports a signed-in user, Claude Code does not.
+    script(
+        &bin.join("codex"),
+        r#"[ "$1 $2" = "login status" ] || exit 9"#,
+    );
+    script(&bin.join("claude"), "exit 1");
+    let signed_in_agent = bin.join("signed-in-acp");
+    fake_acp_agent(
+        &signed_in_agent,
+        json!({"protocolVersion":1,"authMethods":[{"id":"chatgpt","name":"ChatGPT"}],
+               "agentCapabilities":{"auth":{"logout":true}}}),
+    );
+    let plain_agent = bin.join("plain-acp");
+    fake_acp_agent(&plain_agent, json!({"protocolVersion":1,"authMethods":[]}));
+    let definitions = json!([
+        {"id":"agent-auth", "command":"missing-acp-agent-for-auth-test", "auth":false},
+        {"id":"gateway-auth", "command":"missing-acp-agent-for-auth-test"},
+        {"id":"codex-account", "name":"Codex", "providerType":"codex",
+         "command":signed_in_agent.to_string_lossy()},
+        {"id":"claude-account", "name":"Claude Code", "providerType":"claude-code",
+         "command":plain_agent.to_string_lossy()},
+    ]);
+    let gateway = Gateway::start_with(&[
+        ("JAIT_ACP_PROVIDERS", definitions.to_string()),
+        ("PATH", bin.to_string_lossy().into_owned()),
+    ]);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let registration = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"acp-auth-owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = registration["access_token"].as_str().unwrap();
+    for (provider, expected_status, expected_body) in [
+        (
+            "agent-auth",
+            200,
+            json!({
+                "login": false,
+                "logout": false,
+                "deviceCode": false,
+                "authenticated": null,
+                "detail": "Auth is managed by the ACP agent.",
+            }),
+        ),
+        (
+            "gateway-auth",
+            200,
+            json!({
+                "login": false,
+                "logout": false,
+                "deviceCode": false,
+                "authenticated": null,
+                "detail": "Unable to start gateway-auth: ACP spawn failed: No such file or directory (os error 2)",
+            }),
+        ),
+        (
+            "codex-account",
+            200,
+            json!({
+                "login": true,
+                "logout": true,
+                "deviceCode": false,
+                "authenticated": true,
+                "detail": "Codex credentials are configured. Login and logout are managed through ACP.",
+            }),
+        ),
+        (
+            "claude-account",
+            200,
+            json!({
+                "login": false,
+                "logout": false,
+                "deviceCode": false,
+                "authenticated": false,
+                "detail": "Claude Code credentials are not configured. Login and logout are managed through ACP.",
+            }),
+        ),
+    ] {
+        let url = format!("{}/api/providers/{provider}/auth/status", gateway.base);
+        let unauthenticated = client.get(&url).send().await.unwrap();
+        assert_eq!(unauthenticated.status(), 401, "{provider}");
+        // The second read is served from the cached probe and must not change.
+        for _ in 0..2 {
+            let response = client.get(&url).bearer_auth(token).send().await.unwrap();
+            assert_eq!(response.status(), expected_status, "{provider}");
+            assert_eq!(response.json::<Value>().await.unwrap(), expected_body);
+        }
+    }
+
+    for operation in ["login", "logout"] {
+        for (provider, detail) in [
+            ("agent-auth", "Auth is managed by the ACP agent."),
+            (
+                "jait",
+                "Jait uses API keys configured in Jait settings rather than a CLI login.",
+            ),
+        ] {
+            let response = client
+                .post(format!(
+                    "{}/api/providers/{provider}/auth/{operation}",
+                    gateway.base
+                ))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 501, "{provider} {operation}");
+            assert_eq!(
+                response.json::<Value>().await.unwrap(),
+                json!({
+                    "ok": false, "status": "unsupported", "providerId": provider, "message": detail,
+                })
+            );
+        }
+        let url = format!("{}/api/providers/unknown/auth/{operation}", gateway.base);
+        let unauthenticated = client.post(&url).send().await.unwrap();
+        assert_eq!(unauthenticated.status(), 401);
+        let response = client.post(url).bearer_auth(token).send().await.unwrap();
+        assert_eq!(response.status(), 404);
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            json!({"error": "Unknown provider: unknown"})
+        );
+    }
+    // A gateway-managed agent that cannot start: login fails, logout reports why.
+    let url = format!("{}/api/providers/gateway-auth/auth/login", gateway.base);
+    assert_eq!(client.post(&url).send().await.unwrap().status(), 401);
+    let response = client.post(url).bearer_auth(token).send().await.unwrap();
+    assert_eq!(response.status(), 500);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"error": "Provider login failed"})
+    );
+    let url = format!("{}/api/providers/gateway-auth/auth/logout", gateway.base);
+    assert_eq!(client.post(&url).send().await.unwrap().status(), 401);
+    let response = client.post(url).bearer_auth(token).send().await.unwrap();
+    assert_eq!(response.status(), 501);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"ok": false, "status": "unsupported", "providerId": "gateway-auth",
+               "message": "Could not connect to ACP agent."})
+    );
+}
+
+/// A fake ACP agent: replies to `initialize` (id 1) with `init`, then answers one more
+/// request (id 2) with `{}` and records its method as `<state>/<name>-<method>`.
+#[cfg(unix)]
+fn recording_acp_agent(path: &std::path::Path, init: Value, state: &std::path::Path, name: &str) {
+    let reply = json!({"jsonrpc":"2.0","id":1,"result":init}).to_string();
+    let state = state.to_string_lossy();
+    script(
+        path,
+        &format!(
+            r#"IFS= read -r request
+printf '%s\n' '{reply}'
+IFS= read -r second || exit 0
+case "$second" in
+  *'"authenticate"'*) : > "{state}/{name}-authenticate" ;;
+  *'"logout"'*) : > "{state}/{name}-logout" ;;
+esac
+printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{}}}}'
+IFS= read -r more"#
+        ),
+    );
+}
+
+#[cfg(unix)]
+async fn wait_for_file(path: &std::path::Path) -> String {
+    for _ in 0..100 {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            return text;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{} was never written", path.display());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn acp_provider_login_and_logout_through_the_binary() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/binary-providers-tests")
+        .join(format!("acp-login-{}", uuid::Uuid::new_v4()));
+    let bin = root.join("bin");
+    let state = root.join("state");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&state).unwrap();
+    let (bin, state) = (bin.canonicalize().unwrap(), state.canonicalize().unwrap());
+    let s = state.to_string_lossy();
+    // Codex: a device login that waits until it is killed; logout leaves a marker.
+    script(
+        &bin.join("codex"),
+        &format!(
+            r#"case "$1 $2" in
+  "login status") exit 1 ;;
+  "login --device-auth") printf 'Open https://auth.example.test/device\nEnter code ABCD-EFGH\n'; IFS= read -r never; exit 0 ;;
+  "logout ") : > "{s}/codex-cli-logout"; exit 0 ;;
+esac
+exit 9"#
+        ),
+    );
+    // Claude Code: a terminal login that reads a pasted code; logout leaves a marker.
+    script(
+        &bin.join("claude"),
+        &format!(
+            r#"case "$1 $2" in
+  "auth status") exit 1 ;;
+  "auth login") printf 'Paste the authorization code:\n'; IFS= read -r code; printf '%s' "$code" > "{s}/claude-code"; exit 0 ;;
+  "auth logout") : > "{s}/claude-cli-logout"; exit 0 ;;
+esac
+exit 9"#
+        ),
+    );
+    let agent = |name: &str, init: Value| {
+        let path = bin.join(format!("{name}-acp"));
+        recording_acp_agent(&path, init, &state, name);
+        path.to_string_lossy().into_owned()
+    };
+    let definitions = json!([
+        {"id":"codex-account", "name":"Codex", "providerType":"codex",
+         "command": agent("codex", json!({"protocolVersion":1,
+            "authMethods":[{"id":"chat-gpt","name":"ChatGPT"}],
+            "agentCapabilities":{"auth":{"logout":true}}}))},
+        {"id":"claude-account", "name":"Claude Code", "providerType":"claude-code",
+         "command": agent("claude", json!({"protocolVersion":1,
+            "authMethods":[{"id":"claude-login","name":"Claude login",
+              "_meta":{"terminal-auth":{"command":"claude","args":["auth","login"],"label":"Claude Code"}}}]}))},
+        {"id":"browser-account", "name":"Browser Agent", "providerType":"custom",
+         "command": agent("browser", json!({"protocolVersion":1,
+            "authMethods":[{"id":"other","name":"Other"},{"id":"chat-gpt","name":"ChatGPT"}],
+            "agentCapabilities":{"auth":{"logout":true}}}))},
+        {"id":"plain-account", "name":"Plain Agent", "providerType":"custom",
+         "command": agent("plain", json!({"protocolVersion":1,"authMethods":[]}))},
+    ]);
+    let gateway = Gateway::start_with(&[
+        ("JAIT_ACP_PROVIDERS", definitions.to_string()),
+        ("PATH", bin.to_string_lossy().into_owned()),
+    ]);
+    let codex_auth = gateway.directory.join(".codex").join("auth.json");
+    std::fs::create_dir_all(codex_auth.parent().unwrap()).unwrap();
+    std::fs::write(&codex_auth, r#"{"OPENAI_API_KEY":"sk-test"}"#).unwrap();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let token = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"acp-login-owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let post = |provider: &str, operation: &str, body: Option<Value>| {
+        let request = client
+            .post(format!(
+                "{}/api/providers/{provider}/auth/{operation}",
+                gateway.base
+            ))
+            .bearer_auth(&token);
+        let request = match body {
+            Some(body) => request.json(&body),
+            None => request,
+        };
+        async move {
+            let response = request.send().await.unwrap();
+            let status = response.status().as_u16();
+            (status, response.json::<Value>().await.unwrap())
+        }
+    };
+    let auth_status = |provider: &str| {
+        let request = client
+            .get(format!(
+                "{}/api/providers/{provider}/auth/status",
+                gateway.base
+            ))
+            .bearer_auth(&token);
+        async move { request.send().await.unwrap().json::<Value>().await.unwrap() }
+    };
+
+    // Codex: device login, then logout kills it, runs the CLI, the ACP RPC and clears auth.json.
+    assert_eq!(auth_status("codex-account").await["authenticated"], true);
+    let (status, body) = post("codex-account", "login", None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["status"], "started");
+    assert_eq!(body["providerId"], "codex-account");
+    assert_eq!(body["message"], "ChatGPT login started.");
+    assert_eq!(body["verificationUri"], "https://auth.example.test/device");
+    assert!(body["userCode"].as_str().is_some(), "{body}");
+    let (status, body) = post("codex-account", "logout", None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body,
+        json!({"ok":true,"status":"completed","providerId":"codex-account",
+               "message":"Codex logout completed."})
+    );
+    assert!(state.join("codex-cli-logout").exists());
+    assert!(state.join("codex-logout").exists(), "ACP logout RPC");
+    assert!(!codex_auth.exists());
+    assert_eq!(auth_status("codex-account").await["authenticated"], false);
+
+    // Claude Code: the agent's terminal-auth login reads the pasted code.
+    let (status, body) = post(
+        "claude-account",
+        "login/input",
+        Some(json!({"code":"early"})),
+    )
+    .await;
+    assert_eq!(status, 400, "no login is waiting yet: {body}");
+    let (status, body) = post("claude-account", "login", None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["status"], "started");
+    assert_eq!(body["message"], "Claude Code login started.");
+    assert_eq!(body["requiresCodeInput"], true, "{body}");
+    assert_eq!(
+        body["inputPrompt"], "Paste the authorization code",
+        "{body}"
+    );
+    let (status, body) = post(
+        "claude-account",
+        "login/input",
+        Some(json!({"code":"  pasted-code  "})),
+    )
+    .await;
+    assert_eq!((status, body), (200, json!({"ok": true})));
+    assert_eq!(
+        wait_for_file(&state.join("claude-code")).await,
+        "pasted-code"
+    );
+    // Without ACP logout support, Claude Code falls back to its CLI.
+    let (status, body) = post("claude-account", "logout", None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["message"], "Claude Code logout completed.");
+    assert!(state.join("claude-cli-logout").exists());
+
+    // A browser-style ACP method runs `authenticate` in the background.
+    assert_eq!(
+        auth_status("browser-account").await["authenticated"],
+        Value::Null
+    );
+    let (status, body) = post("browser-account", "login", None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body,
+        json!({"ok":true,"status":"started","providerId":"browser-account",
+               "message":"ChatGPT login started through ACP."})
+    );
+    wait_for_file(&state.join("browser-authenticate")).await;
+    let mut authenticated = Value::Null;
+    for _ in 0..100 {
+        authenticated = auth_status("browser-account").await["authenticated"].clone();
+        if authenticated == true {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(authenticated, true);
+    let (status, body) = post("browser-account", "logout", None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["message"], "Browser Agent logout completed.");
+    assert!(state.join("browser-logout").exists());
+    let after = auth_status("browser-account").await;
+    assert_eq!(
+        (after["authenticated"].clone(), after["logout"].clone()),
+        (json!(false), json!(false))
+    );
+
+    // An agent with no methods and no logout capability fails closed with Node's messages.
+    for (operation, message) in [
+        ("login", "ACP agent did not advertise a login method."),
+        ("logout", "ACP agent did not advertise logout support."),
+    ] {
+        let (status, body) = post("plain-account", operation, None).await;
+        assert_eq!(status, 501, "{body}");
+        assert_eq!(
+            body,
+            json!({"ok":false,"status":"unsupported","providerId":"plain-account","message":message})
+        );
+    }
+    drop(gateway);
+    let _ = std::fs::remove_dir_all(root);
 }
 
 #[tokio::test]

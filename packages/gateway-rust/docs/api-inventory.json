@@ -1,14 +1,14 @@
 {
   "summary": {
     "httpTotal": 471,
-    "native-tested": 406,
+    "native-tested": 410,
     "missing": 27,
-    "mounted-fail-closed": 31,
+    "mounted-fail-closed": 27,
     "mounted-incomplete": 7,
-    "nativeRouteReferencePct": 86.2,
-    "nativeTested": 568,
+    "nativeRouteReferencePct": 87,
+    "nativeTested": 572,
     "nativeTestedDenominator": 654,
-    "nativeTestedPct": 86.85,
+    "nativeTestedPct": 87.46,
     "wsTotal": 149,
     "wsUpgrades": 6,
     "wsInbound": 46,
@@ -23,9 +23,9 @@
     "backgroundServices": 34,
     "backgroundServicesMissing": 10,
     "httpRustStatus": {
-      "native-tested": 406,
+      "native-tested": 410,
       "native-untested": 0,
-      "missing": 65
+      "missing": 61
     },
     "wsRustStatus": {
       "native-tested": 138,
@@ -2447,11 +2447,20 @@
       "nodeFiles": [
         "routes/providers.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/providers.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "provider_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "configured_acp_agent_managed_auth_status_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -6291,11 +6300,20 @@
       "nodeFiles": [
         "routes/providers.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/providers.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "acp_provider_login_and_logout_through_the_binary"
+        },
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "configured_acp_agent_managed_auth_status_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6303,11 +6321,16 @@
       "nodeFiles": [
         "routes/providers.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/providers.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "acp_provider_login_and_logout_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6315,11 +6338,20 @@
       "nodeFiles": [
         "routes/providers.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/providers.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "acp_provider_login_and_logout_through_the_binary"
+        },
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "configured_acp_agent_managed_auth_status_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",

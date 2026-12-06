@@ -60,17 +60,22 @@ impl PlanWorker {
         self.cancel_active(|active| active.owner == owner && active.run == run);
     }
 
-    pub fn cancel_owner(&self, owner: &str) {
-        self.cancel_active(|active| active.owner == owner);
+    /// Aborts the owner's active attempt; returns whether one was stopped.
+    pub fn cancel_owner(&self, owner: &str) -> bool {
+        self.cancel_active(|active| active.owner == owner)
     }
 
-    fn cancel_active(&self, matches: impl FnOnce(&ActiveAttempt) -> bool) {
+    fn cancel_active(&self, matches: impl FnOnce(&ActiveAttempt) -> bool) -> bool {
         let active = self
             .active
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        if let Some(active) = active.as_ref().filter(|active| matches(active)) {
-            active.stopped.cancel();
+        match active.as_ref().filter(|active| matches(active)) {
+            Some(active) if !active.stopped.is_cancelled() => {
+                active.stopped.cancel();
+                true
+            }
+            _ => false,
         }
     }
 

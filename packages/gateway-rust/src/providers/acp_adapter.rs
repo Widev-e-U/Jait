@@ -1,14 +1,34 @@
 //! Registry-facing view of ACP providers: identity, availability probing and the built-in
-//! definitions. Sessions stay in `acp_provider`; this only reports what is installed.
+//! definitions. Session transport and execution stay in `acp_provider`.
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
-use tokio::process::Command;
+use tokio::{
+    process::Command,
+    sync::{mpsc, watch},
+};
 
 use super::{
-    acp_provider::{AcpProvider, AcpProviderConfig, STRIPPED_ENV_VARS, build_child_env},
+    acp_provider::{
+        AUTH_STATUS_TTL_MS, AcpEvent, AcpProvider, AcpProviderConfig, AcpTransport,
+        PROTOCOL_VERSION, STRIPPED_ENV_VARS, acp_probe_timeout_ms, build_child_env,
+        probe_timeout_message, with_timeout,
+    },
+    contracts::{ProviderAuthStatus, ProviderFuture},
+    provider_auth::{
+        AuthChild, AuthCommandOptions, AuthCommandPool, AuthResult, DeviceAuthDetails,
+        NO_PROVIDER_AUTH, ProviderAuthCapabilities, unsupported_login, unsupported_logout,
+    },
     registry::{ProviderAdapter, ProviderRegistry},
 };
 
@@ -21,6 +41,7 @@ pub struct AcpDefinition {
     pub name: String,
     pub description: String,
     pub availability_command: Option<String>,
+    pub auth_enabled: bool,
 }
 
 fn definition(
@@ -29,6 +50,7 @@ fn definition(
     description: &str,
     package: &str,
     availability_command: Option<&str>,
+    auth_enabled: bool,
 ) -> AcpDefinition {
     AcpDefinition {
         config: AcpProviderConfig {
@@ -41,6 +63,7 @@ fn definition(
         name: name.into(),
         description: description.into(),
         availability_command: availability_command.map(str::to_string),
+        auth_enabled,
     }
 }
 
@@ -53,6 +76,7 @@ pub fn default_definitions() -> Vec<AcpDefinition> {
             "OpenAI Codex via Agent Client Protocol",
             "@agentclientprotocol/codex-acp",
             None,
+            true,
         ),
         definition(
             "claude-code",
@@ -60,6 +84,7 @@ pub fn default_definitions() -> Vec<AcpDefinition> {
             "Claude Code via Agent Client Protocol",
             "@agentclientprotocol/claude-agent-acp",
             None,
+            true,
         ),
         definition(
             "pi",
@@ -67,6 +92,7 @@ pub fn default_definitions() -> Vec<AcpDefinition> {
             "Pi coding agent via Agent Client Protocol",
             "pi-acp",
             Some("pi"),
+            false,
         ),
         definition(
             "muse",
@@ -74,6 +100,7 @@ pub fn default_definitions() -> Vec<AcpDefinition> {
             "Meta Muse Code via Agent Client Protocol",
             "@bex-co/muse-code-acp",
             Some("muse"),
+            true,
         ),
     ]
 }
@@ -111,6 +138,7 @@ pub fn definitions_from_env(raw: Option<&str>) -> Vec<AcpDefinition> {
                 name: text("name").unwrap_or(id).into(),
                 description: text("description").unwrap_or_default().into(),
                 availability_command: text("availabilityCommand").map(str::to_string),
+                auth_enabled: item.get("auth").and_then(Value::as_bool) != Some(false),
             })
         })
         .collect()
@@ -121,6 +149,184 @@ pub struct AcpAdapter {
     name: String,
     description: String,
     availability_command: Option<String>,
+    auth_enabled: bool,
+    /// Present only when the composition root supplies auth-process capacity.
+    auth_probe: Option<Arc<AuthProbe>>,
+}
+
+/// Probes for ACP-managed auth status; serialized so concurrent callers share one probe.
+/// Also owns the single in-flight login, like the Node adapter's `authLoginProcess`.
+struct AuthProbe {
+    commands: AuthCommandPool,
+    cached: tokio::sync::Mutex<Option<(ProviderAuthStatus, Instant)>>,
+    login: std::sync::Mutex<Option<(u64, LoginProcess)>>,
+    next_login: AtomicU64,
+    /// Node `authenticatedHint`: the outcome of the last ACP login/logout.
+    hint: std::sync::Mutex<Option<bool>>,
+}
+
+enum LoginProcess {
+    Cli(AuthChild),
+    /// Cancels a background ACP `authenticate` request; its task shuts the agent down.
+    Acp(watch::Sender<bool>),
+}
+
+impl LoginProcess {
+    fn kill(&self) {
+        match self {
+            Self::Cli(child) => child.kill(),
+            Self::Acp(cancel) => {
+                cancel.send_replace(true);
+            }
+        }
+    }
+}
+
+impl AuthProbe {
+    fn new(commands: AuthCommandPool) -> Self {
+        Self {
+            commands,
+            cached: tokio::sync::Mutex::new(None),
+            login: std::sync::Mutex::new(None),
+            next_login: AtomicU64::new(0),
+            hint: std::sync::Mutex::new(None),
+        }
+    }
+
+    fn kill_login(&self) {
+        if let Some((_, process)) = self.login.lock().unwrap().take() {
+            process.kill();
+        }
+    }
+
+    fn set_login(&self, process: LoginProcess) -> u64 {
+        let generation = self.next_login.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Some((_, previous)) = self.login.lock().unwrap().replace((generation, process)) {
+            previous.kill();
+        }
+        generation
+    }
+
+    fn set_hint(&self, value: bool) {
+        *self.hint.lock().unwrap() = Some(value);
+    }
+
+    async fn invalidate(&self) {
+        *self.cached.lock().await = None;
+    }
+
+    /// Clears the login slot if it still belongs to `generation`, then drops cached status.
+    async fn finish_login(&self, generation: u64) {
+        {
+            let mut login = self.login.lock().unwrap();
+            if login.as_ref().is_some_and(|(id, _)| *id == generation) {
+                *login = None;
+            }
+        }
+        self.invalidate().await;
+    }
+
+    /// Tracks a still-running CLI login until it exits; `hint_on_success` mirrors Node.
+    fn track_cli(self: &Arc<Self>, child: AuthChild, hint_on_success: bool) {
+        let generation = self.set_login(LoginProcess::Cli(child.clone()));
+        let probe = self.clone();
+        tokio::spawn(async move {
+            let code = child.wait_for_exit().await;
+            if hint_on_success && code == Some(0) {
+                probe.set_hint(true);
+            }
+            probe.finish_login(generation).await;
+        });
+    }
+}
+
+/// Node `TerminalAuthSpec`: an interactive CLI login advertised by the agent.
+struct TerminalAuthSpec {
+    label: String,
+    command: Option<String>,
+    args: Vec<String>,
+    env: Vec<(String, String)>,
+}
+
+fn string_array(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn string_record(value: &Value) -> Vec<(String, String)> {
+    value
+        .as_object()
+        .map(|map| {
+            map.iter()
+                .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Node `resolveTerminalAuthSpec`: a `terminal` method or the `_meta["terminal-auth"]` extension.
+fn terminal_auth_spec(method: &Value) -> Option<TerminalAuthSpec> {
+    let name = method["name"].as_str().unwrap_or_default().to_string();
+    if method["type"] == "terminal" {
+        return Some(TerminalAuthSpec {
+            label: name,
+            command: None,
+            args: string_array(&method["args"]),
+            env: string_record(&method["env"]),
+        });
+    }
+    let raw = &method["_meta"]["terminal-auth"];
+    raw.as_object()?;
+    let trimmed = |key: &str| {
+        raw[key]
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+    };
+    let command = trimmed("command");
+    let args = string_array(&raw["args"]);
+    let env = string_record(&raw["env"]);
+    if command.is_none() && args.is_empty() && env.is_empty() {
+        return None;
+    }
+    Some(TerminalAuthSpec {
+        label: trimmed("label").unwrap_or(name),
+        command,
+        args,
+        env,
+    })
+}
+
+/// Node `chooseAcpAuthMethod`: terminal login first, then ChatGPT, then the first method.
+fn choose_auth_method(methods: &[Value]) -> Option<&Value> {
+    methods
+        .iter()
+        .find(|method| terminal_auth_spec(method).is_some())
+        .or_else(|| methods.iter().find(|method| method["id"] == "chat-gpt"))
+        .or_else(|| methods.first())
+}
+
+fn auth_result(provider: &str, ok: bool, status: &str, message: String) -> AuthResult {
+    AuthResult {
+        ok,
+        status: status.into(),
+        provider_id: provider.into(),
+        message,
+        details: DeviceAuthDetails::default(),
+        raw_output: None,
+    }
+}
+
+fn stripped_env() -> Vec<String> {
+    STRIPPED_ENV_VARS.iter().map(|v| v.to_string()).collect()
 }
 
 impl AcpAdapter {
@@ -130,7 +336,305 @@ impl AcpAdapter {
             name: definition.name,
             description: definition.description,
             availability_command: definition.availability_command,
+            auth_enabled: definition.auth_enabled,
+            auth_probe: None,
         }
+    }
+
+    /// Enables native auth-status probing (ACP `initialize` plus provider CLI status).
+    pub fn with_auth_commands(mut self, commands: AuthCommandPool) -> Self {
+        self.auth_probe = Some(Arc::new(AuthProbe::new(commands)));
+        self
+    }
+
+    fn provider_type(&self) -> &str {
+        &self.provider.config.provider_type
+    }
+
+    /// `codex login status` / `claude auth status`; `None` for other provider types.
+    async fn cli_authenticated(&self, commands: &AuthCommandPool) -> Option<bool> {
+        let (command, args) = match self.provider_type() {
+            "codex" => ("codex", ["login", "status"]),
+            "claude-code" => ("claude", ["auth", "status"]),
+            _ => return None,
+        };
+        Some(self.run_cli(commands, command, &args, 10).await.ok)
+    }
+
+    /// Spawns the agent, reads its `initialize` response and shuts it down.
+    async fn probe_initialize(&self) -> Result<Value, String> {
+        let (mut transport, _events, initialized) = self.spawn_initialized().await?;
+        transport.shutdown().await;
+        Ok(initialized)
+    }
+
+    /// Spawns the agent and completes `initialize`, keeping the transport for further requests.
+    async fn spawn_initialized(
+        &self,
+    ) -> Result<(AcpTransport, mpsc::Receiver<AcpEvent>, Value), String> {
+        self.provider.ensure_local()?;
+        let inherited: BTreeMap<String, String> = std::env::vars().collect();
+        let env = build_child_env(&inherited, &[], STRIPPED_ENV_VARS);
+        let (mut transport, events, _) =
+            AcpTransport::spawn(&self.provider.config, ".", &env).map_err(|e| e.to_string())?;
+        let initialized = with_timeout(
+            transport.request(
+                "initialize",
+                json!({
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "clientInfo": { "name": "Jait", "version": "0.1" },
+                    "clientCapabilities": {
+                        "auth": { "terminal": true },
+                        "fs": { "readTextFile": false, "writeTextFile": false },
+                        "terminal": false,
+                    },
+                }),
+            ),
+            Duration::from_millis(acp_probe_timeout_ms()),
+            &probe_timeout_message(),
+        )
+        .await;
+        match initialized {
+            Ok(Ok(value)) => Ok((transport, events, value)),
+            Ok(Err(error)) | Err(error) => {
+                transport.shutdown().await;
+                Err(error.to_string())
+            }
+        }
+    }
+
+    /// Node `AcpProvider.startLogin`.
+    async fn start_login(&self, probe: Arc<AuthProbe>) -> Result<AuthResult, String> {
+        probe.kill_login();
+        probe.invalidate().await;
+        if self.provider_type() == "codex" {
+            let command = std::env::var("JAIT_CODEX_LOGIN_COMMAND")
+                .ok()
+                .filter(|command| !command.trim().is_empty())
+                .unwrap_or_else(|| "codex".into());
+            let mut options = AuthCommandOptions::new(self.id(), command);
+            options.args = vec!["login".into(), "--device-auth".into()];
+            options.unset_env = stripped_env();
+            let login = probe
+                .commands
+                .start_device_login_command(options, "ChatGPT")
+                .await;
+            match login.child {
+                Some(child) => probe.track_cli(child, false),
+                None => probe.invalidate().await,
+            }
+            return Ok(login.result);
+        }
+
+        let (mut transport, events, initialized) = self.spawn_initialized().await?;
+        let methods = initialized["authMethods"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let Some(method) = choose_auth_method(&methods).cloned() else {
+            transport.shutdown().await;
+            return Ok(unsupported_login(
+                self.id(),
+                "ACP agent did not advertise a login method.",
+            ));
+        };
+
+        if let Some(spec) = terminal_auth_spec(&method) {
+            transport.shutdown().await;
+            let config = &self.provider.config;
+            let (command, args) = match spec.command {
+                Some(command) => (command, spec.args),
+                None => (
+                    config.command.clone(),
+                    config.args.iter().cloned().chain(spec.args).collect(),
+                ),
+            };
+            let mut options = AuthCommandOptions::new(self.id(), command);
+            options.args = args;
+            options.env = spec.env.into_iter().map(|(k, v)| (k, Some(v))).collect();
+            options.unset_env = stripped_env();
+            let login = probe
+                .commands
+                .start_device_login_command(options, &spec.label)
+                .await;
+            match login.child {
+                Some(child) => probe.track_cli(child, true),
+                None => {
+                    if login.result.ok && login.result.status == "completed" {
+                        probe.set_hint(true);
+                    }
+                    probe.invalidate().await;
+                }
+            }
+            return Ok(login.result);
+        }
+
+        let method_id = method["id"].clone();
+        let method_name = method["name"].as_str().unwrap_or_default().to_string();
+        let (cancel, mut cancelled) = watch::channel(false);
+        let generation = probe.set_login(LoginProcess::Acp(cancel));
+        let task_probe = probe.clone();
+        tokio::spawn(async move {
+            // Held so agent notifications during the browser login are drained, not refused.
+            let _events = events;
+            let authenticated = tokio::select! {
+                result = transport.request("authenticate", json!({ "methodId": method_id })) => {
+                    result.is_ok()
+                }
+                _ = cancelled.wait_for(|cancelled| *cancelled) => false,
+            };
+            transport.shutdown().await;
+            if authenticated {
+                task_probe.set_hint(true);
+            }
+            task_probe.finish_login(generation).await;
+        });
+        Ok(auth_result(
+            self.id(),
+            true,
+            "started",
+            format!("{method_name} login started through ACP."),
+        ))
+    }
+
+    /// Node `AcpProvider.logout`.
+    async fn logout(&self, probe: Arc<AuthProbe>) -> AuthResult {
+        probe.kill_login();
+        let mut transport = None;
+        let mut acp_logout = false;
+        if let Ok((mut connected, _events, initialized)) = self.spawn_initialized().await {
+            acp_logout = initialized["agentCapabilities"]["auth"]["logout"]
+                .as_bool()
+                .unwrap_or(false);
+            if acp_logout {
+                let _ = with_timeout(
+                    connected.request("logout", json!({})),
+                    Duration::from_millis(acp_probe_timeout_ms()),
+                    &probe_timeout_message(),
+                )
+                .await;
+            }
+            transport = Some(connected);
+        }
+        let connected = transport.is_some();
+        let completed = || {
+            auth_result(
+                self.id(),
+                true,
+                "completed",
+                format!("{} logout completed.", self.name),
+            )
+        };
+        let provider_type = self.provider_type().to_owned();
+        let result = if provider_type == "codex" {
+            // The auth file is the source of truth for status, whatever the RPC did.
+            let _ = self
+                .run_cli(&probe.commands, "codex", &["logout"], 20)
+                .await;
+            for path in codex_auth_paths() {
+                let _ = std::fs::remove_file(path);
+            }
+            completed()
+        } else if !acp_logout && provider_type == "claude-code" {
+            let result = self
+                .run_cli(&probe.commands, "claude", &["auth", "logout"], 20)
+                .await;
+            if result.ok {
+                AuthResult {
+                    raw_output: result.raw_output,
+                    ..completed()
+                }
+            } else {
+                result
+            }
+        } else if !connected {
+            unsupported_logout(self.id(), "Could not connect to ACP agent.")
+        } else if !acp_logout {
+            unsupported_logout(self.id(), "ACP agent did not advertise logout support.")
+        } else {
+            if provider_type == "antigravity-acp" {
+                for path in antigravity_auth_paths() {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+            probe.set_hint(false);
+            completed()
+        };
+        if let Some(mut transport) = transport {
+            transport.shutdown().await;
+        }
+        probe.invalidate().await;
+        result
+    }
+
+    async fn run_cli(
+        &self,
+        commands: &AuthCommandPool,
+        command: &str,
+        args: &[&str],
+        timeout_secs: u64,
+    ) -> AuthResult {
+        let mut options = AuthCommandOptions::new(self.id(), command);
+        options.args = args.iter().map(|arg| arg.to_string()).collect();
+        options.unset_env = stripped_env();
+        options.timeout = Some(Duration::from_secs(timeout_secs));
+        commands.run_auth_command(options).await
+    }
+
+    /// Mirrors the Node `AcpProvider._computeAuthStatus` decision table.
+    async fn compute_auth_status(&self, probe: &AuthProbe) -> ProviderAuthStatus {
+        let commands = &probe.commands;
+        let hint = *probe.hint.lock().unwrap();
+        let provider_type = self.provider_type().to_owned();
+        let status = |login, logout, authenticated, detail: String| ProviderAuthStatus {
+            capabilities: ProviderAuthCapabilities {
+                login,
+                logout,
+                device_code: false,
+            },
+            authenticated,
+            detail: Some(detail),
+            username: None,
+        };
+        if provider_type == "claude-code" && environment_credential("ANTHROPIC_API_KEY") {
+            let logout = self.cli_authenticated(commands).await == Some(true);
+            let detail = if logout {
+                "Authenticated via ANTHROPIC_API_KEY environment variable and local Claude Code credentials. Logout clears the local Claude Code credentials."
+            } else {
+                "Authenticated via ANTHROPIC_API_KEY environment variable. Manage the key directly to change access."
+            };
+            return status(false, logout, Some(true), detail.into());
+        }
+        let cli = self.cli_authenticated(commands).await;
+        let probe = self.probe_initialize().await;
+        let (login, acp_logout) = match &probe {
+            Ok(initialized) => (
+                initialized["authMethods"]
+                    .as_array()
+                    .is_some_and(|methods| !methods.is_empty()),
+                initialized["agentCapabilities"]["auth"]["logout"]
+                    .as_bool()
+                    .unwrap_or(false),
+            ),
+            Err(_) => (false, false),
+        };
+        let codex_file = provider_type == "codex" && codex_auth_file_present();
+        let authenticated = match provider_type.as_str() {
+            "codex" => Some(cli == Some(true) || codex_file),
+            "claude-code" => cli.or(Some(environment_credential("ANTHROPIC_API_KEY"))),
+            _ => cli.or(hint),
+        };
+        let logout = if provider_type == "codex" {
+            cli == Some(true) || codex_file
+        } else {
+            authenticated == Some(true)
+                && (acp_logout || matches!(provider_type.as_str(), "claude-code"))
+        };
+        let detail = match &probe {
+            Err(error) => format!("Unable to start {}: {error}", self.name),
+            Ok(_) => acp_auth_detail(&self.name, authenticated),
+        };
+        status(login, logout, authenticated, detail)
     }
 
     pub fn provider(&self) -> &AcpProvider {
@@ -151,6 +655,79 @@ impl AcpAdapter {
     }
 }
 
+const AUTH_DETAIL: &str = "Auth is managed by the ACP agent.";
+
+fn environment_credential(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|value| !value.trim().is_empty())
+}
+
+fn acp_auth_detail(name: &str, authenticated: Option<bool>) -> String {
+    match authenticated {
+        Some(true) => {
+            format!("{name} credentials are configured. Login and logout are managed through ACP.")
+        }
+        Some(false) => format!(
+            "{name} credentials are not configured. Login and logout are managed through ACP."
+        ),
+        None => format!("{name} authentication is managed through ACP."),
+    }
+}
+
+/// `CODEX_HOME/auth.json`, else `~/.codex/auth.json`, as in the Node `getCodexAuthPaths`.
+fn codex_auth_paths() -> Vec<PathBuf> {
+    if let Some(home) = std::env::var_os("CODEX_HOME").filter(|h| !h.is_empty()) {
+        return vec![PathBuf::from(home).join("auth.json")];
+    }
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for home in ["HOME", "USERPROFILE"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .filter(|h| !h.is_empty())
+    {
+        let path = PathBuf::from(home).join(".codex").join("auth.json");
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+/// Node `getAntigravityAuthPaths` without a configured env.
+fn antigravity_auth_paths() -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for home in ["HOME", "USERPROFILE"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .filter(|h| !h.is_empty())
+    {
+        let path = PathBuf::from(home)
+            .join(".gemini")
+            .join("antigravity-cli")
+            .join("antigravity-oauth-token");
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+/// The first readable, parseable auth file decides, like the Node `checkCodexAuthFile`.
+fn codex_auth_file_present() -> bool {
+    let Some(auth) = codex_auth_paths()
+        .into_iter()
+        .find_map(|path| serde_json::from_slice::<Value>(&std::fs::read(path).ok()?).ok())
+    else {
+        return false;
+    };
+    let truthy = |value: &Value| match value {
+        Value::String(text) => !text.is_empty(),
+        Value::Null | Value::Bool(false) => false,
+        Value::Number(number) => number.as_f64() != Some(0.0),
+        _ => true,
+    };
+    truthy(&auth["OPENAI_API_KEY"]) || truthy(&auth["tokens"]["access_token"])
+}
+
 impl ProviderAdapter for AcpAdapter {
     fn id(&self) -> &str {
         &self.provider.config.id
@@ -158,6 +735,68 @@ impl ProviderAdapter for AcpAdapter {
 
     fn info(&self) -> Value {
         self.info_with(false, None)
+    }
+
+    fn get_auth_status(&self) -> Option<ProviderFuture<'_, ProviderAuthStatus>> {
+        if self.auth_enabled {
+            let probe = self.auth_probe.as_ref()?;
+            return Some(Box::pin(async move {
+                let mut cached = probe.cached.lock().await;
+                if let Some((status, expires_at)) = cached.as_ref()
+                    && *expires_at > Instant::now()
+                {
+                    return Ok(status.clone());
+                }
+                let status = self.compute_auth_status(probe).await;
+                *cached = Some((
+                    status.clone(),
+                    Instant::now() + Duration::from_millis(AUTH_STATUS_TTL_MS),
+                ));
+                Ok(status)
+            }));
+        }
+        Some(Box::pin(async {
+            Ok(ProviderAuthStatus {
+                capabilities: NO_PROVIDER_AUTH,
+                authenticated: None,
+                detail: Some(AUTH_DETAIL.into()),
+                username: None,
+            })
+        }))
+    }
+
+    fn auth_login(&self) -> Option<ProviderFuture<'_, AuthResult>> {
+        if self.auth_enabled {
+            let probe = self.auth_probe.clone()?;
+            return Some(Box::pin(self.start_login(probe)));
+        }
+        Some(Box::pin(async {
+            Ok(unsupported_login(self.id(), AUTH_DETAIL))
+        }))
+    }
+
+    fn auth_logout(&self) -> Option<ProviderFuture<'_, AuthResult>> {
+        if self.auth_enabled {
+            let probe = self.auth_probe.clone()?;
+            return Some(Box::pin(async move { Ok(self.logout(probe).await) }));
+        }
+        Some(Box::pin(async {
+            Ok(unsupported_logout(self.id(), AUTH_DETAIL))
+        }))
+    }
+
+    /// Node `sendLoginInput`: only a running CLI login reads a submitted code.
+    fn forward_login_input(&self, input: &str) -> bool {
+        let Some(probe) = &self.auth_probe else {
+            return false;
+        };
+        let login = probe.login.lock().unwrap();
+        match login.as_ref() {
+            Some((_, LoginProcess::Cli(child))) if child.is_running() => child
+                .try_write_input(format!("{}\n", input.trim()).as_bytes())
+                .is_ok(),
+            _ => false,
+        }
     }
 
     /// Only a failure to spawn the binary counts as missing; a non-zero `--version` exit or a
@@ -196,10 +835,19 @@ impl ProviderAdapter for AcpAdapter {
 }
 
 /// Registers every definition whose id is not already taken.
-pub fn register_all(registry: &ProviderRegistry, definitions: Vec<AcpDefinition>) {
+pub fn register_all(
+    registry: &ProviderRegistry,
+    definitions: Vec<AcpDefinition>,
+    auth_commands: Option<&AuthCommandPool>,
+) {
     for definition in definitions {
         if registry.get(&definition.config.id).is_none() {
-            registry.register(Arc::new(AcpAdapter::new(definition)));
+            let adapter = AcpAdapter::new(definition);
+            let adapter = match auth_commands {
+                Some(commands) => adapter.with_auth_commands(commands.clone()),
+                None => adapter,
+            };
+            registry.register(Arc::new(adapter));
         }
     }
 }
@@ -249,8 +897,8 @@ mod tests {
     #[test]
     fn register_all_keeps_existing_ids() {
         let registry = ProviderRegistry::default();
-        register_all(&registry, default_definitions());
-        register_all(&registry, default_definitions());
+        register_all(&registry, default_definitions(), None);
+        register_all(&registry, default_definitions(), None);
         assert_eq!(registry.list().len(), 4);
     }
 }

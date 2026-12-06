@@ -215,11 +215,17 @@ async fn github_app_connections_and_intake_are_persisted_and_owner_scoped() {
         .send()
         .await
         .unwrap();
-    assert!(
-        !response
-            .headers()
-            .contains_key("x-jait-github-installation-flow")
+    // The composed binary advertises its stateful installation flow; the web
+    // client (`agents-api.ts`) reads this header to choose the issuance path.
+    assert_eq!(
+        response.headers()["x-jait-github-installation-flow"],
+        "stateful"
     );
+    assert_eq!(
+        response.headers()["access-control-expose-headers"],
+        "x-jait-github-installation-flow"
+    );
+    assert_eq!(response.headers()["cache-control"], "no-store");
     let detail: Value = response.error_for_status().unwrap().json().await.unwrap();
     assert_eq!(detail["webhookSecretAvailable"], true);
     assert_eq!(

@@ -948,10 +948,9 @@ async fn preview_lifecycle_and_dev_proxy_work_through_the_binary() {
     // Connect owner WebSocket to observe `preview.session` events.
     let ws_url = format!("{}/ws", gateway.base.replacen("http://", "ws://", 1));
     let mut ws_req = ws_url.into_client_request().unwrap();
-    ws_req.headers_mut().insert(
-        "Authorization",
-        format!("Bearer {owner}").parse().unwrap(),
-    );
+    ws_req
+        .headers_mut()
+        .insert("Authorization", format!("Bearer {owner}").parse().unwrap());
     let (mut ws_stream, _) = tokio_tungstenite::connect_async(ws_req).await.unwrap();
 
     // Write a tiny Node HTTP server inside the project directory.
@@ -1127,7 +1126,10 @@ server.listen(port, "127.0.0.1", () => {
         .and_then(|rest| rest.split('/').next())
         .unwrap();
     for (url, expected_body) in [
-        (format!("{}/api/dev-proxy/{free_port}", gateway.base), "preview-ok:/"),
+        (
+            format!("{}/api/dev-proxy/{free_port}", gateway.base),
+            "preview-ok:/",
+        ),
         (
             format!("{}/api/dev-proxy/{free_port}/hello", gateway.base),
             "preview-ok:/hello",
@@ -1329,7 +1331,10 @@ async fn security_workbench_lifecycle_and_monitors_work_through_the_binary() {
         .json()
         .await
         .unwrap();
-    assert!(engines.as_array().is_some_and(|a| a.len() == 3), "{engines}");
+    assert!(
+        engines.as_array().is_some_and(|a| a.len() == 3),
+        "{engines}"
+    );
 
     // Authorize a bounded local scope for our loopback HTTP target.
     let expires_at = (chrono::Utc::now() + chrono::Duration::minutes(15))
@@ -1351,7 +1356,10 @@ async fn security_workbench_lifecycle_and_monitors_work_through_the_binary() {
         .unwrap();
     let scope_status = scope_resp.status();
     let scope_body: Value = scope_resp.json().await.unwrap();
-    assert!(scope_status.is_success(), "scope creation failed ({scope_status}): {scope_body}");
+    assert!(
+        scope_status.is_success(),
+        "scope creation failed ({scope_status}): {scope_body}"
+    );
     let scope_id = scope_body["id"]
         .as_str()
         .or_else(|| scope_body["scope"]["id"].as_str())
@@ -1407,7 +1415,10 @@ async fn security_workbench_lifecycle_and_monitors_work_through_the_binary() {
 
     // GET /api/security/findings/:id/plan
     let plan: Value = client
-        .get(format!("{}/api/security/findings/{finding_id}/plan", gateway.base))
+        .get(format!(
+            "{}/api/security/findings/{finding_id}/plan",
+            gateway.base
+        ))
         .bearer_auth(&owner)
         .send()
         .await
@@ -1421,7 +1432,10 @@ async fn security_workbench_lifecycle_and_monitors_work_through_the_binary() {
 
     // POST /api/security/findings/:id/decision
     let decision: Value = client
-        .post(format!("{}/api/security/findings/{finding_id}/decision", gateway.base))
+        .post(format!(
+            "{}/api/security/findings/{finding_id}/decision",
+            gateway.base
+        ))
         .bearer_auth(&owner)
         .json(&json!({"disposition": "accepted-risk"}))
         .send()
@@ -1457,7 +1471,10 @@ async fn security_workbench_lifecycle_and_monitors_work_through_the_binary() {
     // Fix the server header and verify-absent via POST /api/security/findings/:id/verify.
     send_nosniff.store(true, Ordering::SeqCst);
     let verified: Value = client
-        .post(format!("{}/api/security/findings/{finding_id}/verify", gateway.base))
+        .post(format!(
+            "{}/api/security/findings/{finding_id}/verify",
+            gateway.base
+        ))
         .bearer_auth(&owner)
         .json(&json!({}))
         .send()
@@ -1489,7 +1506,10 @@ async fn security_workbench_lifecycle_and_monitors_work_through_the_binary() {
         .unwrap();
     let slow_id = slow_run["id"].as_str().unwrap();
     let cancel_resp: Value = client
-        .post(format!("{}/api/security/checks/{slow_id}/cancel", gateway.base))
+        .post(format!(
+            "{}/api/security/checks/{slow_id}/cancel",
+            gateway.base
+        ))
         .bearer_auth(&owner)
         .json(&json!({}))
         .send()
@@ -1520,7 +1540,11 @@ async fn security_workbench_lifecycle_and_monitors_work_through_the_binary() {
 
     // DELETE /api/security/checks/:id
     let deleted = client
-        .delete(format!("{}/api/security/checks/{}", gateway.base, run2["id"].as_str().unwrap()))
+        .delete(format!(
+            "{}/api/security/checks/{}",
+            gateway.base,
+            run2["id"].as_str().unwrap()
+        ))
         .bearer_auth(&owner)
         .send()
         .await
@@ -1528,15 +1552,36 @@ async fn security_workbench_lifecycle_and_monitors_work_through_the_binary() {
     assert_eq!(deleted.status(), 200);
 
     // POST /api/security/monitors
-    let monitor: Value = client
+    let monitor_resp = client
         .post(format!("{}/api/security/monitors", gateway.base))
         .bearer_auth(&owner)
+        // Node `security.monitor.schedule`: minutes ∈ {15, 30, 60}, and the
+        // network profile is authorized against an explicit in-scope target.
         .json(&json!({
             "scopeId": scope_id,
             "profile": "http",
-            "interval": "hourly",
-            "name": "Local HTTP monitor"
+            "target": "127.0.0.1",
+            "port": target_port,
+            "minutes": 60
         }))
+        .send()
+        .await
+        .unwrap();
+    let monitor_status = monitor_resp.status();
+    let monitor: Value = monitor_resp.json().await.unwrap();
+    assert!(
+        monitor_status.is_success(),
+        "monitor creation failed ({monitor_status}): {monitor}"
+    );
+    assert_eq!(monitor["scopeId"], scope_id, "{monitor}");
+    assert!(monitor["expiresAt"].is_string(), "{monitor}");
+    let job_id = monitor["jobId"]
+        .as_str()
+        .expect("monitor job id")
+        .to_owned();
+    let jobs: Value = client
+        .get(format!("{}/api/jobs", gateway.base))
+        .bearer_auth(&owner)
         .send()
         .await
         .unwrap()
@@ -1545,7 +1590,37 @@ async fn security_workbench_lifecycle_and_monitors_work_through_the_binary() {
         .json()
         .await
         .unwrap();
-    assert_eq!(monitor["job"]["toolName"], "security.monitor.tick", "{monitor}");
+    // `/api/jobs` is the paginated `{items,total,page,size}` job list.
+    let job = jobs["items"]
+        .as_array()
+        .and_then(|list| list.iter().find(|job| job["id"] == job_id.as_str()))
+        .unwrap_or_else(|| panic!("scheduled monitor job missing: {jobs}"));
+    assert_eq!(job["tool_name"], "security.monitor.tick", "{job}");
+    assert_eq!(job["cron_expression"], "0 * * * *", "{job}");
+    assert_eq!(job["enabled"], true, "{job}");
+    assert_eq!(
+        job["payload"]["args"]["monitorJobId"],
+        job_id.as_str(),
+        "{job}"
+    );
+
+    // An unsupported interval is rejected like Node.
+    let bad = client
+        .post(format!("{}/api/security/monitors", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "scopeId": scope_id,
+            "profile": "http",
+            "target": "127.0.0.1",
+            "port": target_port,
+            "minutes": 5
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 400);
+    let bad: Value = bad.json().await.unwrap();
+    assert_eq!(bad["error"], "Unsupported monitoring interval or profile");
 
     server_task.abort();
 }
@@ -1698,7 +1773,11 @@ async fn plan_run_apply_and_cleanup_work_through_the_binary() {
     let user_id: String = {
         let conn = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
         let uid: String = conn
-            .query_row("SELECT id FROM users WHERE username = 'plan-apply-owner'", [], |r| r.get(0))
+            .query_row(
+                "SELECT id FROM users WHERE username = 'plan-apply-owner'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         conn.execute(
@@ -1847,7 +1926,8 @@ async fn session_loop_checks_plan_and_retry_tool_work_through_the_binary() {
             rusqlite::params![meta.to_string(), &sid],
         )
         .unwrap();
-        let calls = json!([{"id": "call-retry-1", "name": "file.read", "input": {"path": "README.md"}}]);
+        let calls =
+            json!([{"id": "call-retry-1", "name": "file.read", "input": {"path": "README.md"}}]);
         conn.execute(
             "INSERT INTO messages (id, session_id, role, content, tool_calls, created_at)
              VALUES (?1, ?2, 'assistant', '', ?3, ?4)",

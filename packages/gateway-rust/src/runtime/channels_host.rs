@@ -60,8 +60,8 @@ struct LoopbackTelegramTransport {
 impl LoopbackTelegramTransport {
     fn new(raw_base: &str) -> Result<Self, String> {
         let base = raw_base.trim().trim_end_matches('/').to_owned();
-        let parsed =
-            url::Url::parse(&base).map_err(|error| format!("Invalid Telegram API base: {error}"))?;
+        let parsed = url::Url::parse(&base)
+            .map_err(|error| format!("Invalid Telegram API base: {error}"))?;
         let is_loopback = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
         if parsed.scheme() != "http" || !is_loopback {
             return Err(

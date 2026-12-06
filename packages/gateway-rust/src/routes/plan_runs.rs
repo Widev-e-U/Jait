@@ -430,10 +430,9 @@ async fn apply(
                 "Workflow integration requires an owned gateway-local Git checkout inside the project"
             }),
         ),
-        Err(IntegrationError::Busy) => response(
-            503,
-            json!({"error": "Workflow integration is busy"}),
-        ),
+        Err(IntegrationError::Busy) => {
+            response(503, json!({"error": "Workflow integration is busy"}))
+        }
         Err(IntegrationError::Conflict(error)) => response(409, json!({"error": error})),
         Err(IntegrationError::Git) => internal_error(),
     }
@@ -493,10 +492,9 @@ async fn cleanup(
                 "Workflow integration requires an owned gateway-local Git checkout inside the project"
             }),
         ),
-        Err(IntegrationError::Busy) => response(
-            503,
-            json!({"error": "Workflow integration is busy"}),
-        ),
+        Err(IntegrationError::Busy) => {
+            response(503, json!({"error": "Workflow integration is busy"}))
+        }
         Err(IntegrationError::Conflict(error)) => response(409, json!({"error": error})),
         Err(IntegrationError::Git) => internal_error(),
     }

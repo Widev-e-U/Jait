@@ -275,7 +275,9 @@ mod orchestration_tests {
 use crate::{
     execution::process_runner::ProcessCancellation,
     providers::{
+        contracts::{ProviderAuthStatus, ProviderFuture},
         openai_stream::{EventSink, OpenAiHttp},
+        provider_auth::{AuthResult, NO_PROVIDER_AUTH, unsupported_login, unsupported_logout},
         registry::ProviderAdapter,
     },
     runtime::{
@@ -705,13 +707,38 @@ impl Drop for ActiveTurn {
         }
     }
 }
+const AUTH_DETAIL: &str = "Jait uses API keys configured in Jait settings rather than a CLI login.";
+
 impl ProviderAdapter for JaitProvider {
     fn id(&self) -> &str {
         "jait"
     }
     fn info(&self) -> Value {
-        json!({"id":"jait","name":"Jait (Built-in)","description":"Jait's native agent loop using OpenAI-compatible APIs with full tool access","available":true,"modes":["full-access","supervised"],"auth":crate::providers::provider_auth::NO_PROVIDER_AUTH})
+        json!({"id":"jait","name":"Jait (Built-in)","description":"Jait's native agent loop using OpenAI-compatible APIs with full tool access","available":true,"modes":["full-access","supervised"],"auth":NO_PROVIDER_AUTH})
     }
+    fn get_auth_status(&self) -> Option<ProviderFuture<'_, ProviderAuthStatus>> {
+        Some(Box::pin(async {
+            Ok(ProviderAuthStatus {
+                capabilities: NO_PROVIDER_AUTH,
+                authenticated: None,
+                detail: Some(AUTH_DETAIL.into()),
+                username: None,
+            })
+        }))
+    }
+
+    fn auth_login(&self) -> Option<ProviderFuture<'_, AuthResult>> {
+        Some(Box::pin(async {
+            Ok(unsupported_login(self.id(), AUTH_DETAIL))
+        }))
+    }
+
+    fn auth_logout(&self) -> Option<ProviderFuture<'_, AuthResult>> {
+        Some(Box::pin(async {
+            Ok(unsupported_logout(self.id(), AUTH_DETAIL))
+        }))
+    }
+
     fn catalogue_models(&self) -> BoxFuture<'static, Result<Vec<Value>, String>> {
         Box::pin(async {
             Ok(vec![

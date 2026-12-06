@@ -473,7 +473,9 @@ esac
                     .await
                     .unwrap();
                 if let Some(entry) = queue["requests"].as_array().unwrap().first() {
-                    assert_eq!(entry["toolName"], "git.forge");
+                    // Pull-request reads use their own per-repository consent
+                    // scope (`git_network::PR_READ_OPERATION`).
+                    assert_eq!(entry["toolName"], "git.forge-pr-read");
                     break entry["id"].as_str().unwrap().to_owned();
                 }
                 tokio::time::sleep(Duration::from_millis(30)).await;

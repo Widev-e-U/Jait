@@ -1,8 +1,10 @@
 //! Provider registration, ownership visibility and MCP endpoint construction.
 //! Adapter process execution is supplied by concrete native adapters.
+use super::contracts::{ProviderAuthStatus, ProviderFuture};
 use super::jait_mcp::{
     JAIT_CORE_MCP_SERVER_NAME, JAIT_DEFERRED_MCP_SERVER_NAME, OMNIROUTE_MCP_SERVER_NAME,
 };
+use super::provider_auth::AuthResult;
 use crate::text::js_trim;
 use futures_util::{future::BoxFuture, future::join_all};
 use serde_json::{Value, json};
@@ -16,6 +18,19 @@ pub trait ProviderAdapter: Send + Sync {
         None
     }
     fn info(&self) -> Value;
+    fn get_auth_status(&self) -> Option<ProviderFuture<'_, ProviderAuthStatus>> {
+        None
+    }
+    fn auth_login(&self) -> Option<ProviderFuture<'_, AuthResult>> {
+        None
+    }
+    fn auth_logout(&self) -> Option<ProviderFuture<'_, AuthResult>> {
+        None
+    }
+    /// Forwards a device-login code to a running login process; `false` when none waits.
+    fn forward_login_input(&self, _input: &str) -> bool {
+        false
+    }
     fn check_availability(&self) -> BoxFuture<'static, Result<(), String>>;
     /// Models offered by this adapter, without selecting one for the user.
     fn catalogue_models(&self) -> BoxFuture<'static, Result<Vec<Value>, String>> {

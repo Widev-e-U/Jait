@@ -890,7 +890,19 @@ impl Application {
         let acp_definitions = crate::providers::acp_adapter::definitions_from_env(
             std::env::var("JAIT_ACP_PROVIDERS").ok().as_deref(),
         );
-        crate::providers::acp_adapter::register_all(&provider_registry, acp_definitions.clone());
+        // Bounded capacity for provider CLI auth-status commands (`codex login status`, ...).
+        let auth_commands = crate::providers::provider_auth::AuthCommandPool::new(
+            NonZeroU16::new(4).unwrap(),
+            std::env::vars().map(|(k, v)| (k, Some(v))).collect(),
+            std::env::var_os("HOME")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_default(),
+        );
+        crate::providers::acp_adapter::register_all(
+            &provider_registry,
+            acp_definitions.clone(),
+            Some(&auth_commands),
+        );
         // The native agent loop is always available, as in the Node gateway.
         provider_registry.register(Arc::new(
             crate::providers::jait_provider::JaitProvider::new(NonZeroU16::new(8).unwrap(), 1024)?,
@@ -1479,9 +1491,8 @@ impl Application {
                     if let Some(chat) = &halt_chat {
                         chat.cancel_owner_threads(owner);
                     }
-                    if let Some(worker) = &halt_plans {
-                        worker.cancel_owner(owner);
-                        crate::services::plan_runs::PlanRunStore(db).pause_text_runs(owner)?;
+                    if halt_plans.is_some() {
+                        crate::services::plan_runs::PlanRunStore(db).pause_owner_runs(owner)?;
                     }
                     Ok(())
                 });
@@ -1540,26 +1551,13 @@ impl Application {
                                         }
                                     }
                                 }
-                                // Cancel active orchestration runs owned by this user.
-                                let mut stmt = db.prepare(
-                                    "SELECT id FROM orchestration_runs
-                                     WHERE user_id = ?1 AND status IN ('queued', 'running', 'paused')",
-                                )?;
-                                let run_ids: Vec<String> = stmt
-                                    .query_map(rusqlite::params![&owner], |row| row.get(0))?
-                                    .filter_map(Result::ok)
-                                    .collect();
-                                for run_id in run_ids {
-                                    if matches!(
-                                        crate::services::plan_runs::PlanRunStore(db)
-                                            .cancel(&owner, &run_id, &now)?,
-                                        crate::services::plan_runs::CancelRun::Found(_)
-                                    ) {
-                                        if let Some(worker) = &halt_worker {
-                                            worker.cancel_run(&owner, &run_id);
-                                        }
-                                        count += 1;
-                                    }
+                                // Like Node `orchestrator.stopForUser`: abort the owner's
+                                // active attempt (recorded as interrupted because the halt is
+                                // already persisted) and leave runs paused, never cancelled.
+                                if let Some(worker) = &halt_worker
+                                    && worker.cancel_owner(&owner)
+                                {
+                                    count += 1;
                                 }
                                 Ok(count)
                             })
