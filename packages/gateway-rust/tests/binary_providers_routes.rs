@@ -195,8 +195,16 @@ async fn provider_routes_through_the_binary() {
     let (st, b) = call(M::GET, "/api/provider-accounts".into(), o.clone(), None).await;
     assert_eq!(st, 200, "{b}");
     assert_eq!(b["accounts"], json!([]));
-    // Unavailable private launchers must not be advertised as usable account types.
-    assert_eq!(b["providerTypes"], json!([]));
+    // Supported private-account provider types are advertised, while auth-disabled `pi` is not.
+    let provider_types: Vec<&str> = b["providerTypes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["providerType"].as_str())
+        .collect();
+    assert!(provider_types.contains(&"codex"), "{b}");
+    assert!(provider_types.contains(&"opencode"), "{b}");
+    assert!(!provider_types.contains(&"pi"), "{b}");
     let (st, b) = call(M::GET, "/api/provider-usage".into(), o.clone(), None).await;
     assert!(st == 200 && b["usage"] == json!([]), "{b}");
     let (st, b) = call(
@@ -377,13 +385,13 @@ async fn provider_routes_through_the_binary() {
     )
     .await;
     assert_eq!(st, 404, "{b}");
-    // Private provider launch is not wired yet: creation must fail closed
-    // and leave both users' account lists empty.
+    // Providers with auth disabled (`pi`) refuse account creation and leave both
+    // users' account lists empty.
     let (st, body) = call(
         M::POST,
         "/api/provider-accounts".into(),
         o.clone(),
-        Some(json!({"providerType":"codex", "label":"Original"})),
+        Some(json!({"providerType":"pi", "label":"Original"})),
     )
     .await;
     assert_eq!(st, 400, "{body}");

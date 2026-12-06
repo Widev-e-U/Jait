@@ -399,8 +399,68 @@ pub(super) fn pull_request_authority(
                         _ => false,
                     };
                     let read = operation == network::PR_READ_OPERATION;
+                    let conflict = operation == network::PR_CONFLICT_OPERATION;
+                    if conflict && command.program == "git" {
+                        let workspaces_root = root.join("conflict-workspaces");
+                        let cwd_ok = command.cwd.is_absolute()
+                            && command.cwd.parent() == Some(workspaces_root.as_path())
+                            && !command.cwd.components().any(|c| {
+                                matches!(
+                                    c,
+                                    std::path::Component::ParentDir
+                                        | std::path::Component::CurDir
+                                )
+                            })
+                            && std::fs::symlink_metadata(&command.cwd)
+                                .is_ok_and(|meta| meta.is_dir());
+                        if !cwd_ok
+                            || command.owner != owner
+                            || command.input.is_some()
+                            || !command.operation.starts_with("forge.github.conflict.")
+                            || cancel.is_cancelled()
+                        {
+                            return Err("GitHub pull request command is not authorized".into());
+                        }
+                        if !network.permits(&owner, &root, &scope, &network::forge_destination()) {
+                            return Err(
+                                "Network access to github.com:443 is not approved for this project"
+                                    .into(),
+                            );
+                        }
+                        let git = find_git().ok_or("git is not installed")?;
+                        let mut environment = command.environment;
+                        for key in ["PATH", "HOME", "LANG", "USER"] {
+                            if let Ok(value) = std::env::var(key) {
+                                environment.entry(key.into()).or_insert(value);
+                            }
+                        }
+                        return Ok(ProcessRequest {
+                            argv: [vec![git.to_string_lossy().into_owned()], command.arguments]
+                                .concat(),
+                            cwd: command.cwd,
+                            environment,
+                            input: None,
+                            timeout: Duration::from_secs(60),
+                            output_limit: 4 * 1024 * 1024,
+                        });
+                    }
                     let allowed = if read {
                         matches_target
+                    } else if conflict {
+                        matches!(
+                            args.as_slice(),
+                            [
+                                "pr",
+                                "view",
+                                number,
+                                "--repo",
+                                repo,
+                                "--json",
+                                "number,url,state,baseRefName,headRefName,baseRefOid,headRefOid,headRepository",
+                            ] if *repo == target
+                                && number.bytes().all(|b| b.is_ascii_digit())
+                                && number.parse::<u64>().is_ok_and(|n| n > 0)
+                        ) && command.input.is_none()
                     } else {
                         let ["pr", action, number, "--repo", repo, options @ ..] = args.as_slice()
                         else {

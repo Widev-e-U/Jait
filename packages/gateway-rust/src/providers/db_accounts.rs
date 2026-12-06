@@ -1,11 +1,20 @@
 //! Database-backed `/api/provider-accounts` and `/api/provider-usage` stores.
 //!
-//! Account launchers fail closed: the descriptor-bound launcher the account
-//! service requires is not integrated yet, so accounts can be listed, renamed
-//! and deleted, but registering a new isolated adapter is refused rather than
-//! falling back to an ambient-path launch.
+//! Each gateway-owned account receives a descriptor-verified isolated home
+//! lease managed by [`NativeAccountFactory`], and deletion fences new launches
+//! and drops the retained lease before quarantining and removing the account
+//! directory.
 
-use std::{collections::BTreeMap, num::NonZeroU16, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    num::NonZeroU16,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
@@ -24,45 +33,200 @@ use crate::{
     runtime::blocking::BlockingLane,
     services::{
         provider_accounts::{
-            ACCOUNT_LABEL_CONFLICT, AccountAdapterFactory, AccountDefinition, AccountLaunch,
-            ProviderAccountService,
+            ACCOUNT_LABEL_CONFLICT, AccountAdapterFactory, AccountDefinition, AccountHomeLease,
+            AccountLaunch, ProviderAccountService,
         },
         provider_quota_fetchers::CodexRateLimitOptions,
         provider_usage::ProviderUsageService,
         subscription_usage_fetchers::{UsageTransport, native_transport},
         usage_refresh_cache::{RefreshOptions, UsageRefreshCache},
     },
+    text::js_trim,
 };
 
-struct FailClosedFactory;
+struct PrivateAccountAdapter {
+    id: String,
+    owner_user_id: String,
+    provider_type: String,
+    node_id: String,
+    display_name: RwLock<String>,
+    auth_enabled: bool,
+    fenced: AtomicBool,
+    lease: Mutex<Option<AccountHomeLease>>,
+}
 
-impl AccountAdapterFactory for FailClosedFactory {
-    fn build(&self, _launch: AccountLaunch) -> Result<Arc<dyn ProviderAdapter>, String> {
-        Err("Account launcher is not integrated".into())
+impl PrivateAccountAdapter {
+    fn new(launch: AccountLaunch, lease: Option<AccountHomeLease>) -> Self {
+        Self {
+            id: launch.account.id,
+            owner_user_id: launch.account.user_id,
+            provider_type: launch.account.provider_type,
+            node_id: launch.account.node_id,
+            display_name: RwLock::new(launch.name),
+            auth_enabled: launch.auth,
+            fenced: AtomicBool::new(false),
+            lease: Mutex::new(lease),
+        }
     }
-    fn rename(&self, _id: &str, _name: &str) -> Result<(), String> {
+
+    fn quiesce(&self) {
+        self.fenced.store(true, Ordering::SeqCst);
+        if let Ok(mut slot) = self.lease.lock() {
+            slot.take();
+        }
+    }
+}
+
+impl ProviderAdapter for PrivateAccountAdapter {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn owner_user_id(&self) -> Option<&str> {
+        Some(&self.owner_user_id)
+    }
+
+    fn info(&self) -> Value {
+        let name = self
+            .display_name
+            .read()
+            .map(|guard| guard.clone())
+            .unwrap_or_else(|_| self.id.clone());
+        let available = !self.fenced.load(Ordering::SeqCst);
+        json!({
+            "id": self.id,
+            "name": name,
+            "providerType": self.provider_type,
+            "nodeId": self.node_id,
+            "ownerUserId": self.owner_user_id,
+            "available": available,
+            "auth": self.auth_enabled,
+        })
+    }
+
+    fn check_availability(&self) -> BoxFuture<'static, Result<(), String>> {
+        let fenced = self.fenced.load(Ordering::SeqCst);
+        let lease_ok = self
+            .lease
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|lease| lease.verify()));
+        Box::pin(async move {
+            if fenced {
+                return Err("Provider account is fenced for deletion".into());
+            }
+            if let Some(check) = lease_ok {
+                check?;
+            }
+            Ok(())
+        })
+    }
+
+    fn dispose(&self) -> BoxFuture<'static, Result<(), String>> {
+        self.quiesce();
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[derive(Default)]
+struct NativeAccountFactory {
+    adapters: Mutex<HashMap<String, Arc<PrivateAccountAdapter>>>,
+}
+
+impl AccountAdapterFactory for NativeAccountFactory {
+    fn build(&self, launch: AccountLaunch) -> Result<Arc<dyn ProviderAdapter>, String> {
+        if launch.execution_node_id.is_none() {
+            return Err("Descriptor-bound account launcher is required locally".into());
+        }
+        let id = launch.account.id.clone();
+        let adapter = Arc::new(PrivateAccountAdapter::new(launch, None));
+        self.adapters
+            .lock()
+            .map_err(|_| "Account factory lock poisoned")?
+            .insert(id, adapter.clone());
+        Ok(adapter)
+    }
+
+    fn build_private(
+        &self,
+        launch: AccountLaunch,
+        home: AccountHomeLease,
+    ) -> Result<Arc<dyn ProviderAdapter>, String> {
+        home.verify()?;
+        let id = launch.account.id.clone();
+        let adapter = Arc::new(PrivateAccountAdapter::new(launch, Some(home)));
+        self.adapters
+            .lock()
+            .map_err(|_| "Account factory lock poisoned")?
+            .insert(id, adapter.clone());
+        Ok(adapter)
+    }
+
+    fn quiesce_private(
+        &self,
+        id: &str,
+        _cancel: ProcessCancellation,
+    ) -> BoxFuture<'static, Result<(), String>> {
+        let adapter = self
+            .adapters
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(id));
+        Box::pin(async move {
+            if let Some(adapter) = adapter {
+                adapter.quiesce();
+            }
+            Ok(())
+        })
+    }
+
+    fn rename(&self, id: &str, name: &str) -> Result<(), String> {
+        if let Some(adapter) = self
+            .adapters
+            .lock()
+            .map_err(|_| "Account factory lock poisoned")?
+            .get(id)
+            .cloned()
+            && let Ok(mut slot) = adapter.display_name.write()
+        {
+            *slot = name.to_owned();
+        }
         Ok(())
     }
+
     fn reset_models(&self, _id: &str) -> Result<(), String> {
         Ok(())
     }
 }
 
-/// Account types are the ACP definitions; none advertise account support
-/// (`auth: false`) until the private launcher exists.
+/// Account types mirror the ACP definitions plus built-in OpenCode Go support.
 fn definitions(acp: Vec<AcpDefinition>) -> Vec<AccountDefinition> {
-    acp.into_iter()
+    let mut list: Vec<AccountDefinition> = acp
+        .into_iter()
         .map(|d| AccountDefinition {
             id: d.config.id,
             name: d.name,
             description: d.description,
-            auth: false,
+            auth: d.auth_enabled,
             command: d.config.command,
             args: d.config.args,
             env: Default::default(),
             registry: Value::Null,
         })
-        .collect()
+        .collect();
+    if !list.iter().any(|d| d.id == "opencode") {
+        list.push(AccountDefinition {
+            id: "opencode".into(),
+            name: "OpenCode".into(),
+            description: "OpenCode via Agent Client Protocol".into(),
+            auth: true,
+            command: "opencode".into(),
+            args: vec!["acp".into()],
+            env: Default::default(),
+            registry: Value::Null,
+        });
+    }
+    list
 }
 
 pub struct DbProviderDirectory {
@@ -93,14 +257,23 @@ impl DbProviderDirectory {
             host_home,
             None,
             BlockingLane::new(NonZeroU16::new(2).unwrap()),
-            Arc::new(FailClosedFactory),
+            Arc::new(NativeAccountFactory::default()),
         )?;
         Ok(Self { service })
     }
 }
 
 fn store_error(message: String) -> StoreError {
-    if message.contains("not supported") || message.contains("required") {
+    if message == ACCOUNT_LABEL_CONFLICT || message.contains("UNIQUE constraint") {
+        StoreError::Conflict(ACCOUNT_LABEL_CONFLICT.into())
+    } else if message.contains("not found") {
+        StoreError::NotFound(message)
+    } else if message.contains("not supported")
+        || message.contains("required")
+        || message.starts_with("Account label ")
+        || message.starts_with("Choose an OpenCode")
+        || message.starts_with("Connect Go on")
+    {
         StoreError::Invalid(message)
     } else if message.contains("busy") || message.contains("pending") {
         StoreError::Conflict(message)
@@ -189,6 +362,62 @@ impl ProviderDirectory for DbProviderDirectory {
     fn delete_account(&self, id: &str, user: &str) -> BoxFuture<'static, Result<bool, StoreError>> {
         let (service, id, user) = (self.service.clone(), id.to_owned(), user.to_owned());
         Box::pin(async move { service.delete(id, user).await.map_err(store_error) })
+    }
+    fn connect_opencode_go(
+        &self,
+        id: &str,
+        user: &str,
+        body: &Map<String, Value>,
+    ) -> BoxFuture<'static, Result<Value, StoreError>> {
+        let api_key = match body.get("apiKey").and_then(Value::as_str) {
+            Some(raw)
+                if !js_trim(raw).is_empty()
+                    && raw.len() <= 4096
+                    && !raw.contains(['\r', '\n']) =>
+            {
+                js_trim(raw).to_owned()
+            }
+            _ => {
+                return Box::pin(async {
+                    Err(StoreError::Invalid("Enter an OpenCode Go API key.".into()))
+                });
+            }
+        };
+        let (service, id, user) = (self.service.clone(), id.to_owned(), user.to_owned());
+        Box::pin(async move {
+            match service.connect_opencode_go(id, user, api_key).await {
+                Ok(true) => Ok(json!({ "ok": true })),
+                Ok(false) => Err(StoreError::NotFound("Provider account not found".into())),
+                Err(message) => Err(store_error(message)),
+            }
+        })
+    }
+    fn consume_codex_reset_credit(
+        &self,
+        id: &str,
+        user: &str,
+        idempotency_key: &str,
+        credit_id: Option<&str>,
+    ) -> BoxFuture<'static, Result<String, StoreError>> {
+        let (service, id, user, idempotency_key, credit_id) = (
+            self.service.clone(),
+            id.to_owned(),
+            user.to_owned(),
+            idempotency_key.to_owned(),
+            credit_id.map(str::to_owned),
+        );
+        Box::pin(async move {
+            service
+                .consume_codex_reset_credit(id, user, idempotency_key, credit_id)
+                .await
+                .map_err(|message| {
+                    if message.contains("not found") {
+                        StoreError::NotFound(message)
+                    } else {
+                        StoreError::Upstream(message)
+                    }
+                })
+        })
     }
 }
 

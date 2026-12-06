@@ -286,15 +286,8 @@ const FAIL_CLOSED_ROUTES = new Set([
   'POST /api/preview/navigate', 'POST /api/preview/reopen',
   'POST /api/preview/history', 'POST /api/preview/reload',
   'GET /api/live-view/{}/focus', 'GET /preview/{}/live/{}/focus',
-  // The gateway update backend is read-only.
-  'POST /api/update/apply',
-  // Conflict resolution requires production authority for isolated Git workspaces.
-  'POST /api/repos/{}/pull-requests/{}/resolve-conflicts',
   // The production maintenance authority (ReadOnlyAuthority) refuses every repository, so no run starts.
   'POST /api/maintenance/run',
-  // The composed provider directory has no account launcher (FailClosedFactory.build) or process quiescence, so
-  // an account is never created, deleted or connected to OpenCode Go (no connect_opencode_go on the directory).
-  'POST /api/provider-accounts', 'DELETE /api/provider-accounts/{}', 'POST /api/provider-accounts/{}/opencode-go',
   // Screen-share state and signaling are relayed through the socket hub, but server-side capture and
   // recording have no native media host (runtime/channels_mount.rs screen_share_routes).
   'POST /api/screen-share/capture', 'POST /api/screen-share/record',

@@ -125,6 +125,8 @@ pub enum StoreError {
     Conflict(String),
     /// TS `reply.status(500).send({ error })`.
     Failed(String),
+    /// TS `reply.status(502).send({ error })`.
+    Upstream(String),
     /// The deployment has no such capability.
     Unavailable(String),
 }
@@ -136,6 +138,7 @@ impl StoreError {
             StoreError::NotFound(message) => fail(404, message),
             StoreError::Conflict(message) => fail(409, message),
             StoreError::Failed(message) => fail(500, message),
+            StoreError::Upstream(message) => fail(502, message),
             StoreError::Unavailable(message) => fail(503, message),
         }
     }
@@ -210,6 +213,20 @@ pub trait ProviderDirectory: Send + Sync {
         _user: &str,
         _body: &Map<String, Value>,
     ) -> BoxFuture<'static, Result<Value, StoreError>> {
+        Box::pin(async {
+            Err(StoreError::Unavailable(
+                "Provider accounts are unavailable".into(),
+            ))
+        })
+    }
+    /// TS `consumeCodexResetCredit(...)`.
+    fn consume_codex_reset_credit(
+        &self,
+        _id: &str,
+        _user: &str,
+        _idempotency_key: &str,
+        _credit_id: Option<&str>,
+    ) -> BoxFuture<'static, Result<String, StoreError>> {
         Box::pin(async {
             Err(StoreError::Unavailable(
                 "Provider accounts are unavailable".into(),
@@ -712,6 +729,10 @@ pub fn router(state: ProviderRoutes) -> Router {
         // usage
         .route("/api/provider-usage", get(list_usage))
         .route("/api/provider-usage/summary", get(usage_summary))
+        .route(
+            "/api/provider-usage/codex/{account_id}/reset-credit",
+            post(codex_reset_credit),
+        )
         .route("/api/provider-usage/ollama/session", post(ollama_session))
         .route("/api/provider-usage/ollama/api-key", post(ollama_api_key))
         // providers
@@ -733,7 +754,7 @@ pub fn router(state: ProviderRoutes) -> Router {
 
 /// Every `(method, path)` pair registered above; kept as data so the route
 /// table can be asserted in tests without spinning up HTTP.
-pub const ROUTE_TABLE: [(&str, &str); 19] = [
+pub const ROUTE_TABLE: [(&str, &str); 20] = [
     ("GET", "/api/provider-accounts"),
     ("POST", "/api/provider-accounts"),
     ("PATCH", "/api/provider-accounts/{id}"),
@@ -741,6 +762,7 @@ pub const ROUTE_TABLE: [(&str, &str); 19] = [
     ("POST", "/api/provider-accounts/{id}/opencode-go"),
     ("GET", "/api/provider-usage"),
     ("GET", "/api/provider-usage/summary"),
+    ("POST", "/api/provider-usage/codex/{account_id}/reset-credit"),
     ("POST", "/api/provider-usage/ollama/session"),
     ("POST", "/api/provider-usage/ollama/api-key"),
     ("GET", "/api/providers"),
@@ -805,7 +827,7 @@ async fn create_account(
         return response;
     }
     match directory.create_account(&user.id, &map).await {
-        Ok(account) => auth::response(201, redact_value(&account)),
+        Ok(account) => auth::response(201, json!({ "account": redact_value(&account) })),
         Err(error) => error.into_response(),
     }
 }
@@ -949,6 +971,46 @@ fn summary_response(summary: Value) -> Response {
         axum::http::HeaderValue::from_static("no-store"),
     );
     response
+}
+
+async fn codex_reset_credit(
+    State(state): State<ProviderRoutes>,
+    Path(account_id): Path<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(response) => return *response,
+    };
+    let Some(directory) = state.directory.as_ref() else {
+        return fail(503, "Provider accounts are unavailable");
+    };
+    let payload = match auth::parse_body(body, &headers).await {
+        Ok(payload) => payload,
+        Err(response) => return *response,
+    };
+    let idempotency_key = match payload.get("idempotencyKey").and_then(Value::as_str) {
+        Some(raw) if !raw.trim().is_empty() && raw.len() <= 128 => raw.trim().to_owned(),
+        _ => return fail(400, "An idempotency key is required."),
+    };
+    let credit_id = match payload.get("creditId") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) if value.len() <= 256 => Some(value.clone()),
+        _ => return fail(400, "Invalid reset credit."),
+    };
+    match directory
+        .consume_codex_reset_credit(
+            &account_id,
+            &user.id,
+            &idempotency_key,
+            credit_id.as_deref(),
+        )
+        .await
+    {
+        Ok(outcome) => ok_json(json!({ "outcome": outcome })),
+        Err(error) => error.into_response(),
+    }
 }
 
 async fn ollama_session(

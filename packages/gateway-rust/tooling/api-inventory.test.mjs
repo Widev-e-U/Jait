@@ -56,22 +56,14 @@ test('store routes cite native binary tests', () => {
   }
 });
 
-test('pull request routes cite binary evidence and conflict resolution fails closed', () => {
+test('pull request routes cite composed binary evidence including conflict resolution', () => {
   const { http } = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   const routes = http.filter((route) => route.path.startsWith('/api/repos/:id/pull-requests'));
   assert.equal(routes.length, 8);
   for (const route of routes) {
-    if (!route.path.endsWith('/resolve-conflicts')) {
-      assert.equal(route.status, 'native-tested', route.path);
-      assert.equal(route.rustStatus, 'native-tested', route.path);
-      assert.ok(route.binaryTests.some(({ file, name }) =>
-        file === 'tests/binary_git_routes.rs'
-        && name === 'github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary'), route.path);
-    } else {
-      assert.equal(route.status, 'mounted-fail-closed', route.path);
-      assert.equal(route.rustStatus, 'missing', route.path);
-      assert.deepEqual(route.binaryTests, []);
-    }
+    assert.equal(route.status, 'native-tested', route.path);
+    assert.equal(route.rustStatus, 'native-tested', route.path);
+    assert.ok(route.binaryTests.length > 0, route.path);
   }
 });
 
@@ -229,12 +221,12 @@ test('the scoped webhook comes from the AST route scan, and every non-literal cl
   assert.match(readFileSync(join(here, '..', 'docs', 'api-inventory.md'), 'utf8'), /## Client request reviews \(non-literal request paths\)/);
 });
 
-test('native skill tool installation is verified while disabled gateway activation receives no native credit', () => {
+test('native skill tool installation and gateway update apply are verified through the binary', () => {
   const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   const skillInstall = inventory.http.find((entry) => entry.method === 'POST' && entry.path === '/api/skills/:id/install-tool');
   assert.equal(skillInstall?.status, 'native-tested', '/api/skills/:id/install-tool');
   assert.equal(skillInstall.rustStatus, 'native-tested', '/api/skills/:id/install-tool');
   const updateApply = inventory.http.find((entry) => entry.method === 'POST' && entry.path === '/api/update/apply');
-  assert.equal(updateApply?.status, 'mounted-fail-closed', '/api/update/apply');
-  assert.equal(updateApply.rustStatus, 'missing', '/api/update/apply');
+  assert.equal(updateApply?.status, 'native-tested', '/api/update/apply');
+  assert.equal(updateApply.rustStatus, 'native-tested', '/api/update/apply');
 });

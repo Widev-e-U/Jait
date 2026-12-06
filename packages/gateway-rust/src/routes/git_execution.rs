@@ -672,6 +672,29 @@ pub(super) fn forge_auth_session(
     )
 }
 
+pub(super) fn forge_conflict_session(
+    repository: crate::services::git_forge::ForgeRepository,
+    token: String,
+) -> crate::services::git_forge::ForgeResult<crate::services::git_forge::ForgeSession> {
+    use crate::services::git_forge::{ForgeError, ForgeSession};
+    let ctx = REQUEST_CONTEXT
+        .try_with(Clone::clone)
+        .map_err(|_| ForgeError::Denied)?;
+    if ctx.operation != crate::runtime::git_network::PR_CONFLICT_OPERATION
+        || ctx.grant.owner != ctx.owner
+    {
+        return Err(ForgeError::Denied);
+    }
+    ForgeSession::new(
+        ctx.owner,
+        ctx.grant.root,
+        repository,
+        token,
+        ctx.grant.command_authority,
+        ctx.pool,
+    )
+}
+
 /// Execute a specialized command only inside the authorized async request scope.
 /// The caller supplies additional provider-specific checks on the resolved grant.
 pub(crate) async fn execute_scoped_specialized(

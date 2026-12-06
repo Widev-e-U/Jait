@@ -1417,13 +1417,14 @@ impl Application {
                 UpdateRoutes {
                     auth: auth.clone(),
                     backend: Arc::new(
-                        crate::routes::update::ReadOnlyUpdateBackend::new()
+                        crate::routes::update::NativeUpdateBackend::new(state_dir.clone())
                             .map_err(|error| ApplicationError::from(error.detail))?,
                     ),
                     nodes: Some(nodes.clone()),
                     node_dispatch: ws_hub.clone(),
                     current_version: crate::VERSION.to_owned(),
-                    systemd_managed: false,
+                    systemd_managed: std::env::var_os("INVOCATION_ID")
+                        .is_some_and(|value| !value.is_empty()),
                 }
                 .router(),
             )

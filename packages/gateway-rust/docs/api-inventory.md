@@ -7,14 +7,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 470,
-  "native-tested": 422,
-  "missing": 24,
-  "mounted-fail-closed": 19,
+  "native-tested": 428,
+  "missing": 23,
+  "mounted-fail-closed": 14,
   "mounted-incomplete": 5,
-  "nativeRouteReferencePct": 89.8,
-  "nativeTested": 592,
+  "nativeRouteReferencePct": 91.1,
+  "nativeTested": 598,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 90.66,
+  "nativeTestedPct": 91.58,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -29,9 +29,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 5,
   "httpRustStatus": {
-    "native-tested": 422,
+    "native-tested": 428,
     "native-untested": 0,
-    "missing": 48
+    "missing": 42
   },
   "wsRustStatus": {
     "native-tested": 141,
@@ -75,7 +75,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | DELETE | `/api/projects/:id` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/projects.ts |
 | DELETE | `/api/projects/:id/members/:userId` | native-tested | native-tested | `tests/binary_project_membership.rs::project_membership_is_owner_managed_and_revocable` | routes/projects.ts |
 | DELETE | `/api/projects/archived` | native-tested | native-tested | `tests/binary_project_repository_assignment.rs::permanent_archive_deletion_is_atomic_and_owner_scoped` | routes/projects.ts |
-| DELETE | `/api/provider-accounts/:id` | missing | mounted-fail-closed |  | routes/providers.ts |
+| DELETE | `/api/provider-accounts/:id` | native-tested | native-tested | `tests/binary_coverage_100_batch1.rs::provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary` | routes/providers.ts |
 | DELETE | `/api/reminders/:id` | native-tested | native-tested | `tests/binary_reminders.rs::engine_memories_are_listed_and_forgotten_through_the_binary` | routes/reminders.ts |
 | DELETE | `/api/repo-proposals/:id` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` | routes/repo-proposals.ts |
 | DELETE | `/api/repos/:id` | native-tested | native-tested | `tests/binary_repos.rs::repository_crud_and_strategy_are_owned_through_the_binary` | routes/repositories.ts |
@@ -419,9 +419,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/projects/:id/restore` | native-tested | native-tested | `tests/binary_project_repository_assignment.rs::project_created_events_follow_commit_and_are_owner_scoped` | routes/projects.ts |
 | POST | `/api/projects/:id/sessions` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/projects.ts |
 | POST | `/api/projects/select` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/projects.ts |
-| POST | `/api/provider-accounts` | missing | mounted-fail-closed |  | routes/providers.ts |
-| POST | `/api/provider-accounts/:id/opencode-go` | missing | mounted-fail-closed |  | routes/providers.ts |
-| POST | `/api/provider-usage/codex/:accountId/reset-credit` | missing | missing |  | routes/providers.ts |
+| POST | `/api/provider-accounts` | native-tested | native-tested | `tests/binary_coverage_100_batch1.rs::provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary` | routes/providers.ts |
+| POST | `/api/provider-accounts/:id/opencode-go` | native-tested | native-tested | `tests/binary_coverage_100_batch1.rs::provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary` | routes/providers.ts |
+| POST | `/api/provider-usage/codex/:accountId/reset-credit` | native-tested | native-tested | `tests/binary_coverage_100_batch1.rs::provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary` | routes/providers.ts |
 | POST | `/api/provider-usage/ollama/api-key` | native-tested | native-tested | `tests/binary_providers_routes.rs::ollama_cloud_credentials_are_verified_before_saving_through_the_binary`, `tests/binary_providers_routes.rs::ollama_credentials_require_a_successful_cloud_check_through_the_binary`, `tests/binary_providers_routes.rs::provider_routes_through_the_binary` | routes/providers.ts |
 | POST | `/api/provider-usage/ollama/session` | native-tested | native-tested | `tests/binary_providers_routes.rs::ollama_cloud_credentials_are_verified_before_saving_through_the_binary`, `tests/binary_providers_routes.rs::ollama_credentials_require_a_successful_cloud_check_through_the_binary`, `tests/binary_providers_routes.rs::provider_routes_through_the_binary` | routes/providers.ts |
 | POST | `/api/providers/:id/auth/login` | native-tested | native-tested | `tests/binary_providers_routes.rs::acp_provider_login_and_logout_through_the_binary`, `tests/binary_providers_routes.rs::configured_acp_agent_managed_auth_status_through_the_binary` | routes/providers.ts |
@@ -437,7 +437,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/repos/:repoId/proposals` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` | routes/repo-proposals.ts |
 | POST | `/api/repos/:id/pull-requests/:number/comments` | native-tested | native-tested | `tests/binary_git_routes.rs::github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary` | routes/pull-requests.ts |
 | POST | `/api/repos/:id/pull-requests/:number/merge` | native-tested | native-tested | `tests/binary_git_routes.rs::github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary` | routes/pull-requests.ts |
-| POST | `/api/repos/:id/pull-requests/:number/resolve-conflicts` | missing | mounted-fail-closed |  | routes/pull-requests.ts |
+| POST | `/api/repos/:id/pull-requests/:number/resolve-conflicts` | native-tested | native-tested | `tests/binary_coverage_100_batch1.rs::pull_request_conflict_resolution_through_the_binary` | routes/pull-requests.ts |
 | POST | `/api/repos/:id/pull-requests/:number/reviews` | native-tested | native-tested | `tests/binary_git_routes.rs::github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary` | routes/pull-requests.ts |
 | POST | `/api/repos/:id/strategy/generate` | native-tested | native-tested | `tests/binary_repos.rs::repository_strategy_generation_supports_ollama_and_requires_a_configured_openai_key`, `tests/binary_repos.rs::repository_strategy_generation_uses_the_owners_model_and_scoped_context` | routes/repositories.ts |
 | POST | `/api/repos/:repoId/todos` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary` | routes/repo-proposals.ts |
@@ -498,7 +498,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/threads/:id/stop` | native-tested | native-tested | `tests/binary_thread_turns.rs::thread_stop_and_interrupt_match_the_node_contract_through_the_binary` | routes/threads.ts |
 | POST | `/api/tools/execute` | native-tested | native-tested | `tests/binary_tool_policy.rs::direct_execution_tracks_live_disabled_tool_settings` | routes/terminals.ts |
 | POST | `/api/trust/levels/:actionType/reset` | native-tested | native-tested | `tests/binary_move_trust.rs::session_move_trust_and_project_search_through_the_binary` | routes/trust.ts |
-| POST | `/api/update/apply` | missing | mounted-fail-closed |  | routes/update.ts |
+| POST | `/api/update/apply` | native-tested | native-tested | `tests/binary_coverage_100_batch1.rs::gateway_update_apply_stages_validates_and_hands_off_to_systemd_through_the_binary` | routes/update.ts |
 | POST | `/api/update/nodes/:nodeId/apply` | native-tested | native-tested | `tests/binary_ws_messages.rs::node_update_apply_checks_authority_and_correlates_replies_through_the_binary` | routes/update.ts |
 | POST | `/api/user-questions/requests/:id/cancel` | native-tested | native-tested | `tests/user_question_requests.rs::pending_questions_are_answered_and_cancelled_by_their_owner_only` | routes/user-questions.ts |
 | POST | `/api/user-questions/requests/:id/submit` | native-tested | native-tested | `tests/user_question_requests.rs::pending_questions_are_answered_and_cancelled_by_their_owner_only` | routes/user-questions.ts |

@@ -137,6 +137,129 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ProviderAccountRecord> {
         updated_at: r.get(6)?,
     })
 }
+const CODEX_RESET_OUTCOMES: [&str; 4] = ["reset", "nothingToReset", "noCredit", "alreadyRedeemed"];
+
+async fn consume_codex_rate_limit_reset_credit_via_app_server(
+    command: &str,
+    account_home: &Path,
+    idempotency_key: &str,
+    credit_id: Option<&str>,
+    timeout: std::time::Duration,
+) -> Result<String, String> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    use tokio::process::Command;
+
+    let mut child = Command::new(command)
+        .args(["app-server", "--stdio"])
+        .env("HOME", account_home)
+        .env("CODEX_HOME", account_home)
+        .env("OPENAI_API_KEY", "")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| error.to_string())?;
+
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "Codex app server stdin unavailable".to_owned())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Codex app server stdout unavailable".to_owned())?;
+    let mut stderr = child.stderr.take();
+    let stderr_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(err) = stderr.as_mut() {
+            let _ = err.take(2048).read_to_end(&mut buf).await;
+        }
+        String::from_utf8_lossy(&buf).trim().to_owned()
+    });
+
+    let init = json!({
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "clientInfo": { "name": "jait", "version": "1.0.0" },
+            "capabilities": { "experimentalApi": true },
+        },
+    });
+    let consume = json!({
+        "id": 2,
+        "method": "account/rateLimitResetCredit/consume",
+        "params": {
+            "idempotencyKey": idempotency_key,
+            "creditId": credit_id,
+        },
+    });
+
+    let outcome = tokio::time::timeout(timeout, async {
+        stdin
+            .write_all(format!("{init}\n").as_bytes())
+            .await
+            .map_err(|error| error.to_string())?;
+        stdin.flush().await.map_err(|error| error.to_string())?;
+
+        let mut lines = BufReader::new(stdout).lines();
+        while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
+            let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            match message.get("id").and_then(Value::as_u64) {
+                Some(1) => {
+                    stdin
+                        .write_all(format!("{consume}\n").as_bytes())
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    stdin.flush().await.map_err(|error| error.to_string())?;
+                }
+                Some(2) => {
+                    if let Some(error) = message.get("error").filter(|value| !value.is_null()) {
+                        let msg = error
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("Codex reset request failed");
+                        return Err(msg.to_owned());
+                    }
+                    let outcome = message
+                        .get("result")
+                        .and_then(|result| result.get("outcome"))
+                        .and_then(Value::as_str);
+                    if let Some(outcome) = outcome
+                        && CODEX_RESET_OUTCOMES.contains(&outcome)
+                    {
+                        return Ok(outcome.to_owned());
+                    }
+                    return Err("Codex returned an unexpected reset response".into());
+                }
+                _ => {}
+            }
+        }
+        let status = child.wait().await.ok().and_then(|s| s.code());
+        let err_text = stderr_task.await.unwrap_or_default();
+        if !err_text.is_empty() {
+            Err(err_text)
+        } else {
+            Err(format!(
+                "Codex app server exited with code {}",
+                status
+                    .map(|c| c.to_string())
+                    .unwrap_or_else(|| "unknown".into())
+            ))
+        }
+    })
+    .await;
+
+    let _ = child.kill().await;
+    match outcome {
+        Ok(result) => result,
+        Err(_) => Err("Codex reset request timed out".into()),
+    }
+}
+
 const SELECT: &str =
     "SELECT id,user_id,provider_type,node_id,label,created_at,updated_at FROM provider_accounts";
 impl ProviderAccountService {
@@ -421,9 +544,71 @@ impl ProviderAccountService {
             updated_at: now,
         };
         let saved = account.clone();
-        self.db.run(move|db|{db.execute("INSERT INTO provider_accounts(id,user_id,provider_type,node_id,label,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![saved.id,saved.user_id,saved.provider_type,saved.node_id,saved.label,saved.created_at,saved.updated_at])?;Ok(())}).await.map_err(|e|e.to_string())?;
+        let inserted = self
+            .db
+            .run(move |db| {
+                match db.execute(
+                    "INSERT INTO provider_accounts(id,user_id,provider_type,node_id,label,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                    params![
+                        saved.id,
+                        saved.user_id,
+                        saved.provider_type,
+                        saved.node_id,
+                        saved.label,
+                        saved.created_at,
+                        saved.updated_at
+                    ],
+                ) {
+                    Ok(_) => Ok(true),
+                    Err(rusqlite::Error::SqliteFailure(error, _))
+                        if error.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE =>
+                    {
+                        Ok(false)
+                    }
+                    Err(error) => Err(error.into()),
+                }
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        if !inserted {
+            return Err(ACCOUNT_LABEL_CONFLICT.into());
+        }
         self.register(&account).await?;
         Ok(account)
+    }
+    /// Spend one Codex rate-limit reset credit for a gateway-owned Codex profile.
+    pub async fn consume_codex_reset_credit(
+        &self,
+        id: String,
+        user: String,
+        idempotency_key: String,
+        credit_id: Option<String>,
+    ) -> Result<String, String> {
+        let Some(account) = self.get(id.clone(), user).await? else {
+            return Err("Codex profile not found".into());
+        };
+        if account.provider_type != "codex" {
+            return Err("Codex profile not found".into());
+        }
+        if account.node_id != "gateway" {
+            return Err("Resets can only be spent for profiles on this gateway.".into());
+        }
+        let home = self.private_home(&account.id).await?;
+        home.verify()?;
+        let account_home = self.account_home(&account.id)?;
+        let command = std::env::var("JAIT_CODEX_BIN")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "codex".to_owned());
+        consume_codex_rate_limit_reset_credit_via_app_server(
+            &command,
+            &account_home,
+            &idempotency_key,
+            credit_id.as_deref(),
+            std::time::Duration::from_secs(15),
+        )
+        .await
     }
     pub async fn rename(
         &self,
@@ -892,11 +1077,25 @@ mod private_storage {
     fn name(value: &str) -> CString {
         CString::new(value).expect("constant basename")
     }
+    fn ancestor_mode_unsafe(m: &std::fs::Metadata, uid: u32) -> bool {
+        // SAFETY: getegid has no preconditions.
+        let gid = unsafe { libc::getegid() };
+        if m.uid() == uid && m.gid() == gid {
+            m.mode() & 0o002 != 0
+        } else {
+            m.mode() & 0o022 != 0
+        }
+    }
     fn trusted(dir: &File, private: bool) -> Result<(), String> {
         let m = dir.metadata().map_err(|_| ERROR)?;
         // SAFETY: geteuid has no preconditions.
         let uid = unsafe { libc::geteuid() };
-        if !m.is_dir() || (m.uid() != uid && (private || m.uid() != 0)) || m.mode() & 0o022 != 0 {
+        let unsafe_mode = if private {
+            m.mode() & 0o022 != 0
+        } else {
+            ancestor_mode_unsafe(&m, uid)
+        };
+        if !m.is_dir() || (m.uid() != uid && (private || m.uid() != 0)) || unsafe_mode {
             return Err(ERROR.into());
         }
         if private {
@@ -1022,9 +1221,12 @@ mod private_storage {
                 // Verification must not mutate permissions. Parent changes fail closed.
                 let uid = unsafe { libc::geteuid() };
                 let private = index + 1 >= self.private_from;
-                if (actual.uid() != uid && (private || actual.uid() != 0))
-                    || actual.mode() & if private { 0o077 } else { 0o022 } != 0
-                {
+                let unsafe_mode = if private {
+                    actual.mode() & 0o077 != 0
+                } else {
+                    ancestor_mode_unsafe(&actual, uid)
+                };
+                if (actual.uid() != uid && (private || actual.uid() != 0)) || unsafe_mode {
                     return Err(ERROR.into());
                 }
             }

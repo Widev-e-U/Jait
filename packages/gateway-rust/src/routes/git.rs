@@ -439,13 +439,76 @@ pub(crate) fn pull_request_port(
         MergeMethod, PullRequestOperation, PullRequestRequest, ReviewEvent,
     };
     use crate::runtime::git_network::{
-        PR_COMMENT_OPERATION, PR_EDIT_OPERATION, PR_MERGE_OPERATION, PR_READ_OPERATION,
-        PR_REVIEW_OPERATION,
+        PR_COMMENT_OPERATION, PR_CONFLICT_OPERATION, PR_EDIT_OPERATION, PR_MERGE_OPERATION,
+        PR_READ_OPERATION, PR_REVIEW_OPERATION,
     };
     use crate::services::github_pull_requests::{
-        self as forge, GitHubPullRequestService, ListState,
+        self as forge, ConflictEffect, ConflictEffectKind, ConflictError, ConflictWorkspaceLease,
+        GitHubPullRequestService, ListState,
     };
-    use std::sync::Arc;
+    use std::{
+        path::{Path, PathBuf},
+        sync::Arc,
+    };
+
+    struct DisposableConflictLease {
+        owner: String,
+        root: PathBuf,
+    }
+    impl DisposableConflictLease {
+        fn create(base_root: &Path, owner: String) -> Result<Self, String> {
+            let parent = base_root.join("conflict-workspaces");
+            std::fs::create_dir_all(&parent).map_err(|e| e.to_string())?;
+            let root = parent.join(crate::db::identifiers::uuidv7().to_string());
+            std::fs::create_dir(&root).map_err(|e| e.to_string())?;
+            Ok(Self { owner, root })
+        }
+    }
+    impl Drop for DisposableConflictLease {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+    impl ConflictWorkspaceLease for DisposableConflictLease {
+        fn owner(&self) -> &str {
+            &self.owner
+        }
+        fn root(&self) -> &Path {
+            &self.root
+        }
+        fn approve<'a>(
+            &'a mut self,
+            effect: ConflictEffect,
+            cancel: crate::execution::process_runner::ProcessCancellation,
+        ) -> futures_util::future::BoxFuture<'a, crate::services::git_forge::ForgeResult<()>>
+        {
+            Box::pin(async move {
+                use crate::services::git_forge::ForgeError;
+                if cancel.is_cancelled() {
+                    return Err(ForgeError::Cancelled);
+                }
+                if effect.owner != self.owner || effect.root != self.root {
+                    return Err(ForgeError::Denied);
+                }
+                if matches!(
+                    effect.kind,
+                    ConflictEffectKind::Fetch | ConflictEffectKind::Push
+                ) {
+                    let ok = effect
+                        .destination
+                        .as_deref()
+                        .and_then(|url| url::Url::parse(url).ok())
+                        .is_some_and(|url| {
+                            url.scheme() == "https" && url.host_str() == Some("github.com")
+                        });
+                    if !ok {
+                        return Err(ForgeError::Denied);
+                    }
+                }
+                Ok(())
+            })
+        }
+    }
 
     Arc::new(move |request: PullRequestRequest, cancel| {
         let state = state.clone();
@@ -475,9 +538,7 @@ pub(crate) fn pull_request_port(
                     PR_EDIT_OPERATION
                 }
                 PullRequestOperation::Merge { .. } => PR_MERGE_OPERATION,
-                PullRequestOperation::ResolveConflicts { .. } => {
-                    return Err("Pull request operation is unavailable".into());
-                }
+                PullRequestOperation::ResolveConflicts { .. } => PR_CONFLICT_OPERATION,
             };
             execution::pull_request_scope(
                 &state,
@@ -495,10 +556,13 @@ pub(crate) fn pull_request_port(
                         } else {
                             "Connect GitHub before changing pull requests"
                         })?;
-                    let service = GitHubPullRequestService::new(
+                    let forge_session = if scope == PR_CONFLICT_OPERATION {
+                        execution::forge_conflict_session(target, token)
+                    } else {
                         execution::forge_auth_session(target, token)
-                            .map_err(|error| error.to_string())?,
-                    );
+                    }
+                    .map_err(|error| error.to_string())?;
+                    let service = GitHubPullRequestService::new(forge_session);
                     state
                         .authorize_network(scope, vec![repository_target])
                         .await
@@ -568,8 +632,55 @@ pub(crate) fn pull_request_port(
                                 .await
                                 .map(|()| Value::Null)
                         }
-                        PullRequestOperation::ResolveConflicts { .. } => {
-                            return Err("Pull request operation is unavailable".into());
+                        PullRequestOperation::ResolveConflicts { number, resolution } => {
+                            let (_, session_root, _, _) = service
+                                .session()
+                                .conflict_context()
+                                .map_err(|e| e.to_string())?;
+                            let mut lease =
+                                DisposableConflictLease::create(&session_root, owner.clone())?;
+                            let choices = resolution.map(|map| {
+                                map.into_iter()
+                                    .map(|(path, side)| {
+                                        let mapped = match side {
+                                            crate::routes::pull_requests::ConflictSide::Ours => {
+                                                forge::ConflictSide::Ours
+                                            }
+                                            crate::routes::pull_requests::ConflictSide::Theirs => {
+                                                forge::ConflictSide::Theirs
+                                            }
+                                        };
+                                        (path, mapped)
+                                    })
+                                    .collect()
+                            });
+                            return service
+                                .resolve_conflicts(number, &mut lease, choices.as_ref(), cancel)
+                                .await
+                                .map(forge::ConflictOutcome::into_json)
+                                .map_err(|error| match error {
+                                    ConflictError::Forge(inner) => inner.to_string(),
+                                    ConflictError::NotOpen => {
+                                        "Pull request is not open for conflict resolution".into()
+                                    }
+                                    ConflictError::UnsupportedWorkspace => {
+                                        "Conflict resolution workspace is unavailable".into()
+                                    }
+                                    ConflictError::SnapshotChanged => {
+                                        "Pull request branches changed during conflict resolution"
+                                            .into()
+                                    }
+                                    ConflictError::InvalidStages => {
+                                        "Pull request conflict stages could not be read".into()
+                                    }
+                                    ConflictError::InvalidChoices => {
+                                        "Conflict resolution must select every conflicted file"
+                                            .into()
+                                    }
+                                    ConflictError::PushUncertain => {
+                                        "Conflict resolution push outcome is uncertain".into()
+                                    }
+                                });
                         }
                     };
                     result.map_err(|error| error.to_string())

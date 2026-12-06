@@ -4500,6 +4500,66 @@
           "name": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
         }
       ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/provider-accounts",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1.rs",
+          "name": "provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/provider-accounts/:id",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1.rs",
+          "name": "provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/provider-accounts/:id/opencode-go",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1.rs",
+          "name": "provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/provider-usage/codex/:accountId/reset-credit",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1.rs",
+          "name": "provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/repos/:id/pull-requests/:number/resolve-conflicts",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1.rs",
+          "name": "pull_request_conflict_resolution_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/update/apply",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1.rs",
+          "name": "gateway_update_apply_stages_validates_and_hands_off_to_systemd_through_the_binary"
+        }
+      ]
     }
   ],
   "ws": [

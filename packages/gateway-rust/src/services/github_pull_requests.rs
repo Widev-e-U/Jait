@@ -53,6 +53,9 @@ impl GitHubPullRequestService {
     pub fn new(session: ForgeSession) -> Self {
         Self { session }
     }
+    pub fn session(&self) -> &ForgeSession {
+        &self.session
+    }
     pub fn repository_target(&self) -> String {
         self.session.repository().target()
     }
