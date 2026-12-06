@@ -7,14 +7,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 471,
-  "native-tested": 392,
+  "native-tested": 395,
   "missing": 27,
-  "mounted-fail-closed": 39,
+  "mounted-fail-closed": 36,
   "mounted-incomplete": 13,
-  "nativeRouteReferencePct": 83.2,
-  "nativeTested": 537,
+  "nativeRouteReferencePct": 83.9,
+  "nativeTested": 540,
   "nativeTestedDenominator": 654,
-  "nativeTestedPct": 82.11,
+  "nativeTestedPct": 82.57,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -29,9 +29,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 12,
   "httpRustStatus": {
-    "native-tested": 392,
+    "native-tested": 395,
     "native-untested": 0,
-    "missing": 79
+    "missing": 76
   },
   "wsRustStatus": {
     "native-tested": 123,
@@ -421,9 +421,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/provider-accounts/:id/opencode-go` | missing | mounted-fail-closed |  | routes/providers.ts |
 | POST | `/api/provider-usage/ollama/api-key` | native-tested | native-tested | `tests/binary_providers_routes.rs::ollama_cloud_credentials_are_verified_before_saving_through_the_binary`, `tests/binary_providers_routes.rs::ollama_credentials_require_a_successful_cloud_check_through_the_binary`, `tests/binary_providers_routes.rs::provider_routes_through_the_binary` | routes/providers.ts |
 | POST | `/api/provider-usage/ollama/session` | native-tested | native-tested | `tests/binary_providers_routes.rs::ollama_cloud_credentials_are_verified_before_saving_through_the_binary`, `tests/binary_providers_routes.rs::ollama_credentials_require_a_successful_cloud_check_through_the_binary`, `tests/binary_providers_routes.rs::provider_routes_through_the_binary` | routes/providers.ts |
-| POST | `/api/providers/:id/auth/login` | missing | mounted-fail-closed |  | routes/providers.ts |
-| POST | `/api/providers/:id/auth/login/input` | missing | mounted-fail-closed |  | routes/providers.ts |
-| POST | `/api/providers/:id/auth/logout` | missing | mounted-fail-closed |  | routes/providers.ts |
+| POST | `/api/providers/:id/auth/login` | native-tested | native-tested | `tests/binary_providers_routes.rs::acp_provider_login_and_logout_through_the_binary`, `tests/binary_providers_routes.rs::configured_acp_agent_managed_auth_status_through_the_binary` | routes/providers.ts |
+| POST | `/api/providers/:id/auth/login/input` | native-tested | native-tested | `tests/binary_providers_routes.rs::acp_provider_login_and_logout_through_the_binary` | routes/providers.ts |
+| POST | `/api/providers/:id/auth/logout` | native-tested | native-tested | `tests/binary_providers_routes.rs::acp_provider_login_and_logout_through_the_binary`, `tests/binary_providers_routes.rs::configured_acp_agent_managed_auth_status_through_the_binary` | routes/providers.ts |
 | POST | `/api/providers/:id/update` | missing | mounted-fail-closed |  | routes/providers.ts |
 | POST | `/api/providers/backend/test` | native-tested | native-tested | `tests/binary_providers_routes.rs::backend_probe_reads_each_backend_catalogue_through_the_binary` | routes/providers.ts |
 | POST | `/api/providers/models/reset` | native-tested | native-tested | `tests/binary_providers_routes.rs::builtin_provider_models_and_reset_through_the_binary` | routes/providers.ts |

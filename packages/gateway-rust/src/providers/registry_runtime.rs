@@ -110,6 +110,11 @@ impl ProviderRuntime for RegistryRuntime {
             }
         })
     }
+    fn send_login_input(&self, id: &str, user: &str, code: &str) -> bool {
+        self.registry
+            .get_for_user(id, user)
+            .is_some_and(|provider| provider.forward_login_input(code))
+    }
     fn reset_models(&self, _user: &str) {
         self.fetchers.reset();
     }

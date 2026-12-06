@@ -27,6 +27,10 @@ pub trait ProviderAdapter: Send + Sync {
     fn auth_logout(&self) -> Option<ProviderFuture<'_, AuthResult>> {
         None
     }
+    /// Forwards a device-login code to a running login process; `false` when none waits.
+    fn forward_login_input(&self, _input: &str) -> bool {
+        false
+    }
     fn check_availability(&self) -> BoxFuture<'static, Result<(), String>>;
     /// Models offered by this adapter, without selecting one for the user.
     fn catalogue_models(&self) -> BoxFuture<'static, Result<Vec<Value>, String>> {

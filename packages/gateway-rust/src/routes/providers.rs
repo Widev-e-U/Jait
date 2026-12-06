@@ -383,12 +383,13 @@ pub fn ok_json(payload: Value) -> Response {
 }
 
 /// Keys whose values must never leave the process. `deviceCode` / `userCode`
-/// are user-facing by design (RFC 8628) and stay readable.
+/// are user-facing by design (RFC 8628) and stay readable, as is the
+/// `requiresCodeInput` boolean the login dialog uses to show its code field.
 pub fn is_secret_key(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
     if matches!(
         key.as_str(),
-        "devicecode" | "usercode" | "verificationuri" | "verification_uri"
+        "devicecode" | "usercode" | "verificationuri" | "verification_uri" | "requirescodeinput"
     ) {
         return false;
     }

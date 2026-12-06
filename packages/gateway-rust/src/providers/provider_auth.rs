@@ -413,6 +413,24 @@ impl AuthChild {
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "auth process exited"))
     }
+    /// Non-blocking variant of [`Self::write_input`] for synchronous callers.
+    pub fn try_write_input(&self, input: &[u8]) -> io::Result<()> {
+        if input.len() > 65_536 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "auth input exceeds 64 KiB",
+            ));
+        }
+        self.owner
+            .control
+            .try_send(Control::Input(input.to_vec()))
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "auth process is not accepting input",
+                )
+            })
+    }
     pub async fn wait_for_exit(&self) -> Option<i32> {
         let mut state = self.owner.state.clone();
         loop {
