@@ -4,6 +4,19 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.1.992](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.992) — 2026-12-06
+
+- fix(ci): resolve PR #268 migration, contract, Rust, and Playwright smoke failures — 18e77bdf
+- chore(contract): refresh agent delivery interface inventory — eb4df9d3
+- fix(agents): surface delivery activity and route attributed replies — 4cfbf431
+- docs: document saved-agent delivery concurrency (#253) — d77fb9d0
+- chore(contract): refresh interface manifest — 893f0557
+- docs(tools): clarify MCP credential setup and reload — 607fc99c
+- fix(web): refine chat alignment and notification layout — 46515852
+- fix(chat): apply Full Access to active and queued turns — 22d5f24e
+- fix(mail): require line breaks in composed messages — e9937d55
+- feat: add private secret file writes and update chat controls — f96f5dbd
+
 ## [v0.1.991](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.991) — 2026-12-03
 
 - fix(messenger): reserve room for the mobile recording meter — efc29620
