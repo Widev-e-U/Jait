@@ -80,6 +80,18 @@ mod linux {
             // SAFETY: successful openat2 returns a new descriptor owned by us.
             Ok(unsafe { File::from_raw_fd(fd as i32) })
         }
+        pub fn metadata(&self, path: &Path) -> io::Result<std::fs::Metadata> {
+            if path.as_os_str().is_empty() || path == Path::new(".") {
+                return self.root.metadata();
+            }
+            // O_PATH gets a descriptor without reading or activating a special file. With
+            // O_NOFOLLOW the last component can be a symlink descriptor, so reject it here.
+            let metadata = self.open_file(path, libc::O_PATH, 0)?.metadata()?;
+            if metadata.is_symlink() {
+                return Err(io::Error::from_raw_os_error(libc::ELOOP));
+            }
+            Ok(metadata)
+        }
         pub fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
             let mut data = Vec::new();
             let file = self.open_file(path, libc::O_RDONLY | libc::O_NONBLOCK, 0)?;

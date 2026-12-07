@@ -8,7 +8,7 @@
 //! parent directories, and `terminal.run` runs a command in the session's terminal (see
 //! `chat_terminal`), or as a one-shot in the project root where no terminal runtime is wired; both
 //! wait for approval on the shared `ConsentManager` (served at /api/consent).
-//! `file.list` needs no consent; `file.patch` replaces the first match in an existing file and
+//! `file.list` and `file.stat` need no consent; `file.patch` replaces the first match in an existing file and
 //! waits for approval like `file.write`. Background and sudo commands are refused.
 use super::chat_turn::TurnTool;
 use crate::{
@@ -25,7 +25,7 @@ use crate::{
         core_jait::JaitPort,
         file_tools::{
             FileTool, create_file_list_tool, create_file_patch_tool, create_file_read_tool,
-            create_file_write_tool, metadata,
+            create_file_stat_tool, create_file_write_tool, metadata,
         },
         registry::{ExecutePort, RegistryContext, RegistryResult, ToolRegistry},
         registry_authority::RegistryAuthority,
@@ -117,6 +117,25 @@ fn host_port() -> HostPort<Ctx> {
                     })
                     .await
                     .map_err(|_| HostError::Error("Directory listing failed".into()))?
+                }
+                "stat" => {
+                    let root = ctx.capabilities.execution().project_root.clone();
+                    let path = relative(&root, args["path"].as_str().unwrap_or_default())?;
+                    tokio::task::spawn_blocking(move || {
+                        let stat = || -> std::io::Result<Value> {
+                            let info = crate::security::scoped_file::ScopedFileRoot::open(&root)?
+                                .metadata(&path)?;
+                            let modified = chrono::DateTime::<chrono::Utc>::from(info.modified()?);
+                            Ok(json!({
+                                "size": info.len(),
+                                "isDirectory": info.is_dir(),
+                                "modified": modified.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                            }))
+                        };
+                        stat().map_err(|e| HostError::Error(format!("Cannot stat file: {e}")))
+                    })
+                    .await
+                    .map_err(|_| HostError::Error("File stat failed".into()))?
                 }
                 "patch" => {
                     let root = ctx.capabilities.execution().project_root.clone();
@@ -290,7 +309,10 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
     let patch = metadata("patch")
         .ok_or("file.patch definition missing")?
         .clone();
-    Ok(vec![read, write, terminal, list, patch])
+    let stat = metadata("stat")
+        .ok_or("file.stat definition missing")?
+        .clone();
+    Ok(vec![read, write, terminal, list, patch, stat])
 }
 
 /// Recheck session and project authority after consent, immediately before dispatch.
@@ -403,12 +425,16 @@ pub(crate) fn project_tools_with_terminals(
     let patch_definition = metadata("patch")
         .ok_or("file.patch definition missing")?
         .clone();
+    let stat_definition = metadata("stat")
+        .ok_or("file.stat definition missing")?
+        .clone();
     let mut turn_tools = vec![
         turn_tool(&read_definition, "file.read"),
         turn_tool(&write_definition, "file.write"),
         turn_tool(&terminal_definition, "terminal.run"),
         turn_tool(&list_definition, "file.list"),
         turn_tool(&patch_definition, "file.patch"),
+        turn_tool(&stat_definition, "file.stat"),
     ];
     let question_context = crate::tools::user_ask::AskContext {
         session_id: session_id.to_owned(),
@@ -451,6 +477,10 @@ pub(crate) fn project_tools_with_terminals(
                 registry.register(
                     patch_definition,
                     execute_port(Rc::new(create_file_patch_tool(host_port()))),
+                );
+                registry.register(
+                    stat_definition,
+                    execute_port(Rc::new(create_file_stat_tool(host_port()))),
                 );
                 let terminal = Rc::new(TerminalTools::new(terminal_port(terminals)));
                 registry.register(
@@ -553,6 +583,12 @@ pub(crate) fn project_tools_with_terminals(
                     ConsentLevel::None,
                     Risk::Low,
                     "List a directory inside the project",
+                ),
+                permission(
+                    "file.stat",
+                    ConsentLevel::None,
+                    Risk::Low,
+                    "Get metadata for a path inside the project",
                 ),
                 permission(
                     "file.patch",

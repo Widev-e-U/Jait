@@ -3,9 +3,9 @@
     "httpTotal": 470,
     "native-tested": 470,
     "nativeRouteReferencePct": 100,
-    "nativeTested": 659,
+    "nativeTested": 660,
     "nativeTestedDenominator": 847,
-    "nativeTestedPct": 77.8,
+    "nativeTestedPct": 77.92,
     "wsTotal": 149,
     "wsUpgrades": 6,
     "wsInbound": 46,
@@ -36,11 +36,11 @@
     },
     "toolsTotal": 194,
     "toolRustStatus": {
-      "native-tested": 6,
+      "native-tested": 7,
       "native-untested": 0,
-      "missing": 188
+      "missing": 187
     },
-    "toolsWithUnwiredRustReference": 149,
+    "toolsWithUnwiredRustReference": 148,
     "toolsAbsentInRust": 39
   },
   "http": [
@@ -11520,9 +11520,14 @@
     },
     {
       "name": "file.stat",
-      "status": "rust-reference-unwired",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_tool_policy.rs",
+          "name": "file_stat_returns_metadata_for_allowed_paths_over_http_and_mcp"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "file.write",

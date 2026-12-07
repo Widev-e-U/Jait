@@ -169,6 +169,128 @@ async fn direct_execution_tracks_live_disabled_tool_settings() {
 }
 
 #[tokio::test]
+async fn file_stat_returns_metadata_for_allowed_paths_over_http_and_mcp() {
+    let gateway = Gateway::start();
+    let notes = gateway.directory.join("notes.txt");
+    let time = std::time::UNIX_EPOCH + Duration::from_millis(1_700_000_000_123);
+    std::fs::File::open(&notes)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    let denied_dir = gateway.directory.join(".ssh");
+    std::fs::create_dir(&denied_dir).unwrap();
+    std::fs::write(denied_dir.join("private"), "blocked").unwrap();
+    std::os::unix::fs::symlink(&notes, gateway.directory.join("alias")).unwrap();
+    std::os::unix::fs::symlink(&denied_dir, gateway.directory.join("redirect")).unwrap();
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let registered: Value = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = registered["access_token"].as_str().unwrap();
+    let session: Value = client
+        .post(url("/api/sessions"))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let execute = |path: &str| {
+        client
+            .post(url("/api/tools/execute"))
+            .bearer_auth(token)
+            .json(&json!({
+                "tool":"file.stat", "sessionId":session["id"], "input":{"path":path},
+            }))
+    };
+    let result: Value = execute("notes.txt")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(result["ok"], true, "{result}");
+    let metadata = json!({
+        "path":"notes.txt", "size":20, "isDirectory":false, "modified":"2023-11-14T22:13:20.123Z",
+    });
+    let mut data = result["data"].clone();
+    data.as_object_mut().unwrap().remove("pageLinks");
+    assert_eq!(data, metadata);
+
+    let mcp: Value = client
+        .post(url("/mcp"))
+        .bearer_auth(token)
+        .header("x-jait-session-id", session["id"].as_str().unwrap())
+        .json(&json!({"jsonrpc":"2.0", "id":1, "method":"tools/call",
+            "params":{"name":"file_stat", "arguments":{"path":"notes.txt"}}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(mcp["result"]["isError"], false, "{mcp}");
+    let mcp_result: Value =
+        serde_json::from_str(mcp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(mcp_result["data"], result["data"]);
+
+    let root: Value = execute(".")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(root["ok"], true, "{root}");
+    assert_eq!(root["data"]["isDirectory"], true);
+
+    for path in [
+        ".ssh/private",
+        "../outside",
+        "alias",
+        "redirect/private",
+        "missing",
+    ] {
+        let result: Value = execute(path)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(result["ok"], false, "{path}: {result}");
+        assert!(result["data"]["size"].is_null(), "{path}: {result}");
+        assert!(result["data"]["modified"].is_null(), "{path}: {result}");
+    }
+}
+
+#[tokio::test]
 async fn direct_file_patch_replaces_first_match_after_owner_approval() {
     let gateway = Gateway::start();
     let notes = gateway.directory.join("notes.txt");
@@ -749,6 +871,7 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "file.list",
             "file.patch",
             "file.read",
+            "file.stat",
             "file.write",
             "terminal.run"
         ],
