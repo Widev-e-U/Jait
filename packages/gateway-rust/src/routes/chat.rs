@@ -2671,7 +2671,9 @@ async fn session_approve(
             .map(|request| request.id);
         if let Some(pending_id) = pending_id {
             let claim = claim.clone();
-            let approved = value["approved"].as_bool() != Some(false);
+            let Some(approved) = value["approved"].as_bool() else {
+                return validation("approved must be a boolean");
+            };
             let reason = (!approved).then(|| "User rejected".to_owned());
             match tokio::task::spawn_blocking(move || claim(&user.id, &pending_id, approved, reason))
                 .await
