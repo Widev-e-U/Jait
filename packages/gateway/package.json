@@ -24,7 +24,6 @@
     "embed-shell-integration": "node scripts/embed-shell-integration.mjs",
     "dev": "bun run --filter @jait/web build && bun --watch src/index.ts",
     "start": "node ./bin/jait.mjs",
-    "postinstall": "node ./bin/install-runtime.mjs",
     "typecheck": "tsc --noEmit"
   },
   "keywords": [
