@@ -17,10 +17,11 @@ test('inventory does not turn path references into tested parity claims', () => 
   const summary = JSON.parse(execFileSync(process.execPath, [join(here, 'api-inventory.mjs')], { encoding: 'utf8' }));
   const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   assert.deepEqual(inventory.summary, summary, 'regenerate the checked-in inventory');
-  assert.equal(summary.nativeTested, [...inventory.http, ...inventory.ws, ...inventory.services].filter((entry) => entry.status === 'native-tested').length);
-  assert.equal(summary.nativeTestedDenominator, inventory.http.length + inventory.ws.length + inventory.services.length);
+  const counted = [...inventory.http, ...inventory.ws, ...inventory.services, ...inventory.tools];
+  assert.equal(summary.nativeTested, counted.filter((entry) => entry.status === 'native-tested').length);
+  assert.equal(summary.nativeTestedDenominator, counted.length);
   assert.equal(summary.nativeTestedPct, +(100 * summary.nativeTested / summary.nativeTestedDenominator).toFixed(2));
-  assert.ok([...inventory.http, ...inventory.ws, ...inventory.services].every((entry) => Array.isArray(entry.binaryTests)));
+  assert.ok(counted.every((entry) => Array.isArray(entry.binaryTests)));
   assert.ok(inventory.http.every((route) => route.status === 'native-tested' && route.binaryTests.length > 0));
   for (const prefix of ['/api/git', '/api/project']) {
     assert.ok(!inventory.http.some((route) => route.clientOnly && route.path === prefix), `wildcard prefix ${prefix}`);
@@ -28,8 +29,18 @@ test('inventory does not turn path references into tested parity claims', () => 
   assert.ok(inventory.http.filter((route) => route.status === 'native-tested').every((route) => route.binaryTests.length > 0));
   assert.ok(inventory.http.every((route) => route.status !== 'mounted-fail-closed'));
   assert.equal(inventory.http.find((route) => route.method === 'GET' && route.path === '/api/environment/snapshot')?.status, 'native-tested');
-  assert.equal(summary.nativeTested, summary.nativeTestedDenominator);
-  assert.equal(summary.nativeTestedPct, 100);
+  // Routes, WS messages and services are all mapped; agent tools are counted too, and only a tool the
+  // production chat registry composes can be native. An unwired Rust module or no Rust code is missing.
+  for (const items of [inventory.http, inventory.ws, inventory.services]) {
+    assert.ok(items.every((entry) => entry.rustStatus === 'native-tested'));
+  }
+  assert.equal(inventory.tools.length, summary.toolsTotal);
+  assert.ok(inventory.tools.length >= 190, 'the Node tool snapshot lists the full registry');
+  for (const tool of inventory.tools) {
+    assert.ok(['native-tested', 'native-untested', 'rust-reference-unwired', 'absent'].includes(tool.status), tool.name);
+    assert.equal(tool.rustStatus === 'missing', ['rust-reference-unwired', 'absent'].includes(tool.status), tool.name);
+    if (tool.status === 'native-tested') assert.ok(tool.binaryTests.length > 0, tool.name);
+  }
   const chatCandidate = inventory.clientCandidates.find((candidate) => candidate.path === '/api/chat');
   assert.ok(chatCandidate?.serverPathReference);
   assert.ok(chatCandidate.files.includes('packages/api-client/src/client.ts'));
@@ -158,6 +169,26 @@ test('directional WebSocket mappings are counted separately', () => {
   assert.equal(ws[1].status, 'native-tested');
 });
 
+
+test('counts agent tools and refuses evidence for tools the runtime does not compose', () => {
+  const mapping = { name: 'file.read', tests: [{ file: 'tests/tools.rs', name: 'reads_a_file' }] };
+  const run = (tools, records) => applyBinaryEvidence(
+    [], [], [], { version: 1, http: [], ws: [], services: [], tools: records },
+    () => '#[tokio::test]\nasync fn reads_a_file() {}', tools,
+  );
+  const tools = () => [
+    { name: 'file.read', status: 'native-untested' },
+    { name: 'browser.click', status: 'rust-reference-unwired' },
+    { name: 'email_draft', status: 'absent' },
+  ];
+  assert.throws(() => run(tools(), [{ ...mapping, name: 'browser.click' }]), /non-native/);
+  assert.throws(() => run(tools(), [{ ...mapping, name: 'email_draft' }]), /non-native/);
+  assert.deepEqual(run(tools(), []), { tested: 0, total: 3, nativeTestedPct: 0 });
+  const mapped = tools();
+  assert.deepEqual(run(mapped, [mapping]), { tested: 1, total: 3, nativeTestedPct: 33.33 });
+  assert.equal(mapped[0].status, 'native-tested');
+  assert.throws(() => applyBinaryEvidence([], [], [], { version: 1, http: [], ws: [], services: [], tools: {} }, () => '', []), /Invalid/);
+});
 
 test('counts only mounted services with valid production-binary evidence', () => {
   const mapping = { name: 'scheduler', tests: [{ file: 'tests/jobs.rs', name: 'runs_a_due_job' }] };

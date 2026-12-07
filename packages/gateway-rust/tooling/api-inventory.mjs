@@ -598,8 +598,26 @@ const services = background.services.map((service) => {
     status: rustFile ? 'native-untested' : 'missing',
   };
 });
+// Agent tools. docs/node-tools.json is the name list that the Node createToolRegistry registers with every
+// optional dependency present (tooling/node-tool-names.mjs --write, run under bun). A tool counts as composed only
+// when the production chat registry in runtime/chat_tools.rs registers it outside its test modules.
+// The HTTP and MCP catalogues use the project-tool subset. References to unwired tools count as missing.
+const nodeTools = JSON.parse(readFileSync(join(here, '..', 'docs', 'node-tools.json'), 'utf8'));
+const chatToolsSource = readFileSync(join(rustSrc, 'runtime', 'chat_tools.rs'), 'utf8').split('#[cfg(test)]')[0];
+const composedTools = new Set([...chatToolsSource.matchAll(/turn_tool\([^;]*?,\s*"([a-z][\w.]*)"\s*\)/g)].map((m) => m[1]));
+const unknownComposed = [...composedTools].filter((name) => !nodeTools.includes(name));
+if (unknownComposed.length) throw new Error(`composed tools missing from docs/node-tools.json: ${unknownComposed.join(', ')}`);
+const rustToolText = walk(rustSrc, ['.rs', '.json']).map((file) => readFileSync(file, 'utf8')).join('\n');
+const tools = nodeTools.map((name) => {
+  const composed = composedTools.has(name);
+  const rustReference = rustToolText.includes(`"${name}"`);
+  return {
+    name,
+    status: composed ? 'native-untested' : rustReference ? 'rust-reference-unwired' : 'absent',
+  };
+});
 const manifest = JSON.parse(readFileSync(join(here, 'binary-test-evidence.json'), 'utf8'));
-const evidence = applyBinaryEvidence(entries, wsEntries, services, manifest, (file) => readFileSync(join(here, '..', file), 'utf8'));
+const evidence = applyBinaryEvidence(entries, wsEntries, services, manifest, (file) => readFileSync(join(here, '..', file), 'utf8'), tools);
 // A fail-closed WS control must never count as native, even if a manifest entry names a test for it.
 const mappedFailClosed = wsEntries.filter((w) => WS_FAIL_CLOSED.has(`${w.direction} ${w.type}`) && w.status === 'native-tested');
 if (mappedFailClosed.length) throw new Error(`fail-closed WS controls cannot be native-tested: ${mappedFailClosed.map((w) => w.type).join(', ')}`);
@@ -610,6 +628,7 @@ const threeWay = (status) => (status === 'native-tested' || status === 'native-u
 for (const e of entries) e.rustStatus = threeWay(e.status);
 for (const w of wsEntries) w.rustStatus = threeWay(w.status);
 for (const service of services) service.rustStatus = threeWay(service.status);
+for (const tool of tools) tool.rustStatus = threeWay(tool.status);
 
 const summary = {
   httpTotal: entries.length,
@@ -640,7 +659,11 @@ summary.backgroundServicesMissing = services.filter((s) => s.rustStatus === 'mis
 summary.httpRustStatus = rustStatusCounts(entries);
 summary.wsRustStatus = rustStatusCounts(wsEntries);
 summary.serviceRustStatus = rustStatusCounts(services);
-const result = { summary, http: entries, ws: wsEntries, services, reviewedTimers, clientCandidates, clientRequestReviews: clientRequests, rustOnly: extraRust };
+summary.toolsTotal = tools.length;
+summary.toolRustStatus = rustStatusCounts(tools);
+summary.toolsWithUnwiredRustReference = tools.filter((t) => t.status === 'rust-reference-unwired').length;
+summary.toolsAbsentInRust = tools.filter((t) => t.status === 'absent').length;
+const result = { summary, http: entries, ws: wsEntries, services, tools, reviewedTimers, clientCandidates, clientRequestReviews: clientRequests, rustOnly: extraRust };
 const json = JSON.stringify(result, null, 2) + '\n';
 console.log(JSON.stringify(summary, null, 2));
 
@@ -653,7 +676,7 @@ if (write || check) {
     '',
     'rustStatus is the parity value: native-tested (a reviewed black-box test is mapped and exists), native-untested (a Rust router or handler reference exists but no mapped test), or missing (no verified native implementation: unmounted, fail-closed, incomplete, or absent). Detail keeps the source status. Mounted-incomplete routes serve a subset but lack production collaborators; mounted-fail-closed routes refuse the unavailable effect. Neither counts as native.',
     '',
-    'HTTP routes are read with the TypeScript compiler API from every Node gateway source (tooling/routes-inventory.mjs). Every route call and registration must be listed in its reviewed tables, so an unlisted one fails generation; prefixes come from register calls and mounts, and a computed path must expand from literal evidence in its file. Background services are read the same way (tooling/services-inventory.mjs). Rust routes are still a lexical scan of axum .route calls, so a Rust status is a lead until the composed binary serves the route and a mapped black-box test covers it. Client paths are lexical; every request call whose path is not literal /api text in the web, CLI, desktop and API-client sources is reviewed in tooling/client-inventory.mjs. TypeScript WebSocket messages are read with the TypeScript compiler API (tooling/ws-inventory.mjs), including reviewed client frame builders, forwarded event switches and the API client event union. nativeTestedPct counts the HTTP routes, WS messages, WS upgrades and services mapped in tooling/binary-test-evidence.json, divided by all HTTP, WS and service entries. The manifest requires manually reviewed tests that exercise the production binary over HTTP or WS and have passed; a source path match alone never counts. A mapped test is limited evidence, not full behavioral parity or proof that it still passes on the current snapshot.',
+    'HTTP routes are read with the TypeScript compiler API from every Node gateway source (tooling/routes-inventory.mjs). Every route call and registration must be listed in its reviewed tables, so an unlisted one fails generation; prefixes come from register calls and mounts, and a computed path must expand from literal evidence in its file. Background services are read the same way (tooling/services-inventory.mjs). Rust routes are still a lexical scan of axum .route calls, so a Rust status is a lead until the composed binary serves the route and a mapped black-box test covers it. Client paths are lexical; every request call whose path is not literal /api text in the web, CLI, desktop and API-client sources is reviewed in tooling/client-inventory.mjs. TypeScript WebSocket messages are read with the TypeScript compiler API (tooling/ws-inventory.mjs), including reviewed client frame builders, forwarded event switches and the API client event union. nativeTestedPct counts the HTTP routes, WS messages, WS upgrades, services and agent tools mapped in tooling/binary-test-evidence.json, divided by all HTTP, WS, service and tool entries. The manifest requires manually reviewed tests that exercise the production binary over HTTP or WS and have passed; a source path match alone never counts. A mapped test is limited evidence, not full behavioral parity or proof that it still passes on the current snapshot.',
     '',
     '```json',
     JSON.stringify(summary, null, 2),
@@ -670,6 +693,14 @@ if (write || check) {
     'The background scan in tooling/services-inventory.mjs reviews composition and readiness starts, delegated listeners and connectors, intervals, self re-arming timers, and loops that are infinite or check for cancellation or closure. Per-request and per-tool sites appear under reviewed timers and loops. Reviewed Rust composition points establish that a service runs. A mapped test must observe the service in the production binary. Keyword hints carry no coverage credit.',
     '',
     ...services.map((s) => `- \`${s.name}\` (${s.kind}) — ${s.rustStatus}; Rust keyword hint ${s.rustKeywordHint ? 'present' : 'absent'}; Node: ${s.nodeSites.join(', ')}${s.rustFile ? `; Rust: ${s.rustFile}` : ''}${s.binaryTests.length ? `; tests: ${s.binaryTests.map((t) => `${t.file}::${t.name}`).join(', ')}` : ''}`),
+    '',
+    '## Agent tools',
+    '',
+    'The Node snapshot records the names createToolRegistry registers with every optional dependency present. Run `bun tooling/node-tool-names.mjs --check` from the Rust gateway package to compare it with the live registry. Rust tools count as native when the production chat registry registers them. The HTTP and MCP catalogues use the project-tool subset. Detail `rust-reference-unwired` means Rust source or embedded metadata names the tool (possibly only in catalog JSON) but nothing composes it; `absent` means no Rust source names it. Both count as missing. native-tested needs a mapped binary test that executes the tool.',
+    '',
+    '| Tool | Rust status | Detail | Binary tests |',
+    '|---|---|---|---|',
+    ...tools.map((t) => `| \`${t.name}\` | ${t.rustStatus} | ${t.status} | ${t.binaryTests.map((x) => `\`${x.file}::${x.name}\``).join(', ')} |`),
     '',
     '## Reviewed timers and loops (not services)',
     '',

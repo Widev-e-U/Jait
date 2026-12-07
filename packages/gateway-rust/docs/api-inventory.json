@@ -3,9 +3,9 @@
     "httpTotal": 470,
     "native-tested": 470,
     "nativeRouteReferencePct": 100,
-    "nativeTested": 653,
-    "nativeTestedDenominator": 653,
-    "nativeTestedPct": 100,
+    "nativeTested": 658,
+    "nativeTestedDenominator": 847,
+    "nativeTestedPct": 77.69,
     "wsTotal": 149,
     "wsUpgrades": 6,
     "wsInbound": 46,
@@ -33,7 +33,15 @@
       "native-tested": 34,
       "native-untested": 0,
       "missing": 0
-    }
+    },
+    "toolsTotal": 194,
+    "toolRustStatus": {
+      "native-tested": 5,
+      "native-untested": 1,
+      "missing": 188
+    },
+    "toolsWithUnwiredRustReference": 149,
+    "toolsAbsentInRust": 39
   },
   "http": [
     {
@@ -10946,6 +10954,1197 @@
         }
       ],
       "rustStatus": "native-tested"
+    }
+  ],
+  "tools": [
+    {
+      "name": "agent",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "agent.github",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "agent.github.token",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "agent.message",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "agent.profiles",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "agent.profiles.inspect",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "agent.spawn",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "architecture.generate",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.check",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.click",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.close",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.eval",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.extract",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.handoff",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.logs",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.navigate",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.network",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.observe",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.open",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.record",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.restart",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.sandbox.start",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.screenshot",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.scroll",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.select",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.snapshot",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.task",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.type",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.wait",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.workflow.cancel",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.workflow.get",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.workflow.list",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.workflow.run",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.workflow.runs",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "browser.workflow.save",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "calendar_events",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "calendar_list",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "chat.attachment.list",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "chat.attachment.read",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "chat.attachment.save",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "chat.control",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "chat.traces",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "codegraph.index",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "codegraph.path",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "codegraph.prepare_graphrag",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "codegraph.query",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "codegraph.status",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "computer.act",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "computer.observe",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "computer.session",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "computer.targets",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "context.read",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "cron.add",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "cron.list",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "cron.remove",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "cron.update",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "decision.evaluate",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "diagram.render",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "edit",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_accounts",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_attachment_save",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_attachments",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_conversation_draft",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_delete",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_draft",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_draft_attachment_add",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_draft_attachment_remove",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_draft_send",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_draft_update",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_folder_copy",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_folder_create",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_folder_delete",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_folder_move",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_folder_rename",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_folders",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_list",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_message_state",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_message_transfer",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_message_transfer_many",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_read",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_rule_create",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_rule_delete",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_rule_update",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_rules",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_send",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_tag",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "email_view",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "execute",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "file.list",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "ws_session_closed_message_delta_and_tool_call_stream_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "name": "file.patch",
+      "status": "native-untested",
+      "binaryTests": [],
+      "rustStatus": "native-untested"
+    },
+    {
+      "name": "file.read",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_tool_policy.rs",
+          "name": "direct_execution_tracks_live_disabled_tool_settings"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "name": "file.stat",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "file.write",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "thread_file_tools_create_files_and_refuse_secret_paths_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "name": "gateway.redeploy",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "gateway.status",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "homeassistant.assist",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "homeassistant.call_service",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "homeassistant.services",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "homeassistant.states",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "image.view",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "jait",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "jait.catalog",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "jait.link",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "jait.terminal",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "jait.todos",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "linux.desktop.sandbox.start",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "linux.desktop.sandbox.stop",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "loop.check",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "loop.goal",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "loop.resume",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "loop.status",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "maintenance.run",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "memory.forget",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "memory.hygiene",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "memory.list",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "memory.review_chats",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "memory.save",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "memory.search",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "memory.update",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "mobile.alarm.schedule",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "network.scan",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "os.click",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "os.exec",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "os.install",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "os.keyboard",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "os.mouse",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "os.query",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "os.sandbox.list",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "os.screenshot",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "os.scroll",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "os.tool",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "os.type",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "os_tool",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "project.assign_repository",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "project.chat.create",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "project.create",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "project.editor.open",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "project.message",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "project.move",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "project.transfer",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "read",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "screen.capture",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "screen.record",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "screen.share",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "screenshot.capture",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "search",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.assessments.cancel",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.assessments.get",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.assessments.list",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.assets.discover",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.baseline.compare",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.engines.status",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.findings.explain",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.findings.list",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.host.audit",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.http.check",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.https.check",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.monitor.schedule",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.monitor.tick",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.remediation.plan",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.report.export",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.results.show",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.scope.create",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.scope.get",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.services.nmap",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.services.scan",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.software.scan",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.ssh.check",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.telemetry.ingest",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.tls.check",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.verification.run",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "security.web.scan",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "session.search",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "session.sql",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "settings.get",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "settings.update",
+      "status": "absent",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "ssh.run",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "surfaces.list",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "surfaces.start",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "surfaces.stop",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "terminal.execution",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "terminal.run",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "chat_terminal_run_uses_a_session_terminal_and_announces_executions_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "name": "terminal.stream",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "thread.control",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "todo",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "tools.list",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "tools.search",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "user.ask",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "user_question_frames_are_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "name": "voice.speak",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "web",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "web.fetch",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "web.search",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "windows.sandbox.start",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "windows.sandbox.stop",
+      "status": "rust-reference-unwired",
+      "binaryTests": [],
+      "rustStatus": "missing"
     }
   ],
   "reviewedTimers": [

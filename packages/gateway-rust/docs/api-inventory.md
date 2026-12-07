@@ -2,16 +2,16 @@
 
 rustStatus is the parity value: native-tested (a reviewed black-box test is mapped and exists), native-untested (a Rust router or handler reference exists but no mapped test), or missing (no verified native implementation: unmounted, fail-closed, incomplete, or absent). Detail keeps the source status. Mounted-incomplete routes serve a subset but lack production collaborators; mounted-fail-closed routes refuse the unavailable effect. Neither counts as native.
 
-HTTP routes are read with the TypeScript compiler API from every Node gateway source (tooling/routes-inventory.mjs). Every route call and registration must be listed in its reviewed tables, so an unlisted one fails generation; prefixes come from register calls and mounts, and a computed path must expand from literal evidence in its file. Background services are read the same way (tooling/services-inventory.mjs). Rust routes are still a lexical scan of axum .route calls, so a Rust status is a lead until the composed binary serves the route and a mapped black-box test covers it. Client paths are lexical; every request call whose path is not literal /api text in the web, CLI, desktop and API-client sources is reviewed in tooling/client-inventory.mjs. TypeScript WebSocket messages are read with the TypeScript compiler API (tooling/ws-inventory.mjs), including reviewed client frame builders, forwarded event switches and the API client event union. nativeTestedPct counts the HTTP routes, WS messages, WS upgrades and services mapped in tooling/binary-test-evidence.json, divided by all HTTP, WS and service entries. The manifest requires manually reviewed tests that exercise the production binary over HTTP or WS and have passed; a source path match alone never counts. A mapped test is limited evidence, not full behavioral parity or proof that it still passes on the current snapshot.
+HTTP routes are read with the TypeScript compiler API from every Node gateway source (tooling/routes-inventory.mjs). Every route call and registration must be listed in its reviewed tables, so an unlisted one fails generation; prefixes come from register calls and mounts, and a computed path must expand from literal evidence in its file. Background services are read the same way (tooling/services-inventory.mjs). Rust routes are still a lexical scan of axum .route calls, so a Rust status is a lead until the composed binary serves the route and a mapped black-box test covers it. Client paths are lexical; every request call whose path is not literal /api text in the web, CLI, desktop and API-client sources is reviewed in tooling/client-inventory.mjs. TypeScript WebSocket messages are read with the TypeScript compiler API (tooling/ws-inventory.mjs), including reviewed client frame builders, forwarded event switches and the API client event union. nativeTestedPct counts the HTTP routes, WS messages, WS upgrades, services and agent tools mapped in tooling/binary-test-evidence.json, divided by all HTTP, WS, service and tool entries. The manifest requires manually reviewed tests that exercise the production binary over HTTP or WS and have passed; a source path match alone never counts. A mapped test is limited evidence, not full behavioral parity or proof that it still passes on the current snapshot.
 
 ```json
 {
   "httpTotal": 470,
   "native-tested": 470,
   "nativeRouteReferencePct": 100,
-  "nativeTested": 653,
-  "nativeTestedDenominator": 653,
-  "nativeTestedPct": 100,
+  "nativeTested": 658,
+  "nativeTestedDenominator": 847,
+  "nativeTestedPct": 77.69,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -39,7 +39,15 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "native-tested": 34,
     "native-untested": 0,
     "missing": 0
-  }
+  },
+  "toolsTotal": 194,
+  "toolRustStatus": {
+    "native-tested": 5,
+    "native-untested": 1,
+    "missing": 188
+  },
+  "toolsWithUnwiredRustReference": 149,
+  "toolsAbsentInRust": 39
 }
 ```
 
@@ -556,6 +564,207 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `browserSandboxBootCleanup` (boot-task) — native-tested; Rust keyword hint absent; Node: index.ts:1619 browserSandboxManager.cleanupBrowserSandboxes; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `teamsWebhookListener` (service) — native-tested; Rust keyword hint present; Node: channels/msteams/connector.ts:371 server.listen; Rust: runtime/channels_host.rs; tests: tests/binary_coverage_100_batch4.rs::msteams_webhook_listener_and_whatsapp_connection_through_the_binary
 - `whatsappConnection` (service) — native-tested; Rust keyword hint present; Node: channels/whatsapp/connector.ts:169 this.buildSocket; Rust: runtime/channels_host.rs; tests: tests/binary_coverage_100_batch4.rs::msteams_webhook_listener_and_whatsapp_connection_through_the_binary
+
+## Agent tools
+
+The Node snapshot records the names createToolRegistry registers with every optional dependency present. Run `bun tooling/node-tool-names.mjs --check` from the Rust gateway package to compare it with the live registry. Rust tools count as native when the production chat registry registers them. The HTTP and MCP catalogues use the project-tool subset. Detail `rust-reference-unwired` means Rust source or embedded metadata names the tool (possibly only in catalog JSON) but nothing composes it; `absent` means no Rust source names it. Both count as missing. native-tested needs a mapped binary test that executes the tool.
+
+| Tool | Rust status | Detail | Binary tests |
+|---|---|---|---|
+| `agent` | missing | rust-reference-unwired |  |
+| `agent.github` | missing | rust-reference-unwired |  |
+| `agent.github.token` | missing | rust-reference-unwired |  |
+| `agent.message` | missing | rust-reference-unwired |  |
+| `agent.profiles` | missing | rust-reference-unwired |  |
+| `agent.profiles.inspect` | missing | rust-reference-unwired |  |
+| `agent.spawn` | missing | rust-reference-unwired |  |
+| `architecture.generate` | missing | rust-reference-unwired |  |
+| `browser.check` | missing | absent |  |
+| `browser.click` | missing | rust-reference-unwired |  |
+| `browser.close` | missing | rust-reference-unwired |  |
+| `browser.eval` | missing | absent |  |
+| `browser.extract` | missing | absent |  |
+| `browser.handoff` | missing | rust-reference-unwired |  |
+| `browser.logs` | missing | rust-reference-unwired |  |
+| `browser.navigate` | missing | rust-reference-unwired |  |
+| `browser.network` | missing | absent |  |
+| `browser.observe` | missing | absent |  |
+| `browser.open` | missing | rust-reference-unwired |  |
+| `browser.record` | missing | rust-reference-unwired |  |
+| `browser.restart` | missing | rust-reference-unwired |  |
+| `browser.sandbox.start` | missing | rust-reference-unwired |  |
+| `browser.screenshot` | missing | rust-reference-unwired |  |
+| `browser.scroll` | missing | rust-reference-unwired |  |
+| `browser.select` | missing | rust-reference-unwired |  |
+| `browser.snapshot` | missing | rust-reference-unwired |  |
+| `browser.task` | missing | absent |  |
+| `browser.type` | missing | rust-reference-unwired |  |
+| `browser.wait` | missing | rust-reference-unwired |  |
+| `browser.workflow.cancel` | missing | absent |  |
+| `browser.workflow.get` | missing | absent |  |
+| `browser.workflow.list` | missing | absent |  |
+| `browser.workflow.run` | missing | absent |  |
+| `browser.workflow.runs` | missing | absent |  |
+| `browser.workflow.save` | missing | absent |  |
+| `calendar_events` | missing | rust-reference-unwired |  |
+| `calendar_list` | missing | rust-reference-unwired |  |
+| `chat.attachment.list` | missing | absent |  |
+| `chat.attachment.read` | missing | absent |  |
+| `chat.attachment.save` | missing | absent |  |
+| `chat.control` | missing | rust-reference-unwired |  |
+| `chat.traces` | missing | rust-reference-unwired |  |
+| `codegraph.index` | missing | rust-reference-unwired |  |
+| `codegraph.path` | missing | rust-reference-unwired |  |
+| `codegraph.prepare_graphrag` | missing | rust-reference-unwired |  |
+| `codegraph.query` | missing | rust-reference-unwired |  |
+| `codegraph.status` | missing | rust-reference-unwired |  |
+| `computer.act` | missing | rust-reference-unwired |  |
+| `computer.observe` | missing | rust-reference-unwired |  |
+| `computer.session` | missing | rust-reference-unwired |  |
+| `computer.targets` | missing | rust-reference-unwired |  |
+| `context.read` | missing | rust-reference-unwired |  |
+| `cron.add` | missing | rust-reference-unwired |  |
+| `cron.list` | missing | rust-reference-unwired |  |
+| `cron.remove` | missing | rust-reference-unwired |  |
+| `cron.update` | missing | rust-reference-unwired |  |
+| `decision.evaluate` | missing | rust-reference-unwired |  |
+| `diagram.render` | missing | rust-reference-unwired |  |
+| `edit` | missing | rust-reference-unwired |  |
+| `email_accounts` | missing | rust-reference-unwired |  |
+| `email_attachment_save` | missing | absent |  |
+| `email_attachments` | missing | absent |  |
+| `email_conversation_draft` | missing | absent |  |
+| `email_delete` | missing | rust-reference-unwired |  |
+| `email_draft` | missing | absent |  |
+| `email_draft_attachment_add` | missing | absent |  |
+| `email_draft_attachment_remove` | missing | absent |  |
+| `email_draft_send` | missing | absent |  |
+| `email_draft_update` | missing | absent |  |
+| `email_folder_copy` | missing | absent |  |
+| `email_folder_create` | missing | absent |  |
+| `email_folder_delete` | missing | absent |  |
+| `email_folder_move` | missing | absent |  |
+| `email_folder_rename` | missing | absent |  |
+| `email_folders` | missing | absent |  |
+| `email_list` | missing | rust-reference-unwired |  |
+| `email_message_state` | missing | absent |  |
+| `email_message_transfer` | missing | absent |  |
+| `email_message_transfer_many` | missing | absent |  |
+| `email_read` | missing | rust-reference-unwired |  |
+| `email_rule_create` | missing | absent |  |
+| `email_rule_delete` | missing | absent |  |
+| `email_rule_update` | missing | absent |  |
+| `email_rules` | missing | absent |  |
+| `email_send` | missing | rust-reference-unwired |  |
+| `email_tag` | missing | rust-reference-unwired |  |
+| `email_view` | missing | rust-reference-unwired |  |
+| `execute` | missing | rust-reference-unwired |  |
+| `file.list` | native-tested | native-tested | `tests/binary_boot_services.rs::ws_session_closed_message_delta_and_tool_call_stream_through_the_binary` |
+| `file.patch` | native-untested | native-untested |  |
+| `file.read` | native-tested | native-tested | `tests/binary_tool_policy.rs::direct_execution_tracks_live_disabled_tool_settings` |
+| `file.stat` | missing | rust-reference-unwired |  |
+| `file.write` | native-tested | native-tested | `tests/binary_thread_turns.rs::thread_file_tools_create_files_and_refuse_secret_paths_through_the_binary` |
+| `gateway.redeploy` | missing | rust-reference-unwired |  |
+| `gateway.status` | missing | rust-reference-unwired |  |
+| `homeassistant.assist` | missing | absent |  |
+| `homeassistant.call_service` | missing | rust-reference-unwired |  |
+| `homeassistant.services` | missing | rust-reference-unwired |  |
+| `homeassistant.states` | missing | rust-reference-unwired |  |
+| `image.view` | missing | rust-reference-unwired |  |
+| `jait` | missing | rust-reference-unwired |  |
+| `jait.catalog` | missing | rust-reference-unwired |  |
+| `jait.link` | missing | rust-reference-unwired |  |
+| `jait.terminal` | missing | rust-reference-unwired |  |
+| `jait.todos` | missing | rust-reference-unwired |  |
+| `linux.desktop.sandbox.start` | missing | rust-reference-unwired |  |
+| `linux.desktop.sandbox.stop` | missing | rust-reference-unwired |  |
+| `loop.check` | missing | rust-reference-unwired |  |
+| `loop.goal` | missing | rust-reference-unwired |  |
+| `loop.resume` | missing | rust-reference-unwired |  |
+| `loop.status` | missing | rust-reference-unwired |  |
+| `maintenance.run` | missing | rust-reference-unwired |  |
+| `memory.forget` | missing | rust-reference-unwired |  |
+| `memory.hygiene` | missing | rust-reference-unwired |  |
+| `memory.list` | missing | rust-reference-unwired |  |
+| `memory.review_chats` | missing | rust-reference-unwired |  |
+| `memory.save` | missing | rust-reference-unwired |  |
+| `memory.search` | missing | rust-reference-unwired |  |
+| `memory.update` | missing | rust-reference-unwired |  |
+| `mobile.alarm.schedule` | missing | rust-reference-unwired |  |
+| `network.scan` | missing | rust-reference-unwired |  |
+| `os.click` | missing | rust-reference-unwired |  |
+| `os.exec` | missing | rust-reference-unwired |  |
+| `os.install` | missing | rust-reference-unwired |  |
+| `os.keyboard` | missing | rust-reference-unwired |  |
+| `os.mouse` | missing | rust-reference-unwired |  |
+| `os.query` | missing | rust-reference-unwired |  |
+| `os.sandbox.list` | missing | rust-reference-unwired |  |
+| `os.screenshot` | missing | rust-reference-unwired |  |
+| `os.scroll` | missing | rust-reference-unwired |  |
+| `os.tool` | missing | rust-reference-unwired |  |
+| `os.type` | missing | rust-reference-unwired |  |
+| `os_tool` | missing | rust-reference-unwired |  |
+| `project.assign_repository` | missing | rust-reference-unwired |  |
+| `project.chat.create` | missing | rust-reference-unwired |  |
+| `project.create` | missing | rust-reference-unwired |  |
+| `project.editor.open` | missing | rust-reference-unwired |  |
+| `project.message` | missing | rust-reference-unwired |  |
+| `project.move` | missing | rust-reference-unwired |  |
+| `project.transfer` | missing | rust-reference-unwired |  |
+| `read` | missing | rust-reference-unwired |  |
+| `screen.capture` | missing | rust-reference-unwired |  |
+| `screen.record` | missing | rust-reference-unwired |  |
+| `screen.share` | missing | rust-reference-unwired |  |
+| `screenshot.capture` | missing | rust-reference-unwired |  |
+| `search` | missing | rust-reference-unwired |  |
+| `security.assessments.cancel` | missing | rust-reference-unwired |  |
+| `security.assessments.get` | missing | rust-reference-unwired |  |
+| `security.assessments.list` | missing | rust-reference-unwired |  |
+| `security.assets.discover` | missing | rust-reference-unwired |  |
+| `security.baseline.compare` | missing | rust-reference-unwired |  |
+| `security.engines.status` | missing | rust-reference-unwired |  |
+| `security.findings.explain` | missing | rust-reference-unwired |  |
+| `security.findings.list` | missing | rust-reference-unwired |  |
+| `security.host.audit` | missing | rust-reference-unwired |  |
+| `security.http.check` | missing | rust-reference-unwired |  |
+| `security.https.check` | missing | rust-reference-unwired |  |
+| `security.monitor.schedule` | missing | rust-reference-unwired |  |
+| `security.monitor.tick` | missing | rust-reference-unwired |  |
+| `security.remediation.plan` | missing | rust-reference-unwired |  |
+| `security.report.export` | missing | rust-reference-unwired |  |
+| `security.results.show` | missing | rust-reference-unwired |  |
+| `security.scope.create` | missing | rust-reference-unwired |  |
+| `security.scope.get` | missing | rust-reference-unwired |  |
+| `security.services.nmap` | missing | rust-reference-unwired |  |
+| `security.services.scan` | missing | rust-reference-unwired |  |
+| `security.software.scan` | missing | rust-reference-unwired |  |
+| `security.ssh.check` | missing | rust-reference-unwired |  |
+| `security.telemetry.ingest` | missing | rust-reference-unwired |  |
+| `security.tls.check` | missing | rust-reference-unwired |  |
+| `security.verification.run` | missing | rust-reference-unwired |  |
+| `security.web.scan` | missing | rust-reference-unwired |  |
+| `session.search` | missing | rust-reference-unwired |  |
+| `session.sql` | missing | rust-reference-unwired |  |
+| `settings.get` | missing | absent |  |
+| `settings.update` | missing | absent |  |
+| `ssh.run` | missing | rust-reference-unwired |  |
+| `surfaces.list` | missing | rust-reference-unwired |  |
+| `surfaces.start` | missing | rust-reference-unwired |  |
+| `surfaces.stop` | missing | rust-reference-unwired |  |
+| `terminal.execution` | missing | rust-reference-unwired |  |
+| `terminal.run` | native-tested | native-tested | `tests/binary_thread_turns.rs::chat_terminal_run_uses_a_session_terminal_and_announces_executions_through_the_binary` |
+| `terminal.stream` | missing | rust-reference-unwired |  |
+| `thread.control` | missing | rust-reference-unwired |  |
+| `todo` | missing | rust-reference-unwired |  |
+| `tools.list` | missing | rust-reference-unwired |  |
+| `tools.search` | missing | rust-reference-unwired |  |
+| `user.ask` | native-tested | native-tested | `tests/binary_thread_turns.rs::user_question_frames_are_owner_scoped_through_the_binary` |
+| `voice.speak` | missing | rust-reference-unwired |  |
+| `web` | missing | rust-reference-unwired |  |
+| `web.fetch` | missing | rust-reference-unwired |  |
+| `web.search` | missing | rust-reference-unwired |  |
+| `windows.sandbox.start` | missing | rust-reference-unwired |  |
+| `windows.sandbox.stop` | missing | rust-reference-unwired |  |
 
 ## Reviewed timers and loops (not services)
 

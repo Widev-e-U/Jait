@@ -50,7 +50,7 @@ function hasEnabledTest(source, name) {
   return false;
 }
 
-export function applyBinaryEvidence(http, ws, services, manifest, readTest) {
+export function applyBinaryEvidence(http, ws, services, manifest, readTest, tools = []) {
   if (!manifest || manifest.version !== 1 || !Array.isArray(manifest.http) || !Array.isArray(manifest.ws) || !Array.isArray(manifest.services)) {
     throw new Error('Invalid binary-test evidence manifest');
   }
@@ -80,7 +80,12 @@ export function applyBinaryEvidence(http, ws, services, manifest, readTest) {
   assign(http, manifest.http, (entry) => `${entry.method} ${entry.path}`, (entry) => entry.status === 'native-untested');
   assign(ws, manifest.ws, (entry) => `${entry.direction} ${entry.type}`, (entry) => entry.direction !== 'upgrade' || entry.status === 'native-untested');
   assign(services, manifest.services, (entry) => entry.name, (entry) => entry.status === 'native-untested');
-  const total = http.length + ws.length + services.length;
-  const tested = [...http, ...ws, ...services].filter((entry) => entry.status === 'native-tested').length;
+  // Agent tools: only a tool the composed runtime registers can carry evidence. The test must
+  // execute the tool through the production binary (chat turn, thread turn or /api/tools/execute).
+  if (manifest.tools !== undefined && !Array.isArray(manifest.tools)) throw new Error('Invalid binary-test evidence manifest');
+  assign(tools, manifest.tools ?? [], (entry) => entry.name, (entry) => entry.status === 'native-untested');
+  const all = [...http, ...ws, ...services, ...tools];
+  const total = all.length;
+  const tested = all.filter((entry) => entry.status === 'native-tested').length;
   return { tested, total, nativeTestedPct: total ? +(100 * tested / total).toFixed(2) : 0 };
 }

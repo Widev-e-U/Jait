@@ -1,5 +1,12 @@
 {
   "version": 1,
+  "tools": [
+    {"name": "file.read", "tests": [{"file": "tests/binary_tool_policy.rs", "name": "direct_execution_tracks_live_disabled_tool_settings"}]},
+    {"name": "file.write", "tests": [{"file": "tests/binary_thread_turns.rs", "name": "thread_file_tools_create_files_and_refuse_secret_paths_through_the_binary"}]},
+    {"name": "file.list", "tests": [{"file": "tests/binary_boot_services.rs", "name": "ws_session_closed_message_delta_and_tool_call_stream_through_the_binary"}]},
+    {"name": "terminal.run", "tests": [{"file": "tests/binary_thread_turns.rs", "name": "chat_terminal_run_uses_a_session_terminal_and_announces_executions_through_the_binary"}]},
+    {"name": "user.ask", "tests": [{"file": "tests/binary_thread_turns.rs", "name": "user_question_frames_are_owner_scoped_through_the_binary"}]}
+  ],
   "http": [
     {
       "method": "GET",

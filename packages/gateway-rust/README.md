@@ -1,5 +1,50 @@
 # Native Rust gateway
 
+## Current status (2026-12-07)
+
+The TypeScript gateway serves production. `docs/api-inventory.md` tracks Rust replacement parity. The dated work
+log below records earlier checkpoints.
+
+**Running it.** Set `JAIT_RUST_APPLICATION=1` to start the composed application. Without it, the binary serves
+health only. The application also needs an explicit `JAIT_RUST_DB`, `JWT_SECRET` and `JAIT_RUST_PROJECT_ROOT`.
+`JAIT_WEB_DIR` points at a built `apps/web/dist`; there is no default, so `/` returns 404 when it is unset. The bind is
+loopback-only unless `JAIT_RUST_ALLOW_NON_LOOPBACK=1` is set (default off). No dotenv or host state is discovered.
+`tooling/smoke/start.sh` starts the binary on its own, beside a mock OpenAI-compatible model, for browser runs.
+
+**Inventory** (`node tooling/api-inventory.mjs --check`): 658 of 847 entries are native and tested (77.69%).
+
+| Area | Native and tested | Native, untested | Missing |
+|---|---|---|---|
+| HTTP routes | 470 | 0 | 0 |
+| WebSocket messages and upgrades | 149 | 0 | 0 |
+| Background services | 34 | 0 | 0 |
+| Agent tools (Node registry: 194) | 5 | 1 | 188 |
+
+**Agent tools.** Chat and thread turns compose `file.read`, `file.write`, `file.list`, `file.patch`, `terminal.run`,
+and `user.ask`. `/api/tools` and the gateway MCP server use the five project tools. Node registers 194 tools.
+For 149 of the 188 missing tools, Rust source or embedded metadata names the tool, but nothing composes it. Some of
+these have real Rust implementations under `tools/` (for example the security, OS-control, code-graph and
+Home Assistant groups). Others appear only in catalog or chat-mode metadata JSON. The other 39 are not named
+anywhere in Rust: the browser workflow, observe, eval, extract, network and task tools; the email draft, folder, rule and
+attachment tools; the chat-attachment tools; `settings.get`/`settings.update`; and `homeassistant.assist`.
+
+**Browser automation.** Nothing drives a real browser. `surfaces/browser.rs` defines `BrowserDriver`, which only a
+test double implements. `surfaces/playwright_bridge.rs` ports the bridge's line protocol, but nothing calls it.
+ferridriver, the library the user chose, is not a dependency yet. The browser HTTP and WS routes (live view, DevTools
+relay, screenshots) are mounted and tested.
+
+**Web UI against the binary alone** (no Node gateway, `apps/web/dist`, mock model; snapshot `2c1b7cdb` plus the e2e
+fixture fix): `tests/e2e/jobs.spec.ts` 17 passed, 1 skipped (mobile-only). `core-basics`, `manager-pages` and
+`chat-streaming-auth`: 8 of 8 passed.
+
+**native-coverage.json** is the older per-source-component ledger (393 components: 263 verified, 20 implemented,
+82 partial, 28 absent; last updated 2026-11-16). Several `absent` verdicts date from 2026-02-14 and predate later
+work. For example, `ws.ts`, `routes/team-chat.ts` and `routes/update.ts` now have mapped binary tests in the
+inventory. The source-coverage gate currently reports missing review artifacts, changed source hashes, and
+unmapped TypeScript files. The API inventory measures mapped binary test evidence.
+
+**Platforms.** Only Linux is tested. Windows filesystem watching is unavailable. Non-Linux disk cleanup fails closed.
+
 ## Outbound primary link
 
 Set `JAIT_PRIMARY_GATEWAY` to start the link alongside the HTTP gateway. Enable
