@@ -37,7 +37,9 @@ export function CenteredBadgeText({ text, className = '', 'aria-hidden': ariaHid
     void document.fonts?.ready.then(align)
     return () => { active = false; observer.disconnect() }
   }, [text, className])
-  return <span ref={element} aria-hidden={ariaHidden} data-badge-text className={'inline-block whitespace-nowrap leading-none ' + className}>
+  // Canvas text has no tabular numerals, so render proportional digits too:
+  // a tabular "1" sits on a wider advance and would be measured off-centre.
+  return <span ref={element} aria-hidden={ariaHidden} data-badge-text className={'inline-block whitespace-nowrap leading-none normal-nums ' + className}>
     <span>{text}</span><span ref={baseline} aria-hidden="true" data-badge-baseline className="inline-block h-0 w-0 align-baseline" />
   </span>
 }

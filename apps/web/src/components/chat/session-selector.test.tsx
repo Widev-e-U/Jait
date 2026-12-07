@@ -56,8 +56,24 @@ describe('SessionSelector', () => {
     )
     expect(markup).toContain('aria-label="Chat waiting for approval"')
     expect(markup.match(/aria-label="Waiting for approval"/g)).toHaveLength(1)
+    // The approval chat counts as waiting for the user, not as running or unread.
+    expect(markup).toContain('aria-label="Waiting chats: 1"')
     expect(markup).toContain('aria-label="Running chats: 0"')
-    expect(markup).not.toContain('aria-label="Unread chats:')
+    expect(markup).toContain('aria-label="Unread chats: 0"')
+  })
+
+  it('counts chats with a question or a waiting loop as waiting for the user', () => {
+    const project = createProject()
+    project.sessions[1].metadata = JSON.stringify({ loop: {
+      id: 'goal', goal: 'Fix it', criteria: ['Pass'], status: 'waiting', iteration: 1, revision: 2,
+      checkedIteration: 0, summary: '', nextMessage: '', evidence: [], updatedAt: '2026-07-06T00:00:01.000Z',
+    } })
+    const markup = renderToStaticMarkup(
+      <SessionSelector projects={[project]} activeProjectId={null}
+        questionSessionIds={new Set(['session-1'])}
+        onCreateProject={() => {}} onRemoveProject={() => {}} onChangeDirectory={() => {}} />
+    )
+    expect(markup).toContain('aria-label="Waiting chats: 2"')
   })
 
   it('counts only unread replies alongside running and failed chats', () => {

@@ -1041,11 +1041,13 @@ export function SessionSelector({
                     if (!isExpanded && !projects.some((item) => item.id === project.id)) void onLoadProject?.(project.id)
                   }
                   const fullProject = normalizedSearchQuery && onSearch ? projects.find((item) => item.id === project.id) : project
-                  const counts = { running: 0, error: 0, unread: 0 }
+                  const counts = { waiting: 0, running: 0, error: 0, unread: 0 }
                   for (const session of fullProject?.sessions ?? project.sessions) {
                     const loopStatus = readChatLoop(session.metadata)?.status
-                    if (approvalSessionIds?.has(session.id) || questionSessionIds?.has(session.id) || loopStatus === 'waiting') continue
-                    if (streamingSessionIds?.has(session.id) || loopStatus === 'running') counts.running++
+                    // A chat blocked on an approval, a question or a loop answer
+                    // needs the user, so it counts there and nowhere else.
+                    if (approvalSessionIds?.has(session.id) || questionSessionIds?.has(session.id) || loopStatus === 'waiting') counts.waiting++
+                    else if (streamingSessionIds?.has(session.id) || loopStatus === 'running') counts.running++
                     else if (parseSessionChatError(session.metadata) || loopStatus === 'error') counts.error++
                     else if (isSessionUnread(session)) counts.unread++
                   }
@@ -1249,6 +1251,7 @@ export function SessionSelector({
                       <div className="flex shrink-0 items-center gap-0.5">
                         <div className="flex items-center gap-1 tabular-nums" role="group" aria-label="Chat counts">
                           {([
+                            ['Waiting', counts.waiting, 'text-amber-500 bg-amber-500/15', 'border-solid', 'motion-safe:animate-pulse'],
                             ['Running', counts.running, 'text-primary', 'border-r-transparent', 'motion-safe:animate-spin'],
                             ['Unread', counts.unread, 'text-foreground bg-foreground/10', 'border-solid', ''],
                             ['Error', counts.error, 'text-destructive', 'border-dashed', ''],
