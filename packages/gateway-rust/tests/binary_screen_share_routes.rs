@@ -215,6 +215,69 @@ impl WsClient {
 }
 
 #[tokio::test]
+async fn screen_share_capture_and_record_return_reference_placeholders() {
+    let gateway = Gateway::spawn();
+    let http = client();
+    let capture_url = format!("{}/api/screen-share/capture", gateway.base);
+    let record_url = format!("{}/api/screen-share/record", gateway.base);
+    for url in [&capture_url, &record_url] {
+        let response = http.post(url).send().await.unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
+    }
+
+    let token = sign_in(&http, &gateway.base, "capture-owner", "password123", None).await;
+    // The TypeScript service returns placeholder metadata without starting a media session.
+    let capture: Value = http
+        .post(capture_url)
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let captured_at = capture["capture"]["capturedAt"].as_str().unwrap();
+    chrono::DateTime::parse_from_rfc3339(captured_at).expect("capture timestamp");
+    assert_eq!(
+        capture,
+        json!({
+            "ok": true,
+            "capture": {
+                "mimeType": "image/png",
+                "data": "screen-capture-placeholder",
+                "capturedAt": captured_at,
+            }
+        })
+    );
+
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let recording: Value = http
+            .post(&record_url)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let id = recording["recording"]["recordingId"].as_str().unwrap();
+        let uuid = uuid::Uuid::parse_str(id).expect("recording UUID");
+        assert_eq!(uuid.get_version_num(), 4);
+        assert_eq!(
+            recording,
+            json!({"ok": true, "recording": {"recordingId": id, "status": "recording"}})
+        );
+        ids.push(uuid);
+    }
+    assert_ne!(ids[0], ids[1]);
+}
+
+#[tokio::test]
 async fn screen_share_routes_and_ws_broadcasts_work_through_the_binary() {
     let gateway = Gateway::spawn();
     let http = client();

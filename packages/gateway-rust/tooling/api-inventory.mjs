@@ -278,6 +278,9 @@ const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/termina
 // Mounted, but the production host behind them refuses the effect (no connector, loader, device or backend
 // yet). They are served and are NOT counted native.
 const FAIL_CLOSED = new Set(['routes/browser_devtools.rs']);
+// Screen-share capture and record return placeholder metadata in both gateways.
+// The live TypeScript responses come from packages/screen-share/src/service.ts.
+// The matching composed test covers the HTTP responses. The service has no media side effects.
 // Individual routes inside an otherwise native file whose effect the production authority refuses.
 const FAIL_CLOSED_ROUTES = new Set([
   // Preview process lifecycle and dev-proxy forwarding are native; browser and live-view routes
@@ -288,9 +291,6 @@ const FAIL_CLOSED_ROUTES = new Set([
   'GET /api/live-view/{}/focus', 'GET /preview/{}/live/{}/focus',
   // The production maintenance authority (ReadOnlyAuthority) refuses every repository, so no run starts.
   'POST /api/maintenance/run',
-  // Screen-share state and signaling are relayed through the socket hub, but server-side capture and
-  // recording have no native media host (runtime/channels_mount.rs screen_share_routes).
-  'POST /api/screen-share/capture', 'POST /api/screen-share/record',
 ]);
 // Mounted endpoints with a working subset and missing production collaborators. An empty
 // success is not evidence that the omitted backend has no data. Keys use normalized paths.

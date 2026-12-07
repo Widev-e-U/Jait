@@ -1,14 +1,14 @@
 {
   "summary": {
     "httpTotal": 470,
-    "native-tested": 434,
+    "native-tested": 436,
     "missing": 20,
-    "mounted-fail-closed": 14,
+    "mounted-fail-closed": 12,
     "mounted-incomplete": 2,
-    "nativeRouteReferencePct": 92.3,
-    "nativeTested": 604,
+    "nativeRouteReferencePct": 92.8,
+    "nativeTested": 606,
     "nativeTestedDenominator": 653,
-    "nativeTestedPct": 92.5,
+    "nativeTestedPct": 92.8,
     "wsTotal": 149,
     "wsUpgrades": 6,
     "wsInbound": 46,
@@ -23,9 +23,9 @@
     "backgroundServices": 34,
     "backgroundServicesMissing": 5,
     "httpRustStatus": {
-      "native-tested": 434,
+      "native-tested": 436,
       "native-untested": 0,
-      "missing": 36
+      "missing": 34
     },
     "wsRustStatus": {
       "native-tested": 141,
@@ -6750,11 +6750,16 @@
       "nodeFiles": [
         "routes/screen-share.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_capture_and_record_return_reference_placeholders"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6863,11 +6868,16 @@
       "nodeFiles": [
         "routes/screen-share.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/screen_share.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_capture_and_record_return_reference_placeholders"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",

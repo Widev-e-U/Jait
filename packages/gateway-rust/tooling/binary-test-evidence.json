@@ -3877,6 +3877,16 @@
     },
     {
       "method": "POST",
+      "path": "/api/screen-share/capture",
+      "tests": [
+        {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_capture_and_record_return_reference_placeholders"
+        }
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/screen-share/control/:operation",
       "tests": [
         {
@@ -3924,6 +3934,16 @@
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/screen-share/record",
+      "tests": [
+        {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_capture_and_record_return_reference_placeholders"
         }
       ]
     },
