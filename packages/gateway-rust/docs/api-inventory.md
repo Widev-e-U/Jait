@@ -11,14 +11,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "native-untested": 3,
   "missing": 1,
   "nativeRouteReferencePct": 99.8,
-  "nativeTested": 661,
+  "nativeTested": 662,
   "nativeTestedDenominator": 669,
-  "nativeTestedPct": 98.8,
+  "nativeTestedPct": 98.95,
   "wsTotal": 157,
   "wsUpgrades": 6,
   "wsInbound": 46,
   "wsOutboundCandidates": 105,
-  "wsWithoutDirectionalRustReference": 10,
+  "wsWithoutDirectionalRustReference": 9,
   "clientPathCandidates": 277,
   "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 23,
@@ -33,9 +33,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 1
   },
   "wsRustStatus": {
-    "native-tested": 155,
+    "native-tested": 156,
     "native-untested": 0,
-    "missing": 2
+    "missing": 1
   },
   "serviceRustStatus": {
     "native-tested": 34,
@@ -1058,7 +1058,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `message.delta` — native-tested — `tests/binary_boot_services.rs::ws_session_closed_message_delta_and_tool_call_stream_through_the_binary` — clientOnly
 - server-to-client-candidate: `message.started` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
 - server-to-client-candidate: `messenger.bridge-status.changed` — missing — no binary test
-- server-to-client-candidate: `messenger.changed` — missing — no binary test
+- server-to-client-candidate: `messenger.changed` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary`
 - server-to-client-candidate: `messenger.request` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary`
 - server-to-client-candidate: `messenger.teams-reauth.changed` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary`
 - server-to-client-candidate: `node.credential` — native-tested — `tests/binary_node_credentials.rs::authenticated_node_hello_bootstraps_a_revocable_credential`, `tests/binary_node_credentials.rs::outbound_primary_link_reconnects_with_saved_credential_after_registration`

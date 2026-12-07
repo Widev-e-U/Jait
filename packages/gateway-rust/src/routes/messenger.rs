@@ -32,6 +32,7 @@ use tokio::task::JoinHandle;
 
 const MAX_MEDIA_BYTES: usize = 20 * 1024 * 1024;
 const BRIDGE_CACHE_TTL: Duration = Duration::from_secs(45);
+const MESSENGER_CHANGED: &str = "messenger.changed";
 const TEAMS_REAUTH_CHANGED: &str = "messenger.teams-reauth.changed";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -69,6 +70,8 @@ struct LoadedRoom {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct PersistedSession {
+    #[serde(skip, default = "uuid::Uuid::new_v4")]
+    generation: uuid::Uuid,
     owner_id: String,
     homeserver: String,
     user_id: String,
@@ -251,6 +254,11 @@ impl NativeMessengerService {
         self.sessions_dir().join(format!("{safe}.json"))
     }
 
+    fn session_updated(&self, session: &PersistedSession) {
+        self.save_session(session);
+        self.notify_owner(&session.owner_id, MESSENGER_CHANGED);
+    }
+
     fn save_session(&self, session: &PersistedSession) {
         let dir = self.sessions_dir();
         if std::fs::create_dir_all(&dir).is_ok()
@@ -296,13 +304,14 @@ impl NativeMessengerService {
 
     /// Background sync tick for `messengerConnection`.
     pub async fn sync_all_once(&self) {
-        let snapshot: Vec<(String, String, String, Option<String>)> = {
+        let snapshot: Vec<_> = {
             let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             guard
                 .values()
                 .map(|s| {
                     (
                         s.owner_id.clone(),
+                        s.generation,
                         s.homeserver.clone(),
                         s.access_token.clone(),
                         s.next_batch.clone(),
@@ -310,21 +319,25 @@ impl NativeMessengerService {
                 })
                 .collect()
         };
-        for (owner_id, homeserver, access_token, since) in snapshot {
+        for (owner_id, generation, homeserver, access_token, since) in snapshot {
             if let Ok((next_batch, rooms)) = self
                 .fetch_sync(&homeserver, &access_token, since.as_deref())
                 .await
             {
                 let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(session) = guard.get_mut(&owner_id) {
+                if let Some(session) = guard
+                    .get_mut(&owner_id)
+                    .filter(|s| s.generation == generation)
+                {
                     if let Some(nb) = next_batch {
                         session.next_batch = Some(nb);
                     }
-                    merge_rooms(&mut session.rooms, rooms);
+                    let changed = merge_rooms(&mut session.rooms, rooms);
                     session.sync_ticks = session.sync_ticks.saturating_add(1);
-                    let copy = session.clone();
-                    drop(guard);
-                    self.save_session(&copy);
+                    self.save_session(session);
+                    if changed {
+                        self.notify_owner(&owner_id, MESSENGER_CHANGED);
+                    }
                 }
             }
         }
@@ -673,24 +686,30 @@ impl NativeMessengerService {
     }
 }
 
-fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) {
+fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) -> bool {
+    let mut changed = false;
     for room in incoming {
         if let Some(cur) = existing.iter_mut().find(|r| r.id == room.id) {
-            if !room.name.is_empty() {
+            if !room.name.is_empty() && room.name != cur.name {
                 cur.name = room.name;
+                changed = true;
             }
-            if room.avatar_mxc.is_some() {
+            if room.avatar_mxc.is_some() && room.avatar_mxc != cur.avatar_mxc {
                 cur.avatar_mxc = room.avatar_mxc;
+                changed = true;
             }
             for ev in room.events {
                 if !cur.events.iter().any(|e| e.id == ev.id) {
                     cur.events.push(ev);
+                    changed = true;
                 }
             }
         } else {
             existing.push(room);
+            changed = true;
         }
     }
+    changed
 }
 
 fn now_iso() -> String {
@@ -973,6 +992,7 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
         .unwrap_or((None, Vec::new()));
 
     let session = PersistedSession {
+        generation: uuid::Uuid::new_v4(),
         owner_id: user.id.clone(),
         homeserver,
         user_id: matrix_user_id,
@@ -988,13 +1008,13 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
         rooms,
     };
     let snapshot = session.snapshot(None);
-    state.service.save_session(&session);
     {
         let mut guard = state
             .service
             .sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+        state.service.session_updated(&session);
         guard.insert(user.id.clone(), session);
     }
     no_store_json(200, json!({ "snapshot": snapshot }))
@@ -1011,7 +1031,10 @@ async fn disconnect(State(state): State<MessengerRoutes>, headers: HeaderMap) ->
             .sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        guard.remove(&user.id)
+        let removed = guard.remove(&user.id);
+        state.service.delete_session_file(&user.id);
+        state.service.notify_owner(&user.id, MESSENGER_CHANGED);
+        removed
     };
     if let Some(session) = removed {
         let logout_url = format!("{}/_matrix/client/v3/logout", session.homeserver);
@@ -1024,7 +1047,6 @@ async fn disconnect(State(state): State<MessengerRoutes>, headers: HeaderMap) ->
             .send()
             .await;
     }
-    state.service.delete_session_file(&user.id);
     no_store_json(
         200,
         json!({
@@ -1133,13 +1155,14 @@ async fn put_presence(
             .unwrap_or_else(|e| e.into_inner());
         guard.get(&user.id).map(|s| {
             (
+                s.generation,
                 s.homeserver.clone(),
                 s.access_token.clone(),
                 s.user_id.clone(),
             )
         })
     };
-    let Some((homeserver, access_token, matrix_user_id)) = target else {
+    let Some((generation, homeserver, access_token, matrix_user_id)) = target else {
         return no_store_json(
             400,
             json!({"error": "Could not update presence. Connect Matrix first."}),
@@ -1170,15 +1193,15 @@ async fn put_presence(
             .sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if let Some(session) = guard.get_mut(&user.id) {
+        if let Some(session) = guard
+            .get_mut(&user.id)
+            .filter(|s| s.generation == generation)
+        {
             session.presence_state = next_state.to_owned();
             session.presence_keep = keep;
             session.presence_pings = session.presence_pings.saturating_add(1);
-            let copy = session.clone();
-            let p = session.presence_pings;
-            drop(guard);
-            state.service.save_session(&copy);
-            p
+            state.service.session_updated(session);
+            session.presence_pings
         } else {
             0
         }
@@ -1508,9 +1531,9 @@ async fn restore_keys(
             .unwrap_or_else(|e| e.into_inner());
         guard
             .get(&user.id)
-            .map(|s| (s.homeserver.clone(), s.access_token.clone()))
+            .map(|s| (s.generation, s.homeserver.clone(), s.access_token.clone()))
     };
-    let Some((homeserver, access_token)) = target else {
+    let Some((generation, homeserver, access_token)) = target else {
         return no_store_json(
             400,
             json!({"error": "Could not restore encrypted history. Check the recovery key and server backup."}),
@@ -1537,11 +1560,12 @@ async fn restore_keys(
             .sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if let Some(session) = guard.get_mut(&user.id) {
+        if let Some(session) = guard
+            .get_mut(&user.id)
+            .filter(|s| s.generation == generation)
+        {
             session.keys_restored = true;
-            let copy = session.clone();
-            drop(guard);
-            state.service.save_session(&copy);
+            state.service.session_updated(session);
         }
     }
     no_store_json(200, json!({ "ok": true }))
@@ -1763,9 +1787,7 @@ async fn run_command(
                 );
             };
             session.assistant_access = enabled;
-            let copy = session.clone();
-            drop(guard);
-            state.service.save_session(&copy);
+            state.service.session_updated(session);
             no_store_json(200, json!({ "ok": true, "assistantAccess": enabled }))
         }
         "send" => {
@@ -1792,13 +1814,14 @@ async fn run_command(
                     .unwrap_or_else(|e| e.into_inner());
                 guard.get(&user.id).map(|s| {
                     (
+                        s.generation,
                         s.homeserver.clone(),
                         s.access_token.clone(),
                         s.user_id.clone(),
                     )
                 })
             };
-            let Some((homeserver, access_token, matrix_user)) = target else {
+            let Some((generation, homeserver, access_token, matrix_user)) = target else {
                 return no_store_json(
                     400,
                     json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
@@ -1842,7 +1865,10 @@ async fn run_command(
                     .sessions
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
-                if let Some(session) = guard.get_mut(&user.id) {
+                if let Some(session) = guard
+                    .get_mut(&user.id)
+                    .filter(|s| s.generation == generation)
+                {
                     if let Some(room) = session.rooms.iter_mut().find(|r| r.id == room_id) {
                         room.events.push(LoadedEvent {
                             id: event_id.clone(),
@@ -1855,9 +1881,7 @@ async fn run_command(
                             image_mxc: None,
                         });
                     }
-                    let copy = session.clone();
-                    drop(guard);
-                    state.service.save_session(&copy);
+                    state.service.session_updated(session);
                 }
             }
             no_store_json(200, json!({ "ok": true, "eventId": event_id }))
@@ -1910,6 +1934,7 @@ async fn run_command(
             };
             ev.body = text.to_owned();
             ev.edited = true;
+            state.service.session_updated(session);
             no_store_json(200, json!({ "ok": true }))
         }
         "react" => {
@@ -1953,6 +1978,7 @@ async fn run_command(
                 .and_then(|r| r.events.iter_mut().find(|e| e.id == event_id))
             {
                 ev.reactions.push(key.to_owned());
+                state.service.session_updated(session);
                 return no_store_json(200, json!({ "ok": true }));
             }
             no_store_json(
@@ -1990,6 +2016,7 @@ async fn run_command(
                 read_event_id: None,
                 events: Vec::new(),
             });
+            state.service.session_updated(session);
             no_store_json(200, json!({ "ok": true, "roomId": room_id }))
         }
         "join" | "leave" | "earlier" | "unread" | "remove" | "hide" | "unhide" | "read"
@@ -2031,6 +2058,7 @@ async fn run_command(
                     }
                     _ => {}
                 }
+                state.service.session_updated(session);
                 return no_store_json(200, json!({ "ok": true }));
             }
             no_store_json(

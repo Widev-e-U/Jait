@@ -5307,6 +5307,16 @@
     },
     {
       "direction": "server-to-client-candidate",
+      "type": "messenger.changed",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
       "type": "messenger.teams-reauth.changed",
       "tests": [
         {

@@ -26,7 +26,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -179,7 +179,15 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let sync_calls = Arc::new(AtomicUsize::new(0));
     let presence_calls = Arc::new(AtomicUsize::new(0));
     let logout_calls = Arc::new(AtomicUsize::new(0));
+    let new_message = Arc::new(AtomicBool::new(false));
+    let delay_sync = Arc::new(AtomicBool::new(false));
+    let sync_delayed = Arc::new(tokio::sync::Notify::new());
+    let release_sync = Arc::new(tokio::sync::Notify::new());
     let sync_c = sync_calls.clone();
+    let message_fixture = new_message.clone();
+    let delay_fixture = delay_sync.clone();
+    let delayed_fixture = sync_delayed.clone();
+    let release_fixture = release_sync.clone();
     let pres_c = presence_calls.clone();
     let log_c = logout_calls.clone();
 
@@ -202,8 +210,21 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             "/_matrix/client/v3/sync",
             get(move || {
                 let c = sync_c.clone();
+                let message_fixture = message_fixture.clone();
+                let delay_fixture = delay_fixture.clone();
+                let delayed_fixture = delayed_fixture.clone();
+                let release_fixture = release_fixture.clone();
                 async move {
                     let n = c.fetch_add(1, Ordering::SeqCst);
+                    let event_id = if delay_fixture.swap(false, Ordering::SeqCst) {
+                        delayed_fixture.notify_one();
+                        release_fixture.notified().await;
+                        "$stale-sync"
+                    } else if message_fixture.swap(false, Ordering::SeqCst) {
+                        "$new-sync"
+                    } else {
+                        "$ev1"
+                    };
                     axum::Json(json!({
                         "next_batch": format!("batch-{n}"),
                         "rooms": {
@@ -218,7 +239,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                                     "timeline": {
                                         "events": [
                                             {
-                                                "event_id": "$ev1",
+                                                "event_id": event_id,
                                                 "sender": "@bob:local",
                                                 "origin_server_ts": 1700000001000i64,
                                                 "content": {
@@ -318,15 +339,17 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .unwrap();
     assert_eq!(initial["snapshot"]["connected"], false);
 
+    let mut owner_socket = open_messenger_socket(gateway.port, &owner).await;
+    let mut other_socket = open_messenger_socket(gateway.port, &other).await;
+    let event = "messenger.changed";
+    let messenger_url = format!("{}/api/messenger", gateway.base);
+    let credentials = json!({"homeserver": homeserver, "username": "alice", "password": "secret"});
+
     // Connect Matrix -> 200 connected + synced room
     let connected: Value = client
-        .post(format!("{}/api/messenger", gateway.base))
+        .post(&messenger_url)
         .bearer_auth(&owner)
-        .json(&json!({
-            "homeserver": homeserver,
-            "username": "alice",
-            "password": "secret"
-        }))
+        .json(&credentials)
         .send()
         .await
         .unwrap()
@@ -338,6 +361,8 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert_eq!(connected["snapshot"]["connected"], true);
     assert_eq!(connected["snapshot"]["userId"], "@alice:local");
     assert_eq!(connected["snapshot"]["rooms"][0]["id"], "!room1:local");
+
+    assert_messenger_event(&mut owner_socket, event).await;
 
     // Other user remains disconnected (owner isolation)
     let other_snap: Value = client
@@ -384,6 +409,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .unwrap();
     assert_eq!(pres_put["state"], "online");
     assert_eq!(pres_put["keep"], true);
+    assert_messenger_event(&mut owner_socket, event).await;
 
     // Wait briefly so messengerConnection sync loop and messengerPresence keepalive tick
     let bg_ok = tokio::time::timeout(Duration::from_secs(5), async {
@@ -423,6 +449,17 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         bg_ok,
         "messengerConnection and messengerPresence background loops must run"
     );
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(220),
+            next_messenger_event(&mut owner_socket, event),
+        )
+        .await
+        .is_err(),
+        "unchanged Matrix sync must not trigger a refresh"
+    );
+    new_message.store(true, Ordering::SeqCst);
+    assert_messenger_event(&mut owner_socket, event).await;
 
     // POST /api/messenger/keys
     let keys: Value = client
@@ -438,6 +475,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .await
         .unwrap();
     assert_eq!(keys["ok"], true);
+    assert_messenger_event(&mut owner_socket, event).await;
 
     // POST /api/messenger/media
     let media: Value = client
@@ -503,6 +541,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .await
         .unwrap();
     assert_eq!(access_cmd["ok"], true);
+    assert_messenger_event(&mut owner_socket, event).await;
 
     let send_cmd: Value = client
         .post(format!("{}/api/messenger/command", gateway.base))
@@ -517,6 +556,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .await
         .unwrap();
     assert_eq!(send_cmd["ok"], true);
+    assert_messenger_event(&mut owner_socket, event).await;
     let sent_event_id = send_cmd["eventId"].as_str().unwrap().to_owned();
 
     let react_cmd: Value = client
@@ -537,6 +577,12 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .await
         .unwrap();
     assert_eq!(react_cmd["ok"], true);
+    assert_messenger_event(&mut owner_socket, event).await;
+
+    delay_sync.store(true, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(5), sync_delayed.notified())
+        .await
+        .expect("the old session must have a sync in flight");
 
     // DELETE /api/messenger -> disconnects and calls Matrix logout
     let disc: Value = client
@@ -551,6 +597,62 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .await
         .unwrap();
     assert_eq!(disc["snapshot"]["connected"], false);
+    assert_messenger_event(&mut owner_socket, event).await;
+    client
+        .post(&messenger_url)
+        .bearer_auth(&owner)
+        .json(&credentials)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_messenger_event(&mut owner_socket, event).await;
+    let sync_before_release = sync_calls.load(Ordering::SeqCst);
+    release_sync.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while sync_calls.load(Ordering::SeqCst) == sync_before_release {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("the next sync must run after the old response arrives");
+    let snapshot: Value = client
+        .get(&messenger_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        snapshot["snapshot"]["rooms"][0]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|message| message["id"] != "$stale-sync")
+    );
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(220),
+            next_messenger_event(&mut owner_socket, event),
+        )
+        .await
+        .is_err(),
+        "the old sync must not trigger a refresh for the replacement session"
+    );
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(220),
+            next_messenger_event(&mut other_socket, event),
+        )
+        .await
+        .is_err(),
+        "another signed-in user must not receive the owner's Messenger events"
+    );
     assert!(logout_calls.load(Ordering::SeqCst) >= 1);
     assert!(sync_calls.load(Ordering::SeqCst) >= 2);
     assert!(presence_calls.load(Ordering::SeqCst) >= 2);
