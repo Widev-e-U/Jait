@@ -989,8 +989,8 @@
   "summary": {
     "total": 380,
     "unreviewed": 380,
-    "rustSourceMatches": 317,
-    "withoutRustSourceMatch": 63,
+    "rustSourceMatches": 318,
+    "withoutRustSourceMatch": 62,
     "percentNativeTested": null,
     "rustOnlyRoutes": 77,
     "clientPathsWithoutNodeRoute": 6,
@@ -6221,7 +6221,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 86
+        "line": 147
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -6241,7 +6241,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 92
+        "line": 157
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -6263,7 +6263,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 85
+        "line": 146
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -6281,7 +6281,10 @@
         "file": "packages/gateway/src/routes/screen-share.ts",
         "line": 334
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/screen_share.rs",
+        "line": 153
+      },
       "rustDispatchCandidate": null,
       "binaryTests": [],
       "inProcessTests": [],
@@ -6297,7 +6300,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 82
+        "line": 143
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -6317,7 +6320,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 83
+        "line": 144
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -6337,7 +6340,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 87
+        "line": 148
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -6357,7 +6360,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 88
+        "line": 149
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -6377,7 +6380,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 89
+        "line": 150
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -6397,7 +6400,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 93
+        "line": 158
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -6417,7 +6420,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 84
+        "line": 145
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -6437,7 +6440,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 81
+        "line": 142
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -6459,7 +6462,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 90
+        "line": 151
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -6479,7 +6482,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/screen_share.rs",
-        "line": 91
+        "line": 152
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8580,7 +8583,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1478
+        "line": 1485
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8725,7 +8728,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1355
+        "line": 1362
       },
       "rustDispatchCandidate": null,
       "binaryTests": [

@@ -7,14 +7,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 470,
-  "native-tested": 433,
-  "missing": 21,
+  "native-tested": 434,
+  "missing": 20,
   "mounted-fail-closed": 14,
   "mounted-incomplete": 2,
-  "nativeRouteReferencePct": 92.1,
-  "nativeTested": 603,
+  "nativeRouteReferencePct": 92.3,
+  "nativeTested": 604,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 92.34,
+  "nativeTestedPct": 92.5,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -29,9 +29,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 5,
   "httpRustStatus": {
-    "native-tested": 433,
+    "native-tested": 434,
     "native-untested": 0,
-    "missing": 37
+    "missing": 36
   },
   "wsRustStatus": {
     "native-tested": 141,
@@ -444,7 +444,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/repos/:repoId/todos/generate` | native-tested | native-tested | `tests/binary_coverage_90.rs::plans_and_todos_generate_routes_work_through_the_binary` | routes/repo-proposals.ts |
 | POST | `/api/screen-share/approve` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`, `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary` | routes/screen-share.ts |
 | POST | `/api/screen-share/capture` | missing | mounted-fail-closed |  | routes/screen-share.ts |
-| POST | `/api/screen-share/control/:operation` | missing | missing |  | routes/screen-share.ts |
+| POST | `/api/screen-share/control/:operation` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_control_through_the_binary` | routes/screen-share.ts |
 | POST | `/api/screen-share/devices/register` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`, `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary` | routes/screen-share.ts |
 | POST | `/api/screen-share/handoff` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`, `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary` | routes/screen-share.ts |
 | POST | `/api/screen-share/join` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`, `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary` | routes/screen-share.ts |

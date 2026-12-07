@@ -88,8 +88,8 @@ async fn run_pinned_plugin_setup(
     gateway_version: &str,
     project_root: &str,
 ) -> crate::plugins::manager::Result<Vec<String>> {
-    use base64::Engine as _;
     use crate::plugins::contracts::PluginError;
+    use base64::Engine as _;
     use std::process::Stdio;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -196,7 +196,9 @@ process.stdout.write(JSON.stringify({ ok: true, tools }));
         let err = err.map_err(|e| PluginError::Error(e.to_string()))?;
         let status = status.map_err(|e| PluginError::Error(e.to_string()))?;
         if out.len() > 262_144 {
-            return Err(PluginError::Error("Plugin setup output exceeded limit".into()));
+            return Err(PluginError::Error(
+                "Plugin setup output exceeded limit".into(),
+            ));
         }
         if !status.success() {
             let msg = String::from_utf8_lossy(&err).trim().to_owned();
@@ -206,8 +208,9 @@ process.stdout.write(JSON.stringify({ ok: true, tools }));
                 msg
             }));
         }
-        let parsed: Value = serde_json::from_slice(&out)
-            .map_err(|error| PluginError::Error(format!("Invalid plugin setup response: {error}")))?;
+        let parsed: Value = serde_json::from_slice(&out).map_err(|error| {
+            PluginError::Error(format!("Invalid plugin setup response: {error}"))
+        })?;
         let tools = parsed
             .get("tools")
             .and_then(Value::as_array)
@@ -341,7 +344,9 @@ impl crate::plugins::manager::PluginHost<(), ()> for NativePluginHost {
             crate::plugins::contracts::PluginError::Error("Plugin registry lock poisoned".into())
         })?;
         let mut tools = self.tools.lock().map_err(|_| {
-            crate::plugins::contracts::PluginError::Error("Plugin tool registry lock poisoned".into())
+            crate::plugins::contracts::PluginError::Error(
+                "Plugin tool registry lock poisoned".into(),
+            )
         })?;
         if reg.contains(&plugin.id) {
             return Err(crate::plugins::contracts::PluginError::Error(format!(
@@ -585,10 +590,257 @@ pub fn screen_share_routes(
     service: crate::ws::ScreenShares,
     hub: std::sync::Weak<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
 ) -> crate::routes::screen_share::ScreenShareRoutes {
-    use crate::routes::screen_share::ScreenShareEffect;
+    use crate::routes::screen_share::{ScreenShareControlPort, ScreenShareEffect};
+    use crate::services::computer_control::ComputerControlSessionService;
+    use crate::services::screen_share_control::{
+        NodeDirectory, NodeFacts, ScreenShareControlCoordinator, ShareDirectory, ShareView,
+        ToolProxy,
+    };
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, Weak};
+
+    type HubSlot = Weak<Mutex<Option<Arc<crate::ws::WsHub>>>>;
+
+    struct WsToolProxy {
+        hub: HubSlot,
+        auth: crate::routes::auth::AuthState,
+        owners: Arc<Mutex<HashMap<String, String>>>,
+    }
+    impl ToolProxy for WsToolProxy {
+        fn proxy_tool_op(
+            &self,
+            node_id: &str,
+            tool: &str,
+            args: &serde_json::Map<String, serde_json::Value>,
+            chat_id: &str,
+            timeout_ms: i64,
+        ) -> Result<serde_json::Value, String> {
+            let hub = self
+                .hub
+                .upgrade()
+                .and_then(|slot| slot.lock().ok().and_then(|hub| hub.clone()))
+                .ok_or_else(|| "Gateway WebSocket hub is unavailable.".to_owned())?;
+            let owner = self
+                .owners
+                .lock()
+                .ok()
+                .and_then(|map| map.get(chat_id).cloned())
+                .ok_or_else(|| "Owner context for screen control is unavailable.".to_owned())?;
+            let timeout = std::time::Duration::from_millis(timeout_ms.clamp(100, 180_000) as u64);
+            let value = serde_json::Value::Object(args.clone());
+            tokio::runtime::Handle::current().block_on(async {
+                crate::routes::screen_share::authorize_chat(&self.auth, chat_id, &owner)
+                    .await
+                    .map_err(|_| "Chat is unavailable for screen control.".to_owned())?;
+                hub.request_tool_op_with_timeout(
+                    &owner, node_id, tool, value, chat_id, None, timeout,
+                )
+                .await
+                .map_err(|err| err.message(node_id))
+            })
+        }
+    }
+
+    struct WsNodeDirectory {
+        hub: HubSlot,
+    }
+    impl NodeDirectory for WsNodeDirectory {
+        fn node(&self, node_id: &str) -> Option<NodeFacts> {
+            let hub = self
+                .hub
+                .upgrade()
+                .and_then(|slot| slot.lock().ok().and_then(|hub| hub.clone()))?;
+            let snapshot = hub.config().nodes.as_ref()?.live_registry_snapshot()?;
+            let node = snapshot.nodes.into_iter().find(|n| n.id == node_id)?;
+            let as_tag = |val: serde_json::Value| val.as_str().unwrap_or_default().to_owned();
+            Some(NodeFacts {
+                id: node.id,
+                role: as_tag(serde_json::to_value(&node.role).unwrap_or_default()),
+                lifecycle: as_tag(serde_json::to_value(&node.lifecycle).unwrap_or_default()),
+                platform: as_tag(serde_json::to_value(&node.platform).unwrap_or_default()),
+                tools: node.capabilities.tools,
+            })
+        }
+    }
+
+    struct ServiceShareDirectory {
+        service: crate::ws::ScreenShares,
+    }
+    impl ShareDirectory for ServiceShareDirectory {
+        fn session(&self, share_id: &str) -> Option<ShareView> {
+            let service = self.service.lock().ok()?;
+            let session = service.session(share_id)?;
+            ShareView::from_json(&session)
+        }
+        fn sessions_for_node(&self, node_id: &str) -> Vec<ShareView> {
+            let Ok(service) = self.service.lock() else {
+                return Vec::new();
+            };
+            service
+                .sessions_for_node(node_id)
+                .iter()
+                .filter_map(ShareView::from_json)
+                .collect()
+        }
+    }
+
+    struct NativeScreenShareControl {
+        hub: HubSlot,
+        owners: Arc<Mutex<HashMap<String, String>>>,
+        coordinator:
+            ScreenShareControlCoordinator<WsToolProxy, WsNodeDirectory, ServiceShareDirectory>,
+    }
+    impl NativeScreenShareControl {
+        fn bind_owner(&self, chat_id: &str, user_id: &str) {
+            if let Ok(mut map) = self.owners.lock() {
+                if map.len() > 2048 {
+                    map.clear();
+                }
+                map.insert(chat_id.to_owned(), user_id.to_owned());
+            }
+        }
+    }
+    impl ScreenShareControlPort for NativeScreenShareControl {
+        fn can_access_node(&self, user_id: &str, node_id: &str) -> bool {
+            let Some(hub) = self
+                .hub
+                .upgrade()
+                .and_then(|slot| slot.lock().ok().and_then(|hub| hub.clone()))
+            else {
+                return false;
+            };
+            hub.config()
+                .nodes
+                .as_ref()
+                .is_some_and(|nodes| nodes.can_access(user_id, node_id))
+        }
+        fn start(
+            &self,
+            user_id: &str,
+            share_id: &str,
+            chat_id: &str,
+            viewer_id: &str,
+            request_id: &str,
+        ) -> Result<serde_json::Value, String> {
+            self.bind_owner(chat_id, user_id);
+            let grant = self
+                .coordinator
+                .start(share_id, chat_id, viewer_id, request_id)?;
+            Ok(serde_json::json!({
+                "controlId": grant.control_id,
+                "expiresAt": grant.expires_at,
+            }))
+        }
+        fn cancel(
+            &self,
+            user_id: &str,
+            share_id: &str,
+            chat_id: &str,
+            viewer_id: &str,
+            request_id: &str,
+        ) -> Result<(), String> {
+            self.bind_owner(chat_id, user_id);
+            self.coordinator
+                .cancel(share_id, chat_id, viewer_id, request_id)
+        }
+        fn stop(
+            &self,
+            user_id: &str,
+            share_id: &str,
+            chat_id: &str,
+            viewer_id: &str,
+            control_id: &str,
+        ) {
+            self.bind_owner(chat_id, user_id);
+            self.coordinator
+                .stop(share_id, chat_id, viewer_id, control_id);
+        }
+        fn act(
+            &self,
+            user_id: &str,
+            share_id: &str,
+            chat_id: &str,
+            viewer_id: &str,
+            control_id: &str,
+            input: serde_json::Value,
+        ) -> Result<(), String> {
+            self.bind_owner(chat_id, user_id);
+            let map = input
+                .as_object()
+                .ok_or_else(|| "Input is required.".to_owned())?;
+            self.coordinator
+                .act(share_id, chat_id, viewer_id, control_id, map)
+        }
+        fn read_clipboard(
+            &self,
+            user_id: &str,
+            share_id: &str,
+            chat_id: &str,
+            viewer_id: &str,
+            control_id: &str,
+        ) -> Result<Option<String>, String> {
+            self.bind_owner(chat_id, user_id);
+            self.coordinator
+                .read_clipboard(share_id, chat_id, viewer_id, control_id)
+        }
+        fn write_clipboard(
+            &self,
+            user_id: &str,
+            share_id: &str,
+            chat_id: &str,
+            viewer_id: &str,
+            control_id: &str,
+            text: &str,
+        ) -> Result<(), String> {
+            self.bind_owner(chat_id, user_id);
+            self.coordinator
+                .write_clipboard(share_id, chat_id, viewer_id, control_id, text)
+        }
+        fn stop_for_share(&self, share_id: &str) {
+            self.coordinator.stop_for_share(share_id);
+        }
+        fn stop_for_viewer(&self, share_id: &str, viewer_id: &str) {
+            self.coordinator.stop_for_viewer(share_id, viewer_id);
+        }
+        fn node_disconnected(&self, node_id: &str) {
+            self.coordinator.node_disconnected(node_id);
+        }
+        fn stop_for_node(
+            &self,
+            user_id: &str,
+            node_id: &str,
+            chat_id: &str,
+            strict: bool,
+        ) -> Result<(), String> {
+            self.bind_owner(chat_id, user_id);
+            self.coordinator.stop_for_node(node_id, chat_id, strict)
+        }
+    }
+
+    let owners = Arc::new(Mutex::new(HashMap::new()));
+    let clock = crate::time::default_clock();
+    let control = Arc::new(NativeScreenShareControl {
+        hub: hub.clone(),
+        owners: owners.clone(),
+        coordinator: ScreenShareControlCoordinator::new(
+            ServiceShareDirectory {
+                service: service.clone(),
+            },
+            ComputerControlSessionService::new(clock.clone(), 15 * 60_000),
+            WsToolProxy {
+                hub: hub.clone(),
+                auth: auth.clone(),
+                owners,
+            },
+            WsNodeDirectory { hub: hub.clone() },
+            clock,
+        ),
+    });
+
     crate::routes::screen_share::ScreenShareRoutes {
         auth: auth.clone(),
         service,
+        control: Some(control),
         port: std::sync::Arc::new(move |effect| {
             let hub = hub
                 .upgrade()
@@ -630,9 +882,6 @@ pub fn screen_share_routes(
                     }
                     Ok(serde_json::Value::Null)
                 }
-                // Mirrors `ScreenShareService.captureScreen()` and
-                // `startRecording()` in packages/screen-share, which return
-                // these host placeholders rather than real media.
                 ScreenShareEffect::Capture => Ok(serde_json::json!({
                     "mimeType": "image/png",
                     "data": "screen-capture-placeholder",

@@ -477,6 +477,7 @@ pub struct Application {
     ws_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
     /// Screen-share sessions shared by the REST routes and the socket hub.
     screen_shares: crate::ws::ScreenShares,
+    screen_control: Option<Arc<dyn crate::routes::screen_share::ScreenShareControlPort>>,
     nodes: Arc<crate::runtime::node_ws::ComposedNodes>,
     consent: Option<crate::security::consent_manager::ConsentManager>,
     /// WebSocket `consent.approve` / `consent.reject` handler: the composed HTTP consent
@@ -978,6 +979,12 @@ impl Application {
         ));
         let ws_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>> = Arc::new(Mutex::new(None));
         let screen_shares: crate::ws::ScreenShares = Arc::new(Mutex::new(Default::default()));
+        let screen_routes = super::channels_mount::screen_share_routes(
+            &auth,
+            screen_shares.clone(),
+            Arc::downgrade(&ws_hub),
+        );
+        let screen_control = screen_routes.control.clone();
         let filesystem_nodes = Arc::new(GatewayFilesystemNodes {
             gateway: std::sync::Mutex::new(None),
             registry: nodes.clone(),
@@ -1503,14 +1510,7 @@ impl Application {
                 .router(),
             )
             .merge(pull_requests.router())
-            .merge(
-                super::channels_mount::screen_share_routes(
-                    &auth,
-                    screen_shares.clone(),
-                    Arc::downgrade(&ws_hub),
-                )
-                .router(),
-            )
+            .merge(screen_routes.router())
             .merge(
                 super::channels_mount::github_app_routes(&auth, &secrets_key)
                     .map_err(std::io::Error::other)?
@@ -1818,6 +1818,7 @@ impl Application {
                 ws_transport: None,
                 ws_hub,
                 screen_shares,
+                screen_control,
                 nodes,
                 consent: settings_chat.then_some(consent),
                 consent_decisions,
@@ -1941,6 +1942,7 @@ impl Application {
             .map(super::chat_completion::read_sink);
         config.session_waits = Some(self.session_waits.clone());
         config.screen_shares = Some(self.screen_shares.clone());
+        config.screen_control = self.screen_control.clone();
         let hub = Arc::new(crate::ws::WsHub::new(config));
         let generated_root = std::env::var_os("JAIT_RUST_WATCH_GENERATED_ROOT")
             .map(std::path::PathBuf::from)

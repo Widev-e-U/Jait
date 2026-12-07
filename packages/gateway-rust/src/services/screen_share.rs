@@ -146,6 +146,15 @@ impl ScreenShareService {
             .find(|session| session["nodeId"] == node && session["status"] != "idle")
             .cloned()
     }
+    /// Return every still-live share bound to `node` in insertion order.
+    pub fn sessions_for_node(&self, node: &str) -> Vec<Value> {
+        self.session_order
+            .iter()
+            .filter_map(|id| self.sessions.get(id))
+            .filter(|session| session["nodeId"] == node && session["status"] != "idle")
+            .cloned()
+            .collect()
+    }
     fn save(&mut self, session: Value) -> Value {
         let id = session["id"].as_str().expect("native id").to_owned();
         if self.active.as_ref().is_some_and(|s| s["id"] == id) {
