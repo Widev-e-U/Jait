@@ -119,6 +119,33 @@ export function JobsPage() {
     }
   }
 
+  const handleReview = async (job: ScheduledJob) => {
+    const review = job.execution_review
+    if (!review) return
+    const approved = await confirm({
+      title: 'Review scheduled action',
+      description: (
+        <div className="space-y-3">
+          <p>Allow this action to run on its schedule without asking again.</p>
+          <dl className="space-y-1 break-words">
+            <div><dt className="inline font-medium">Tool</dt>{' '}<dd className="inline font-mono">{review.tool}</dd></div>
+            <div><dt className="inline font-medium">Project</dt>{' '}<dd className="inline font-mono">{review.project}</dd></div>
+            <div><dt className="inline font-medium">Cron</dt>{' '}<dd className="inline font-mono">{job.cron_expression}</dd></div>
+          </dl>
+          <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md border bg-muted p-3 text-xs">{JSON.stringify(review.input, null, 2)}</pre>
+        </div>
+      ),
+      confirmLabel: 'Approve action',
+    })
+    if (!approved) return
+    try {
+      const updated = await api.approveJob(job.id, review.revision)
+      setJobs(prev => prev.map(item => item.id === job.id ? updated : item))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to approve job')
+    }
+  }
+
   const handleTrigger = async (id: string) => {
     try {
       const run = await api.triggerJob(id)
@@ -263,6 +290,7 @@ export function JobsPage() {
           recentRuns={recentRuns}
           onToggle={handleToggle}
           onTrigger={handleTrigger}
+          onReview={handleReview}
           onDelete={handleDelete}
           onEdit={setEditingJob}
           onViewHistory={setHistoryJob}

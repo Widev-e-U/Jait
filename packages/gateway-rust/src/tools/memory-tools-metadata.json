@@ -19,13 +19,16 @@
           "type": "string"
         },
         "sourceType": {
-          "type": "string"
+          "type": "string",
+          "description": "Legacy field. Jait records the source from the current session."
         },
         "sourceId": {
-          "type": "string"
+          "type": "string",
+          "description": "Legacy field. Jait records the source from the current session."
         },
         "sourceSurface": {
-          "type": "string"
+          "type": "string",
+          "description": "Legacy field. Jait records the source from the current session."
         },
         "ttlSeconds": {
           "type": "number"
@@ -52,10 +55,7 @@
       },
       "required": [
         "scope",
-        "content",
-        "sourceType",
-        "sourceId",
-        "sourceSurface"
+        "content"
       ]
     }
   },

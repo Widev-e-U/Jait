@@ -42,6 +42,10 @@ export interface ToolContext {
   model?: string;
   jaitBackend?: string;
   runtimeMode?: string;
+  /** Effective tool allowlist supplied by the gateway when dispatching a team handoff. */
+  handoffToolScope?: string[];
+  /** Supervised team handoffs require authorization for their own effects. */
+  supervisedTeamHandoff?: boolean;
   /** Optional long-lived sandbox container for provider-owned thread execution */
   sandboxContainerName?: string;
   /** Optional callback for streaming tool output chunks (e.g. terminal) */

@@ -1,6 +1,6 @@
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
-import { ArrowLeft, CircleCheck, CircleX, CircleQuestionMark, ShieldQuestion, Folder, FolderOpen, FolderInput, FolderX, Monitor, Plus, Smartphone, Globe, Archive, WifiOff, Loader2, GitBranch, Search, MoreVertical, ChevronRight, ChevronDown, ChevronsDownUp, ChevronsUpDown, FolderPlus, Settings2, CornerUpLeft, Code, GripVertical, ListFilter, CircleDot, Play, BellRing } from 'lucide-react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { CircleX, CircleQuestionMark, ShieldQuestion, Folder, FolderOpen, FolderInput, FolderX, Monitor, Plus, Smartphone, Globe, Archive, WifiOff, Loader2, GitBranch, Search, MoreVertical, ChevronRight, ChevronDown, ChevronsDownUp, ChevronsUpDown, FolderPlus, Settings2, CornerUpLeft, Code, GripVertical, ListFilter, CircleDot, Play, BellRing } from 'lucide-react'
 import { buildProjectTree, flattenProjectTree, readChatLoop, resolveProjectColor, validateProjectMove } from '@jait/shared'
 import { ProjectColorDot } from '@/components/project/project-color-picker'
 import { getSessionContextMenuHeight, SessionContextMenu } from '@/components/chat/session-context-menu'
@@ -48,6 +48,7 @@ interface SessionSelectorProps {
   view?: SessionSelectorView
   projects: ProjectRecord[]
   personalSessions?: ProjectSession[]
+  renderAgentChats?: (query: string) => ReactNode
   activeProjectId: string | null
   openSessionIds?: ReadonlySet<string>
   activeSessionId?: string | null
@@ -196,7 +197,6 @@ function readSidebarOrder(): SidebarOrder {
 }
 
 const PROJECT_SESSIONS_PAGE_SIZE = 20
-const PROJECT_SESSIONS_SCROLL_THRESHOLD = 48
 /** Chats shown before "Show older" — long enough to scroll, short enough to scan. */
 const PERSONAL_SESSIONS_LIMIT = 20
 const SIDEBAR_HEADER_HEIGHT = 'h-[35px]'
@@ -289,6 +289,7 @@ export function SessionSelector({
   view = 'combined',
   projects,
   personalSessions = [],
+  renderAgentChats,
   activeProjectId,
   activeSessionId,
   openSessionIds,
@@ -334,27 +335,14 @@ export function SessionSelector({
     () => (sessionWaits ? primarySessionWaits(sessionWaits) : null),
     [sessionWaits],
   )
-  const [projectSelection, setProjectSelection] = useState<{ id: string; searchResult?: ProjectRecord } | null>(null)
-  const selectedProject = projects.find((project) => project.id === projectSelection?.id) ?? projectSelection?.searchResult
+  const [expandedProjectId, setExpandedProjectId] = useState<string | null>(null)
+  const projectChatsId = useId()
   const showProjects = view !== 'chats'
-  const showPersonalChats = view !== 'projects' && !(showProjects && selectedProject)
-  const searchLabel = showProjects && selectedProject ? 'Search project chats' : view === 'projects' ? 'Search projects' : view === 'chats' ? 'Search personal chats' : 'Search chats and projects'
-  const projectLinkRefs = useRef(new Map<string, HTMLElement>())
-  const backToProjectsRef = useRef<HTMLButtonElement>(null)
-  const projectToRefocus = useRef<string | null>(null)
-  useEffect(() => {
-    if (selectedProject) {
-      backToProjectsRef.current?.focus()
-    } else if (projectToRefocus.current) {
-      projectLinkRefs.current.get(projectToRefocus.current)?.focus()
-      projectToRefocus.current = null
-    }
-  }, [selectedProject?.id])
+  const showPersonalChats = view !== 'projects'
+  const searchLabel = view === 'projects' ? 'Search projects' : view === 'chats' ? 'Search personal chats' : 'Search chats and projects'
   // Derive online node IDs from the nodes prop (already fetched by App.tsx)
   const onlineNodeIds = useMemo(() => new Set(nodes.filter((n) => !n.isGateway).map((n) => n.id)), [nodes])
-  const [listQuery, setListQuery] = useUrlSearchState('chat', view === 'projects' ? 'projectsQ' : 'q')
-  const [projectChatQuery, setProjectChatQuery] = useState('')
-  const searchQuery = selectedProject ? projectChatQuery : listQuery
+  const [searchQuery, setSearchQuery] = useUrlSearchState('chat', view === 'projects' ? 'projectsQ' : 'q')
   const [statusFilter, setStatusFilter] = useState<'all' | 'unread' | 'running' | 'attention'>('all')
   const revealUnreadProjects = statusFilter === 'unread'
   const isRunning = useCallback((session: ProjectSession) => {
@@ -450,27 +438,26 @@ export function SessionSelector({
     sourceProjectId: string | null } | null
   >(null)
   const normalizedSearchQuery = searchQuery.trim().toLowerCase()
-  const normalizedListQuery = listQuery.trim().toLowerCase()
   const orderedProjects = useMemo(
     () => orderSidebarProjects(sortSessionsByActivity(projects), manualOrder.projects),
     [projects, manualOrder.projects],
   )
-  const displayedProjects = normalizedListQuery
+  const displayedProjects = normalizedSearchQuery
     ? (onSearch ? searchResults?.projects ?? [] : projects)
     : orderedProjects
-  const displayedPersonalSessions = normalizedListQuery && onSearch
+  const displayedPersonalSessions = normalizedSearchQuery && onSearch
     ? ( searchResults?.personalSessions ?? [])
     : personalSessions
 
   useEffect(() => {
     if (!onSearch) return
-    if (!normalizedListQuery) {
+    if (!normalizedSearchQuery) {
       onSearch('')
       return
     }
-    const timer = window.setTimeout(() => onSearch(listQuery.trim()), 250)
+    const timer = window.setTimeout(() => onSearch(searchQuery.trim()), 250)
     return () => window.clearTimeout(timer)
-  }, [listQuery, normalizedListQuery, onSearch])
+  }, [searchQuery, normalizedSearchQuery, onSearch])
 
   // Drag lives on window so the pointer can leave the thin divider while dragging.
   useEffect(() => {
@@ -499,6 +486,7 @@ export function SessionSelector({
   const filteredProjects = useMemo(() => {
     const matchingIds = new Set(displayedProjects.filter((project) => project.sessions.some(matchesStatus)).map((project) => project.id))
     if (statusFilter !== 'all') {
+      if (expandedProjectId) matchingIds.add(expandedProjectId)
       for (const project of displayedProjects) {
         if (!matchingIds.has(project.id)) continue
         let parentId = project.parentId
@@ -518,13 +506,14 @@ export function SessionSelector({
       const terms = [
         project.title,
         project.rootPath,
+        project.description,
         repository?.name,
         remoteNode?.name,
         ...project.sessions.flatMap((session) => [session.name, session.projectPath])
       ]
       return terms.some((term) => term?.toLowerCase().includes(normalizedSearchQuery))
     })
-  }, [displayedProjects, nodes, normalizedSearchQuery, onSearch, repositories, statusFilter, matchesStatus])
+  }, [displayedProjects, expandedProjectId, nodes, normalizedSearchQuery, onSearch, repositories, statusFilter, matchesStatus])
 
   const offlineProjectIds = useMemo(
     () => new Set(projects.filter((project) => isNodeOffline(project.nodeId, onlineNodeIds)).map((project) => project.id)),
@@ -821,8 +810,17 @@ export function SessionSelector({
     () => orderSidebarItems([...personalSessions].sort(newestChatFirst), manualOrder['sessions:personal']),
     [personalSessions, manualOrder['sessions:personal']],
   )
+  const expandedProject = showProjects
+    ? visibleProjectRows.find(({ project }) => project.id === expandedProjectId)?.project
+    : undefined
+  const fullExpandedProject = expandedProject && projects.find((project) => project.id === expandedProject.id)
+  const searchMatchesProject = expandedProject && !!normalizedSearchQuery && [
+    expandedProject.title, expandedProject.rootPath, expandedProject.description,
+    getProjectRepository(expandedProject, repositories)?.name,
+    nodes.find((node) => node.id === expandedProject.nodeId)?.name,
+  ].some((term) => term?.toLowerCase().includes(normalizedSearchQuery))
   const [heldSessionId, setHeldSessionId] = useState<string | null>(null)
-  const activeChat = selectedProject?.sessions.find((session) => session.id === activeSessionId)
+  const activeChat = (fullExpandedProject ?? expandedProject)?.sessions.find((session) => session.id === activeSessionId)
     ?? personalSessions.find((session) => session.id === activeSessionId)
   const hasPriority = (session: ProjectSession) => isRunning(session) || isSessionUnread(session)
   // A read receipt can arrive while the user is still in the chat. Keep its
@@ -853,16 +851,17 @@ export function SessionSelector({
   )
   sessionOrderIdsRef.current.set('sessions:personal', personalOrderIds)
 
-  const projectSessionOrderKey = `sessions:${selectedProject?.id}`
+  const projectSessionOrderKey = `sessions:${expandedProject?.id}`
   const projectSessionOrder = normalizedSearchQuery ? undefined : manualOrder[projectSessionOrderKey]
-  const projectSessionsByCreation = selectedProject ? [...selectedProject.sessions].sort(newestChatFirst) : []
+  const expandedProjectSessions = (searchMatchesProject ? fullExpandedProject : undefined)?.sessions ?? expandedProject?.sessions ?? []
+  const projectSessionsByCreation = [...expandedProjectSessions].sort(newestChatFirst)
   const orderedProjectSessions = orderSidebarItems(projectSessionsByCreation, projectSessionOrder)
   const orderedProjectSessionIds = orderedProjectSessions.filter((session) => chatPriorityTime(session) === null).map((session) => session.id)
-  if (selectedProject) sessionOrderIdsRef.current.set(projectSessionOrderKey, orderedProjectSessionIds)
+  if (expandedProject) sessionOrderIdsRef.current.set(projectSessionOrderKey, orderedProjectSessionIds)
   const filteredProjectSessions = orderedProjectSessions.filter((session) => matchesStatus(session) && (
-    !normalizedSearchQuery || [session.name, session.projectPath].some((term) => term?.toLowerCase().includes(normalizedSearchQuery))
+    !normalizedSearchQuery || searchMatchesProject || !!onSearch || [session.name, session.projectPath].some((term) => term?.toLowerCase().includes(normalizedSearchQuery))
   ))
-  const projectSessionLimit = (selectedProject && visibleSessionsByProject[selectedProject.id]) ?? PROJECT_SESSIONS_PAGE_SIZE
+  const projectSessionLimit = (expandedProject && visibleSessionsByProject[expandedProject.id]) ?? PROJECT_SESSIONS_PAGE_SIZE
   const { rows: recentProjectSessions, hasOlder: hasOlderProjectSessions } = sidebarChatRows(
     filteredProjectSessions,
     chatPriorityTime,
@@ -871,17 +870,14 @@ export function SessionSelector({
     showChatBranchesExpanded ? undefined : collapsedChats,
   )
   function showOlderProjectSessions() {
-    if (!selectedProject || !hasOlderProjectSessions) return
-    const projectId = selectedProject.id
+    if (!expandedProject || !hasOlderProjectSessions) return
+    const projectId = expandedProject.id
     setVisibleSessionsByProject((current) => ({
       ...current,
       [projectId]: Math.max(current[projectId] ?? 0, projectSessionLimit + PROJECT_SESSIONS_PAGE_SIZE),
     }))
   }
 
-  const projectRows = selectedProject
-    ? [{ project: selectedProject, depth: 0, hasChildren: false }]
-    : visibleProjectRows
   const hasProjectFolders = projects.some((project) => project.parentId)
 
   return (
@@ -895,13 +891,13 @@ export function SessionSelector({
         </div>
       )}
       <div className={`flex ${isMobile ? 'h-11' : SIDEBAR_HEADER_HEIGHT} shrink-0 items-center gap-1.5 border-b bg-muted/60 px-2`}>
-        {!selectedProject && searchLoading && normalizedSearchQuery
+        {searchLoading && normalizedSearchQuery
           ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
           : <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
         <input
           type="search"
           value={searchQuery}
-          onChange={(event) => (selectedProject ? setProjectChatQuery : setListQuery)(event.target.value)}
+          onChange={(event) => setSearchQuery(event.target.value)}
           placeholder="Search"
           aria-label={searchLabel}
           className="h-full min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-xs leading-normal outline-none placeholder:text-muted-foreground"
@@ -933,7 +929,7 @@ export function SessionSelector({
         <>
           {/* Projects and root-level personal chats share one hierarchy. */}
           <div className="flex min-h-0 flex-1 flex-col">
-            {showProjects && !selectedProject && (
+            {showProjects && (
               <div
                 className={`flex ${SIDEBAR_HEADER_HEIGHT} shrink-0 items-center justify-between pl-3 pr-2 text-left transition-colors hover:bg-muted/30 ${
                   dropTargetId === '__root__' ? 'bg-primary/10 ring-2 ring-inset ring-primary' : ''
@@ -1004,20 +1000,9 @@ export function SessionSelector({
                   className="flex min-h-0 flex-col"
                   style={showPersonalChats ? { flex: `0 1 ${splitRatio * 100}%` } : { flex: '1 1 auto' }}
                 >
-                  <ScrollArea
-                    key={selectedProject?.id ?? 'projects'}
-                    className="min-h-0 flex-1"
-                    role={selectedProject ? 'region' : undefined}
-                    aria-label={selectedProject ? 'Project chats' : undefined}
-                    onScroll={hasOlderProjectSessions ? ({ currentTarget }) => {
-                      const { scrollHeight, scrollTop, clientHeight } = currentTarget
-                      if (scrollHeight - scrollTop - clientHeight <= PROJECT_SESSIONS_SCROLL_THRESHOLD) {
-                        showOlderProjectSessions()
-                      }
-                    } : undefined}
-                  >
+                  <ScrollArea className="min-h-0 flex-1">
                     <div className="space-y-0.5 px-1.5 pb-1.5">
-                  {!selectedProject && !normalizedSearchQuery && projects.length === 0 && (!showPersonalChats || personalSessions.length === 0) && (
+                  {!normalizedSearchQuery && projects.length === 0 && (!showPersonalChats || personalSessions.length === 0) && (
                     <p className="text-xs text-muted-foreground text-center py-4">
                       {view === 'projects' ? 'No projects yet.' : 'No projects or chats yet.'}
                       <br />
@@ -1034,13 +1019,13 @@ export function SessionSelector({
                       )}
                     </p>
                   )}
-                  {!selectedProject && normalizedSearchQuery && !searchLoading && filteredProjects.length === 0 && (!showPersonalChats || filteredPersonalSessions.length === 0) && (
+                  {normalizedSearchQuery && !searchLoading && filteredProjects.length === 0 && (!showPersonalChats || filteredPersonalSessions.length === 0) && (
                     <p className="text-xs text-muted-foreground text-center py-4">
                       {view === 'projects' ? 'No matching projects.' : 'No matching projects or chats.'}
                     </p>
                   )}
-                {projectRows.map(({ project, depth, hasChildren }) => {
-                  const inProject = !!selectedProject
+                {visibleProjectRows.map(({ project, depth, hasChildren }) => {
+                  const isExpanded = project.id === expandedProjectId
                   const projectTitle = project.title || (project.kind === 'folder' ? 'Untitled folder' : 'Untitled Project')
                   const isFolder = project.kind === 'folder'
                   // Only the open menu needs targets; validating every row on
@@ -1066,36 +1051,29 @@ export function SessionSelector({
                     return getProjectReorderPosition(source, project, isFolder, event.currentTarget.getBoundingClientRect(), event.clientY)
                   }
                   touchTargetsRef.current.set(`project:${project.id}`, { kind: 'project', id: project.id, parentId: project.parentId ?? null, isFolder })
-                  const openProject = () => {
-                    const listed = projects.some((item) => item.id === project.id)
-                    const projectMatches = [project.title, project.rootPath, project.description]
-                      .some((term) => term?.toLowerCase().includes(normalizedListQuery))
-                    setProjectChatQuery(normalizedListQuery && !projectMatches ? listQuery : '')
-                    setProjectSelection({ id: project.id, searchResult: listed ? undefined : project })
-                    if (!listed) void onLoadProject?.(project.id)
+                  const toggleProjectChats = () => {
+                    setExpandedProjectId(isExpanded ? null : project.id)
+                    if (!isExpanded && !projects.some((item) => item.id === project.id)) void onLoadProject?.(project.id)
                   }
-                  const ProjectInfo = inProject ? 'div' : 'button'
-                  const counts = { running: 0, error: 0, finished: 0 }
-                  if (!inProject) {
-                    const fullProject = normalizedListQuery && onSearch ? projects.find((item) => item.id === project.id) : project
-                    for (const session of fullProject?.sessions ?? project.sessions) {
-                      const loopStatus = readChatLoop(session.metadata)?.status
-                      if (approvalSessionIds?.has(session.id) || questionSessionIds?.has(session.id) || loopStatus === 'waiting') continue
-                      if (streamingSessionIds?.has(session.id) || loopStatus === 'running') counts.running++
-                      else if (parseSessionChatError(session.metadata) || loopStatus === 'error') counts.error++
-                      else counts.finished++
-                    }
+                  const fullProject = normalizedSearchQuery && onSearch ? projects.find((item) => item.id === project.id) : project
+                  const counts = { running: 0, error: 0, unread: 0 }
+                  for (const session of fullProject?.sessions ?? project.sessions) {
+                    const loopStatus = readChatLoop(session.metadata)?.status
+                    if (approvalSessionIds?.has(session.id) || questionSessionIds?.has(session.id) || loopStatus === 'waiting') continue
+                    if (streamingSessionIds?.has(session.id) || loopStatus === 'running') counts.running++
+                    else if (parseSessionChatError(session.metadata) || loopStatus === 'error') counts.error++
+                    else if (isSessionUnread(session)) counts.unread++
                   }
                   return (
                     <div key={project.id} style={{ marginLeft: depth * FOLDER_INDENT_PX }}>
                     <div
                       data-dnd-key={`project:${project.id}`}
                       style={orderTarget?.kind === 'project' && orderTarget.id === project.id ? { boxShadow: `inset 0 ${orderTarget.after ? '-2px' : '2px'} 0 hsl(var(--primary))` } : undefined}
-                      className={`group grid w-full grid-cols-[auto,minmax(0,1fr),auto] items-center gap-1.5 px-1.5 py-0.5 text-sm transition-colors select-none [-webkit-touch-callout:none] ${inProject ? 'sticky top-0 z-10 border-b bg-background py-1.5' : 'cursor-pointer rounded-md hover:bg-muted/40'} ${isDropTarget ? 'ring-2 ring-primary ring-inset bg-primary/10' : isActiveProject && !inProject ? 'bg-secondary/70' : ''}`}
+                      className={`group grid w-full grid-cols-[auto,minmax(0,1fr),auto] items-center gap-1.5 px-1.5 py-0.5 text-sm transition-colors select-none [-webkit-touch-callout:none] cursor-pointer rounded-md hover:bg-muted/40 ${isDropTarget ? 'ring-2 ring-primary ring-inset bg-primary/10' : isActiveProject && !isExpanded ? 'bg-secondary/70' : ''}`}
                       // Workspaces stay draggable as a project *reference* (the
                       // existing prompt-attachment gesture). Every row is also
                       // draggable as a move within the sidebar.
-                      draggable={!isMobile && !inProject}
+                      draggable={!isMobile}
                       onDragStart={(e) => {
                         dragProjectRef.current = project.id
                         e.dataTransfer.effectAllowed = 'copyMove'
@@ -1172,63 +1150,42 @@ export function SessionSelector({
                         onMoveProject(draggedId, project.id)
                       }}
                       onClick={() => {
-                        if (!inProject && !consumedByProjectMenu()) openProject()
+                        if (!consumedByProjectMenu()) toggleProjectChats()
                       }}
                       {...projectRowMenuHandlers(project.id)}
                     >
                       <div className="flex items-center gap-1.5">
-                        {inProject ? (
+                        {touchHandle({ kind: 'project', id: project.id, parentId: project.parentId ?? null, label: project.title || (isFolder ? 'folder' : 'project') })}
+                        {!normalizedSearchQuery && hasChildren ? (
                           <button
-                            ref={backToProjectsRef}
                             type="button"
-                            aria-label="Back to projects"
-                            className={`${SIDEBAR_HEADER_ACTION} ${isMobile ? 'min-h-10' : ''}`}
-                            onClick={() => {
-                              projectToRefocus.current = project.id
-                              setProjectSelection(null)
+                            aria-label={`${isCollapsed ? 'Expand' : 'Collapse'} ${isFolder ? 'folder' : 'project'}`}
+                            aria-expanded={!isCollapsed}
+                            aria-disabled={revealUnreadProjects || undefined}
+                            // Touch devices widen labelled buttons to 2.5rem; keep the
+                            // icon slot as narrow as a folder icon and grow the hit area instead.
+                            className="relative flex h-3.5 w-3.5 !min-w-0 shrink-0 items-center justify-center rounded text-muted-foreground before:absolute before:-inset-y-2 before:-left-1 before:-right-2 hover:text-foreground"
+                            style={folderIconStyle}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              if (!revealUnreadProjects) toggleFolder(project.id)
                             }}
                           >
-                            <ArrowLeft className="size-4" aria-hidden="true" />
+                            {isCollapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
                           </button>
+                        ) : pathMissing ? (
+                          <FolderX className="h-3.5 w-3.5 shrink-0 text-red-500" />
+                        ) : isActiveProject ? (
+                          <FolderOpen className="h-3.5 w-3.5 shrink-0 text-primary" style={folderIconStyle} />
                         ) : (
-                          <>
-                            {touchHandle({ kind: 'project', id: project.id, parentId: project.parentId ?? null, label: project.title || (isFolder ? 'folder' : 'project') })}
-                            {!normalizedSearchQuery && hasChildren ? (
-                              <button
-                                type="button"
-                                aria-label={`${isCollapsed ? 'Expand' : 'Collapse'} ${isFolder ? 'folder' : 'project'}`}
-                                aria-expanded={!isCollapsed}
-                                aria-disabled={revealUnreadProjects || undefined}
-                                // Touch devices widen labelled buttons to 2.5rem; keep the
-                                // icon slot as narrow as a folder icon and grow the hit area instead.
-                                className="relative flex h-3.5 w-3.5 !min-w-0 shrink-0 items-center justify-center rounded text-muted-foreground before:absolute before:-inset-y-2 before:-left-1 before:-right-2 hover:text-foreground"
-                                style={folderIconStyle}
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  if (!revealUnreadProjects) toggleFolder(project.id)
-                                }}
-                              >
-                                {isCollapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                              </button>
-                            ) : pathMissing ? (
-                              <FolderX className="h-3.5 w-3.5 shrink-0 text-red-500" />
-                            ) : isActiveProject ? (
-                              <FolderOpen className="h-3.5 w-3.5 shrink-0 text-primary" style={folderIconStyle} />
-                            ) : (
-                              <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" style={folderIconStyle} />
-                            )}
-                          </>
+                          <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" style={folderIconStyle} />
                         )}
                       </div>
-                      <ProjectInfo
-                        {...(!inProject && {
-                          type: 'button',
-                          'aria-label': `Open ${projectTitle}`,
-                          ref: (button: HTMLElement | null) => {
-                            if (button) projectLinkRefs.current.set(project.id, button)
-                            else projectLinkRefs.current.delete(project.id)
-                          },
-                        })}
+                      <button
+                        type="button"
+                        aria-label={`Chats in ${projectTitle}`}
+                        aria-expanded={isExpanded}
+                        aria-controls={isExpanded ? projectChatsId : undefined}
                         className="min-w-0 space-y-0.5 overflow-hidden rounded-sm py-1 text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-primary"
                       >
                         <div className="flex min-w-0 items-center gap-1.5">
@@ -1242,11 +1199,8 @@ export function SessionSelector({
                               <CircleQuestionMark className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-label="Chat has a question" />
                             </TooltipHint>
                           )}
-                          {inProject ? (
-                            <h2 className="truncate text-compact-label font-semibold" title={projectTitle}>{projectTitle}</h2>
-                          ) : (
-                            <span className={`truncate text-compact-label ${hasUnreadSessions ? 'font-bold' : 'font-medium'}`} title={projectTitle}>{projectTitle}</span>
-                          )}
+                          <span className={`truncate text-compact-label ${isExpanded || hasUnreadSessions ? 'font-bold' : 'font-medium'}`} title={projectTitle}>{projectTitle}</span>
+                          {isExpanded && <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />}
                           {project.instructions?.trim() && (
                             <TooltipHint content="This folder adds context to its chats">
                             <span
@@ -1292,7 +1246,7 @@ export function SessionSelector({
                               </span>
                             </div>
                           )}
-                          {inProject && isActiveProject && sessionInfo && (
+                          {isExpanded && isActiveProject && sessionInfo && (
                             <div className="flex min-w-0 items-center gap-1 text-2xs text-blue-500">
                               <Monitor className="h-2.5 w-2.5 shrink-0" />
                               <span className="truncate">
@@ -1303,17 +1257,17 @@ export function SessionSelector({
                             </div>
                           )}
                         </div>
-                        {inProject && !isFolder && project.description?.trim() && (
+                        {isExpanded && !isFolder && project.description?.trim() && (
                           <div className="truncate text-2xs text-muted-foreground" title={project.description}>{project.description}</div>
                         )}
-                      </ProjectInfo>
+                      </button>
                       <div className="flex shrink-0 items-center gap-0.5">
-                        {!inProject && (
+                        {!isExpanded && (
                           <div className="flex items-center gap-1.5 tabular-nums" role="group" aria-label="Chat counts">
                             {([
                               ['Running', counts.running, Loader2, 'text-primary motion-safe:[&>svg]:animate-spin'],
                               ['Error', counts.error, CircleX, 'text-destructive'],
-                              ['Finished', counts.finished, CircleCheck, 'text-emerald-500'],
+                              ...(counts.unread ? [['Unread', counts.unread, CircleDot, 'text-foreground']] as const : []),
                             ] as const).map(([label, count, Icon, color]) => (
                               <TooltipHint key={label} content={`${label} chats: ${count}`}>
                                 <span aria-label={`${label} chats: ${count}`} className={`inline-flex items-center gap-0.5 text-2xs ${count ? color : 'text-muted-foreground'}`}>
@@ -1509,13 +1463,13 @@ export function SessionSelector({
                         </DropdownMenu>
                       </div>
                     </div>
-                    {inProject && recentProjectSessions.length === 0 && (
-                      <p className="px-2 py-4 text-center text-xs text-muted-foreground">
-                        {normalizedSearchQuery || statusFilter !== 'all' ? 'No matching chats.' : 'No chats yet.'}
-                      </p>
-                    )}
-                    {inProject && recentProjectSessions.length > 0 && (
-                      <div className="space-y-0.5 pt-1">
+                    {isExpanded && (
+                      <div id={projectChatsId} role="region" aria-label={`Chats in ${projectTitle}`} className="ms-3 space-y-0.5 py-1">
+                        {recentProjectSessions.length === 0 && (
+                          <p className="px-2 py-4 text-center text-xs text-muted-foreground">
+                            {normalizedSearchQuery || statusFilter !== 'all' ? 'No matching chats.' : 'No chats yet.'}
+                          </p>
+                        )}
                         {recentProjectSessions.map(({ session, depth, hasChildren }) => {
                           const isActiveSession = openSessionIds?.has(session.id) ?? (isActiveProject && session.id === activeSessionId)
                           const isStreaming = streamingSessionIds?.has(session.id) ?? false
@@ -1581,7 +1535,7 @@ export function SessionSelector({
                     </div>
                   )
                 })}
-                {!selectedProject && !normalizedSearchQuery && hasMoreProjects && onShowMore && (
+                {!normalizedSearchQuery && hasMoreProjects && onShowMore && (
                   <button
                     className="w-full px-2 py-2 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
                     onClick={onShowMore}
@@ -1589,7 +1543,7 @@ export function SessionSelector({
                     Show more projects
                   </button>
                 )}
-                {!selectedProject && !normalizedSearchQuery && showFewerProjects && onShowFewer && (
+                {!normalizedSearchQuery && showFewerProjects && onShowFewer && (
                   <button
                     className="w-full px-2 py-2 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
                     onClick={onShowFewer}
@@ -1708,6 +1662,7 @@ export function SessionSelector({
                     {view === 'chats' && normalizedSearchQuery && !searchLoading && filteredPersonalSessions.length === 0 && (
                       <p className="py-4 text-center text-xs text-muted-foreground">No matching personal chats.</p>
                     )}
+                    {renderAgentChats?.(normalizedSearchQuery)}
                     {recentPersonalSessions.map(({ session, depth, hasChildren }) => {
                       const isActive = openSessionIds?.has(session.id) ?? (activeProjectId === null && session.id === activeSessionId)
                       const isStreaming = streamingSessionIds?.has(session.id) ?? false

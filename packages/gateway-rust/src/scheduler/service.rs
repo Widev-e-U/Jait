@@ -536,8 +536,9 @@ impl SchedulerService {
         let run = self
             .with_repository(move |r| r.begin(&id, user.as_deref(), run_ms, &trigger))
             .await?;
-        let result =
-            (self.inner.options.execute_tool)(normalize_scheduled_execution(&run.job)).await;
+        let mut execution = normalize_scheduled_execution(&run.job);
+        execution["jobId"] = json!(run.job.id);
+        let result = (self.inner.options.execute_tool)(execution).await;
         let payload =
             json!({"jobId":run.job.id,"actionId":run.action_id,"result":result.as_ref().ok()});
         let owner = run.job.user_id.clone();

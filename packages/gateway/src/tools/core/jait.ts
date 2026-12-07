@@ -10,6 +10,7 @@
 
 import type { ToolDefinition, ToolResult, ToolContext } from "../contracts.js";
 import { memoryLine, summarizeWithPreview } from "../list-preview.js";
+import { memorySourceForTool } from "../memory-tools.js";
 import type { SchedulerService } from "../../scheduler/service.js";
 import type { MemoryService, MemoryScope } from "../../memory/contracts.js";
 import type { ReminderService } from "../../services/reminders.js";
@@ -120,11 +121,11 @@ export function createJaitTool(deps: JaitToolDeps): ToolDefinition<JaitInput> {
         },
         sourceType: {
           type: "string",
-          description: "Source type.",
+          description: "Legacy field. Jait records the source from the current session.",
         },
         sourceId: {
           type: "string",
-          description: "Source ID (for memory.save).",
+          description: "Legacy field. Jait records the source from the current session.",
         },
         ttlSeconds: {
           type: "number",
@@ -189,6 +190,7 @@ export function createJaitTool(deps: JaitToolDeps): ToolDefinition<JaitInput> {
       required: ["action"],
     },
     async execute(input: JaitInput, context: ToolContext): Promise<ToolResult> {
+      const memorySource = memorySourceForTool(context);
       try {
         switch (input.action) {
           // ── Memory ──────────────────────────────────────────────
@@ -205,9 +207,9 @@ export function createJaitTool(deps: JaitToolDeps): ToolDefinition<JaitInput> {
                 projectId: input.projectId ?? null,
                 sessionId: input.sessionId ?? context.sessionId,
                 content: input.content,
-                sourceType: input.sourceType ?? "agent",
-                sourceId: input.sourceId ?? context.actionId,
-                sourceSurface: "chat",
+                sourceType: memorySource.type,
+                sourceId: memorySource.id,
+                sourceSurface: memorySource.surface,
                 tags: input.tags,
               });
               return { ok: true, message: `Saved reminder ${reminder.id}`, data: reminder };
@@ -224,11 +226,7 @@ export function createJaitTool(deps: JaitToolDeps): ToolDefinition<JaitInput> {
             const entry = await deps.memoryService.save({
               scope: (input.scope as MemoryScope) ?? "project",
               content: input.content,
-              source: {
-                type: input.sourceType ?? "agent",
-                id: input.sourceId ?? context.actionId,
-                surface: "chat",
-              },
+              source: memorySource,
               expiresAt,
             });
             return { ok: true, message: `Saved memory ${entry.id}`, data: { id: entry.id, scope: entry.scope } };
@@ -246,9 +244,9 @@ export function createJaitTool(deps: JaitToolDeps): ToolDefinition<JaitInput> {
               projectId: input.projectId ?? null,
               sessionId: input.sessionId ?? context.sessionId,
               content: input.content,
-              sourceType: input.sourceType ?? "agent",
-              sourceId: input.sourceId ?? context.actionId,
-              sourceSurface: "chat",
+              sourceType: memorySource.type,
+              sourceId: memorySource.id,
+              sourceSurface: memorySource.surface,
               tags: input.tags,
             });
             return { ok: true, message: `Saved reminder ${reminder.id}`, data: reminder };

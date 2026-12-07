@@ -1,0 +1,70 @@
+import { posix, win32 } from "node:path";
+import { and, eq, inArray, desc } from "drizzle-orm";
+import type { JaitDB } from "../db/connection.js";
+import { teamDeliveries, teamMessages, teamRooms } from "../db/schema.js";
+import type { RuntimeMode, TeamRoomMessage } from "@jait/shared";
+
+export interface TeamHandoffAuthority {
+  runtimeMode: RuntimeMode;
+  allowedTools: string[] | null;
+  consentSessionId: string;
+}
+
+interface StoredTeamMessage extends TeamRoomMessage {
+  handoffAuthority?: TeamHandoffAuthority;
+}
+
+export function publicTeamMessage(data: string): TeamRoomMessage {
+  const { handoffAuthority: _authority, ...message } = JSON.parse(data) as StoredTeamMessage;
+  return message;
+}
+
+/** An empty intersection denies every tool; null denotes an unrestricted set. */
+export function intersectTeamTools(left: string[] | null, right: string[] | null): string[] | null {
+  if (!left) return right;
+  if (!right) return left;
+  return left.filter(tool => right.includes(tool));
+}
+
+export function teamProfileToolScope(allowedTools: unknown): string[] | null {
+  return Array.isArray(allowedTools) && allowedTools.length ? [...new Set([...allowedTools.filter((tool): tool is string => typeof tool === "string"), "team.chat", "todo", "tools.search", "jait.catalog"])] : null;
+}
+
+export function readTeamHandoffAuthority(data: string, legacy = true): TeamHandoffAuthority | undefined {
+  const message = JSON.parse(data) as StoredTeamMessage;
+  if (message.handoffAuthority) return message.handoffAuthority;
+  // Previously queued model handoffs have no audited grant. Supervise those
+  // deliveries and isolate their consent from any target-session approvals.
+  const source = message.sender.sourceSessionId;
+  if (legacy && message.sender.kind !== "user" && source) {
+    return { runtimeMode: "supervised", allowedTools: null, consentSessionId: source };
+  }
+  return undefined;
+}
+
+export function sessionTeamHandoffAuthority(db: JaitDB, userId: string, sessionId: string): TeamHandoffAuthority | undefined {
+  const deliveries = db.select({ data: teamMessages.data, status: teamDeliveries.status }).from(teamDeliveries)
+    .innerJoin(teamMessages, eq(teamDeliveries.messageId, teamMessages.id))
+    .innerJoin(teamRooms, eq(teamRooms.id, teamDeliveries.roomId))
+    .where(and(eq(teamDeliveries.sessionId, sessionId), eq(teamRooms.userId, userId),
+      inArray(teamDeliveries.status, ["running", "completed", "delivered", "failed", "interrupted", "blocked", "cancelled"])))
+    .orderBy(desc(teamDeliveries.id)).all();
+  let authority: TeamHandoffAuthority | undefined;
+  for (const delivery of deliveries) {
+    const scope = readTeamHandoffAuthority(delivery.data, delivery.status === "running");
+    if (!scope) continue;
+    if (!authority) authority = scope;
+    else authority = {
+      ...authority,
+      runtimeMode: authority.runtimeMode === "supervised" ? "supervised" : scope.runtimeMode,
+      allowedTools: intersectTeamTools(authority.allowedTools, scope.allowedTools),
+    };
+  }
+  return authority;
+}
+
+export function normalizeProjectPathForScope(path: string): string {
+  return /^[A-Za-z]:[\\/]|^\\\\/.test(path)
+    ? win32.resolve(path).toLowerCase()
+    : posix.resolve(path);
+}

@@ -109,7 +109,7 @@ test.describe('project sidebar actions', () => {
       const sessionRow = (id: string) => draftPage.locator(`[data-dnd-key="session:${id}"]`)
       const activeRowClass = /cursor-default/
       await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible({ timeout: 30_000 })
-      const openProject = (target: Page) => target.getByRole('button', { name: `Open ${projectTitle}`, exact: true }).click()
+      const openProject = (target: Page) => target.getByRole('button', { name: `Chats in ${projectTitle}`, exact: true }).click()
       await openProject(page)
       await expect(sessionRow(sessionId)).toHaveClass(activeRowClass)
 

@@ -2,17 +2,15 @@ import { useId, useRef, useState } from 'react'
 import { jaitDestinationHref, type JaitTodoWorkAction } from '@jait/shared'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { agentsApi, TodoWorkConflictError, type JaitTodo, type ProviderId } from '@/lib/agents-api'
+import { agentsApi, TodoWorkConflictError, type JaitTodo } from '@/lib/agents-api'
 import type { PersonaAgentDraft } from '@/lib/persona-agents'
 import { todoLeaseActive, useTodoLeaseClock } from './useTodoLeaseClock'
 
 const selectClass = 'w-full rounded-md border bg-background px-2 py-1.5 text-sm disabled:opacity-50'
 
-export function TodoWorkDialog({ todo, repoPath, provider, model, agents, loadingAgents, agentsError, onClose, onUpdated }: {
+export function TodoWorkDialog({ todo, repoPath, agents, loadingAgents, agentsError, onClose, onUpdated }: {
   todo: JaitTodo
   repoPath: string
-  provider: ProviderId
-  model?: string
   agents: PersonaAgentDraft[]
   loadingAgents: boolean
   agentsError: string | null
@@ -63,7 +61,7 @@ export function TodoWorkDialog({ todo, repoPath, provider, model, agents, loadin
       setManualThreadId('')
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Failed to update Todo work')
-      if (failure instanceof TodoWorkConflictError) {
+      if (nextOperation === 'start' || failure instanceof TodoWorkConflictError) {
         const board = await agentsApi.listJaitTodoBoard(todo.repoId).catch(() => null)
         const current = board?.todos.find((item) => item.id === todo.id)
         if (current) {
@@ -80,12 +78,12 @@ export function TodoWorkDialog({ todo, repoPath, provider, model, agents, loadin
 
   const apply = (action: JaitTodoWorkAction) => perform('transition', () => agentsApi.transitionJaitTodoWork(todo.id, work?.revision ?? 0, action))
   const start = () => {
-    if (work) void perform('start', () => agentsApi.startJaitTodoWork(todo.id, work.revision, provider, model))
+    if (work) void perform('start', () => agentsApi.startJaitTodoWork(todo.id, work.revision))
   }
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !submitting.current) onClose() }}>
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Agent work</DialogTitle>
           <DialogDescription className="break-words">{todo.message}</DialogDescription>

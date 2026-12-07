@@ -52,7 +52,7 @@ function str(value: unknown): string {
 }
 
 /** Resolve the target chat from explicit arguments, else from the session. */
-function resolveTarget(
+export function resolveChannelTarget(
   input: Record<string, unknown>,
   context: ToolContext,
 ): { channelId: string; conversationId: string } | null {
@@ -104,7 +104,7 @@ export function createChannelSendTool(deps: ChannelToolDeps): ToolDefinition {
       const prompt = str(body["prompt"]);
       if (!text && !prompt) return { ok: false, message: "Nothing to send — give `text` or `prompt`." };
 
-      const target = resolveTarget(body, context);
+      const target = resolveChannelTarget(body, context);
       if (!target) {
         return { ok: false, message: "No target chat — pass channelId and conversationId." };
       }
@@ -222,7 +222,7 @@ export function createChannelRemindTool(deps: ChannelToolDeps): ToolDefinition {
       const prompt = str(body["prompt"]);
       if (!text && !prompt) return { ok: false, message: "Nothing to deliver — give `text` or `prompt`." };
 
-      const target = resolveTarget(body, context);
+      const target = resolveChannelTarget(body, context);
       if (!target) {
         return { ok: false, message: "No target chat — pass channelId and conversationId." };
       }

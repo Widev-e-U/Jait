@@ -23,6 +23,7 @@ export default defineConfig({
     'chat-loop.spec.ts',
     'email-workspace.spec.ts',
     'jobs-mobile.spec.ts',
+    'todo-work-start.spec.ts',
     'calendar-mobile.spec.ts',
     'browser-controls.spec.ts',
     'browser-control-transition.spec.ts',

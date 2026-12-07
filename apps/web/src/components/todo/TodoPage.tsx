@@ -889,6 +889,8 @@ export function TodoPage({
   const [repos, setRepos] = useState<AutomationRepo[]>([])
   const [repoId, setRepoId] = useState('')
   const [todos, setTodos] = useState<JaitTodo[]>([])
+  const activeTodoRepoId = useRef('')
+  const todoLoadSequence = useRef(0)
   const [workRepoId, setWorkRepoId] = useState<string | null>(null)
   const [workTodoId, setWorkTodoId] = useState<string | null>(null)
   const workTodo = todos.find((item) => item.id === workTodoId && item.repoId === repoId)
@@ -963,7 +965,10 @@ export function TodoPage({
   }, [setLinkedRepoId, setLinkedTodoId])
 
   const loadTodos = useCallback(async (targetRepoId: string) => {
+    if (targetRepoId !== activeTodoRepoId.current) return
+    const sequence = ++todoLoadSequence.current
     if (!targetRepoId) {
+      setWorkRepoId(null)
       setTodos([])
       setIsLoading(false)
       return
@@ -972,12 +977,13 @@ export function TodoPage({
     setError(null)
     try {
       const board = await agentsApi.listJaitTodoBoard(targetRepoId)
+      if (sequence !== todoLoadSequence.current) return
       setWorkRepoId(board.workActionsAvailable ? targetRepoId : null)
       setTodos(applyStoredTodoOrder(targetRepoId, board.todos))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load todo list')
+      if (sequence === todoLoadSequence.current) setError(err instanceof Error ? err.message : 'Failed to load todo list')
     } finally {
-      setIsLoading(false)
+      if (sequence === todoLoadSequence.current) setIsLoading(false)
     }
   }, [])
 
@@ -995,6 +1001,7 @@ export function TodoPage({
   }, [loadRepos])
 
   useEffect(() => {
+    activeTodoRepoId.current = repoId
     void loadTodos(repoId)
   }, [loadTodos, repoId])
 
@@ -1022,8 +1029,9 @@ export function TodoPage({
   }, [hydratedFilterRepoId, metadataSearch, repoId, sort])
 
   const filteredTodos = useMemo(() => {
-    if (linkedTodoId) return linkedRepoId === repoId ? todos.filter(todo => todo.id === linkedTodoId) : []
+    if (linkedTodoId) return linkedRepoId === repoId ? todos.filter(todo => todo.repoId === repoId && todo.id === linkedTodoId) : []
     const filtered = todos.filter((todo) => {
+      if (todo.repoId !== repoId) return false
       if (statusFilter !== 'all' && todo.status !== statusFilter) return false
       if (!matchesMetadataSearch(todo, metadataSearch)) return false
       return true
@@ -1260,7 +1268,7 @@ export function TodoPage({
   }
 
   const runTodoAsThread = async (todo: JaitTodo) => {
-    if (!selectedRepo || todo.work || runningTodoIds.has(todo.id)) return
+    if (!selectedRepo || todo.repoId !== selectedRepo.id || todo.work || runningTodoIds.has(todo.id)) return
     setRunningTodoIds((current) => new Set(current).add(todo.id))
     setError(null)
     try {
@@ -1772,7 +1780,7 @@ export function TodoPage({
               setWorkTodoId(todo.id)
             } : undefined} />
           {workTodo && selectedRepo && (
-            <TodoWorkDialog key={workTodo.id} todo={workTodo} repoPath={selectedRepo.localPath} provider={provider} model={model ?? undefined}
+            <TodoWorkDialog key={workTodo.id} todo={workTodo} repoPath={selectedRepo.localPath}
               agents={workAgents} loadingAgents={loadingWorkAgents} agentsError={workAgentError}
               onClose={() => setWorkTodoId(null)}
               onUpdated={(updated) => setTodos((current) => current.map((item) => item.id === updated.id ? updated : item))} />

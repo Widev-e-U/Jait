@@ -18,7 +18,7 @@ pub struct TodoWork {
 }
 
 impl TodoWork {
-    fn leased_at(&self, now: &str) -> bool {
+    pub(crate) fn leased_at(&self, now: &str) -> bool {
         self.lease_expires_at
             .as_deref()
             .is_some_and(|end| end > now)
@@ -119,12 +119,23 @@ fn transition_at(
     }
     let leased = work.leased_at(&now_text);
     let pending_review = work.review_state.as_deref() == Some("pending");
+    let bound_thread = work
+        .thread_id
+        .as_deref()
+        .filter(|id| work.attempt_id.as_deref() == Some(*id));
+    let running = match bound_thread {
+        Some(id) => tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_threads WHERE id=?1 AND user_id=?2 AND status='running')",
+            params![id, owner], |row| row.get::<_, bool>(0),
+        )?,
+        None => false,
+    };
     let matches_attempt = |id: &str| leased && work.attempt_id.as_deref() == Some(id);
     let lease = || {
         (now + chrono::TimeDelta::minutes(15)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
     };
     let status = match request.action {
-        WorkAction::Assign { agent_id } if !leased && !pending_review => {
+        WorkAction::Assign { agent_id } if !leased && !pending_review && !running => {
             if !agent_owned(&tx, &agent_id, owner)? {
                 return Ok(WorkResult::MissingAgent);
             }
@@ -139,10 +150,12 @@ fn transition_at(
             if !agent_owned(&tx, &work.assignee_id, owner)? {
                 return Ok(WorkResult::MissingAgent);
             }
-            work.attempt_id = Some(crate::db::identifiers::uuidv7().to_string());
+            if bound_thread.is_none() || work.review_state.is_some() {
+                work.attempt_id = Some(crate::db::identifiers::uuidv7().to_string());
+                work.thread_id = None;
+                work.review_state = None;
+            }
             work.lease_expires_at = Some(lease());
-            work.thread_id = None;
-            work.review_state = None;
             Some("in_progress")
         }
         WorkAction::Renew { attempt_id } if matches_attempt(&attempt_id) => {
@@ -152,23 +165,31 @@ fn transition_at(
         WorkAction::Handoff {
             attempt_id,
             agent_id,
-        } if matches_attempt(&attempt_id) => {
+        } if matches_attempt(&attempt_id) && !running => {
             if !agent_owned(&tx, &agent_id, owner)? {
                 return Ok(WorkResult::MissingAgent);
             }
             work.assignee_id = agent_id;
             work.attempt_id = None;
             work.lease_expires_at = None;
+            work.thread_id = None;
             Some("open")
         }
         WorkAction::RequestReview {
             attempt_id,
             thread_id,
-        } if matches_attempt(&attempt_id) => {
+        } if matches_attempt(&attempt_id) && !running => {
             let thread_owned = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM agent_threads WHERE id=?1 AND user_id=?2
-                   AND persona_agent_id=?3 AND working_directory=?4)",
-                params![thread_id, owner, work.assignee_id, repo.local_path],
+                   AND persona_agent_id=?3 AND (working_directory=?4 OR id=?5)
+                   AND (id IS NOT ?5 OR status IN ('completed','error','interrupted')))",
+                params![
+                    thread_id,
+                    owner,
+                    work.assignee_id,
+                    repo.local_path,
+                    bound_thread
+                ],
                 |row| row.get::<_, bool>(0),
             )?;
             if !thread_owned {

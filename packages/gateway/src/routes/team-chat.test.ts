@@ -87,6 +87,26 @@ describe("team room routes and work chat integration", () => {
   afterEach(async () => { await app.close(); opened.sqlite.close(); });
   const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
 
+  it("opens the same saved agent chat across requests and scopes it to its owner", async () => {
+    const url = "/api/persona-agents/Developer/chat";
+    const open = () => app.inject({ method: "POST", url, headers });
+    const [first, second] = await Promise.all([open(), open()]);
+    expect(first.statusCode, first.body).toBe(200);
+    expect(second.statusCode).toBe(200);
+    const { sessionId } = first.json();
+    expect(second.json()).toEqual(first.json());
+    expect(sessions.getById(sessionId, user.id)).toMatchObject({ name: "Chat with Developer", projectId: null });
+    expect(new ThreadService(opened.db).getPersonaAgent("Developer", user.id)).toMatchObject({ chatSessionId: sessionId });
+    const outsider = users.createUser("Other user", "test-password");
+    const outsiderHeaders = { authorization: "Bearer " + await signAuthToken(outsider, config.jwtSecret) };
+    expect((await app.inject({ method: "POST", url, headers: outsiderHeaders })).statusCode).toBe(404);
+    sessions.archive(sessionId, user.id);
+    const reopened = await open();
+    expect(reopened.statusCode).toBe(200);
+    expect(reopened.json().sessionId).not.toBe(sessionId);
+  });
+
+
   it("paginates messages in insertion order and limits historical deliveries", async () => {
     const insertMessage = opened.sqlite.prepare("INSERT INTO team_room_messages (id, room_id, client_key, data) VALUES (?, ?, ?, ?)");
     const insertDelivery = opened.sqlite.prepare("INSERT INTO team_room_deliveries (id, room_id, message_id, agent_id, session_id, status) VALUES (?, ?, ?, ?, ?, ?)");
@@ -113,7 +133,7 @@ describe("team room routes and work chat integration", () => {
     const create = (name: string, memberIds: string[]) => app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { name, memberIds } });
     const first = await create("Implementation", ["Developer", "QA"]);
     const second = await create("Review", ["Developer"]);
-    expect(first.statusCode).toBe(200); expect(second.statusCode).toBe(200);
+    expect(first.statusCode, first.body).toBe(200); expect(second.statusCode).toBe(200);
     expect(first.json().room.id).not.toBe(second.json().room.id);
     const snapshot = await app.inject({ method: "GET", url: "/api/team-rooms/" + second.json().room.id, headers });
     expect(snapshot.json().members.map((agent: { id: string }) => agent.id)).toEqual(["Developer"]);

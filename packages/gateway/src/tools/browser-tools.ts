@@ -1,3 +1,4 @@
+import type { ConsentManager } from "../security/consent-manager.js";
 import { z } from "zod";
 import { StagehandBrowserIntelligence, extractionFieldsSchema, type BrowserIntelligence } from "../services/browser-intelligence.js";
 import { chooseFastClickTarget } from "../services/browser-fast-click.js";
@@ -10,7 +11,7 @@ import { resolve, win32 } from "node:path";
 import type { WsControlPlane } from "../ws.js";
 import { parseJaitBackendInstances, type JaitBackend } from "@jait/shared";
 import type { SurfaceRegistry } from "../surfaces/registry.js";
-import { BrowserSurface, describeBrowserSnapshot, type BrowserNetworkQuery, type BrowserPageSnapshot, type BrowserTargetDiagnostics } from "../surfaces/browser.js";
+import { BrowserSurface, describeBrowserSnapshot, type BrowserClickGuard, type BrowserNetworkQuery, type BrowserPageSnapshot, type BrowserTargetDiagnostics } from "../surfaces/browser.js";
 import { SSRFGuard } from "../security/ssrf-guard.js";
 import { SandboxManager, type SandboxMountMode } from "../security/sandbox-manager.js";
 // PreviewService provides the sharing boundary for managed browser sessions.
@@ -641,10 +642,49 @@ export function createBrowserRecordTool(registry: SurfaceRegistry, collaboration
   };
 }
 
+async function clickWithActionReview(
+  surface: BrowserSurface,
+  selector: string,
+  signal: AbortSignal | undefined,
+  guard: BrowserClickGuard | undefined,
+  context: ToolContext,
+  consentManager: Pick<ConsentManager, "requestConsent"> | undefined,
+): Promise<void> {
+  if (!consentManager) return surface.click(selector, signal, guard);
+  const review = await surface.reviewClick(selector, signal);
+  signal?.throwIfAborted();
+  const destination = new URL(review.destination);
+  const source = new URL(review.documentUrl);
+  const sameOriginLink = review.kind === "link" && ["https:", "http:"].includes(destination.protocol) &&
+    destination.origin === source.origin && destination.search === "" && !destination.hash;
+  if (!sameOriginLink) {
+    if (!context.userId || context.requestedBy === "scheduler") throw new Error("This browser action needs interactive approval");
+    destination.username = "";
+    destination.password = "";
+    const decision = await consentManager.requestConsent({
+      actionId: context.actionId,
+      toolName: "browser.click",
+      summary: review.kind === "submit" ? `Submit form to ${destination.host || destination.protocol}` : `Click ${review.label || "browser control"}`,
+      preview: { action: review.label, destination: destination.href, method: review.method, fields: review.fields },
+      risk: "high",
+      policy: { consentLevel: "dangerous", description: "Approve this exact browser action.", knownTool: true, source: "profile" },
+      sessionId: context.consentSessionId ?? context.sessionId,
+      signal,
+    });
+    if (!decision.approved || decision.decidedVia === "auto") throw new Error("Browser action was not approved");
+  }
+  signal?.throwIfAborted();
+  await surface.click(selector, signal, guard ? { ...guard, review } : {
+    reviewOnly: true, review, documentUrl: review.documentUrl, documentTimeOrigin: review.documentTimeOrigin,
+    tagName: "", name: "", text: "",
+  });
+}
+
 export function createBrowserInteractionTools(
   registry: SurfaceRegistry,
   collaboration?: BrowserCollaborationService,
   ws?: Pick<WsControlPlane, "proxyFsOp">,
+  consentManager?: Pick<ConsentManager, "requestConsent">,
 ): ToolDefinition[] {
   const parseGuard = (expected: string) => z.object({ documentUrl: z.string().min(1).max(4096), documentTimeOrigin: z.number().finite(), tagName: z.string().min(1).max(100), name: z.string().max(200), text: z.string().max(200), inputType: z.string().max(50).optional(), option: z.object({ value: z.string().max(200), label: z.string().max(200) }).strict().optional() }).strict().parse(JSON.parse(expected));
   return [
@@ -668,7 +708,7 @@ export function createBrowserInteractionTools(
         if (input.expected && !selector) throw new Error("Expected identity requires a selector.");
         if (selector) {
           const guard = input.expected ? parseGuard(input.expected) : undefined;
-          if (guard) {
+          if (guard || consentManager) {
             const controlLost = new AbortController();
             const unsubscribe = collaboration?.onBrowserControlLost?.(browserId => {
               if (browserId === surface.id) controlLost.abort();
@@ -677,7 +717,7 @@ export function createBrowserInteractionTools(
             try {
               collaboration?.assertAgentControl(surface.id);
               if (isSecretSafeSession(resolveBrowserSessionMetadata(collaboration, surface.id))) throw new Error("Browser inference is suppressed in a secret-safe session.");
-              await surface.click(selector, actionSignal, guard);
+              await clickWithActionReview(surface, selector, actionSignal, guard, context, consentManager);
             } finally { unsubscribe?.(); }
           } else await surface.click(selector, signal);
           return { selector };
@@ -700,7 +740,7 @@ export function createBrowserInteractionTools(
           assertCapture();
           const selected = await chooseFastClickTarget(snapshot, target, context.apiKeys, actionSignal);
           assertCapture();
-          await surface.click(selected.selector, actionSignal, selected.guard);
+          await clickWithActionReview(surface, selected.selector, actionSignal, selected.guard, context, consentManager);
           // Once the click completed, report it even if the user takes control.
           return { selector: selected.selector, resolvedBy: "system-one" };
         } finally {

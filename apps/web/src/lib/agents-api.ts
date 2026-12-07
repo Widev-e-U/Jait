@@ -508,6 +508,14 @@ export class AgentsApi {
     return data.agents
   }
 
+  async openPersonaChat(id: string): Promise<{ sessionId: string; projectId: string | null }> {
+    const res = await fetch(`${API_URL}/api/persona-agents/${encodeURIComponent(id)}/chat`, {
+      method: 'POST', headers: this.getHeaders(),
+    })
+    if (!res.ok) throw new Error('Could not open agent chat')
+    return res.json()
+  }
+
   async savePersonaAgent(agent: PersonaAgentDraft): Promise<PersonaAgentDraft> {
     const res = await fetch(`${API_URL}/api/persona-agents/${encodeURIComponent(agent.id)}`, {
       method: 'PUT', headers: this.getHeaders(true), body: JSON.stringify(agent),
@@ -1094,11 +1102,11 @@ export class AgentsApi {
     return ((await res.json()) as { todo: JaitTodo }).todo
   }
 
-  async startJaitTodoWork(todoId: string, revision: number, providerId: ProviderId, model?: string): Promise<JaitTodo> {
+  async startJaitTodoWork(todoId: string, revision: number): Promise<JaitTodo> {
     const res = await fetch(`${API_URL}/api/jait-todos/${encodeURIComponent(todoId)}/start`, {
       method: 'POST',
       headers: this.getHeaders(true),
-      body: JSON.stringify({ revision, providerId, model }),
+      body: JSON.stringify({ revision }),
     })
     if (!res.ok) {
       const message = await planRunErrorMessage(res, 'Failed to start Todo execution')

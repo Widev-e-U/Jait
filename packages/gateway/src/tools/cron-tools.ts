@@ -36,14 +36,20 @@ export function createCronAddTool(scheduler: SchedulerService): ToolDefinition {
     },
     execute: async (input, context): Promise<ToolResult> => {
       const body = (input as Record<string, unknown>) ?? {};
+      if (!context.userId) return { ok: false, message: "A scheduled job requires an owning account." };
+      const sessionId = normalizeString(body["sessionId"], "default");
+      const projectRoot = normalizeString(body["projectRoot"], context.projectRoot);
+      if ((sessionId !== "default" && sessionId !== context.sessionId) || projectRoot !== context.projectRoot) {
+        return { ok: false, message: "Schedule the job from the chat and project where it will run." };
+      }
       const job = scheduler.create({
         userId: context.userId,
         name: normalizeString(body["name"]),
         cron: normalizeString(body["cron"]),
         toolName: normalizeToolName(body["toolName"]),
         input: (body["input"] as Record<string, unknown> | undefined) ?? {},
-        sessionId: normalizeString(body["sessionId"], "default"),
-        projectRoot: normalizeString(body["projectRoot"], context.projectRoot),
+        sessionId,
+        projectRoot,
       });
       return { ok: true, message: "Cron job created", changeFields: ["schedule", "toolName", "input"], data: withJaitDestination(job, "jobs.job", { jobId: job.id }, "View scheduled job") };
     },

@@ -113,6 +113,10 @@ import { useGatewayReachable } from '@/hooks/useGatewayReachable'
 import { isLegacyTeamChatLocation, useViewRouting } from '@/hooks/useViewRouting'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { TeamChatsPanel } from '@/components/manager/team-chats-panel'
+import { TeamRoomView } from '@/components/manager/team-room'
+import { AgentChatList } from '@/components/chat/agent-chat-list'
+import { teamChatApi } from '@/lib/team-chat-api'
+import type { TeamRoom } from '@jait/shared'
 import { appViewToPath, parseAppView, type AppView } from '@/lib/app-view'
 import { createDraftPrewarmTrigger } from '@/lib/chat-prewarm'
 import { getActiveVsCodeTheme, setActiveVsCodeTheme } from '@/lib/vscode-theme-store'
@@ -435,16 +439,25 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   // ── Sync currentView ↔ URL path (+ jait:// deep links) ─────────
   useViewRouting(currentView, setCurrentView)
   const [chatPanel, setChatPanel] = useUrlSearchState('chat', 'panel')
-  const [, setTeamRoom] = useUrlSearchState('chat', 'teamRoom')
+  const [teamRoom, setTeamRoom] = useUrlSearchState('chat', 'teamRoom')
   const showTeamChats = currentView === 'chat' && chatPanel === 'team-chats'
+  const showTeamChatDirectory = showTeamChats && !teamRoom
+  const activeTeamRoomId = showTeamChats && teamRoom ? teamRoom : null
+  const roomDrafts = useRef(new Map<string, string>())
+  const agentChatRequest = useRef(0)
+  const [agentChatRevision, setAgentChatRevision] = useState(0)
+  const [teamChatDirectory, setTeamChatDirectory] = useState<{ token: string; rooms: TeamRoom[] }>()
   const openTeamChats = () => {
+    agentChatRequest.current++
     setShowMobileToolbar(false)
+    setTeamRoom('')
     setChatPanel('team-chats')
   }
-  const closeTeamChats = () => {
+  const closeTeamChats = useCallback(() => {
+    agentChatRequest.current++
     setTeamRoom('')
     setChatPanel('')
-  }
+  }, [setTeamRoom, setChatPanel])
 
   useLaunchQueueAttachments(promptInputRef)
   const [fsWatcherVersion, setFsWatcherVersion] = useState(0)
@@ -539,6 +552,16 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     updateSettings,
     clearSessionArchive
   } = useAuth()
+  useEffect(() => { roomDrafts.current.clear() }, [token])
+  useEffect(() => () => { agentChatRequest.current++ }, [token, currentView])
+  useEffect(() => {
+    if (!token || currentView !== 'chat' || showTeamChatDirectory) return
+    let active = true
+    void teamChatApi.list().then(({ rooms }) => {
+      if (active) setTeamChatDirectory({ token, rooms })
+    }).catch(() => { /* The Team Chats view surfaces load errors and can retry. */ })
+    return () => { active = false }
+  }, [token, currentView, showTeamChatDirectory])
   const managerRuntimePreferenceKey = user?.id ? `jait.manager.runtimeMode.${user.id}` : null
   useEffect(() => {
     let mode: RuntimeMode = 'supervised'
@@ -2141,7 +2164,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
   // Owner-wide stop switch. Server-backed: the banner reflects a broadcast, so
   // every device agrees and a reload cannot show a stale "running".
-  const agentControl = useAgentControl({ token, enabled: !!token, profileRefreshKey: currentView })
+  const agentControl = useAgentControl({ token, enabled: !!token, profileRefreshKey: `${currentView}:${agentChatRevision}` })
   const teamActivityEntries = useTeamActivity(currentView === 'chat' && Boolean(token), automation.threads, agentControl.members)
 
   const { sendUIState, sendArchitectureRenderResult, deviceNameSetup, submitDeviceName } = useUICommands({
@@ -3108,6 +3131,37 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   // The "+" opens the same dialog the folder button used to, rather than the raw
   // file explorer. One form creates both: leave the directory empty for a
   // grouping folder, pick one for a project.
+  const openAgentChat = async (agentId: string) => {
+    const request = ++agentChatRequest.current
+    try {
+      const { sessionId, projectId } = await agentsApi.openPersonaChat(agentId)
+      if (request !== agentChatRequest.current) return
+      setTeamRoom('')
+      setChatPanel('')
+      setAgentChatRevision(revision => revision + 1)
+      if (projectId) await handleSelectProjectSession(projectId, sessionId)
+      else await handleSelectPersonalSession(sessionId)
+    } catch (error) {
+      if (request === agentChatRequest.current) toast.error(error instanceof Error ? error.message : 'Could not open agent chat')
+    }
+  }
+
+  const renderAgentChats = (query: string) => (
+    <AgentChatList
+      agents={agentControl.members}
+      rooms={teamChatDirectory && teamChatDirectory.token === token ? teamChatDirectory.rooms : []}
+      query={query}
+      activeSessionId={activeSessionId}
+      activeRoomId={activeTeamRoomId}
+      onSelectAgent={id => { void openAgentChat(id) }}
+      onSelectRoom={id => {
+        openTeamChats()
+        setTeamRoom(id)
+      }}
+    />
+  )
+
+
   const handleCreateProject = useCallback(() => {
     handleCreateFolder(null)
   }, [handleCreateFolder])
@@ -5689,7 +5743,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
               </div>
             ) : (
               <>
-              {showTeamChats && (
+              {showTeamChatDirectory && (
                 <div className="flex min-h-0 flex-1 overflow-hidden">
                   {!isMobile && <AppNavigationSidebar
                     account={sidebarAccount}
@@ -5706,11 +5760,12 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                   </TeamChatsPanel>
                 </div>
               )}
-              <div data-browser-workspace className={showTeamChats ? 'hidden' : `relative flex flex-1 min-h-0 overflow-hidden ${isMobile ? 'flex-col' : ''}`}>
-                <div className={isMobile ? 'contents' : chatCollapsed ? 'relative flex min-h-0 flex-1 min-w-0' : 'relative flex min-h-0 shrink-0'}>
+              <div data-browser-workspace className={showTeamChatDirectory ? 'hidden' : `relative flex flex-1 min-h-0 overflow-hidden ${isMobile ? 'flex-col' : ''}`}>
+                <div className={isMobile ? 'contents' : chatCollapsed && !activeTeamRoomId ? 'relative flex min-h-0 flex-1 min-w-0' : 'relative flex min-h-0 shrink-0'}>
                   {viewMode === 'developer' && (
                     <DeveloperSidebars
                       onOpenTeamChats={openTeamChats}
+                      renderAgentChats={renderAgentChats}
                       openSessionIds={openChatSessionIds}
                       changedFilesCount={gitCounts.fileCount}
                       account={sidebarAccount}
@@ -5767,6 +5822,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         void handleMoveProject(projectId, parentId)
                       }}
                       onCreatePersonalSession={() => {
+                        closeTeamChats()
                         if (isMobile) setShowSidebar(false)
                         startChatDraft(null)
                       }}
@@ -5776,13 +5832,18 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       onSearch={searchChats}
                       onLoadProject={loadProject}
                       onSelectPersonalSession={(sessionId) => {
+                        closeTeamChats()
                         void handleSelectPersonalSession(sessionId)
                       }}
                       onNewChatInProject={(projectId) => {
+                        closeTeamChats()
                         void handleNewChatInProject(projectId)
                       }}
                       onRenameSession={renameSession}
-                      onSelectProjectSession={handleSelectProjectSession}
+                      onSelectProjectSession={(projectId, sessionId) => {
+                        closeTeamChats()
+                        void handleSelectProjectSession(projectId, sessionId)
+                      }}
                       onShowFewer={showFewerProjects}
                       onShowMore={showMoreProjects}
                       onToggleArchitecture={() => {
@@ -5802,6 +5863,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                     />
                   )}
 
+                  <div className={activeTeamRoomId ? 'hidden' : 'contents'}>
                   <DeveloperWorkspacePanes
                     activeProject={activeProject}
                     activeProjectId={activeProjectId}
@@ -5890,8 +5952,20 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                     onSidebarWidthChange={handleDeveloperSidebarWidthChange}
                     onLayoutSizeChange={handleProjectLayoutSizeChange}
                   />
+                  </div>
                 </div>
 
+                {activeTeamRoomId && (
+                  <TeamRoomView
+                    key={activeTeamRoomId}
+                    roomId={activeTeamRoomId}
+                    onBack={closeTeamChats}
+                    backLabel="Back to chat"
+                    initialInput={roomDrafts.current.get(activeTeamRoomId) ?? ''}
+                    onInputChange={text => roomDrafts.current.set(activeTeamRoomId, text)}
+                  />
+                )}
+                <div className={activeTeamRoomId ? 'hidden' : 'contents'}>
                 {!showMobileProjectFullscreen &&
                   !showMobileTerminalFullscreen &&
                   (<>
@@ -6072,11 +6146,12 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       })}
                     </>
                   )}
+                </div>
               </div>
               </>
             )}
 
-            {isMobile && currentView === 'chat' && !showTeamChats && (
+            {isMobile && currentView === 'chat' && !showTeamChatDirectory && (
               <MobileBottomNav
                 activeProjectId={activeProjectId}
                 changedFilesCount={gitCounts.fileCount}
@@ -6116,6 +6191,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       activeProjectId={activeProjectId}
                       activeSessionId={activeSessionId}
                       isMobile
+                      renderAgentChats={renderAgentChats}
                       loading={projectsLoading}
                       hasMoreProjects={hasMoreProjects}
                       showFewerProjects={projects.length > projectListLimit}
@@ -6124,17 +6200,20 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       onSearch={searchChats}
                       onLoadProject={loadProject}
                       onNewChatInProject={(projectId) => {
+                        closeTeamChats()
                         setCurrentView('chat')
                         setShowMobileToolbar(false)
                         void handleNewChatInProject(projectId)
                       }}
                       onRenameSession={renameSession}
                       onSelectProjectSession={(projectId, sessionId) => {
+                        closeTeamChats()
                         setCurrentView('chat')
                         setShowMobileToolbar(false)
                         handleSelectProjectSession(projectId, sessionId)
                       }}
                       onSelectPersonalSession={(sessionId) => {
+                        closeTeamChats()
                         setCurrentView('chat')
                         setShowMobileToolbar(false)
                         void handleSelectPersonalSession(sessionId)
@@ -6151,6 +6230,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       }}
                       onSearchProjects={searchProjects}
                       onNewPersonalSession={() => {
+                        closeTeamChats()
                         setCurrentView('chat')
                         setShowMobileToolbar(false)
                         startChatDraft(null)

@@ -24,6 +24,7 @@ interface ApiScheduledJob {
   model: string | null;
   enabled: boolean;
   temporal_schedule_id: string | null;
+  execution_review?: { revision: string; tool: string; project: string; input: unknown };
   created_at: string;
   updated_at: string;
 }
@@ -111,7 +112,7 @@ function getJobMeta(input: unknown, toolName?: string): JobMeta {
   return {};
 }
 
-function mapJob(job: ScheduledJobRecord): ApiScheduledJob {
+function mapJob(job: ScheduledJobRecord, scheduler: SchedulerService): ApiScheduledJob {
   const meta = getJobMeta(job.input, job.toolName);
   const jobType = meta.jobType ?? "system_job";
   const baseInput = asRecord(job.input) ?? {};
@@ -136,6 +137,7 @@ function mapJob(job: ScheduledJobRecord): ApiScheduledJob {
     provider: meta.provider ?? null,
     model: meta.model ?? null,
     enabled: job.enabled,
+    execution_review: scheduler.getReview(job),
     temporal_schedule_id: null,
     created_at: job.createdAt,
     updated_at: job.updatedAt,
@@ -221,7 +223,7 @@ export function registerJobRoutes(
     const all = scheduler
       .list(authUser.id)
       .filter((job) => includeDisabled || job.enabled)
-      .map(mapJob);
+      .map(job => mapJob(job, scheduler));
     const start = (page - 1) * size;
     const items = all.slice(start, start + size);
 
@@ -241,7 +243,7 @@ export function registerJobRoutes(
     if (!job) {
       return reply.status(404).send({ detail: "Job not found" });
     }
-    return mapJob(job);
+    return mapJob(job, scheduler);
   });
 
   app.post("/api/jobs", async (request, reply) => {
@@ -317,9 +319,10 @@ export function registerJobRoutes(
       enabled: parseBool(body["enabled"], true),
       sessionId: "default",
       projectRoot: process.cwd(),
+      approveExecution: true,
     });
 
-    return reply.status(201).send(mapJob(created));
+    return reply.status(201).send(mapJob(created, scheduler));
   });
 
   app.patch("/api/jobs/:id", async (request, reply) => {
@@ -410,7 +413,20 @@ export function registerJobRoutes(
     if (!updated) {
       return reply.status(404).send({ detail: "Job not found" });
     }
-    return mapJob(updated);
+    return mapJob(updated, scheduler);
+  });
+
+  app.post("/api/jobs/:id/review", async (request, reply) => {
+    const authUser = await requireAuth(request, reply, config.jwtSecret);
+    if (!authUser) return;
+    const { id } = request.params as { id: string };
+    const job = scheduler.get(id, authUser.id);
+    if (job?.userId !== authUser.id) return reply.status(404).send({ detail: "Job not found" });
+    const revision = asRecord(request.body)?.["revision"];
+    if (typeof revision !== "string") return reply.status(400).send({ detail: "Review revision is required" });
+    const updated = scheduler.approve(id, authUser.id, revision);
+    if (!updated) return reply.status(409).send({ detail: "Scheduled job changed. Refresh and review it again." });
+    return mapJob(updated, scheduler);
   });
 
   app.delete("/api/jobs/:id", async (request, reply) => {

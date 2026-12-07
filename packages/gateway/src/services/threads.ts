@@ -7,6 +7,7 @@
  */
 
 import { AgentControlService } from "./agent-control.js";
+import { sessionTeamHandoffAuthority } from "./team-handoff-authority.js";
 import { and, eq, desc, gt, sql } from "drizzle-orm";
 import type { ExecutionCheckpoint } from "./execution-guard.js";
 import type { JaitDB } from "../db/connection.js";
@@ -174,6 +175,10 @@ export class ThreadService {
       })
       .run();
     return this.getById(id)!;
+  }
+
+  handoffAuthority(userId: string, id: string) {
+    return sessionTeamHandoffAuthority(this.db, userId, id);
   }
 
   getById(id: string): ThreadRow | undefined {

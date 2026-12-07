@@ -11,6 +11,7 @@ mod provider_updates;
 
 pub mod application;
 
+mod skill_review;
 pub mod skills_mount;
 
 pub mod git_mount;

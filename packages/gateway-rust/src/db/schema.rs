@@ -1225,6 +1225,7 @@ pub static SCHEDULED_JOBS: Table = Table {
         Column::text("input", "input"),
         Column::text("sessionId", "session_id").doc("JSON object"),
         Column::text("projectRoot", "project_root"),
+        Column::text("approvalDigest", "approval_digest"),
         Column::integer("enabled", "enabled")
             .not_null()
             .default_integer(1),

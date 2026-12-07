@@ -1,3 +1,12 @@
+export interface BrowserClickReview {
+  documentUrl: string;
+  documentTimeOrigin: number;
+  label: string;
+  kind: "submit" | "link" | "control";
+  destination: string;
+  method?: string;
+  fields?: Array<{ name: string; value: string }>;
+}
 export interface BrowserClickGuard {
   documentUrl: string;
   documentTimeOrigin: number;
@@ -5,6 +14,8 @@ export interface BrowserClickGuard {
   name: string;
   text: string;
   inputType?: string;
+  reviewOnly?: boolean;
+  review?: BrowserClickReview;
   option?: { value: string; label: string };
 }
 interface CursorHandle {
@@ -26,6 +37,7 @@ export interface CursorPage {
     };
   };
 }
+export function readBrowserClickReview(page: CursorPage, selector: string): Promise<BrowserClickReview>;
 export function clickWithVisibleCursor(page: CursorPage, selector: string, signal?: AbortSignal, guard?: BrowserClickGuard): Promise<void>;
 
 export function guardedFieldAction(page: CursorPage, selector: string, value: string, operation: "fill" | "select", signal: AbortSignal | undefined, guard: BrowserClickGuard): Promise<void>;

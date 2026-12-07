@@ -134,6 +134,11 @@ if (fixtureOptions.has('forks')) {
   projectParent.name = 'Rust migration'
   const watcher = fork(projectParent, 'terminal-fork', 'background-command')
   projectSessions.push(watcher, { ...fork(watcher, 'watcher-fork', 'manual'), name: 'Build review' })
+  if (fixtureOptions.has('crossProjectFork')) {
+    const destination = gatewayProjects[1]
+    const movedFork = fork(projectParent, 'moved-fork', 'manual')
+    destination.sessions.push({ ...movedFork, projectId: destination.id })
+  }
 }
 
 

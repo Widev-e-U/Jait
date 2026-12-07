@@ -1886,4 +1886,10 @@ export const migrations: Migration[] = [
       db.exec("CREATE INDEX IF NOT EXISTS idx_project_skill_proposals ON project_skill_proposals(project_id, status, id DESC)");
     },
   },
+  {
+    id: 90, name: "scheduled_job_approval_digest",
+    run(db) {
+      db.exec("ALTER TABLE scheduled_jobs ADD COLUMN approval_digest TEXT");
+    },
+  },
 ];

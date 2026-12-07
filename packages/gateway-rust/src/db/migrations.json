@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "source_sha256": "77c1c03d514b31aa04ba001120857b74aaba42cd27823010a58763d547418ff1",
+  "source_sha256": "14b84d84d32f30b8756a7cbda3defd26f608cd55bbcc5e9a7a9b325f2c63fb17",
   "repair_source_sha256": "f5f227422e0d9e23f05afcced86f15581b6fc8611b021d007540b3f0b5563ea5",
   "repairs": {
     "agent_threads": {
@@ -1848,6 +1848,17 @@
         {
           "kind": "sql",
           "sql": "CREATE INDEX IF NOT EXISTS idx_project_skill_proposals ON project_skill_proposals(project_id, status, id DESC)",
+          "ignore_errors": false
+        }
+      ]
+    },
+    {
+      "id": 90,
+      "name": "scheduled_job_approval_digest",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "ALTER TABLE scheduled_jobs ADD COLUMN approval_digest TEXT",
           "ignore_errors": false
         }
       ]

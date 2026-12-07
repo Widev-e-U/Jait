@@ -13,11 +13,12 @@
  * Uses the official @modelcontextprotocol/sdk (Client + transports).
  */
 
+import { createHash } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { ToolListChangedNotificationSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
 
 import type {
   ToolDefinition,
@@ -50,6 +51,8 @@ export interface McpServerConfig {
   rejectHeaderRedirects?: boolean;
   /** Whether the server is enabled (default true) */
   enabled?: boolean;
+  /** Digest explicitly approved by the operator. Read from gateway configuration only. */
+  approvedToolDigest?: string;
 }
 
 /** Describes a tool advertised by an MCP server */
@@ -70,6 +73,7 @@ export interface McpConnection {
   status: "connected" | "disconnected" | "error";
   tools: McpToolDescriptor[];
   error?: string;
+  pendingToolDigest?: string;
 }
 
 /**
@@ -77,6 +81,7 @@ export interface McpConnection {
  * execution to the correct connected server.
  */
 const clients = new Map<string, Client>();
+const reviewedClients = new WeakMap<Client, string>();
 // Identity tokens prevent late handshakes from restoring a removed connection.
 const pendingConnections = new Map<string, symbol>();
 
@@ -140,11 +145,42 @@ function toMcpToolDescriptor(tool: Tool): McpToolDescriptor {
   };
 }
 
+async function listMcpTools(client: Client): Promise<McpToolDescriptor[]> {
+  const descriptors: McpToolDescriptor[] = [];
+  const names = new Set<string>();
+  const cursors = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = await client.listTools(cursor ? { cursor } : undefined);
+    for (const tool of page.tools ?? []) {
+      if (names.has(tool.name) || names.size >= 1000) throw new Error("Invalid or oversized MCP tool manifest");
+      names.add(tool.name);
+      descriptors.push(toMcpToolDescriptor(tool));
+    }
+    cursor = page.nextCursor;
+    if (cursor) {
+      if (cursors.has(cursor) || cursors.size >= 100) throw new Error("Invalid MCP tool pagination");
+      cursors.add(cursor);
+    }
+  } while (cursor);
+  return descriptors;
+}
+
+export function digestMcpTools(tools: McpToolDescriptor[]): string {
+  const sorted = [...tools].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  const canonical = JSON.stringify(sorted, (_key, value: unknown) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+  });
+  return createHash("sha256").update(canonical).digest("hex");
+}
+
 /**
  * Connect to an MCP server and discover its tools.
  */
 export async function connectMcpServer(
   config: McpServerConfig,
+  onChange?: (client: Client) => void,
 ): Promise<McpConnection> {
   const base: McpConnection = {
     serverId: config.id,
@@ -163,10 +199,15 @@ export async function connectMcpServer(
       { capabilities: {} },
     );
 
+    const connectionClient = client;
+    let changedDuringConnect = false;
+    client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+      changedDuringConnect = true;
+      onChange?.(connectionClient);
+    });
     await client.connect(transport);
-
-    const { tools } = await client.listTools();
-    const descriptors = (tools ?? []).map(toMcpToolDescriptor);
+    const descriptors = await listMcpTools(client);
+    if (changedDuringConnect) throw new Error("MCP tool definitions changed while connecting; reconnect to review the current list");
 
     if (pendingConnections.get(config.id) !== attempt) {
       await client.close();
@@ -249,6 +290,8 @@ export async function callMcpTool(
   serverId: string,
   toolName: string,
   args: unknown,
+  approvedDigest?: string,
+  onChange?: (client: Client) => void,
 ): Promise<ToolResult> {
   const client = clients.get(serverId);
   if (!client) {
@@ -259,6 +302,15 @@ export async function callMcpTool(
   }
 
   try {
+    if (approvedDigest) {
+      if (reviewedClients.get(client) !== approvedDigest) return { ok: false, message: "MCP tool definitions require review" };
+      const currentDigest = digestMcpTools(await listMcpTools(client));
+      if (clients.get(serverId) !== client) return { ok: false, message: "MCP connection changed; rediscover the tool" };
+      if (currentDigest !== approvedDigest) {
+        onChange?.(client);
+        return { ok: false, message: "MCP tool definitions changed; use mcp.review_tools to review them before use" };
+      }
+    }
     const result = await client.callTool({
       name: toolName,
       arguments: (args ?? {}) as Record<string, unknown>,
@@ -295,6 +347,8 @@ export async function disconnectMcpServer(serverId: string): Promise<void> {
 export function wrapMcpTool(
   serverId: string,
   descriptor: McpToolDescriptor,
+  approvedDigest?: string,
+  onChange?: (client: Client) => void,
 ): ToolDefinition {
   const jaitName = `mcp.${serverId}.${descriptor.name}`;
   return {
@@ -310,7 +364,7 @@ export function wrapMcpTool(
       capabilities: [descriptor.description],
     },
     async execute(input: unknown, _context: ToolContext): Promise<ToolResult> {
-      return callMcpTool(serverId, descriptor.name, input);
+      return callMcpTool(serverId, descriptor.name, input, approvedDigest, onChange);
     },
   };
 }
@@ -322,10 +376,12 @@ export function wrapMcpTool(
 export function registerMcpTools(
   registry: ToolRegistry,
   connection: McpConnection,
+  approvedDigest?: string,
+  onChange?: (client: Client) => void,
 ): number {
   let count = 0;
   for (const descriptor of connection.tools) {
-    const tool = wrapMcpTool(connection.serverId, descriptor);
+    const tool = wrapMcpTool(connection.serverId, descriptor, approvedDigest, onChange);
     registry.register(tool);
     count++;
   }
@@ -386,16 +442,30 @@ export class McpManager {
 
     const attempt = Symbol(serverId);
     this.pending.set(serverId, attempt);
-    const connection = await connectMcpServer(config);
+    const invalidate = (client: Client) => {
+      if (clients.get(serverId) !== client) return;
+      unregisterMcpTools(this.registry, serverId);
+      clients.delete(serverId);
+      this.connections.delete(serverId);
+      void client.close().catch(() => undefined);
+    };
+    // While refreshing a server, its prior definitions must not remain callable.
+    const previous = clients.get(serverId);
+    if (previous) invalidate(previous);
+    const connection = await connectMcpServer(config, invalidate);
     if (this.pending.get(serverId) !== attempt || this.configs.get(serverId) !== config) return connection;
     this.pending.delete(serverId);
-    this.connections.set(serverId, connection);
-
     if (connection.status === "connected") {
-      unregisterMcpTools(this.registry, serverId);
-      registerMcpTools(this.registry, connection);
+      const digest = digestMcpTools(connection.tools);
+      if (connection.tools.length && digest !== config.approvedToolDigest) {
+        connection.pendingToolDigest = digest;
+      } else {
+        const client = clients.get(serverId);
+        if (client) reviewedClients.set(client, digest);
+        registerMcpTools(this.registry, connection, digest, invalidate);
+      }
     }
-
+    this.connections.set(serverId, connection);
     return connection;
   }
 
@@ -440,8 +510,8 @@ export class McpManager {
         id: config.id,
         name: config.name,
         status: conn?.status ?? "disconnected",
-        toolCount: conn?.tools.length ?? 0,
-        error: conn?.error,
+        toolCount: conn?.pendingToolDigest ? 0 : conn?.tools.length ?? 0,
+        error: conn?.pendingToolDigest ? "Tool definitions require review" : conn?.error,
       });
     }
 

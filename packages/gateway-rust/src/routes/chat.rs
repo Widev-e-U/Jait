@@ -1,5 +1,8 @@
 //! Explicitly mounted candidate chat HTTP/SSE adapter. It shares authenticated
 //! session admission and native persistence; it does not activate a provider.
+#[path = "todo_execution.rs"]
+mod todo_execution;
+
 use super::auth::{self, AuthState, response};
 use super::chat_queue;
 use super::threads::{ThreadEventSink, thread_status_event};
@@ -384,6 +387,7 @@ impl ChatRoutes {
             .route("/api/chat/prewarm", post(prewarm))
             .route("/api/threads/{id}/approve", post(thread_approve))
             .route("/api/threads/{id}/start", post(thread_start))
+            .route("/api/jait-todos/{id}/start", post(todo_execution::start))
             .route("/api/threads/{id}/send", post(thread_send))
             .route("/api/threads/{id}/resume", post(thread_resume))
             .route("/api/threads/{id}/steer", post(thread_steer))
@@ -1776,6 +1780,7 @@ struct ThreadStatusUpdate {
 
 enum ThreadStatusGuard {
     Start,
+    TodoStart(String),
     Finish,
     Recovery {
         session_id: String,
@@ -1831,6 +1836,11 @@ async fn write_thread_status(
         } else {
             false
         };
+        if let ThreadStatusGuard::TodoStart(todo_id) = &guard
+            && !todo_execution::may_admit(&transaction, todo_id, &id, &owner)?
+        {
+            return Ok(None);
+        }
         let predicate = if matches!(guard, ThreadStatusGuard::Finish) {
             " AND status IS NOT 'interrupted'"
         } else {
@@ -1970,6 +1980,7 @@ impl ChatRoutes {
                     session_id: &candidate.session_id,
                     stopped,
                 }),
+                None,
             )
             .await;
         }
@@ -2000,7 +2011,7 @@ async fn thread_turn(
             Err(error) => return *error,
         }
     };
-    admit_thread_turn(state, user, id, action, body, None).await
+    admit_thread_turn(state, user, id, action, body, None, None).await
 }
 
 /// Normalize the display segments accepted by the manager thread routes. These values
@@ -2071,6 +2082,7 @@ async fn admit_thread_turn(
     action: ThreadAction,
     body: Value,
     restart: Option<RestartAdmission<'_>>,
+    todo_start: Option<String>,
 ) -> Response {
     let message = body["message"].as_str().unwrap_or_default().to_owned();
     if message.trim().is_empty() || message.len() > 32 * 1024 {
@@ -2279,13 +2291,14 @@ async fn admit_thread_turn(
         "running",
         None,
         Some(activity),
-        restart.map_or(ThreadStatusGuard::Start, |restart| {
-            ThreadStatusGuard::Recovery {
+        restart.map_or_else(
+            || todo_start.map_or(ThreadStatusGuard::Start, ThreadStatusGuard::TodoStart),
+            |restart| ThreadStatusGuard::Recovery {
                 session_id: session_id.clone(),
                 stopped: restart.stopped.clone(),
                 turn: Some(cancellation.clone()),
-            }
-        }),
+            },
+        ),
     )
     .await
     {

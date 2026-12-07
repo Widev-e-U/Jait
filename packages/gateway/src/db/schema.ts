@@ -770,6 +770,7 @@ export const scheduledJobs = sqliteTable(
     input: text("input"), // JSON object
     sessionId: text("session_id"),
     projectRoot: text("project_root"),
+    approvalDigest: text("approval_digest"),
     enabled: integer("enabled").notNull().default(1),
     lastRunAt: text("last_run_at"),
     createdAt: text("created_at").notNull(),

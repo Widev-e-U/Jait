@@ -24,7 +24,7 @@ const postSchema = z.object({
 });
 export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, service: TeamChatService, db: JaitDB, users: UserService, threads: ThreadService, agentControl?: AgentControlService) {
   service.setDecisionKeys(userId => users.getSettings(userId).apiKeys);
-  service.setDispatcher(async (delivery, agent, prompt) => {
+  service.setDispatcher(async (delivery, agent, prompt, authority) => {
     const user = users.findById(service.owner(delivery.roomId));
     if (!user) throw new Error("Room owner unavailable.");
     // A halt must hold routed team work too: refuse here, before any worktree
@@ -37,6 +37,15 @@ export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, 
     let thread = service.threadById(user.id, delivery.sessionId);
     if (thread) {
       try {
+        if ((agent.requiresApproval || authority?.runtimeMode === "supervised") && thread.runtimeMode !== "supervised") {
+          if (message.targetSessionId || thread.providerSessionId) {
+            throw new Error("Execution blocked: This handoff requires a supervised work thread. Start a new handoff or ask the user to send directly to the target.");
+          }
+          thread = threads.update(thread.id, { runtimeMode: "supervised" }) ?? thread;
+        }
+        if (authority && (authority.allowedTools || agent.allowedTools.length) && thread.providerId !== "jait") {
+          throw new Error("Execution blocked: This provider cannot enforce the handoff's tool limits. Choose a Jait work thread.");
+        }
         if (!thread.workingDirectory) throw new Error("Assign a project or repository before running team work.");
         thread = await prepareDeliveryWorktree(thread, threads, new GitService());
         if (service.isClosed()) return { content: "", delivered: true };
@@ -85,6 +94,12 @@ export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, 
       }
     }
     agentControl?.assertCanRun(user.id, "team_delivery");
+    // A legacy provider session may already have wider native permissions and
+    // does not expose a trusted per-delivery startup mode. Direct owner posts
+    // can still target that chat.
+    if (authority && message.targetSessionId) {
+      throw new Error("Execution blocked: A model handoff requires a scoped work thread. Ask the user to send directly to the legacy chat.");
+    }
     // Legacy explicit targets remain chats so already-running work is never duplicated.
     if (message.targetSessionId) {
       const steer = await app.inject({ method: "POST", url: "/api/sessions/" + encodeURIComponent(delivery.sessionId) + "/steer", headers,
@@ -95,13 +110,20 @@ export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, 
     const session = await app.inject({
       method: "POST", url: "/api/chat", headers,
       payload: { sessionId: delivery.sessionId, content: prompt, mode: "agent", provider: agent.providerId, model: agent.model ?? undefined,
-        attachments: message.attachments, runtimeMode: agent.requiresApproval ? "supervised" : "full-access", queuedMessageId: delivery.id },
+        attachments: message.attachments, runtimeMode: agent.requiresApproval || authority?.runtimeMode === "supervised" ? "supervised" : "full-access", queuedMessageId: delivery.id },
     });
     if (session.statusCode >= 400) throw new Error("Work chat failed (" + session.statusCode + "): " + session.body.slice(0, 500));
     if (session.statusCode === 202) return { content: "", delivered: true };
     if (/"type"\s*:\s*"error"/.test(session.body)) throw new Error("Work chat reported an error. Open its conversation for details.");
     const result = db.select().from(messages).where(eq(messages.sessionId, delivery.sessionId)).orderBy(desc(messages.id)).all().find(message => message.role === "assistant");
     return { content: result?.content ?? "" };
+  });
+  app.post<{ Params: { id: string } }>("/api/persona-agents/:id/chat", async (request, reply) => {
+    const user = await requireAuth(request, reply, config.jwtSecret);
+    if (!user) return;
+    const session = service.openProfileChat(user.id, request.params.id);
+    if (!session) return reply.status(404).send({ error: "Agent profile not found" });
+    return { sessionId: session.id, projectId: session.projectId };
   });
   app.get("/api/team-rooms", async (request, reply) => {
     const user = await requireAuth(request, reply, config.jwtSecret); if (!user) return;

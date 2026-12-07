@@ -1,14 +1,19 @@
-import type { MemoryService, MemoryScope } from "../memory/contracts.js";
+import type { MemoryService, MemoryScope, MemorySource } from "../memory/contracts.js";
 import type { ReminderService, ReminderStatus } from "../services/reminders.js";
 import type { ToolContext, ToolDefinition } from "./contracts.js";
 import { memoryLine, summarizeWithPreview } from "./list-preview.js";
 
+/** Tool input can describe what to remember, while the gateway records who saved it. */
+export function memorySourceForTool(context: ToolContext): MemorySource {
+  return { type: "agent", id: context.sessionId || context.actionId, surface: "chat" };
+}
+
 export function createMemorySaveTool(memory: MemoryService, reminders?: ReminderService): ToolDefinition<{
   scope: MemoryScope;
   content: string;
-  sourceType: string;
-  sourceId: string;
-  sourceSurface: string;
+  sourceType?: string;
+  sourceId?: string;
+  sourceSurface?: string;
   ttlSeconds?: number;
   kind?: "memory" | "reminder";
   projectId?: string | null;
@@ -26,18 +31,19 @@ export function createMemorySaveTool(memory: MemoryService, reminders?: Reminder
       properties: {
         scope: { type: "string", enum: ["project", "contact"] },
         content: { type: "string" },
-        sourceType: { type: "string" },
-        sourceId: { type: "string" },
-        sourceSurface: { type: "string" },
+        sourceType: { type: "string", description: "Legacy field. Jait records the source from the current session." },
+        sourceId: { type: "string", description: "Legacy field. Jait records the source from the current session." },
+        sourceSurface: { type: "string", description: "Legacy field. Jait records the source from the current session." },
         ttlSeconds: { type: "number" },
         kind: { type: "string", enum: ["memory", "reminder"] },
         projectId: { type: "string" },
         sessionId: { type: "string" },
         tags: { type: "array", items: { type: "string" } },
       },
-      required: ["scope", "content", "sourceType", "sourceId", "sourceSurface"],
+      required: ["scope", "content"],
     },
     async execute(input, context: ToolContext) {
+      const source = memorySourceForTool(context);
       if (input.kind === "reminder") {
         if (!reminders) {
           return { ok: false, message: "Reminder service not available." };
@@ -47,9 +53,9 @@ export function createMemorySaveTool(memory: MemoryService, reminders?: Reminder
           projectId: input.projectId ?? null,
           sessionId: input.sessionId ?? context.sessionId,
           content: input.content,
-          sourceType: input.sourceType,
-          sourceId: input.sourceId,
-          sourceSurface: input.sourceSurface,
+          sourceType: source.type,
+          sourceId: source.id,
+          sourceSurface: source.surface,
           tags: input.tags,
         });
         return { ok: true, message: `Saved reminder ${reminder.id}`, data: reminder };
@@ -58,11 +64,7 @@ export function createMemorySaveTool(memory: MemoryService, reminders?: Reminder
       const entry = await memory.save({
         scope: input.scope,
         content: input.content,
-        source: {
-          type: input.sourceType,
-          id: input.sourceId,
-          surface: input.sourceSurface,
-        },
+        source,
         expiresAt,
       });
 

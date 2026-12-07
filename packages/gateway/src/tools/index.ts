@@ -359,6 +359,7 @@ export interface ToolRegistryDeps {
    */
   notifyGatewayRestart?: (info: { oldVersion: string; newVersion: string }) => void;
   previewService?: PreviewService;
+  effectConsent?: Pick<import("../security/consent-manager.js").ConsentManager, "requestConsent">;
   architectureDiagramService?: ArchitectureDiagramService;
   codeGraphService?: CodeGraphService;
   /**
@@ -692,7 +693,7 @@ export function createToolRegistry(
   tools.register(createBrowserSnapshotTool(surfaceRegistry, deps.previewService));
   tools.registerCompatibility({ ...createBrowserOpenTool(surfaceRegistry, deps.previewService), name: "browser.inspect" });
   for (const tool of createBrowserIntelligenceTools(surfaceRegistry, deps.previewService)) tools.register(tool);
-  for (const tool of createBrowserInteractionTools(surfaceRegistry, deps.previewService, deps.ws)) {
+  for (const tool of createBrowserInteractionTools(surfaceRegistry, deps.previewService, deps.ws, deps.effectConsent)) {
     tools.register(tool);
   }
   // Legacy preview calls retain the managed project runner. New browser opens load a URL directly.

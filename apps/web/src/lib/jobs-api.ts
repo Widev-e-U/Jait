@@ -21,6 +21,7 @@ export interface ScheduledJob {
   model: string | null
   enabled: boolean
   temporal_schedule_id: string | null
+  execution_review?: { revision: string; tool: string; project: string; input: unknown }
   created_at: string
   updated_at: string
 }
@@ -175,6 +176,19 @@ export class JobsApi {
       throw new Error(error.detail || 'Failed to update job')
     }
 
+    return response.json()
+  }
+
+  async approveJob(jobId: string, revision: string): Promise<ScheduledJob> {
+    const response = await fetch(`${API_URL}/api/jobs/${encodeURIComponent(jobId)}/review`, {
+      method: 'POST',
+      headers: this.getHeaders(true),
+      body: JSON.stringify({ revision }),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: response.statusText }))
+      throw new Error(error.detail || 'Failed to approve job')
+    }
     return response.json()
   }
 

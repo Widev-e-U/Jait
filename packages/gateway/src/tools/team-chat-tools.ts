@@ -65,6 +65,12 @@ export function createTeamChatTool(service: TeamChatService, _sessions: SessionS
           sender, content: input.content,
           kind: sender.kind === "chat" && !(input.kind === "question" && input.targetSessionId) ? "relay" : input.kind,
           recipientIds: input.recipientIds, targetSessionId: input.targetSessionId, clientKey: input.clientKey ?? context.actionId ?? uuidv7(), parentMessageId: work?.messageId,
+          sourceProjectRoot: context.projectRoot,
+          handoffAuthority: {
+            runtimeMode: context.runtimeMode === "full-access" ? "full-access" : "supervised",
+            allowedTools: context.handoffToolScope ?? null,
+            consentSessionId: context.consentSessionId ?? context.sessionId,
+          },
           workSessionId: work ? context.sessionId : undefined,
           workThreadId: service.threadById(userId, context.sessionId)?.id,
         });

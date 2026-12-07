@@ -81,6 +81,17 @@ pub fn scheduled_tool_executor(
                 .as_str()
                 .unwrap_or_default()
                 .to_owned();
+            if tool == super::skill_review::NAME {
+                let job = execution["jobId"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .ok_or("Skill review requires an explicit scheduled job")?;
+                let mut input = execution["input"].clone();
+                if let Some(map) = input.as_object_mut() {
+                    map.remove("__jaitJobMeta");
+                }
+                return super::skill_review::execute(auth, user_id, job.to_owned(), input, cancellation).await;
+            }
             let requested = execution["sessionId"]
                 .as_str()
                 .unwrap_or_default()
@@ -341,6 +352,7 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
         disabled_tools,
         None,
         session.project_id.as_ref().map(|_| state.auth.worker()),
+        None,
     ) {
         Ok(pair) => pair,
         Err(_) => return auth::internal_error(),

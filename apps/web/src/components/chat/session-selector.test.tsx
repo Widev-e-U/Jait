@@ -57,12 +57,13 @@ describe('SessionSelector', () => {
     expect(markup).toContain('aria-label="Chat waiting for approval"')
     expect(markup.match(/aria-label="Waiting for approval"/g)).toHaveLength(1)
     expect(markup).toContain('aria-label="Running chats: 0"')
-    expect(markup).toContain('aria-label="Finished chats: 5"')
+    expect(markup).not.toContain('aria-label="Unread chats:')
   })
 
-  it('summarizes running, failed, and finished chats across the project', () => {
+  it('counts only unread replies alongside running and failed chats', () => {
     const project = createProject()
     project.sessions[1].metadata = JSON.stringify({ chat: { lastError: 'The last reply failed' } })
+    project.sessions[2].lastActiveAt = '2026-07-07T00:00:00.000Z'
     const markup = renderToStaticMarkup(
       <SessionSelector
         projects={[project]}
@@ -75,7 +76,8 @@ describe('SessionSelector', () => {
     )
     expect(markup).toContain('aria-label="Running chats: 1"')
     expect(markup).toContain('aria-label="Error chats: 1"')
-    expect(markup).toContain('aria-label="Finished chats: 4"')
+    expect(markup).toContain('aria-label="Unread chats: 1"')
+    expect(markup).not.toContain('Finished chats:')
     expect(markup).not.toContain('data-dnd-key="session:')
   })
 
@@ -236,7 +238,7 @@ describe('SessionSelector', () => {
     )
 
     expect(markup).toContain('h-3.5 w-3.5')
-    expect(markup).toContain('truncate text-xs font-bold text-foreground')
+    expect(markup).toContain('truncate text-compact-label font-bold text-foreground')
     expect(markup).not.toContain('h-4 w-4 shrink-0')
     expect(markup).not.toContain('truncate text-sm font-medium')
   })
@@ -255,7 +257,7 @@ describe('SessionSelector', () => {
         onChangeDirectory={() => {}}
       />
     )
-    expect(markup).toContain('truncate text-xs font-bold')
+    expect(markup).toContain('truncate text-compact-label font-bold')
   })
 
   it('only marks the project unread after its running loop stops', () => {
@@ -271,9 +273,9 @@ describe('SessionSelector', () => {
         onCreateProject={() => {}} onRemoveProject={() => {}} onChangeDirectory={() => {}} />,
     )
     project.sessions[0].metadata = metadata('running')
-    expect(render()).toContain('truncate text-xs font-medium" title="Jait">Jait</span>')
+    expect(render()).toContain('truncate text-compact-label font-medium" title="Jait">Jait</span>')
     project.sessions[0].metadata = metadata('waiting')
-    expect(render()).toContain('truncate text-xs font-bold" title="Jait">Jait</span>')
+    expect(render()).toContain('truncate text-compact-label font-bold" title="Jait">Jait</span>')
   })
 
   it('keeps a read active project at normal weight', () => {
@@ -291,7 +293,7 @@ describe('SessionSelector', () => {
       />
     )
     expect(markup).not.toContain('bg-blue-500')
-    expect(markup).toContain('truncate text-xs font-medium')
+    expect(markup).toContain('truncate text-compact-label font-medium')
   })
 
   it('keeps project actions visible on mobile alongside the editor state', () => {
@@ -478,8 +480,8 @@ describe('SessionSelector', () => {
         folder('private', 'Private'),
         { ...createProject(), parentId: 'private' }
       ])
-      expect(markup).toContain('aria-label="Open Jait"')
-      expect(markup).toContain('aria-label="Finished chats: 6"')
+      expect(markup).toContain('aria-label="Chats in Jait"')
+      expect(markup).toContain('aria-expanded="false"')
     })
 
     it('gives a folder holding a project a collapse control', () => {
@@ -509,7 +511,7 @@ it('offers a separate new chat control when the latest chat is open', () => {
     onRemoveProject={() => {}} onChangeDirectory={() => {}}
   />)
   expect(projectRow(render())).toContain('cursor-pointer')
-  expect(render(() => {})).toContain('aria-label="Open Jait"')
+  expect(render(() => {})).toContain('aria-label="Chats in Jait"')
   expect(render(() => {})).toContain('aria-label="New chat in Jait"')
 })
 

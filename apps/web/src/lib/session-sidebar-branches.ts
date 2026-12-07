@@ -1,5 +1,6 @@
 interface BranchSession {
   id: string
+  projectId: string | null
   metadata?: string | null
 }
 
@@ -15,15 +16,10 @@ function readParentId(metadata: BranchSession['metadata']): string | undefined {
   }
 }
 
-/** Parent chats within a single project or the personal chat list. */
-export function sessionSidebarParentIds(sessions: readonly BranchSession[]): Set<string> {
-  const ids = new Set(sessions.map((session) => session.id))
-  const parents = new Set<string>()
-  for (const session of sessions) {
-    const parent = readParentId(session.metadata)
-    if (parent && parent !== session.id && ids.has(parent)) parents.add(parent)
-  }
-  return parents
+function sidebarParentId(session: BranchSession, sessionsById: ReadonlyMap<string, BranchSession>): string | undefined {
+  const parentId = readParentId(session.metadata)
+  if (!parentId || parentId === session.id) return undefined
+  return sessionsById.get(parentId)?.projectId === session.projectId ? parentId : undefined
 }
 
 /** Keep each parent and its visible descendants together when paging the sidebar. */
@@ -34,12 +30,13 @@ export function sessionSidebarBranches<T extends BranchSession>(
   collapsedParents?: ReadonlySet<string>,
 ): { rows: SessionBranchRow<T>[]; hasOlder: boolean } {
   const indices = new Map(sessions.map((session, index) => [session.id, index]))
+  const sessionsById = new Map(sessions.map((session) => [session.id, session]))
   const arranged = new Set(manualOrder)
   const children = new Map<string, T[]>()
   const roots: T[] = []
   for (const session of sessions) {
-    const parentId = readParentId(session.metadata)
-    if (!parentId || parentId === session.id || !indices.has(parentId)) {
+    const parentId = sidebarParentId(session, sessionsById)
+    if (!parentId) {
       roots.push(session)
       continue
     }

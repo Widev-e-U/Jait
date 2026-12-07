@@ -46,11 +46,11 @@ export class SessionService {
   }
 
   /** Create a new session. Returns the created session record. */
-  create(params: CreateSessionParams = {}) {
+  create(params: CreateSessionParams = {}, transaction?: Pick<JaitDB, "insert">) {
     const id = uuidv7();
     const now = new Date().toISOString();
 
-    this.db.transaction((tx) => {
+    const insert = (tx: Pick<JaitDB, "insert">) => {
       tx.insert(sessions).values({
         id,
         userId: params.userId ?? null,
@@ -71,7 +71,9 @@ export class SessionService {
           updatedAt: now,
         }).run();
       }
-    });
+    };
+    if (transaction) insert(transaction);
+    else this.db.transaction(insert);
 
     return this.getById(id)!;
   }

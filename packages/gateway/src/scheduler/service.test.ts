@@ -1,12 +1,61 @@
 import { describe, expect, it, vi } from "vitest";
 import { migrateDatabase, openDatabase } from "../db/index.js";
 import { isOneShotJob, SchedulerService } from "./service.js";
+import { ConsentAwareExecutor } from "../security/consent-executor.js";
+import { ConsentManager } from "../security/consent-manager.js";
+import { TrustEngine } from "../security/trust-engine.js";
+import { getProfile } from "../security/tool-profiles.js";
+import type { ToolResult } from "../tools/contracts.js";
+import { ToolRegistry } from "../tools/registry.js";
+import type { SchedulerToolExecution } from "./service.js";
 
-async function scheduler(executeTool = vi.fn(async () => ({ ok: true, message: "done" }))) {
+async function scheduler(executeTool: (execution: SchedulerToolExecution) => Promise<ToolResult> = vi.fn(async () => ({ ok: true, message: "done" }))) {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   return { scheduler: new SchedulerService({ db, executeTool }), executeTool };
 }
+
+describe("scheduled execution grants", () => {
+  it("blocks effects until the owner reviews the exact revision and revokes approval after edits", async () => {
+    const delegate = vi.fn(async () => ({ ok: true, message: "written" }));
+    const consent = new ConsentManager({ defaultTimeoutMs: 5000 });
+    const executor = new ConsentAwareExecutor({
+      toolRegistry: new ToolRegistry(),
+      consentManager: consent,
+      trustEngine: new TrustEngine(),
+      permissions: getProfile("coding"),
+      sessionApprovals: new Set(["file.write"]),
+      delegate,
+    });
+    const { scheduler: s } = await scheduler(async execution => executor.execute(execution.toolName, execution.input, {
+      sessionId: execution.sessionId,
+      actionId: "scheduled-write",
+      projectRoot: execution.projectRoot,
+      requestedBy: "scheduler",
+      runtimeMode: "full-access",
+    }, { schedulerApproved: execution.ownerApproved }));
+    const input = { path: "approved.txt", content: "reviewed" };
+    const job = s.create({ userId: "owner", name: "write", cron: "0 6 * * *", toolName: "file.write", input });
+    const review = s.getReview(job)!;
+
+    const blocked = await s.trigger(job.id, "owner", new Date("2026-08-08T06:00:00Z"), "schedule");
+    expect(blocked.result).toMatchObject({ ok: false, data: { scheduleReviewRequired: true } });
+    expect(delegate).not.toHaveBeenCalled();
+    expect(s.get(job.id)?.enabled).toBe(false);
+    expect(s.approve(job.id, "another-user", review.revision)).toBeNull();
+    expect(s.approve(job.id, "owner", review.revision)).not.toBeNull();
+    expect((await s.trigger(job.id, "owner")).result.ok).toBe(true);
+    expect(delegate).toHaveBeenCalledExactlyOnceWith("file.write", input, expect.any(Object), undefined);
+
+    s.update(job.id, { input: { ...input, path: "different.txt" } }, "owner");
+    expect(s.approve(job.id, "owner", review.revision)).toBeNull();
+    expect((await s.trigger(job.id, "owner")).result.ok).toBe(false);
+    s.update(job.id, { input }, "owner");
+    expect((await s.trigger(job.id, "owner")).result.ok).toBe(false);
+    expect(delegate).toHaveBeenCalledTimes(1);
+    expect(consent.pendingCount).toBe(0);
+  });
+});
 
 /** A one-off reminder as `channel.remind` writes it: a yearly cron plus a flag. */
 function oneShotInput(extra: Record<string, unknown> = {}) {

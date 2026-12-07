@@ -83,15 +83,22 @@ and use the thread and plan-run services for execution.
    profile. The Agent work dialog handles handoff, claim and review, and a card
    links to its execution thread. SQLite checks covered concurrent claims,
    reclaim after reopening the database, stale attempts and repository ownership.
-   Automatic startup remains open. A server-owned operation needs to bind the
-   active claim to a verified same-repository worktree and agent thread, then
-   recover interrupted starts without launching duplicates.
+   Start supervised execution claims the ticket, creates a verified worktree,
+   and links a delivery thread for the saved agent. A retry can reuse the same
+   worktree and thread. Starting requires an active Jait agent and a registered
+   local repository. Changing an assignment by itself never starts a run.
 3. **Reviewable skill learning.** In a local project chat, `skills.propose`
    reads an existing project skill or stages a replacement with its base digest
    and source chat. The project owner can review, apply or reject the change in
    Settings → Skills → Proposals. Approval checks the current digest and replaces
    `SKILL.md` atomically. Stale proposals require a fresh read and proposal.
-   Review is explicit. Background review of completed runs remains open.
+   An owner can opt in to background review under Jobs by creating a **System Job**
+   with command `skills.review` and arguments
+   `{"projectId":"<local-project-id>","skillId":"<existing-skill-id>","model":"<configured-jait-model>"}`.
+   On the chosen schedule, the job sends the current skill and bounded excerpts
+   from the latest completed project delivery thread to the specified model on
+   the owner's configured Jait backend. It skips work already reviewed by the
+   job and stages any changes for the same owner approval flow.
 4. **Tool-heavy automation.** `file.batch` runs up to four project file
    operations in sequence with the originating session, normal permissions
    and per-step consent. It stops on the first failure or cancellation and

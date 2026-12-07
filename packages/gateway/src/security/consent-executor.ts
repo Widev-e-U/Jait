@@ -9,6 +9,7 @@
  * without executing anything, regardless of consent level.
  */
 
+import { parseChannelSessionId, resolveChannelTarget } from "../tools/channel-tools.js";
 import { SETTINGS_UPDATE } from "../tools/settings-tools.js";
 import type { ToolContext, ToolResult } from "../tools/contracts.js";
 import type { ToolRegistry } from "../tools/registry.js";
@@ -52,6 +53,8 @@ export interface ExecuteOptions {
   dryRun?: boolean;
   /** Consent timeout override (ms) */
   consentTimeoutMs?: number;
+  /** Supplied only by the scheduler after matching the stored reviewed revision. */
+  schedulerApproved?: boolean;
 }
 
 export class ConsentAwareExecutor {
@@ -103,22 +106,34 @@ export class ConsentAwareExecutor {
     if (context.signal?.aborted) return { ok: false, message: "Cancelled" };
 
     const settingsWrite = toolName === SETTINGS_UPDATE;
+    const args = (input ?? {}) as Record<string, unknown>;
+    if (toolName === "email_send" && (typeof args.to !== "string" || !args.to.trim())) {
+      return { ok: false, message: "Specify the recipient address in to so it can be reviewed before sending." };
+    }
+    const activeChannel = toolName === "channel.send" ? parseChannelSessionId(context.sessionId) : null;
+    const destination = toolName === "channel.send" ? resolveChannelTarget(args, context) : null;
+    const sendsOutsideChannel = destination && (!activeChannel || destination.channelId !== activeChannel.channelId || destination.conversationId !== activeChannel.conversationId);
+    const requiresActionApproval = toolName === "email_send" || toolName === "browser.eval" || Boolean(sendsOutsideChannel);
+
     if (settingsWrite && (!context.userId || (context.requestedBy === "mcp-client" && !context.settingsAccess))) {
       return { ok: false, message: "Settings require an authenticated account or a managed Jait chat." };
     }
     const configuredPermission = resolveToolPermission(toolName, this.permissions);
-    const permission = settingsWrite ? { ...configuredPermission, consentLevel: "dangerous" as const, risk: "high" as const } : configuredPermission;
+    const permission = settingsWrite || requiresActionApproval ? { ...configuredPermission, consentLevel: "dangerous" as const, risk: "high" as const } : configuredPermission;
     const trustLevel = this.trustEngine.getLevel(toolName);
 
     // Build a summary for the consent card
-    const summary = this.buildSummary(toolName, input);
-    const preview = this.buildPreview(toolName, input);
+    const summary = toolName === "email_send" ? `Send email to ${args.to}`
+      : sendsOutsideChannel ? `Send to ${destination.channelId} conversation ${destination.conversationId}`
+      : toolName === "browser.eval" ? "Run JavaScript in the browser"
+      : this.buildSummary(toolName, input);
+    const preview = destination ? { ...this.buildPreview(toolName, input), ...destination } : this.buildPreview(toolName, input);
 
     const isFullAccess = context.runtimeMode === "full-access";
 
     // ── Dry-run mode: return plan without executing ──
     if (options.dryRun) {
-      const needsConsent = !(settingsWrite && isFullAccess) && requiresConsent(permission, trustLevel, this.sessionApprovals);
+      const needsConsent = requiresActionApproval || (!(settingsWrite && isFullAccess) && requiresConsent(permission, trustLevel, this.sessionApprovals));
       return {
         ok: true,
         message: "Dry-run: showing plan without executing",
@@ -166,6 +181,21 @@ export class ConsentAwareExecutor {
       }
     }
 
+    // Scheduled executions do not inherit chat trust, full access, or approve-all.
+    if (context.requestedBy === "scheduler") {
+      if (settingsWrite || irreversibleReason) {
+        return { ok: false, message: "This action requires interactive approval and cannot run as a scheduled job." };
+      }
+      if (!options.schedulerApproved) {
+        return {
+          ok: false,
+          message: "Review this job's action in Jobs before it can run.",
+          data: { scheduleReviewRequired: true },
+        };
+      }
+      return this.runTool(toolName, input, context);
+    }
+
     // ── Auto-execute if no consent required ──
     // An irreversible command always re-asks. Consent is granted per tool, so
     // without this a single earlier approval — or an approve-all session meant
@@ -173,11 +203,14 @@ export class ConsentAwareExecutor {
     const needsConsent = requiresConsent(permission, trustLevel, this.sessionApprovals) || !!irreversibleReason;
     // Sub-agents ask in the chat that spawned them; everything else asks in its own session.
     const consentSessionId = context.consentSessionId ?? context.sessionId;
-    const approveAllEnabled = this.consentManager.isApproveAllEnabledForSession(consentSessionId);
-    const isScheduler = context.requestedBy === "scheduler";
-    // Full-access mode never prompts for approval — the LLM has full access to
-    // every tool, including irreversible commands.
-    if (isFullAccess || !needsConsent || (!settingsWrite && !irreversibleReason && (approveAllEnabled || isScheduler))) {
+    const approveAllEnabled = !context.supervisedTeamHandoff
+      && this.consentManager.isApproveAllEnabledForSession(consentSessionId);
+    if (sendsOutsideChannel && typeof args.prompt === "string" && args.prompt.trim()) {
+      return { ok: false, message: "Use a fixed message when sending to another conversation so the exact text can be approved" };
+    }
+
+    // Explicit action reviews also apply in full-access and approve-all sessions.
+    if (!requiresActionApproval && (isFullAccess || !needsConsent || (!settingsWrite && !irreversibleReason && approveAllEnabled))) {
       const result = await this.runTool(toolName, input, context);
 
       // Record successful approval for trust progression
@@ -204,10 +237,10 @@ export class ConsentAwareExecutor {
       sessionId: consentSessionId,
       timeoutMs: options.consentTimeoutMs,
       // Workflow attempts are stopped by halt, cancel or timeout; their pending approval must not outlive them.
-      signal: context.requestedBy === "workflow" || context.requestedBy === "loop.check" ? context.signal : undefined,
+      signal: requiresActionApproval || context.requestedBy === "workflow" || context.requestedBy === "loop.check" ? context.signal : undefined,
     });
 
-    if (!decision.approved) {
+    if (!decision.approved || (requiresActionApproval && decision.decidedVia === "auto")) {
       return {
         ok: false,
         message: decision.decidedVia === "timeout"

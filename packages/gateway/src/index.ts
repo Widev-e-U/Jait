@@ -3,6 +3,7 @@ import { getStateDirectory } from "./state-directory.js";
 import "./crypto-polyfill.js";
 import { BrowserWorkflowService } from "./services/browser-workflows.js";
 import { readTeamWork } from "./services/team-chat.js";
+import { intersectTeamTools, sessionTeamHandoffAuthority, teamProfileToolScope } from "./services/team-handoff-authority.js";
 
 import { loadConfig } from "./config.js";
 import { createServer } from "./server.js";
@@ -26,6 +27,7 @@ import { resolveThreadSelectionDefaults } from "./services/thread-defaults.js";
 import { SETTINGS_UPDATE } from "./tools/settings-tools.js";
 import { createRemoteToolExecutor, resolveCallNodeTarget, resolveRemoteNodeForSession } from "./tools/remote-executor.js";
 import { SchedulerService } from "./scheduler/service.js";
+import { toolPolicyNames } from "./tools/tool-names.js";
 import { HookBus, registerBuiltInHooks } from "./scheduler/hooks.js";
 import { MemoryEngine } from "./memory/service.js";
 import { SqliteMemoryBackend } from "./memory/sqlite-backend.js";
@@ -796,12 +798,14 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     toolName: string,
     input: unknown,
     context: import("./tools/contracts.js").ToolContext,
-    options?: { dryRun?: boolean; consentTimeoutMs?: number },
+    options?: import("./security/consent-executor.js").ExecuteOptions,
   ) => {
     const ownerSessionId = context.consentSessionId ?? context.sessionId;
+    const sourceSupervised = context.runtimeMode === "supervised";
     if (
       ownerSessionId
       && context.requestedBy !== "workflow"
+      && context.requestedBy !== "scheduler"
       && !(toolName === SETTINGS_UPDATE && context.requestedBy === "mcp-client")
     ) {
       const callerThread = threadService.getById(context.threadId ?? ownerSessionId);
@@ -823,13 +827,29 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       const callerThread = threadService.getById(context.threadId ?? ownerSessionId);
       const agentId = callerThread?.userId === context.userId ? callerThread.personaAgentId : work?.agentId;
       const profile = agentId ? threadService.getPersonaAgent(agentId, context.userId) : threadService.listPersonaAgents(context.userId).find(agent => agent.chatSessionId === ownerSessionId);
-      if (profile) {
-        if (profile.requiresApproval) context = { ...context, runtimeMode: "supervised" };
-        const allowed = Array.isArray(profile.allowedTools) ? profile.allowedTools as string[] : [];
-        if (allowed.length && !allowed.includes(toolName) && !["team.chat", "todo", "tools.search", "jait.catalog"].includes(toolName)) {
-          return { ok: false, message: "This agent's profile does not allow tool " + toolName + "." };
-        }
+      const handoff = callerThread?.userId === context.userId || work
+        ? sessionTeamHandoffAuthority(db, context.userId, context.threadId ?? context.sessionId) : undefined;
+      const inheritedHandoff = context.sessionId !== ownerSessionId && (context.threadId ?? context.sessionId) !== ownerSessionId
+        ? sessionTeamHandoffAuthority(db, context.userId, ownerSessionId) : undefined;
+      if (profile?.requiresApproval || handoff?.runtimeMode === "supervised" || inheritedHandoff?.runtimeMode === "supervised") {
+        context = { ...context, runtimeMode: "supervised" };
       }
+      const allowedTools = intersectTeamTools(teamProfileToolScope(profile?.allowedTools),
+        intersectTeamTools(handoff?.allowedTools ?? null, inheritedHandoff?.allowedTools ?? null));
+      if (allowedTools && !allowedTools.includes(toolName)) {
+        return { ok: false, message: "The active profile or team handoff does not allow tool " + toolName + "." };
+      }
+      if (toolName === "team.chat") context = {
+        ...context,
+        runtimeMode: sourceSupervised ? "supervised" : context.runtimeMode,
+        handoffToolScope: allowedTools ?? undefined,
+      };
+      const consentScope = handoff?.consentSessionId ?? inheritedHandoff?.consentSessionId;
+      if (consentScope) context = {
+        ...context,
+        consentSessionId: consentScope,
+        supervisedTeamHandoff: context.runtimeMode === "supervised",
+      };
     }
     const executor = new ConsentAwareExecutor({
       toolRegistry,
@@ -837,7 +857,8 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       trustEngine,
       audit,
       permissions,
-      sessionApprovals: getSessionApprovals(context.consentSessionId ?? context.sessionId),
+      sessionApprovals: context.supervisedTeamHandoff
+        ? new Set() : getSessionApprovals(context.consentSessionId ?? context.sessionId),
       profileName: activeToolProfileName,
       delegate: (tName, tInput, ctx) => resolveAndExecute(tName, tInput, ctx, audit),
     });
@@ -851,16 +872,38 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     db,
     beforeTick: () => diskSpaceWatchdog?.check() ?? Promise.resolve(),
     executeTool: async (execution) => {
-      const userApiKeys = execution.userId ? userService.getSettings(execution.userId).apiKeys : undefined;
+      if (execution.userId && !userService.findById(execution.userId)) {
+        return { ok: false, message: "The scheduled job's owner is no longer available." };
+      }
+      const settings = execution.userId ? userService.getSettings(execution.userId) : undefined;
+      if (toolPolicyNames(execution.toolName).some(name => settings?.disabledTools?.includes(name))) {
+        return { ok: false, message: `Scheduled tool ${execution.toolName} is disabled.` };
+      }
+      if (execution.userId && execution.sessionId !== "default") {
+        const session = sessionService.getById(execution.sessionId, execution.userId);
+        if (!session) return { ok: false, message: "The scheduled job's chat is no longer available." };
+        if (session.projectPath && session.projectPath !== execution.projectRoot) {
+          return { ok: false, message: "The scheduled job's project changed. Recreate the job for the current project." };
+        }
+      }
+      let input = execution.input;
+      if (execution.toolName === "thread.control") {
+        const threadInput = input as Record<string, unknown> | null;
+        if (threadInput?.["action"] !== "create") {
+          return { ok: false, message: "Scheduled jobs can create a supervised work thread." };
+        }
+        input = { ...threadInput, runtimeMode: "supervised", workingDirectory: execution.projectRoot };
+      }
       const context = {
         sessionId: execution.sessionId,
         actionId: `sched-${Date.now()}`,
         projectRoot: execution.projectRoot,
         requestedBy: "scheduler",
+        runtimeMode: "supervised",
         userId: execution.userId ?? undefined,
-        apiKeys: userApiKeys,
+        apiKeys: settings?.apiKeys,
       } as const;
-      return toolExecutor(execution.toolName, execution.input, context);
+      return toolExecutor(execution.toolName, input, context, { schedulerApproved: execution.ownerApproved });
     },
     onExecuted: (result) => {
       hooks.emit("scheduler.executed", result);
@@ -886,6 +929,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   // here (channel.send, skills.manage, …) become advertised to the model as well,
   // because the provider now reads the registry through a late-bound accessor.
   const lateToolDeps: ToolRegistryDeps = {
+    effectConsent: consentManager,
     browserWorkflows,
     scheduler,
     sessionService,
@@ -1225,9 +1269,10 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
 
   // External MCP servers: agents add them via `mcp.add_server`; persisted ones reconnect at boot.
   const { McpManager } = await import("./tools/mcp-bridge.js");
-  const { createMcpAddServerTool, loadMcpServerConfigs } = await import("./tools/mcp-server-tools.js");
+  const { createMcpAddServerTool, createMcpReviewToolsTool, loadMcpServerConfigs } = await import("./tools/mcp-server-tools.js");
   const mcpManager = new McpManager(toolRegistry);
   toolRegistry.register(createMcpAddServerTool({ manager: mcpManager }));
+  toolRegistry.register(createMcpReviewToolsTool({ manager: mcpManager, consentManager }));
   const { createSecretFileTool } = await import("./tools/secret-file-tool.js");
   toolRegistry.register(createSecretFileTool(secretInputService, userSecretService, userService));
   try {

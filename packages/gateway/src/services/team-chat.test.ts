@@ -505,7 +505,7 @@ describe("persistent team coordination", () => {
     expect(reloaded.sender(owner, agentSession, room.id)).toMatchObject({ kind: "agent", id: "Scrum" });
   });
 
-  it("delivers relay bodies without chat-title or username wrappers", async () => {
+  it("keeps the visible relay verbatim and labels the receiving model context", async () => {
     const dispatcher = vi.fn(async () => ({ content: "Reviewed." }));
     service.setDispatcher(dispatcher);
     const source = sessions.create({ userId: owner, name: "Long source chat title", projectPath: "/tmp/repo" });
@@ -515,9 +515,37 @@ describe("persistent team coordination", () => {
       { sessionId: source.id, userId: owner, projectRoot: "/tmp/repo", requestedBy: "agent" });
     expect(result.ok).toBe(true);
     await vi.waitFor(() => expect(service.deliveries(owner, room.id)[0]?.status).toBe("completed"));
-    expect(dispatcher).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "QA" }), content);
+    expect(dispatcher).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "QA" }),
+      expect.stringContaining(JSON.stringify({ source: "chat", sessionId: source.id,
+        messageId: service.history(owner, room.id)[0]!.id, request: content })),
+      { runtimeMode: "supervised", allowedTools: null, consentSessionId: source.id });
     expect(service.history(owner, room.id)[0]).toMatchObject({ content, kind: "relay",
       sender: { kind: "chat", name: "Long source chat title", sourceSessionId: source.id } });
+  });
+
+  it("caps new handoffs and refuses to steer a full-access target from a supervised source", async () => {
+    profiles.savePersonaAgent(owner, { ...profile("Developer", "Scrum"), providerId: "jait", requiresApproval: false });
+    const source = sessions.create({ userId: owner, name: "Supervised chat" });
+    const tool = createTeamChatTool(service, sessions);
+    const dispatch = vi.fn(async () => ({ content: "Reviewed" }));
+    service.setDispatcher(dispatch);
+    post("Build", "owner-full-access", ["Developer"]);
+    const fullAccess = service.deliveries(owner, room.id)[0]!;
+    const context = { sessionId: source.id, userId: owner, actionId: "source-action", projectRoot: "/tmp/repo", requestedBy: "agent",
+      runtimeMode: "supervised", handoffToolScope: ["file.read", "team.chat"] };
+    const input = { action: "send" as const, roomId: room.id, content: "Review the changes", kind: "question" as const,
+      recipientIds: ["Developer"] };
+    expect(profiles.getById(fullAccess.sessionId)?.runtimeMode).toBe("full-access");
+    expect((await tool.execute({ ...input, targetSessionId: fullAccess.sessionId }, context)).ok).toBe(false);
+    expect(service.deliveries(owner, room.id)).toHaveLength(1);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect((await tool.execute(input, context)).ok).toBe(true);
+    const scoped = service.deliveries(owner, room.id)[1]!;
+    await vi.waitFor(() => expect(profiles.handoffAuthority(owner, scoped.sessionId)).toEqual({
+      runtimeMode: "supervised", allowedTools: ["file.read", "team.chat"], consentSessionId: source.id,
+    }));
+    expect(profiles.getById(scoped.sessionId)?.runtimeMode).toBe("supervised");
+    expect(service.history(owner, room.id).find(message => message.id === scoped.messageId)).not.toHaveProperty("handoffAuthority");
   });
 
   it("returns an attributed reply to the inviting chat from the existing work thread", async () => {
@@ -527,7 +555,7 @@ describe("persistent team coordination", () => {
     service.onDeliveryCompletion = completion;
     const question = "What remains?";
     const dispatch = vi.fn(async (_delivery: unknown, _agent: unknown, prompt: string) => ({
-      content: prompt === question ? "Only the review remains." : "Build complete.",
+      content: prompt.includes(question) ? "Only the review remains." : "Build complete.",
     }));
     service.setDispatcher(dispatch);
     post("Build", "build", ["Developer"]);

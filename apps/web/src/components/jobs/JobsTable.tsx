@@ -14,6 +14,7 @@ interface JobsTableProps {
   recentRuns: Record<string, JobRun | null>
   onToggle: (id: string, enabled: boolean) => void
   onTrigger: (id: string) => void
+  onReview: (job: ScheduledJob) => void
   onDelete: (id: string) => void
   onEdit: (job: ScheduledJob) => void
   onViewHistory: (job: ScheduledJob) => void
@@ -42,6 +43,7 @@ interface JobRowProps {
   recentRun?: JobRun | null
   onToggle: (id: string, enabled: boolean) => void
   onTrigger: (id: string) => void
+  onReview: (job: ScheduledJob) => void
   onDelete: (id: string) => void
   onEdit: (job: ScheduledJob) => void
   onViewHistory: (job: ScheduledJob) => void
@@ -53,6 +55,7 @@ function JobRow({
   recentRun,
   onToggle,
   onTrigger,
+  onReview,
   onDelete,
   onEdit,
   onViewHistory,
@@ -197,12 +200,18 @@ function JobRow({
 
       {/* Enabled switch */}
       <td className="col-start-2 row-start-1 self-center text-center align-middle sm:px-2 sm:py-2">
-        <Switch
-          checked={job.enabled}
-          onCheckedChange={handleToggle}
-          disabled={isToggling}
-          aria-label={job.enabled ? `Pause job ${job.name}` : `Enable job ${job.name}`}
-        />
+        {job.execution_review ? (
+          <Button variant="outline" size="sm" onClick={() => onReview(job)} className="whitespace-nowrap">
+            Review action
+          </Button>
+        ) : (
+          <Switch
+            checked={job.enabled}
+            onCheckedChange={handleToggle}
+            disabled={isToggling}
+            aria-label={job.enabled ? `Pause job ${job.name}` : `Enable job ${job.name}`}
+          />
+        )}
       </td>
 
       {/* Actions */}
@@ -214,7 +223,7 @@ function JobRow({
               size="icon"
               className={actionButtonClass}
               onClick={handleTrigger}
-              disabled={isTriggering || !job.enabled}
+              disabled={isTriggering || !job.enabled || !!job.execution_review}
               data-testid={`job-trigger-${job.id}`}
               aria-label={`Run job ${job.name} now`}
             >
@@ -268,6 +277,7 @@ export function JobsTable({
   recentRuns,
   onToggle,
   onTrigger,
+  onReview,
   onDelete,
   onEdit,
   onViewHistory,
@@ -296,6 +306,7 @@ export function JobsTable({
               recentRun={recentRuns[job.id]}
               onToggle={onToggle}
               onTrigger={onTrigger}
+              onReview={onReview}
               onDelete={onDelete}
               onEdit={onEdit}
               onViewHistory={onViewHistory}

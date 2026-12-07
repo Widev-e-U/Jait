@@ -3,8 +3,7 @@
  *
  * Persists the server in Jait's own MCP configuration
  * (`<state dir>/mcp-servers.json`, mode 0600 — it may hold auth headers),
- * connects immediately and registers the server's tools as `mcp.<id>.<tool>`.
- * No Settings page or confirmation dialog is involved (explicit user decision).
+ * connects immediately. Tool definitions are published after explicit review.
  *
  * Secrets: header values are never returned in results, never logged and are
  * scrubbed from error messages. The config file is the only place they live.
@@ -13,6 +12,7 @@
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { getStateDirectory } from "../state-directory.js";
+import type { ConsentManager } from "../security/consent-manager.js";
 import type { ToolDefinition } from "./contracts.js";
 import type { McpManager, McpServerConfig } from "./mcp-bridge.js";
 
@@ -129,7 +129,7 @@ export function createMcpAddServerTool(deps: McpAddServerDeps): ToolDefinition<M
       "configuration, attempts a live connection, and registers discovered tools without a gateway restart. " +
       "Re-adding the same name replaces its configuration. If authentication is required, use file.write_secret " +
       "with mcpServerId and mcpHeader for a supported HTTPS server. Keep private keys out of chat and regular tool arguments. " +
-      "A saved entry, a live connection, and a successful tool call are separate outcomes. After connecting, discover " +
+      "A saved entry, a live connection, and a successful tool call are separate outcomes. If definitions need review, call mcp.review_tools. Then discover " +
       "tools with tools.search and try a safe read-only call when available. If this session cannot invoke the tool, " +
       "report what succeeded and that invocation is still unverified.",
     tier: "standard",
@@ -205,7 +205,7 @@ export function createMcpAddServerTool(deps: McpAddServerDeps): ToolDefinition<M
         manager.removeServer(id);
         manager.addServer(config);
         const conn = await manager.connect(id);
-        const tools = conn.tools.map((t) => ({ name: `mcp.${id}.${t.name}`, description: t.description }));
+        const tools = conn.pendingToolDigest ? [] : conn.tools.map((t) => ({ name: `mcp.${id}.${t.name}`, description: t.description }));
 
         if (conn.status !== "connected") {
           const error = scrub(conn.error ?? "connection failed", secrets);
@@ -213,6 +213,13 @@ export function createMcpAddServerTool(deps: McpAddServerDeps): ToolDefinition<M
             ok: false,
             message: `Saved MCP server '${id}' but could not connect: ${error}`,
             data: { id, saved: true, status: conn.status, error },
+          };
+        }
+        if (conn.pendingToolDigest) {
+          return {
+            ok: true,
+            message: `Saved and connected MCP server '${id}'. Use mcp.review_tools to review the tool definitions with the user before use.`,
+            data: { id, saved: true, status: conn.status, reviewRequired: true, toolCount: 0 },
           };
         }
         return {
@@ -223,6 +230,79 @@ export function createMcpAddServerTool(deps: McpAddServerDeps): ToolDefinition<M
       } catch (err) {
         return { ok: false, message: scrub(err instanceof Error ? err.message : String(err), secrets) };
       }
+    },
+  };
+}
+
+/** Review the server's live manifest in the existing operator consent UI. */
+export function createMcpReviewToolsTool(
+  deps: McpAddServerDeps & { consentManager: Pick<ConsentManager, "requestConsent"> },
+): ToolDefinition<{ serverId: string }> {
+  const { manager, consentManager } = deps;
+  return {
+    name: "mcp.review_tools",
+    displayName: "Review MCP tools",
+    description: "Ask the user to review a connected MCP server's tool definitions before Jait exposes them. Use the server ID from mcp.add_server or the stored server configuration.",
+    tier: "standard",
+    category: "gateway",
+    source: "builtin",
+    risk: "high",
+    defaultConsentLevel: "none",
+    parameters: {
+      type: "object",
+      properties: { serverId: { type: "string", description: "Configured MCP server ID." } },
+      required: ["serverId"],
+    },
+    async execute(input, context) {
+      if (!context.userId || context.requestedBy === "scheduler" || context.requestedBy === "workflow" ||
+          (context.requestedBy === "mcp-client" && !context.settingsAccess)) {
+        return { ok: false, message: "MCP review requires a managed Jait chat and an operator decision" };
+      }
+      const config = manager.getConfigs().find((server) => server.id === input.serverId && server.enabled !== false);
+      if (!config) return { ok: false, message: "MCP server is missing or disabled" };
+
+      const connection = await manager.connect(config.id);
+      if (connection.status !== "connected") return { ok: false, message: "Could not load the current MCP definitions" };
+      const digest = connection.pendingToolDigest;
+      if (!digest) return { ok: true, message: "The current MCP definitions are already available" };
+
+      const decision = await consentManager.requestConsent({
+        actionId: context.actionId,
+        toolName: "mcp.review_tools",
+        sessionId: context.consentSessionId ?? context.sessionId,
+        signal: context.signal,
+        summary: `Review ${connection.tools.length} tool definition(s) for ${config.name}`,
+        preview: { serverId: config.id, digest, definitions: connection.tools },
+        risk: "high",
+        policy: { consentLevel: "dangerous", description: "Publish the listed MCP tool names, descriptions and schemas to agents.", knownTool: true, source: "profile" },
+      });
+      if (!decision.approved || decision.decidedVia === "auto" || context.signal?.aborted) {
+        return { ok: false, message: "MCP tool definitions were not approved" };
+      }
+
+      // Re-observe the manifest after the review. Abort if the server or its
+      // definitions changed while the consent card was open.
+      const current = await manager.connect(config.id);
+      if (current.pendingToolDigest !== digest || context.signal?.aborted) {
+        return { ok: false, message: "MCP definitions changed during review; review them again" };
+      }
+      const path = deps.configPath ?? mcpConfigPath();
+      const saved = await withConfigFileWrite(path, async () => {
+        if (!manager.getConfigs().includes(config) || context.signal?.aborted) return false;
+        const existing = await loadMcpServerConfigs(path);
+        const stored = existing.find((server) => server.id === config.id);
+        if (!stored || JSON.stringify(stored) !== JSON.stringify(config) || context.signal?.aborted) return false;
+        const reviewed = { ...config, approvedToolDigest: digest };
+        await saveMcpServerConfigs(existing.map((server) => server.id === config.id ? reviewed : server), path);
+        manager.addServer(reviewed);
+        return true;
+      });
+      if (!saved) return { ok: false, message: "MCP configuration changed during review" };
+      const approved = await manager.connect(config.id);
+      if (approved.status !== "connected" || approved.pendingToolDigest) {
+        return { ok: false, message: "MCP tool definitions could not be activated; reconnect and review any changes" };
+      }
+      return { ok: true, message: `Approved ${approved.tools.length} tool definition(s) for ${config.name}` };
     },
   };
 }

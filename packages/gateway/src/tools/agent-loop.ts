@@ -81,6 +81,8 @@ export interface AgentMessage {
    * and prompt counts.
    */
   synthetic?: boolean;
+  /** Retrieved reference data can be dropped under context pressure without promoting it into a summary. */
+  transientReference?: boolean;
 }
 
 /** Segment for interleaved rendering of text and tool calls */
@@ -3155,28 +3157,28 @@ export async function pruneHistory(
     const cost = estimateMessageTokens(msg);
     tokensToFree -= cost;
     removedIndices.push(i);
-    removedMessages.push(msg);
+    if (!msg.transientReference) removedMessages.push(msg);
     pruned = true;
   }
 
   if (removedIndices.length > 0) {
-    const summary = options?.summaryGenerator
-      ? await options.summaryGenerator([...removedMessages, history[lastUserIdx]!])
-      : buildStructuredConversationSummary(removedMessages);
+    let summary: string | undefined;
+    if (removedMessages.length > 0) {
+      summary = options?.summaryGenerator
+        ? await options.summaryGenerator([...removedMessages, history[lastUserIdx]!])
+        : buildStructuredConversationSummary(removedMessages);
+    }
     // Commit only after the handoff succeeds; cancellation leaves history intact.
     for (let i = removedIndices.length - 1; i >= 0; i--) {
       history.splice(removedIndices[i]!, 1);
     }
-    const insertAt = firstRemovable;
-    history.splice(insertAt, 0, {
-      role: "system",
-      content: summary,
-    });
+    if (summary !== undefined) {
+      history.splice(firstRemovable, 0, { role: "system", content: summary });
 
-    // If the only surviving user turn is a trivial continuation ("continue?"),
-    // re-inject the most recent substantive user message so the task isn't lost
-    // to the summary and silently ignored on the next turn.
-    reinjectSubstantiveUserTask(history, removedMessages);
+      // If the only surviving user turn is a trivial continuation ("continue?"),
+      // restore the last substantive user request so it survives compaction.
+      reinjectSubstantiveUserTask(history, removedMessages);
+    }
   }
 
   return pruned;

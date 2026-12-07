@@ -91,14 +91,19 @@ impl MemoryTool {
         let user = fields(ctx, &["userId"]);
         match self.kind {
             "save" => {
+                let source_id = ctx["sessionId"]
+                    .as_str()
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| ctx["actionId"].as_str())
+                    .unwrap_or_default();
                 if input["kind"] == "reminder" {
                     if !self.reminders {
                         return Ok(output(false, "Reminder service not available.", None));
                     }
-                    let mut args = fields(
-                        input,
-                        &["content", "sourceType", "sourceId", "sourceSurface", "tags"],
-                    );
+                    let mut args = fields(input, &["content", "tags"]);
+                    args["sourceType"] = json!("agent");
+                    args["sourceId"] = json!(source_id);
+                    args["sourceSurface"] = json!("chat");
                     if let Some(v) = ctx.get("userId") {
                         args["userId"] = v.clone();
                     }
@@ -118,16 +123,7 @@ impl MemoryTool {
                     ));
                 }
                 let mut args = fields(input, &["scope", "content"]);
-                args["source"] = json!({});
-                for (key, out) in [
-                    ("sourceType", "type"),
-                    ("sourceId", "id"),
-                    ("sourceSurface", "surface"),
-                ] {
-                    if let Some(v) = input.get(key) {
-                        args["source"][out] = v.clone();
-                    }
-                }
+                args["source"] = json!({"type": "agent", "id": source_id, "surface": "chat"});
                 if truthy(&input["ttlSeconds"]) {
                     let ttl = input["ttlSeconds"].as_f64().unwrap_or(f64::NAN);
                     let ms = (self.clock)() as f64 + ttl * 1000.0;

@@ -60,9 +60,8 @@ test('global new chat stays personal after opening a project', async ({ page, re
   await authenticate(page, token)
 
   await page.getByRole('button', { name: 'Projects & Chats', exact: true }).click()
-  await page.getByRole('button', { name: `Open ${projectTitle}`, exact: true }).click()
+  await page.getByRole('button', { name: `Chats in ${projectTitle}`, exact: true }).click()
   await expect(page.locator(`[data-dnd-key="session:${sessionId}"]`)).toHaveClass(/cursor-default/)
-  await page.getByRole('button', { name: 'Back to projects' }).click()
 
   const newChatButton = page.getByRole('button', { name: 'New personal chat', exact: true })
   await expect(newChatButton).toBeVisible({ timeout: 15_000 })
@@ -121,7 +120,7 @@ test('personal to project A to project B preserves every chat assignment', async
       if (response.request().method() !== 'POST' || !response.url().endsWith('/api/project/open')) return false
       return response.request().postDataJSON().sessionId === target.sessionId
     })
-    await page.getByRole('button', { name: `Open ${target.projectTitle}`, exact: true }).click()
+    await page.getByRole('button', { name: `Chats in ${target.projectTitle}`, exact: true }).click()
     await page.locator(`[data-dnd-key="session:${target.sessionId}"]`).click()
     expect((await opened).ok()).toBeTruthy()
     await expect.poll(async () => {
@@ -129,7 +128,6 @@ test('personal to project A to project B preserves every chat assignment', async
       const data = await response.json()
       return data.session?.id
     }).toBe(target.sessionId)
-    await page.getByRole('button', { name: 'Back to projects' }).click()
     for (const [sessionId, projectId] of [[personal.id, null], [first.sessionId, first.projectId], [second.sessionId, second.projectId]]) {
       const response = await request.get(`${API_URL}/api/sessions/${sessionId}`, { headers })
       expect(response.ok()).toBeTruthy()

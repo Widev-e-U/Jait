@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 "use strict";
-const { clickWithVisibleCursor, collectPageSnapshot, guardedFieldAction, navigateHistory } = require("./browser-cursor.cjs");
+const { clickWithVisibleCursor, readBrowserClickReview, collectPageSnapshot, guardedFieldAction, navigateHistory } = require("./browser-cursor.cjs");
 
 const { chromium } = require("playwright");
 const { createInterface } = require("node:readline");
@@ -524,6 +524,7 @@ async function main() {
       await (await ensurePage()).reload({ waitUntil: "domcontentloaded", timeout: 30000 });
       return null;
     },
+    reviewClick: async (params) => readBrowserClickReview(await ensurePage(), params.selector),
     click: async (params, signal) => {
       await clickWithVisibleCursor(await ensurePage(), String(params.selector || ""), signal, params.guard);
       return null;

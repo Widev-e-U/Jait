@@ -121,7 +121,12 @@ impl<C> CoreJait<C> {
     ) -> Result<JaitResult, HostError> {
         let action = input["action"].as_str().unwrap_or("");
         let owner = json!(c.user_id);
-        let mut source = json!({"type":nv(input.get("sourceType"),json!("agent")),"id":nv(input.get("sourceId"),json!(c.action_id)),"surface":"chat"});
+        let source_id = if c.session_id.is_empty() {
+            &c.action_id
+        } else {
+            &c.session_id
+        };
+        let source = json!({"type": "agent", "id": source_id, "surface": "chat"});
         match action {
             "memory.save" | "reminder.save"
                 if action == "reminder.save" || truthy(&input["asReminder"]) =>
@@ -159,7 +164,7 @@ impl<C> CoreJait<C> {
                 if !truthy(&input["content"]) {
                     return Ok(fail("memory.save requires `content`."));
                 }
-                let mut args = json!({"scope":nv(input.get("scope"),json!("project")),"content":input["content"],"source":source.take()});
+                let mut args = json!({"scope":nv(input.get("scope"),json!("project")),"content":input["content"],"source":source});
                 if truthy(&input["ttlSeconds"]) {
                     let ms = (self.clock)() as f64
                         + input["ttlSeconds"].as_f64().unwrap_or(f64::NAN) * 1000.0;

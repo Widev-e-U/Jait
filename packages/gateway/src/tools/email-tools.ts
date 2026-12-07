@@ -158,6 +158,7 @@ export function createEmailSendTool(email: EmailService, ws?: WsControlPlane): T
     async execute(input, context): Promise<ToolResult> {
       try {
         assertEmailBodyFormatting(input.body, input.html);
+        if (typeof input.to !== "string" || !input.to.trim()) throw new Error("Specify the recipient address in to before sending.");
         await email.sendMessage(userId(context), input?.accountId, {
           to: input.to ?? "",
           subject: input.subject ?? "",

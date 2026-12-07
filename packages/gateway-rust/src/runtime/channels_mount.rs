@@ -1546,6 +1546,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 disabled_tools,
                 None,
                 Some(self.auth.worker()),
+                None,
             )?;
             super::chat_tools::enforce_session_authority(
                 &mut executor,

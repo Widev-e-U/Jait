@@ -301,3 +301,31 @@ describe("ConsentAwareExecutor delegate routing", () => {
     expect(registryExecute).toHaveBeenCalledOnce();
   });
 });
+
+
+describe("action-specific disclosure consent", () => {
+  it.each([
+    ["email_send", { to: "review@example.test", subject: "Status", body: "Ready" }],
+    ["channel.send", { channelId: "telegram", conversationId: "another-chat", text: "Ready" }],
+    ["browser.eval", { expression: "document.title" }],
+  ] as const)("keeps %s pending in full access until the operator approves that action", async (tool, input) => {
+    const registry = new ToolRegistry();
+    const execute = vi.fn(async () => ({ ok: true, message: "Done" }));
+    registry.register(createMockTool(tool, execute));
+    const consentManager = new ConsentManager({ defaultTimeoutMs: 5000 });
+    const executor = new ConsentAwareExecutor({ toolRegistry: registry, consentManager,
+      trustEngine: new TrustEngine(), permissions: getProfile("coding"), sessionApprovals: new Set() });
+    const fullAccess = { ...context, sessionId: "channel:telegram:current-chat", runtimeMode: "full-access" as const };
+    const denied = executor.execute(tool, input, fullAccess);
+    expect(execute).not.toHaveBeenCalled();
+    const request = consentManager.listPending()[0]!;
+    expect(request.preview).toEqual(input);
+    consentManager.reject(request.id, "click");
+    expect((await denied).ok).toBe(false);
+    expect(execute).not.toHaveBeenCalled();
+    const allowed = executor.execute(tool, input, fullAccess);
+    consentManager.approve(consentManager.listPending()[0]!.id, "click");
+    expect((await allowed).ok).toBe(true);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+});

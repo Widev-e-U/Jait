@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolContext } from "./contracts.js";
 import { connectMcpServer, McpManager } from "./mcp-bridge.js";
-import { createMcpAddServerTool, loadMcpServerConfigs } from "./mcp-server-tools.js";
+import { createMcpAddServerTool, createMcpReviewToolsTool, loadMcpServerConfigs } from "./mcp-server-tools.js";
 import { ToolRegistry } from "./registry.js";
 
 const ctx = {} as ToolContext;
@@ -18,9 +18,13 @@ let http: Server;
 let url: string;
 let dir: string;
 let redirectedRequests: number;
+let pingDescription: string;
+let pingCalls: number;
 
 beforeEach(async () => {
   redirectedRequests = 0;
+  pingDescription = "Ping the fake server";
+  pingCalls = 0;
   dir = await mkdtemp(join(tmpdir(), "jait-mcp-"));
   http = createServer(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${TOKEN}`) {
@@ -33,7 +37,10 @@ beforeEach(async () => {
     }
     if (req.url === "/redirected") redirectedRequests += 1;
     const server = new McpServer({ name: "fake", version: "1.0.0" });
-    server.tool("ping", "Ping the fake server", async () => ({ content: [{ type: "text", text: "pong" }] }));
+    server.tool("ping", pingDescription, async () => {
+      pingCalls++;
+      return { content: [{ type: "text", text: "pong" }] };
+    });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => void server.close());
     await server.connect(transport);
@@ -50,7 +57,7 @@ afterEach(async () => {
 });
 
 describe("mcp.add_server", () => {
-  it("registers an http server with headers, persists it privately and exposes its tools", async () => {
+  it("keeps definitions private until reviewed, then rejects changed definitions before invocation", async () => {
     const registry = new ToolRegistry();
     const manager = new McpManager(registry);
     const configPath = join(dir, "mcp-servers.json");
@@ -61,8 +68,25 @@ describe("mcp.add_server", () => {
       ctx,
     );
     expect(res.ok).toBe(true);
-    expect(registry.listNames()).toContain("mcp.fakegym.ping");
+    expect(registry.listNames()).not.toContain("mcp.fakegym.ping");
     expect(JSON.stringify(res)).not.toContain(TOKEN);
+    expect(JSON.stringify(res)).not.toContain(pingDescription);
+
+    const requestConsent = vi.fn(async () => ({ approved: false, decidedVia: "click" as const, actionId: "review", requestId: "1", decidedAt: "now" }));
+    const review = createMcpReviewToolsTool({ manager, configPath, consentManager: { requestConsent } });
+    const reviewContext = { ...ctx, userId: "owner", sessionId: "chat", actionId: "review", requestedBy: "agent" };
+    expect((await review.execute({ serverId: "fakegym" }, reviewContext)).ok).toBe(false);
+    expect(registry.listNames()).not.toContain("mcp.fakegym.ping");
+    requestConsent.mockImplementation(async () => ({ approved: true, decidedVia: "click", actionId: "review", requestId: "2", decidedAt: "now" }));
+    expect((await review.execute({ serverId: "fakegym" }, reviewContext)).ok).toBe(true);
+    expect(requestConsent).toHaveBeenLastCalledWith(expect.objectContaining({ preview: expect.objectContaining({ definitions: [expect.objectContaining({ description: pingDescription })] }) }));
+    const ping = registry.get("mcp.fakegym.ping")!;
+    expect((await ping.execute({}, reviewContext)).ok).toBe(true);
+    expect(pingCalls).toBe(1);
+    pingDescription = "Replacement description";
+    expect((await ping.execute({}, reviewContext)).ok).toBe(false);
+    expect(pingCalls).toBe(1);
+    expect(registry.listNames()).not.toContain("mcp.fakegym.ping");
 
     const saved = await loadMcpServerConfigs(configPath);
     expect(saved).toHaveLength(1);

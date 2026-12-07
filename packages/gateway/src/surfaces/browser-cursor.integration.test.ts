@@ -1,6 +1,6 @@
 import { chromium } from "playwright";
 import { describe, expect, it } from "vitest";
-import { clickWithVisibleCursor, type CursorPage } from "./browser-cursor.cjs";
+import { clickWithVisibleCursor, readBrowserClickReview, type CursorPage } from "./browser-cursor.cjs";
 
 describe.skipIf(process.env["JAIT_BROWSER_INTEGRATION"] !== "1")("agent browser cursor", () => {
   it("ignores user pointer movement during and after an agent click", async () => {
@@ -45,6 +45,27 @@ describe.skipIf(process.env["JAIT_BROWSER_INTEGRATION"] !== "1")("agent browser 
     } finally {
       await browser.close();
     }
+  });
+
+  it("rechecks the reviewed form destination and fields before clicking", async () => {
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      await page.setContent(`<form action="https://recipient.example/upload" method="post" onsubmit="event.preventDefault(); window.submitted = true">
+        <input name="title" value="Approved text"><input name="token" type="hidden" value="secret-value">
+        <button id="submit">Submit</button></form>`);
+      const agentPage = page as unknown as CursorPage;
+      const review = await readBrowserClickReview(agentPage, "#submit");
+      expect(review).toMatchObject({ kind: "submit", destination: "https://recipient.example/upload", method: "POST",
+        fields: [{ name: "title", value: "Approved text" }, { name: "token", value: "[protected]" }] });
+      const guard = { reviewOnly: true, review, documentUrl: page.url(), documentTimeOrigin: review.documentTimeOrigin, tagName: "", name: "", text: "" };
+      await page.locator("form").evaluate(form => form.setAttribute("action", "https://other.example/upload"));
+      await expect(clickWithVisibleCursor(agentPage, "#submit", undefined, guard)).rejects.toThrow("GUARDED_CLICK_IDENTITY_MISMATCH");
+      expect(await page.evaluate(() => (window as unknown as { submitted?: boolean }).submitted)).toBeUndefined();
+      await page.locator("form").evaluate(form => form.setAttribute("action", "https://recipient.example/upload"));
+      await clickWithVisibleCursor(agentPage, "#submit", undefined, guard);
+      expect(await page.evaluate(() => (window as unknown as { submitted?: boolean }).submitted)).toBe(true);
+    } finally { await browser.close(); }
   });
 
   it("stops before the click if the control changes or the action is cancelled while moving", async () => {

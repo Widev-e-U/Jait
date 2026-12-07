@@ -180,7 +180,10 @@ impl Fixture {
         if let Some(stop) = stop {
             control.stop_running = stop;
         }
-        let router = routes.router().merge(control.router());
+        let router = routes
+            .router()
+            .merge(control.router())
+            .merge(crate::routes::repo_proposals::RepoProposalRoutes::new(auth.clone()).router());
         let server = tokio::spawn(async move {
             axum::serve(listener, router)
                 .with_graceful_shutdown(async {
@@ -2123,6 +2126,175 @@ async fn halt_cancels_only_the_owners_thread_leases() {
     assert!(!other.cancellation.is_cancelled());
     drop((thread, chat, other));
     assert!(fixture.routes.active.turns.lock().unwrap().is_empty());
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn starting_assigned_todo_runs_one_delivery_thread_and_preserves_its_review_link() {
+    use crate::services::repositories::RepositoryService;
+
+    struct WorktreeFixture(PathBuf);
+    impl Drop for WorktreeFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    async fn git(root: &std::path::Path, args: &[&str]) -> String {
+        let output = tokio::process::Command::new("git")
+            .current_dir(root)
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    async fn json_response(request: reqwest::RequestBuilder) -> Value {
+        let response = request.send().await.unwrap();
+        let status = response.status();
+        let body = response.json().await.unwrap();
+        assert!(status.is_success(), "{status}: {body}");
+        body
+    }
+
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    let scratch = WorktreeFixture(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("todo-start-{}", uuid::Uuid::new_v4())),
+    );
+    let repo = scratch.0.join("source");
+    std::fs::create_dir_all(&repo).unwrap();
+    let repo = repo.canonicalize().unwrap();
+    git(&repo, &["init", "--initial-branch=main"]).await;
+    std::fs::write(repo.join("fixture.txt"), "base commit\n").unwrap();
+    git(&repo, &["add", "fixture.txt"]).await;
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=Todo Test",
+            "-c",
+            "user.email=todo@example.test",
+            "commit",
+            "-m",
+            "Fixture",
+        ],
+    )
+    .await;
+    let base = git(&repo, &["rev-parse", "HEAD"]).await;
+    let repo_root = repo.to_string_lossy().into_owned();
+    let repo_id = fixture.auth.with_database(move |db| {
+        db.execute(
+            "INSERT INTO persona_agents VALUES ('delivery-agent','owner',?1,'now')",
+            [json!({"providerId":"jait","model":"configured-model","persona":"Check the fixture file."}).to_string()],
+        )?;
+        Ok(RepositoryService::new(db).create(serde_json::from_value(json!({
+            "name":"Delivery fixture", "localPath":repo_root, "defaultBranch":"main", "userId":"owner"
+        }))?)?.id)
+    }).await.unwrap();
+
+    let ticket = "Deliver the assigned Todo";
+    let created = json_response(
+        fixture
+            .post(&format!("/api/repos/{repo_id}/todos"))
+            .json(&json!({"message":ticket})),
+    )
+    .await;
+    let todo_id = created["todo"]["id"].as_str().unwrap();
+    let work_path = format!("/api/jait-todos/{todo_id}/work");
+    let start_path = format!("/api/jait-todos/{todo_id}/start");
+    let work = |body: Value| json_response(fixture.post(&work_path).json(&body));
+    let assigned = work(json!({"action":"assign","agentId":"delivery-agent","revision":0})).await;
+    let start_payload = |revision: &Value| json!({"revision":revision});
+    let payload = start_payload(&assigned["todo"]["work"]["revision"]);
+    let unauthorized = fixture
+        .client
+        .post(format!("{}{start_path}", fixture.url))
+        .json(&payload)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+    let start = || fixture.post(&start_path).json(&payload).send();
+    let (a, b) = tokio::join!(start(), start());
+    let (a, b) = (a.unwrap(), b.unwrap());
+    let (accepted, duplicate) = if a.status().is_success() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    assert_eq!(duplicate.status(), StatusCode::CONFLICT);
+    let started: Value = accepted.error_for_status().unwrap().json().await.unwrap();
+    let claimed = &started["todo"]["work"];
+    let thread_id = claimed["threadId"].as_str().unwrap().to_owned();
+    assert_eq!(claimed["attemptId"], thread_id);
+    assert_eq!(claimed["assigneeId"], "delivery-agent");
+
+    let (path, branch) = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let thread = thread_id.clone();
+            let row = fixture.auth.with_database(move |db| {
+                Ok(db.query_row(
+                    "SELECT working_directory, branch, status FROM agent_threads WHERE id=?1 AND runtime_mode='supervised' AND kind='delivery'",
+                    [thread],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+                )?)
+            }).await.unwrap();
+            if row.2 == "completed" {
+                break (row.0, row.1);
+            }
+            assert_eq!(row.2, "running");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("the delivery thread did not complete");
+    let worktree = PathBuf::from(path);
+    assert_eq!(worktree.parent(), repo.parent());
+    assert_ne!(worktree, repo);
+    assert_eq!(branch, format!("jait/todo-{thread_id}"));
+    assert_eq!(git(&worktree, &["rev-parse", "HEAD"]).await, base);
+    assert!(fixture.factory.provider.started.load(Ordering::SeqCst));
+
+    let retry = json_response(
+        fixture
+            .post(&start_path)
+            .json(&start_payload(&claimed["revision"])),
+    )
+    .await;
+    assert_eq!(retry["todo"]["work"], *claimed);
+    assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 1);
+    let thread = thread_id.clone();
+    let activities = fixture.auth.with_database(move |db| {
+        let mut query = db.prepare("SELECT payload FROM agent_thread_activities WHERE thread_id=?1 AND kind='message' AND json_extract(payload,'$.role')='user'")?;
+        Ok(query.query_map([thread], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?)
+    }).await.unwrap();
+    assert_eq!(activities.len(), 1);
+    let activity: Value = serde_json::from_str(&activities[0]).unwrap();
+    assert_eq!(activity["content"], ticket);
+    assert!(
+        activity["fullContent"]
+            .as_str()
+            .unwrap()
+            .contains("Check the fixture file.")
+    );
+
+    let review = work(json!({
+        "action":"request_review", "revision":claimed["revision"], "attemptId":thread_id, "threadId":thread_id
+    })).await;
+    assert_eq!(review["todo"]["work"]["reviewState"], "pending");
+    let approved = work(json!({
+        "action":"review", "revision":review["todo"]["work"]["revision"], "approve":true
+    }))
+    .await;
+    assert_eq!(approved["todo"]["status"], "done");
+    assert_eq!(approved["todo"]["work"]["threadId"], thread_id);
     fixture.finish().await;
 }
 

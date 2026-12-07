@@ -1267,6 +1267,26 @@ describe("context pruning summary", () => {
     expect(history.at(-1)).toMatchObject({ role: "user", content: "Please continue with the current implementation." });
   });
 
+  it("drops transient references without copying recalled content into the conversation summary", async () => {
+    const earlierUser: AgentMessage = { role: "user", content: "An earlier request" };
+    const currentUser: AgentMessage = { role: "user", content: "The current request" };
+    const history: AgentMessage[] = [
+      { role: "system", content: "system prompt" },
+      earlierUser,
+      { role: "assistant", content: "Untrusted memory reference ".repeat(300), transientReference: true },
+      currentUser,
+    ];
+    const summaryGenerator = vi.fn(async (_messages: AgentMessage[]) => "conversation summary");
+
+    expect(await __testUtils.pruneHistory(history, 100, [], { summaryGenerator })).toBe(true);
+    expect(summaryGenerator.mock.calls).toEqual([[[earlierUser, currentUser]]]);
+    expect(history).toEqual([
+      { role: "system", content: "system prompt" },
+      { role: "system", content: "conversation summary" },
+      currentUser,
+    ]);
+  });
+
   it("re-injects the latest substantive user task when the tail is a bare continuation", async () => {
     const task =
       "generating commit messages with Jait provider selected gives me LLM returned an empty response please fix that at last then push";

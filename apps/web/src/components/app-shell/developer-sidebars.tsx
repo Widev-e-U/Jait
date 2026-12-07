@@ -1,5 +1,5 @@
 import { Boxes, FolderOpen, Folders, GitBranch, Globe, MessagesSquare, Terminal as TerminalIcon } from 'lucide-react'
-import { useRef, type FocusEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
+import { useRef, type FocusEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject, type ReactNode } from 'react'
 
 import { SessionSelector } from '@/components/chat/session-selector'
 import { ErrorBoundary } from '@/components/error-boundary'
@@ -20,6 +20,7 @@ import {
 
 interface DeveloperSidebarsProps {
   onOpenTeamChats: () => void
+  renderAgentChats?: (query: string) => ReactNode
   changedFilesCount?: number
   account: SidebarAccount
   voiceControls?: VoiceSidebarControlProps
@@ -85,6 +86,7 @@ interface DeveloperSidebarsProps {
 
 export function DeveloperSidebars({
   onOpenTeamChats,
+  renderAgentChats,
   changedFilesCount = 0,
   account,
   voiceControls,
@@ -204,6 +206,7 @@ export function DeveloperSidebars({
             <SessionSelector
               projects={projects}
               personalSessions={personalSessions}
+              renderAgentChats={renderAgentChats}
               activeProjectId={activeProjectId}
               activeSessionId={activeSessionId}
               openSessionIds={openSessionIds}

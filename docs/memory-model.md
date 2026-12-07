@@ -21,7 +21,8 @@ Retrieval should be scoped before it is broad:
 - Coding work defaults to project-scoped memory.
 - Contact or global memories are included only when the user asks about personal preferences, prior facts, or "based on what you know" context.
 - Memory search applies scope first, ranks the remaining corpus with BM25, filters weak relative matches, and uses recency only as a tie-breaker. Jait does not persist pseudo-vector token maps or require a dense-vector index for the current corpus size.
-- Per-turn prompt injection should use a compact `<relevant_memory>` block with source IDs.
+- Present recalled memory in a compact `<relevant_memory>` block as reference data. In native chat it travels below system and user instructions. For CLI providers with a text-only turn interface, the block is labeled as reference data before the actual user request.
+- When an agent saves memory through a tool, the gateway records the executing session as its source. Existing source metadata is retained for review, and every recalled record is handled as reference data regardless of its source.
 - The default target is 3-5 highly relevant memories, bounded by a strict token budget rather than a global memory dump.
 
 If retrieved memories conflict, the assistant should surface the conflict or prefer the newest higher-confidence record rather than silently merging incompatible facts.

@@ -385,6 +385,7 @@ pub fn project_tools_with_policy(
         disabled_tools,
         None,
         None,
+        None,
     )
 }
 
@@ -394,9 +395,10 @@ pub(crate) fn project_tools_with_terminals(
     session_id: &str,
     consent: ConsentManager,
     questions: Option<crate::services::input_requests::UserQuestionService>,
-    disabled_tools: HashSet<String>,
+    mut disabled_tools: HashSet<String>,
     terminals: Option<super::chat_terminal::ChatTerminals>,
     proposal_db: Option<crate::db::worker::DatabaseWorker>,
+    allowed_tools: Option<&HashSet<String>>,
 ) -> Result<(Vec<TurnTool>, Arc<ConsentAwareExecutor>), String> {
     let read_definition = metadata("read")
         .ok_or("file.read definition missing")?
@@ -436,6 +438,9 @@ pub(crate) fn project_tools_with_terminals(
         .map(|_| project_skill_proposals::definition());
     if let Some(definition) = &proposal_definition {
         turn_tools.push(turn_tool(definition, project_skill_proposals::NAME));
+    }
+    if let Some(allowed) = allowed_tools.filter(|allowed| !allowed.is_empty()) {
+        disabled_tools.extend(turn_tools.iter().filter(|tool| !allowed.contains(&tool.name)).map(|tool| tool.name.clone()));
     }
     turn_tools
         .retain(|tool| !crate::tools::tool_names::is_tool_disabled(&tool.name, &disabled_tools));

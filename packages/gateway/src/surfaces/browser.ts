@@ -5,7 +5,7 @@ import type {
   SurfaceStopInput,
   SurfaceSnapshot,
 } from "./contracts.js";
-import { clickWithVisibleCursor, collectPageSnapshot, guardedFieldAction, navigateHistory, type BrowserClickGuard, type CursorPage } from "./browser-cursor.cjs";
+import { clickWithVisibleCursor, readBrowserClickReview, type BrowserClickReview, collectPageSnapshot, guardedFieldAction, navigateHistory, type BrowserClickGuard, type CursorPage } from "./browser-cursor.cjs";
 export type { BrowserClickGuard } from "./browser-cursor.cjs";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -204,6 +204,7 @@ export interface BrowserDriver {
   history?(direction: "back" | "forward", signal?: AbortSignal): Promise<void>;
   getDevToolsConnection?(): Promise<{ endpoint: string; targetId: string } | null>;
   click(selector: string, signal?: AbortSignal, guard?: BrowserClickGuard): Promise<void>;
+  reviewClick?(selector: string, signal?: AbortSignal): Promise<BrowserClickReview>;
   typeText(selector: string, text: string, signal?: AbortSignal, guard?: BrowserClickGuard): Promise<void>;
   scroll(x: number, y: number, signal?: AbortSignal): Promise<void>;
   select(selector: string, value: string, signal?: AbortSignal, guard?: BrowserClickGuard): Promise<void>;
@@ -604,6 +605,12 @@ export class BrowserSurface implements Surface {
     this.captureSnapshotMeta(snapshot);
     this.touch();
     return snapshot;
+  }
+
+  async reviewClick(selector: string, signal?: AbortSignal): Promise<BrowserClickReview> {
+    const driver = this.requireDriver();
+    if (!driver.reviewClick) throw new Error("This browser cannot verify the selected action");
+    return driver.reviewClick(selector, signal);
   }
 
   async click(selector: string, signal?: AbortSignal, guard?: BrowserClickGuard): Promise<void> {
@@ -1135,6 +1142,9 @@ async function createInProcessPlaywrightDriver(
     async history(direction: "back" | "forward", signal?: AbortSignal) {
       const page = await ensureActivePage();
       await withSignal(navigateHistory(page, direction, signal), signal);
+    },
+    async reviewClick(selector: string, signal?: AbortSignal) {
+      return withSignal(readBrowserClickReview(await ensureActivePage(), selector), signal);
     },
     async click(selector: string, signal?: AbortSignal, guard?: BrowserClickGuard) {
       const page = await ensureActivePage();
@@ -1679,6 +1689,9 @@ async function createNodeBridgePlaywrightDriver(
     },
     async history(direction: "back" | "forward", signal?: AbortSignal) {
       await sendCommand("history", { direction }, signal);
+    },
+    async reviewClick(selector: string, signal?: AbortSignal) {
+      return await sendCommand("reviewClick", { selector }, signal) as BrowserClickReview;
     },
     async click(selector: string, signal?: AbortSignal, guard?: BrowserClickGuard) {
       await sendCommand("click", { selector, ...(guard ? { guard } : {}) }, signal);

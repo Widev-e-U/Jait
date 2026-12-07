@@ -148,6 +148,7 @@ impl SettingsChatFactory {
             disabled_tools,
             self.terminals.clone(),
             session.project_id.as_ref().map(|_| self.auth.worker()),
+            None,
         )?;
         super::chat_tools::enforce_session_authority(
             &mut executor,
@@ -257,6 +258,27 @@ impl ChatFactory for SettingsChatFactory {
                 .map_err(|e| e.to_string())?;
             let disabled_tools: HashSet<String> = settings.disabled_tools.into_iter().collect();
             let api_keys: HashMap<String, String> = settings.api_keys.into_iter().collect();
+            let metadata: Value = session
+                .metadata
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok())
+                .unwrap_or_default();
+            let todo_delivery = metadata.get("todoDelivery");
+            if todo_delivery.is_some()
+                && (selection.provider.is_some()
+                    || api_keys.get("JAIT_CHAT_PROVIDER").map(String::as_str) == Some("acp"))
+            {
+                return Err(PrepareError::refused(409, "TODO_REQUIRES_NATIVE_JAIT"));
+            }
+            let allowed_tools: Option<HashSet<String>> = todo_delivery
+                .and_then(|todo| todo["allowedTools"].as_array())
+                .map(|tools| {
+                    tools
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                });
             if let Some(provider) = selection.provider.as_deref() {
                 return self
                     .registered_acp_turn(&user, &session, provider, &selection, disabled_tools)
@@ -296,6 +318,7 @@ impl ChatFactory for SettingsChatFactory {
                 disabled_tools,
                 self.terminals.clone(),
                 session.project_id.as_ref().map(|_| self.auth.worker()),
+                allowed_tools.as_ref(),
             )?;
             super::chat_tools::enforce_session_authority(
                 &mut executor,

@@ -47,11 +47,11 @@
       },
       "sourceType": {
         "type": "string",
-        "description": "Source type."
+        "description": "Legacy field. Jait records the source from the current session."
       },
       "sourceId": {
         "type": "string",
-        "description": "Source ID (for memory.save)."
+        "description": "Legacy field. Jait records the source from the current session."
       },
       "ttlSeconds": {
         "type": "number",

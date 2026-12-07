@@ -457,7 +457,7 @@ pub(crate) fn list_owned_threads(
     rows.collect()
 }
 
-fn select_thread(conn: &Connection, id: &str) -> rusqlite::Result<Option<Value>> {
+pub(super) fn select_thread(conn: &Connection, id: &str) -> rusqlite::Result<Option<Value>> {
     let sql = format!("SELECT {} FROM agent_threads WHERE id = ?1", THREAD_COLUMNS);
     conn.query_row(&sql, params![id], thread_json).optional()
 }

@@ -87,7 +87,7 @@ for (const mobile of [false, true]) {
 }
 
 for (const width of [1440, 390]) {
-  test(`Agents shows the graph and Chat opens saved team rooms at ${width}px`, async ({ page }) => {
+  test(`Projects & Chats opens saved agents and team rooms at ${width}px`, async ({ page }) => {
     test.setTimeout(90_000)
     const mobile = width === 390
     await page.setViewportSize({ width, height: 900 })
@@ -101,16 +101,40 @@ for (const width of [1440, 390]) {
       schedule: { kind: 'adaptive', rules: '' }, notificationChannels: [], notificationEvents: [], tasks: [],
     }))
     const room = { id: 'design', name: 'Design team', rootAgentId: 'nova', memberIds: ['nova', 'atlas'], goal: null }
+    const directChat = { id: 'nova-chat', projectId: null, name: 'Chat with Nova', status: 'active', createdAt: '2026-01-01T09:00:00Z', lastActiveAt: '2026-01-01T10:00:00Z' }
+    const directChatSnapshot = {
+      sessionId: directChat.id, seq: 0, streaming: false, total: 2, hasMore: false,
+      messages: [
+        { id: 'nova-question', role: 'user', content: 'Hello' },
+        { id: 'nova-hello', role: 'assistant', content: 'Hello from Nova' },
+      ],
+    }
     let roomRequests = 0
+    let agentRequests = 0
+    await page.routeWebSocket(() => true, socket => {
+      socket.onMessage(message => {
+        const { type, sessionId } = JSON.parse(String(message))
+        if (type !== 'subscribe' || !sessionId) return
+        socket.send(JSON.stringify({ type: 'ui.full-state', sessionId, payload: {}, timestamp: new Date().toISOString() }))
+      })
+    })
     await page.addInitScript(() => localStorage.setItem('jait-auth-token', 'fixture-token'))
     await page.route('**/api/**', async route => {
       const pathname = new URL(route.request().url()).pathname
       let json: unknown = {}
-      if (pathname === '/api/persona-agents') json = { agents }
+      if (pathname === '/api/persona-agents') json = { agents: agents.map(agent => agent.id === 'nova' && agentRequests ? { ...agent, chatSessionId: directChat.id } : agent) }
+      else if (pathname === '/api/persona-agents/nova/chat') { agentRequests++; json = { sessionId: directChat.id, projectId: null } }
+      else if (pathname === '/api/sessions/nova-chat') json = directChat
+      else if (pathname === '/api/sessions/nova-chat/messages') json = directChatSnapshot
+      else if (pathname === '/api/sessions/nova-chat/events') {
+        await route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ type: 'snapshot', ...directChatSnapshot })}\n\n` })
+        return
+      }
+      else if (pathname === '/api/sessions') json = { sessions: [] }
       else if (pathname === '/api/team-rooms') { roomRequests++; json = { rooms: [room] } }
       else if (pathname === '/api/team-rooms/design') json = { room, members: agents.slice(0, 2), messages: [], deliveries: [] }
       else if (pathname === '/api/auth/me') json = { id: 'fixture-user', username: 'Fixture' }
-      else if (pathname === '/api/auth/settings') { await route.fulfill({ status: 404, json: {} }); return }
+      else if (pathname === '/api/auth/settings') json = { settings: { chat_provider: 'codex', selected_model: 'test-model' } }
       else if (pathname === '/api/projects') json = { projects: [] }
       else if (pathname === '/api/threads') json = { threads: [], hasMore: false }
       else if (pathname === '/api/providers') json = { providers: [], remoteProviders: [] }
@@ -128,12 +152,23 @@ for (const width of [1440, 390]) {
     if (mobile) await page.getByRole('button', { name: 'Open menu' }).click()
     await page.getByRole('button', { name: 'Chat', exact: true }).click()
     if (mobile) await page.getByRole('button', { name: 'Open menu' }).click()
-    await page.getByRole('button', { name: 'Team Chats', exact: true }).click()
-    await page.getByRole('navigation', { name: 'Team chat list' }).getByRole('button', { name: /Design team/ }).click()
+    const chatList = page.getByRole('navigation', { name: 'Agents & Team Chats' })
+    if (!mobile) await page.getByRole('button', { name: 'Projects & Chats', exact: true }).click()
+    await expect(chatList.getByRole('button')).toHaveCount(4)
+    await chatList.getByRole('button', { name: /Design team/ }).click()
     await expect(page.getByRole('heading', { name: 'Design team', exact: true })).toBeVisible({ timeout: 25_000 })
     await expect(page).toHaveURL(/\/\?panel=team-chats&teamRoom=design$/)
-    await page.getByRole('button', { name: 'Back to chat', exact: true }).click()
-    await expect(page).toHaveURL(url => url.pathname === '/' && !url.search)
+    await page.getByTestId('chat-composer').getByRole('textbox').fill('Design notes for tomorrow')
+    if (mobile) await page.getByRole('button', { name: 'Open menu' }).click()
+    await expect(chatList).toBeVisible()
+    await page.screenshot({ path: path.join(shotsDir, `projects-chats-agents-${width}.png`), animations: 'disabled' })
+    await chatList.getByRole('button', { name: 'Nova', exact: true }).click()
+    await expect(page.getByText('Hello from Nova', { exact: true })).toBeVisible({ timeout: 25_000 })
+    expect(agentRequests).toBe(1)
+    await expect(page).toHaveURL(url => !url.searchParams.has('panel'))
+    if (mobile) await page.getByRole('button', { name: 'Open menu' }).click()
+    await chatList.getByRole('button', { name: /Design team/ }).click()
+    await expect(page.getByTestId('chat-composer').getByRole('textbox')).toHaveText('Design notes for tomorrow')
     await page.goto('/agents?panel=team-chats&teamRoom=design')
     await expect(page.getByRole('heading', { name: 'Design team', exact: true })).toBeVisible({ timeout: 25_000 })
     await expect(page).toHaveURL(/\/\?panel=team-chats&teamRoom=design$/)

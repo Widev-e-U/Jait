@@ -78,6 +78,44 @@ async function navigateHistory(page, direction, signal) {
   }
 }
 
+// Runs against the exact Playwright element. Do not copy secret or hidden
+// values into a consent card. Relative action URLs resolve in the document.
+function describeClick(element) {
+  const control = element.closest('button,input,a') || element;
+  const form = control.form;
+  const type = String(control.type ?? '').toLowerCase();
+  const submits = Boolean(form && ['submit', 'image'].includes(type));
+  const link = control.tagName === 'A' && control.hasAttribute('href');
+  const destination = submits ? (control.hasAttribute('formaction') ? control.formAction : form.action)
+    : link ? control.href : location.href;
+  const method = submits ? (control.getAttribute('formmethod') || form.method || 'get').toUpperCase() : undefined;
+  const fields = submits ? Array.from(form.elements).filter(field => field.name && !field.matches(':disabled')).map(field => {
+    const kind = String(field.type ?? '').toLowerCase();
+    const privateValue = /password|hidden|file/.test(kind) || /password|token|secret|auth|otp|card|cvv/i.test(`${field.name} ${field.autocomplete ?? ''}`);
+    const value = privateValue ? '[protected]' : ['checkbox','radio'].includes(kind) && !field.checked ? '[unchecked]' : String(field.value ?? '').slice(0, 1000);
+    return { name: field.name.slice(0, 200), value };
+  }).slice(0, 100) : undefined;
+  return {
+    documentUrl: location.href,
+    documentTimeOrigin: performance.timeOrigin,
+    label: String(control.getAttribute('aria-label') || control.innerText || control.getAttribute('value') || control.tagName).trim().slice(0, 200),
+    kind: submits ? 'submit' : link ? 'link' : 'control',
+    destination,
+    method,
+    fields,
+  };
+}
+
+async function readBrowserClickReview(page, selector) {
+  if (!page.locator) throw new Error('The browser cannot verify this target.');
+  const locator = page.locator(selector);
+  if (await locator.count() !== 1) throw new Error('GUARDED_CLICK_TARGET_COUNT');
+  const handle = await locator.elementHandle();
+  if (!handle) throw new Error('GUARDED_CLICK_TARGET_COUNT');
+  try { return await handle.evaluate(describeClick); }
+  finally { await handle.dispose(); }
+}
+
 async function clickWithVisibleCursor(page, selector, signal, guard) {
   const checkCancelled = () => {
     if (signal?.aborted) throw new Error('Cancelled');
@@ -90,7 +128,7 @@ async function clickWithVisibleCursor(page, selector, signal, guard) {
       const locator = page.locator(selector);
       if (await locator.count() !== 1) throw new Error('GUARDED_CLICK_TARGET_COUNT');
       handle = await locator.elementHandle();
-      if (!handle || !await handle.evaluate(matchesGuard, guard)) throw new Error('GUARDED_CLICK_IDENTITY_MISMATCH');
+      if (!handle || (!guard.reviewOnly && !await handle.evaluate(matchesGuard, guard))) throw new Error('GUARDED_CLICK_IDENTITY_MISMATCH');
     }
     let opensNewTab = false;
     if (page.mouse && page.locator) {
@@ -115,7 +153,8 @@ async function clickWithVisibleCursor(page, selector, signal, guard) {
     const context = opensNewTab && typeof page.context === 'function' ? page.context() : null;
     const popup = context?.waitForEvent ? context.waitForEvent('page', { timeout: 5000 }).catch(() => null) : null;
     if (handle) {
-      if (!await handle.evaluate(matchesGuard, guard)) throw new Error('GUARDED_CLICK_IDENTITY_MISMATCH');
+      if (!guard.reviewOnly && !await handle.evaluate(matchesGuard, guard)) throw new Error('GUARDED_CLICK_IDENTITY_MISMATCH');
+      if (guard.review && JSON.stringify(await handle.evaluate(describeClick)) !== JSON.stringify(guard.review)) throw new Error('GUARDED_CLICK_IDENTITY_MISMATCH');
       checkCancelled();
       try { await handle.click({ timeout: 3000 }); }
       catch { throw new Error('GUARDED_CLICK_EXECUTION_FAILED'); }
@@ -399,4 +438,4 @@ function collectPageSnapshot(requestedTarget) {
   };
 }
 
-module.exports = { clickWithVisibleCursor, guardedFieldAction, collectPageSnapshot, navigateHistory };
+module.exports = { clickWithVisibleCursor, readBrowserClickReview, guardedFieldAction, collectPageSnapshot, navigateHistory };

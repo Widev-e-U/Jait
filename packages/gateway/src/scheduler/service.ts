@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isValidCronExpression } from "./cron.js";
 import { and, eq, desc } from "drizzle-orm";
 import type { JaitDB } from "../db/index.js";
@@ -12,6 +13,7 @@ export interface SchedulerToolExecution {
   sessionId: string;
   projectRoot: string;
   userId?: string | null;
+  ownerApproved?: boolean;
 }
 
 export interface SchedulerExecutionResult {
@@ -184,8 +186,9 @@ export function isOneShotJob(input: unknown): boolean {
 
 function normalizeScheduledExecution(job: ScheduledJobRecord): SchedulerToolExecution {
   const toolName = normalizeToolName(job.toolName);
-  const input = job.input;
-  if (!isScheduledAgentTask(input)) {
+  const { __jaitJobMeta: _meta, ...withoutMetadata } = asRecord(job.input) ?? {};
+  const input = asRecord(job.input) && !Array.isArray(job.input) ? withoutMetadata : job.input;
+  if (!isScheduledAgentTask(job.input)) {
     return {
       toolName,
       input,
@@ -227,7 +230,7 @@ function normalizeScheduledExecution(job: ScheduledJobRecord): SchedulerToolExec
     };
   }
 
-  const meta = asRecord(record["__jaitJobMeta"]) ?? {};
+  const meta = asRecord(_meta) ?? {};
   const prompt = typeof record["prompt"] === "string" ? record["prompt"] : "";
   const model = typeof meta["model"] === "string" ? meta["model"] : undefined;
   const providerId = typeof meta["provider"] === "string" ? meta["provider"] : undefined;
@@ -248,6 +251,28 @@ function normalizeScheduledExecution(job: ScheduledJobRecord): SchedulerToolExec
     projectRoot: job.projectRoot,
     userId: job.userId,
   };
+}
+
+// Hash exact persisted input and scope, including recurrence. Reads of the
+// approval column are internal, and model-provided job metadata cannot set it.
+function jobApprovalRevision(job: ScheduledJobRecord): string {
+  return createHash("sha256").update(JSON.stringify([
+    job.id, job.userId, job.cron, job.toolName, job.input, job.sessionId, job.projectRoot,
+  ])).digest("hex");
+}
+
+const readOnlyScheduledTools = new Set(["gateway.status", "cron.list"]);
+
+function isBuiltInSchedule(job: ScheduledJobRecord): boolean {
+  if (job.userId !== null || job.projectRoot !== process.cwd() || job.sessionId !== "default") return false;
+  const { __jaitJobMeta: _meta, ...input } = asRecord(job.input) ?? {};
+  const effect = JSON.stringify([job.name, job.toolName, input]);
+  return [
+    '["Network Scan","network.scan",{}]',
+    '["Self-Test","maintenance.run",{}]',
+    '["Memory Review","memory.review_chats",{"limit":300}]',
+    '["Memory Hygiene","memory.hygiene",{}]',
+  ].includes(effect);
 }
 
 function mapJob(row: typeof scheduledJobs.$inferSelect): ScheduledJobRecord {
@@ -311,22 +336,31 @@ export class SchedulerService {
     sessionId?: string;
     projectRoot?: string;
     enabled?: boolean;
+    /** Only an authenticated user route may approve this request's exact effects. */
+    approveExecution?: boolean;
   }): ScheduledJobRecord {
     if (!isValidCronExpression(params.cron)) throw new Error("Invalid cron expression");
     const now = new Date().toISOString();
     const id = uuidv7();
-    this.options.db.insert(scheduledJobs).values({
+    const job: ScheduledJobRecord = {
       id,
       userId: params.userId ?? null,
       name: params.name,
       cron: params.cron,
       toolName: normalizeToolName(params.toolName),
-      input: JSON.stringify(params.input ?? {}),
+      input: params.input ?? {},
       sessionId: params.sessionId ?? "default",
       projectRoot: params.projectRoot ?? process.cwd(),
-      enabled: params.enabled === false ? 0 : 1,
+      enabled: params.enabled !== false,
+      lastRunAt: null,
       createdAt: now,
       updatedAt: now,
+    };
+    this.options.db.insert(scheduledJobs).values({
+      ...job,
+      input: JSON.stringify(job.input),
+      enabled: job.enabled ? 1 : 0,
+      approvalDigest: params.approveExecution && job.userId ? jobApprovalRevision(job) : null,
     }).run();
 
     return this.get(id)!;
@@ -348,6 +382,35 @@ export class SchedulerService {
     return true;
   }
 
+  private approvalDigest(id: string): string | null | undefined {
+    return this.options.db.select({ digest: scheduledJobs.approvalDigest }).from(scheduledJobs)
+      .where(eq(scheduledJobs.id, id)).get()?.digest;
+  }
+
+  getReview(job: ScheduledJobRecord) {
+    if (!job.userId || this.canRunUnattended(job)) return undefined;
+    const execution = normalizeScheduledExecution(job);
+    return {
+      revision: jobApprovalRevision(job),
+      tool: execution.toolName,
+      project: execution.projectRoot,
+      input: execution.input,
+    };
+  }
+
+  approve(id: string, userId: string, revision: string): ScheduledJobRecord | null {
+    const job = this.get(id, userId);
+    if (job?.userId !== userId || revision !== jobApprovalRevision(job)) return null;
+    this.options.db.update(scheduledJobs).set({ approvalDigest: revision })
+      .where(and(eq(scheduledJobs.id, id), eq(scheduledJobs.userId, userId))).run();
+    return this.get(id, userId);
+  }
+
+  private canRunUnattended(job: ScheduledJobRecord): boolean {
+    return readOnlyScheduledTools.has(job.toolName) || isBuiltInSchedule(job)
+      || (job.userId !== null && this.approvalDigest(job.id) === jobApprovalRevision(job));
+  }
+
   update(
     id: string,
     patch: { name?: string; cron?: string; toolName?: string; enabled?: boolean; input?: unknown },
@@ -356,14 +419,25 @@ export class SchedulerService {
     const existing = this.get(id, userId);
     if (!existing) return null;
 
+    const existingRevision = jobApprovalRevision(existing);
     if (patch.cron !== undefined && !isValidCronExpression(patch.cron)) throw new Error("Invalid cron expression");
 
-    this.options.db.update(scheduledJobs).set({
+    const updated: ScheduledJobRecord = {
+      ...existing,
       name: patch.name ?? existing.name,
       cron: patch.cron ?? existing.cron,
       toolName: patch.toolName ? normalizeToolName(patch.toolName) : existing.toolName,
-      enabled: patch.enabled === undefined ? (existing.enabled ? 1 : 0) : (patch.enabled ? 1 : 0),
-      input: patch.input === undefined ? JSON.stringify(existing.input) : JSON.stringify(patch.input),
+      enabled: patch.enabled ?? existing.enabled,
+      input: patch.input === undefined ? existing.input : patch.input,
+    };
+    const nextRevision = jobApprovalRevision(updated);
+    this.options.db.update(scheduledJobs).set({
+      name: updated.name,
+      cron: updated.cron,
+      toolName: updated.toolName,
+      enabled: updated.enabled ? 1 : 0,
+      input: JSON.stringify(updated.input),
+      ...(nextRevision === existingRevision ? {} : { approvalDigest: null }),
       updatedAt: new Date().toISOString(),
     }).where(eq(scheduledJobs.id, id)).run();
 
@@ -458,7 +532,9 @@ export class SchedulerService {
 
     let result: ToolResult;
     try {
-      result = await this.options.executeTool(normalizeScheduledExecution(job));
+      const execution = normalizeScheduledExecution(job);
+      if (this.canRunUnattended(job)) execution.ownerApproved = true;
+      result = await this.options.executeTool(execution);
     } catch (err) {
       const completedAt = new Date().toISOString();
       const message = err instanceof Error ? err.message : String(err);
@@ -492,10 +568,13 @@ export class SchedulerService {
       // above can share this code, and the delivered message is the receipt.
       this.forget(id);
     } else {
+      const reviewRequired = asRecord(result.data)?.["scheduleReviewRequired"] === true;
+      const current = reviewRequired && triggeredBy === "schedule" ? this.get(id) : null;
+      const pauseForReview = current && jobApprovalRevision(current) === jobApprovalRevision(job) && !this.canRunUnattended(current);
       this.options.db.update(scheduledJobs).set({
         lastRunAt: startedAt,
         updatedAt: completedAt,
-        ...(outcome === "disarm" ? { enabled: 0 } : {}),
+        ...(outcome === "disarm" || pauseForReview ? { enabled: 0 } : {}),
       }).where(eq(scheduledJobs.id, id)).run();
     }
 

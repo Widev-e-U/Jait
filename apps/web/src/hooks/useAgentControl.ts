@@ -3,7 +3,9 @@ import { agentsApi } from '@/lib/agents-api'
 import type { TeamActivityMember } from '@/lib/team-activity'
 import { agentControlApi, type AgentControlState, type AgentHaltResult } from '@/lib/agent-control-api'
 
-const NO_MEMBERS: TeamActivityMember[] = []
+type AgentControlMember = TeamActivityMember & { chatSessionId?: string }
+
+const NO_MEMBERS: AgentControlMember[] = []
 
 const RUNNING: AgentControlState = { halted: false, reason: null, haltedAt: null, updatedAt: null }
 
@@ -37,7 +39,7 @@ export interface UseAgentControlOptions {
  */
 export function useAgentControl({ token, enabled = true, profileRefreshKey }: UseAgentControlOptions = {}) {
   const [state, setState] = useState<AgentControlState>(RUNNING)
-  const [profiles, setProfiles] = useState<{ token: string | null | undefined; members: TeamActivityMember[] }>()
+  const [profiles, setProfiles] = useState<{ token: string | null | undefined; members: AgentControlMember[] }>()
   const members = enabled && profiles?.token === token ? (profiles?.members ?? NO_MEMBERS) : NO_MEMBERS
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -51,7 +53,7 @@ export function useAgentControl({ token, enabled = true, profileRefreshKey }: Us
   useEffect(() => {
     let active = true
     if (enabled) void agentsApi.listPersonaAgents().then(agents => {
-      if (active) setProfiles({ token, members: agents.map(({ id, name, avatar }) => ({ id, name, avatar })) })
+      if (active) setProfiles({ token, members: agents.map(({ id, name, avatar, chatSessionId }) => ({ id, name, avatar, chatSessionId })) })
     }).catch(() => {})
     return () => { active = false }
   }, [token, enabled, profileRefreshKey])
