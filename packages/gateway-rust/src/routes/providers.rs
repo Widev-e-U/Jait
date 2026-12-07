@@ -42,6 +42,7 @@
 //! Every outbound value passes through [`redact_value`]; every log line must go
 //! through [`redact_text`]. Tokens, API keys, cookies and OAuth codes never
 //! appear in a response or a log record.
+use crate::execution::process_runner::ProcessCancellation;
 use crate::providers::{contracts::ProviderAuthStatus, provider_auth::AuthResult};
 use crate::routes::auth::{self, AuthState};
 use crate::services::jait_models::{JaitBackend, normalize_jait_backend_base_url};
@@ -60,6 +61,8 @@ use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::time::Instant;
 
 /// TS `GATEWAY_NODE_NAME`; stamped on every locally-owned provider row.
 pub const GATEWAY_NODE_NAME: &str = "gateway";
@@ -89,6 +92,88 @@ pub struct ProviderRoutes {
     pub probes: Option<Arc<dyn ProviderProbes>>,
     pub ws_hub: Arc<Mutex<Option<Arc<WsHub>>>>,
     pub updates: Option<ProviderUpdateService>,
+    pub(crate) login_watches: ProviderLoginWatches,
+}
+
+type ProviderLoginKey = (String, String);
+
+#[derive(Clone, Default)]
+pub(crate) struct ProviderLoginWatches(Arc<Mutex<ProviderLoginState>>);
+
+#[derive(Default)]
+struct ProviderLoginState {
+    stopped: bool,
+    active: HashMap<ProviderLoginKey, ProcessCancellation>,
+}
+
+impl ProviderLoginWatches {
+    fn cancel(&self, key: &ProviderLoginKey) {
+        let mut state = self.0.lock().unwrap();
+        if let Some(previous) = state.active.remove(key) {
+            previous.cancel();
+        }
+    }
+
+    pub(crate) fn stop(&self) {
+        let mut state = self.0.lock().unwrap();
+        state.stopped = true;
+        for (_, watch) in state.active.drain() {
+            watch.cancel();
+        }
+    }
+
+    fn watch(&self, key: ProviderLoginKey, runtime: Arc<dyn ProviderRuntime>, hub: Arc<WsHub>) {
+        let watch = ProcessCancellation::default();
+        {
+            let mut state = self.0.lock().unwrap();
+            if state.stopped {
+                return;
+            }
+            if let Some(previous) = state.active.insert(key.clone(), watch.clone()) {
+                previous.cancel();
+            }
+        }
+        let state = self.0.clone();
+        tokio::spawn(async move {
+            let (user, provider) = &key;
+            let deadline = Instant::now() + Duration::from_secs(10 * 60);
+            let mut authenticated = false;
+            while Instant::now() < deadline && !watch.is_cancelled() {
+                // Let an in-flight status probe finish. Dropping a child-command future
+                // can close the shared provider command pool while it cleans up.
+                match runtime.auth_status(provider, user).await {
+                    Ok(Some(status)) if status.authenticated == Some(true) => {
+                        authenticated = true;
+                        break;
+                    }
+                    Ok(None) => break,
+                    Ok(Some(_)) | Err(_) => {}
+                }
+                tokio::select! {
+                    _ = watch.wait_cancelled() => break,
+                    _ = tokio::time::sleep_until(deadline.min(Instant::now() + Duration::from_secs(2))) => {}
+                }
+            }
+            let mut state = state.lock().unwrap();
+            // Cancellation and replacement are serialized with delivery. A superseded
+            // watch must neither emit an event nor remove the new watch.
+            if !watch.is_cancelled() {
+                state.active.remove(&key);
+                if authenticated && Instant::now() < deadline {
+                    runtime.reset_models(user);
+                    hub.broadcast_user_event(
+                        user,
+                        json!({
+                            "type": "provider.auth.changed",
+                            "sessionId": "",
+                            "timestamp": crate::security::protocols::now_iso8601(),
+                            "payload": {"providerId": provider},
+                        }),
+                    );
+                }
+            }
+        });
+    }
 }
 
 impl ProviderRoutes {
@@ -762,7 +847,10 @@ pub const ROUTE_TABLE: [(&str, &str); 20] = [
     ("POST", "/api/provider-accounts/{id}/opencode-go"),
     ("GET", "/api/provider-usage"),
     ("GET", "/api/provider-usage/summary"),
-    ("POST", "/api/provider-usage/codex/{account_id}/reset-credit"),
+    (
+        "POST",
+        "/api/provider-usage/codex/{account_id}/reset-credit",
+    ),
     ("POST", "/api/provider-usage/ollama/session"),
     ("POST", "/api/provider-usage/ollama/api-key"),
     ("GET", "/api/providers"),
@@ -1288,7 +1376,17 @@ async fn auth_login(
     if runtime.info(&id, &user.id).is_none() {
         return fail(404, format!("Unknown provider: {id}"));
     }
-    auth_command_response(runtime.start_login(&id, &user.id).await, &id, "login")
+    let result = runtime.start_login(&id, &user.id).await;
+    if matches!(&result, Ok(Some(outcome)) if outcome.ok) {
+        runtime.reset_models(&user.id);
+        let hub = state.ws_hub.lock().unwrap().clone();
+        if let Some(hub) = hub {
+            state
+                .login_watches
+                .watch((user.id, id.clone()), runtime, hub);
+        }
+    }
+    auth_command_response(result, &id, "login")
 }
 
 async fn auth_login_input(
@@ -1340,6 +1438,7 @@ async fn auth_logout(
     if runtime.info(&id, &user.id).is_none() {
         return fail(404, format!("Unknown provider: {id}"));
     }
+    state.login_watches.cancel(&(user.id.clone(), id.clone()));
     let result = runtime.logout(&id, &user.id).await;
     if matches!(&result, Ok(Some(outcome)) if outcome.ok) {
         runtime.reset_models(&user.id);

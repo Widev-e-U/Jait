@@ -5,14 +5,14 @@
     "native-untested": 3,
     "missing": 1,
     "nativeRouteReferencePct": 99.8,
-    "nativeTested": 657,
+    "nativeTested": 658,
     "nativeTestedDenominator": 669,
-    "nativeTestedPct": 98.21,
+    "nativeTestedPct": 98.36,
     "wsTotal": 157,
     "wsUpgrades": 6,
     "wsInbound": 46,
     "wsOutboundCandidates": 105,
-    "wsWithoutDirectionalRustReference": 13,
+    "wsWithoutDirectionalRustReference": 12,
     "clientPathCandidates": 277,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 23,
@@ -27,9 +27,9 @@
       "missing": 1
     },
     "wsRustStatus": {
-      "native-tested": 151,
+      "native-tested": 152,
       "native-untested": 1,
-      "missing": 5
+      "missing": 4
     },
     "serviceRustStatus": {
       "native-tested": 34,
@@ -9774,10 +9774,15 @@
     {
       "type": "provider.auth.changed",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "acp_provider_login_and_logout_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "provider.op-request",

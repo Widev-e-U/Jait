@@ -508,6 +508,7 @@ pub struct Application {
     plugins: crate::routes::plugins::PluginManagerPort,
     /// Shared with the provider routes; `serve` owns periodic CLI update checks.
     provider_updates: Option<crate::services::provider_updates::ProviderUpdateService>,
+    provider_login_watches: crate::routes::providers::ProviderLoginWatches,
     /// Shared Matrix messenger routes and background connection/presence/reauth services.
     messenger_bridge: Arc<crate::services::messenger_bridge::MessengerBridge>,
     messenger: Arc<crate::routes::messenger::NativeMessengerService>,
@@ -1383,6 +1384,7 @@ impl Application {
             super::channels_host::native_channel_host(&auth).map_err(std::io::Error::other)?;
         let provider_updates =
             super::provider_updates::local_service().map_err(ApplicationError::from)?;
+        let provider_login_watches = crate::routes::providers::ProviderLoginWatches::default();
         let router = Router::new()
             .route("/health", get(application_health))
             .with_state((auth.clone(), health))
@@ -1513,6 +1515,7 @@ impl Application {
                     )),
                     ws_hub: ws_hub.clone(),
                     updates: provider_updates.clone(),
+                    login_watches: provider_login_watches.clone(),
                 },
             ))
             .merge({
@@ -1938,6 +1941,7 @@ impl Application {
                 channels,
                 plugins,
                 provider_updates,
+                provider_login_watches,
                 messenger_bridge,
                 messenger,
             }),
@@ -2348,9 +2352,11 @@ impl Application {
         let shutdown_messenger_bridge = self.messenger_bridge.clone();
         let shutdown_channels = self.channels.clone();
         let shutdown_provider_updates = provider_updates.clone();
+        let shutdown_provider_login_watches = self.provider_login_watches.clone();
         let ws = self.ws_transport.clone();
         let shutdown = async move {
             shutdown.await;
+            shutdown_provider_login_watches.stop();
             scheduler_stop.cancel();
             retention_stop.cancel();
             disk_janitor_stop.cancel();
@@ -2391,6 +2397,7 @@ impl Application {
         } else {
             self.gateway.serve(shutdown).await
         };
+        self.provider_login_watches.stop();
         scheduler_owner.stopped.cancel();
         retention.stopped.cancel();
         disk_janitor.stopped.cancel();

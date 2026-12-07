@@ -11,14 +11,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "native-untested": 3,
   "missing": 1,
   "nativeRouteReferencePct": 99.8,
-  "nativeTested": 657,
+  "nativeTested": 658,
   "nativeTestedDenominator": 669,
-  "nativeTestedPct": 98.21,
+  "nativeTestedPct": 98.36,
   "wsTotal": 157,
   "wsUpgrades": 6,
   "wsInbound": 46,
   "wsOutboundCandidates": 105,
-  "wsWithoutDirectionalRustReference": 13,
+  "wsWithoutDirectionalRustReference": 12,
   "clientPathCandidates": 277,
   "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 23,
@@ -33,9 +33,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 1
   },
   "wsRustStatus": {
-    "native-tested": 151,
+    "native-tested": 152,
     "native-untested": 1,
-    "missing": 5
+    "missing": 4
   },
   "serviceRustStatus": {
     "native-tested": 34,
@@ -1082,7 +1082,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `project.deleted` — native-tested — `tests/binary_project_repository_assignment.rs::permanent_archive_deletion_is_atomic_and_owner_scoped`, `tests/binary_project_repository_assignment.rs::project_created_events_follow_commit_and_are_owner_scoped`
 - server-to-client-candidate: `project.restored` — native-tested — `tests/binary_project_repository_assignment.rs::project_created_events_follow_commit_and_are_owner_scoped`
 - server-to-client-candidate: `project.updated` — native-tested — `tests/binary_project_repository_assignment.rs::assignment_uses_owned_existing_repositories_and_fails_closed_on_discovery`, `tests/binary_project_repository_assignment.rs::project_created_events_follow_commit_and_are_owner_scoped`
-- server-to-client-candidate: `provider.auth.changed` — missing — no binary test
+- server-to-client-candidate: `provider.auth.changed` — native-tested — `tests/binary_providers_routes.rs::acp_provider_login_and_logout_through_the_binary`
 - server-to-client-candidate: `provider.op-request` — native-tested — `tests/binary_ws_remote_ops.rs::ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary`
 - server-to-client-candidate: `repo.created` — native-tested — `tests/binary_ws_messages.rs::repository_lifecycle_events_are_owner_scoped_through_the_binary`
 - server-to-client-candidate: `repo.deleted` — native-tested — `tests/binary_ws_messages.rs::repository_lifecycle_events_are_owner_scoped_through_the_binary`

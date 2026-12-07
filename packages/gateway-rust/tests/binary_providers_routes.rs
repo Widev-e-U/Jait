@@ -1022,6 +1022,40 @@ exit 9"#
         .as_str()
         .unwrap()
         .to_owned();
+    let invite = client
+        .post(format!("{}/api/auth/invitations", gateway.base))
+        .bearer_auth(&token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let other_token = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"acp-login-other","password":"other-pass-123","invitation":invite["invitation"]}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let socket = |token: &str| {
+        tokio_tungstenite::connect_async(format!(
+            "{}/ws?token={token}",
+            gateway.base.replacen("http://", "ws://", 1)
+        ))
+    };
+    let (mut owner_socket, _) = socket(&token).await.unwrap();
+    let (mut other_socket, _) = socket(&other_token).await.unwrap();
     let post = |provider: &str, operation: &str, body: Option<Value>| {
         let request = client
             .post(format!(
@@ -1126,6 +1160,47 @@ exit 9"#
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(authenticated, true);
+
+    async fn next_auth_event(
+        socket: &mut tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+        provider_id: Option<&str>,
+        timeout: Duration,
+    ) -> Option<Value> {
+        use futures_util::StreamExt;
+        tokio::time::timeout(timeout, async {
+            while let Some(frame) = socket.next().await {
+                let frame = frame.unwrap();
+                if let Ok(value) = serde_json::from_slice::<Value>(&frame.into_data())
+                    && value["type"] == "provider.auth.changed"
+                    && provider_id.is_none_or(|id| value["payload"]["providerId"] == id)
+                {
+                    return Some(value);
+                }
+            }
+            None
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    let event = next_auth_event(
+        &mut owner_socket,
+        Some("browser-account"),
+        Duration::from_secs(8),
+    )
+    .await
+    .expect("successful browser login must refresh the owner's connected clients");
+    assert_eq!(event["sessionId"], "");
+    assert_eq!(event["payload"], json!({"providerId":"browser-account"}));
+    assert!(
+        next_auth_event(&mut other_socket, None, Duration::from_millis(250))
+            .await
+            .is_none()
+    );
+
     let (status, body) = post("browser-account", "logout", None).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["message"], "Browser Agent logout completed.");
