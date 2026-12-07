@@ -144,12 +144,7 @@ async fn export_trajectory(
     if let Some(chat) = chat
         && query.get("projectId").is_none()
     {
-        return super::chat_events::trajectory(
-            State(chat),
-            Path(session_id),
-            request.headers().clone(),
-        )
-        .await;
+        return super::chat_events::trajectory(State(chat), Path(session_id), request).await;
     }
     let user = match auth::require_user(&state.auth, request.headers()).await {
         Ok(user) => user,
@@ -210,9 +205,9 @@ async fn not_found(State(state): State<SessionRoutes>, request: Request) -> Resp
     response(404, json!({"error":"Not Found"}))
 }
 #[derive(Default)]
-struct Query(BTreeMap<String, Vec<String>>);
+pub(super) struct Query(BTreeMap<String, Vec<String>>);
 impl Query {
-    fn parse(raw: &str) -> Self {
+    pub(super) fn parse(raw: &str) -> Self {
         let mut result = Self::default();
         for (k, v) in url::form_urlencoded::parse(raw.as_bytes()) {
             result
@@ -223,7 +218,7 @@ impl Query {
         }
         result
     }
-    fn get(&self, key: &str) -> Option<&str> {
+    pub(super) fn get(&self, key: &str) -> Option<&str> {
         self.0
             .get(key)
             .filter(|v| v.len() == 1)
