@@ -11,9 +11,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "native-untested": 3,
   "missing": 1,
   "nativeRouteReferencePct": 99.8,
-  "nativeTested": 658,
+  "nativeTested": 659,
   "nativeTestedDenominator": 669,
-  "nativeTestedPct": 98.36,
+  "nativeTestedPct": 98.51,
   "wsTotal": 157,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -33,8 +33,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 1
   },
   "wsRustStatus": {
-    "native-tested": 152,
-    "native-untested": 1,
+    "native-tested": 153,
+    "native-untested": 0,
     "missing": 4
   },
   "serviceRustStatus": {
@@ -1068,7 +1068,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `node.update-request` — native-tested — `tests/binary_ws_messages.rs::node_update_apply_checks_authority_and_correlates_replies_through_the_binary`
 - server-to-client-candidate: `node.updated` — native-tested — `tests/binary_ws_messages.rs::paired_node_hello_reserves_names_and_fences_replacement_teardown`
 - server-to-client-candidate: `nodes.permissions` — native-tested — `tests/binary_ws_messages.rs::node_grants_over_ws_are_owner_scoped_through_the_binary`
-- server-to-client-candidate: `nodes.permissions.saved` — native-untested — no binary test
+- server-to-client-candidate: `nodes.permissions.saved` — native-tested — `tests/binary_ws_messages.rs::node_grants_over_ws_are_owner_scoped_through_the_binary`
 - server-to-client-candidate: `notification` — native-tested — `tests/binary_thread_turns.rs::completed_chat_turn_notifies_and_notification_read_clears_it_through_the_binary`
 - server-to-client-candidate: `notification.cleared` — native-tested — `tests/binary_thread_turns.rs::completed_chat_turn_notifies_and_notification_read_clears_it_through_the_binary`
 - server-to-client-candidate: `notification.snapshot` — native-tested — `tests/binary_thread_turns.rs::completed_chat_turn_notifies_and_notification_read_clears_it_through_the_binary`
