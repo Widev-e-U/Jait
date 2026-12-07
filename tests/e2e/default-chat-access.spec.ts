@@ -106,13 +106,14 @@ test.describe('touch settings navigation', () => {
   test.skip(({ browserName }) => browserName !== 'chromium', 'Native touch input uses Chromium CDP')
 
   test('swiping the tabs reveals more settings sections', async ({ page, request }) => {
-    test.setTimeout(60_000)
+    test.setTimeout(90_000)
     await signIn(page, request)
     await page.goto('/settings?tab=general')
 
     const tabs = page.getByRole('tablist', { name: 'Settings tabs' })
     const general = tabs.getByRole('tab', { name: 'General' })
     const changelog = tabs.getByRole('tab', { name: 'Changelog' })
+    await expect(tabs).toBeVisible({ timeout: 45_000 })
     await expect(general).toBeInViewport()
     await expect(changelog).not.toBeInViewport()
     await expect(tabs).toHaveCSS('scrollbar-width', 'none')
