@@ -5,6 +5,7 @@ use axum::{
     extract::{Path, State},
     routing::any,
 };
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -13,7 +14,11 @@ use std::{
     sync::mpsc,
     time::Duration,
 };
-use tokio::{net::TcpListener, sync::mpsc as async_mpsc};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::mpsc as async_mpsc,
+};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 
 struct Gateway {
     child: Child,
@@ -93,15 +98,23 @@ fn client() -> reqwest::Client {
         .unwrap()
 }
 
-async fn sign_in(client: &reqwest::Client, base: &str, username: &str, password: &str) -> String {
+async fn sign_in(
+    client: &reqwest::Client,
+    base: &str,
+    username: &str,
+    invite: Option<&Value>,
+) -> String {
+    let mut registration = json!({"username": username, "password": "StrongPass123!"});
+    if let Some(invite) = invite {
+        registration["invitation"] = invite.clone();
+    }
     let response = client
         .post(format!("{base}/api/auth/register"))
-        .json(&json!({ "username": username, "password": password }))
+        .json(&registration)
         .send()
         .await
         .unwrap();
-    assert!(response.status().is_success());
-    let body: Value = response.json().await.unwrap();
+    let body: Value = response.error_for_status().unwrap().json().await.unwrap();
     body["access_token"].as_str().unwrap().to_owned()
 }
 
@@ -149,6 +162,55 @@ async fn spawn_mock_telegram() -> (String, async_mpsc::Receiver<Value>) {
     (format!("http://{addr}"), responses)
 }
 
+type ChannelSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+async fn open_channel_socket(base: &str, token: &str) -> ChannelSocket {
+    let (mut socket, _) = connect_async(format!(
+        "{}/ws?token={token}",
+        base.replacen("http://", "ws://", 1)
+    ))
+    .await
+    .unwrap();
+    socket
+        .send(Message::Ping(b"ready".as_slice().into()))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Message::Pong(data) = socket.next().await.unwrap().unwrap() {
+                assert_eq!(data.as_ref(), b"ready");
+                break;
+            }
+        }
+    })
+    .await
+    .expect("WebSocket must be ready before starting the channel");
+    socket
+}
+
+async fn assert_channel_status_events(sockets: &mut [ChannelSocket], count: usize) {
+    for socket in sockets {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            for _ in 0..count {
+                loop {
+                    let frame = socket.next().await.unwrap().unwrap();
+                    if let Message::Text(text) = frame {
+                        let event: Value = serde_json::from_str(text.as_ref()).unwrap();
+                        if event["type"] == "channel.status.changed" {
+                            assert_eq!(event["sessionId"], "");
+                            assert!(event["timestamp"].as_str().is_some());
+                            assert_eq!(event["payload"], json!({"id":"telegram"}));
+                            break;
+                        }
+                    }
+                }
+            }
+        })
+        .await
+        .expect("channel status changes must refresh connected clients");
+    }
+}
+
 fn assert_pairing_link(link: &str) {
     let code = link
         .strip_prefix("https://t.me/jait_test_bot?start=")
@@ -174,7 +236,7 @@ async fn channel_routes_configure_start_pair_status_and_stop_telegram_through_th
         .unwrap();
     assert_eq!(res.status().as_u16(), 401);
 
-    let token = sign_in(&http, &gw.base, "channels-owner", "StrongPass123!").await;
+    let token = sign_in(&http, &gw.base, "channels-owner", None).await;
 
     // 1. GET /api/channels — lists registered Telegram connector with tokenSet: false.
     let res = http
@@ -230,6 +292,30 @@ async fn channel_routes_configure_start_pair_status_and_stop_telegram_through_th
     assert_eq!(patched["tokenSet"], json!(true));
     assert!(patched.get("token").is_none());
 
+    let invitation: Value = http
+        .post(format!("{}/api/auth/invitations", gw.base))
+        .bearer_auth(&token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let other_token = sign_in(
+        &http,
+        &gw.base,
+        "channels-other",
+        Some(&invitation["invitation"]),
+    )
+    .await;
+    let mut sockets = [
+        open_channel_socket(&gw.base, &token).await,
+        open_channel_socket(&gw.base, &other_token).await,
+    ];
+
     // 4. POST /api/channels/:id/start — verifies bot via getMe and enters pairing/connected state.
     let res = http
         .post(format!("{}/api/channels/telegram/start", gw.base))
@@ -245,6 +331,7 @@ async fn channel_routes_configure_start_pair_status_and_stop_telegram_through_th
     let first_link = started["link"].as_str().unwrap().to_owned();
     assert_pairing_link(&first_link);
     assert!(started["expiresAt"].as_str().is_some());
+    assert_channel_status_events(&mut sockets, 2).await;
 
     for offset in [0, 43] {
         let request = tokio::time::timeout(Duration::from_secs(5), polls.recv())
@@ -290,6 +377,7 @@ async fn channel_routes_configure_start_pair_status_and_stop_telegram_through_th
     let second_link = paired["link"].as_str().unwrap().to_owned();
     assert_pairing_link(&second_link);
     assert_ne!(first_link, second_link);
+    assert_channel_status_events(&mut sockets, 1).await;
 
     // 7. POST /api/channels/:id/stop — stops polling and persists enabled: false.
     let res = http
@@ -311,6 +399,7 @@ async fn channel_routes_configure_start_pair_status_and_stop_telegram_through_th
     assert_eq!(res.status().as_u16(), 200);
     let stopped: Value = res.json().await.unwrap();
     assert_eq!(stopped["status"], json!("stopped"));
+    assert_channel_status_events(&mut sockets, 2).await;
     assert_eq!(stopped["config"]["enabled"], json!(false));
     assert_eq!(stopped["config"]["tokenSet"], json!(true));
     while polls.try_recv().is_ok() {}
@@ -326,7 +415,10 @@ async fn channel_routes_configure_start_pair_status_and_stop_telegram_through_th
 async fn enabled_channels_auto_start_on_gateway_restart_through_the_binary() {
     let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../.jait/artifacts/disposable")
-        .join(format!("binary-channels-autostart-{}", uuid::Uuid::new_v4()));
+        .join(format!(
+            "binary-channels-autostart-{}",
+            uuid::Uuid::new_v4()
+        ));
     std::fs::create_dir_all(&directory).unwrap();
     let directory = directory.canonicalize().unwrap();
 
@@ -334,7 +426,7 @@ async fn enabled_channels_auto_start_on_gateway_restart_through_the_binary() {
     let http = client();
     let token = {
         let gw1 = Gateway::spawn_in(directory.clone(), false, &telegram_base_1);
-        let token = sign_in(&http, &gw1.base, "autostart-owner", "StrongPass123!").await;
+        let token = sign_in(&http, &gw1.base, "autostart-owner", None).await;
         let res = http
             .patch(format!("{}/api/channels/telegram/config", gw1.base))
             .bearer_auth(&token)

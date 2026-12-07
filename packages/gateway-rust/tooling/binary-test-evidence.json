@@ -5307,6 +5307,16 @@
     },
     {
       "direction": "server-to-client-candidate",
+      "type": "channel.status.changed",
+      "tests": [
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
       "type": "nodes.permissions.saved",
       "tests": [
         {

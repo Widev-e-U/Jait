@@ -5,14 +5,14 @@
     "native-untested": 3,
     "missing": 1,
     "nativeRouteReferencePct": 99.8,
-    "nativeTested": 659,
+    "nativeTested": 660,
     "nativeTestedDenominator": 669,
-    "nativeTestedPct": 98.51,
+    "nativeTestedPct": 98.65,
     "wsTotal": 157,
     "wsUpgrades": 6,
     "wsInbound": 46,
     "wsOutboundCandidates": 105,
-    "wsWithoutDirectionalRustReference": 12,
+    "wsWithoutDirectionalRustReference": 11,
     "clientPathCandidates": 277,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 23,
@@ -27,9 +27,9 @@
       "missing": 1
     },
     "wsRustStatus": {
-      "native-tested": 153,
+      "native-tested": 154,
       "native-untested": 0,
-      "missing": 4
+      "missing": 3
     },
     "serviceRustStatus": {
       "native-tested": 34,
@@ -9182,10 +9182,15 @@
     {
       "type": "channel.status.changed",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "chat.archived",

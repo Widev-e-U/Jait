@@ -2161,7 +2161,19 @@ impl WsHub {
     /// names a session; this envelope carries no session, so that filter is
     /// trivially satisfied. Paired-node sockets do not receive user broadcasts.
     pub fn broadcast_all(&self, kind: &str, payload: Value) -> usize {
-        self.fan_out_scoped(envelope(kind, None, payload), |client| {
+        self.broadcast_gateway_event(envelope(kind, None, payload))
+    }
+
+    pub(crate) fn broadcast_channel_status_changed(&self, id: &str) {
+        self.broadcast_gateway_event(envelope(
+            "channel.status.changed",
+            Some(""),
+            json!({"id": id}),
+        ));
+    }
+
+    fn broadcast_gateway_event(&self, event: Value) -> usize {
+        self.fan_out_scoped(event, |client| {
             client.node.is_none().then_some(DeliveryScope::Unscoped {
                 generation: client.generation,
                 requires_auth: true,

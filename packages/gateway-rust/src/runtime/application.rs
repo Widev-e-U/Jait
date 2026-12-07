@@ -1380,8 +1380,19 @@ impl Application {
             .await
             .map_err(std::io::Error::other)?;
         let email = email_routes.email.clone();
-        let channels =
-            super::channels_host::native_channel_host(&auth).map_err(std::io::Error::other)?;
+        let channel_events_hub = Arc::downgrade(&ws_hub);
+        let channels = super::channels_host::native_channel_host(
+            &auth,
+            Arc::new(move |id| {
+                if let Some(slot) = channel_events_hub.upgrade()
+                    && let Ok(slot) = slot.lock()
+                    && let Some(hub) = slot.as_ref()
+                {
+                    hub.broadcast_channel_status_changed(id);
+                }
+            }),
+        )
+        .map_err(std::io::Error::other)?;
         let provider_updates =
             super::provider_updates::local_service().map_err(ApplicationError::from)?;
         let provider_login_watches = crate::routes::providers::ProviderLoginWatches::default();

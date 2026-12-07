@@ -11,14 +11,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "native-untested": 3,
   "missing": 1,
   "nativeRouteReferencePct": 99.8,
-  "nativeTested": 659,
+  "nativeTested": 660,
   "nativeTestedDenominator": 669,
-  "nativeTestedPct": 98.51,
+  "nativeTestedPct": 98.65,
   "wsTotal": 157,
   "wsUpgrades": 6,
   "wsInbound": 46,
   "wsOutboundCandidates": 105,
-  "wsWithoutDirectionalRustReference": 12,
+  "wsWithoutDirectionalRustReference": 11,
   "clientPathCandidates": 277,
   "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 23,
@@ -33,9 +33,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 1
   },
   "wsRustStatus": {
-    "native-tested": 153,
+    "native-tested": 154,
     "native-untested": 0,
-    "missing": 4
+    "missing": 3
   },
   "serviceRustStatus": {
     "native-tested": 34,
@@ -1037,7 +1037,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `browser.intervention` — native-tested — `tests/binary_coverage_100_batch3.rs::preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary` — clientOnly
 - server-to-client-candidate: `browser.session` — native-tested — `tests/binary_coverage_100_batch3.rs::preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary` — clientOnly
 - server-to-client-candidate: `browser.updated` — native-tested — `tests/binary_ws_remote_ops.rs::ws_browser_snapshot_ui_command_and_architecture_render_result_through_the_binary`
-- server-to-client-candidate: `channel.status.changed` — missing — no binary test
+- server-to-client-candidate: `channel.status.changed` — native-tested — `tests/binary_channels_routes.rs::channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary`
 - server-to-client-candidate: `chat.archived` — native-tested — `tests/binary_ws_messages.rs::chat_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`
 - server-to-client-candidate: `chat.created` — native-tested — `tests/binary_project_repository_assignment.rs::project_created_events_follow_commit_and_are_owner_scoped`
 - server-to-client-candidate: `chat.deleted` — native-tested — `tests/binary_ws_messages.rs::chat_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`

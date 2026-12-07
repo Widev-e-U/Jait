@@ -530,7 +530,23 @@ struct RegisteredChannel {
     record: ChannelRecord,
 }
 
+type ChannelStatusListener = Arc<dyn Fn(&str) + Send + Sync>;
+
+struct ChannelStatusEvents {
+    listener: ChannelStatusListener,
+    closed: AtomicBool,
+}
+
+impl ChannelStatusEvents {
+    fn changed(&self, id: &str) {
+        if !self.closed.load(Ordering::Acquire) {
+            (self.listener)(id);
+        }
+    }
+}
+
 pub struct NativeChannelHost {
+    status_events: Arc<ChannelStatusEvents>,
     db: DatabaseWorker,
     runtime: tokio::runtime::Handle,
     channels: BTreeMap<String, RegisteredChannel>,
@@ -628,7 +644,9 @@ impl NativeChannelHost {
         existing.push(sender_id.to_owned());
         let mut patch = ChannelFields::new();
         patch.insert("allowedSenders".into(), raw(existing));
-        let _ = self.write_config_sync(id, patch);
+        if self.write_config_sync(id, patch).is_ok() {
+            self.status_events.changed(id);
+        }
     }
 
     fn channel(&self, id: &str) -> ChannelResult<&RegisteredChannel> {
@@ -656,6 +674,7 @@ impl NativeChannelHost {
 
     /// Best-effort connector shutdown on gateway stop without clearing persisted `enabled`.
     pub async fn shutdown(&self) {
+        self.status_events.closed.store(true, Ordering::Release);
         for entry in self.channels.values() {
             let _ = entry.connector.stop().await;
             if let Ok(mut guard) = entry.record.lock() {
@@ -800,6 +819,8 @@ impl ChannelHost for NativeChannelHost {
             let db = self.db.clone();
             let runtime = self.runtime.clone();
             let channel_id = id.clone();
+            let status_events = self.status_events.clone();
+            let pairing_events = status_events.clone();
             let msteams = self.msteams.clone();
             let events = Arc::new(ChannelConnectorEvents {
                 on_inbound: Arc::new(|_msg| {}),
@@ -807,10 +828,13 @@ impl ChannelHost for NativeChannelHost {
                     if let Ok(mut guard) = record.lock() {
                         guard.status = status;
                         guard.detail = detail_to_map(detail);
+                        drop(guard);
+                        status_events.changed(&id);
                     }
                 }),
                 on_paired: Some(Arc::new(move |pairing| {
                     let host = NativeChannelHost {
+                        status_events: pairing_events.clone(),
                         db: db.clone(),
                         runtime: runtime.clone(),
                         channels: BTreeMap::new(),
@@ -836,6 +860,7 @@ impl ChannelHost for NativeChannelHost {
                 guard.status = ChannelStatus::Stopped;
                 guard.detail.clear();
             }
+            self.status_events.changed(&id);
             Ok(())
         })
     }
@@ -857,7 +882,10 @@ impl ChannelHost for NativeChannelHost {
     }
 }
 
-pub fn native_channel_host(auth: &AuthState) -> Result<Arc<NativeChannelHost>, String> {
+pub fn native_channel_host(
+    auth: &AuthState,
+    status_listener: ChannelStatusListener,
+) -> Result<Arc<NativeChannelHost>, String> {
     let authority: TelegramAuthority = Arc::new(|action| {
         Box::pin(async move {
             match action {
@@ -949,6 +977,10 @@ pub fn native_channel_host(auth: &AuthState) -> Result<Arc<NativeChannelHost>, S
         },
     );
     Ok(Arc::new(NativeChannelHost {
+        status_events: Arc::new(ChannelStatusEvents {
+            listener: status_listener,
+            closed: AtomicBool::new(false),
+        }),
         db: auth.worker(),
         runtime: tokio::runtime::Handle::current(),
         channels,
