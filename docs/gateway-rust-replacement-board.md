@@ -44,6 +44,36 @@ only pay for the staged diff check. `SKIP_COVERAGE_GATE=1 git commit ...` is the
 reviewed exception. The [contract workflow](../.github/workflows/contract.yml)
 runs the same gate on push.
 
+## Preview browser URL refresh
+
+`PreviewService.refreshBrowserUrls` samples the live browser for a ready preview
+when an authorized socket is subscribed to that chat. The reference's scheduler
+runs every three seconds, avoids overlapping passes, and limits each metrics
+request to 2.5 seconds. It publishes `preview.session` when `metrics.url` changes.
+The web client's address bar and chat browser view use `metrics.url` to follow
+navigation performed inside the browser, including history and redirects.
+[Reference scheduler](../packages/gateway/src/index.ts#L350) ·
+[Reference service](../packages/gateway/src/services/preview.ts#L602) ·
+[Address bar consumer](../apps/web/src/components/remote/browser-address-bar.tsx#L80).
+
+The Rust preview mount currently builds browser state from HTTP snapshots. Its
+optional configured CDP endpoint and target are gateway-wide and carry no
+per-session browser ownership evidence. The native `BrowserSurface` metrics
+interface and `SandboxManager` lease are present, but preview startup does not
+compose them into a running session browser. A polling timer over the configured
+CDP target would allow a navigation sample from one browser to be associated with
+a different preview. Keep this service pending in the inventory until the
+standalone runtime owns the browser and the target it samples.
+[Rust preview mount](../packages/gateway-rust/src/runtime/preview_mount.rs) ·
+[Sandbox browser lease](../packages/gateway-rust/src/security/sandbox_manager.rs#L248).
+
+The replacement must check current session ownership and derive the subscriber
+scope from an authenticated, bound user socket. Before applying each sample,
+verify that the browser and preview still match the generation sampled. Verify
+changed URL delivery through the public WebSocket, no probe for an unsubscribed
+session, deduplication, timeout and stop/replacement during a sample, and
+isolation between two signed-in owners.
+
 ## In-place pilot decision
 
 A Bun-only FFI pilot is not a viable shipped integration boundary: gateway
