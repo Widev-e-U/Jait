@@ -67,7 +67,7 @@ pub enum WorkAction {
 
 #[derive(Debug)]
 pub enum WorkResult {
-    Updated(ProposalRecord),
+    Updated(Box<ProposalRecord>),
     Conflict,
     MissingTodo,
     MissingAgent,
@@ -233,5 +233,5 @@ fn transition_at(
         )?
         .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
     tx.commit()?;
-    Ok(WorkResult::Updated(todo))
+    Ok(WorkResult::Updated(Box::new(todo)))
 }

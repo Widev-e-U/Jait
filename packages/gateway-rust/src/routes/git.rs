@@ -639,7 +639,7 @@ pub(crate) fn pull_request_port(
                                 .conflict_context()
                                 .map_err(|e| e.to_string())?;
                             let mut lease =
-                                DisposableConflictLease::create(&session_root, owner.clone())?;
+                                DisposableConflictLease::create(session_root, owner.clone())?;
                             let choices = resolution.map(|map| {
                                 map.into_iter()
                                     .map(|(path, side)| {
@@ -2226,10 +2226,10 @@ impl GitRoutes {
             let remote = git_task(move || {
                 if let Some(target_branch) = expected.as_deref().filter(|b| !b.is_empty()) {
                     let cur = current_branch(&cwd_for_branch);
-                    if cur.as_deref() != Some(target_branch) {
-                        if git_exec(&cwd_for_branch, &["checkout", target_branch]).is_err() {
-                            let _ = git_exec(&cwd_for_branch, &["checkout", "-b", target_branch]);
-                        }
+                    if cur.as_deref() != Some(target_branch)
+                        && git_exec(&cwd_for_branch, &["checkout", target_branch]).is_err()
+                    {
+                        let _ = git_exec(&cwd_for_branch, &["checkout", "-b", target_branch]);
                     }
                 }
                 let branch = current_branch(&cwd_for_branch);

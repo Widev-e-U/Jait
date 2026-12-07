@@ -375,11 +375,11 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
         &user.id,
         &session_id,
         state.consent.clone(),
-        None,
-        disabled_tools,
-        None,
-        session.project_id.as_ref().map(|_| state.auth.worker()),
-        None,
+        chat_tools::ProjectToolOptions {
+            disabled_tools,
+            proposal_db: session.project_id.as_ref().map(|_| state.auth.worker()),
+            ..Default::default()
+        },
     ) {
         Ok(pair) => pair,
         Err(_) => return auth::internal_error(),

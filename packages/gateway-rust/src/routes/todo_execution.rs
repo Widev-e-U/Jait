@@ -251,7 +251,7 @@ fn reserve(
                 action: WorkAction::Claim,
             },
         )? {
-            WorkResult::Updated(todo) => todo,
+            WorkResult::Updated(todo) => *todo,
             _ => return Ok(Err(409)),
         };
     }

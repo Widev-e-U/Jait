@@ -381,12 +381,21 @@ pub fn project_tools_with_policy(
         user_id,
         session_id,
         consent,
-        questions,
-        disabled_tools,
-        None,
-        None,
-        None,
+        ProjectToolOptions {
+            questions,
+            disabled_tools,
+            ..Default::default()
+        },
     )
+}
+
+#[derive(Default)]
+pub(crate) struct ProjectToolOptions<'a> {
+    pub questions: Option<crate::services::input_requests::UserQuestionService>,
+    pub disabled_tools: HashSet<String>,
+    pub terminals: Option<super::chat_terminal::ChatTerminals>,
+    pub proposal_db: Option<crate::db::worker::DatabaseWorker>,
+    pub allowed_tools: Option<&'a HashSet<String>>,
 }
 
 /// The project tools, with `terminal.run` in the session's terminal when `terminals` is set.
@@ -394,12 +403,15 @@ pub(crate) fn project_tools_with_terminals(
     user_id: &str,
     session_id: &str,
     consent: ConsentManager,
-    questions: Option<crate::services::input_requests::UserQuestionService>,
-    mut disabled_tools: HashSet<String>,
-    terminals: Option<super::chat_terminal::ChatTerminals>,
-    proposal_db: Option<crate::db::worker::DatabaseWorker>,
-    allowed_tools: Option<&HashSet<String>>,
+    options: ProjectToolOptions<'_>,
 ) -> Result<(Vec<TurnTool>, Arc<ConsentAwareExecutor>), String> {
+    let ProjectToolOptions {
+        questions,
+        mut disabled_tools,
+        terminals,
+        proposal_db,
+        allowed_tools,
+    } = options;
     let read_definition = metadata("read")
         .ok_or("file.read definition missing")?
         .clone();

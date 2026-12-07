@@ -144,11 +144,13 @@ impl SettingsChatFactory {
             &user.id,
             &session.id,
             self.consent.clone(),
-            self.questions.clone(),
-            disabled_tools,
-            self.terminals.clone(),
-            session.project_id.as_ref().map(|_| self.auth.worker()),
-            None,
+            super::chat_tools::ProjectToolOptions {
+                questions: self.questions.clone(),
+                disabled_tools,
+                terminals: self.terminals.clone(),
+                proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
+                allowed_tools: None,
+            },
         )?;
         super::chat_tools::enforce_session_authority(
             &mut executor,
@@ -314,11 +316,13 @@ impl ChatFactory for SettingsChatFactory {
                 &user.id,
                 &session.id,
                 self.consent.clone(),
-                self.questions.clone(),
-                disabled_tools,
-                self.terminals.clone(),
-                session.project_id.as_ref().map(|_| self.auth.worker()),
-                allowed_tools.as_ref(),
+                super::chat_tools::ProjectToolOptions {
+                    questions: self.questions.clone(),
+                    disabled_tools,
+                    terminals: self.terminals.clone(),
+                    proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
+                    allowed_tools: allowed_tools.as_ref(),
+                },
             )?;
             super::chat_tools::enforce_session_authority(
                 &mut executor,

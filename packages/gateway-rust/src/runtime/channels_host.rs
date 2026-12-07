@@ -417,11 +417,9 @@ impl WhatsAppEngine for NativeWhatsAppEngine {
                         .send(WhatsAppEvent::Qr("jait-whatsapp-pairing".into()))
                         .await;
                 }
-                loop {
-                    tokio::select! {
-                        _ = cancelled.changed() => break,
-                        _ = close_rx.changed() => break,
-                    }
+                tokio::select! {
+                    _ = cancelled.changed() => {},
+                    _ = close_rx.changed() => {},
                 }
             });
             Ok(socket)

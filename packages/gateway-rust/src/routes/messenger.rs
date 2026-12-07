@@ -434,7 +434,7 @@ impl NativeMessengerService {
     /// Stop all active `teamsReauthFlowPoll` tasks on gateway shutdown.
     pub fn stop_all_reauth(&self) {
         let mut guard = self.reauth.lock().unwrap_or_else(|e| e.into_inner());
-        for (_, entry) in guard.iter_mut() {
+        for entry in guard.values_mut() {
             if let Some(task) = entry.task.take() {
                 task.abort();
             }

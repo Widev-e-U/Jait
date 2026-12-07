@@ -519,7 +519,9 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
     ))
 }
 
-fn parse_plan_tasks(raw_tasks: &[Value]) -> Result<(Vec<String>, Vec<(TextTask, i64)>), CreateRun> {
+type ParsedPlanTasks = (Vec<String>, Vec<(TextTask, i64)>);
+
+fn parse_plan_tasks(raw_tasks: &[Value]) -> Result<ParsedPlanTasks, CreateRun> {
     if raw_tasks.is_empty() {
         return Err(CreateRun::Invalid(vec![issue(
             "empty_plan",
@@ -909,7 +911,8 @@ impl PlanRunStore<'_> {
                AND NOT EXISTS (SELECT 1 FROM agent_control a WHERE a.user_id = r.user_id AND a.halted = 1)
              ORDER BY t.updated_at, r.id, t.task_id LIMIT 64",
         )?;
-        let candidates: Vec<(String, String, Option<String>, i64, String, u32, String)> = stmt
+        type TaskCandidate = (String, String, Option<String>, i64, String, u32, String);
+        let candidates: Vec<TaskCandidate> = stmt
             .query_map([TEXT_QUEUE], |row| {
                 Ok((
                     row.get(0)?,

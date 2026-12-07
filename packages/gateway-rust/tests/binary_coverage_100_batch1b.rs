@@ -529,7 +529,7 @@ esac
     let thread_id = thread_json["id"]
         .as_str()
         .or_else(|| thread_json["thread"]["id"].as_str())
-        .expect(&format!("thread id missing in {thread_json}"))
+        .unwrap_or_else(|| panic!("thread id missing in {thread_json}"))
         .to_owned();
 
     // Non-owner -> 404

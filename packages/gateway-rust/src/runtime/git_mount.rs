@@ -245,7 +245,7 @@ const GH_ENVIRONMENT: [&str; 6] = [
     "GH_TOKEN",
 ];
 
-fn gh_pr_create_permitted<'a>(request: &'a GitCommandRequest) -> Option<&'a str> {
+fn gh_pr_create_permitted(request: &GitCommandRequest) -> Option<&str> {
     let rest: Vec<&str> = request.arguments.iter().map(String::as_str).collect();
     let safe_arg = |value: &str| {
         !value.is_empty()

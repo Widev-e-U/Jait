@@ -140,10 +140,8 @@ pub async fn sweep_stale_sandboxes(state_dir: &Path, max_age_secs: u64) -> usize
             .and_then(|meta| meta.modified().ok())
             .and_then(|mtime| now.duration_since(mtime).ok())
             .is_some_and(|age| age >= max_age);
-        if has_expired_marker || is_old {
-            if tokio::fs::remove_dir_all(&path).await.is_ok() {
-                removed += 1;
-            }
+        if (has_expired_marker || is_old) && tokio::fs::remove_dir_all(&path).await.is_ok() {
+            removed += 1;
         }
     }
     removed

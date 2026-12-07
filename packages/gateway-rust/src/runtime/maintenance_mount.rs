@@ -17,7 +17,7 @@ use crate::{
 };
 use futures_util::future::BoxFuture;
 use serde_json::Value;
-use std::{collections::HashMap, num::NonZeroU16, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, num::NonZeroU16, path::Path, sync::Arc};
 
 fn shell_prefix() -> Vec<String> {
     #[cfg(windows)]
@@ -76,7 +76,7 @@ impl MaintenanceAuthority for LocalMaintenanceAuthority {
         check: &MaintenanceCheck,
         request: &ProcessRequest,
     ) -> Result<Arc<dyn Send + Sync>, String> {
-        if request.cwd != PathBuf::from(&repo.local_path) {
+        if request.cwd != Path::new(&repo.local_path) {
             return Err("Maintenance check working directory mismatch".into());
         }
         if request.argv.len() != self.shell.len() + 1

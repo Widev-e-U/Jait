@@ -1542,11 +1542,11 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 &user_id,
                 &session_id,
                 self.consent.clone(),
-                None,
-                disabled_tools,
-                None,
-                Some(self.auth.worker()),
-                None,
+                super::chat_tools::ProjectToolOptions {
+                    disabled_tools,
+                    proposal_db: Some(self.auth.worker()),
+                    ..Default::default()
+                },
             )?;
             super::chat_tools::enforce_session_authority(
                 &mut executor,

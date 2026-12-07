@@ -1730,10 +1730,9 @@ async fn create_thread_pr(
         Ok(updated)
     })
     .await
+        && let Some(lifecycle) = state.lifecycle.as_ref()
     {
-        if let Some(lifecycle) = state.lifecycle.as_ref() {
-            lifecycle(&user.id, "thread.updated", json!({ "thread": creating }));
-        }
+        lifecycle(&user.id, "thread.updated", json!({ "thread": creating }));
     }
 
     let result = match runner(
@@ -1761,10 +1760,9 @@ async fn create_thread_pr(
                 Ok(updated)
             })
             .await
+                && let Some(lifecycle) = state.lifecycle.as_ref()
             {
-                if let Some(lifecycle) = state.lifecycle.as_ref() {
-                    lifecycle(&user.id, "thread.updated", json!({ "thread": failed }));
-                }
+                lifecycle(&user.id, "thread.updated", json!({ "thread": failed }));
             }
             return error_response(status, &message);
         }

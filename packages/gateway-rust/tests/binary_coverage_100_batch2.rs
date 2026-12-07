@@ -68,7 +68,12 @@ impl Gateway {
         for (k, v) in extra_env {
             cmd.env(k, v);
         }
-        let mut child = cmd.spawn().expect("spawn jait-gateway");
+        let mut gateway = Self {
+            child: cmd.spawn().expect("spawn jait-gateway"),
+            base,
+            directory,
+            state_dir,
+        };
 
         let client = reqwest::Client::builder()
             .timeout(Duration::from_millis(500))
@@ -76,25 +81,19 @@ impl Gateway {
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(15);
         while Instant::now() < deadline {
-            if let Some(status) = child.try_wait().unwrap() {
+            if let Some(status) = gateway.child.try_wait().unwrap() {
                 panic!("jait-gateway exited early with {status}");
             }
             if client
-                .get(format!("{base}/health"))
+                .get(format!("{}/health", gateway.base))
                 .send()
                 .await
                 .is_ok_and(|r| r.status().is_success())
             {
-                return Self {
-                    child,
-                    base,
-                    directory,
-                    state_dir,
-                };
+                return gateway;
             }
             tokio::time::sleep(Duration::from_millis(40)).await;
         }
-        let _ = child.kill();
         panic!("jait-gateway did not become healthy");
     }
 }
