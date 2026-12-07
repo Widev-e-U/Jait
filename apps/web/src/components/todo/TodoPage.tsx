@@ -1772,7 +1772,7 @@ export function TodoPage({
               setWorkTodoId(todo.id)
             } : undefined} />
           {workTodo && selectedRepo && (
-            <TodoWorkDialog key={workTodo.id} todo={workTodo} repoPath={selectedRepo.localPath} provider={provider} model={model}
+            <TodoWorkDialog key={workTodo.id} todo={workTodo} repoPath={selectedRepo.localPath} provider={provider} model={model ?? undefined}
               agents={workAgents} loadingAgents={loadingWorkAgents} agentsError={workAgentError}
               onClose={() => setWorkTodoId(null)}
               onUpdated={(updated) => setTodos((current) => current.map((item) => item.id === updated.id ? updated : item))} />
