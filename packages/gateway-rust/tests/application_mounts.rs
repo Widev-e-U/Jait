@@ -6701,8 +6701,7 @@ async fn session_approve_steer_and_trajectory_routes_enforce_ownership() {
         .unwrap();
     assert_eq!(denied.status(), 404);
     let missing_export = client
-        .get(&trajectory)
-        .query(&[("projectId", "missing-project")])
+        .get(format!("{trajectory}?projectId=missing-project"))
         .bearer_auth(&owner)
         .send()
         .await
