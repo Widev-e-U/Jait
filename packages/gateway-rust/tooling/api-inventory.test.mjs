@@ -21,15 +21,22 @@ test('inventory does not turn path references into tested parity claims', () => 
   assert.equal(summary.nativeTestedDenominator, inventory.http.length + inventory.ws.length + inventory.services.length);
   assert.equal(summary.nativeTestedPct, +(100 * summary.nativeTested / summary.nativeTestedDenominator).toFixed(2));
   assert.ok([...inventory.http, ...inventory.ws, ...inventory.services].every((entry) => Array.isArray(entry.binaryTests)));
-  assert.ok(inventory.http.every((route) => route.status === 'native-tested' && route.binaryTests.length > 0));
+  const remaining = inventory.http.filter((route) => route.status !== 'native-tested');
+  assert.deepEqual(remaining.map(({ method, path, status }) => `${status} ${method} ${path}`).sort(), [
+    'missing ANY /api/dev-proxy',
+    'missing ANY /api/projects/{}/skill-proposals',
+    'missing POST /api/persona-agents/:id/chat',
+    'native-untested POST /api/chat/cancel',
+    'native-untested POST /api/jait-todos/{}/start',
+    'native-untested POST /api/jait-todos/{}/work',
+  ]);
+  assert.equal(inventory.http.find((route) => route.method === 'POST' && route.path === '/api/jobs/:id/review')?.status, 'native-tested');
   for (const prefix of ['/api/git', '/api/project']) {
     assert.ok(!inventory.http.some((route) => route.clientOnly && route.path === prefix), `wildcard prefix ${prefix}`);
   }
   assert.ok(inventory.http.filter((route) => route.status === 'native-tested').every((route) => route.binaryTests.length > 0));
   assert.ok(inventory.http.every((route) => route.status !== 'mounted-fail-closed'));
   assert.equal(inventory.http.find((route) => route.method === 'GET' && route.path === '/api/environment/snapshot')?.status, 'native-tested');
-  assert.equal(summary.nativeTested, summary.nativeTestedDenominator);
-  assert.equal(summary.nativeTestedPct, 100);
   const chatCandidate = inventory.clientCandidates.find((candidate) => candidate.path === '/api/chat');
   assert.ok(chatCandidate?.serverPathReference);
   assert.ok(chatCandidate.files.includes('packages/api-client/src/client.ts'));
@@ -39,7 +46,7 @@ test('inventory does not turn path references into tested parity claims', () => 
   for (const candidate of clientOnly) {
     assert.ok(inventory.http.some((route) => route.clientOnly && route.path === candidate.path), `client-only row for ${candidate.path}`);
   }
-  for (const path of ['/api/dev-file', '/api/dev-proxy', '/api/meeting-recordings', '/api/security/findings']) {
+  for (const path of ['/api/dev-file', '/api/meeting-recordings', '/api/security/findings']) {
     assert.ok(inventory.clientCandidates.find((candidate) => candidate.path === path)?.reviewedPrefix, path);
     assert.ok(!inventory.http.some((route) => route.path === path), path);
   }

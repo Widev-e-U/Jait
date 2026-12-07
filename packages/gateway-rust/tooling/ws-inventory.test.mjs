@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { broadcastHelperLiterals, clientFrameLiterals, objectTypeValues, parseTs, switchArms, websocketCandidates } from './ws-inventory.mjs';
+import { broadcastHelperLiterals, clientFrameLiterals, exportedFrameBuilders, objectTypeValues, parseTs, switchArms, websocketCandidates } from './ws-inventory.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -120,6 +120,28 @@ test('client scanner requires review for computed sends and stale frame builders
   );
 });
 
+test('an imported reviewed builder resolves at its exported declaration', () => {
+  const module = parseTs('view.ts', `
+    export function subscribeFrame(id: string) { return { type: 'terminal.subscribe', id }; }
+    function hidden() { return { type: 'terminal.hidden' }; }
+  `);
+  const declared = exportedFrameBuilders(module, ['subscribeFrame']);
+  const source = parseTs('emulator.ts', 'ws.send(JSON.stringify(subscribeFrame(id)));');
+  assert.deepEqual(clientFrameLiterals(source, ['subscribeFrame'], declared), {
+    consumed: [],
+    sent: ['terminal.subscribe'],
+  });
+  assert.throws(() => exportedFrameBuilders(module, ['hidden']), /review exported WebSocket frame builder hidden/);
+  assert.throws(
+    () => exportedFrameBuilders(parseTs('view.ts', 'export function f(type) { return { type }; }'), ['f']),
+    /unreviewed serialized frame type shorthand/,
+  );
+  assert.throws(
+    () => clientFrameLiterals(parseTs('emulator.ts', 'const x = 1;'), ['subscribeFrame'], declared),
+    /review WebSocket frame builder subscribeFrame/,
+  );
+});
+
 test('a const bound to an object literal reads like an inline frame; other bindings stay unreviewed', () => {
   const source = parseTs('voice.ts', `
     switch (msg.type) {
@@ -141,4 +163,18 @@ test('a const bound to an object literal reads like an inline frame; other bindi
   ]) {
     assert.throws(() => clientFrameLiterals(parseTs('socket.ts', text)), /unreviewed serialized/, text);
   }
+});
+
+test('reads forwarded gateway commands and rejects an open-ended command type', () => {
+  const commands = (type) => parseTs('hook.ts', `
+    sendGatewayCommand(token, { type: 'nodes.list' });
+    const save = (type: ${type}) => sendGatewayCommand(token, { type, payload: {} });
+  `);
+  assert.deepEqual(clientFrameLiterals(commands("'nodes.update-permissions' | 'nodes.forget'")).sent,
+    ['nodes.list', 'nodes.update-permissions', 'nodes.forget']);
+  assert.throws(() => clientFrameLiterals(commands('string')), /unreviewed serialized frame type shorthand/);
+
+  const transport = parseTs('gateway-events.ts', 'connection.socket.send(JSON.stringify(command));');
+  assert.throws(() => clientFrameLiterals(transport), /unreviewed serialized WebSocket send/);
+  assert.deepEqual(clientFrameLiterals(transport, [], new Map(), true).sent, []);
 });

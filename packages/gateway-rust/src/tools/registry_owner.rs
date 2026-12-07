@@ -553,6 +553,104 @@ mod tests {
             })
             .await;
     }
+    /// Reference consent-executor.ts: scheduled executions do not inherit chat trust, full
+    /// access or approve-all; they need the scheduler's owner approval and never ask.
+    #[tokio::test(flavor = "current_thread")]
+    async fn scheduled_effects_need_owner_review_and_never_request_consent() {
+        use crate::security::{
+            consent_executor::{
+                ConsentAwareExecutor, ConsentExecutorOptions, ExecuteOptions, ToolTrust,
+            },
+            consent_manager::{ConsentManager, ConsentManagerOptions},
+        };
+        use futures_util::future::BoxFuture;
+        use std::{collections::HashMap, num::NonZeroU16};
+        struct Trust;
+        impl ToolTrust for Trust {
+            fn level<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<f64, String>> {
+                Box::pin(async { Ok(0.0) })
+            }
+            fn record_approval<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), String>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let consent = ConsentManager::new(ConsentManagerOptions::default());
+                consent.enable_approve_all_for_session("session").unwrap();
+                let calls = Rc::new(RefCell::new(0usize));
+                let observed = calls.clone();
+                let mut registry: ToolRegistry<RegistryAuthority> =
+                    ToolRegistry::new(Rc::new(|| "id".into()));
+                registry.register(
+                    json!({"name":"terminal.run","parameters":{"type":"object","properties":{}}}),
+                    Rc::new(move |_, _, _| {
+                        *observed.borrow_mut() += 1;
+                        Box::pin(async {
+                            Ok(RegistryResult {
+                                ok: json!(true),
+                                message: "done".into(),
+                                data: None,
+                            })
+                        })
+                    }),
+                );
+                let (owner, handle) =
+                    RegistryOwner::new(registry, None, NonZeroUsize::new(1).unwrap());
+                let owner_task = tokio::task::spawn_local(owner.run());
+                let executor = ConsentAwareExecutor::new(
+                    ConsentExecutorOptions {
+                        user_id: "user".into(),
+                        session_id: "session".into(),
+                        permissions: HashMap::new(),
+                        session_approvals: ["terminal.run".to_owned()].into_iter().collect(),
+                        profile_name: None,
+                        max_concurrent: NonZeroU16::new(1).unwrap(),
+                    },
+                    consent.clone(),
+                    Arc::new(Trust),
+                    consent_delegate(handle.clone()),
+                );
+                let mut scheduled = context();
+                scheduled.origin = ExecutionOrigin::Scheduler;
+                scheduled.runtime_mode = RuntimeMode::FullAccess;
+                let approved = ExecuteOptions {
+                    scheduler_approved: true,
+                    ..ExecuteOptions::default()
+                };
+                let listing = json!({"command":"ls"});
+                let unreviewed = executor
+                    .execute("terminal.run", &listing, &scheduled, ExecuteOptions::default())
+                    .await
+                    .unwrap();
+                assert!(!unreviewed.ok);
+                assert_eq!(unreviewed.message, "Review this job's action in Jobs before it can run.");
+                assert_eq!(unreviewed.data, Some(json!({"scheduleReviewRequired":true})));
+                let irreversible = executor
+                    .execute("terminal.run", &json!({"command":"git reset --hard"}), &scheduled, approved)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    irreversible,
+                    crate::security::consent_executor::ToolResult::message(
+                        false,
+                        "This action requires interactive approval and cannot run as a scheduled job."
+                    )
+                );
+                assert!(consent.list_pending(Some("session")).is_empty());
+                assert_eq!(*calls.borrow(), 0);
+                let reviewed = executor
+                    .execute("terminal.run", &listing, &scheduled, approved)
+                    .await
+                    .unwrap();
+                assert!(reviewed.ok, "{reviewed:?}");
+                assert_eq!(*calls.borrow(), 1);
+                handle.shutdown();
+                owner_task.await.unwrap();
+            })
+            .await;
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn cancelled_pending_consent_cleans_up_without_registry_dispatch() {
         use crate::security::{

@@ -64,6 +64,7 @@ impl JobRoutes {
             .route("/api/jobs/providers/available", get(handle))
             .route("/api/jobs", get(handle).post(handle))
             .route("/api/jobs/{id}", get(handle).patch(handle).delete(handle))
+            .route("/api/jobs/{id}/review", axum::routing::post(handle))
             .route("/api/jobs/{id}/trigger", axum::routing::post(handle))
             .route("/api/jobs/{id}/runs", get(handle))
             .route("/api/jobs/{id}/runs/{runId}", get(handle))
@@ -186,7 +187,7 @@ fn job_meta(input: &Value, tool: &str) -> Value {
     }
     Value::Object(result)
 }
-fn map_job(job: ScheduledJobRecord) -> Value {
+fn map_job(job: ScheduledJobRecord, review: Option<Value>) -> Value {
     let meta = job_meta(&job.input, &job.tool_name);
     let kind = meta["jobType"].as_str().unwrap_or("system_job");
     let mut payload = record(&job.input);
@@ -201,10 +202,24 @@ fn map_job(job: ScheduledJobRecord) -> Value {
             Value::Object(payload)
         }
     };
-    json!({"id":job.id,"user_id":job.user_id,"name":job.name,"description":meta["description"],
+    let mut mapped = json!({"id":job.id,"user_id":job.user_id,"name":job.name,"description":meta["description"],
         "cron_expression":job.cron,"job_type":kind,"tool_name":job.tool_name,"payload":payload,
-        "prompt":meta["prompt"],"provider":meta["provider"],"model":meta["model"],"enabled":job.enabled,
-        "temporal_schedule_id":null,"created_at":job.created_at,"updated_at":job.updated_at})
+        "prompt":meta["prompt"],"provider":meta["provider"],"model":meta["model"],"enabled":job.enabled});
+    // The reference omits an undefined execution_review, after enabled and before the schedule id.
+    if let Some(review) = review {
+        mapped["execution_review"] = review;
+    }
+    mapped["temporal_schedule_id"] = Value::Null;
+    mapped["created_at"] = json!(job.created_at);
+    mapped["updated_at"] = json!(job.updated_at);
+    mapped
+}
+fn mapped_job(
+    repository: &crate::scheduler::service::SchedulerRepository<'_>,
+    job: ScheduledJobRecord,
+) -> Result<Value, crate::db::worker::OperationError> {
+    let review = repository.review(&job)?;
+    Ok(map_job(job, review))
 }
 fn map_run(run: Value) -> Value {
     json!({"id":run["id"],"job_id":run["jobId"],"status":run["status"],"triggered_by":run["triggeredBy"],
@@ -385,6 +400,7 @@ fn create_request(body: &Value, owner: &str, root: &str) -> Result<CreateJob, Bo
         session_id: Some("default".into()),
         project_root: Some(root.into()),
         enabled: Some(parse_bool(body.get("enabled"), true)),
+        approve_execution: true,
     })
 }
 fn patch_job(body: &Value, job: &ScheduledJobRecord) -> Result<Value, Box<Response>> {
@@ -548,18 +564,22 @@ async fn dispatch(state: JobRoutes, request: Request) -> Response {
                 };
                 return Ok(response(
                     201,
-                    map_job(state.repository(move |r| r.create(create)).await?),
+                    state
+                        .repository(move |r| mapped_job(r, r.create(create)?))
+                        .await?,
                 ));
             }
             let disabled = parse_bool(query.get("include_disabled"), true);
             let owner = user.id.clone();
             let jobs = state
-                .repository(move |r| r.list(Some(&owner)))
-                .await?
-                .into_iter()
-                .filter(|j| disabled || j.enabled)
-                .map(map_job)
-                .collect();
+                .repository(move |r| {
+                    r.list(Some(&owner))?
+                        .into_iter()
+                        .filter(|j| disabled || j.enabled)
+                        .map(|job| mapped_job(r, job))
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .await?;
             return Ok(response(200, page(jobs, &query, 100.0)));
         }
         let suffix = path.strip_prefix("/api/jobs/").unwrap_or("");
@@ -567,6 +587,29 @@ async fn dispatch(state: JobRoutes, request: Request) -> Response {
         let id = percent_encoding::percent_decode_str(id)
             .decode_utf8_lossy()
             .into_owned();
+        if operation == "review" {
+            let revision = body
+                .get("revision")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let owner = user.id.clone();
+            return state
+                .repository(move |r| {
+                    // System jobs are visible to every user but only an owner can approve.
+                    let job = r.get(&id, Some(&owner))?;
+                    if job.and_then(|job| job.user_id).as_deref() != Some(owner.as_str()) {
+                        return Ok(detail(404, "Job not found"));
+                    }
+                    let Some(revision) = revision else {
+                        return Ok(detail(400, "Review revision is required"));
+                    };
+                    Ok(match r.approve(&id, &owner, &revision)? {
+                        Some(job) => response(200, mapped_job(r, job)?),
+                        None => detail(409, "Scheduled job changed. Refresh and review it again."),
+                    })
+                })
+                .await;
+        }
         if operation == "trigger" {
             let result: Result<Value, String> = async {
                 let execution = state
@@ -646,15 +689,16 @@ async fn dispatch(state: JobRoutes, request: Request) -> Response {
                 Err(r) => return Ok(*r),
             };
             let owner = user.id;
-            match state
-                .repository(move |r| r.update(&id, &patch, Some(&owner)))
+            state
+                .repository(move |r| {
+                    Ok(match r.update(&id, &patch, Some(&owner))? {
+                        Some(job) => response(200, mapped_job(r, job)?),
+                        None => detail(404, "Job not found"),
+                    })
+                })
                 .await?
-            {
-                Some(job) => response(200, map_job(job)),
-                None => detail(404, "Job not found"),
-            }
         } else {
-            response(200, map_job(job))
+            response(200, state.repository(move |r| mapped_job(r, job)).await?)
         })
     }
     .await;

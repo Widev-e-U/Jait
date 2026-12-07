@@ -184,7 +184,7 @@ async fn scheduler_startup_reconciles_interrupted_runs_without_rearming_one_offs
                 user_id: Some(owner.id.clone()), name: name.into(), cron: "* * * * *".into(),
                 tool_name: "file.list".into(),
                 input: Some(serde_json::json!({"path":".","__jaitJobMeta":{"once":once}})),
-                session_id: None, project_root: None, enabled: None,
+                session_id: None, project_root: None, enabled: None, approve_execution: false,
             }).unwrap();
             connection.execute(
                 "INSERT INTO scheduled_job_runs(id,job_id,status,triggered_by,started_at) VALUES(?1,?2,'running','schedule','1970-01-01T00:00:00.000Z')",
@@ -264,6 +264,7 @@ async fn scheduler_recovery_failure_rolls_back_and_releases_database_ownership()
             session_id: None,
             project_root: None,
             enabled: None,
+            approve_execution: false,
         })
         .unwrap();
     connection.execute(

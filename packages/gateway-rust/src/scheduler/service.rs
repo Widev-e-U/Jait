@@ -56,6 +56,38 @@ pub struct CreateJob {
     pub session_id: Option<String>,
     pub project_root: Option<String>,
     pub enabled: Option<bool>,
+    /// Only an authenticated user route may approve this request's exact effects.
+    /// Skipped by serde so model-provided job arguments can never set it.
+    #[serde(skip)]
+    pub approve_execution: bool,
+}
+
+/// Hash exact persisted input and scope, including recurrence, as the reference's
+/// `JSON.stringify([id, userId, cron, toolName, input, sessionId, projectRoot])`.
+pub fn job_approval_revision(job: &ScheduledJobRecord) -> String {
+    use sha2::Digest;
+    let scope = json!([
+        job.id,
+        job.user_id,
+        job.cron,
+        job.tool_name,
+        job.input,
+        job.session_id,
+        job.project_root
+    ]);
+    hex::encode(sha2::Sha256::digest(json_text(&scope).as_bytes()))
+}
+const READ_ONLY_SCHEDULED_TOOLS: [&str; 2] = ["gateway.status", "cron.list"];
+const BUILT_IN_SCHEDULES: [&str; 4] = [
+    r#"["Network Scan","network.scan",{}]"#,
+    r#"["Self-Test","maintenance.run",{}]"#,
+    r#"["Memory Review","memory.review_chats",{"limit":300}]"#,
+    r#"["Memory Hygiene","memory.hygiene",{}]"#,
+];
+fn without_job_meta(input: &Value) -> Value {
+    let mut input = input.as_object().cloned().unwrap_or_default();
+    input.remove("__jaitJobMeta");
+    Value::Object(input)
 }
 
 pub fn normalize_tool_name(name: &str) -> String {
@@ -81,12 +113,17 @@ pub fn normalize_scheduled_execution(job: &ScheduledJobRecord) -> Value {
         meta["jobType"].as_str(),
         Some("agent_task" | "agent_thread_job")
     );
-    let mut execution = json!({"toolName":tool,"input":input,"sessionId":job.session_id,
+    let visible = if input.is_object() {
+        without_job_meta(input)
+    } else {
+        input.clone()
+    };
+    let mut execution = json!({"toolName":tool,"input":visible,"sessionId":job.session_id,
         "projectRoot":job.project_root,"userId":job.user_id});
     if !is_agent {
         return execution;
     }
-    let mut stripped = input.as_object().cloned().unwrap_or_default();
+    let mut stripped = visible.as_object().cloned().unwrap_or_default();
     stripped.remove("title");
     if tool == "thread.control" {
         let root = stripped
@@ -190,10 +227,92 @@ impl SchedulerRepository<'_> {
             .input
             .filter(|v| !v.is_null())
             .unwrap_or_else(|| json!({}));
-        self.db.execute("INSERT INTO scheduled_jobs(id,user_id,name,cron,tool_name,input,session_id,project_root,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            params![id,request.user_id,request.name,request.cron,normalize_tool_name(&request.tool_name),json_text(&input),request.session_id.unwrap_or("default".into()),request.project_root.unwrap_or_else(||self.project_root.into()),i64::from(request.enabled!=Some(false)),now,now])?;
+        let job = ScheduledJobRecord {
+            id: id.clone(),
+            user_id: request.user_id,
+            name: request.name,
+            cron: request.cron,
+            tool_name: normalize_tool_name(&request.tool_name),
+            input,
+            session_id: request.session_id.unwrap_or("default".into()),
+            project_root: request
+                .project_root
+                .unwrap_or_else(|| self.project_root.into()),
+            enabled: request.enabled != Some(false),
+            last_run_at: None,
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        let digest = (request.approve_execution && job.user_id.is_some())
+            .then(|| job_approval_revision(&job));
+        self.db.execute("INSERT INTO scheduled_jobs(id,user_id,name,cron,tool_name,input,session_id,project_root,enabled,approval_digest,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            params![job.id,job.user_id,job.name,job.cron,job.tool_name,json_text(&job.input),job.session_id,job.project_root,i64::from(job.enabled),digest,job.created_at,job.updated_at])?;
         self.get(&id, None)?
             .ok_or_else(|| "created job disappeared".into())
+    }
+    fn approval_digest(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT approval_digest FROM scheduled_jobs WHERE id=?",
+                [id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+    fn is_built_in_schedule(&self, job: &ScheduledJobRecord) -> bool {
+        if job.user_id.is_some()
+            || job.project_root != self.project_root
+            || job.session_id != "default"
+        {
+            return false;
+        }
+        let effect = json_text(&json!([
+            job.name,
+            job.tool_name,
+            without_job_meta(&job.input)
+        ]));
+        BUILT_IN_SCHEDULES.contains(&effect.as_str())
+    }
+    /// Read-only tools, built-in schedules and owner-approved revisions run unattended.
+    pub fn can_run_unattended(&self, job: &ScheduledJobRecord) -> Result<bool> {
+        Ok(READ_ONLY_SCHEDULED_TOOLS.contains(&job.tool_name.as_str())
+            || self.is_built_in_schedule(job)
+            || (job.user_id.is_some()
+                && self.approval_digest(&job.id)?.as_deref()
+                    == Some(job_approval_revision(job).as_str())))
+    }
+    /// The exact effect an owner must review before the job may run unattended.
+    pub fn review(&self, job: &ScheduledJobRecord) -> Result<Option<Value>> {
+        if job.user_id.is_none() || self.can_run_unattended(job)? {
+            return Ok(None);
+        }
+        let execution = normalize_scheduled_execution(job);
+        Ok(Some(json!({
+            "revision": job_approval_revision(job),
+            "tool": execution["toolName"],
+            "project": execution["projectRoot"],
+            "input": execution["input"],
+        })))
+    }
+    pub fn approve(
+        &self,
+        id: &str,
+        user: &str,
+        revision: &str,
+    ) -> Result<Option<ScheduledJobRecord>> {
+        let Some(job) = self.get(id, Some(user))? else {
+            return Ok(None);
+        };
+        if job.user_id.as_deref() != Some(user) || revision != job_approval_revision(&job) {
+            return Ok(None);
+        }
+        self.db.execute(
+            "UPDATE scheduled_jobs SET approval_digest=? WHERE id=? AND user_id=?",
+            params![revision, id, user],
+        )?;
+        self.get(id, Some(user))
     }
     pub fn remove(&self, id: &str, user: Option<&str>) -> Result<bool> {
         if self.get(id, user)?.is_none() {
@@ -220,17 +339,23 @@ impl SchedulerRepository<'_> {
                 return Err("Invalid cron expression".into());
             }
         }
-        let name = patch["name"].as_str().unwrap_or(&existing.name);
-        let cron = patch["cron"].as_str().unwrap_or(&existing.cron);
-        let tool = patch["toolName"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(normalize_tool_name)
-            .unwrap_or(existing.tool_name);
-        let enabled = patch.get("enabled").map(truthy).unwrap_or(existing.enabled);
-        let input = patch.get("input").unwrap_or(&existing.input);
-        self.db.execute("UPDATE scheduled_jobs SET name=?,cron=?,tool_name=?,enabled=?,input=?,updated_at=? WHERE id=?",
-            params![name,cron,tool,i64::from(enabled),json_text(input),self.now()?,id])?;
+        let existing_revision = job_approval_revision(&existing);
+        let updated = ScheduledJobRecord {
+            name: patch["name"].as_str().unwrap_or(&existing.name).to_owned(),
+            cron: patch["cron"].as_str().unwrap_or(&existing.cron).to_owned(),
+            tool_name: patch["toolName"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(normalize_tool_name)
+                .unwrap_or_else(|| existing.tool_name.clone()),
+            enabled: patch.get("enabled").map(truthy).unwrap_or(existing.enabled),
+            input: patch.get("input").unwrap_or(&existing.input).clone(),
+            ..existing
+        };
+        // Any change to the reviewed effect or recurrence revokes the owner's approval.
+        let revoke = job_approval_revision(&updated) != existing_revision;
+        self.db.execute("UPDATE scheduled_jobs SET name=?,cron=?,tool_name=?,enabled=?,input=?,approval_digest=CASE WHEN ? THEN NULL ELSE approval_digest END,updated_at=? WHERE id=?",
+            params![updated.name,updated.cron,updated.tool_name,i64::from(updated.enabled),json_text(&updated.input),revoke,self.now()?,id])?;
         self.get(id, user)
     }
     pub fn list_runs(&self, job_id: &str) -> Result<Vec<Value>> {
@@ -318,12 +443,35 @@ impl SchedulerRepository<'_> {
         let started = iso(run_ms)?;
         self.db.execute("INSERT INTO scheduled_job_runs(id,job_id,status,triggered_by,started_at) VALUES(?,?,'running',?,?)",
             params![action_id,id,trigger,started])?;
+        let owner_approved = self.can_run_unattended(&job)?;
         Ok(Run {
             job,
             action_id,
             started,
             scheduled: trigger == "schedule",
+            owner_approved,
         })
+    }
+    /// A schedule-triggered run that the executor refused for missing review pauses the
+    /// job, unless it was edited or approved while the run was in flight.
+    fn pause_for_review(
+        &self,
+        run: &Run,
+        result: &std::result::Result<Value, String>,
+    ) -> Result<bool> {
+        let required = result
+            .as_ref()
+            .is_ok_and(|r| r["data"]["scheduleReviewRequired"] == Value::Bool(true));
+        if !required || !run.scheduled {
+            return Ok(false);
+        }
+        let Some(current) = self.get(&run.job.id, None)? else {
+            return Ok(false);
+        };
+        Ok(
+            job_approval_revision(&current) == job_approval_revision(&run.job)
+                && !self.can_run_unattended(&current)?,
+        )
     }
     fn finish(&self, run: &Run, result: &std::result::Result<Value, String>) -> Result<()> {
         let now = self.now()?;
@@ -360,7 +508,7 @@ impl SchedulerRepository<'_> {
         if one_shot && succeeded {
             self.forget(&run.job.id)?
         } else {
-            if one_shot {
+            if one_shot || self.pause_for_review(run, result)? {
                 self.db.execute(
                     "UPDATE scheduled_jobs SET last_run_at=?,updated_at=?,enabled=0 WHERE id=?",
                     params![run.started, now, run.job.id],
@@ -380,6 +528,7 @@ struct Run {
     action_id: String,
     started: String,
     scheduled: bool,
+    owner_approved: bool,
 }
 pub type ExecuteTool =
     Arc<dyn Fn(Value) -> BoxFuture<'static, std::result::Result<Value, String>> + Send + Sync>;
@@ -538,6 +687,9 @@ impl SchedulerService {
             .await?;
         let mut execution = normalize_scheduled_execution(&run.job);
         execution["jobId"] = json!(run.job.id);
+        if run.owner_approved {
+            execution["ownerApproved"] = json!(true);
+        }
         let result = (self.inner.options.execute_tool)(execution).await;
         let payload =
             json!({"jobId":run.job.id,"actionId":run.action_id,"result":result.as_ref().ok()});
@@ -767,7 +919,225 @@ mod tests {
             session_id: None,
             project_root: None,
             enabled: None,
+            approve_execution: true,
         }
+    }
+
+    #[test]
+    fn approval_revision_hashes_the_reference_json_scope() {
+        // Digest from the reference: sha256(JSON.stringify([id, userId, cron, toolName,
+        // input, sessionId, projectRoot])) for this exact record, computed with Node.
+        let input = serde_json::from_str(
+            r#"{"path":"approved.txt","content":"reviewed ü  ","n":1.5,"big":1e21,"__jaitJobMeta":{"jobType":"system_job"}}"#,
+        )
+        .unwrap();
+        let job = ScheduledJobRecord {
+            id: "job-1".into(),
+            user_id: Some("owner".into()),
+            name: "not part of the revision".into(),
+            cron: "0 6 * * *".into(),
+            tool_name: "file.write".into(),
+            input,
+            session_id: "default".into(),
+            project_root: "/fixture".into(),
+            enabled: false,
+            last_run_at: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        assert_eq!(
+            job_approval_revision(&job),
+            "0c05ea62cf50623dd79fa8d66d39ce493bc155ac5e5d4bac897dcd552942bdcb"
+        );
+    }
+
+    #[test]
+    fn model_supplied_job_arguments_cannot_preapprove_execution() {
+        let request: CreateJob = serde_json::from_value(json!({
+            "userId":"owner","name":"x","cron":"* * * * *","toolName":"file.write",
+            "approveExecution":true,"approve_execution":true,
+        }))
+        .unwrap();
+        assert!(!request.approve_execution);
+    }
+
+    #[tokio::test]
+    async fn unreviewed_effects_pause_until_the_owner_approves_the_exact_revision() {
+        let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let captured = seen.clone();
+        // Stands in for the consent executor: effects need the scheduler's owner approval.
+        let (service, worker) = owned_service(Arc::new(move |execution: Value| {
+            captured.lock().unwrap().push(execution.clone());
+            Box::pin(async move {
+                Ok(if execution["ownerApproved"] == true {
+                    json!({"ok":true,"message":"written"})
+                } else {
+                    json!({"ok":false,"message":"Review this job's action in Jobs before it can run.",
+                        "data":{"scheduleReviewRequired":true}})
+                })
+            })
+        }));
+        let input = json!({"path":"approved.txt","content":"reviewed","__jaitJobMeta":{"jobType":"system_job"}});
+        let mut request = job("write", false);
+        request.tool_name = "file.write".into();
+        request.input = Some(input.clone());
+        request.approve_execution = false;
+        let job = service.create(request).await.unwrap();
+        let review = service
+            .with_repository({
+                let job = job.clone();
+                move |r| r.review(&job)
+            })
+            .await
+            .unwrap()
+            .expect("an unapproved owner job needs review");
+        let revision = review["revision"].as_str().unwrap().to_owned();
+        assert_eq!(revision, job_approval_revision(&job));
+        assert_eq!(review["tool"], "file.write");
+        assert_eq!(review["project"], "/fixture");
+        assert_eq!(
+            review["input"],
+            json!({"path":"approved.txt","content":"reviewed"})
+        );
+
+        // A schedule-triggered refusal pauses the job; a manual one would not.
+        let blocked = service
+            .trigger(
+                job.id.clone(),
+                Some("alice".into()),
+                60_000,
+                "schedule".into(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(blocked["result"]["data"]["scheduleReviewRequired"], true);
+        assert!(seen.lock().unwrap()[0].get("ownerApproved").is_none());
+        assert!(
+            !service
+                .get(job.id.clone(), None)
+                .await
+                .unwrap()
+                .unwrap()
+                .enabled
+        );
+
+        let approve = |user: &'static str, revision: String| {
+            let (service, id) = (service.clone(), job.id.clone());
+            async move {
+                service
+                    .with_repository(move |r| r.approve(&id, user, &revision))
+                    .await
+                    .unwrap()
+            }
+        };
+        assert!(approve("mallory", revision.clone()).await.is_none());
+        assert!(approve("alice", "stale".into()).await.is_none());
+        assert!(approve("alice", revision.clone()).await.is_some());
+        let ran = service
+            .trigger(
+                job.id.clone(),
+                Some("alice".into()),
+                120_000,
+                "manual".into(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ran["result"]["ok"], true);
+        assert_eq!(seen.lock().unwrap()[1]["ownerApproved"], true);
+
+        // Renaming or re-enabling keeps the approval; an input change revokes it for good.
+        service
+            .update(
+                job.id.clone(),
+                json!({"name":"renamed","enabled":true}),
+                Some("alice".into()),
+            )
+            .await
+            .unwrap();
+        let current = service.get(job.id.clone(), None).await.unwrap().unwrap();
+        assert!(
+            service
+                .with_repository(move |r| r.review(&current))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let mut changed = input.clone();
+        changed["path"] = json!("different.txt");
+        service
+            .update(
+                job.id.clone(),
+                json!({"input":changed}),
+                Some("alice".into()),
+            )
+            .await
+            .unwrap();
+        assert!(approve("alice", revision.clone()).await.is_none());
+        let refused = service
+            .trigger(
+                job.id.clone(),
+                Some("alice".into()),
+                180_000,
+                "manual".into(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(refused["result"]["ok"], false);
+        assert!(
+            service
+                .get(job.id.clone(), None)
+                .await
+                .unwrap()
+                .unwrap()
+                .enabled,
+            "manual runs never pause"
+        );
+        service
+            .update(job.id.clone(), json!({"input":input}), Some("alice".into()))
+            .await
+            .unwrap();
+        let restored = service
+            .trigger(
+                job.id.clone(),
+                Some("alice".into()),
+                240_000,
+                "manual".into(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            restored["result"]["ok"], false,
+            "restoring the input does not restore approval"
+        );
+        assert_eq!(seen.lock().unwrap().len(), 4);
+        worker.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn read_only_tools_run_unattended_without_review() {
+        let (service, worker) = owned_service(Arc::new(|execution: Value| {
+            Box::pin(async move {
+                Ok(json!({"ok":execution["ownerApproved"] == true,"message":"status"}))
+            })
+        }));
+        let mut request = job("status", false);
+        request.tool_name = "gateway_status".into();
+        request.approve_execution = false;
+        let job = service.create(request).await.unwrap();
+        let reviewed = job.clone();
+        assert!(
+            service
+                .with_repository(move |r| r.review(&reviewed))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let ran = service
+            .trigger(job.id, Some("alice".into()), 60_000, "schedule".into())
+            .await
+            .unwrap();
+        assert_eq!(ran["result"]["ok"], true);
+        worker.shutdown().await.unwrap();
     }
 
     #[tokio::test]
@@ -971,6 +1341,7 @@ mod tests {
                 session_id: None,
                 project_root: None,
                 enabled: None,
+                approve_execution: true,
             })
             .await
             .unwrap();

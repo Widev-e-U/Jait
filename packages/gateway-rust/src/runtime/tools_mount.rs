@@ -9,7 +9,9 @@ use crate::{
     routes::auth::{self, AuthState},
     runtime::chat_tools,
     security::{
-        consent_executor::{ExecuteOptions, ExecutionOrigin, RuntimeMode, ToolExecutionContext},
+        consent_executor::{
+            ExecuteOptions, ExecutionOrigin, RuntimeMode, ToolExecutionContext, ToolResult,
+        },
         consent_manager::ConsentManager,
     },
     services::{projects::local_execution_allowed, sessions::SessionService, users::UserService},
@@ -81,7 +83,13 @@ pub fn scheduled_tool_executor(
                 .as_str()
                 .unwrap_or_default()
                 .to_owned();
+            // Only the scheduler sets ownerApproved; job input cannot reach this field.
+            let scheduler_approved = execution["ownerApproved"] == Value::Bool(true);
             if tool == super::skill_review::NAME {
+                if !scheduler_approved {
+                    return serde_json::to_value(ToolResult::schedule_review_required())
+                        .map_err(|e| e.to_string());
+                }
                 let job = execution["jobId"]
                     .as_str()
                     .filter(|id| !id.is_empty())
@@ -90,14 +98,21 @@ pub fn scheduled_tool_executor(
                 if let Some(map) = input.as_object_mut() {
                     map.remove("__jaitJobMeta");
                 }
-                return super::skill_review::execute(auth, user_id, job.to_owned(), input, cancellation).await;
+                return super::skill_review::execute(
+                    auth,
+                    user_id,
+                    job.to_owned(),
+                    input,
+                    cancellation,
+                )
+                .await;
             }
             let requested = execution["sessionId"]
                 .as_str()
                 .unwrap_or_default()
                 .to_owned();
             let (owner, wanted) = (user_id.clone(), requested);
-            let (session_id, project_path, disabled) = auth
+            let session = auth
                 .with_database(move |db| {
                     let users = UserService::new(db);
                     if users.find_by_id(&owner)?.is_none() {
@@ -109,6 +124,11 @@ pub fn scheduled_tool_executor(
                         .filter(|s| s.status.as_deref() == Some("active"))
                     {
                         Some(session) => session,
+                        None if wanted != "default" => {
+                            return Ok(Some(Err(
+                                "The scheduled job's chat is no longer available.",
+                            )));
+                        }
                         None => {
                             let existing = sessions
                                 .list(crate::services::sessions::SessionFilter {
@@ -133,18 +153,23 @@ pub fn scheduled_tool_executor(
                         }
                     };
                     let disabled: Vec<String> = users.get_settings(&owner)?.disabled_tools;
-                    Ok(Some((
-                        session.id.clone(),
-                        session.project_path.clone(),
-                        disabled,
-                    )))
+                    Ok(Some(Ok((session.id, session.project_path, disabled))))
                 })
                 .await
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| "Scheduled tool owner is no longer available".to_owned())?;
+            let (session_id, project_path, disabled) = match session {
+                Ok(scope) => scope,
+                Err(message) => return Ok(json!({"ok":false,"message":message})),
+            };
             let root = project_path
                 .map(PathBuf::from)
                 .unwrap_or(gateway_root.clone());
+            if execution["projectRoot"].as_str().map(std::path::Path::new) != Some(root.as_path()) {
+                return Ok(
+                    json!({"ok":false,"message":"The scheduled job's project changed. Recreate the job for the current project."}),
+                );
+            }
             if !root.is_absolute() {
                 return Err("Scheduled session project root is invalid".into());
             }
@@ -170,9 +195,11 @@ pub fn scheduled_tool_executor(
             if let Some(map) = input.as_object_mut() {
                 map.remove("__jaitJobMeta");
             }
-            let result = executor
-                .execute(&tool, &input, &context, ExecuteOptions::default())
-                .await?;
+            let options = ExecuteOptions {
+                scheduler_approved,
+                ..ExecuteOptions::default()
+            };
+            let result = executor.execute(&tool, &input, &context, options).await?;
             serde_json::to_value(result).map_err(|e| e.to_string())
         })
     })
@@ -375,6 +402,7 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
     let options = ExecuteOptions {
         dry_run: body["dryRun"].as_bool() == Some(true),
         consent_timeout_ms: body["consentTimeoutMs"].as_f64(),
+        ..ExecuteOptions::default()
     };
     let input = body
         .get("input")

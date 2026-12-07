@@ -128,6 +128,8 @@ export function reviewClientRequests(sites, table = CLIENT_REQUEST_SITES) {
 // Reviewed non-literal request calls: file|enclosing function, the number of such calls there, and where the path comes from.
 // Health probes (/health) are gateway routes outside /api. A Matrix homeserver URL is not a gateway route at all.
 export const CLIENT_REQUEST_SITES = [
+  { key: "apps/web/src/components/debug/use-session-trajectory.ts|useSessionTrajectory", count: 1, reason: "loads history from /api/sessions/:id/trajectory with history=1" },
+  { key: "apps/web/src/components/debug/use-session-trajectory.ts|useSessionTrajectory.connect", count: 1, reason: "reconnects to /api/sessions/:id/trajectory with the last log ID as the after query" },
   { key: "apps/web/src/components/app-shell/catalogue-graph.tsx|fetchCatalogue", count: 1, reason: "helper; callers in this file pass /api/tools and /api/skills" },
   { key: "apps/web/src/components/project/project-members.tsx|ProjectMembers.change", count: 1, reason: "forwards the project members endpoint or endpoint plus an encoded user ID from component handlers" },
   { key: "apps/web/src/components/project/project-members.tsx|ProjectMembers", count: 3, reason: "fetch forwards the helper URL; two request calls use the project members endpoint built in this component" },
@@ -143,6 +145,11 @@ export const CLIENT_REQUEST_SITES = [
   { key: "apps/web/src/components/project/project-panel.tsx|remoteReadBackup", count: 1, reason: "url is ${API_URL}/api/project/backup, built in the same function" },
   { key: "apps/web/src/components/project/project-panel.tsx|remoteReadFile.read", count: 1, reason: "url is ${API_URL}/api/project/read, built in the same function" },
   { key: "apps/web/src/components/project/project-panel.tsx|remoteStatFile", count: 1, reason: "url is ${API_URL}/api/project/stat, built in the same function" },
+  { key: "apps/web/src/components/prompts/input-prompts.tsx|subscribePendingRequests", count: 1, reason: "shared stream reader for pending secret requests and pending user questions" },
+  { key: "apps/web/src/components/settings/SkillProposalReview.tsx|ProjectProposals", count: 2, reason: "loads the list and selected proposal under /api/projects/:id/skill-proposals" },
+  { key: "apps/web/src/components/settings/SkillProposalReview.tsx|ProjectProposals.resolve", count: 1, reason: "posts the apply or reject action on the selected project skill proposal" },
+  { key: "apps/web/src/components/settings/SkillProposalReview.tsx|SkillProposalReview", count: 1, reason: "request helper adds the current gateway origin to project skill proposal paths" },
+  { key: "apps/web/src/hooks/use-chat-history-navigation.ts|useChatHistoryNavigation", count: 1, reason: "adds pagination and search to /api/sessions/:id/messages" },
   { key: "apps/web/src/hooks/useGatewayConnection.ts|useGatewayConnection", count: 1, reason: "health probe of the gateway URL the user entered (/health)" },
   { key: "apps/web/src/hooks/useGatewayImage.ts|useGatewayImage", count: 1, reason: "source is the caller's image URL; only the gateway's /api/browser/screenshot path is fetched with auth" },
   { key: "apps/web/src/hooks/useGatewayReachable.ts|useGatewayReachable", count: 1, reason: "health probe (${getApiUrl()}/health)" },
@@ -168,7 +175,6 @@ export const CLIENT_REQUEST_SITES = [
   { key: "apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.browserNotificationImage", count: 1, reason: "fetch(getApiUrl() + '/api/messenger/notification-image'): a literal /api path, concatenated rather than templated, so POST /api/messenger/notification-image is read from this file" },
   { key: "apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.connect", count: 1, reason: "request() empty suffix: the /api/messenger root" },
   { key: "apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.disconnect", count: 1, reason: "request() empty suffix: the /api/messenger root" },
-  { key: "apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.prefetchRecent", count: 1, reason: "request() query suffix '?roomId=' under /api/messenger" },
   { key: "apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.refreshRemote", count: 1, reason: "request() query suffix under /api/messenger" },
   { key: "apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.refreshSearch", count: 1, reason: "request() suffix '/search?query=' under /api/messenger" },
   { key: "apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.remove", count: 1, reason: "request() suffix '/command' under /api/messenger" },
@@ -200,6 +206,7 @@ export const CLIENT_REQUEST_SITES = [
   { key: "packages/api-client/src/meeting-recordings.ts|createMeetingRecordingApi", count: 11, reason: "request adds /api/meeting-recordings to settings, preview, and recording job paths" },
   { key: "packages/cli/src/commands/resources.ts|runCronList", count: 1, reason: "GET ${baseUrl}/jobs from the gateway root; the Node gateway serves no /jobs route (see the report)" },
   { key: "packages/cli/src/commands/resources.ts|runSurfacesList", count: 1, reason: "GET ${baseUrl}/surfaces from the gateway root; the Node gateway serves no /surfaces route (see the report)" },
+  { key: "packages/cli/src/lib/chat-gateway.ts|ChatGateway.post", count: 1, reason: "request helper resolves /api/sessions, /api/chat/cancel, or /api/chat against the configured gateway origin" },
   { key: "packages/cli/src/lib/doctor.ts|checkPort", count: 1, reason: "health probe of the local gateway port (/health)" },
   { key: "packages/cli/src/lib/http.ts|getJson", count: 1, reason: "helper; callers in resources.ts build the URL, and this file's fetch(url) is the only send" },
 ];

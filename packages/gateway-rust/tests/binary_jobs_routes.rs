@@ -341,3 +341,317 @@ async fn jobs_routes_through_the_binary() {
     let (st, _) = call(M::DELETE, format!("/api/jobs/{id}"), owner.clone(), None).await;
     assert_eq!(st, 404);
 }
+
+async fn json_call(
+    client: &reqwest::Client,
+    method: reqwest::Method,
+    url: String,
+    token: &str,
+    body: Option<Value>,
+) -> (u16, Value) {
+    let mut request = client.request(method, url).bearer_auth(token);
+    if let Some(body) = body {
+        request = request.json(&body);
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    let text = response.text().await.unwrap();
+    (
+        status,
+        serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text)),
+    )
+}
+
+async fn register(
+    client: &reqwest::Client,
+    base: &str,
+    name: &str,
+    invitation: Option<Value>,
+) -> String {
+    let mut body = json!({"username":name, "password":"owner-pass-123"});
+    if let Some(invitation) = invitation {
+        body["invitation"] = invitation;
+    }
+    let response = client
+        .post(format!("{base}/api/auth/register"))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    response.json::<Value>().await.unwrap()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// Mirrors the reference's POST /api/jobs/:id/review and execution_review contract:
+/// route-created jobs are approved, a revision-changing edit revokes approval, the
+/// scheduler refuses unreviewed effects, and only the owner's current revision approves.
+#[tokio::test]
+async fn job_execution_review_through_the_binary() {
+    use reqwest::Method as M;
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let base = gateway.base.clone();
+    let url = |path: &str| format!("{base}{path}");
+    let owner = register(&client, &base, "owner", None).await;
+    let (_, invite) = json_call(
+        &client,
+        M::POST,
+        url("/api/auth/invitations"),
+        &owner,
+        Some(json!({})),
+    )
+    .await;
+    let other = register(&client, &base, "other", Some(invite["invitation"].clone())).await;
+
+    let (st, job) = json_call(
+        &client,
+        M::POST,
+        url("/api/jobs"),
+        &owner,
+        Some(json!({
+            "name":"reviewed list","cron_expression":"0 3 * * *","enabled":false,
+            "payload":{"command":"file.list","args":{"path":"."}},
+        })),
+    )
+    .await;
+    assert_eq!(st, 201, "{job}");
+    assert!(
+        job.get("execution_review").is_none(),
+        "route-created jobs are approved: {job}"
+    );
+    let id = job["id"].as_str().unwrap().to_owned();
+    let job_url = url(&format!("/api/jobs/{id}"));
+    let review_url = url(&format!("/api/jobs/{id}/review"));
+    let trigger_url = url(&format!("/api/jobs/{id}/trigger"));
+
+    // Renaming keeps the reviewed effect; changing its input revokes approval.
+    let (st, renamed) = json_call(
+        &client,
+        M::PATCH,
+        job_url.clone(),
+        &owner,
+        Some(json!({"name":"renamed"})),
+    )
+    .await;
+    assert!(
+        st == 200 && renamed.get("execution_review").is_none(),
+        "{renamed}"
+    );
+    let (st, edited) = json_call(
+        &client,
+        M::PATCH,
+        job_url.clone(),
+        &owner,
+        Some(json!({
+            "payload":{"command":"file.list","args":{"path":"./"}},
+        })),
+    )
+    .await;
+    assert_eq!(st, 200, "{edited}");
+    let review = edited["execution_review"].clone();
+    let revision = review["revision"].as_str().unwrap().to_owned();
+    assert_eq!(revision.len(), 64, "{review}");
+    assert_eq!(review["tool"], "file.list", "{review}");
+    assert_eq!(
+        review["project"],
+        gateway.directory.to_string_lossy().as_ref(),
+        "{review}"
+    );
+    assert_eq!(
+        review["input"],
+        json!({"path":"./"}),
+        "job metadata is not part of the reviewed input"
+    );
+    let keys = edited
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>();
+    let position = |key: &str| keys.iter().position(|k| k == key).unwrap();
+    assert!(position("enabled") < position("execution_review"));
+    assert!(position("execution_review") < position("temporal_schedule_id"));
+    let (_, listed) = json_call(&client, M::GET, url("/api/jobs"), &owner, None).await;
+    assert_eq!(listed["items"][0]["execution_review"], review, "{listed}");
+
+    // The scheduler refuses unreviewed effects through the consent executor.
+    let (st, run) = json_call(
+        &client,
+        M::POST,
+        trigger_url.clone(),
+        &owner,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, 200, "{run}");
+    assert_eq!(run["status"], "failed", "{run}");
+    assert_eq!(
+        run["error"], "Review this job's action in Jobs before it can run.",
+        "{run}"
+    );
+
+    // Review validation follows the reference order: ownership, revision, freshness.
+    let (st, body) = json_call(
+        &client,
+        M::POST,
+        review_url.clone(),
+        &other,
+        Some(json!({"revision":revision})),
+    )
+    .await;
+    assert_eq!((st, body), (404, json!({"detail":"Job not found"})));
+    let (st, body) = json_call(
+        &client,
+        M::POST,
+        url("/api/jobs/missing/review"),
+        &owner,
+        Some(json!({"revision":revision})),
+    )
+    .await;
+    assert_eq!((st, body), (404, json!({"detail":"Job not found"})));
+    let (st, body) = json_call(
+        &client,
+        M::POST,
+        review_url.clone(),
+        &owner,
+        Some(json!({"revision":7})),
+    )
+    .await;
+    assert_eq!(
+        (st, body),
+        (400, json!({"detail":"Review revision is required"}))
+    );
+    let (st, body) = json_call(
+        &client,
+        M::POST,
+        review_url.clone(),
+        &owner,
+        Some(json!({"revision":"0".repeat(64)})),
+    )
+    .await;
+    assert_eq!(
+        (st, body),
+        (
+            409,
+            json!({"detail":"Scheduled job changed. Refresh and review it again."})
+        )
+    );
+    let (st, approved) = json_call(
+        &client,
+        M::POST,
+        review_url.clone(),
+        &owner,
+        Some(json!({"revision":revision})),
+    )
+    .await;
+    assert_eq!(st, 200, "{approved}");
+    assert_eq!(approved["id"], id.as_str());
+    assert!(approved.get("execution_review").is_none(), "{approved}");
+    let (st, run) = json_call(
+        &client,
+        M::POST,
+        trigger_url.clone(),
+        &owner,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, 200, "{run}");
+    assert_eq!(run["status"], "completed", "{run}");
+    assert!(run.to_string().contains("notes.txt"), "{run}");
+
+    // A recurrence change is a new revision; the stale approval no longer applies.
+    let (st, rescheduled) = json_call(
+        &client,
+        M::PATCH,
+        job_url.clone(),
+        &owner,
+        Some(json!({"cron_expression":"0 4 * * *"})),
+    )
+    .await;
+    assert_eq!(st, 200, "{rescheduled}");
+    assert_ne!(
+        rescheduled["execution_review"]["revision"],
+        revision.as_str(),
+        "{rescheduled}"
+    );
+    let (st, _) = json_call(
+        &client,
+        M::POST,
+        review_url.clone(),
+        &owner,
+        Some(json!({"revision":revision})),
+    )
+    .await;
+    assert_eq!(st, 409);
+
+    // A schedule-triggered run that needs review pauses the job instead of retrying every minute.
+    let (st, paused) = json_call(
+        &client,
+        M::POST,
+        url("/api/jobs"),
+        &owner,
+        Some(json!({
+            "name":"needs review","cron_expression":"* * * * *","enabled":true,
+            "payload":{"command":"file.list","args":{"path":"."}},
+        })),
+    )
+    .await;
+    assert_eq!(st, 201, "{paused}");
+    let paused_id = paused["id"].as_str().unwrap().to_owned();
+    let (st, revoked) = json_call(
+        &client,
+        M::PATCH,
+        url(&format!("/api/jobs/{paused_id}")),
+        &owner,
+        Some(json!({
+            "payload":{"command":"file.list","args":{"path":"./"}},
+        })),
+    )
+    .await;
+    assert!(
+        st == 200 && revoked["enabled"] == true && revoked["execution_review"].is_object(),
+        "{revoked}"
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(75);
+    loop {
+        let (_, runs) = json_call(
+            &client,
+            M::GET,
+            url(&format!("/api/jobs/{paused_id}/runs")),
+            &owner,
+            None,
+        )
+        .await;
+        if let Some(run) = runs["items"].as_array().unwrap().first()
+            && run["status"] == "failed"
+        {
+            assert_eq!(run["triggered_by"], "schedule", "{run}");
+            assert_eq!(
+                run["error"], "Review this job's action in Jobs before it can run.",
+                "{run}"
+            );
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "cron never ran the unreviewed job: {runs}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let (_, after) = json_call(
+        &client,
+        M::GET,
+        url(&format!("/api/jobs/{paused_id}")),
+        &owner,
+        None,
+    )
+    .await;
+    assert_eq!(after["enabled"], false, "{after}");
+    assert!(after["execution_review"].is_object(), "{after}");
+}

@@ -6,7 +6,7 @@ import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { clientEndpointCandidates, clientPathCandidates, clientRequestSites, clientRouteShape, clientShapeMatchesRoute, normalizeClientPath, reviewClientRequests } from './client-inventory.mjs';
 import { applyBinaryEvidence } from './binary-test-evidence.mjs';
-import { broadcastHelperLiterals, clientFrameLiterals, objectTypeValues, parseTs, stringLiteralUnion, switchArms, websocketCandidates } from './ws-inventory.mjs';
+import { broadcastHelperLiterals, clientFrameLiterals, exportedFrameBuilders, objectTypeValues, parseTs, stringLiteralUnion, switchArms, websocketCandidates } from './ws-inventory.mjs';
 import { backgroundInventory } from './services-inventory.mjs';
 import { gatewayRoutes } from './routes-inventory.mjs';
 import { websocketUpgrades } from './ws-upgrade-inventory.mjs';
@@ -178,9 +178,14 @@ const WS_NON_FRAME_LITERALS = new Map([
   ['terminal.exit-from-child', 'desktop IPC relay from a child process (useUICommands)'],
   ['tool.background-complete-from-child', 'desktop IPC relay from a child process (useUICommands)'],
 ]);
-const WS_CLIENT_SOCKET = /new\s+WebSocket\s*\(|\.onmessage\b|\.send\s*\(\s*JSON\.stringify/;
+const WS_COMMAND_FORWARDER = 'apps/web/src/lib/gateway-events.ts';
+const WS_CLIENT_SOCKET = /new\s+WebSocket\s*\(|\.onmessage\b|\.send\s*\(\s*JSON\.stringify|\bsendGatewayCommand\s*\(/;
 const WS_CLIENT_FRAME_BUILDERS = new Map([
-  ['apps/web/src/components/terminal/terminal-view.tsx', ['buildTerminalSubscribeMessage']],
+  ['apps/web/src/components/terminal/terminal-emulator.tsx', ['buildTerminalSubscribeMessage']],
+]);
+// The emulator imports its subscribe frame builder from the terminal view module.
+const WS_CLIENT_IMPORTED_FRAME_BUILDERS = new Map([
+  ['apps/web/src/components/terminal/terminal-emulator.tsx', 'apps/web/src/components/terminal/terminal-view.tsx'],
 ]);
 // useUICommands forwards these gateway events through App to the project and automation hooks.
 const WS_CLIENT_FORWARDED_SWITCHES = new Map([
@@ -200,9 +205,17 @@ export function clientWsLiterals(files) {
     if (!map.has(type)) map.set(type, new Set());
     map.get(type).add(path);
   };
+  const sources = new Map(files.map(({ path, text }) => [path, text]));
   for (const { path, text } of files) {
     const forwardedSwitch = WS_CLIENT_FORWARDED_SWITCHES.get(path);
     const frameBuilders = WS_CLIENT_FRAME_BUILDERS.get(path);
+    const builderModule = WS_CLIENT_IMPORTED_FRAME_BUILDERS.get(path);
+    let declared = new Map();
+    if (builderModule) {
+      const moduleText = sources.get(builderModule);
+      if (moduleText === undefined) throw new Error(`${path}: frame builder module ${builderModule} was not scanned`);
+      declared = exportedFrameBuilders(parseTs(builderModule, moduleText), frameBuilders);
+    }
     if (path === WS_CLIENT_EVENT_TYPES) {
       // JaitClient.connect dispatches incoming frames by WsEvent.type to registered handlers.
       for (const type of stringLiteralUnion(parseTs(path, text), 'WsEventType')) {
@@ -215,7 +228,7 @@ export function clientWsLiterals(files) {
     }
     if (!frameBuilders && !WS_CLIENT_SOCKET.test(text)) continue;
     if (!/\.tsx?$/.test(path)) continue;
-    const frames = clientFrameLiterals(parseTs(path, text), frameBuilders);
+    const frames = clientFrameLiterals(parseTs(path, text), frameBuilders, declared, path === WS_COMMAND_FORWARDER);
     for (const type of frames.consumed) add(consumed, type, path);
     for (const type of frames.sent) add(sent, type, path);
   }

@@ -259,12 +259,13 @@ let frame = envelope("node.hello", None, payload);` };
 
 test('client scan traces terminal builders, forwarded web handlers and the API client event union', () => {
   const repo = join(here, '..', '..', '..');
-  const terminal = 'apps/web/src/components/terminal/terminal-view.tsx';
+  const terminal = 'apps/web/src/components/terminal/terminal-emulator.tsx';
+  const terminalBuilder = 'apps/web/src/components/terminal/terminal-view.tsx';
   const ui = 'apps/web/src/hooks/useUICommands.ts';
   const automation = 'apps/web/src/hooks/useAutomation.ts';
   const projects = 'apps/web/src/hooks/useProjects.ts';
   const events = 'packages/shared/src/types/message.ts';
-  const files = [terminal, ui, automation, projects, events].map((path) => ({
+  const files = [terminal, terminalBuilder, ui, automation, projects, events].map((path) => ({
     path, text: readFileSync(join(repo, path), 'utf8'),
   }));
   const { sent, consumed } = clientWsLiterals(files);

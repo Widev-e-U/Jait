@@ -1936,6 +1936,16 @@
       ]
     },
     {
+      "method": "POST",
+      "path": "/api/jobs/:id/review",
+      "tests": [
+        {
+          "file": "tests/binary_jobs_routes.rs",
+          "name": "job_execution_review_through_the_binary"
+        }
+      ]
+    },
+    {
       "method": "GET",
       "path": "/api/jobs/:id/runs",
       "tests": [

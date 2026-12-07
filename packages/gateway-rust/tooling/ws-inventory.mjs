@@ -97,21 +97,67 @@ export function objectTypeValues(sf) {
   return out;
 }
 
+// A reviewed builder returns exactly one object literal whose `type` values are literals.
+function builderTypes(node, sf) {
+  const returns = node.body?.statements.filter(ts.isReturnStatement);
+  const result = returns?.length === 1 && returns[0].expression && unwrap(returns[0].expression);
+  const types = [];
+  if (!result || !ts.isObjectLiteralExpression(result)) return types;
+  for (const prop of result.properties) {
+    if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === 'type') {
+      throw new Error(`${sf.fileName}:${lineOf(sf, prop)}: unreviewed serialized frame type shorthand`);
+    }
+    if (!ts.isPropertyAssignment(prop) || !isTypeKey(prop.name)) continue;
+    const out = { literals: [], templates: [], dynamic: [] };
+    classifyTypeValue(prop.initializer, sf, [], out);
+    if (out.templates.length || out.dynamic.length) {
+      throw new Error(`${sf.fileName}:${lineOf(sf, prop)}: unreviewed serialized frame type ${prop.initializer.getText(sf)}`);
+    }
+    types.push(...out.literals.map((value) => value.value));
+  }
+  return types;
+}
+
+// Resolve reviewed frame builders at their exported declarations for a module that imports them.
+export function exportedFrameBuilders(sf, names) {
+  const found = new Map();
+  for (const node of sf.statements) {
+    if (!ts.isFunctionDeclaration(node) || !names.includes(node.name?.text)) continue;
+    if (!node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) continue;
+    found.set(node.name.text, builderTypes(node, sf));
+  }
+  for (const name of names) {
+    if (!found.get(name)?.length) throw new Error(`${sf.fileName}: review exported WebSocket frame builder ${name}`);
+  }
+  return found;
+}
+
 // `send(JSON.stringify(frame))` can build a frame in a separate function. Resolve reviewed local
 // builders at their declarations, and require review for any other computed argument of a socket send.
-export function clientFrameLiterals(sf, frameBuilders = []) {
+export function clientFrameLiterals(sf, frameBuilders = [], declared = new Map(), commandForwarder = false) {
   const consumed = [];
   const sent = [];
-  const builders = new Map();
+  // Reviewed builders imported from another module arrive pre-resolved from their declarations.
+  const builders = new Map(declared);
   const usedBuilders = new Set();
   const isFrameType = (node) => ts.isPropertyAccessExpression(node) && node.name.text === 'type';
   const readLiteral = (node, values) => {
     const value = unwrap(node);
     if (isStringValue(value)) values.push(value.text);
   };
-  const readObject = (node, values) => {
+  const readObject = (node, values, forwarded = false) => {
     for (const prop of node.properties) {
       if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === 'type') {
+        if (forwarded) {
+          // The node permissions hook forwards a parameter with a closed literal union.
+          let scope = prop.parent;
+          while (scope && !ts.isFunctionLike(scope)) scope = scope.parent;
+          const type = scope?.parameters.find((param) => ts.isIdentifier(param.name) && param.name.text === 'type')?.type;
+          if (type && ts.isUnionTypeNode(type) && type.types.every((member) => ts.isLiteralTypeNode(member) && isStringValue(member.literal))) {
+            values.push(...type.types.map((member) => member.literal.text));
+            continue;
+          }
+        }
         throw new Error(`${sf.fileName}:${lineOf(sf, prop)}: unreviewed serialized frame type shorthand`);
       }
       if (!ts.isPropertyAssignment(prop) || !isTypeKey(prop.name)) continue;
@@ -132,6 +178,12 @@ export function clientFrameLiterals(sf, frameBuilders = []) {
       if (isFrameType(unwrap(node.right))) readLiteral(node.left, consumed);
     } else if (ts.isCaseClause(node) && isFrameType(unwrap(node.parent.parent.expression))) {
       readLiteral(node.expression, consumed);
+    } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'sendGatewayCommand') {
+      const arg = node.arguments[1] && unwrap(node.arguments[1]);
+      if (!arg || !ts.isObjectLiteralExpression(arg)) {
+        throw new Error(`${sf.fileName}:${lineOf(sf, node)}: unreviewed forwarded WebSocket command`);
+      }
+      readObject(arg, sent, true);
     } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const { expression: receiver, name } = node.expression;
       if (name.text === 'includes' && ts.isArrayLiteralExpression(unwrap(receiver)) && node.arguments[0]
@@ -144,7 +196,10 @@ export function clientFrameLiterals(sf, frameBuilders = []) {
         && parent.expression.name.text === 'send' && parent.arguments[0] === node) {
         const arg = unwrap(node.arguments[0]);
         const bound = ts.isIdentifier(arg) ? constObjectBinding(arg) : undefined;
-        if (ts.isObjectLiteralExpression(arg)) {
+        if (commandForwarder && ts.isIdentifier(arg) && arg.text === 'command'
+          && parent.expression.expression.getText(sf) === 'connection.socket') {
+          // The reviewed gateway-events transport sends the objects collected at its callers.
+        } else if (ts.isObjectLiteralExpression(arg)) {
           readObject(arg, sent);
         } else if (bound) {
           // `const frame: T = { type: '…', … }; ws.send(JSON.stringify(frame))` reads like the inline form.
@@ -158,11 +213,7 @@ export function clientFrameLiterals(sf, frameBuilders = []) {
         }
       }
     } else if (ts.isFunctionDeclaration(node) && frameBuilders.includes(node.name?.text)) {
-      const returns = node.body?.statements.filter(ts.isReturnStatement);
-      const result = returns?.length === 1 && returns[0].expression && unwrap(returns[0].expression);
-      const types = [];
-      if (result && ts.isObjectLiteralExpression(result)) readObject(result, types);
-      builders.set(node.name.text, types);
+      builders.set(node.name.text, builderTypes(node, sf));
     }
     ts.forEachChild(node, visit);
   };

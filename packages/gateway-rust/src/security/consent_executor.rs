@@ -32,6 +32,14 @@ pub struct ToolResult {
     pub data: Option<Value>,
 }
 impl ToolResult {
+    pub(crate) fn schedule_review_required() -> Self {
+        Self {
+            ok: false,
+            message: "Review this job's action in Jobs before it can run.".into(),
+            data: Some(json!({"scheduleReviewRequired":true})),
+        }
+    }
+
     pub fn message(ok: bool, message: impl Into<String>) -> Self {
         Self {
             ok,
@@ -105,6 +113,9 @@ impl ToolTrust for TrustWorker {
 pub struct ExecuteOptions {
     pub dry_run: bool,
     pub consent_timeout_ms: Option<f64>,
+    /// Set only by the scheduler when the owner approved this job's exact revision,
+    /// or the job is read-only or built in. Never derived from tool input.
+    pub scheduler_approved: bool,
 }
 pub struct ConsentExecutorOptions {
     pub user_id: String,
@@ -303,14 +314,26 @@ impl ConsentAwareExecutor {
         if name == "terminal.run" && input.get("elevated") == Some(&Value::Bool(true)) {
             irreversible.get_or_insert("Runs with elevated privileges (sudo / UAC)");
         }
+        // Scheduled executions do not inherit chat trust, full access, or approve-all.
+        if context.origin == ExecutionOrigin::Scheduler {
+            if name == "settings.update" || irreversible.is_some() {
+                return Ok(ToolResult::message(
+                    false,
+                    "This action requires interactive approval and cannot run as a scheduled job.",
+                ));
+            }
+            if !options.scheduler_approved {
+                return Ok(ToolResult::schedule_review_required());
+            }
+            return self.run_tool(name, input, context, Arc::new(permit)).await;
+        }
         let needs_consent = requires || irreversible.is_some();
         let approve_all = self
             .consent
             .is_approve_all_enabled_for_session(&context.session_id);
         if context.runtime_mode == RuntimeMode::FullAccess
             || !needs_consent
-            || (irreversible.is_none()
-                && (approve_all || context.origin == ExecutionOrigin::Scheduler))
+            || (irreversible.is_none() && approve_all)
         {
             let result = self
                 .run_tool(name, input, context, Arc::new(permit))
