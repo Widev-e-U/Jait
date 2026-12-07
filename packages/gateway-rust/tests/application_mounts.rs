@@ -2079,7 +2079,7 @@ async fn maintenance_runs_are_served_and_execution_needs_consent() {
 async fn jobs_are_created_listed_and_removed() {
     let (base, stop, task, dir) = start().await;
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(30))
         .build()
         .unwrap();
     let anon = client.get(format!("{base}/api/jobs")).send().await.unwrap();

@@ -144,39 +144,43 @@ struct RegisteredChannel {
 
 pub struct NativeChannelHost {
     db: DatabaseWorker,
-    runtime: tokio::runtime::Handle,
     channels: BTreeMap<String, RegisteredChannel>,
 }
 
 impl NativeChannelHost {
+    async fn run_db_async<T, F>(&self, job: F) -> ChannelResult<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&rusqlite::Connection) -> Result<T, String> + Send + 'static,
+    {
+        self.db
+            .run(move |conn| job(conn).map_err(Box::<dyn std::error::Error + Send + Sync>::from))
+            .await
+            .map_err(|error| ChannelError::Message(error.to_string()))
+    }
+
     fn run_db<T, F>(&self, job: F) -> ChannelResult<T>
     where
         T: Send + 'static,
         F: FnOnce(&rusqlite::Connection) -> Result<T, String> + Send + 'static,
     {
-        tokio::task::block_in_place(|| {
-            self.runtime.block_on(self.db.run(move |conn| {
+        let execute = || {
+            self.db.run_blocking(move |conn| {
                 job(conn).map_err(Box::<dyn std::error::Error + Send + Sync>::from)
-            }))
-        })
-        .map_err(|error| ChannelError::Message(error.to_string()))
+            })
+        };
+        let result = if matches!(
+            tokio::runtime::Handle::try_current().map(|handle| handle.runtime_flavor()),
+            Ok(tokio::runtime::RuntimeFlavor::MultiThread)
+        ) {
+            tokio::task::block_in_place(execute)
+        } else {
+            execute()
+        };
+        result.map_err(|error| ChannelError::Message(error.to_string()))
     }
 
-    fn read_config_sync(&self, id: &str) -> ChannelResult<ChannelFields> {
-        let id = id.to_owned();
-        let row = self.run_db(move |conn| {
-            let mut stmt = conn
-                .prepare("SELECT enabled, config FROM channels WHERE id = ?1")
-                .map_err(|error| error.to_string())?;
-            let mut rows = stmt.query([&id]).map_err(|error| error.to_string())?;
-            if let Some(row) = rows.next().map_err(|error| error.to_string())? {
-                let enabled: i64 = row.get(0).map_err(|error| error.to_string())?;
-                let config: String = row.get(1).map_err(|error| error.to_string())?;
-                Ok(Some((enabled != 0, config)))
-            } else {
-                Ok(None)
-            }
-        })?;
+    fn decode_config_row(row: Option<(bool, String)>) -> ChannelResult<ChannelFields> {
         let Some((enabled, raw_config)) = row else {
             return Ok(ChannelFields::new());
         };
@@ -186,8 +190,27 @@ impl NativeChannelHost {
         Ok(fields)
     }
 
-    fn write_config_sync(&self, id: &str, patch: ChannelFields) -> ChannelResult<ChannelFields> {
-        let mut merged = self.read_config_sync(id)?;
+    fn query_config_row(
+        conn: &rusqlite::Connection,
+        id: &str,
+    ) -> Result<Option<(bool, String)>, String> {
+        let mut stmt = conn
+            .prepare("SELECT enabled, config FROM channels WHERE id = ?1")
+            .map_err(|error| error.to_string())?;
+        let mut rows = stmt.query([id]).map_err(|error| error.to_string())?;
+        if let Some(row) = rows.next().map_err(|error| error.to_string())? {
+            let enabled: i64 = row.get(0).map_err(|error| error.to_string())?;
+            let config: String = row.get(1).map_err(|error| error.to_string())?;
+            Ok(Some((enabled != 0, config)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn merge_config(
+        mut merged: ChannelFields,
+        patch: ChannelFields,
+    ) -> ChannelResult<(ChannelFields, bool, String)> {
         for (key, value) in patch {
             merged.insert(key, value);
         }
@@ -200,6 +223,51 @@ impl NativeChannelHost {
         stored.remove("enabled");
         let serialized = serde_json::to_string(&stored)
             .map_err(|error| ChannelError::Message(error.to_string()))?;
+        Ok((merged, enabled, serialized))
+    }
+
+    async fn read_config_async(&self, id: &str) -> ChannelResult<ChannelFields> {
+        let id = id.to_owned();
+        let row = self
+            .run_db_async(move |conn| Self::query_config_row(conn, &id))
+            .await?;
+        Self::decode_config_row(row)
+    }
+
+    async fn write_config_async(
+        &self,
+        id: &str,
+        patch: ChannelFields,
+    ) -> ChannelResult<ChannelFields> {
+        let current = self.read_config_async(id).await?;
+        let (merged, enabled, serialized) = Self::merge_config(current, patch)?;
+        let id_owned = id.to_owned();
+        let updated_at = chrono::Utc::now().to_rfc3339();
+        self.run_db_async(move |conn| {
+            conn.execute(
+                "INSERT INTO channels (id, enabled, config, updated_at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(id) DO UPDATE SET
+                   enabled = excluded.enabled,
+                   config = excluded.config,
+                   updated_at = excluded.updated_at",
+                rusqlite::params![id_owned, i64::from(enabled), serialized, updated_at],
+            )
+            .map_err(|error| error.to_string())?;
+            Ok(())
+        })
+        .await?;
+        Ok(merged)
+    }
+
+    fn read_config_sync(&self, id: &str) -> ChannelResult<ChannelFields> {
+        let id = id.to_owned();
+        let row = self.run_db(move |conn| Self::query_config_row(conn, &id))?;
+        Self::decode_config_row(row)
+    }
+
+    fn write_config_sync(&self, id: &str, patch: ChannelFields) -> ChannelResult<ChannelFields> {
+        let current = self.read_config_sync(id)?;
+        let (merged, enabled, serialized) = Self::merge_config(current, patch)?;
         let id_owned = id.to_owned();
         let updated_at = chrono::Utc::now().to_rfc3339();
         self.run_db(move |conn| {
@@ -253,7 +321,8 @@ impl NativeChannelHost {
         let ids: Vec<String> = self.channels.keys().cloned().collect();
         for id in ids {
             let enabled = self
-                .read_config_sync(&id)
+                .read_config_async(&id)
+                .await
                 .ok()
                 .and_then(|fields| fields.get("enabled").cloned())
                 .and_then(|v| serde_json::from_str::<Value>(v.get()).ok())
@@ -404,7 +473,7 @@ impl ChannelHost for NativeChannelHost {
             let entry = self.channel(&id)?;
             let mut enable_patch = ChannelFields::new();
             enable_patch.insert("enabled".into(), raw(true));
-            let current_fields = self.write_config_sync(&id, enable_patch)?;
+            let current_fields = self.write_config_async(&id, enable_patch).await?;
             {
                 let status = entry.record.lock().expect("channel record poisoned").status;
                 if matches!(
@@ -416,7 +485,6 @@ impl ChannelHost for NativeChannelHost {
             }
             let record = Arc::clone(&entry.record);
             let db = self.db.clone();
-            let runtime = self.runtime.clone();
             let channel_id = id.clone();
             let events = Arc::new(ChannelConnectorEvents {
                 on_inbound: Arc::new(|_msg| {}),
@@ -429,7 +497,6 @@ impl ChannelHost for NativeChannelHost {
                 on_paired: Some(Arc::new(move |pairing| {
                     let host = NativeChannelHost {
                         db: db.clone(),
-                        runtime: runtime.clone(),
                         channels: BTreeMap::new(),
                     };
                     host.record_pairing(&channel_id, &pairing);
@@ -453,7 +520,7 @@ impl ChannelHost for NativeChannelHost {
             let entry = self.channel(&id)?;
             let mut disable_patch = ChannelFields::new();
             disable_patch.insert("enabled".into(), raw(false));
-            self.write_config_sync(&id, disable_patch)?;
+            self.write_config_async(&id, disable_patch).await?;
             entry
                 .connector
                 .stop_connector()
@@ -522,7 +589,6 @@ pub fn native_channel_host(auth: &AuthState) -> Result<Arc<NativeChannelHost>, S
     );
     Ok(Arc::new(NativeChannelHost {
         db: auth.worker(),
-        runtime: tokio::runtime::Handle::current(),
         channels,
     }))
 }

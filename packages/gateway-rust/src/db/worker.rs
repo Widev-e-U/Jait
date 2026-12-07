@@ -149,6 +149,42 @@ impl DatabaseWorker {
             .map_err(|_| DatabaseError::WorkerUnavailable)?
     }
 
+    /// Synchronous counterpart to [`Self::run`] for callers on non-async boundaries.
+    /// Does not depend on the Tokio runtime flavor because SQLite executes on its own OS thread.
+    pub fn run_blocking<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&Connection) -> Result<T, OperationError> + Send + 'static,
+    ) -> Result<T, DatabaseError> {
+        let (response, receive) = std::sync::mpsc::sync_channel(1);
+        let guard = self.job_guard.clone();
+        let job: Job = Box::new(move |connection| {
+            let result = match catch_unwind(AssertUnwindSafe(|| operation(connection))) {
+                Ok(result) => result.map_err(DatabaseError::Operation),
+                Err(_) => Err(DatabaseError::WorkerPanicked),
+            };
+            drop(guard);
+            let _ = response.send(result);
+        });
+        {
+            let sender = self
+                .inner
+                .sender
+                .lock()
+                .map_err(|_| DatabaseError::WorkerUnavailable)?;
+            sender
+                .as_ref()
+                .ok_or(DatabaseError::Closed)?
+                .try_send(job)
+                .map_err(|error| match error {
+                    mpsc::error::TrySendError::Full(_) => DatabaseError::Busy,
+                    mpsc::error::TrySendError::Closed(_) => DatabaseError::WorkerUnavailable,
+                })?;
+        }
+        receive
+            .recv()
+            .map_err(|_| DatabaseError::WorkerUnavailable)?
+    }
+
     #[cfg(test)]
     pub(crate) fn queued_jobs(&self) -> usize {
         let sender = self.inner.sender.lock().unwrap();
