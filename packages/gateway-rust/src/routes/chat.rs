@@ -231,6 +231,7 @@ pub struct ChatRoutes {
     /// Publishes the completion notification of a chat turn that finished normally.
     pub(crate) completion: Option<crate::runtime::chat_completion::CompletionSink>,
     pub(crate) consent: Option<crate::security::consent_manager::ConsentManager>,
+    pub(crate) consent_claim: Option<super::consent::ConsentClaim>,
     pub(crate) ws_hub: Option<Arc<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>>,
 }
 impl ChatRoutes {
@@ -297,6 +298,7 @@ impl ChatRoutes {
             project_activity: None,
             completion: None,
             consent: None,
+            consent_claim: None,
             ws_hub: None,
         })
     }
@@ -2658,9 +2660,9 @@ async fn session_approve(
         Ok(value) => value,
         Err(error) => return *error,
     };
-    if value["requestId"].as_str().is_none_or(str::is_empty) {
+    let Some(request_id) = value["requestId"].as_str().filter(|id| !id.is_empty()) else {
         return validation("requestId is required");
-    }
+    };
     if !valid_session(&session) {
         return response(
             404,
@@ -2669,6 +2671,29 @@ async fn session_approve(
     }
     if let Err(error) = owned_session(&state, &user.id, &session).await {
         return *error;
+    }
+    if let (Some(manager), Some(claim)) = (&state.consent, &state.consent_claim) {
+        // The chat client receives the provider request ID; the consent queue
+        // assigns its own ID to the same action. Claim through the shared
+        // consent path so ownership and expiration are checked at decision time.
+        let pending_id = manager
+            .list_pending(Some(&session))
+            .into_iter()
+            .map(|request| request.snapshot())
+            .find(|request| request.action_id == request_id)
+            .map(|request| request.id);
+        if let Some(pending_id) = pending_id {
+            let claim = claim.clone();
+            let approved = value["approved"].as_bool() != Some(false);
+            let reason = (!approved).then(|| "User rejected".to_owned());
+            match tokio::task::spawn_blocking(move || claim(&user.id, &pending_id, approved, reason))
+                .await
+            {
+                Ok(Ok(true)) => return response(200, json!({"ok":true})),
+                Ok(Ok(false)) => {}
+                _ => return response(500, json!({"error":"CONSENT_DECISION_FAILED"})),
+            }
+        }
     }
     response(
         409,
