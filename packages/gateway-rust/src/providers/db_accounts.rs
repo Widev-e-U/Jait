@@ -167,11 +167,7 @@ impl AccountAdapterFactory for NativeAccountFactory {
         id: &str,
         _cancel: ProcessCancellation,
     ) -> BoxFuture<'static, Result<(), String>> {
-        let adapter = self
-            .adapters
-            .lock()
-            .ok()
-            .and_then(|mut map| map.remove(id));
+        let adapter = self.adapters.lock().ok().and_then(|mut map| map.remove(id));
         Box::pin(async move {
             if let Some(adapter) = adapter {
                 adapter.quiesce();
@@ -371,9 +367,7 @@ impl ProviderDirectory for DbProviderDirectory {
     ) -> BoxFuture<'static, Result<Value, StoreError>> {
         let api_key = match body.get("apiKey").and_then(Value::as_str) {
             Some(raw)
-                if !js_trim(raw).is_empty()
-                    && raw.len() <= 4096
-                    && !raw.contains(['\r', '\n']) =>
+                if !js_trim(raw).is_empty() && raw.len() <= 4096 && !raw.contains(['\r', '\n']) =>
             {
                 js_trim(raw).to_owned()
             }

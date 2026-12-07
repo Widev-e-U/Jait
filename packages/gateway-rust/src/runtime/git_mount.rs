@@ -489,8 +489,7 @@ pub(super) fn pull_request_authority(
                             && !command.cwd.components().any(|c| {
                                 matches!(
                                     c,
-                                    std::path::Component::ParentDir
-                                        | std::path::Component::CurDir
+                                    std::path::Component::ParentDir | std::path::Component::CurDir
                                 )
                             })
                             && std::fs::symlink_metadata(&command.cwd)

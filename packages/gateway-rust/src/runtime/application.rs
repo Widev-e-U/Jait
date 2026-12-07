@@ -1189,7 +1189,9 @@ impl Application {
                 .map(|mut chat| {
                     chat.project_activity = Some(project_activity.clone());
                     chat.consent = Some(consent.clone());
-                    chat.consent_claim = consent_routes.as_ref().and_then(|routes| routes.claim.clone());
+                    chat.consent_claim = consent_routes
+                        .as_ref()
+                        .and_then(|routes| routes.claim.clone());
                     chat.completion = Some(super::chat_completion::completion_sink(
                         auth.worker(),
                         ws_hub.clone(),
@@ -1896,7 +1898,8 @@ impl Application {
             consent_decisions = Some(Arc::new(routes.clone()));
             router = router.merge(routes.router());
         }
-        let messenger_bridge = Arc::new(crate::services::messenger_bridge::MessengerBridge::default());
+        let messenger_bridge =
+            Arc::new(crate::services::messenger_bridge::MessengerBridge::default());
         let messenger = Arc::new(crate::routes::messenger::NativeMessengerService::new(
             state_dir.clone(),
             messenger_bridge.clone(),

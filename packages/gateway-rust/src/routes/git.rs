@@ -1927,13 +1927,7 @@ fn run_stacked_action(
             push_result = match remote {
                 Some(remote) => match git_exec(
                     cwd,
-                    &[
-                        "push",
-                        "--no-verify",
-                        "--force-with-lease",
-                        &remote,
-                        branch,
-                    ],
+                    &["push", "--no-verify", "--force-with-lease", &remote, branch],
                 ) {
                     Ok(_) => {
                         json!({ "status": "pushed", "branch": branch, "upstreamBranch": upstream })
@@ -2026,9 +2020,7 @@ fn bump_project_package_versions(cwd: &str) -> Result<Value, String> {
     if let Some(obj) = manifest.as_object_mut() {
         obj.insert("version".into(), Value::String(next.clone()));
     }
-    let formatted = serde_json::to_string_pretty(&manifest)
-        .map_err(|e| e.to_string())?
-        + "\n";
+    let formatted = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())? + "\n";
     std::fs::write(&pkg_path, formatted).map_err(|e| e.to_string())?;
     Ok(json!({
         "previousVersion": prev,
@@ -2062,9 +2054,7 @@ async fn finish_stacked_pr(
     let info = git_task(move || {
         let branch = current_branch(&cwd_owned);
         let remote = preferred_remote(&cwd_owned, branch.as_deref());
-        let url = remote
-            .as_deref()
-            .and_then(|r| remote_url(&cwd_owned, r));
+        let url = remote.as_deref().and_then(|r| remote_url(&cwd_owned, r));
         let resolved_base = base_owned
             .as_deref()
             .map(str::trim)
@@ -2096,10 +2086,7 @@ async fn finish_stacked_pr(
         return Ok(payload);
     };
     let resolved_base = info["baseBranch"].as_str().unwrap_or("main").to_owned();
-    let Some(target) = info["remoteUrl"]
-        .as_str()
-        .and_then(github_auth_repository)
-    else {
+    let Some(target) = info["remoteUrl"].as_str().and_then(github_auth_repository) else {
         return Ok(payload);
     };
     let token = stored_github_token(state, owner)
@@ -2112,8 +2099,7 @@ async fn finish_stacked_pr(
             )
         })?;
     let repo_target = target.target();
-    let session = execution::forge_auth_session(target, token)
-        .map_err(|e| (502, e.to_string()))?;
+    let session = execution::forge_auth_session(target, token).map_err(|e| (502, e.to_string()))?;
 
     state
         .authorize_network(
@@ -2195,13 +2181,7 @@ async fn finish_stacked_pr(
         "-".into(),
     ];
     let created_out = session
-        .gh(
-            "create-pr",
-            create_args,
-            Some(pr_body),
-            1024 * 1024,
-            cancel,
-        )
+        .gh("create-pr", create_args, Some(pr_body), 1024 * 1024, cancel)
         .await
         .map_err(|e| (502, e.to_string()))?;
     let pr_url = created_out

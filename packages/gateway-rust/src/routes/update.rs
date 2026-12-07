@@ -515,31 +515,29 @@ impl UpdateBackend for NativeUpdateBackend {
                 .take()
                 .ok_or_else(|| update_error("missing stderr"))?
                 .take(65537);
-            let restart_result =
-                tokio::time::timeout(std::time::Duration::from_secs(15), async {
-                    let (err, status) = tokio::join!(
-                        async {
-                            let mut buf = Vec::new();
-                            restart_err.read_to_end(&mut buf).await.map(|_| buf)
+            let restart_result = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+                let (err, status) = tokio::join!(
+                    async {
+                        let mut buf = Vec::new();
+                        restart_err.read_to_end(&mut buf).await.map(|_| buf)
+                    },
+                    restart_child.wait()
+                );
+                let (err, status) = (err.map_err(update_error)?, status.map_err(update_error)?);
+                if !status.success() {
+                    let detail = String::from_utf8_lossy(&err).trim().to_owned();
+                    return Err(UpdateError {
+                        detail: if detail.is_empty() {
+                            format!("systemctl restart exited with status {status}")
+                        } else {
+                            detail
                         },
-                        restart_child.wait()
-                    );
-                    let (err, status) =
-                        (err.map_err(update_error)?, status.map_err(update_error)?);
-                    if !status.success() {
-                        let detail = String::from_utf8_lossy(&err).trim().to_owned();
-                        return Err(UpdateError {
-                            detail: if detail.is_empty() {
-                                format!("systemctl restart exited with status {status}")
-                            } else {
-                                detail
-                            },
-                            code: status.code().map(|c| c.to_string()),
-                        });
-                    }
-                    Ok(())
-                })
-                .await;
+                        code: status.code().map(|c| c.to_string()),
+                    });
+                }
+                Ok(())
+            })
+            .await;
             match restart_result {
                 Ok(Ok(())) => Ok(new_version),
                 Ok(Err(error)) => Err(error),

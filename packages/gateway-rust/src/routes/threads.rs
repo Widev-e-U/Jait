@@ -1666,10 +1666,16 @@ async fn create_thread_pr(
         Err(response) => return *response,
     };
     if thread["completedAt"].is_null() {
-        return error_response(409, "Thread must be completed before creating a pull request.");
+        return error_response(
+            409,
+            "Thread must be completed before creating a pull request.",
+        );
     }
     if thread["kind"].as_str() == Some("delegation") {
-        return error_response(400, "Delegation threads do not support pull request creation.");
+        return error_response(
+            400,
+            "Delegation threads do not support pull request creation.",
+        );
     }
     let Some(cwd) = thread["workingDirectory"]
         .as_str()
@@ -1709,7 +1715,11 @@ async fn create_thread_pr(
 
     let mark_id = id.clone();
     if let Ok(Some(creating)) = run(&state, move |conn| {
-        let updated = update_thread(conn, &mark_id, &[("pr_state", SqlValue::Text("creating".into()))])?;
+        let updated = update_thread(
+            conn,
+            &mark_id,
+            &[("pr_state", SqlValue::Text("creating".into()))],
+        )?;
         add_activity(
             conn,
             &mark_id,
@@ -1799,7 +1809,11 @@ async fn create_thread_pr(
     let pr_url = result["pr"]["url"]
         .as_str()
         .filter(|s| !s.is_empty())
-        .or_else(|| result["push"]["createPrUrl"].as_str().filter(|s| !s.is_empty()))
+        .or_else(|| {
+            result["push"]["createPrUrl"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+        })
         .map(str::to_owned);
     let pr_status = result["pr"]["status"].as_str().unwrap_or("");
     let pr_state_val = if matches!(pr_status, "created" | "opened_existing") {
@@ -1841,7 +1855,10 @@ async fn create_thread_pr(
         }
         let updated = update_thread(conn, &save_id, &assignments)?;
         if let Some(url) = pr_url_copy {
-            let summary = if result_copy["pr"]["url"].as_str().is_some_and(|s| !s.is_empty()) {
+            let summary = if result_copy["pr"]["url"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
+            {
                 format!("Pull request created: {url}")
             } else {
                 format!("Open pull request: {url}")

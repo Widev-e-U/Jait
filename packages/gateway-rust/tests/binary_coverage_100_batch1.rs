@@ -401,10 +401,7 @@ done
 
     // 5. Delete accounts: enforces ownership, quiesces, cleans up home, and removes rows
     let unowned_delete = client
-        .delete(format!(
-            "{}/api/provider-accounts/{codex_id}",
-            gateway.base
-        ))
+        .delete(format!("{}/api/provider-accounts/{codex_id}", gateway.base))
         .bearer_auth(&other)
         .send()
         .await
@@ -419,7 +416,10 @@ done
             .await
             .unwrap();
         assert_eq!(deleted.status(), 200);
-        assert_eq!(deleted.json::<Value>().await.unwrap(), json!({ "ok": true }));
+        assert_eq!(
+            deleted.json::<Value>().await.unwrap(),
+            json!({ "ok": true })
+        );
     }
     let listed: Value = client
         .get(format!("{}/api/provider-accounts", gateway.base))
@@ -431,7 +431,13 @@ done
         .await
         .unwrap();
     assert_eq!(listed["accounts"], json!([]));
-    assert!(!gateway.state_dir.join("provider-accounts").join(&codex_id).exists());
+    assert!(
+        !gateway
+            .state_dir
+            .join("provider-accounts")
+            .join(&codex_id)
+            .exists()
+    );
     let _ = std::fs::remove_dir_all(&stub_dir);
 }
 
@@ -552,7 +558,12 @@ exec "{real_git}" "$@"
     run_git(&project_dir, &["init", "-q", "-b", "main"]);
     run_git(
         &project_dir,
-        &["remote", "add", "origin", "https://github.com/octo/repo.git"],
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/octo/repo.git",
+        ],
     );
     let proj_res = client
         .post(format!("{}/api/projects", gateway.base))
@@ -568,7 +579,9 @@ exec "{real_git}" "$@"
     let auth_base = gateway.base.clone();
     let auth_token = owner.clone();
     let approve_auth =
-        tokio::spawn(async move { approve_next_consent(&auth_client, &auth_base, &auth_token).await });
+        tokio::spawn(
+            async move { approve_next_consent(&auth_client, &auth_base, &auth_token).await },
+        );
     let gh_auth = client
         .post(format!("{}/api/git/gh-auth", gateway.base))
         .bearer_auth(&owner)
@@ -761,7 +774,10 @@ printf '%s|%s\n' "$*" "${{JAIT_STAGED_UPDATE_VERSION:-}}" > "{}"
     assert_eq!(body["message"], "Updated to 9.9.9. Restarting...");
 
     let recorded = std::fs::read_to_string(&receipt).unwrap();
-    assert_eq!(recorded.trim(), "restart --no-block jait-gateway-test|9.9.9");
+    assert_eq!(
+        recorded.trim(),
+        "restart --no-block jait-gateway-test|9.9.9"
+    );
 
     let _ = std::fs::remove_dir_all(&stub_dir);
 }

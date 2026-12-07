@@ -440,7 +440,12 @@ pub(crate) fn project_tools_with_terminals(
         turn_tools.push(turn_tool(definition, project_skill_proposals::NAME));
     }
     if let Some(allowed) = allowed_tools.filter(|allowed| !allowed.is_empty()) {
-        disabled_tools.extend(turn_tools.iter().filter(|tool| !allowed.contains(&tool.name)).map(|tool| tool.name.clone()));
+        disabled_tools.extend(
+            turn_tools
+                .iter()
+                .filter(|tool| !allowed.contains(&tool.name))
+                .map(|tool| tool.name.clone()),
+        );
     }
     turn_tools
         .retain(|tool| !crate::tools::tool_names::is_tool_disabled(&tool.name, &disabled_tools));

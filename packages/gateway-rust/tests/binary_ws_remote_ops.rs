@@ -14,9 +14,7 @@ use std::{
     time::Duration,
 };
 use tokio::net::TcpStream;
-use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message,
-};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 
 type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -97,7 +95,10 @@ async fn ws_connect(base: &str, token: Option<&str>) -> WsStream {
 }
 
 async fn ws_send(stream: &mut WsStream, value: Value) {
-    stream.send(Message::Text(value.to_string().into())).await.unwrap();
+    stream
+        .send(Message::Text(value.to_string().into()))
+        .await
+        .unwrap();
 }
 
 async fn ws_recv_json(stream: &mut WsStream) -> Value {
@@ -187,11 +188,13 @@ async fn ws_browser_snapshot_ui_command_and_architecture_render_result_through_t
         .timeout(Duration::from_secs(15))
         .build()
         .unwrap();
-    let (owner_token, _owner_id, foreign_token) =
-        register_owner_and_foreign(&http, &gw.base).await;
+    let (owner_token, _owner_id, foreign_token) = register_owner_and_foreign(&http, &gw.base).await;
 
     let mut owner_ws = ws_connect(&gw.base, Some(&owner_token)).await;
-    assert_eq!(ws_recv_json(&mut owner_ws).await["payload"]["authenticated"], true);
+    assert_eq!(
+        ws_recv_json(&mut owner_ws).await["payload"]["authenticated"],
+        true
+    );
     let mut foreign_ws = ws_connect(&gw.base, Some(&foreign_token)).await;
     assert_eq!(
         ws_recv_json(&mut foreign_ws).await["payload"]["authenticated"],
@@ -268,12 +271,14 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         .timeout(Duration::from_secs(15))
         .build()
         .unwrap();
-    let (owner_token, owner_id, foreign_token) =
-        register_owner_and_foreign(&http, &gw.base).await;
+    let (owner_token, owner_id, foreign_token) = register_owner_and_foreign(&http, &gw.base).await;
 
     // Pair `remote-node-1` owned by `owner`.
     let mut issuer = ws_connect(&gw.base, Some(&owner_token)).await;
-    assert_eq!(ws_recv_json(&mut issuer).await["payload"]["authenticated"], true);
+    assert_eq!(
+        ws_recv_json(&mut issuer).await["payload"]["authenticated"],
+        true
+    );
     ws_send(
         &mut issuer,
         json!({
@@ -351,7 +356,10 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
 
     // Connect owner browser WS and grant terminal, filesystem, and agent permissions.
     let mut owner_ws = ws_connect(&gw.base, Some(&owner_token)).await;
-    assert_eq!(ws_recv_json(&mut owner_ws).await["payload"]["authenticated"], true);
+    assert_eq!(
+        ws_recv_json(&mut owner_ws).await["payload"]["authenticated"],
+        true
+    );
     let mut foreign_ws = ws_connect(&gw.base, Some(&foreign_token)).await;
     assert_eq!(
         ws_recv_json(&mut foreign_ws).await["payload"]["authenticated"],
@@ -611,7 +619,11 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         assert!(
             !matches!(
                 kind,
-                "terminal.output" | "terminal.exit" | "tool.output" | "tool.result" | "session.event"
+                "terminal.output"
+                    | "terminal.exit"
+                    | "tool.output"
+                    | "tool.result"
+                    | "session.event"
             ),
             "private remote node frame leaked to foreign client: {frame}"
         );

@@ -16,8 +16,8 @@ pub mod architecture;
 
 pub mod agent_control;
 
-pub mod skills;
 mod skill_proposals;
+pub mod skills;
 
 pub mod security_assessments;
 

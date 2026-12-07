@@ -197,7 +197,8 @@ fn write_plugin(ext_dir: &Path, id: &str, entry_js: &str) {
 }
 
 #[tokio::test]
-async fn plugins_scan_and_enable_execute_pinned_plugin_code_and_enforce_collisions_through_the_binary() {
+async fn plugins_scan_and_enable_execute_pinned_plugin_code_and_enforce_collisions_through_the_binary()
+ {
     let gateway = Gateway::spawn("batch1b-plugins", None).await;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
@@ -409,7 +410,12 @@ esac
     run_git(&project_dir, &["config", "user.email", "test@example.com"]);
     run_git(
         &project_dir,
-        &["remote", "add", "origin", "https://github.com/octo/widget.git"],
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/octo/widget.git",
+        ],
     );
     std::fs::write(
         project_dir.join("package.json"),
@@ -493,7 +499,10 @@ esac
     let stacked_body: Value = stacked.json().await.unwrap();
     approve_pr.await.unwrap();
     assert_eq!(stacked_status, 200, "{stacked_body}");
-    assert_eq!(stacked_body["commit"]["status"], "created", "{stacked_body}");
+    assert_eq!(
+        stacked_body["commit"]["status"], "created",
+        "{stacked_body}"
+    );
     assert_eq!(stacked_body["push"]["status"], "pushed", "{stacked_body}");
     assert_eq!(stacked_body["pr"]["status"], "created", "{stacked_body}");
     assert_eq!(stacked_body["pr"]["number"], 77);
@@ -526,7 +535,10 @@ esac
     // Non-owner -> 404
     assert_eq!(
         client
-            .post(format!("{}/api/threads/{thread_id}/create-pr", gateway.base))
+            .post(format!(
+                "{}/api/threads/{thread_id}/create-pr",
+                gateway.base
+            ))
             .bearer_auth(&other)
             .json(&json!({}))
             .send()
@@ -539,7 +551,10 @@ esac
     // Not completed yet -> 409
     assert_eq!(
         client
-            .post(format!("{}/api/threads/{thread_id}/create-pr", gateway.base))
+            .post(format!(
+                "{}/api/threads/{thread_id}/create-pr",
+                gateway.base
+            ))
             .bearer_auth(&owner)
             .json(&json!({}))
             .send()
@@ -562,7 +577,10 @@ esac
     }
 
     let thread_pr = client
-        .post(format!("{}/api/threads/{thread_id}/create-pr", gateway.base))
+        .post(format!(
+            "{}/api/threads/{thread_id}/create-pr",
+            gateway.base
+        ))
         .bearer_auth(&owner)
         .json(&json!({ "baseBranch": "main" }))
         .send()

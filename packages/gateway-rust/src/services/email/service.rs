@@ -525,8 +525,9 @@ impl EmailService {
     ) -> Result<EmailAccount, Error> {
         let _permit = self.operation_permit()?;
         let config = super::connection::connect_mailbox(input)?;
-        let client = ImapMailboxClient::new(config.clone(), self.host.clone(), self.resolver.clone())?
-            .with_loopback_test_host(self.loopback_test_host.clone());
+        let client =
+            ImapMailboxClient::new(config.clone(), self.host.clone(), self.resolver.clone())?
+                .with_loopback_test_host(self.loopback_test_host.clone());
         client.verify().await.map_err(|_| {
             fail("Connection failed. Check server names, TLS, username and app password.")
         })?;

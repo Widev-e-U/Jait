@@ -2692,8 +2692,10 @@ async fn session_approve(
                 return validation("approved must be a boolean");
             };
             let reason = (!approved).then(|| "User rejected".to_owned());
-            match tokio::task::spawn_blocking(move || claim(&user.id, &pending_id, approved, reason))
-                .await
+            match tokio::task::spawn_blocking(move || {
+                claim(&user.id, &pending_id, approved, reason)
+            })
+            .await
             {
                 Ok(Ok(true)) => return response(200, json!({"ok":true})),
                 Ok(Ok(false)) => {}

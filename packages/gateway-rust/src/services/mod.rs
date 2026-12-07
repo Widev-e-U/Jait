@@ -7,8 +7,8 @@ pub mod sessions;
 pub mod audit;
 pub mod disk_space_watchdog;
 
-pub mod projects;
 pub mod project_skill_proposals;
+pub mod projects;
 
 pub mod meeting_jobs;
 pub mod meeting_recordings;

@@ -625,7 +625,9 @@ async fn start_tls_imap_server(
                         )
                         .into_bytes();
                         out.extend_from_slice(full_bytes);
-                        out.extend_from_slice(format!(")\r\n{tag} OK FETCH completed\r\n").as_bytes());
+                        out.extend_from_slice(
+                            format!(")\r\n{tag} OK FETCH completed\r\n").as_bytes(),
+                        );
                         out
                     } else if upper.contains("FETCH ") {
                         let mut out = format!(
@@ -635,7 +637,9 @@ async fn start_tls_imap_server(
                         )
                         .into_bytes();
                         out.extend_from_slice(header_bytes);
-                        out.extend_from_slice(format!(")\r\n{tag} OK FETCH completed\r\n").as_bytes());
+                        out.extend_from_slice(
+                            format!(")\r\n{tag} OK FETCH completed\r\n").as_bytes(),
+                        );
                         out
                     } else if upper.starts_with("UID STORE ") || upper.starts_with("UID MOVE ") {
                         format!("{tag} OK done\r\n").into_bytes()
@@ -713,7 +717,11 @@ async fn start_tls_smtp_server(
                     let upper = trimmed.to_ascii_uppercase();
                     if expect_auth {
                         expect_auth = false;
-                        if writer.write_all(b"235 2.7.0 Authentication successful\r\n").await.is_err() {
+                        if writer
+                            .write_all(b"235 2.7.0 Authentication successful\r\n")
+                            .await
+                            .is_err()
+                        {
                             break;
                         }
                     } else if upper.starts_with("EHLO ") {
@@ -735,7 +743,11 @@ async fn start_tls_smtp_server(
                         }
                     } else if upper == "DATA" {
                         in_data = true;
-                        if writer.write_all(b"354 End data with <CR><LF>.<CR><LF>\r\n").await.is_err() {
+                        if writer
+                            .write_all(b"354 End data with <CR><LF>.<CR><LF>\r\n")
+                            .await
+                            .is_err()
+                        {
                             break;
                         }
                     } else if upper == "QUIT" {
@@ -809,7 +821,10 @@ async fn email_imap_smtp_mailbox_routes_work_through_the_binary() {
 
     // 2. GET /api/email/folders — real IMAP LIST response; other user denied.
     let res = http
-        .get(format!("{}/api/email/folders?accountId={account_id}", gw.base))
+        .get(format!(
+            "{}/api/email/folders?accountId={account_id}",
+            gw.base
+        ))
         .bearer_auth(&other_token)
         .send()
         .await
@@ -817,7 +832,10 @@ async fn email_imap_smtp_mailbox_routes_work_through_the_binary() {
     assert_eq!(res.status().as_u16(), 400);
 
     let res = http
-        .get(format!("{}/api/email/folders?accountId={account_id}", gw.base))
+        .get(format!(
+            "{}/api/email/folders?accountId={account_id}",
+            gw.base
+        ))
         .bearer_auth(&owner_token)
         .send()
         .await
@@ -888,11 +906,13 @@ async fn email_imap_smtp_mailbox_routes_work_through_the_binary() {
     {
         let cmds = log.imap_commands.lock().unwrap();
         assert!(
-            cmds.iter().any(|c| c.contains("UID STORE 42 +FLAGS.SILENT (\\Flagged)")),
+            cmds.iter()
+                .any(|c| c.contains("UID STORE 42 +FLAGS.SILENT (\\Flagged)")),
             "expected flag add in {cmds:?}"
         );
         assert!(
-            cmds.iter().any(|c| c.contains("UID STORE 42 +FLAGS.SILENT (\\Seen)")),
+            cmds.iter()
+                .any(|c| c.contains("UID STORE 42 +FLAGS.SILENT (\\Seen)")),
             "expected read mark in {cmds:?}"
         );
     }
@@ -938,7 +958,10 @@ async fn email_imap_smtp_mailbox_routes_work_through_the_binary() {
 
     // 7. POST /api/email/messages/:id/delete — real IMAP UID MOVE to Trash.
     let res = http
-        .post(format!("{}/api/email/messages/{message_id}/delete", gw.base))
+        .post(format!(
+            "{}/api/email/messages/{message_id}/delete",
+            gw.base
+        ))
         .bearer_auth(&owner_token)
         .json(&json!({ "accountId": account_id }))
         .send()
