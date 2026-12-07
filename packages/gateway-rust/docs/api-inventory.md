@@ -7,35 +7,34 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 470,
-  "native-tested": 440,
+  "native-tested": 452,
   "missing": 18,
-  "mounted-fail-closed": 12,
-  "nativeRouteReferencePct": 93.6,
-  "nativeTested": 610,
+  "nativeRouteReferencePct": 96.2,
+  "nativeTested": 627,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 93.42,
+  "nativeTestedPct": 96.02,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
   "wsOutboundCandidates": 97,
-  "wsWithoutDirectionalRustReference": 16,
+  "wsWithoutDirectionalRustReference": 11,
   "clientPathCandidates": 271,
   "clientOnlyRoutes": 0,
-  "rustOnlyRoutes": 18,
+  "rustOnlyRoutes": 21,
   "clientRequestCalls": 408,
   "clientNonLiteralRequestCalls": 89,
   "clientReviewedRequestSites": 74,
   "backgroundServices": 34,
   "backgroundServicesMissing": 5,
   "httpRustStatus": {
-    "native-tested": 440,
+    "native-tested": 452,
     "native-untested": 0,
-    "missing": 30
+    "missing": 18
   },
   "wsRustStatus": {
-    "native-tested": 141,
+    "native-tested": 146,
     "native-untested": 0,
-    "missing": 8
+    "missing": 3
   },
   "serviceRustStatus": {
     "native-tested": 29,
@@ -70,7 +69,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | DELETE | `/api/persona-agents/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | DELETE | `/api/plans/:id` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
 | DELETE | `/api/plugins/:id` | native-tested | native-tested | `tests/binary_misc_routes.rs::plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary`, `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary` | routes/plugins.ts |
-| DELETE | `/api/preview/devtools/:grantId` | missing | mounted-fail-closed |  | routes/browser-devtools.ts |
+| DELETE | `/api/preview/devtools/:grantId` | native-tested | native-tested | `tests/binary_coverage_100_batch3.rs::live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary` | routes/browser-devtools.ts |
 | DELETE | `/api/projects/:id` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/projects.ts |
 | DELETE | `/api/projects/:id/members/:userId` | native-tested | native-tested | `tests/binary_project_membership.rs::project_membership_is_owner_managed_and_revocable` | routes/projects.ts |
 | DELETE | `/api/projects/archived` | native-tested | native-tested | `tests/binary_project_repository_assignment.rs::permanent_archive_deletion_is_atomic_and_owner_scoped` | routes/projects.ts |
@@ -135,7 +134,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/jobs/:id/runs` | native-tested | native-tested | `tests/binary_jobs_routes.rs::jobs_routes_through_the_binary` | routes/jobs.ts |
 | GET | `/api/jobs/:id/runs/:runId` | native-tested | native-tested | `tests/binary_coverage_90.rs::job_single_run_and_session_change_routes_work_through_the_binary` | routes/jobs.ts |
 | GET | `/api/jobs/providers/available` | native-tested | native-tested | `tests/binary_jobs_routes.rs::jobs_routes_through_the_binary` | routes/jobs.ts |
-| GET | `/api/live-view/:port/focus` | missing | mounted-fail-closed |  | server.ts |
+| GET | `/api/live-view/:port/focus` | native-tested | native-tested | `tests/binary_coverage_100_batch3.rs::live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary` | server.ts |
 | GET | `/api/maintenance/runs` | native-tested | native-tested | `tests/binary_misc_routes.rs::maintenance_reads_persisted_runs_with_node_filter_and_limit` | routes/maintenance.ts |
 | GET | `/api/maintenance/runs/:id` | native-tested | native-tested | `tests/binary_misc_routes.rs::maintenance_reads_persisted_runs_with_node_filter_and_limit` | routes/maintenance.ts |
 | GET | `/api/meeting-recordings/jobs` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary` | routes/meeting-recordings.ts |
@@ -167,9 +166,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/plugins` | native-tested | native-tested | `tests/binary_misc_routes.rs::plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary`, `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary` | routes/plugins.ts |
 | GET | `/api/plugins/:id` | native-tested | native-tested | `tests/binary_misc_routes.rs::plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary`, `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary` | routes/plugins.ts |
 | GET | `/api/plugins/:id/config` | native-tested | native-tested | `tests/binary_misc_routes.rs::plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary`, `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary` | routes/plugins.ts |
-| GET | `/api/preview/inspect/:sessionId` | missing | mounted-fail-closed |  | routes/preview.ts |
+| GET | `/api/preview/inspect/:sessionId` | native-tested | native-tested | `tests/binary_coverage_100_batch3.rs::preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary` | routes/preview.ts |
 | GET | `/api/preview/logs/:sessionId` | native-tested | native-tested | `tests/binary_session_routes.rs::preview_lifecycle_and_dev_proxy_work_through_the_binary`, `tests/binary_session_routes.rs::preview_reads_are_owner_scoped_through_the_binary` | routes/preview.ts |
-| GET | `/api/preview/screenshot/:sessionId` | missing | mounted-fail-closed |  | routes/preview.ts |
+| GET | `/api/preview/screenshot/:sessionId` | native-tested | native-tested | `tests/binary_coverage_100_batch3.rs::preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary` | routes/preview.ts |
 | GET | `/api/preview/session/:sessionId` | native-tested | native-tested | `tests/binary_session_routes.rs::preview_lifecycle_and_dev_proxy_work_through_the_binary`, `tests/binary_session_routes.rs::preview_reads_are_owner_scoped_through_the_binary` | routes/preview.ts |
 | GET | `/api/project/backup` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary` | routes/project.ts |
 | GET | `/api/project/download` | native-tested | native-tested | `tests/binary_project_files.rs::project_files_are_confined_and_owned_through_the_binary` | routes/project.ts |
@@ -261,10 +260,10 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/health` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/health.ts |
 | GET | `/mcp` | native-tested | native-tested | `tests/binary_misc_routes.rs::mcp_event_streams_route_requests_only_to_the_open_owner_connection` | routes/mcp-server.ts |
 | GET | `/mcp/sse` | native-tested | native-tested | `tests/binary_misc_routes.rs::mcp_event_streams_route_requests_only_to_the_open_owner_connection` | routes/mcp-server.ts |
-| GET | `/preview/:previewToken/devtools/:grantId/*` | missing | mounted-fail-closed |  | routes/browser-devtools.ts |
+| GET | `/preview/:previewToken/devtools/:grantId/*` | native-tested | native-tested | `tests/binary_coverage_100_batch3.rs::live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary` | routes/browser-devtools.ts |
 | GET | `/preview/:previewToken/file/:encodedPath` | native-tested | native-tested | `tests/preview_file_mounts.rs::dev_file_and_preview_file_are_scoped_to_owned_projects` | server.ts |
 | GET | `/preview/:previewToken/file/:encodedPath/*` | native-tested | native-tested | `tests/preview_file_mounts.rs::dev_file_and_preview_file_are_scoped_to_owned_projects` | server.ts |
-| GET | `/preview/:previewToken/live/:port/focus` | missing | mounted-fail-closed |  | server.ts |
+| GET | `/preview/:previewToken/live/:port/focus` | native-tested | native-tested | `tests/binary_coverage_100_batch3.rs::live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary` | server.ts |
 | PATCH | `/api/assistants/profiles/:id` | native-tested | native-tested | `tests/binary_assistant_profiles.rs::assistant_profiles_are_persistent_and_owner_scoped`, `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/assistant-profiles.ts |
 | PATCH | `/api/auth/settings` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | PATCH | `/api/auth/settings/tools` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
@@ -351,7 +350,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/github/apps/webhook` | native-tested | native-tested | `tests/binary_agent_github_apps.rs::agent_github_app_routes_and_intake_work_through_the_binary` | routes/agent-github-apps.ts |
 | POST | `/api/jobs` | native-tested | native-tested | `tests/binary_jobs_routes.rs::jobs_routes_through_the_binary` | routes/jobs.ts |
 | POST | `/api/jobs/:id/trigger` | native-tested | native-tested | `tests/binary_jobs_routes.rs::jobs_routes_through_the_binary` | routes/jobs.ts |
-| POST | `/api/maintenance/run` | missing | mounted-fail-closed |  | routes/maintenance.ts |
+| POST | `/api/maintenance/run` | native-tested | native-tested | `tests/binary_misc_routes.rs::maintenance_run_executes_checks_persists_runs_and_creates_proposed_fix_plan` | routes/maintenance.ts |
 | POST | `/api/meeting-recordings/jobs` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary` | routes/meeting-recordings.ts |
 | POST | `/api/meeting-recordings/jobs/:id/retry` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary` | routes/meeting-recordings.ts |
 | POST | `/api/meeting-recordings/jobs/:id/save` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary` | routes/meeting-recordings.ts |
@@ -391,11 +390,11 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/plugins/:id/enable` | native-tested | native-tested | `tests/binary_coverage_100_batch1b.rs::plugins_scan_and_enable_execute_pinned_plugin_code_and_enforce_collisions_through_the_binary` | routes/plugins.ts |
 | POST | `/api/plugins/scan` | native-tested | native-tested | `tests/binary_coverage_100_batch1b.rs::plugins_scan_and_enable_execute_pinned_plugin_code_and_enforce_collisions_through_the_binary` | routes/plugins.ts |
 | POST | `/api/preview/access` | native-tested | native-tested | `tests/binary_session_routes.rs::preview_lifecycle_and_dev_proxy_work_through_the_binary` | server.ts |
-| POST | `/api/preview/devtools` | missing | mounted-fail-closed |  | routes/browser-devtools.ts |
-| POST | `/api/preview/history` | missing | mounted-fail-closed |  | routes/preview.ts |
-| POST | `/api/preview/navigate` | missing | mounted-fail-closed |  | routes/preview.ts |
-| POST | `/api/preview/reload` | missing | mounted-fail-closed |  | routes/preview.ts |
-| POST | `/api/preview/reopen` | missing | mounted-fail-closed |  | routes/preview.ts |
+| POST | `/api/preview/devtools` | native-tested | native-tested | `tests/binary_coverage_100_batch3.rs::live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary` | routes/browser-devtools.ts |
+| POST | `/api/preview/history` | native-tested | native-tested | `tests/binary_coverage_100_batch3.rs::preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary` | routes/preview.ts |
+| POST | `/api/preview/navigate` | native-tested | native-tested | `tests/binary_coverage_100_batch3.rs::preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary` | routes/preview.ts |
+| POST | `/api/preview/reload` | native-tested | native-tested | `tests/binary_coverage_100_batch3.rs::preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary` | routes/preview.ts |
+| POST | `/api/preview/reopen` | native-tested | native-tested | `tests/binary_coverage_100_batch3.rs::preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary` | routes/preview.ts |
 | POST | `/api/preview/restart` | native-tested | native-tested | `tests/binary_session_routes.rs::preview_lifecycle_and_dev_proxy_work_through_the_binary` | routes/preview.ts |
 | POST | `/api/preview/share` | native-tested | native-tested | `tests/binary_session_routes.rs::preview_lifecycle_and_dev_proxy_work_through_the_binary` | routes/preview.ts |
 | POST | `/api/preview/start` | native-tested | native-tested | `tests/binary_session_routes.rs::preview_lifecycle_and_dev_proxy_work_through_the_binary` | routes/preview.ts |
@@ -950,9 +949,9 @@ The Node upgrade listeners and path selectors are reviewed in tooling/ws-upgrade
 | `/` | hub | native-tested | `tests/binary_ws_messages.rs::root_websocket_shares_the_web_port_and_enforces_request_origin` | ws.ts | web and desktop production URL (apps/web/src/lib/gateway-url.ts) |
 | `/ws` | hub | native-tested | `tests/binary_ws_messages.rs::subscribe_hydrates_only_owned_session_and_project_state` | ws.ts | Vite proxy and configured API client URL (apps/web/src/lib/gateway-url.ts, packages/api-client/src/client.ts) |
 | `/ws/voice-assistant` | voice assistant JSON | native-tested | `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings` | index.ts | apps/web/src/hooks/useVoiceAssistant.ts |
-| `/api/live-view/:port/websockify` | opaque RFB relay | missing |  | server.ts | noVNC iframe (apps/web/src/components/remote/no-vnc-session-view.tsx) |
-| `/preview/:previewToken/live/:port/websockify` | opaque RFB relay | missing |  | server.ts | noVNC iframe with signed path from POST /api/preview/access (server.ts) |
-| `/preview/:previewToken/devtools/:grantId/socket` | opaque CDP relay | missing |  | routes/browser-devtools.ts | DevTools iframe initialized from POST /api/preview/devtools (apps/web/src/components/remote/browser-tools-panel.tsx) |
+| `/api/live-view/:port/websockify` | opaque RFB relay | native-tested | `tests/binary_coverage_100_batch3.rs::live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary` | server.ts | noVNC iframe (apps/web/src/components/remote/no-vnc-session-view.tsx) |
+| `/preview/:previewToken/live/:port/websockify` | opaque RFB relay | native-tested | `tests/binary_coverage_100_batch3.rs::live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary` | server.ts | noVNC iframe with signed path from POST /api/preview/access (server.ts) |
+| `/preview/:previewToken/devtools/:grantId/socket` | opaque CDP relay | native-tested | `tests/binary_coverage_100_batch3.rs::live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary` | routes/browser-devtools.ts | DevTools iframe initialized from POST /api/preview/devtools (apps/web/src/components/remote/browser-tools-panel.tsx) |
 
 ## WS message candidates (heuristic)
 
@@ -1010,8 +1009,8 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `audio` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
 - server-to-client-candidate: `audio.done` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
 - server-to-client-candidate: `audio.interrupt` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
-- server-to-client-candidate: `browser.intervention` — missing — no binary test — clientOnly
-- server-to-client-candidate: `browser.session` — missing — no binary test — clientOnly
+- server-to-client-candidate: `browser.intervention` — native-tested — `tests/binary_coverage_100_batch3.rs::preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary` — clientOnly
+- server-to-client-candidate: `browser.session` — native-tested — `tests/binary_coverage_100_batch3.rs::preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary` — clientOnly
 - server-to-client-candidate: `browser.updated` — native-tested — `tests/binary_ws_remote_ops.rs::ws_browser_snapshot_ui_command_and_architecture_render_result_through_the_binary`
 - server-to-client-candidate: `chat.archived` — native-tested — `tests/binary_ws_messages.rs::chat_lifecycle_events_are_ordered_and_owner_scoped_through_the_binary`
 - server-to-client-candidate: `chat.created` — native-tested — `tests/binary_project_repository_assignment.rs::project_created_events_follow_commit_and_are_owner_scoped`

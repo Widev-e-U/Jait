@@ -1678,15 +1678,32 @@ async fn maintenance_reads_persisted_runs_with_node_filter_and_limit() {
     assert_eq!(run["run"]["output"], "stored output");
 }
 
+#[cfg(unix)]
 #[tokio::test]
-async fn maintenance_existing_repository_fails_closed_without_shell_consent() {
-    let gateway = Gateway::start();
+async fn maintenance_run_executes_checks_persists_runs_and_creates_proposed_fix_plan() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/binary-misc-routes-tests")
+        .join(format!("maint-bin-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&bin_root).unwrap();
+    let bin_root = bin_root.canonicalize().unwrap();
+    let bun_path = bin_root.join("bun");
+    std::fs::write(
+        &bun_path,
+        "#!/bin/sh\nset -eu\n[ -z \"${JWT_SECRET:-}\" ] || exit 8\n[ \"${CI:-}\" = true ] || exit 9\n[ \"${FORCE_COLOR:-}\" = 0 ] || exit 10\nif [ \"$1\" = run ] && [ \"$2\" = test ] && [ -f ./fail-tests ]; then\n  echo \"test suite failed\" >&2\n  exit 1\nfi\necho \"ok $*\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&bun_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let path_str = format!("{}:/usr/bin:/bin", bin_root.display());
+    let gateway = Gateway::start_with_env(|_| None, &[("PATH", path_str.as_str())]);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .build()
         .unwrap();
     let url = |path: &str| format!("{}{path}", gateway.base);
-    let registered: Value = client
+    let owner: Value = client
         .post(url("/api/auth/register"))
         .json(&json!({"username":"owner", "password":"owner-pass-123"}))
         .send()
@@ -1695,35 +1712,135 @@ async fn maintenance_existing_repository_fails_closed_without_shell_consent() {
         .json()
         .await
         .unwrap();
-    let token = registered["access_token"].as_str().unwrap();
+    let owner_token = owner["access_token"].as_str().unwrap().to_owned();
+    let owner_id = owner["user"]["id"].as_str().unwrap().to_owned();
+    let invite: Value = client
+        .post(url("/api/auth/invitations"))
+        .bearer_auth(&owner_token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let other: Value = client
+        .post(url("/api/auth/register"))
+        .json(&json!({
+            "username": "other",
+            "password": "other-pass-123",
+            "invitation": invite["invitation"],
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let other_token = other["access_token"].as_str().unwrap().to_owned();
+
+    let repo_dir = gateway.directory.join("repo-a");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    let repo_dir = repo_dir.canonicalize().unwrap();
     let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
     db.execute(
-        "INSERT INTO automation_repositories(id,name,local_path,created_at,updated_at) VALUES('repo-a','test repo',?1,'2026-01-01','2026-01-01')",
-        [gateway.directory.to_str().unwrap()],
-    ).unwrap();
+        "INSERT INTO automation_repositories(id,user_id,name,local_path,created_at,updated_at) VALUES('repo-a',?1,'test repo',?2,'2026-01-01','2026-01-01')",
+        rusqlite::params![&owner_id, repo_dir.to_str().unwrap()],
+    )
+    .unwrap();
     drop(db);
 
-    let response = client
+    // Foreign user cannot trigger maintenance on another user's repository.
+    let forbidden = client
         .post(url("/api/maintenance/run"))
-        .bearer_auth(token)
+        .bearer_auth(&other_token)
         .json(&json!({"repoId":"repo-a"}))
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 500);
-    let body: Value = response.json().await.unwrap();
+    assert_eq!(forbidden.status(), 500);
     assert_eq!(
-        body["error"],
-        "Maintenance checks require shell consent, which is not available in the Rust gateway yet"
+        forbidden.json::<Value>().await.unwrap(),
+        json!({"error":"Repository not found: repo-a"})
     );
 
-    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
-    let count: i64 = db
-        .query_row("SELECT COUNT(*) FROM scheduled_job_runs", [], |row| {
-            row.get(0)
-        })
+    let mut ws = WsClient::connect(&gateway.base, &owner_token).await;
+
+    // 1. Passing maintenance run persists completed run and broadcasts plan.created summary.
+    let pass_resp = client
+        .post(url("/api/maintenance/run"))
+        .bearer_auth(&owner_token)
+        .json(&json!({"repoId":"repo-a"}))
+        .send()
+        .await
         .unwrap();
-    assert_eq!(count, 0, "refused execution must not create a run");
+    assert_eq!(pass_resp.status(), 200);
+    let pass_body: Value = pass_resp.json().await.unwrap();
+    assert_eq!(pass_body["message"], "All checks passed", "{pass_body}");
+    assert_eq!(pass_body["run"]["allPassed"], true, "{pass_body}");
+    assert_eq!(pass_body["run"]["checks"].as_array().unwrap().len(), 3);
+    assert!(pass_body["run"]["planId"].is_null(), "{pass_body}");
+    let pass_run_id = pass_body["run"]["id"].as_str().unwrap().to_owned();
+
+    let ws_pass = ws
+        .until("plan.created", Duration::from_secs(5))
+        .await
+        .expect("maintenance plan.created broadcast");
+    assert_eq!(ws_pass["payload"]["maintenance"], true);
+    assert_eq!(ws_pass["payload"]["run"]["id"], pass_run_id);
+    assert_eq!(ws_pass["payload"]["run"]["allPassed"], true);
+
+    let stored_pass: Value = client
+        .get(url(&format!("/api/maintenance/runs/{pass_run_id}")))
+        .bearer_auth(&owner_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(stored_pass["run"]["status"], "completed");
+
+    // 2. Failing test check persists failed run and creates a proposed fix plan.
+    std::fs::write(repo_dir.join("fail-tests"), "1").unwrap();
+    let fail_resp = client
+        .post(url("/api/maintenance/run"))
+        .bearer_auth(&owner_token)
+        .json(&json!({"repoId":"repo-a"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(fail_resp.status(), 200);
+    let fail_body: Value = fail_resp.json().await.unwrap();
+    assert_eq!(fail_body["run"]["allPassed"], false, "{fail_body}");
+    assert_eq!(
+        fail_body["message"], "1 check(s) failed — review the plan",
+        "{fail_body}"
+    );
+    let plan_id = fail_body["run"]["planId"].as_str().unwrap().to_owned();
+    assert!(!plan_id.is_empty());
+
+    let ws_fail = ws
+        .until("plan.created", Duration::from_secs(5))
+        .await
+        .expect("failed maintenance plan.created broadcast");
+    assert_eq!(ws_fail["payload"]["maintenance"], true);
+    assert_eq!(ws_fail["payload"]["run"]["planId"], plan_id);
+
+    let plan_resp = client
+        .get(url(&format!("/api/plans/{plan_id}")))
+        .bearer_auth(&owner_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(plan_resp.status(), 200);
+    let plan_body: Value = plan_resp.json().await.unwrap();
+    let tasks = plan_body["plan"]["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0]["title"], "Fix Tests failures");
+    assert_eq!(tasks[0]["status"], "proposed");
+
+    let _ = std::fs::remove_dir_all(bin_root);
 }
 
 #[tokio::test]

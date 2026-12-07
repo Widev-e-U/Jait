@@ -277,21 +277,12 @@ for (const route of gatewayRoutes(nodeSources)) {
 const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/terminals.rs', 'routes/projects.rs', 'routes/project.rs', 'routes/chat.rs', 'routes/store.rs', 'routes/threads.rs', 'routes/reminders.rs', 'routes/filesystem.rs', 'routes/secrets.rs', 'routes/git.rs', 'routes/plans.rs', 'routes/plan_runs.rs', 'routes/meeting_recordings.rs', 'routes/repo_proposals.rs', 'routes/repositories.rs', 'routes/assistant_profiles.rs', 'routes/architecture.rs', 'routes/user_questions.rs', 'routes/code_graph.rs', 'routes/update.rs', 'routes/environment.rs', 'routes/calendar.rs', 'routes/voice.rs', 'routes/skills.rs', 'routes/consent.rs', 'routes/providers.rs', 'routes/pull_requests.rs', 'routes/jobs.rs', 'routes/maintenance.rs', 'routes/trust.rs', 'routes/network.rs', 'routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/hooks.rs', 'routes/email.rs', 'routes/agent_github_apps.rs', 'routes/agent_control.rs', 'routes/preview.rs', 'routes/mobile.rs', 'routes/security_assessments.rs', 'routes/security_workbench.rs', 'routes/mcp_server.rs', 'routes/browser_devtools.rs', 'routes/node_credentials.rs', 'routes/preview_file.rs', 'routes/browser_screenshot.rs', 'routes/preview_proxy.rs', 'runtime/tools_mount.rs', 'runtime/application.rs', 'runtime/team_chat_mount.rs']);
 // Mounted, but the production host behind them refuses the effect (no connector, loader, device or backend
 // yet). They are served and are NOT counted native.
-const FAIL_CLOSED = new Set(['routes/browser_devtools.rs']);
+const FAIL_CLOSED = new Set([]);
 // Screen-share capture and record return placeholder metadata in both gateways.
 // The live TypeScript responses come from packages/screen-share/src/service.ts.
 // The matching composed test covers the HTTP responses. The service has no media side effects.
 // Individual routes inside an otherwise native file whose effect the production authority refuses.
-const FAIL_CLOSED_ROUTES = new Set([
-  // Preview process lifecycle and dev-proxy forwarding are native; browser and live-view routes
-  // remain fail-closed until a native browser host is mounted.
-  'GET /api/preview/screenshot/{}', 'GET /api/preview/inspect/{}',
-  'POST /api/preview/navigate', 'POST /api/preview/reopen',
-  'POST /api/preview/history', 'POST /api/preview/reload',
-  'GET /api/live-view/{}/focus', 'GET /preview/{}/live/{}/focus',
-  // The production maintenance authority (ReadOnlyAuthority) refuses every repository, so no run starts.
-  'POST /api/maintenance/run',
-]);
+const FAIL_CLOSED_ROUTES = new Set([]);
 // Mounted endpoints with a working subset and missing production collaborators. An empty
 // success is not evidence that the omitted backend has no data. Keys use normalized paths.
 const INCOMPLETE_ROUTES = new Set([]);
@@ -451,6 +442,16 @@ if (/application\.mount_websocket\(\s*WsHubConfig::default\(\)/.test(rustMain)
     && voiceHost.includes('pub const VOICE_ASSISTANT_PATH: &str = "/ws/voice-assistant";')
     && /\.route\(\s*crate::runtime::voice_assistant_ws::VOICE_ASSISTANT_PATH,\s*any\(upgrade_voice_assistant\),?\s*\)/.test(rustTransport)) {
     wsUpgradeMounts.set('/ws/voice-assistant', 'main.rs, runtime/application.rs, runtime/ws_transport.rs, runtime/voice_assistant_ws.rs');
+  }
+  if (/self\.gateway\s*\.mount_router\(\s*transport\.live_view_router\(self\.auth\.clone\(\),\s*self\.live_view_ports\.clone\(\)\),?\s*\)/.test(application)
+    && rustTransport.includes('"/api/live-view/{port}/websockify"')
+    && rustTransport.includes('"/preview/{token}/live/{port}/websockify"')) {
+    wsUpgradeMounts.set('/api/live-view/:port/websockify', 'main.rs, runtime/application.rs, runtime/ws_transport.rs');
+    wsUpgradeMounts.set('/preview/:previewToken/live/:port/websockify', 'main.rs, runtime/application.rs, runtime/ws_transport.rs');
+  }
+  if (/self\.gateway\s*\.mount_router\(transport\.devtools_socket_router\(self\.devtools\.clone\(\)\)\)/.test(application)
+    && rustTransport.includes('"/preview/{preview_token}/devtools/{grant_id}/socket"')) {
+    wsUpgradeMounts.set('/preview/:previewToken/devtools/:grantId/socket', 'main.rs, runtime/application.rs, runtime/ws_transport.rs, routes/browser_devtools.rs');
   }
 }
 const wsUpgrades = websocketUpgrades(nodeSources, wsUpgradeMounts);

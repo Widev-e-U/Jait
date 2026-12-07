@@ -175,6 +175,244 @@ impl WsTransport {
             )
             .with_state((self.clone(), host))
     }
+
+    /// Opaque RFB WebSocket relay for `/api/live-view/{port}/websockify` and
+    /// `/preview/{preview_token}/live/{port}/websockify`.
+    pub(crate) fn live_view_router(
+        &self,
+        auth: crate::routes::auth::AuthState,
+        live_ports: crate::routes::preview_proxy::PreviewPortRegistry,
+    ) -> Router {
+        Router::new()
+            .route(
+                "/api/live-view/{port}/websockify",
+                any(upgrade_live_view_dev),
+            )
+            .route(
+                "/preview/{token}/live/{port}/websockify",
+                any(upgrade_live_view_token),
+            )
+            .with_state((self.clone(), auth, live_ports))
+    }
+
+    /// Opaque CDP WebSocket relay for `/preview/{preview_token}/devtools/{grant_id}/socket`.
+    pub(crate) fn devtools_socket_router(
+        &self,
+        devtools: crate::routes::browser_devtools::BrowserDevToolsState,
+    ) -> Router {
+        Router::new()
+            .route(
+                "/preview/{preview_token}/devtools/{grant_id}/socket",
+                any(upgrade_devtools_socket),
+            )
+            .with_state((self.clone(), devtools))
+    }
+}
+
+async fn authenticate_ws_user(
+    auth: &crate::routes::auth::AuthState,
+    headers: &axum::http::HeaderMap,
+    query: Option<String>,
+) -> Option<String> {
+    if let Ok(user) = crate::routes::auth::require_user(auth, headers).await {
+        return Some(user.id);
+    }
+    let query = query?;
+    let token = url::form_urlencoded::parse(query.as_bytes())
+        .find(|(k, _)| k == "token")
+        .map(|(_, v)| v.into_owned())
+        .filter(|v| !v.is_empty())?;
+    let secret = auth.signing_secret();
+    let (claims_user, _) = crate::security::http_auth::verify_auth_token_claims_at(
+        &token,
+        &secret,
+        crate::security::http_auth::current_timestamp(),
+    )?;
+    let uid = claims_user.id.clone();
+    match auth
+        .with_database(move |db| {
+            Ok(crate::services::users::UserService::new(db)
+                .find_by_id(&uid)?
+                .is_some())
+        })
+        .await
+    {
+        Ok(true) => Some(claims_user.id),
+        _ => None,
+    }
+}
+
+async fn upgrade_live_view_dev(
+    State((transport, auth, live_ports)): State<(
+        WsTransport,
+        crate::routes::auth::AuthState,
+        crate::routes::preview_proxy::PreviewPortRegistry,
+    )>,
+    axum::extract::Path(port_param): axum::extract::Path<String>,
+    request: Request,
+) -> Response<Body> {
+    let headers = request.headers().clone();
+    let query = request.uri().query().map(str::to_owned);
+    let Some(user_id) = authenticate_ws_user(&auth, &headers, query).await else {
+        return response(StatusCode::UNAUTHORIZED, "unauthorized");
+    };
+    let port = port_param
+        .parse::<u32>()
+        .ok()
+        .filter(|p| (1..=65535).contains(p))
+        .map(|p| p as u16);
+    let Some(port) = port.filter(|&p| live_ports.allows(&user_id, p)) else {
+        return response(StatusCode::FORBIDDEN, "LIVE_VIEW_NOT_REGISTERED");
+    };
+    let req_path = request.uri().path().to_owned();
+    let upstream = format!("ws://127.0.0.1:{port}/websockify");
+    upgrade_with(
+        transport,
+        request,
+        &req_path,
+        move |io, _handshake, stop| relay_opaque_ws(io, upstream, 16 << 20, stop),
+    )
+    .await
+}
+
+async fn upgrade_live_view_token(
+    State((transport, auth, live_ports)): State<(
+        WsTransport,
+        crate::routes::auth::AuthState,
+        crate::routes::preview_proxy::PreviewPortRegistry,
+    )>,
+    axum::extract::Path((preview_token, port_param)): axum::extract::Path<(String, String)>,
+    request: Request,
+) -> Response<Body> {
+    let secret = auth.signing_secret();
+    let Some(user_id) = crate::security::preview_token::verify_preview_token(
+        &preview_token,
+        &format!("live:{port_param}"),
+        &secret,
+    ) else {
+        return response(StatusCode::UNAUTHORIZED, "preview_access_required");
+    };
+    let owner = user_id.clone();
+    match auth
+        .with_database(move |db| {
+            Ok(crate::services::users::UserService::new(db)
+                .find_by_id(&owner)?
+                .is_some())
+        })
+        .await
+    {
+        Ok(true) => {}
+        _ => return response(StatusCode::UNAUTHORIZED, "preview_access_required"),
+    }
+    let port = port_param
+        .parse::<u32>()
+        .ok()
+        .filter(|p| (1..=65535).contains(p))
+        .map(|p| p as u16);
+    let Some(port) = port.filter(|&p| live_ports.allows(&user_id, p)) else {
+        return response(StatusCode::FORBIDDEN, "LIVE_VIEW_NOT_REGISTERED");
+    };
+    let req_path = request.uri().path().to_owned();
+    let upstream = format!("ws://127.0.0.1:{port}/websockify");
+    upgrade_with(
+        transport,
+        request,
+        &req_path,
+        move |io, _handshake, stop| relay_opaque_ws(io, upstream, 16 << 20, stop),
+    )
+    .await
+}
+
+async fn upgrade_devtools_socket(
+    State((transport, devtools)): State<(
+        WsTransport,
+        crate::routes::browser_devtools::BrowserDevToolsState,
+    )>,
+    axum::extract::Path((preview_token, grant_id)): axum::extract::Path<(String, String)>,
+    request: Request,
+) -> Response<Body> {
+    let Some((endpoint, target_id)) = devtools.authorized_upstream(&grant_id, &preview_token)
+    else {
+        return response(
+            StatusCode::FORBIDDEN,
+            "DevTools access expired or browser control changed.",
+        );
+    };
+    let ws_base = if let Some(rest) = endpoint.strip_prefix("https://") {
+        format!("wss://{}", rest.trim_end_matches('/'))
+    } else if let Some(rest) = endpoint.strip_prefix("http://") {
+        format!("ws://{}", rest.trim_end_matches('/'))
+    } else {
+        return response(StatusCode::BAD_GATEWAY, "Invalid browser endpoint.");
+    };
+    let upstream = format!("{ws_base}/devtools/page/{target_id}");
+    let req_path = request.uri().path().to_owned();
+    upgrade_with(
+        transport,
+        request,
+        &req_path,
+        move |io, _handshake, stop| relay_opaque_ws(io, upstream, 32 << 20, stop),
+    )
+    .await
+}
+
+async fn relay_opaque_ws(
+    client_io: TokioIo<hyper::upgrade::Upgraded>,
+    upstream_url: String,
+    max_frame_bytes: usize,
+    mut stop: watch::Receiver<bool>,
+) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{
+        WebSocketStream, connect_async_with_config,
+        tungstenite::protocol::{Role, WebSocketConfig},
+    };
+    let mut cfg = WebSocketConfig::default();
+    cfg.max_message_size = Some(max_frame_bytes);
+    cfg.max_frame_size = Some(max_frame_bytes);
+    let mut client = WebSocketStream::from_raw_socket(client_io, Role::Server, Some(cfg)).await;
+    let connected = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        connect_async_with_config(&upstream_url, Some(cfg), false),
+    )
+    .await;
+    let Ok(Ok((mut upstream, _))) = connected else {
+        let _ = client.close(None).await;
+        return;
+    };
+    loop {
+        tokio::select! {
+            _ = stop.changed() => {
+                let _ = client.close(None).await;
+                let _ = upstream.close(None).await;
+                break;
+            }
+            msg = client.next() => match msg {
+                Some(Ok(frame)) => {
+                    let is_close = frame.is_close();
+                    if upstream.send(frame).await.is_err() || is_close {
+                        break;
+                    }
+                }
+                _ => {
+                    let _ = upstream.close(None).await;
+                    break;
+                }
+            },
+            msg = upstream.next() => match msg {
+                Some(Ok(frame)) => {
+                    let is_close = frame.is_close();
+                    if client.send(frame).await.is_err() || is_close {
+                        break;
+                    }
+                }
+                _ => {
+                    let _ = client.close(None).await;
+                    break;
+                }
+            }
+        }
+    }
 }
 
 /// Admit one upgrade and hand the raw stream to `serve`. `serve` receives the

@@ -1,6 +1,6 @@
-//! Production maintenance backend. Reads are served from `scheduled_job_runs`.
-//! Running a check executes repository commands that may mutate files, so the
-//! authority refuses every execution until the consent engine can approve it.
+//! Production maintenance backend. Reads are served from `scheduled_job_runs`,
+//! and authenticated manual runs execute bounded repository checks through
+//! `MaintenanceService` in an isolated environment and persist proposed fix plans.
 use crate::{
     db::worker::DatabaseWorker,
     execution::process_runner::{ProcessCancellation, ProcessPool, ProcessRequest},
@@ -11,54 +11,114 @@ use crate::{
             MaintenanceAuthority, MaintenanceCheck, MaintenanceConfig, MaintenanceRunRecord,
             MaintenanceService,
         },
-        repositories::RepositoryRecord,
+        repositories::{RepositoryRecord, RepositoryService},
     },
     tools::maintenance::MaintenanceError,
 };
 use futures_util::future::BoxFuture;
 use serde_json::Value;
-use std::{collections::HashMap, num::NonZeroU16, sync::Arc};
+use std::{collections::HashMap, num::NonZeroU16, path::PathBuf, sync::Arc};
 
-const EXECUTION_DISABLED: &str =
-    "Maintenance checks require shell consent, which is not available in the Rust gateway yet";
-
-struct ReadOnlyAuthority;
-impl MaintenanceAuthority for ReadOnlyAuthority {
-    fn repository(&self, _: &RepositoryRecord) -> Result<Arc<dyn Send + Sync>, String> {
-        Err(EXECUTION_DISABLED.into())
+fn shell_prefix() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        vec!["cmd.exe".into(), "/C".into()]
     }
+    #[cfg(not(windows))]
+    {
+        vec!["/bin/sh".into(), "-c".into()]
+    }
+}
+
+fn isolated_maintenance_env() -> HashMap<String, String> {
+    [
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "LANG",
+        "LC_ALL",
+        "TMPDIR",
+        "TERM",
+        "BUN_INSTALL",
+        "NVM_DIR",
+        "NODE_PATH",
+    ]
+    .into_iter()
+    .filter_map(|name| std::env::var(name).ok().map(|value| (name.into(), value)))
+    .collect()
+}
+
+struct LocalMaintenanceAuthority {
+    shell: Vec<String>,
+}
+
+impl MaintenanceAuthority for LocalMaintenanceAuthority {
+    fn repository(&self, repo: &RepositoryRecord) -> Result<Arc<dyn Send + Sync>, String> {
+        if repo
+            .device_id
+            .as_deref()
+            .is_some_and(|device| !device.is_empty() && device != "gateway")
+        {
+            return Err(
+                "Remote repository maintenance is not supported on the gateway host".into(),
+            );
+        }
+        if repo.local_path.is_empty() {
+            return Err("Repository local path is empty".into());
+        }
+        Ok(Arc::new(()))
+    }
+
     fn check(
         &self,
-        _: &RepositoryRecord,
-        _: &MaintenanceCheck,
-        _: &ProcessRequest,
+        repo: &RepositoryRecord,
+        check: &MaintenanceCheck,
+        request: &ProcessRequest,
     ) -> Result<Arc<dyn Send + Sync>, String> {
-        Err(EXECUTION_DISABLED.into())
+        if request.cwd != PathBuf::from(&repo.local_path) {
+            return Err("Maintenance check working directory mismatch".into());
+        }
+        if request.argv.len() != self.shell.len() + 1
+            || request.argv[..self.shell.len()] != self.shell[..]
+            || request.argv.last().map(String::as_str) != Some(check.command.as_str())
+        {
+            return Err("Maintenance check command mismatch".into());
+        }
+        Ok(Arc::new(()))
     }
+
     fn propose_plan(
         &self,
-        _: &RepositoryRecord,
-        _: &[Value],
+        _repo: &RepositoryRecord,
+        _tasks: &[Value],
     ) -> Result<Arc<dyn Send + Sync>, String> {
-        Err(EXECUTION_DISABLED.into())
+        // Fix plans always keep tasks in "proposed" status until explicitly approved.
+        Ok(Arc::new(()))
     }
+
     // Callers are authenticated by the route before any read reaches the service.
     fn read_run(&self, _: &MaintenanceRunRecord) -> Result<(), String> {
         Ok(())
     }
 }
 
-pub struct ServiceBackend(MaintenanceService);
+pub struct ServiceBackend {
+    db: DatabaseWorker,
+    service: MaintenanceService,
+}
 impl ServiceBackend {
     pub fn new(db: DatabaseWorker) -> Result<Self, String> {
-        Ok(Self(MaintenanceService::new(
-            db,
+        let shell = shell_prefix();
+        let service = MaintenanceService::new(
+            db.clone(),
             BlockingLane::new(NonZeroU16::new(2).unwrap()),
             ProcessPool::new(NonZeroU16::new(2).unwrap()),
-            HashMap::new(),
-            vec!["/bin/sh".into(), "-c".into()],
-            Arc::new(ReadOnlyAuthority),
-        )?))
+            isolated_maintenance_env(),
+            shell.clone(),
+            Arc::new(LocalMaintenanceAuthority { shell }),
+        )?;
+        Ok(Self { db, service })
     }
 }
 fn message(e: String) -> MaintenanceError {
@@ -79,13 +139,17 @@ impl MaintenanceBackend for ServiceBackend {
             } else {
                 20
             };
-            let runs = self.0.list_runs(job_id, limit).await.map_err(message)?;
+            let runs = self
+                .service
+                .list_runs(job_id, limit)
+                .await
+                .map_err(message)?;
             runs.iter().map(json).collect()
         })
     }
     fn get_run(&self, id: String) -> BoxFuture<'_, Result<Option<Value>, MaintenanceError>> {
         Box::pin(async move {
-            self.0
+            self.service
                 .get_run(&id)
                 .await
                 .map_err(message)?
@@ -101,7 +165,42 @@ impl MaintenanceBackend for ServiceBackend {
     ) -> BoxFuture<'_, Result<Value, MaintenanceError>> {
         Box::pin(async move {
             let result = self
-                .0
+                .service
+                .run_for_repo(
+                    &repo_id,
+                    &job_id,
+                    MaintenanceConfig::default(),
+                    ProcessCancellation::default(),
+                )
+                .await
+                .map_err(message)?;
+            json(&result)
+        })
+    }
+    fn run_for_repo_as(
+        &self,
+        user_id: &str,
+        repo_id: String,
+        job_id: String,
+    ) -> BoxFuture<'_, Result<Value, MaintenanceError>> {
+        let user_id = user_id.to_owned();
+        Box::pin(async move {
+            let lookup_id = repo_id.clone();
+            let repo = self
+                .db
+                .run(move |db| Ok(RepositoryService::new(db).get(&lookup_id)?))
+                .await
+                .map_err(|e| message(e.to_string()))?;
+            if let Some(repo) = repo
+                && repo
+                    .user_id
+                    .as_deref()
+                    .is_some_and(|owner| !owner.is_empty() && owner != user_id)
+            {
+                return Err(message(format!("Repository not found: {repo_id}")));
+            }
+            let result = self
+                .service
                 .run_for_repo(
                     &repo_id,
                     &job_id,

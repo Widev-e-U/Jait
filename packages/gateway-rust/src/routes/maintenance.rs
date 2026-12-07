@@ -28,6 +28,14 @@ pub trait MaintenanceBackend: Send + Sync {
         repo_id: String,
         job_id: String,
     ) -> BoxFuture<'_, Result<Value, MaintenanceError>>;
+    fn run_for_repo_as(
+        &self,
+        _user_id: &str,
+        repo_id: String,
+        job_id: String,
+    ) -> BoxFuture<'_, Result<Value, MaintenanceError>> {
+        self.run_for_repo(repo_id, job_id)
+    }
 }
 pub type Broadcast = Arc<dyn Fn(Value) -> Result<(), MaintenanceError> + Send + Sync>;
 #[derive(Clone)]
@@ -149,9 +157,10 @@ async fn handle(State(state): State<MaintenanceRoutes>, request: Request) -> Res
 }
 async fn dispatch(state: MaintenanceRoutes, request: Request) -> Response {
     let headers = request.headers().clone();
-    if let Err(r) = auth::require_user(&state.auth, &headers).await {
-        return *r;
-    }
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(r) => return *r,
+    };
     let path = request.uri().path().to_owned();
     let query = request.uri().query().unwrap_or("").to_owned();
     let body = match auth::parse_body(request.into_body(), &headers).await {
@@ -197,7 +206,7 @@ async fn dispatch(state: MaintenanceRoutes, request: Request) -> Response {
         return response(400, json!({"error":"repoId is required"}));
     }
     let result:Result<Value,MaintenanceError>=async {
-  let run=state.backend.run_for_repo(repo.into(),format!("manual-{}",(state.clock)())).await?;
+  let run=state.backend.run_for_repo_as(&user.id,repo.into(),format!("manual-{}",(state.clock)())).await?;
   let checks=run["checks"].as_array().ok_or_else(||MaintenanceError::Message("Invalid maintenance checks".into()))?;
   let failed=checks.iter().filter(|c|!truthy(&c["passed"])).count();
   let all_passed=truthy(&run["allPassed"]);

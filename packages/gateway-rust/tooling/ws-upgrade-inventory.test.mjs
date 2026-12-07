@@ -16,9 +16,9 @@ test('generated upgrade inventory includes actual client paths and opaque transp
     ['/', 'hub', 'native-tested'],
     ['/ws', 'hub', 'native-tested'],
     ['/ws/voice-assistant', 'voice assistant JSON', 'native-tested'],
-    ['/api/live-view/:port/websockify', 'opaque RFB relay', 'missing'],
-    ['/preview/:previewToken/live/:port/websockify', 'opaque RFB relay', 'missing'],
-    ['/preview/:previewToken/devtools/:grantId/socket', 'opaque CDP relay', 'missing'],
+    ['/api/live-view/:port/websockify', 'opaque RFB relay', 'native-tested'],
+    ['/preview/:previewToken/live/:port/websockify', 'opaque RFB relay', 'native-tested'],
+    ['/preview/:previewToken/devtools/:grantId/socket', 'opaque CDP relay', 'native-tested'],
   ]);
   assert.equal(upgrades[0].binaryTests[0].name, 'root_websocket_shares_the_web_port_and_enforces_request_origin');
   assert.equal(upgrades[1].binaryTests[0].name, 'subscribe_hydrates_only_owned_session_and_project_state');

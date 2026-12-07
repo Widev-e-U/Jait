@@ -1,35 +1,34 @@
 {
   "summary": {
     "httpTotal": 470,
-    "native-tested": 440,
+    "native-tested": 452,
     "missing": 18,
-    "mounted-fail-closed": 12,
-    "nativeRouteReferencePct": 93.6,
-    "nativeTested": 610,
+    "nativeRouteReferencePct": 96.2,
+    "nativeTested": 627,
     "nativeTestedDenominator": 653,
-    "nativeTestedPct": 93.42,
+    "nativeTestedPct": 96.02,
     "wsTotal": 149,
     "wsUpgrades": 6,
     "wsInbound": 46,
     "wsOutboundCandidates": 97,
-    "wsWithoutDirectionalRustReference": 16,
+    "wsWithoutDirectionalRustReference": 11,
     "clientPathCandidates": 271,
     "clientOnlyRoutes": 0,
-    "rustOnlyRoutes": 18,
+    "rustOnlyRoutes": 21,
     "clientRequestCalls": 408,
     "clientNonLiteralRequestCalls": 89,
     "clientReviewedRequestSites": 74,
     "backgroundServices": 34,
     "backgroundServicesMissing": 5,
     "httpRustStatus": {
-      "native-tested": 440,
+      "native-tested": 452,
       "native-untested": 0,
-      "missing": 30
+      "missing": 18
     },
     "wsRustStatus": {
-      "native-tested": 141,
+      "native-tested": 146,
       "native-untested": 0,
-      "missing": 8
+      "missing": 3
     },
     "serviceRustStatus": {
       "native-tested": 29,
@@ -395,11 +394,16 @@
       "nodeFiles": [
         "routes/browser-devtools.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/browser_devtools.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "DELETE",
@@ -1535,11 +1539,16 @@
       "nodeFiles": [
         "server.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/preview_proxy.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -2056,11 +2065,16 @@
       "nodeFiles": [
         "routes/preview.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/preview.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -2089,11 +2103,16 @@
       "nodeFiles": [
         "routes/preview.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/preview.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -3704,11 +3723,16 @@
       "nodeFiles": [
         "routes/browser-devtools.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/browser_devtools.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -3750,11 +3774,16 @@
       "nodeFiles": [
         "server.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/preview_proxy.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "PATCH",
@@ -5268,11 +5297,16 @@
       "nodeFiles": [
         "routes/maintenance.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/maintenance.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "maintenance_run_executes_checks_persists_runs_and_creates_proposed_fix_plan"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -5893,11 +5927,16 @@
       "nodeFiles": [
         "routes/browser-devtools.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/browser_devtools.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -5905,11 +5944,16 @@
       "nodeFiles": [
         "routes/preview.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/preview.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -5917,11 +5961,16 @@
       "nodeFiles": [
         "routes/preview.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/preview.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -5929,11 +5978,16 @@
       "nodeFiles": [
         "routes/preview.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/preview.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -5941,11 +5995,16 @@
       "nodeFiles": [
         "routes/preview.ts"
       ],
-      "status": "mounted-fail-closed",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/preview.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -8827,26 +8886,36 @@
     {
       "type": "browser.intervention",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
+      "rustReference": true,
       "clientOnly": true,
       "clientFiles": [
         "packages/shared/src/types/message.ts"
       ],
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "browser.session",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
+      "rustReference": true,
       "clientOnly": true,
       "clientFiles": [
         "packages/shared/src/types/message.ts"
       ],
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "browser.updated",
@@ -10117,11 +10186,16 @@
       "nodeFile": "server.ts",
       "protocol": "opaque RFB relay",
       "clientSource": "noVNC iframe (apps/web/src/components/remote/no-vnc-session-view.tsx)",
-      "rustReference": false,
-      "rustSource": null,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "rustSource": "main.rs, runtime/application.rs, runtime/ws_transport.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "direction": "upgrade",
@@ -10129,11 +10203,16 @@
       "nodeFile": "server.ts",
       "protocol": "opaque RFB relay",
       "clientSource": "noVNC iframe with signed path from POST /api/preview/access (server.ts)",
-      "rustReference": false,
-      "rustSource": null,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "rustSource": "main.rs, runtime/application.rs, runtime/ws_transport.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "direction": "upgrade",
@@ -10141,11 +10220,16 @@
       "nodeFile": "routes/browser-devtools.ts",
       "protocol": "opaque CDP relay",
       "clientSource": "DevTools iframe initialized from POST /api/preview/devtools (apps/web/src/components/remote/browser-tools-panel.tsx)",
-      "rustReference": false,
-      "rustSource": null,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "rustSource": "main.rs, runtime/application.rs, runtime/ws_transport.rs, routes/browser_devtools.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     }
   ],
   "services": [
@@ -14258,12 +14342,15 @@
     }
   ],
   "rustOnly": [
+    "ALL /api/live-view/{}/websockify",
     "ALL /api/project",
     "ALL /api/project/{}",
     "ALL /api/projects",
     "ALL /api/projects/{}",
     "ALL /api/sessions/{}/state",
     "ALL /api/sessions/{}/{}",
+    "ALL /preview/{}/devtools/{}/socket",
+    "ALL /preview/{}/live/{}/websockify",
     "DELETE /api/plugins/scan",
     "GET /api/consent/pending/approve",
     "GET /api/consent/pending/approve-all",

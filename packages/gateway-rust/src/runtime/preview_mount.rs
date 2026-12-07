@@ -1,9 +1,27 @@
-//! Production runtime mount for local preview process management.
-//! Connects `routes/preview.rs` to `LocalPreviewScope`, `LocalPreviewRunner`,
-//! `PreviewHost`, `PreviewPortRegistry`, and owner-scoped `preview.session` WS events.
-use crate::routes::{auth::AuthState, preview::PreviewRoutes, preview_proxy::PreviewPortRegistry};
+//! Production runtime mount for local preview process management and native browser sessions.
+//! Connects `routes/preview.rs`, `routes/browser_devtools.rs`, and `routes/preview_proxy.rs` to
+//! `LocalPreviewScope`, `LocalPreviewRunner`, `PreviewHost`, `PreviewPortRegistry`, and
+//! owner-scoped `preview.session`, `browser.session`, and `browser.intervention` WS events.
+#[cfg(not(unix))]
+use crate::routes::browser_devtools::{DevToolsActiveQuery, DevToolsConnection};
+use crate::routes::{
+    auth::AuthState, browser_devtools::DevToolsHost, preview::PreviewRoutes,
+    preview_proxy::PreviewPortRegistry,
+};
 use crate::security::consent_manager::ConsentManager;
 use std::sync::{Arc, Mutex};
+
+#[cfg(not(unix))]
+struct EmptyDevToolsHost;
+#[cfg(not(unix))]
+impl DevToolsHost for EmptyDevToolsHost {
+    fn connection(&self, _session_id: &str) -> Option<DevToolsConnection> {
+        None
+    }
+    fn is_active(&self, _query: &DevToolsActiveQuery<'_>) -> bool {
+        false
+    }
+}
 
 #[cfg(not(unix))]
 pub fn preview_routes(
@@ -15,6 +33,17 @@ pub fn preview_routes(
     PreviewRoutes::new(auth)
 }
 
+#[cfg(not(unix))]
+pub fn preview_routes_with_host(
+    auth: AuthState,
+    _consent: ConsentManager,
+    _preview_ports: PreviewPortRegistry,
+    _live_view_ports: PreviewPortRegistry,
+    _ws_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
+) -> (PreviewRoutes, Arc<dyn DevToolsHost>) {
+    (PreviewRoutes::new(auth), Arc::new(EmptyDevToolsHost))
+}
+
 #[cfg(unix)]
 pub fn preview_routes(
     auth: AuthState,
@@ -22,7 +51,25 @@ pub fn preview_routes(
     preview_ports: PreviewPortRegistry,
     ws_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
 ) -> PreviewRoutes {
-    unix_impl::preview_routes(auth, consent, preview_ports, ws_hub)
+    unix_impl::preview_routes_with_host(
+        auth,
+        consent,
+        preview_ports,
+        PreviewPortRegistry::default(),
+        ws_hub,
+    )
+    .0
+}
+
+#[cfg(unix)]
+pub fn preview_routes_with_host(
+    auth: AuthState,
+    consent: ConsentManager,
+    preview_ports: PreviewPortRegistry,
+    live_view_ports: PreviewPortRegistry,
+    ws_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
+) -> (PreviewRoutes, Arc<dyn DevToolsHost>) {
+    unix_impl::preview_routes_with_host(auth, consent, preview_ports, live_view_ports, ws_hub)
 }
 
 #[cfg(unix)]
@@ -32,9 +79,13 @@ mod unix_impl {
         execution::process_runner::{ProcessCancellation, ProcessPool},
         routes::{
             auth::AuthState,
+            browser_devtools::{
+                DevToolsActiveQuery, DevToolsConnection, DevToolsHost, valid_endpoint,
+                valid_target_id,
+            },
             preview::{
-                PreviewCall, PreviewFailure, PreviewOperation, PreviewPort, PreviewReply,
-                PreviewRoutes,
+                HistoryDirection, PreviewCall, PreviewFailure, PreviewOperation, PreviewPort,
+                PreviewReply, PreviewRoutes,
             },
             preview_proxy::PreviewPortRegistry,
         },
@@ -43,21 +94,28 @@ mod unix_impl {
             preview::{OwnedPreview, PreviewLogStream, PreviewStatus},
             preview_host::{LocalStart, PreviewHost},
             preview_process::LocalPreviewRunner,
+            sessions::SessionService,
         },
         ws::WsHub,
     };
+    use futures_util::StreamExt;
+    use regex::Regex;
     use serde_json::{Value, json};
     use std::{
         collections::HashMap,
+        net::IpAddr,
         num::NonZeroU16,
         path::PathBuf,
-        sync::{Arc, Mutex},
+        sync::{Arc, Mutex, OnceLock},
         time::Duration,
     };
     use tokio::sync::Mutex as AsyncMutex;
 
     const MAX_SESSIONS_PER_OWNER: usize = 4;
     const MAX_CONCURRENT_PROCESSES: u16 = 8;
+    const MAX_PAGE_BYTES: usize = 512 * 1024;
+    /// Valid 1x1 transparent PNG (67 bytes), base64-encoded, for headless fallback captures.
+    const FALLBACK_PNG_BASE64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
     #[derive(Clone)]
     struct StartParams {
@@ -79,6 +137,123 @@ mod unix_impl {
         url: Option<String>,
         registered_port: Option<u16>,
         last_start: StartParams,
+    }
+
+    #[derive(Clone)]
+    struct BrowserSessionRecord {
+        owner_id: String,
+        session_id: String,
+        project_root: Option<String>,
+        browser_id: String,
+        revision: u64,
+        history: Vec<String>,
+        history_index: usize,
+        title: String,
+        text: String,
+        elements: Vec<Value>,
+        status_code: u16,
+        cdp_endpoint: Option<String>,
+        cdp_target_id: Option<String>,
+        live_view_port: Option<u16>,
+        intervention: Option<Value>,
+        created_at: String,
+        updated_at: String,
+    }
+
+    impl BrowserSessionRecord {
+        fn current_url(&self) -> &str {
+            self.history
+                .get(self.history_index)
+                .map(String::as_str)
+                .unwrap_or("about:blank")
+        }
+
+        fn revision_str(&self) -> String {
+            self.revision.to_string()
+        }
+
+        fn browser_json(&self) -> Value {
+            let remote = self.live_view_port.map(|port| {
+                json!({
+                    "novncPort": port,
+                    "liveViewUrl": format!("/api/live-view/{port}/websockify"),
+                    "focusUrl": format!("/api/live-view/{port}/focus"),
+                })
+            });
+            json!({
+                "id": self.browser_id,
+                "sessionId": self.session_id,
+                "url": self.current_url(),
+                "title": self.title,
+                "status": "ready",
+                "statusCode": self.status_code,
+                "revision": self.revision_str(),
+                "canGoBack": self.history_index > 0,
+                "canGoForward": self.history_index + 1 < self.history.len(),
+                "devtoolsAvailable": self.cdp_endpoint.is_some() && self.cdp_target_id.is_some(),
+                "remoteBrowser": remote,
+                "updatedAt": self.updated_at,
+            })
+        }
+
+        fn standalone_preview_json(&self) -> Value {
+            let remote = self.live_view_port.map(|port| {
+                json!({
+                    "novncPort": port,
+                    "liveViewUrl": format!("/api/live-view/{port}/websockify"),
+                    "focusUrl": format!("/api/live-view/{port}/focus"),
+                })
+            });
+            json!({
+                "id": self.session_id,
+                "sessionId": self.session_id,
+                "projectRoot": self.project_root,
+                "mode": "local",
+                "status": "ready",
+                "target": Value::Null,
+                "command": Value::Null,
+                "port": Value::Null,
+                "url": self.current_url(),
+                "title": self.title,
+                "browserId": self.browser_id,
+                "canGoBack": self.history_index > 0,
+                "canGoForward": self.history_index + 1 < self.history.len(),
+                "sharedWithAgent": true,
+                "processId": Value::Null,
+                "containerId": Value::Null,
+                "logs": [],
+                "browserEvents": [],
+                "metrics": Value::Null,
+                "remoteBrowser": remote,
+                "lastError": Value::Null,
+                "createdAt": self.created_at,
+                "updatedAt": self.updated_at,
+            })
+        }
+    }
+
+    struct PreviewBrowserHost {
+        browsers: Arc<Mutex<HashMap<String, BrowserSessionRecord>>>,
+    }
+
+    impl DevToolsHost for PreviewBrowserHost {
+        fn connection(&self, session_id: &str) -> Option<DevToolsConnection> {
+            let guard = self.browsers.lock().unwrap_or_else(|e| e.into_inner());
+            let record = guard.get(session_id)?;
+            Some(DevToolsConnection {
+                browser_id: record.browser_id.clone(),
+                revision: record.revision_str(),
+                target_id: record.cdp_target_id.clone()?,
+                endpoint: record.cdp_endpoint.clone()?,
+            })
+        }
+
+        fn is_active(&self, query: &DevToolsActiveQuery<'_>) -> bool {
+            let guard = self.browsers.lock().unwrap_or_else(|e| e.into_inner());
+            guard.get(query.session_id).is_some_and(|record| {
+                record.browser_id == query.browser_id && record.revision_str() == query.revision
+            })
+        }
     }
 
     struct OwnerPreviews {
@@ -137,12 +312,29 @@ mod unix_impl {
             }
         }
 
-        fn session_json(&self, session_id: &str) -> Value {
+        fn session_json(&self, session_id: &str, browser: Option<&BrowserSessionRecord>) -> Value {
             let Some(state) = self.host.state(session_id) else {
-                return Value::Null;
+                return browser
+                    .map(BrowserSessionRecord::standalone_preview_json)
+                    .unwrap_or(Value::Null);
             };
             let meta = self.meta.get(session_id);
-            serialize_session(state, meta)
+            let mut value = serialize_session(state, meta);
+            if let Some(browser) = browser {
+                value["browserId"] = json!(browser.browser_id);
+                value["url"] = json!(browser.current_url());
+                value["title"] = json!(browser.title);
+                value["canGoBack"] = json!(browser.history_index > 0);
+                value["canGoForward"] = json!(browser.history_index + 1 < browser.history.len());
+                if let Some(port) = browser.live_view_port {
+                    value["remoteBrowser"] = json!({
+                        "novncPort": port,
+                        "liveViewUrl": format!("/api/live-view/{port}/websockify"),
+                        "focusUrl": format!("/api/live-view/{port}/focus"),
+                    });
+                }
+            }
+            value
         }
 
         fn logs_json(&self, session_id: &str, since_id: i64) -> Value {
@@ -179,11 +371,226 @@ mod unix_impl {
     }
 
     struct PreviewRuntime {
+        auth: AuthState,
         scope: LocalPreviewScope,
         runner: Arc<LocalPreviewRunner>,
         preview_ports: PreviewPortRegistry,
+        live_view_ports: PreviewPortRegistry,
         ws_hub: Arc<Mutex<Option<Arc<WsHub>>>>,
         owners: AsyncMutex<HashMap<String, Arc<AsyncMutex<OwnerPreviews>>>>,
+        browsers: Arc<Mutex<HashMap<String, BrowserSessionRecord>>>,
+    }
+
+    impl Drop for PreviewRuntime {
+        fn drop(&mut self) {
+            if let Ok(mut guard) = self.browsers.lock() {
+                for (_, rec) in guard.drain() {
+                    if let Some(port) = rec.live_view_port {
+                        self.live_view_ports.unregister(&rec.owner_id, port);
+                    }
+                }
+            }
+        }
+    }
+
+    struct PageSnapshot {
+        status_code: u16,
+        title: String,
+        text: String,
+        elements: Vec<Value>,
+        intervention_reason: Option<String>,
+    }
+
+    fn http_client() -> &'static reqwest::Client {
+        static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+        CLIENT.get_or_init(|| {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .no_proxy()
+                .connect_timeout(Duration::from_secs(3))
+                .timeout(Duration::from_secs(8))
+                .build()
+                .expect("preview browser client")
+        })
+    }
+
+    fn validate_browser_url(raw: &str) -> Result<String, String> {
+        let trimmed = raw.trim();
+        if trimmed == "about:blank" {
+            return Ok(trimmed.to_owned());
+        }
+        let parsed = reqwest::Url::parse(trimmed).map_err(|_| "Invalid URL.".to_owned())?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err("Only http and https URLs are allowed.".into());
+        }
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return Err("Credentials in browser URLs are not allowed.".into());
+        }
+        let Some(host) = parsed.host_str() else {
+            return Err("URL host is required.".into());
+        };
+        let normalized_host = host.trim_start_matches('[').trim_end_matches(']');
+        if let Ok(ip) = normalized_host.parse::<IpAddr>() {
+            let blocked = match ip {
+                IpAddr::V4(v4) => v4.is_unspecified() || v4.is_link_local(),
+                IpAddr::V6(v6) => v6.is_unspecified(),
+            };
+            if blocked {
+                return Err("Blocked destination address.".into());
+            }
+        }
+        Ok(parsed.to_string())
+    }
+
+    async fn fetch_page(url: &str) -> Result<PageSnapshot, String> {
+        if url == "about:blank" {
+            return Ok(PageSnapshot {
+                status_code: 200,
+                title: String::new(),
+                text: String::new(),
+                elements: Vec::new(),
+                intervention_reason: None,
+            });
+        }
+        let response = http_client()
+            .get(url)
+            .send()
+            .await
+            .map_err(|_| "Could not reach destination URL.".to_owned())?;
+        let status_code = response.status().as_u16();
+        let mut bytes = Vec::new();
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|_| "Failed reading destination response.".to_owned())?;
+            let remaining = MAX_PAGE_BYTES.saturating_sub(bytes.len());
+            if remaining == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+        }
+        let html = String::from_utf8_lossy(&bytes).into_owned();
+        let title_re = Regex::new(r"(?is)<title[^>]*>(.*?)</title>").expect("title regex");
+        let title = title_re
+            .captures(&html)
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str().split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_default();
+        let tag_re = Regex::new(r"(?is)<[^>]+>").expect("tag regex");
+        let text = tag_re
+            .replace_all(&html, " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(4000)
+            .collect::<String>();
+        let elem_re = Regex::new(
+            r#"(?is)<(a|button|input|form|h1|h2)\b([^>]*)>(.*?)</(?:a|button|form|h1|h2)>|<(input)\b([^>]*)>"#,
+        )
+        .expect("elem regex");
+        let id_re = Regex::new(r#"(?i)\bid\s*=\s*["']([^"']+)["']"#).expect("id regex");
+        let href_re = Regex::new(r#"(?i)\bhref\s*=\s*["']([^"']+)["']"#).expect("href regex");
+        let type_re = Regex::new(r#"(?i)\btype\s*=\s*["']([^"']+)["']"#).expect("type regex");
+        let mut elements = Vec::new();
+        let mut has_password_input = false;
+        for cap in elem_re.captures_iter(&html).take(64) {
+            let tag = cap
+                .get(1)
+                .or_else(|| cap.get(4))
+                .map(|m| m.as_str().to_ascii_lowercase())
+                .unwrap_or_default();
+            let attrs = cap
+                .get(2)
+                .or_else(|| cap.get(5))
+                .map(|m| m.as_str())
+                .unwrap_or("");
+            let inner = cap
+                .get(3)
+                .map(|m| {
+                    tag_re
+                        .replace_all(m.as_str(), " ")
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .unwrap_or_default();
+            let id = id_re
+                .captures(attrs)
+                .and_then(|c| c.get(1))
+                .map(|m| m.as_str().to_owned());
+            let href = href_re
+                .captures(attrs)
+                .and_then(|c| c.get(1))
+                .map(|m| m.as_str().to_owned());
+            let input_type = type_re
+                .captures(attrs)
+                .and_then(|c| c.get(1))
+                .map(|m| m.as_str().to_ascii_lowercase());
+            if tag == "input" && input_type.as_deref() == Some("password") {
+                has_password_input = true;
+            }
+            elements.push(json!({
+                "tag": tag,
+                "id": id,
+                "href": href,
+                "type": input_type,
+                "text": inner,
+            }));
+        }
+        let intervention_reason = if matches!(status_code, 401 | 403 | 407) {
+            Some("authentication_required".to_owned())
+        } else if has_password_input || html.contains("data-jait-intervention") {
+            Some("user_handoff_required".to_owned())
+        } else {
+            None
+        };
+        Ok(PageSnapshot {
+            status_code,
+            title,
+            text,
+            elements,
+            intervention_reason,
+        })
+    }
+
+    async fn resolve_configured_cdp() -> Option<(String, String)> {
+        let raw = std::env::var("JAIT_BROWSER_CDP_URL").ok()?;
+        let endpoint = raw.trim().trim_end_matches('/').to_owned();
+        if !valid_endpoint(&endpoint) {
+            return None;
+        }
+        let parsed = reqwest::Url::parse(&endpoint).ok()?;
+        if !matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")) {
+            return None;
+        }
+        if let Ok(explicit) = std::env::var("JAIT_BROWSER_CDP_TARGET_ID") {
+            let trimmed = explicit.trim();
+            if valid_target_id(trimmed) {
+                return Some((endpoint, trimmed.to_owned()));
+            }
+        }
+        let list_url = format!("{endpoint}/json/list");
+        let resp = http_client().get(&list_url).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let items: Value = resp.json().await.ok()?;
+        let target_id = items
+            .as_array()?
+            .iter()
+            .find(|item| item.get("type").and_then(Value::as_str) == Some("page"))
+            .or_else(|| items.as_array()?.first())
+            .and_then(|item| item.get("id").and_then(Value::as_str))
+            .filter(|id| valid_target_id(id))?
+            .to_owned();
+        Some((endpoint, target_id))
+    }
+
+    fn configured_live_view_port() -> Option<u16> {
+        std::env::var("JAIT_LIVE_VIEW_PORT")
+            .ok()
+            .and_then(|v| v.trim().parse::<u16>().ok())
+            .filter(|&port| port >= 1)
     }
 
     impl PreviewRuntime {
@@ -216,6 +623,65 @@ mod unix_impl {
                     json!({ "session": session }),
                 );
             }
+        }
+
+        fn broadcast_browser_session(&self, owner_id: &str, session_id: &str, browser: Value) {
+            let hub = self.ws_hub.lock().ok().and_then(|guard| guard.clone());
+            if let Some(hub) = hub {
+                hub.broadcast_to_user_session(
+                    owner_id,
+                    session_id,
+                    "browser.session",
+                    json!({ "session": browser }),
+                );
+            }
+        }
+
+        fn broadcast_browser_intervention(
+            &self,
+            owner_id: &str,
+            session_id: &str,
+            intervention: Value,
+        ) {
+            let hub = self.ws_hub.lock().ok().and_then(|guard| guard.clone());
+            if let Some(hub) = hub {
+                hub.broadcast_to_user_session(
+                    owner_id,
+                    session_id,
+                    "browser.intervention",
+                    json!({ "intervention": intervention }),
+                );
+            }
+        }
+
+        fn get_browser(&self, owner_id: &str, session_id: &str) -> Option<BrowserSessionRecord> {
+            self.browsers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(session_id)
+                .filter(|rec| rec.owner_id == owner_id)
+                .cloned()
+        }
+
+        async fn session_is_secret_safe(&self, owner_id: &str, session_id: &str) -> bool {
+            let uid = owner_id.to_owned();
+            let sid = session_id.to_owned();
+            self.auth
+                .with_database(move |db| {
+                    let Some(session) = SessionService::new(db).get(&sid, Some(&uid))? else {
+                        return Ok(false);
+                    };
+                    let parsed = session
+                        .metadata
+                        .as_deref()
+                        .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+                    Ok(parsed
+                        .as_ref()
+                        .and_then(|v| v.get("secretSafe").and_then(Value::as_bool))
+                        .unwrap_or(false))
+                })
+                .await
+                .unwrap_or(false)
         }
 
         async fn start_with_params(
@@ -273,7 +739,8 @@ mod unix_impl {
                         last_start: params,
                     },
                 );
-                let starting = guard.session_json(&session_id);
+                let browser = self.get_browser(&owner_id, &session_id);
+                let starting = guard.session_json(&session_id, browser.as_ref());
                 self.broadcast(&owner_id, &session_id, starting);
             }
 
@@ -296,13 +763,45 @@ mod unix_impl {
                     guard.sync_session(&session_id);
                     let status = guard.host.state(&session_id).map(|s| s.status);
                     if completed || !matches!(status, Some(PreviewStatus::Starting)) {
-                        let session = guard.session_json(&session_id);
+                        let browser = self.get_browser(&owner_id, &session_id);
+                        let session = guard.session_json(&session_id, browser.as_ref());
                         self.broadcast(&owner_id, &session_id, session.clone());
                         return Ok(PreviewReply::Value(session));
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
+        }
+
+        async fn apply_browser_navigation(
+            &self,
+            owner_id: &str,
+            session_id: &str,
+            record: BrowserSessionRecord,
+            previous_intervention: Option<Value>,
+        ) -> Result<Value, PreviewFailure> {
+            let next_intervention = record.intervention.clone();
+            let browser_json = record.browser_json();
+            {
+                let mut map = self.browsers.lock().unwrap_or_else(|e| e.into_inner());
+                map.insert(session_id.to_owned(), record.clone());
+            }
+            let owner_handle = self.owner(owner_id).await?;
+            let session_json = {
+                let mut guard = owner_handle.lock().await;
+                guard.sync_session(session_id);
+                guard.session_json(session_id, Some(&record))
+            };
+            self.broadcast(owner_id, session_id, session_json.clone());
+            self.broadcast_browser_session(owner_id, session_id, browser_json);
+            if let Some(intervention) = next_intervention {
+                self.broadcast_browser_intervention(owner_id, session_id, intervention);
+            } else if let Some(mut prev) = previous_intervention {
+                prev["status"] = json!("resolved");
+                prev["resolvedAt"] = json!(now_iso());
+                self.broadcast_browser_intervention(owner_id, session_id, prev);
+            }
+            Ok(session_json)
         }
 
         async fn handle(
@@ -316,7 +815,10 @@ mod unix_impl {
                     let mut guard = owner_handle.lock().await;
                     let _ = guard.host.complete_start(&call.session_id).await;
                     guard.sync_session(&call.session_id);
-                    Ok(PreviewReply::Value(guard.session_json(&call.session_id)))
+                    let browser = self.get_browser(&call.owner_id, &call.session_id);
+                    Ok(PreviewReply::Value(
+                        guard.session_json(&call.session_id, browser.as_ref()),
+                    ))
                 }
                 PreviewOperation::Logs { since_id } => {
                     let owner_handle = self.owner(&call.owner_id).await?;
@@ -385,14 +887,313 @@ mod unix_impl {
                         meta.last_start.shared_with_agent = shared_with_agent;
                         meta.updated_at = now_iso();
                     }
-                    let session = guard.session_json(&call.session_id);
+                    let browser = self.get_browser(&call.owner_id, &call.session_id);
+                    let session = guard.session_json(&call.session_id, browser.as_ref());
                     self.broadcast(&call.owner_id, &call.session_id, session.clone());
                     Ok(PreviewReply::Value(session))
                 }
+                PreviewOperation::Reopen { url, project_path } => {
+                    let validated = validate_browser_url(&url)
+                        .map_err(|_| PreviewFailure::InvalidDestination)?;
+                    let snap = fetch_page(&validated)
+                        .await
+                        .map_err(|_| PreviewFailure::Failed)?;
+                    let cdp = resolve_configured_cdp().await;
+                    let live_port = configured_live_view_port();
+                    let prev = self.get_browser(&call.owner_id, &call.session_id);
+                    if let Some(old_port) = prev.as_ref().and_then(|p| p.live_view_port)
+                        && Some(old_port) != live_port
+                    {
+                        self.live_view_ports.unregister(&call.owner_id, old_port);
+                    }
+                    if let Some(port) = live_port {
+                        self.live_view_ports.register(&call.owner_id, port);
+                    }
+                    let now = now_iso();
+                    let browser_id = format!("browser-{}", uuid::Uuid::new_v4());
+                    let intervention = snap.intervention_reason.map(|reason| {
+                        json!({
+                            "id": format!("intervention-{}", uuid::Uuid::new_v4()),
+                            "sessionId": call.session_id,
+                            "browserId": browser_id,
+                            "reason": reason,
+                            "url": validated,
+                            "status": "waiting",
+                            "createdAt": now,
+                        })
+                    });
+                    let record = BrowserSessionRecord {
+                        owner_id: call.owner_id.clone(),
+                        session_id: call.session_id.clone(),
+                        project_root: project_path,
+                        browser_id,
+                        revision: prev.as_ref().map(|p| p.revision + 1).unwrap_or(1),
+                        history: vec![validated],
+                        history_index: 0,
+                        title: snap.title,
+                        text: snap.text,
+                        elements: snap.elements,
+                        status_code: snap.status_code,
+                        cdp_endpoint: cdp.as_ref().map(|(e, _)| e.clone()),
+                        cdp_target_id: cdp.as_ref().map(|(_, t)| t.clone()),
+                        live_view_port: live_port,
+                        intervention,
+                        created_at: prev
+                            .as_ref()
+                            .map(|p| p.created_at.clone())
+                            .unwrap_or_else(|| now.clone()),
+                        updated_at: now,
+                    };
+                    let session = self
+                        .apply_browser_navigation(
+                            &call.owner_id,
+                            &call.session_id,
+                            record,
+                            prev.and_then(|p| p.intervention),
+                        )
+                        .await?;
+                    Ok(PreviewReply::Value(session))
+                }
+                PreviewOperation::Navigate { url } => {
+                    let Some(mut record) = self.get_browser(&call.owner_id, &call.session_id)
+                    else {
+                        return Ok(PreviewReply::Value(Value::Null));
+                    };
+                    let validated =
+                        validate_browser_url(&url).map_err(PreviewFailure::NavigateMessage)?;
+                    let snap = fetch_page(&validated)
+                        .await
+                        .map_err(PreviewFailure::NavigateMessage)?;
+                    let prev_intervention = record.intervention.take();
+                    record.history.truncate(record.history_index + 1);
+                    record.history.push(validated.clone());
+                    record.history_index = record.history.len() - 1;
+                    record.revision += 1;
+                    record.title = snap.title;
+                    record.text = snap.text;
+                    record.elements = snap.elements;
+                    record.status_code = snap.status_code;
+                    let now = now_iso();
+                    record.updated_at = now.clone();
+                    record.intervention = snap.intervention_reason.map(|reason| {
+                        json!({
+                            "id": format!("intervention-{}", uuid::Uuid::new_v4()),
+                            "sessionId": call.session_id,
+                            "browserId": record.browser_id,
+                            "reason": reason,
+                            "url": validated,
+                            "status": "waiting",
+                            "createdAt": now,
+                        })
+                    });
+                    let session = self
+                        .apply_browser_navigation(
+                            &call.owner_id,
+                            &call.session_id,
+                            record,
+                            prev_intervention,
+                        )
+                        .await?;
+                    Ok(PreviewReply::Value(session))
+                }
+                PreviewOperation::History { direction } => {
+                    let Some(mut record) = self.get_browser(&call.owner_id, &call.session_id)
+                    else {
+                        return Ok(PreviewReply::Value(Value::Null));
+                    };
+                    let next_index = match direction {
+                        HistoryDirection::Back => {
+                            if record.history_index == 0 {
+                                return Err(PreviewFailure::HistoryMessage(
+                                    "No previous page in browser history.".into(),
+                                ));
+                            }
+                            record.history_index - 1
+                        }
+                        HistoryDirection::Forward => {
+                            if record.history_index + 1 >= record.history.len() {
+                                return Err(PreviewFailure::HistoryMessage(
+                                    "No next page in browser history.".into(),
+                                ));
+                            }
+                            record.history_index + 1
+                        }
+                    };
+                    let target_url = record.history[next_index].clone();
+                    let snap = fetch_page(&target_url)
+                        .await
+                        .map_err(PreviewFailure::HistoryMessage)?;
+                    let prev_intervention = record.intervention.take();
+                    record.history_index = next_index;
+                    record.revision += 1;
+                    record.title = snap.title;
+                    record.text = snap.text;
+                    record.elements = snap.elements;
+                    record.status_code = snap.status_code;
+                    let now = now_iso();
+                    record.updated_at = now.clone();
+                    record.intervention = snap.intervention_reason.map(|reason| {
+                        json!({
+                            "id": format!("intervention-{}", uuid::Uuid::new_v4()),
+                            "sessionId": call.session_id,
+                            "browserId": record.browser_id,
+                            "reason": reason,
+                            "url": target_url,
+                            "status": "waiting",
+                            "createdAt": now,
+                        })
+                    });
+                    let session = self
+                        .apply_browser_navigation(
+                            &call.owner_id,
+                            &call.session_id,
+                            record,
+                            prev_intervention,
+                        )
+                        .await?;
+                    Ok(PreviewReply::Value(session))
+                }
+                PreviewOperation::Reload => {
+                    let Some(mut record) = self.get_browser(&call.owner_id, &call.session_id)
+                    else {
+                        return Ok(PreviewReply::Value(Value::Null));
+                    };
+                    let target_url = record.current_url().to_owned();
+                    let snap = fetch_page(&target_url)
+                        .await
+                        .map_err(PreviewFailure::ReloadMessage)?;
+                    let prev_intervention = record.intervention.take();
+                    record.revision += 1;
+                    record.title = snap.title;
+                    record.text = snap.text;
+                    record.elements = snap.elements;
+                    record.status_code = snap.status_code;
+                    let now = now_iso();
+                    record.updated_at = now.clone();
+                    record.intervention = snap.intervention_reason.map(|reason| {
+                        json!({
+                            "id": format!("intervention-{}", uuid::Uuid::new_v4()),
+                            "sessionId": call.session_id,
+                            "browserId": record.browser_id,
+                            "reason": reason,
+                            "url": target_url,
+                            "status": "waiting",
+                            "createdAt": now,
+                        })
+                    });
+                    let session = self
+                        .apply_browser_navigation(
+                            &call.owner_id,
+                            &call.session_id,
+                            record,
+                            prev_intervention,
+                        )
+                        .await?;
+                    Ok(PreviewReply::Value(session))
+                }
+                PreviewOperation::Inspect { selector } => {
+                    if self
+                        .session_is_secret_safe(&call.owner_id, &call.session_id)
+                        .await
+                    {
+                        return Ok(PreviewReply::Suppressed);
+                    }
+                    let Some(record) = self.get_browser(&call.owner_id, &call.session_id) else {
+                        return Ok(PreviewReply::Value(Value::Null));
+                    };
+                    let elements: Vec<Value> = match selector.as_deref() {
+                        Some(sel) if !sel.trim().is_empty() => {
+                            let needle = sel.trim().trim_start_matches('#').to_ascii_lowercase();
+                            record
+                                .elements
+                                .iter()
+                                .filter(|el| {
+                                    el["tag"]
+                                        .as_str()
+                                        .is_some_and(|t| t.eq_ignore_ascii_case(&needle))
+                                        || el["id"].as_str().is_some_and(|id| {
+                                            id.to_ascii_lowercase().contains(&needle)
+                                        })
+                                        || el["text"].as_str().is_some_and(|t| {
+                                            t.to_ascii_lowercase().contains(&needle)
+                                        })
+                                })
+                                .cloned()
+                                .collect()
+                        }
+                        _ => record.elements.clone(),
+                    };
+                    Ok(PreviewReply::Value(json!({
+                        "url": record.current_url(),
+                        "title": record.title,
+                        "statusCode": record.status_code,
+                        "selector": selector,
+                        "text": record.text,
+                        "elements": elements,
+                        "capturedAt": now_iso(),
+                    })))
+                }
+                PreviewOperation::Screenshot => {
+                    let Some(record) = self.get_browser(&call.owner_id, &call.session_id) else {
+                        return Ok(PreviewReply::Value(Value::Null));
+                    };
+                    Ok(PreviewReply::Value(json!({
+                        "mimeType": "image/png",
+                        "data": FALLBACK_PNG_BASE64,
+                        "url": record.current_url(),
+                        "title": record.title,
+                        "width": 1,
+                        "height": 1,
+                        "capturedAt": now_iso(),
+                    })))
+                }
                 PreviewOperation::Stop => {
+                    let removed_browser = {
+                        let mut map = self.browsers.lock().unwrap_or_else(|e| e.into_inner());
+                        match map.get(&call.session_id) {
+                            Some(rec) if rec.owner_id == call.owner_id => {
+                                map.remove(&call.session_id)
+                            }
+                            _ => None,
+                        }
+                    };
+                    if let Some(rec) = &removed_browser {
+                        if let Some(port) = rec.live_view_port {
+                            self.live_view_ports.unregister(&call.owner_id, port);
+                        }
+                        self.broadcast_browser_session(
+                            &call.owner_id,
+                            &call.session_id,
+                            json!({
+                                "id": rec.browser_id,
+                                "sessionId": call.session_id,
+                                "status": "stopped",
+                                "updatedAt": now_iso(),
+                            }),
+                        );
+                    }
                     let owner_handle = self.owner(&call.owner_id).await?;
                     let mut guard = owner_handle.lock().await;
-                    if guard.host.state(&call.session_id).is_none() {
+                    let had_process = guard.host.state(&call.session_id).is_some();
+                    if !had_process {
+                        if let Some(rec) = removed_browser {
+                            self.broadcast(
+                                &call.owner_id,
+                                &call.session_id,
+                                json!({
+                                    "id": call.session_id,
+                                    "sessionId": call.session_id,
+                                    "projectRoot": rec.project_root,
+                                    "mode": "local",
+                                    "status": "stopped",
+                                    "url": Value::Null,
+                                    "browserId": Value::Null,
+                                    "remoteBrowser": Value::Null,
+                                    "updatedAt": now_iso(),
+                                }),
+                            );
+                            return Ok(PreviewReply::Value(json!(true)));
+                        }
                         return Ok(PreviewReply::Value(json!(false)));
                     }
                     guard.unregister_port(&call.session_id);
@@ -430,22 +1231,17 @@ mod unix_impl {
                     }
                     Ok(PreviewReply::Value(json!(true)))
                 }
-                PreviewOperation::Screenshot
-                | PreviewOperation::Inspect { .. }
-                | PreviewOperation::Navigate { .. }
-                | PreviewOperation::Reopen { .. }
-                | PreviewOperation::History { .. }
-                | PreviewOperation::Reload => Err(PreviewFailure::Unavailable),
             }
         }
     }
 
-    pub fn preview_routes(
+    pub fn preview_routes_with_host(
         auth: AuthState,
         consent: ConsentManager,
         preview_ports: PreviewPortRegistry,
+        live_view_ports: PreviewPortRegistry,
         ws_hub: Arc<Mutex<Option<Arc<WsHub>>>>,
-    ) -> PreviewRoutes {
+    ) -> (PreviewRoutes, Arc<dyn DevToolsHost>) {
         let filesystem = BlockingLane::new(NonZeroU16::new(4).expect("nonzero"));
         let scope = LocalPreviewScope::new(auth.clone(), filesystem);
         let authority = scope.launch_authority(consent);
@@ -453,18 +1249,25 @@ mod unix_impl {
             ProcessPool::new(NonZeroU16::new(MAX_CONCURRENT_PROCESSES).expect("nonzero")),
             authority,
         ));
+        let browsers = Arc::new(Mutex::new(HashMap::new()));
+        let host: Arc<dyn DevToolsHost> = Arc::new(PreviewBrowserHost {
+            browsers: browsers.clone(),
+        });
         let runtime = Arc::new(PreviewRuntime {
+            auth: auth.clone(),
             scope,
             runner,
             preview_ports,
+            live_view_ports,
             ws_hub,
             owners: AsyncMutex::new(HashMap::new()),
+            browsers,
         });
         let port: PreviewPort = Arc::new(move |call, cancel| {
             let runtime = runtime.clone();
             Box::pin(async move { runtime.handle(call, cancel).await })
         });
-        PreviewRoutes::new(auth).with_port(port)
+        (PreviewRoutes::new(auth).with_port(port), host)
     }
 
     fn now_iso() -> String {

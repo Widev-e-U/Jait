@@ -1616,16 +1616,16 @@ impl Application {
                 super::channels_mount::hook_routes(&auth, scheduler.clone(), &config.project_root)
                     .router(),
             )
-            .merge(email_routes.router())
-            .merge(
-                super::preview_mount::preview_routes(
-                    auth.clone(),
-                    consent.clone(),
-                    preview_ports.clone(),
-                    ws_hub.clone(),
-                )
-                .router(),
-            )
+            .merge(email_routes.router());
+        let (preview_routes, preview_browser_host) = super::preview_mount::preview_routes_with_host(
+            auth.clone(),
+            consent.clone(),
+            preview_ports.clone(),
+            live_view_ports.clone(),
+            ws_hub.clone(),
+        );
+        let router = router
+            .merge(preview_routes.router())
             .merge(crate::routes::preview_file::PreviewFileRoutes { auth: auth.clone() }.router())
             .merge(
                 crate::routes::browser_screenshot::BrowserScreenshotRoutes { auth: auth.clone() }
@@ -1668,7 +1668,9 @@ impl Application {
         let devtools = crate::routes::browser_devtools::BrowserDevToolsState::new(
             auth.clone(),
             secrets_key.clone(),
-        );
+        )
+        .with_db_sessions()
+        .with_host(preview_browser_host);
         let mut router = router
             .merge(devtools.clone().router())
             .merge(
@@ -1752,8 +1754,45 @@ impl Application {
                         super::maintenance_mount::ServiceBackend::new(auth.worker())
                             .map_err(ApplicationError::from)?,
                     ),
-                    broadcast: None,
-                    notifications: None,
+                    broadcast: {
+                        let hub = ws_hub.clone();
+                        Some(Arc::new(move |event| {
+                            if let Ok(slot) = hub.lock()
+                                && let Some(hub) = slot.as_ref()
+                                && let Some(kind) =
+                                    event.get("type").and_then(serde_json::Value::as_str)
+                            {
+                                hub.broadcast_all(kind, event["payload"].clone());
+                            }
+                            Ok(())
+                        }))
+                    },
+                    notifications: {
+                        let hub = ws_hub.clone();
+                        let notifications =
+                            crate::services::notifications::NotificationService::new(Arc::new(
+                                move |event| {
+                                    if let Ok(slot) = hub.lock()
+                                        && let Some(hub) = slot.as_ref()
+                                        && let Some(kind) =
+                                            event.get("type").and_then(serde_json::Value::as_str)
+                                    {
+                                        hub.broadcast_all(kind, event["payload"].clone());
+                                    }
+                                    Ok(())
+                                },
+                            ));
+                        Some(Arc::new(move |notification| {
+                            notifications
+                                .notify(
+                                    notification.level,
+                                    notification.title,
+                                    &notification.body,
+                                    notification.link.as_deref(),
+                                )
+                                .map_err(crate::tools::maintenance::MaintenanceError::Message)
+                        }))
+                    },
                     clock: crate::time::default_clock(),
                 }
                 .router(),
@@ -1975,6 +2014,11 @@ impl Application {
         );
         self.gateway
             .mount_router(transport.voice_assistant_router(Arc::new(voice)));
+        self.gateway.mount_router(
+            transport.live_view_router(self.auth.clone(), self.live_view_ports.clone()),
+        );
+        self.gateway
+            .mount_router(transport.devtools_socket_router(self.devtools.clone()));
         self.ws_transport = Some(transport.clone());
         Ok(transport)
     }

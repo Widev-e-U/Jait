@@ -462,10 +462,13 @@ async fn access(State(s): State<PreviewProxyRoutes>, headers: HeaderMap, body: B
     }
     static PROXY: OnceLock<Regex> = OnceLock::new();
     static FILE: OnceLock<Regex> = OnceLock::new();
+    static LIVE: OnceLock<Regex> = OnceLock::new();
     let proxy =
         PROXY.get_or_init(|| Regex::new(r"^/api/dev-proxy/(\d+)(/.*)?$").expect("static regex"));
     let file =
         FILE.get_or_init(|| Regex::new(r"^/api/dev-file/([^/]+)(/.*)?$").expect("static regex"));
+    let live =
+        LIVE.get_or_init(|| Regex::new(r"^/api/live-view/(\d+)(/.*)?$").expect("static regex"));
     let search = url.query().map(|q| format!("?{q}")).unwrap_or_default();
     let (resource, url_path) = if let Some(c) = proxy.captures(url.path()) {
         let Some(port) = c.get(1).and_then(|m| parse_port(m.as_str())) else {
@@ -480,6 +483,21 @@ async fn access(State(s): State<PreviewProxyRoutes>, headers: HeaderMap, body: B
                 "/proxy/{}{}{search}",
                 &c[1],
                 c.get(2).map_or("/", |m| m.as_str())
+            ),
+        )
+    } else if let Some(c) = live.captures(url.path()) {
+        let Some(port) = c.get(1).and_then(|m| parse_port(m.as_str())) else {
+            return auth::response(404, json!({"error":"Live view not found"}));
+        };
+        if !s.live_ports.allows(&user.id, port) {
+            return auth::response(404, json!({"error":"Live view not found"}));
+        }
+        (
+            format!("live:{}", &c[1]),
+            format!(
+                "/live/{}{}{search}",
+                &c[1],
+                c.get(2).map_or("", |m| m.as_str())
             ),
         )
     } else if let Some(c) = file.captures(url.path()) {
