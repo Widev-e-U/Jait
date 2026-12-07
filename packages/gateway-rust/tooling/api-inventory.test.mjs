@@ -23,8 +23,6 @@ test('inventory does not turn path references into tested parity claims', () => 
   assert.ok([...inventory.http, ...inventory.ws, ...inventory.services].every((entry) => Array.isArray(entry.binaryTests)));
   const remaining = inventory.http.filter((route) => route.status !== 'native-tested');
   assert.deepEqual(remaining.map(({ method, path, status }) => `${status} ${method} ${path}`).sort(), [
-    'missing ANY /api/projects/{}/skill-proposals',
-    'native-untested POST /api/chat/cancel',
     'native-untested POST /api/jait-todos/{}/start',
     'native-untested POST /api/jait-todos/{}/work',
   ]);

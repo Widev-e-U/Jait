@@ -1,5 +1,24 @@
 # Gateway migration to Rust
 
+## Client routes outside the TypeScript route table — 2026-12-07
+
+The terminal chat client calls `POST /api/chat/cancel` with `sessionId` in the
+body. Rust accepts that alias through the same owner check and cancellation
+handler as `POST /api/sessions/:sessionId/cancel`. TypeScript registers the
+session-path endpoint. The Rust binary test checks the alias response for an
+idle owned session and the 404 for another user's session.
+
+The web skill proposal review sends list, detail, and decision requests to the
+project collection. Rust dispatches these requests through the project owner
+boundary. The TypeScript route table has no skill proposal endpoints. The Rust
+binary test creates a proposal for a project-local skill, checks list and detail,
+then verifies that only the owner can apply the change.
+
+The web Todo page exposes assignment and start controls only when the repository
+Todo response advertises `workActionsAvailable`. TypeScript returns only `todos`.
+Rust advertises the capability and mounts the `/work` and `/start` paths. Those
+paths still need composed-binary verification.
+
 ## Stored security workbench results — 2026-12-03
 
 The composed gateway reads workbench history, check details and reports from

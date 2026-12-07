@@ -7,13 +7,12 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 476,
-  "native-tested": 472,
-  "native-untested": 3,
-  "missing": 1,
-  "nativeRouteReferencePct": 99.8,
-  "nativeTested": 664,
+  "native-tested": 474,
+  "native-untested": 2,
+  "nativeRouteReferencePct": 100,
+  "nativeTested": 666,
   "nativeTestedDenominator": 669,
-  "nativeTestedPct": 99.25,
+  "nativeTestedPct": 99.55,
   "wsTotal": 157,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -21,16 +20,16 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "wsWithoutDirectionalRustReference": 8,
   "clientPathCandidates": 277,
   "clientOnlyRoutes": 4,
-  "rustOnlyRoutes": 23,
+  "rustOnlyRoutes": 24,
   "clientRequestCalls": 418,
   "clientNonLiteralRequestCalls": 97,
   "clientReviewedRequestSites": 81,
   "backgroundServices": 36,
   "backgroundServicesMissing": 1,
   "httpRustStatus": {
-    "native-tested": 472,
-    "native-untested": 3,
-    "missing": 1
+    "native-tested": 474,
+    "native-untested": 2,
+    "missing": 0
   },
   "wsRustStatus": {
     "native-tested": 157,
@@ -521,10 +520,10 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | PUT | `/api/persona-agents/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary`, `tests/binary_misc_routes.rs::persona_agent_chat_through_the_binary`, `tests/binary_boot_services.rs::persona_profile_validates_and_cleans_up_reporting_lines_through_the_binary`, `tests/binary_node_credentials.rs::authenticated_node_hello_bootstraps_a_revocable_credential` | routes/threads.ts |
 | PUT | `/api/repos/:id/strategy` | native-tested | native-tested | `tests/binary_repos.rs::repository_crud_and_strategy_are_owned_through_the_binary` | routes/repositories.ts |
 | PUT | `/api/sessions/:sessionId/loop/checks` | native-tested | native-tested | `tests/binary_session_routes.rs::session_loop_checks_plan_and_retry_tool_work_through_the_binary` | routes/chat.ts |
-| POST | `/api/chat/cancel` | native-untested | native-untested |  |  |
+| POST | `/api/chat/cancel` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` |  |
 | POST | `/api/jait-todos/{}/start` | native-untested | native-untested |  |  |
 | POST | `/api/jait-todos/{}/work` | native-untested | native-untested |  |  |
-| ANY | `/api/projects/{}/skill-proposals` | missing | missing |  |  |
+| GET | `/api/projects/{}/skill-proposals` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::project_skill_proposals_are_reviewed_by_the_owner_through_the_binary` |  |
 
 ## Background services (reviewed)
 

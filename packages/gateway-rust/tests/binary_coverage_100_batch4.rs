@@ -1313,3 +1313,126 @@ async fn msteams_webhook_listener_and_whatsapp_connection_through_the_binary() {
 
     let _ = std::fs::remove_dir_all(&fixture);
 }
+
+#[tokio::test]
+async fn project_skill_proposals_are_reviewed_by_the_owner_through_the_binary() {
+    let gateway = Gateway::spawn("project-skill-proposals", &[]).await;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let (owner, other) = register_two_users(&client, &gateway.base).await;
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let original = "---\nname: Fixture\ndescription: Check proposals\n---\nBefore\n";
+    let proposed = "---\nname: Fixture\ndescription: Check proposals\n---\nAfter\n";
+    let skill = gateway.directory.join(".jait/skills/fixture/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(&skill, original).unwrap();
+    let project: Value = client
+        .post(url("/api/projects"))
+        .bearer_auth(&owner)
+        .json(&json!({"title":"Proposals","rootPath":gateway.directory,"nodeId":"gateway"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session: Value = client
+        .post(url("/api/sessions"))
+        .bearer_auth(&owner)
+        .json(&json!({"projectId":project["id"],"projectPath":gateway.directory}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let base = url(&format!(
+        "/api/projects/{}/skill-proposals",
+        project["id"].as_str().unwrap()
+    ));
+    let snapshot: Value = client
+        .get(format!("{base}/skills/fixture"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(snapshot["content"], original);
+    let proposal = client.post(&base).bearer_auth(&owner)
+        .json(&json!({"sourceSessionId":session["id"],"skillId":"fixture","baseDigest":snapshot["digest"],"afterContent":proposed}))
+        .send().await.unwrap();
+    assert_eq!(proposal.status(), 201);
+    let proposal: Value = proposal.json().await.unwrap();
+    let detail_url = format!("{base}/{}", proposal["id"].as_str().unwrap());
+    let list: Value = client
+        .get(&base)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list["proposals"][0]["id"], proposal["id"]);
+    let detail: Value = client
+        .get(&detail_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(detail["beforeContent"], original);
+    assert_eq!(detail["afterContent"], proposed);
+    assert_eq!(client.get(&base).send().await.unwrap().status(), 401);
+    assert_eq!(
+        client
+            .get(&base)
+            .bearer_auth(&other)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    let apply = format!("{detail_url}/apply");
+    assert_eq!(
+        client
+            .post(&apply)
+            .bearer_auth(&other)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(std::fs::read_to_string(&skill).unwrap(), original);
+    let result: Value = client
+        .post(&apply)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(result["status"], "applied");
+    assert_eq!(std::fs::read_to_string(&skill).unwrap(), proposed);
+}

@@ -360,6 +360,20 @@ for (const rel of ['routes/projects.rs']) {
   }
 }
 
+// Project skill proposal routes dispatch by decoded path segments. The
+// base client candidate is the list request, so match its GET handler.
+{
+  const projects = readFileSync(join(rustSrc, 'routes/projects.rs'), 'utf8');
+  const proposals = readFileSync(join(rustSrc, 'routes/skill_proposals.rs'), 'utf8');
+  if (projects.includes('section == "skill-proposals"')
+      && projects.includes('skill_proposals::dispatch(')
+      && proposals.includes('(&Method::GET, []) => Operation::List')) {
+    const key = 'GET /api/projects/{}/skill-proposals';
+    rustRoutes.add(key);
+    setRustFile(key, 'routes/projects.rs');
+  }
+}
+
 // --- routes/project.rs: `"/api/project/x" => "name"` plus `("name", "METHOD")` match arms.
 // Arms with a `_` method (the 501 surface-state stubs) are not counted as served.
 {

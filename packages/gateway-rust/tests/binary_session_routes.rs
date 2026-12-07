@@ -320,6 +320,14 @@ async fn session_sub_routes_are_owned_through_the_binary() {
     )
     .await;
     assert!(st == 200 && b["cancelled"] == false, "{b}");
+    let (st, b) = call(
+        M::POST,
+        "/api/chat/cancel".into(),
+        o.clone(),
+        Some(json!({"sessionId":id})),
+    )
+    .await;
+    assert_eq!((st, b), (200, json!({"ok":true,"cancelled":false})));
     let (st, _) = call(
         M::POST,
         format!("/api/sessions/{id}/steer"),
@@ -370,6 +378,11 @@ async fn session_sub_routes_are_owned_through_the_binary() {
             Some(json!({"message":"x"})),
         ),
         (M::POST, format!("/api/sessions/{id}/fork"), Some(json!({}))),
+        (
+            M::POST,
+            "/api/chat/cancel".into(),
+            Some(json!({"sessionId":id})),
+        ),
         (M::GET, format!("/api/sessions/{id}/trajectory"), None),
         (M::GET, format!("/api/sessions/{id}/stream"), None),
         (M::GET, format!("/api/sessions/{id}/events"), None),

@@ -3,6 +3,26 @@
   "http": [
     {
       "method": "GET",
+      "path": "/api/projects/{}/skill-proposals",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "project_skill_proposals_are_reviewed_by_the_owner_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/chat/cancel",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_sub_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/channels/:id/setup",
       "tests": [
         {
