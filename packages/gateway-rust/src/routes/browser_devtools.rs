@@ -299,6 +299,7 @@ pub struct BrowserDevToolsState {
     auth: AuthState,
     jwt_secret: Arc<String>,
     sessions: Option<Arc<dyn SessionLookup>>,
+    check_db_sessions: bool,
     host: Option<Arc<dyn DevToolsHost>>,
     assets: Arc<dyn DevToolsAssetSource>,
     grants: Arc<Mutex<Grants>>,
@@ -313,6 +314,7 @@ impl BrowserDevToolsState {
             auth,
             jwt_secret: Arc::new(jwt_secret.into()),
             sessions: None,
+            check_db_sessions: false,
             host: None,
             assets: Arc::new(HttpAssetSource::new()),
             grants: Arc::new(Mutex::new(Grants::default())),
@@ -322,6 +324,11 @@ impl BrowserDevToolsState {
 
     pub fn with_sessions(mut self, sessions: Arc<dyn SessionLookup>) -> Self {
         self.sessions = Some(sessions);
+        self
+    }
+
+    pub fn with_db_sessions(mut self) -> Self {
+        self.check_db_sessions = true;
         self
     }
 
@@ -379,6 +386,32 @@ impl BrowserDevToolsState {
             Ok(body) => body,
             Err(denial) => return *denial,
         };
+        if state.sessions.is_none() && state.check_db_sessions {
+            let Some(session_id) = body.get("sessionId") else {
+                return invalid_body("body must have required property 'sessionId'");
+            };
+            let Some(session_id) = session_id.as_str() else {
+                return invalid_body("body/sessionId must be string");
+            };
+            if session_id.is_empty() {
+                return invalid_body("body/sessionId must NOT have fewer than 1 characters");
+            }
+            let sid = session_id.to_owned();
+            let uid = user.id.clone();
+            match state
+                .auth
+                .with_database(move |db| {
+                    Ok(crate::services::sessions::SessionService::new(db)
+                        .get(&sid, Some(&uid))?
+                        .is_some())
+                })
+                .await
+            {
+                Ok(true) => return state.issue_grant_for(&user, session_id),
+                Ok(false) => return session_not_found(),
+                Err(_) => return auth::internal_error(),
+            }
+        }
         state.create_for(&user, &body)
     }
 
@@ -401,6 +434,10 @@ impl BrowserDevToolsState {
             Ok(false) => return session_not_found(),
             Err(_) => return auth::internal_error(),
         }
+        self.issue_grant_for(user, session_id)
+    }
+
+    fn issue_grant_for(&self, user: &AuthUser, session_id: &str) -> Response {
         let Some(host) = self.host.as_ref() else {
             return devtools_unavailable();
         };
@@ -487,6 +524,16 @@ impl BrowserDevToolsState {
         Path((preview_token, grant_id, asset)): Path<(String, String, String)>,
     ) -> Response {
         state.serve(&preview_token, &grant_id, &asset).await
+    }
+
+    /// Verify token, grant ownership/expiry, and active browser control claim for WS relay.
+    pub fn authorized_upstream(
+        &self,
+        grant_id: &str,
+        preview_token: &str,
+    ) -> Option<(String, String)> {
+        let grant = self.authorized(grant_id, preview_token)?;
+        Some((grant.endpoint, grant.target_id))
     }
 
     /// Token + grant + activity check, mirroring `authorized()` in TypeScript.

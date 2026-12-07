@@ -4690,6 +4690,126 @@
           "name": "plan_runs_dag_claims_verification_and_resume_through_the_binary"
         }
       ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/maintenance/run",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "maintenance_run_executes_checks_persists_runs_and_creates_proposed_fix_plan"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/preview/reopen",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/preview/navigate",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/preview/history",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/preview/reload",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/preview/inspect/:sessionId",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/preview/screenshot/:sessionId",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/live-view/:port/focus",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/preview/:previewToken/live/:port/focus",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/preview/devtools",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/preview/devtools/:grantId",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/preview/:previewToken/devtools/:grantId/*",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ]
     }
   ],
   "ws": [
@@ -6164,6 +6284,56 @@
         {
           "file": "tests/binary_boot_services.rs",
           "name": "ws_session_closed_message_delta_and_tool_call_stream_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "browser.session",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "browser.intervention",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "upgrade",
+      "type": "/api/live-view/:port/websockify",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "upgrade",
+      "type": "/preview/:previewToken/live/:port/websockify",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "upgrade",
+      "type": "/preview/:previewToken/devtools/:grantId/socket",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
         }
       ]
     }
