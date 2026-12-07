@@ -352,7 +352,15 @@ impl ChatRoutes {
         Ok(self)
     }
     pub fn router(&self) -> Router {
-        Router::new()
+        self.router_with_trajectory(true)
+    }
+
+    pub(crate) fn router_without_trajectory(&self) -> Router {
+        self.router_with_trajectory(false)
+    }
+
+    fn router_with_trajectory(&self, trajectory: bool) -> Router {
+        let router = Router::new()
             .route("/api/chat", post(chat))
             .route("/api/chat/cancel", post(cancel))
             .route("/api/sessions/{id}/cancel", post(cancel_path))
@@ -397,17 +405,21 @@ impl ChatRoutes {
                 get(super::chat_events::shared_stream),
             )
             .route("/api/sessions/{id}/events", get(super::chat_events::stream))
-            .route(
-                "/api/sessions/{id}/trajectory",
-                get(super::chat_events::trajectory),
-            )
             .route("/api/sessions/{id}/approve", post(session_approve))
             .route("/api/sessions/{id}/steer", post(session_steer))
             .route(
                 "/api/sessions/{id}/restart-from",
                 post(session_restart_from),
+            );
+        let router = if trajectory {
+            router.route(
+                "/api/sessions/{id}/trajectory",
+                get(super::chat_events::trajectory),
             )
-            .with_state(self.clone())
+        } else {
+            router
+        };
+        router.with_state(self.clone())
     }
     /// Stop admission and signal active turns even when no async cleanup is polled.
     pub(crate) fn close(&self) {

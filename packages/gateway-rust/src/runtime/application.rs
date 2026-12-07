@@ -1365,7 +1365,7 @@ impl Application {
             .route("/health", get(application_health))
             .with_state((auth.clone(), health))
             .merge(auth.clone().router())
-            .merge(sessions.router())
+            .merge(sessions.router_with_chat_trajectory(chat.clone()))
             .merge(terminals.router())
             .merge(super::tools_mount::tools_routes(
                 &auth,
@@ -1825,7 +1825,7 @@ impl Application {
                 .router(),
             );
         if let Some(chat) = &chat {
-            router = router.merge(chat.router());
+            router = router.merge(chat.router_without_trajectory());
         } else {
             router = router.merge(
                 Router::new()
