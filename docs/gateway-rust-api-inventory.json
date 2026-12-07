@@ -989,10 +989,10 @@
   "summary": {
     "total": 380,
     "unreviewed": 380,
-    "rustSourceMatches": 320,
-    "withoutRustSourceMatch": 60,
+    "rustSourceMatches": 337,
+    "withoutRustSourceMatch": 43,
     "percentNativeTested": null,
-    "rustOnlyRoutes": 80,
+    "rustOnlyRoutes": 81,
     "clientPathsWithoutNodeRoute": 6,
     "catchAllFallbacksExcluded": 8
   },
@@ -1381,6 +1381,7 @@
         "packages/gateway-rust/tests/binary_coverage_100_batch1b.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch2.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch3.rs",
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs",
         "packages/gateway-rust/tests/binary_coverage_90.rs",
         "packages/gateway-rust/tests/binary_email_refresh.rs",
         "packages/gateway-rust/tests/binary_email_routes.rs",
@@ -1536,6 +1537,7 @@
         "packages/gateway-rust/tests/binary_coverage_100_batch1b.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch2.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch3.rs",
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs",
         "packages/gateway-rust/tests/binary_coverage_90.rs",
         "packages/gateway-rust/tests/binary_email_refresh.rs",
         "packages/gateway-rust/tests/binary_email_routes.rs",
@@ -1548,7 +1550,6 @@
         "packages/gateway-rust/tests/binary_mobile.rs",
         "packages/gateway-rust/tests/binary_mobile_routes.rs",
         "packages/gateway-rust/tests/binary_move_trust.rs",
-        "packages/gateway-rust/tests/binary_msteams_channel.rs",
         "packages/gateway-rust/tests/binary_network_security_routes.rs",
         "packages/gateway-rust/tests/binary_node_credentials.rs",
         "packages/gateway-rust/tests/binary_plans_routes.rs",
@@ -1977,13 +1978,12 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/channels.rs",
-        "line": 69
+        "line": 76
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
-        "packages/gateway-rust/tests/binary_misc_routes.rs",
-        "packages/gateway-rust/tests/binary_msteams_channel.rs"
+        "packages/gateway-rust/tests/binary_misc_routes.rs"
       ],
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"
@@ -3802,9 +3802,15 @@
         "file": "packages/gateway/src/routes/messenger.ts",
         "line": 226
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/messenger.rs",
+        "line": 717
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
+      ],
       "inProcessTests": [],
       "clients": [
         "web"
@@ -3818,9 +3824,15 @@
         "file": "packages/gateway/src/routes/messenger.ts",
         "line": 192
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/messenger.rs",
+        "line": 717
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
+      ],
       "inProcessTests": [],
       "clients": [
         "web"
@@ -3834,9 +3846,15 @@
         "file": "packages/gateway/src/routes/messenger.ts",
         "line": 202
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/messenger.rs",
+        "line": 717
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
+      ],
       "inProcessTests": [],
       "clients": [
         "web"
@@ -3850,9 +3868,14 @@
         "file": "packages/gateway/src/routes/messenger.ts",
         "line": 178
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/messenger.rs",
+        "line": 735
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
+      ],
       "inProcessTests": [],
       "clients": [
         "web"
@@ -3866,9 +3889,14 @@
         "file": "packages/gateway/src/routes/messenger.ts",
         "line": 171
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/messenger.rs",
+        "line": 729
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
+      ],
       "inProcessTests": [],
       "clients": [
         "web"
@@ -3882,9 +3910,14 @@
         "file": "packages/gateway/src/routes/messenger.ts",
         "line": 145
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/messenger.rs",
+        "line": 729
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
+      ],
       "inProcessTests": [],
       "clients": [
         "web"
@@ -3898,9 +3931,14 @@
         "file": "packages/gateway/src/routes/messenger.ts",
         "line": 152
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/messenger.rs",
+        "line": 729
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
+      ],
       "inProcessTests": [],
       "clients": [
         "web"
@@ -3914,9 +3952,14 @@
         "file": "packages/gateway/src/routes/messenger.ts",
         "line": 105
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/messenger.rs",
+        "line": 721
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
+      ],
       "inProcessTests": [],
       "clients": [
         "web"
@@ -3930,9 +3973,14 @@
         "file": "packages/gateway/src/routes/messenger.ts",
         "line": 113
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/messenger.rs",
+        "line": 721
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
+      ],
       "inProcessTests": [],
       "clients": [
         "web"
@@ -3946,9 +3994,14 @@
         "file": "packages/gateway/src/routes/messenger.ts",
         "line": 321
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/messenger.rs",
+        "line": 750
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -3960,9 +4013,14 @@
         "file": "packages/gateway/src/routes/messenger.ts",
         "line": 245
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/messenger.rs",
+        "line": 740
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -3974,9 +4032,14 @@
         "file": "packages/gateway/src/routes/messenger.ts",
         "line": 296
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/messenger.rs",
+        "line": 749
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -3988,9 +4051,14 @@
         "file": "packages/gateway/src/routes/messenger.ts",
         "line": 268
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/messenger.rs",
+        "line": 741
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -4002,9 +4070,14 @@
         "file": "packages/gateway/src/routes/messenger.ts",
         "line": 283
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/messenger.rs",
+        "line": 745
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
+      ],
       "inProcessTests": [],
       "clients": [
         "web"
@@ -4018,9 +4091,14 @@
         "file": "packages/gateway/src/routes/messenger.ts",
         "line": 119
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/messenger.rs",
+        "line": 725
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
+      ],
       "inProcessTests": [],
       "clients": [
         "web"
@@ -4034,9 +4112,14 @@
         "file": "packages/gateway/src/routes/messenger.ts",
         "line": 125
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/messenger.rs",
+        "line": 725
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
+      ],
       "inProcessTests": [],
       "clients": [
         "web"
@@ -4050,9 +4133,14 @@
         "file": "packages/gateway/src/routes/messenger.ts",
         "line": 233
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/messenger.rs",
+        "line": 739
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -8627,7 +8715,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1488
+        "line": 1491
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8772,7 +8860,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1364
+        "line": 1367
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -9066,37 +9154,37 @@
       "method": "PATCH",
       "path": "/api/channels/{}/config",
       "file": "packages/gateway-rust/src/routes/channels.rs",
-      "line": 75
+      "line": 82
     },
     {
       "method": "POST",
       "path": "/api/channels/{}/pair",
       "file": "packages/gateway-rust/src/routes/channels.rs",
-      "line": 74
+      "line": 81
     },
     {
       "method": "GET",
       "path": "/api/channels/{}/setup",
       "file": "packages/gateway-rust/src/routes/channels.rs",
-      "line": 71
+      "line": 78
     },
     {
       "method": "POST",
       "path": "/api/channels/{}/start",
       "file": "packages/gateway-rust/src/routes/channels.rs",
-      "line": 72
+      "line": 79
     },
     {
       "method": "GET",
       "path": "/api/channels/{}/status",
       "file": "packages/gateway-rust/src/routes/channels.rs",
-      "line": 70
+      "line": 77
     },
     {
       "method": "POST",
       "path": "/api/channels/{}/stop",
       "file": "packages/gateway-rust/src/routes/channels.rs",
-      "line": 73
+      "line": 80
     },
     {
       "method": "POST",
@@ -9193,6 +9281,12 @@
       "path": "/api/meeting-recordings/test",
       "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
       "line": 58
+    },
+    {
+      "method": "POST",
+      "path": "/api/messages",
+      "file": "packages/gateway-rust/src/routes/channels.rs",
+      "line": 83
     },
     {
       "method": "GET",

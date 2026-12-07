@@ -57,6 +57,13 @@ pub trait ChannelHost: Send + Sync {
     fn start(&self, id: String, options: ChannelPairOptions) -> BoxFuture<'_, ChannelResult<()>>;
     fn stop(&self, id: String) -> BoxFuture<'_, ChannelResult<()>>;
     fn pair(&self, id: String, options: ChannelPairOptions) -> BoxFuture<'_, ChannelResult<()>>;
+    fn handle_msteams_webhook(
+        &self,
+        _authorization: Option<String>,
+        _body: Vec<u8>,
+    ) -> BoxFuture<'_, (u16, Value)> {
+        Box::pin(async { (503, json!({"error": "Microsoft Teams webhook unavailable"})) })
+    }
 }
 #[derive(Clone)]
 pub struct ChannelRoutes {
@@ -73,8 +80,28 @@ impl ChannelRoutes {
             .route("/api/channels/{id}/stop", post(handle))
             .route("/api/channels/{id}/pair", post(handle))
             .route("/api/channels/{id}/config", patch(handle))
+            .route("/api/messages", post(handle_msteams_messages))
             .with_state(self)
     }
+}
+
+async fn handle_msteams_messages(State(state): State<ChannelRoutes>, request: Request) -> Response {
+    let authorization = request
+        .headers()
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let Ok(bytes) = axum::body::to_bytes(request.into_body(), 256 * 1024 + 1).await else {
+        return response(413, json!({"error": "Payload too large"}));
+    };
+    if bytes.len() > 256 * 1024 {
+        return response(413, json!({"error": "Payload too large"}));
+    }
+    let (status, body) = state
+        .host
+        .handle_msteams_webhook(authorization, bytes.to_vec())
+        .await;
+    response(status, body)
 }
 fn public_config(mut fields: ChannelFields) -> ChannelResult<ChannelFields> {
     let token = fields.remove("token");

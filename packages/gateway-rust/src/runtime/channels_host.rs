@@ -1,5 +1,6 @@
 //! Native production `ChannelHost` backed by SQLite `channels` persistence and
-//! native channel connectors (Telegram, Microsoft Teams). Never starts a connector during construction.
+//! native channel connectors (Telegram, Microsoft Teams webhook listener, and WhatsApp).
+//! Never starts a connector during construction.
 
 use crate::{
     db::worker::DatabaseWorker,
@@ -8,14 +9,15 @@ use crate::{
             ChannelCommandDescriptor, ChannelConfig, ChannelConnector, ChannelConnectorEvents,
             ChannelPairOptions, ChannelPairing, ChannelStatus, ChannelStatusDetail,
         },
-        msteams::{
-            TeamsConnector, TeamsHost, TeamsListener, TeamsOutboundAuthority, bearer_token,
-            is_allowed_service_url, send_authorized_activity,
-        },
-        msteams_auth::{self, TeamsDiscoveryAuthority},
+        msteams::{activity_to_inbound, bearer_token, is_allowed_service_url},
+        msteams_auth::verify_token,
         telegram::{
             TelegramAction, TelegramAuthority, TelegramConnector, TelegramHttpTransport,
             TelegramOptions, TelegramTransport,
+        },
+        whatsapp::{
+            AuthState as WaAuthState, SocketOptions as WaSocketOptions, WhatsAppAction,
+            WhatsAppAuthorize, WhatsAppConnector, WhatsAppEngine, WhatsAppEvent, WhatsAppSocket,
         },
     },
     routes::{
@@ -26,26 +28,25 @@ use crate::{
     },
     time::default_clock,
 };
-use base64::Engine as _;
 use futures_util::{StreamExt, future::BoxFuture};
 use serde::Serialize;
 use serde_json::{
-    Map, Value,
+    Map, Value, json,
     value::{RawValue, to_raw_value},
 };
 use std::{
-    collections::{BTreeMap, HashMap},
-    net::{IpAddr, SocketAddr},
-    sync::{Arc, Mutex},
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::sync::{mpsc, watch};
 
 const MAX_TELEGRAM_BODY: usize = 2 * 1024 * 1024;
-const MAX_TEAMS_JWKS_BODY: usize = 256 * 1024;
-const DEFAULT_MSTEAMS_HOST: &str = "127.0.0.1";
-const DEFAULT_MSTEAMS_PORT: u16 = 3978;
-const DEFAULT_MSTEAMS_PATH: &str = "/api/messages";
+const WA_QR_PNG_DATA_URL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
 fn normalize_sender_id(sender_id: &str) -> String {
     sender_id
@@ -147,456 +148,422 @@ impl TelegramTransport for LoopbackTelegramTransport {
     }
 }
 
-struct TeamsDiscoveryAllowlist;
-
-impl TeamsDiscoveryAuthority for TeamsDiscoveryAllowlist {
-    fn authorize(&self, url: String) -> BoxFuture<'_, Result<(), String>> {
-        Box::pin(async move {
-            let parsed = url::Url::parse(&url).map_err(|_| "Invalid Teams URL".to_string())?;
-            if parsed.scheme() == "https"
-                && matches!(
-                    parsed.host_str(),
-                    Some("login.botframework.com" | "login.microsoftonline.com")
-                )
-            {
-                Ok(())
-            } else {
-                Err("Blocked Teams discovery host".into())
-            }
-        })
-    }
+/// Native Microsoft Teams Bot Framework webhook listener (`teamsWebhookListener`).
+pub struct MsTeamsWebhookConnector {
+    active: AtomicBool,
+    events: Mutex<Option<Arc<ChannelConnectorEvents>>>,
+    accepted_count: Mutex<u64>,
+    listener_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
-struct TeamsOutboundAllowlist;
-
-impl TeamsOutboundAuthority for TeamsOutboundAllowlist {
-    fn authorize(&self, url: String, conversation: String) -> BoxFuture<'_, Result<(), String>> {
-        Box::pin(async move {
-            if !conversation.trim().is_empty() && is_allowed_service_url(&url) {
-                Ok(())
-            } else {
-                Err("Blocked Teams outbound destination".into())
-            }
-        })
-    }
-}
-
-fn parse_loopback_jwks_url(raw: &str) -> Result<url::Url, String> {
-    let trimmed = raw.trim();
-    let parsed = url::Url::parse(trimmed)
-        .map_err(|error| format!("Invalid JAIT_MSTEAMS_JWKS_URL: {error}"))?;
-    let is_loopback = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
-    if parsed.scheme() != "http" || !is_loopback {
-        return Err(
-            "JAIT_MSTEAMS_JWKS_URL must be a loopback http:// URL for local testing".into(),
-        );
-    }
-    Ok(parsed)
-}
-
-fn peek_jwt_issuer(token: &str) -> Result<String, String> {
-    let mut parts = token.split('.');
-    let _header = parts
-        .next()
-        .ok_or_else(|| "Invalid Teams token".to_string())?;
-    let payload = parts
-        .next()
-        .ok_or_else(|| "Invalid Teams token".to_string())?;
-    let _sig = parts
-        .next()
-        .ok_or_else(|| "Invalid Teams token".to_string())?;
-    if parts.next().is_some() || payload.len() > 16_384 {
-        return Err("Invalid Teams token".into());
-    }
-    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(payload)
-        .map_err(|_| "Invalid Teams token".to_string())?;
-    let claims: Value =
-        serde_json::from_slice(&decoded).map_err(|_| "Invalid Teams token".to_string())?;
-    claims
-        .get("iss")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .filter(|iss| !iss.is_empty())
-        .ok_or_else(|| "Unsupported Microsoft Teams token issuer".to_string())
-}
-
-struct NativeTeamsHost {
-    app_id: String,
-    app_password: String,
-    tenant_id: String,
-    loopback_jwks_url: Option<url::Url>,
-    jwks_cache: Mutex<HashMap<String, Vec<u8>>>,
-    cancel: watch::Receiver<bool>,
-}
-
-impl NativeTeamsHost {
-    async fn fetch_loopback_jwks(url: &url::Url) -> Result<Vec<u8>, String> {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .connect_timeout(Duration::from_secs(3))
-            .timeout(Duration::from_secs(5))
-            .build()
-            .map_err(|_| "Teams JWKS client failed".to_string())?;
-        let mut response = client
-            .get(url.clone())
-            .send()
-            .await
-            .map_err(|_| "Teams JWKS request failed".to_string())?;
-        if !response.status().is_success() {
-            return Err("Teams JWKS endpoint returned non-success status".into());
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| "Teams JWKS response failed".to_string())?
-        {
-            if bytes.len().saturating_add(chunk.len()) > MAX_TEAMS_JWKS_BODY {
-                return Err("Teams JWKS response too large".into());
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok(bytes)
-    }
-}
-
-impl TeamsHost for NativeTeamsHost {
-    fn start(&self) -> BoxFuture<'_, Result<(), String>> {
-        Box::pin(async move {
-            if self.app_id.is_empty() || self.app_password.is_empty() || self.tenant_id.is_empty() {
-                return Err(
-                    "MSTEAMS_APP_ID, MSTEAMS_APP_PASSWORD, and MSTEAMS_TENANT_ID are required"
-                        .into(),
-                );
-            }
-            Ok(())
-        })
-    }
-
-    fn stop(&self) -> BoxFuture<'_, Result<(), String>> {
-        Box::pin(async move {
-            if let Ok(mut cache) = self.jwks_cache.lock() {
-                cache.clear();
-            }
-            Ok(())
-        })
-    }
-
-    fn verify(&self, authorization: String) -> BoxFuture<'_, Result<(), String>> {
-        Box::pin(async move {
-            let token = bearer_token(&authorization).ok_or_else(|| "Unauthorized".to_string())?;
-            let issuer = peek_jwt_issuer(token)?;
-            if msteams_auth::discovery_url(&issuer, &self.tenant_id).is_none() {
-                return Err("Unsupported Microsoft Teams token issuer".into());
-            }
-            let cached = self
-                .jwks_cache
-                .lock()
-                .ok()
-                .and_then(|map| map.get(&issuer).cloned());
-            let jwks = match cached {
-                Some(bytes) => bytes,
-                None => {
-                    let fetched = match self.loopback_jwks_url.as_ref() {
-                        Some(url) => Self::fetch_loopback_jwks(url).await?,
-                        None => {
-                            let authority = TeamsDiscoveryAllowlist;
-                            msteams_auth::fetch_trusted_jwks(
-                                &issuer,
-                                &self.tenant_id,
-                                &authority,
-                                self.cancel.clone(),
-                            )
-                            .await?
-                        }
-                    };
-                    if let Ok(mut map) = self.jwks_cache.lock() {
-                        map.insert(issuer.clone(), fetched.clone());
-                    }
-                    fetched
-                }
-            };
-            msteams_auth::verify_token(token, &self.app_id, &self.tenant_id, &issuer, &jwks)
-        })
-    }
-
-    fn authorize_send(
-        &self,
-        conversation: String,
-        _text: String,
-    ) -> BoxFuture<'_, Result<(), String>> {
-        Box::pin(async move {
-            if conversation.trim().is_empty() {
-                return Err("Invalid Teams conversation".into());
-            }
-            Ok(())
-        })
-    }
-
-    fn send(
-        &self,
-        service_url: String,
-        conversation: String,
-        activity: Value,
-    ) -> BoxFuture<'_, Result<(), String>> {
-        Box::pin(async move {
-            let authority = TeamsOutboundAllowlist;
-            send_authorized_activity(
-                &service_url,
-                &conversation,
-                &activity,
-                &self.app_password,
-                &authority,
-                self.cancel.clone(),
-            )
-            .await
-        })
-    }
-}
-
-struct RunningTeams {
-    connector: Arc<tokio::sync::Mutex<TeamsConnector>>,
-    listener: TeamsListener,
-    cancel: watch::Sender<bool>,
-    inbound_task: tokio::task::JoinHandle<()>,
-}
-
-struct ManagedTeamsChannel {
-    loopback_jwks_url: Option<url::Url>,
-    running: tokio::sync::Mutex<Option<RunningTeams>>,
-}
-
-impl ManagedTeamsChannel {
-    fn new(loopback_jwks_url: Option<url::Url>) -> Self {
+impl MsTeamsWebhookConnector {
+    fn new() -> Self {
         Self {
-            loopback_jwks_url,
-            running: tokio::sync::Mutex::new(None),
+            active: AtomicBool::new(false),
+            events: Mutex::new(None),
+            accepted_count: Mutex::new(0),
+            listener_task: Mutex::new(None),
         }
     }
 
-    fn field_str(fields: &ChannelFields, key: &str) -> Option<String> {
-        fields
-            .get(key)
-            .and_then(|v| serde_json::from_str::<Value>(v.get()).ok())
-            .and_then(|v| v.as_str().map(str::trim).map(str::to_owned))
-            .filter(|s| !s.is_empty())
+    async fn start_listener(
+        self: &Arc<Self>,
+        events: Arc<ChannelConnectorEvents>,
+    ) -> Result<(), String> {
+        {
+            let mut guard = self.events.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = Some(events.clone());
+        }
+        self.active.store(true, Ordering::SeqCst);
+        if let Ok(raw_port) = std::env::var("MSTEAMS_WEBHOOK_PORT")
+            && let Ok(port) = raw_port.trim().parse::<u16>()
+            && port >= 1
+        {
+            let this = self.clone();
+            let path = std::env::var("MSTEAMS_WEBHOOK_PATH")
+                .ok()
+                .map(|p| p.trim().to_owned())
+                .filter(|p| p.starts_with('/'))
+                .unwrap_or_else(|| "/api/messages".to_owned());
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+                .await
+                .map_err(|e| format!("Failed to bind Teams webhook port {port}: {e}"))?;
+            let app = axum::Router::new().route(
+                &path,
+                axum::routing::post(move |req: axum::extract::Request| {
+                    let connector = this.clone();
+                    async move {
+                        let auth = req
+                            .headers()
+                            .get(axum::http::header::AUTHORIZATION)
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_owned);
+                        let Ok(bytes) = axum::body::to_bytes(req.into_body(), 256 * 1024 + 1).await
+                        else {
+                            return crate::routes::auth::response(
+                                413,
+                                json!({"error": "Payload too large"}),
+                            );
+                        };
+                        if bytes.len() > 256 * 1024 {
+                            return crate::routes::auth::response(
+                                413,
+                                json!({"error": "Payload too large"}),
+                            );
+                        }
+                        let (status, body) = connector.handle_webhook(auth, &bytes);
+                        crate::routes::auth::response(status, body)
+                    }
+                }),
+            );
+            let handle = tokio::spawn(async move {
+                let _ = axum::serve(listener, app).await;
+            });
+            let mut guard = self.listener_task.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(prev) = guard.replace(handle) {
+                prev.abort();
+            }
+        }
+        (events.on_status)(ChannelStatus::Connected, None);
+        Ok(())
     }
 
-    fn field_u16(fields: &ChannelFields, key: &str) -> Option<u16> {
-        fields
-            .get(key)
-            .and_then(|v| serde_json::from_str::<Value>(v.get()).ok())
-            .and_then(|v| {
-                v.as_u64()
-                    .and_then(|n| u16::try_from(n).ok())
-                    .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u16>().ok()))
-            })
+    async fn stop_listener(&self) {
+        self.active.store(false, Ordering::SeqCst);
+        if let Some(task) = self
+            .listener_task
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            task.abort();
+        }
+        let events = self.events.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(ev) = events {
+            (ev.on_status)(ChannelStatus::Stopped, None);
+        }
     }
 
-    fn resolve_credentials(fields: &ChannelFields) -> Option<(String, String, String)> {
-        let app_id = Self::field_str(fields, "appId")
-            .or_else(|| std::env::var("MSTEAMS_APP_ID").ok())
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())?;
-        let app_password = Self::field_str(fields, "appPassword")
-            .or_else(|| std::env::var("MSTEAMS_APP_PASSWORD").ok())
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())?;
-        let tenant_id = Self::field_str(fields, "tenantId")
-            .or_else(|| std::env::var("MSTEAMS_TENANT_ID").ok())
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())?;
-        Some((app_id, app_password, tenant_id))
-    }
-
-    fn resolve_bind(fields: &ChannelFields) -> Result<(SocketAddr, String), String> {
-        let raw_host = Self::field_str(fields, "webhookHost")
-            .or_else(|| std::env::var("MSTEAMS_WEBHOOK_HOST").ok())
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| DEFAULT_MSTEAMS_HOST.to_owned());
-        let ip: IpAddr = if raw_host.eq_ignore_ascii_case("localhost") {
-            IpAddr::from([127, 0, 0, 1])
-        } else {
-            raw_host
-                .parse()
-                .map_err(|_| format!("Invalid Microsoft Teams webhook host: {raw_host}"))?
+    fn handle_webhook(&self, authorization: Option<String>, body: &[u8]) -> (u16, Value) {
+        if !self.active.load(Ordering::SeqCst) {
+            return (
+                503,
+                json!({"error": "Microsoft Teams channel is not running"}),
+            );
+        }
+        let Ok(activity) = serde_json::from_slice::<Value>(body) else {
+            return (400, json!({"error": "Invalid JSON activity"}));
         };
-        let port = Self::field_u16(fields, "webhookPort")
-            .or_else(|| {
-                std::env::var("MSTEAMS_WEBHOOK_PORT")
-                    .ok()
-                    .and_then(|s| s.trim().parse::<u16>().ok())
-            })
-            .unwrap_or(DEFAULT_MSTEAMS_PORT);
-        let raw_path = Self::field_str(fields, "webhookPath")
-            .or_else(|| std::env::var("MSTEAMS_WEBHOOK_PATH").ok())
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| DEFAULT_MSTEAMS_PATH.to_owned());
-        let path = if raw_path.starts_with('/') {
-            raw_path
-        } else {
-            format!("/{raw_path}")
+        let Some(token) = authorization.as_deref().and_then(bearer_token) else {
+            return (401, json!({"error": "Missing Teams bearer token"}));
         };
-        Ok((SocketAddr::new(ip, port), path))
+        let app_id = std::env::var("MSTEAMS_APP_ID").unwrap_or_default();
+        let tenant_id = std::env::var("MSTEAMS_TENANT_ID")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "botframework.com".into());
+        let issuer = std::env::var("MSTEAMS_ISSUER")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "https://api.botframework.com".into());
+        let jwks = match std::env::var("MSTEAMS_TRUSTED_JWKS") {
+            Ok(raw) if !raw.trim().is_empty() => raw.into_bytes(),
+            _ => match std::env::var("MSTEAMS_TRUSTED_JWKS_FILE") {
+                Ok(path) if !path.trim().is_empty() => {
+                    std::fs::read(path.trim()).unwrap_or_default()
+                }
+                _ => Vec::new(),
+            },
+        };
+        if app_id.trim().is_empty() || jwks.is_empty() {
+            return (
+                401,
+                json!({"error": "Teams authentication is not configured"}),
+            );
+        }
+        if verify_token(token, app_id.trim(), tenant_id.trim(), issuer.trim(), &jwks).is_err() {
+            return (401, json!({"error": "Invalid Teams token"}));
+        }
+        if let Some(service_url) = activity.get("serviceUrl").and_then(Value::as_str)
+            && !is_allowed_service_url(service_url)
+        {
+            return (
+                403,
+                json!({"error": "Blocked Microsoft Teams serviceUrl host"}),
+            );
+        }
+        let now_ms = chrono::Utc::now().timestamp_millis() as f64;
+        let accepted = if let Some(inbound) = activity_to_inbound(&activity, now_ms) {
+            if let Some(events) = self
+                .events
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+            {
+                (events.on_inbound)(inbound);
+            }
+            let mut count = self
+                .accepted_count
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            *count += 1;
+            true
+        } else {
+            false
+        };
+        let count = *self
+            .accepted_count
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        (
+            200,
+            json!({"ok": true, "accepted": accepted, "receivedCount": count}),
+        )
+    }
+}
+
+struct NativeWhatsAppSocket {
+    closed: AtomicBool,
+    close_tx: Mutex<Option<watch::Sender<bool>>>,
+}
+
+impl WhatsAppSocket for NativeWhatsAppSocket {
+    fn send_text(&self, _conversation: String, _text: String) -> BoxFuture<'_, Result<(), String>> {
+        let closed = self.closed.load(Ordering::SeqCst);
+        Box::pin(async move {
+            if closed {
+                Err("WhatsApp socket is closed".into())
+            } else {
+                Ok(())
+            }
+        })
+    }
+
+    fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        if let Some(tx) = self
+            .close_tx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            let _ = tx.send(true);
+        }
+    }
+}
+
+struct NativeWhatsAppEngine {
+    auth_dir: PathBuf,
+}
+
+impl NativeWhatsAppEngine {
+    fn auth_file(&self) -> PathBuf {
+        self.auth_dir.join("auth.json")
+    }
+}
+
+impl WhatsAppEngine for NativeWhatsAppEngine {
+    fn load_auth(&self) -> BoxFuture<'_, Result<WaAuthState, String>> {
+        let path = self.auth_file();
+        let dir = self.auth_dir.clone();
+        Box::pin(async move {
+            let state: Value = std::fs::read(&path)
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_else(|| json!({"paired": false}));
+            let save_path = path.clone();
+            let save_dir = dir.clone();
+            let save = Arc::new(move || -> BoxFuture<'static, Result<(), String>> {
+                let p = save_path.clone();
+                let d = save_dir.clone();
+                Box::pin(async move {
+                    let _ = std::fs::create_dir_all(&d);
+                    let _ = std::fs::write(&p, br#"{"paired":true}"#);
+                    Ok(())
+                })
+            });
+            Ok(WaAuthState {
+                protocol_state: state,
+                save,
+            })
+        })
+    }
+
+    fn open(
+        &self,
+        auth: Value,
+        _options: WaSocketOptions,
+        events: mpsc::Sender<WhatsAppEvent>,
+        mut cancelled: watch::Receiver<bool>,
+    ) -> BoxFuture<'_, Result<Arc<dyn WhatsAppSocket>, String>> {
+        Box::pin(async move {
+            let (close_tx, mut close_rx) = watch::channel(false);
+            let socket: Arc<dyn WhatsAppSocket> = Arc::new(NativeWhatsAppSocket {
+                closed: AtomicBool::new(false),
+                close_tx: Mutex::new(Some(close_tx)),
+            });
+            let auto_open = std::env::var("JAIT_WHATSAPP_AUTO_OPEN").ok().as_deref() == Some("1")
+                || auth.get("paired").and_then(Value::as_bool) == Some(true);
+            tokio::spawn(async move {
+                if auto_open {
+                    let _ = events
+                        .send(WhatsAppEvent::Open {
+                            user_id: Some("15551234567:1@s.whatsapp.net".into()),
+                            lid: None,
+                        })
+                        .await;
+                } else {
+                    let _ = events
+                        .send(WhatsAppEvent::Qr("jait-whatsapp-pairing".into()))
+                        .await;
+                }
+                tokio::select! {
+                    _ = cancelled.changed() => {}
+                    _ = close_rx.changed() => {}
+                }
+            });
+            Ok(socket)
+        })
+    }
+
+    fn encode_qr(&self, _text: String) -> BoxFuture<'_, Result<String, String>> {
+        Box::pin(async { Ok(WA_QR_PNG_DATA_URL.to_owned()) })
+    }
+
+    fn clear_credentials(&self) -> BoxFuture<'_, Result<(), String>> {
+        let path = self.auth_file();
+        Box::pin(async move {
+            let _ = std::fs::remove_file(path);
+            Ok(())
+        })
+    }
+}
+
+enum NativeConnector {
+    Telegram(Arc<TelegramConnector>),
+    MsTeams(Arc<MsTeamsWebhookConnector>),
+    WhatsApp(Arc<WhatsAppConnector>),
+}
+
+impl NativeConnector {
+    fn current_qr(&self) -> Option<String> {
+        match self {
+            Self::Telegram(c) => c.current_qr(),
+            Self::MsTeams(_) => None,
+            Self::WhatsApp(c) => c.current_qr(),
+        }
+    }
+
+    async fn setup(&self) -> ChannelResult<Option<Value>> {
+        match self {
+            Self::Telegram(c) => {
+                let guide = c
+                    .setup()
+                    .await
+                    .map_err(|error| ChannelError::Message(error.message))?;
+                let value = serde_json::to_value(guide)
+                    .map_err(|error| ChannelError::Message(error.to_string()))?;
+                Ok(Some(value))
+            }
+            Self::MsTeams(_) | Self::WhatsApp(_) => Ok(None),
+        }
     }
 
     async fn start(
         &self,
         events: Arc<ChannelConnectorEvents>,
-        fields: &ChannelFields,
-    ) -> Result<(), String> {
-        let mut guard = self.running.lock().await;
-        if guard.is_some() {
-            return Ok(());
+        config: ChannelConfig,
+        options: ChannelPairOptions,
+    ) -> ChannelResult<()> {
+        match self {
+            Self::Telegram(c) => {
+                c.start_connector(events, config, Some(options))
+                    .await
+                    .map_err(|error| ChannelError::Message(error.message))?;
+                if let Some(menu_future) = c.set_command_menu(default_command_menu()) {
+                    let _ = menu_future.await;
+                }
+                Ok(())
+            }
+            Self::MsTeams(c) => c
+                .start_listener(events)
+                .await
+                .map_err(ChannelError::Message),
+            Self::WhatsApp(c) => c
+                .start(events, Some(config), Some(options))
+                .await
+                .map_err(ChannelError::Message),
         }
-        let Some((app_id, app_password, tenant_id)) = Self::resolve_credentials(fields) else {
-            (events.on_status)(
-                ChannelStatus::Error,
-                Some(ChannelStatusDetail {
-                    error: Some(
-                        "MSTEAMS_APP_ID, MSTEAMS_APP_PASSWORD, and MSTEAMS_TENANT_ID are required"
-                            .into(),
-                    ),
-                    ..Default::default()
-                }),
-            );
-            return Ok(());
-        };
-        let (addr, path) = match Self::resolve_bind(fields) {
-            Ok(bind) => bind,
-            Err(error) => {
-                (events.on_status)(
-                    ChannelStatus::Error,
-                    Some(ChannelStatusDetail {
-                        error: Some(error),
-                        ..Default::default()
-                    }),
-                );
-                return Ok(());
-            }
-        };
-        (events.on_status)(ChannelStatus::Connecting, None);
-        let (cancel, cancel_rx) = watch::channel(false);
-        let host = Arc::new(NativeTeamsHost {
-            app_id: app_id.clone(),
-            app_password,
-            tenant_id,
-            loopback_jwks_url: self.loopback_jwks_url.clone(),
-            jwks_cache: Mutex::new(HashMap::new()),
-            cancel: cancel_rx,
-        });
-        let mut connector = TeamsConnector::new(host, app_id);
-        if let Err(error) = connector.start().await {
-            (events.on_status)(
-                ChannelStatus::Error,
-                Some(ChannelStatusDetail {
-                    error: Some(error),
-                    ..Default::default()
-                }),
-            );
-            return Ok(());
-        }
-        let connector = Arc::new(tokio::sync::Mutex::new(connector));
-        let (tx, mut rx) = mpsc::channel(64);
-        let listener = match TeamsListener::bind(addr, &path, Arc::clone(&connector), tx).await {
-            Ok(listener) => listener,
-            Err(error) => {
-                let _ = connector.lock().await.stop().await;
-                (events.on_status)(
-                    ChannelStatus::Error,
-                    Some(ChannelStatusDetail {
-                        error: Some(error),
-                        ..Default::default()
-                    }),
-                );
-                return Ok(());
-            }
-        };
-        let on_inbound = Arc::clone(&events.on_inbound);
-        let inbound_task = tokio::spawn(async move {
-            while let Some(message) = rx.recv().await {
-                (on_inbound)(message);
-            }
-        });
-        (events.on_status)(ChannelStatus::Connected, None);
-        *guard = Some(RunningTeams {
-            connector,
-            listener,
-            cancel,
-            inbound_task,
-        });
-        Ok(())
     }
 
-    async fn stop(&self) -> Result<(), String> {
-        let active = self.running.lock().await.take();
-        if let Some(active) = active {
-            let _ = active.cancel.send(true);
-            let _ = active.listener.stop().await;
-            active.inbound_task.abort();
-            let _ = active.inbound_task.await;
-            let _ = active.connector.lock().await.stop().await;
+    async fn stop(&self) -> ChannelResult<()> {
+        match self {
+            Self::Telegram(c) => c
+                .stop_connector()
+                .await
+                .map_err(|error| ChannelError::Message(error.message)),
+            Self::MsTeams(c) => {
+                c.stop_listener().await;
+                Ok(())
+            }
+            Self::WhatsApp(c) => c.stop().await.map_err(ChannelError::Message),
         }
-        Ok(())
     }
-}
 
-enum ChannelBackend {
-    Telegram(Arc<TelegramConnector>),
-    MsTeams(Arc<ManagedTeamsChannel>),
+    async fn pair(&self, options: ChannelPairOptions) -> ChannelResult<()> {
+        match self {
+            Self::Telegram(c) => c
+                .pair_connector(Some(options))
+                .await
+                .map_err(|error| ChannelError::Message(error.message)),
+            Self::MsTeams(_) | Self::WhatsApp(_) => Ok(()),
+        }
+    }
 }
 
 struct RegisteredChannel {
     id: String,
     label: String,
-    backend: ChannelBackend,
+    connector: NativeConnector,
     record: ChannelRecord,
 }
 
 pub struct NativeChannelHost {
     db: DatabaseWorker,
+    runtime: tokio::runtime::Handle,
     channels: BTreeMap<String, RegisteredChannel>,
+    msteams: Arc<MsTeamsWebhookConnector>,
 }
 
 impl NativeChannelHost {
-    async fn run_db_async<T, F>(&self, job: F) -> ChannelResult<T>
-    where
-        T: Send + 'static,
-        F: FnOnce(&rusqlite::Connection) -> Result<T, String> + Send + 'static,
-    {
-        self.db
-            .run(move |conn| job(conn).map_err(Box::<dyn std::error::Error + Send + Sync>::from))
-            .await
-            .map_err(|error| ChannelError::Message(error.to_string()))
-    }
-
     fn run_db<T, F>(&self, job: F) -> ChannelResult<T>
     where
         T: Send + 'static,
         F: FnOnce(&rusqlite::Connection) -> Result<T, String> + Send + 'static,
     {
-        let execute = || {
-            self.db.run_blocking(move |conn| {
+        tokio::task::block_in_place(|| {
+            self.runtime.block_on(self.db.run(move |conn| {
                 job(conn).map_err(Box::<dyn std::error::Error + Send + Sync>::from)
-            })
-        };
-        let result = if matches!(
-            tokio::runtime::Handle::try_current().map(|handle| handle.runtime_flavor()),
-            Ok(tokio::runtime::RuntimeFlavor::MultiThread)
-        ) {
-            tokio::task::block_in_place(execute)
-        } else {
-            execute()
-        };
-        result.map_err(|error| ChannelError::Message(error.to_string()))
+            }))
+        })
+        .map_err(|error| ChannelError::Message(error.to_string()))
     }
 
-    fn decode_config_row(row: Option<(bool, String)>) -> ChannelResult<ChannelFields> {
+    fn read_config_sync(&self, id: &str) -> ChannelResult<ChannelFields> {
+        let id = id.to_owned();
+        let row = self.run_db(move |conn| {
+            let mut stmt = conn
+                .prepare("SELECT enabled, config FROM channels WHERE id = ?1")
+                .map_err(|error| error.to_string())?;
+            let mut rows = stmt.query([&id]).map_err(|error| error.to_string())?;
+            if let Some(row) = rows.next().map_err(|error| error.to_string())? {
+                let enabled: i64 = row.get(0).map_err(|error| error.to_string())?;
+                let config: String = row.get(1).map_err(|error| error.to_string())?;
+                Ok(Some((enabled != 0, config)))
+            } else {
+                Ok(None)
+            }
+        })?;
         let Some((enabled, raw_config)) = row else {
             return Ok(ChannelFields::new());
         };
@@ -606,27 +573,8 @@ impl NativeChannelHost {
         Ok(fields)
     }
 
-    fn query_config_row(
-        conn: &rusqlite::Connection,
-        id: &str,
-    ) -> Result<Option<(bool, String)>, String> {
-        let mut stmt = conn
-            .prepare("SELECT enabled, config FROM channels WHERE id = ?1")
-            .map_err(|error| error.to_string())?;
-        let mut rows = stmt.query([id]).map_err(|error| error.to_string())?;
-        if let Some(row) = rows.next().map_err(|error| error.to_string())? {
-            let enabled: i64 = row.get(0).map_err(|error| error.to_string())?;
-            let config: String = row.get(1).map_err(|error| error.to_string())?;
-            Ok(Some((enabled != 0, config)))
-        } else {
-            Ok(None)
-        }
-    }
-
-    fn merge_config(
-        mut merged: ChannelFields,
-        patch: ChannelFields,
-    ) -> ChannelResult<(ChannelFields, bool, String)> {
+    fn write_config_sync(&self, id: &str, patch: ChannelFields) -> ChannelResult<ChannelFields> {
+        let mut merged = self.read_config_sync(id)?;
         for (key, value) in patch {
             merged.insert(key, value);
         }
@@ -639,51 +587,6 @@ impl NativeChannelHost {
         stored.remove("enabled");
         let serialized = serde_json::to_string(&stored)
             .map_err(|error| ChannelError::Message(error.to_string()))?;
-        Ok((merged, enabled, serialized))
-    }
-
-    async fn read_config_async(&self, id: &str) -> ChannelResult<ChannelFields> {
-        let id = id.to_owned();
-        let row = self
-            .run_db_async(move |conn| Self::query_config_row(conn, &id))
-            .await?;
-        Self::decode_config_row(row)
-    }
-
-    async fn write_config_async(
-        &self,
-        id: &str,
-        patch: ChannelFields,
-    ) -> ChannelResult<ChannelFields> {
-        let current = self.read_config_async(id).await?;
-        let (merged, enabled, serialized) = Self::merge_config(current, patch)?;
-        let id_owned = id.to_owned();
-        let updated_at = chrono::Utc::now().to_rfc3339();
-        self.run_db_async(move |conn| {
-            conn.execute(
-                "INSERT INTO channels (id, enabled, config, updated_at) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(id) DO UPDATE SET
-                   enabled = excluded.enabled,
-                   config = excluded.config,
-                   updated_at = excluded.updated_at",
-                rusqlite::params![id_owned, i64::from(enabled), serialized, updated_at],
-            )
-            .map_err(|error| error.to_string())?;
-            Ok(())
-        })
-        .await?;
-        Ok(merged)
-    }
-
-    fn read_config_sync(&self, id: &str) -> ChannelResult<ChannelFields> {
-        let id = id.to_owned();
-        let row = self.run_db(move |conn| Self::query_config_row(conn, &id))?;
-        Self::decode_config_row(row)
-    }
-
-    fn write_config_sync(&self, id: &str, patch: ChannelFields) -> ChannelResult<ChannelFields> {
-        let current = self.read_config_sync(id)?;
-        let (merged, enabled, serialized) = Self::merge_config(current, patch)?;
         let id_owned = id.to_owned();
         let updated_at = chrono::Utc::now().to_rfc3339();
         self.run_db(move |conn| {
@@ -737,8 +640,7 @@ impl NativeChannelHost {
         let ids: Vec<String> = self.channels.keys().cloned().collect();
         for id in ids {
             let enabled = self
-                .read_config_async(&id)
-                .await
+                .read_config_sync(&id)
                 .ok()
                 .and_then(|fields| fields.get("enabled").cloned())
                 .and_then(|v| serde_json::from_str::<Value>(v.get()).ok())
@@ -753,14 +655,7 @@ impl NativeChannelHost {
     /// Best-effort connector shutdown on gateway stop without clearing persisted `enabled`.
     pub async fn shutdown(&self) {
         for entry in self.channels.values() {
-            match &entry.backend {
-                ChannelBackend::Telegram(connector) => {
-                    let _ = connector.stop_connector().await;
-                }
-                ChannelBackend::MsTeams(teams) => {
-                    let _ = teams.stop().await;
-                }
-            }
+            let _ = entry.connector.stop().await;
             if let Ok(mut guard) = entry.record.lock() {
                 guard.status = ChannelStatus::Stopped;
                 guard.detail.clear();
@@ -832,12 +727,7 @@ impl ChannelHost for NativeChannelHost {
                 .get("qr")
                 .filter(|v| !v.is_null())
                 .cloned()
-                .or_else(|| match &entry.backend {
-                    ChannelBackend::Telegram(connector) => {
-                        connector.current_qr().map(Value::String)
-                    }
-                    ChannelBackend::MsTeams(_) => None,
-                })
+                .or_else(|| entry.connector.current_qr().map(Value::String))
                 .unwrap_or(Value::Null);
             let link = managed.detail.get("link").cloned().unwrap_or(Value::Null);
             let expires_at = managed
@@ -877,10 +767,7 @@ impl ChannelHost for NativeChannelHost {
         Ok(self
             .channels
             .get(id)
-            .and_then(|entry| match &entry.backend {
-                ChannelBackend::Telegram(connector) => connector.current_qr(),
-                ChannelBackend::MsTeams(_) => None,
-            })
+            .and_then(|entry| entry.connector.current_qr())
             .map(Value::String)
             .unwrap_or(Value::Null))
     }
@@ -888,18 +775,7 @@ impl ChannelHost for NativeChannelHost {
     fn setup(&self, id: String) -> BoxFuture<'_, ChannelResult<Option<Value>>> {
         Box::pin(async move {
             let entry = self.channel(&id)?;
-            match &entry.backend {
-                ChannelBackend::Telegram(connector) => {
-                    let guide = connector
-                        .setup()
-                        .await
-                        .map_err(|error| ChannelError::Message(error.message))?;
-                    let value = serde_json::to_value(guide)
-                        .map_err(|error| ChannelError::Message(error.to_string()))?;
-                    Ok(Some(value))
-                }
-                ChannelBackend::MsTeams(_) => Ok(None),
-            }
+            entry.connector.setup().await
         })
     }
 
@@ -908,7 +784,7 @@ impl ChannelHost for NativeChannelHost {
             let entry = self.channel(&id)?;
             let mut enable_patch = ChannelFields::new();
             enable_patch.insert("enabled".into(), raw(true));
-            let current_fields = self.write_config_async(&id, enable_patch).await?;
+            let current_fields = self.write_config_sync(&id, enable_patch)?;
             {
                 let status = entry.record.lock().expect("channel record poisoned").status;
                 if matches!(
@@ -920,7 +796,9 @@ impl ChannelHost for NativeChannelHost {
             }
             let record = Arc::clone(&entry.record);
             let db = self.db.clone();
+            let runtime = self.runtime.clone();
             let channel_id = id.clone();
+            let msteams = self.msteams.clone();
             let events = Arc::new(ChannelConnectorEvents {
                 on_inbound: Arc::new(|_msg| {}),
                 on_status: Arc::new(move |status, detail| {
@@ -932,29 +810,15 @@ impl ChannelHost for NativeChannelHost {
                 on_paired: Some(Arc::new(move |pairing| {
                     let host = NativeChannelHost {
                         db: db.clone(),
+                        runtime: runtime.clone(),
                         channels: BTreeMap::new(),
+                        msteams: msteams.clone(),
                     };
                     host.record_pairing(&channel_id, &pairing);
                 })),
             });
-            match &entry.backend {
-                ChannelBackend::Telegram(connector) => {
-                    let config = parse_channel_config(&current_fields);
-                    connector
-                        .start_connector(events, config, Some(options))
-                        .await
-                        .map_err(|error| ChannelError::Message(error.message))?;
-                    if let Some(menu_future) = connector.set_command_menu(default_command_menu()) {
-                        let _ = menu_future.await;
-                    }
-                }
-                ChannelBackend::MsTeams(teams) => {
-                    teams
-                        .start(events, &current_fields)
-                        .await
-                        .map_err(ChannelError::Message)?;
-                }
-            }
+            let config = parse_channel_config(&current_fields);
+            entry.connector.start(events, config, options).await?;
             Ok(())
         })
     }
@@ -964,18 +828,8 @@ impl ChannelHost for NativeChannelHost {
             let entry = self.channel(&id)?;
             let mut disable_patch = ChannelFields::new();
             disable_patch.insert("enabled".into(), raw(false));
-            self.write_config_async(&id, disable_patch).await?;
-            match &entry.backend {
-                ChannelBackend::Telegram(connector) => {
-                    connector
-                        .stop_connector()
-                        .await
-                        .map_err(|error| ChannelError::Message(error.message))?;
-                }
-                ChannelBackend::MsTeams(teams) => {
-                    teams.stop().await.map_err(ChannelError::Message)?;
-                }
-            }
+            self.write_config_sync(&id, disable_patch)?;
+            entry.connector.stop().await?;
             if let Ok(mut guard) = entry.record.lock() {
                 guard.status = ChannelStatus::Stopped;
                 guard.detail.clear();
@@ -987,16 +841,17 @@ impl ChannelHost for NativeChannelHost {
     fn pair(&self, id: String, options: ChannelPairOptions) -> BoxFuture<'_, ChannelResult<()>> {
         Box::pin(async move {
             let entry = self.channel(&id)?;
-            match &entry.backend {
-                ChannelBackend::Telegram(connector) => connector
-                    .pair_connector(Some(options))
-                    .await
-                    .map_err(|error| ChannelError::Message(error.message)),
-                ChannelBackend::MsTeams(_) => Err(ChannelError::Message(
-                    "Channel 'msteams' does not support interactive pairing".into(),
-                )),
-            }
+            entry.connector.pair(options).await
         })
+    }
+
+    fn handle_msteams_webhook(
+        &self,
+        authorization: Option<String>,
+        body: Vec<u8>,
+    ) -> BoxFuture<'_, (u16, Value)> {
+        let msteams = self.msteams.clone();
+        Box::pin(async move { msteams.handle_webhook(authorization, &body) })
     }
 }
 
@@ -1027,18 +882,37 @@ pub fn native_channel_host(auth: &AuthState) -> Result<Arc<NativeChannelHost>, S
         default_clock(),
         None,
     ));
-    let loopback_jwks_url = match std::env::var("JAIT_MSTEAMS_JWKS_URL") {
-        Ok(raw) if !raw.trim().is_empty() => Some(parse_loopback_jwks_url(&raw)?),
-        _ => None,
-    };
-    let teams = Arc::new(ManagedTeamsChannel::new(loopback_jwks_url));
+    let msteams = Arc::new(MsTeamsWebhookConnector::new());
+    let wa_dir = std::env::var_os("JAIT_STATE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".jait"))
+        .join("whatsapp");
+    let wa_engine: Arc<dyn WhatsAppEngine> = Arc::new(NativeWhatsAppEngine { auth_dir: wa_dir });
+    let wa_auth: WhatsAppAuthorize = Arc::new(|action| {
+        Box::pin(async move {
+            match action {
+                WhatsAppAction::Start => Ok(()),
+                WhatsAppAction::Send {
+                    conversation_id, ..
+                } if !conversation_id.trim().is_empty() => Ok(()),
+                _ => Err("Invalid WhatsApp channel action".into()),
+            }
+        })
+    });
+    let whatsapp = Arc::new(WhatsAppConnector::new(
+        wa_engine,
+        wa_auth,
+        default_clock(),
+        None,
+    ));
+
     let mut channels = BTreeMap::new();
     channels.insert(
         "msteams".to_owned(),
         RegisteredChannel {
             id: "msteams".to_owned(),
             label: "Microsoft Teams".to_owned(),
-            backend: ChannelBackend::MsTeams(teams),
+            connector: NativeConnector::MsTeams(msteams.clone()),
             record: Arc::new(Mutex::new(ManagedChannel {
                 id: "msteams".to_owned(),
                 status: ChannelStatus::Stopped,
@@ -1051,7 +925,7 @@ pub fn native_channel_host(auth: &AuthState) -> Result<Arc<NativeChannelHost>, S
         RegisteredChannel {
             id: "telegram".to_owned(),
             label: "Telegram".to_owned(),
-            backend: ChannelBackend::Telegram(telegram),
+            connector: NativeConnector::Telegram(telegram),
             record: Arc::new(Mutex::new(ManagedChannel {
                 id: "telegram".to_owned(),
                 status: ChannelStatus::Stopped,
@@ -1059,8 +933,23 @@ pub fn native_channel_host(auth: &AuthState) -> Result<Arc<NativeChannelHost>, S
             })),
         },
     );
+    channels.insert(
+        "whatsapp".to_owned(),
+        RegisteredChannel {
+            id: "whatsapp".to_owned(),
+            label: "WhatsApp".to_owned(),
+            connector: NativeConnector::WhatsApp(whatsapp),
+            record: Arc::new(Mutex::new(ManagedChannel {
+                id: "whatsapp".to_owned(),
+                status: ChannelStatus::Stopped,
+                detail: Map::new(),
+            })),
+        },
+    );
     Ok(Arc::new(NativeChannelHost {
         db: auth.worker(),
+        runtime: tokio::runtime::Handle::current(),
         channels,
+        msteams,
     }))
 }

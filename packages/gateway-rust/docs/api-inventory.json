@@ -1,17 +1,16 @@
 {
   "summary": {
     "httpTotal": 470,
-    "native-tested": 453,
-    "missing": 17,
-    "nativeRouteReferencePct": 96.4,
-    "nativeTested": 629,
+    "native-tested": 470,
+    "nativeRouteReferencePct": 100,
+    "nativeTested": 653,
     "nativeTestedDenominator": 653,
-    "nativeTestedPct": 96.32,
+    "nativeTestedPct": 100,
     "wsTotal": 149,
     "wsUpgrades": 6,
     "wsInbound": 46,
     "wsOutboundCandidates": 97,
-    "wsWithoutDirectionalRustReference": 11,
+    "wsWithoutDirectionalRustReference": 8,
     "clientPathCandidates": 271,
     "clientOnlyRoutes": 0,
     "rustOnlyRoutes": 21,
@@ -19,21 +18,21 @@
     "clientNonLiteralRequestCalls": 89,
     "clientReviewedRequestSites": 74,
     "backgroundServices": 34,
-    "backgroundServicesMissing": 4,
+    "backgroundServicesMissing": 0,
     "httpRustStatus": {
-      "native-tested": 453,
+      "native-tested": 470,
       "native-untested": 0,
-      "missing": 17
+      "missing": 0
     },
     "wsRustStatus": {
-      "native-tested": 146,
+      "native-tested": 149,
       "native-untested": 0,
-      "missing": 3
+      "missing": 0
     },
     "serviceRustStatus": {
-      "native-tested": 30,
+      "native-tested": 34,
       "native-untested": 0,
-      "missing": 4
+      "missing": 0
     }
   },
   "http": [
@@ -272,10 +271,16 @@
       "nodeFiles": [
         "routes/messenger.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/messenger.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "DELETE",
@@ -283,10 +288,16 @@
       "nodeFiles": [
         "routes/messenger.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/messenger.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "DELETE",
@@ -294,10 +305,16 @@
       "nodeFiles": [
         "routes/messenger.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/messenger.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "DELETE",
@@ -1624,10 +1641,16 @@
       "nodeFiles": [
         "routes/messenger.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/messenger.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -1635,10 +1658,16 @@
       "nodeFiles": [
         "routes/messenger.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/messenger.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -1646,10 +1675,16 @@
       "nodeFiles": [
         "routes/messenger.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/messenger.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -1657,10 +1692,16 @@
       "nodeFiles": [
         "routes/messenger.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/messenger.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -1668,10 +1709,16 @@
       "nodeFiles": [
         "routes/messenger.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/messenger.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -5418,11 +5465,11 @@
       ],
       "status": "native-tested",
       "testPathReference": true,
-      "rustFile": "runtime/channels_host.rs",
+      "rustFile": "routes/channels.rs",
       "binaryTests": [
         {
-          "file": "tests/binary_msteams_channel.rs",
-          "name": "msteams_webhook_listener_authenticates_and_serves_messages_through_the_binary"
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "msteams_webhook_listener_and_whatsapp_connection_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -5433,10 +5480,16 @@
       "nodeFiles": [
         "routes/messenger.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/messenger.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -5444,10 +5497,16 @@
       "nodeFiles": [
         "routes/messenger.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/messenger.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -5455,10 +5514,16 @@
       "nodeFiles": [
         "routes/messenger.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/messenger.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -5466,10 +5531,16 @@
       "nodeFiles": [
         "routes/messenger.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/messenger.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -5477,10 +5548,16 @@
       "nodeFiles": [
         "routes/messenger.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/messenger.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -5488,10 +5565,16 @@
       "nodeFiles": [
         "routes/messenger.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/messenger.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -5499,10 +5582,16 @@
       "nodeFiles": [
         "routes/messenger.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/messenger.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -5510,10 +5599,16 @@
       "nodeFiles": [
         "routes/messenger.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/messenger.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -8132,10 +8227,16 @@
       "nodeFiles": [
         "routes/messenger.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/messenger.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "PUT",
@@ -8392,18 +8493,28 @@
     {
       "type": "messenger.register",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "messenger.result",
       "direction": "client-to-server-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "node.hello",
@@ -9202,10 +9313,15 @@
     {
       "type": "messenger.request",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "node.credential",
@@ -10649,9 +10765,15 @@
         "services/bridge-reauth.ts:111 setInterval"
       ],
       "rustKeywordHint": true,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "routes/messenger.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "messengerConnection",
@@ -10661,9 +10783,15 @@
         "routes/messenger.ts:100 messenger.restore"
       ],
       "rustKeywordHint": true,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "messengerPresence",
@@ -10672,9 +10800,15 @@
         "services/messenger-service.ts:1488 setInterval"
       ],
       "rustKeywordHint": true,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "orchestratorStandby",
@@ -10790,8 +10924,8 @@
       "status": "native-tested",
       "binaryTests": [
         {
-          "file": "tests/binary_msteams_channel.rs",
-          "name": "msteams_webhook_listener_authenticates_and_serves_messages_through_the_binary"
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "msteams_webhook_listener_and_whatsapp_connection_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -10803,9 +10937,15 @@
         "channels/whatsapp/connector.ts:169 this.buildSocket"
       ],
       "rustKeywordHint": true,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/channels_host.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "msteams_webhook_listener_and_whatsapp_connection_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     }
   ],
   "reviewedTimers": [

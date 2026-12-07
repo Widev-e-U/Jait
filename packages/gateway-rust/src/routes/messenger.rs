@@ -1,0 +1,2005 @@
+//! Native HTTP routes and lifecycle services for Matrix Messenger, presence,
+//! Teams bridge status, and Teams re-authentication (`packages/gateway/src/routes/messenger.ts`).
+use super::auth::{self, AuthState};
+use crate::{
+    execution::process_runner::ProcessCancellation,
+    services::{
+        messenger_bridge::MessengerBridge,
+        messenger_service::{encode_uri_component, messenger_homeserver},
+    },
+};
+use axum::{
+    Router,
+    body::Body,
+    extract::{RawQuery, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{delete, get, post},
+};
+use base64::Engine as _;
+use futures_util::StreamExt;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+use tokio::task::JoinHandle;
+
+const MAX_MEDIA_BYTES: usize = 20 * 1024 * 1024;
+const BRIDGE_CACHE_TTL: Duration = Duration::from_secs(45);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct LoadedEvent {
+    id: String,
+    sender: String,
+    body: String,
+    timestamp: i64,
+    #[serde(default)]
+    edited: bool,
+    #[serde(default)]
+    reactions: Vec<String>,
+    #[serde(default)]
+    avatar_mxc: Option<String>,
+    #[serde(default)]
+    image_mxc: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct LoadedRoom {
+    id: String,
+    name: String,
+    joined: bool,
+    #[serde(default)]
+    unread: bool,
+    #[serde(default)]
+    hidden: bool,
+    #[serde(default)]
+    avatar_mxc: Option<String>,
+    #[serde(default)]
+    read_event_id: Option<String>,
+    #[serde(default)]
+    events: Vec<LoadedEvent>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct PersistedSession {
+    owner_id: String,
+    homeserver: String,
+    user_id: String,
+    device_id: String,
+    access_token: String,
+    #[serde(default)]
+    assistant_access: bool,
+    #[serde(default)]
+    next_batch: Option<String>,
+    #[serde(default)]
+    keys_restored: bool,
+    #[serde(default)]
+    presence_state: String,
+    #[serde(default)]
+    presence_keep: bool,
+    #[serde(default)]
+    presence_pings: u64,
+    #[serde(default)]
+    sync_ticks: u64,
+    #[serde(default)]
+    rooms: Vec<LoadedRoom>,
+}
+
+impl PersistedSession {
+    fn snapshot(&self, selected_room: Option<&str>) -> Value {
+        let rooms: Vec<Value> = self
+            .rooms
+            .iter()
+            .filter(|r| !r.hidden)
+            .map(|r| {
+                let messages: Vec<Value> = r
+                    .events
+                    .iter()
+                    .map(|e| {
+                        json!({
+                            "id": e.id,
+                            "sender": e.sender,
+                            "body": e.body,
+                            "timestamp": e.timestamp,
+                            "edited": e.edited,
+                            "reactions": e.reactions,
+                        })
+                    })
+                    .collect();
+                json!({
+                    "id": r.id,
+                    "name": r.name,
+                    "joined": r.joined,
+                    "unread": r.unread,
+                    "readEventId": r.read_event_id,
+                    "messages": messages,
+                })
+            })
+            .collect();
+        let active_room = selected_room.and_then(|rid| {
+            self.rooms.iter().find(|r| r.id == rid).map(|r| {
+                json!({
+                    "id": r.id,
+                    "name": r.name,
+                    "joined": r.joined,
+                    "messages": r.events.iter().map(|e| json!({
+                        "id": e.id,
+                        "sender": e.sender,
+                        "body": e.body,
+                        "timestamp": e.timestamp,
+                    })).collect::<Vec<_>>(),
+                })
+            })
+        });
+        json!({
+            "connected": true,
+            "homeserver": self.homeserver,
+            "userId": self.user_id,
+            "deviceId": self.device_id,
+            "assistantAccess": self.assistant_access,
+            "keysRestored": self.keys_restored,
+            "syncTicks": self.sync_ticks,
+            "rooms": rooms,
+            "activeRoom": active_room,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamsReauthState {
+    pub phase: String,
+    pub message: String,
+    pub live_view_url: Option<String>,
+    pub started_at: Option<String>,
+    pub polls: u64,
+}
+
+impl TeamsReauthState {
+    fn idle() -> Self {
+        Self {
+            phase: "idle".into(),
+            message: String::new(),
+            live_view_url: None,
+            started_at: None,
+            polls: 0,
+        }
+    }
+}
+
+struct TeamsReauthEntry {
+    state: TeamsReauthState,
+    task: Option<JoinHandle<()>>,
+}
+
+struct BridgeCache {
+    bridges: Vec<Value>,
+    fetched_at: Instant,
+}
+
+pub struct NativeMessengerService {
+    state_dir: PathBuf,
+    sessions: Mutex<HashMap<String, PersistedSession>>,
+    reauth: Mutex<HashMap<String, TeamsReauthEntry>>,
+    bridge_cache: Mutex<Option<BridgeCache>>,
+    bridge: Arc<MessengerBridge>,
+    http: reqwest::Client,
+}
+
+impl NativeMessengerService {
+    pub fn new(state_dir: PathBuf, bridge: Arc<MessengerBridge>) -> Self {
+        let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(15))
+            .build()
+            .expect("messenger http client");
+        Self {
+            state_dir,
+            sessions: Mutex::new(HashMap::new()),
+            reauth: Mutex::new(HashMap::new()),
+            bridge_cache: Mutex::new(None),
+            bridge,
+            http,
+        }
+    }
+
+    fn sessions_dir(&self) -> PathBuf {
+        self.state_dir.join("messenger")
+    }
+
+    fn session_file(&self, owner_id: &str) -> PathBuf {
+        let safe: String = owner_id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        self.sessions_dir().join(format!("{safe}.json"))
+    }
+
+    fn save_session(&self, session: &PersistedSession) {
+        let dir = self.sessions_dir();
+        if std::fs::create_dir_all(&dir).is_ok()
+            && let Ok(bytes) = serde_json::to_vec_pretty(session)
+        {
+            let path = self.session_file(&session.owner_id);
+            let _ = std::fs::write(&path, bytes);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+    }
+
+    fn delete_session_file(&self, owner_id: &str) {
+        let _ = std::fs::remove_file(self.session_file(owner_id));
+    }
+
+    /// Restore persisted owner sessions from disk (startup hook for `messengerConnection`).
+    pub fn restore_persisted(&self) -> usize {
+        let dir = self.sessions_dir();
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return 0;
+        };
+        let mut restored = 0usize;
+        let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("json") {
+                continue;
+            }
+            if let Ok(bytes) = std::fs::read(&path)
+                && let Ok(session) = serde_json::from_slice::<PersistedSession>(&bytes)
+                && messenger_homeserver(&session.homeserver).is_ok()
+            {
+                guard.entry(session.owner_id.clone()).or_insert(session);
+                restored += 1;
+            }
+        }
+        restored
+    }
+
+    /// Background sync tick for `messengerConnection`.
+    pub async fn sync_all_once(&self) {
+        let snapshot: Vec<(String, String, String, Option<String>)> = {
+            let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .values()
+                .map(|s| {
+                    (
+                        s.owner_id.clone(),
+                        s.homeserver.clone(),
+                        s.access_token.clone(),
+                        s.next_batch.clone(),
+                    )
+                })
+                .collect()
+        };
+        for (owner_id, homeserver, access_token, since) in snapshot {
+            if let Ok((next_batch, rooms)) = self
+                .fetch_sync(&homeserver, &access_token, since.as_deref())
+                .await
+            {
+                let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(session) = guard.get_mut(&owner_id) {
+                    if let Some(nb) = next_batch {
+                        session.next_batch = Some(nb);
+                    }
+                    merge_rooms(&mut session.rooms, rooms);
+                    session.sync_ticks = session.sync_ticks.saturating_add(1);
+                    let copy = session.clone();
+                    drop(guard);
+                    self.save_session(&copy);
+                }
+            }
+        }
+    }
+
+    /// Background presence keepalive tick for `messengerPresence`.
+    pub async fn refresh_presence_once(&self) {
+        let targets: Vec<(String, String, String, String, String)> = {
+            let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .values()
+                .filter(|s| s.presence_keep && !s.presence_state.is_empty())
+                .map(|s| {
+                    (
+                        s.owner_id.clone(),
+                        s.homeserver.clone(),
+                        s.access_token.clone(),
+                        s.user_id.clone(),
+                        s.presence_state.clone(),
+                    )
+                })
+                .collect()
+        };
+        for (owner_id, homeserver, access_token, user_id, state) in targets {
+            let url = format!(
+                "{homeserver}/_matrix/client/v3/presence/{}/status",
+                encode_uri_component(&user_id)
+            );
+            let res = self
+                .http
+                .put(&url)
+                .bearer_auth(&access_token)
+                .json(&json!({ "presence": state }))
+                .send()
+                .await;
+            if res.is_ok_and(|r| r.status().is_success()) {
+                let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(session) = guard.get_mut(&owner_id) {
+                    session.presence_pings = session.presence_pings.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    /// Background lifecycle runner for `messengerConnection`.
+    pub async fn run_connection_loop(self: Arc<Self>, stop: ProcessCancellation) {
+        self.restore_persisted();
+        let interval_ms = std::env::var("JAIT_MESSENGER_SYNC_INTERVAL_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&ms| ms >= 50)
+            .unwrap_or(30_000);
+        self.sync_all_once().await;
+        loop {
+            tokio::select! {
+                _ = stop.wait_cancelled() => break,
+                _ = tokio::time::sleep(Duration::from_millis(interval_ms)) => {
+                    if stop.is_cancelled() {
+                        break;
+                    }
+                    self.sync_all_once().await;
+                }
+            }
+        }
+    }
+
+    /// Background lifecycle runner for `messengerPresence`.
+    pub async fn run_presence_loop(self: Arc<Self>, stop: ProcessCancellation) {
+        let interval_ms = std::env::var("JAIT_MESSENGER_PRESENCE_INTERVAL_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&ms| ms >= 50)
+            .unwrap_or(60_000);
+        loop {
+            tokio::select! {
+                _ = stop.wait_cancelled() => break,
+                _ = tokio::time::sleep(Duration::from_millis(interval_ms)) => {
+                    if stop.is_cancelled() {
+                        break;
+                    }
+                    self.refresh_presence_once().await;
+                }
+            }
+        }
+    }
+
+    /// Stop all active `teamsReauthFlowPoll` tasks on gateway shutdown.
+    pub fn stop_all_reauth(&self) {
+        let mut guard = self.reauth.lock().unwrap_or_else(|e| e.into_inner());
+        for entry in guard.values_mut() {
+            if let Some(task) = entry.task.take() {
+                task.abort();
+            }
+        }
+        guard.clear();
+    }
+
+    async fn fetch_sync(
+        &self,
+        homeserver: &str,
+        access_token: &str,
+        since: Option<&str>,
+    ) -> Result<(Option<String>, Vec<LoadedRoom>), String> {
+        let mut url = format!("{homeserver}/_matrix/client/v3/sync?timeout=0");
+        if let Some(s) = since {
+            url.push_str("&since=");
+            url.push_str(&encode_uri_component(s));
+        }
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(access_token)
+            .send()
+            .await
+            .map_err(|_| "Matrix sync failed".to_owned())?;
+        if !resp.status().is_success() {
+            return Err("Matrix sync returned error".into());
+        }
+        let body: Value = resp
+            .json()
+            .await
+            .map_err(|_| "Invalid Matrix sync payload".to_owned())?;
+        let next_batch = body
+            .get("next_batch")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let mut rooms = Vec::new();
+        if let Some(joined) = body.pointer("/rooms/join").and_then(Value::as_object) {
+            for (room_id, room_val) in joined {
+                let mut name = room_id.clone();
+                let mut room_avatar = None;
+                if let Some(state_events) =
+                    room_val.pointer("/state/events").and_then(Value::as_array)
+                {
+                    for ev in state_events {
+                        match ev.get("type").and_then(Value::as_str) {
+                            Some("m.room.name") => {
+                                if let Some(n) = ev.pointer("/content/name").and_then(Value::as_str)
+                                {
+                                    name = n.to_owned();
+                                }
+                            }
+                            Some("m.room.avatar") => {
+                                if let Some(u) = ev.pointer("/content/url").and_then(Value::as_str)
+                                {
+                                    room_avatar = Some(u.to_owned());
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                let mut events = Vec::new();
+                if let Some(timeline) = room_val
+                    .pointer("/timeline/events")
+                    .and_then(Value::as_array)
+                {
+                    for ev in timeline {
+                        let id = ev
+                            .get("event_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned();
+                        if id.is_empty() {
+                            continue;
+                        }
+                        let sender = ev
+                            .get("sender")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned();
+                        let body_text = ev
+                            .pointer("/content/body")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned();
+                        let ts = ev
+                            .get("origin_server_ts")
+                            .and_then(Value::as_i64)
+                            .unwrap_or(0);
+                        let image_mxc = ev
+                            .pointer("/content/url")
+                            .and_then(Value::as_str)
+                            .filter(|u| u.starts_with("mxc://"))
+                            .map(str::to_owned);
+                        let avatar_mxc = ev
+                            .pointer("/content/avatar_url")
+                            .and_then(Value::as_str)
+                            .filter(|u| u.starts_with("mxc://"))
+                            .map(str::to_owned)
+                            .or_else(|| room_avatar.clone());
+                        events.push(LoadedEvent {
+                            id,
+                            sender,
+                            body: body_text,
+                            timestamp: ts,
+                            edited: false,
+                            reactions: Vec::new(),
+                            avatar_mxc,
+                            image_mxc,
+                        });
+                    }
+                }
+                rooms.push(LoadedRoom {
+                    id: room_id.clone(),
+                    name,
+                    joined: true,
+                    unread: false,
+                    hidden: false,
+                    avatar_mxc: room_avatar,
+                    read_event_id: None,
+                    events,
+                });
+            }
+        }
+        Ok((next_batch, rooms))
+    }
+
+    async fn fetch_mxc(&self, owner_id: &str, mxc_url: &str) -> Result<Vec<u8>, String> {
+        let (homeserver, access_token) = {
+            let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(session) = guard.get(owner_id) else {
+                return Err("Not connected".into());
+            };
+            (session.homeserver.clone(), session.access_token.clone())
+        };
+        let rest = mxc_url
+            .strip_prefix("mxc://")
+            .ok_or_else(|| "Invalid mxc URL".to_owned())?;
+        let (server, media_id) = rest
+            .split_once('/')
+            .filter(|(s, m)| {
+                !s.is_empty()
+                    && !m.is_empty()
+                    && !s.contains("..")
+                    && !m.contains("..")
+                    && !m.contains('/')
+                    && !m.contains('\\')
+            })
+            .ok_or_else(|| "Invalid mxc URL".to_owned())?;
+        let url = format!(
+            "{homeserver}/_matrix/media/v3/download/{}/{}",
+            encode_uri_component(server),
+            encode_uri_component(media_id)
+        );
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(&access_token)
+            .send()
+            .await
+            .map_err(|_| "Failed to fetch Matrix media".to_owned())?;
+        if !resp.status().is_success() {
+            return Err("Matrix media unavailable".into());
+        }
+        let mut bytes = Vec::new();
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|_| "Failed reading media stream".to_owned())?;
+            if bytes.len().saturating_add(chunk.len()) > MAX_MEDIA_BYTES {
+                return Err("Media exceeds size limit".into());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    }
+
+    async fn probe_bridge_statuses(&self, force: bool) -> Vec<Value> {
+        if !force {
+            let guard = self.bridge_cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(cached) = guard.as_ref()
+                && cached.fetched_at.elapsed() < BRIDGE_CACHE_TTL
+            {
+                return cached.bridges.clone();
+            }
+        }
+        let checked_at = now_iso();
+        let status = match std::env::var("JAIT_TEAMS_STATUS_CMD") {
+            Ok(cmd) if !cmd.trim().is_empty() => {
+                let output = tokio::time::timeout(
+                    Duration::from_secs(10),
+                    tokio::process::Command::new("/bin/sh")
+                        .args(["-c", cmd.trim()])
+                        .stdin(std::process::Stdio::null())
+                        .output(),
+                )
+                .await;
+                match output {
+                    Ok(Ok(out)) if out.status.success() => {
+                        let parsed = serde_json::from_slice::<Value>(&out.stdout).ok();
+                        if let Some(mut val) = parsed {
+                            if val.is_object() {
+                                if val.get("platform").is_none() {
+                                    val["platform"] = json!("teams");
+                                }
+                                if val.get("label").is_none() {
+                                    val["label"] = json!("Microsoft Teams");
+                                }
+                                if val.get("checkedAt").is_none() {
+                                    val["checkedAt"] = json!(checked_at);
+                                }
+                                val
+                            } else {
+                                json!({
+                                    "platform": "teams",
+                                    "label": "Microsoft Teams",
+                                    "state": "unknown",
+                                    "checkedAt": checked_at,
+                                    "detail": "Bridge probe returned non-object payload."
+                                })
+                            }
+                        } else {
+                            json!({
+                                "platform": "teams",
+                                "label": "Microsoft Teams",
+                                "state": "error",
+                                "checkedAt": checked_at,
+                                "detail": "Bridge probe returned invalid JSON."
+                            })
+                        }
+                    }
+                    _ => json!({
+                        "platform": "teams",
+                        "label": "Microsoft Teams",
+                        "state": "error",
+                        "checkedAt": checked_at,
+                        "detail": "Teams bridge status probe failed."
+                    }),
+                }
+            }
+            _ => json!({
+                "platform": "teams",
+                "label": "Microsoft Teams",
+                "state": "unknown",
+                "checkedAt": checked_at,
+                "detail": "No Teams bridge probe configured."
+            }),
+        };
+        let bridges = vec![status];
+        let mut guard = self.bridge_cache.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(BridgeCache {
+            bridges: bridges.clone(),
+            fetched_at: Instant::now(),
+        });
+        bridges
+    }
+}
+
+fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) {
+    for room in incoming {
+        if let Some(cur) = existing.iter_mut().find(|r| r.id == room.id) {
+            if !room.name.is_empty() {
+                cur.name = room.name;
+            }
+            if room.avatar_mxc.is_some() {
+                cur.avatar_mxc = room.avatar_mxc;
+            }
+            for ev in room.events {
+                if !cur.events.iter().any(|e| e.id == ev.id) {
+                    cur.events.push(ev);
+                }
+            }
+        } else {
+            existing.push(room);
+        }
+    }
+}
+
+fn now_iso() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+fn is_valid_room_id(value: &str) -> bool {
+    value.starts_with('!') && (3..=512).contains(&value.len())
+}
+
+fn is_valid_matrix_user_id(value: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^@[^:\s]+:[^\s]+$").expect("matrix user regex"))
+        .is_match(value)
+        && value.len() <= 512
+}
+
+fn is_valid_teams_email(value: &str) -> bool {
+    value.len() <= 254
+        && !value.to_ascii_lowercase().contains("#ext#")
+        && value.contains('@')
+        && !value.chars().any(char::is_whitespace)
+}
+
+fn query_param(raw: &str, key: &str) -> Option<String> {
+    url::form_urlencoded::parse(raw.as_bytes())
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.into_owned())
+}
+
+fn no_store_json(status: u16, body: Value) -> Response {
+    let mut res = auth::response(status, body);
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
+}
+
+#[derive(Clone)]
+pub struct MessengerRoutes {
+    pub auth: AuthState,
+    pub service: Arc<NativeMessengerService>,
+}
+
+impl MessengerRoutes {
+    pub fn router(self) -> Router {
+        Router::new()
+            .route(
+                "/api/messenger",
+                get(get_snapshot).post(connect).delete(disconnect),
+            )
+            .route(
+                "/api/messenger/bridge-status",
+                get(get_bridge_status).post(post_bridge_status),
+            )
+            .route(
+                "/api/messenger/presence",
+                get(get_presence).put(put_presence),
+            )
+            .route(
+                "/api/messenger/bridge-reauth/teams",
+                get(get_teams_reauth)
+                    .post(start_teams_reauth)
+                    .delete(cancel_teams_reauth),
+            )
+            .route(
+                "/api/messenger/bridge-accounts/teams",
+                delete(delete_teams_account),
+            )
+            .route("/api/messenger/search", get(search_messages))
+            .route("/api/messenger/keys", post(restore_keys))
+            .route(
+                "/api/messenger/notification-avatar",
+                post(notification_avatar),
+            )
+            .route(
+                "/api/messenger/notification-image",
+                post(notification_image),
+            )
+            .route("/api/messenger/media", post(download_media))
+            .route("/api/messenger/command", post(run_command))
+            .with_state(self)
+    }
+}
+
+async fn get_snapshot(
+    State(state): State<MessengerRoutes>,
+    RawQuery(raw): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(u) => u,
+        Err(e) => return *e,
+    };
+    let room_id = raw.as_deref().and_then(|q| query_param(q, "roomId"));
+    if let Some(ref rid) = room_id
+        && !is_valid_room_id(rid)
+    {
+        return no_store_json(400, json!({"error": "Invalid room ID."}));
+    }
+    let snapshot = {
+        let guard = state
+            .service
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard
+            .get(&user.id)
+            .map(|s| s.snapshot(room_id.as_deref()))
+            .unwrap_or_else(|| {
+                json!({
+                    "connected": false,
+                    "homeserver": Value::Null,
+                    "userId": Value::Null,
+                    "deviceId": Value::Null,
+                    "assistantAccess": false,
+                    "keysRestored": false,
+                    "syncTicks": 0,
+                    "rooms": [],
+                    "activeRoom": Value::Null,
+                })
+            })
+    };
+    no_store_json(200, json!({ "snapshot": snapshot }))
+}
+
+async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body: Body) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(u) => u,
+        Err(e) => return *e,
+    };
+    let body = match auth::parse_body(body, &headers).await {
+        Ok(b) => b,
+        Err(e) => return *e,
+    };
+    let Some(obj) = body.as_object() else {
+        return no_store_json(
+            400,
+            json!({"error": "A valid homeserver and Matrix credentials are required."}),
+        );
+    };
+    let allowed = ["homeserver", "username", "password", "accessToken"];
+    if obj.keys().any(|k| !allowed.contains(&k.as_str())) {
+        return no_store_json(
+            400,
+            json!({"error": "A valid homeserver and Matrix credentials are required."}),
+        );
+    }
+    let Some(raw_hs) = obj.get("homeserver").and_then(Value::as_str) else {
+        return no_store_json(
+            400,
+            json!({"error": "A valid homeserver and Matrix credentials are required."}),
+        );
+    };
+    let Ok(homeserver) = messenger_homeserver(raw_hs) else {
+        return no_store_json(
+            400,
+            json!({"error": "A valid homeserver and Matrix credentials are required."}),
+        );
+    };
+    let access_token = obj
+        .get("accessToken")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 4096)
+        .map(str::to_owned);
+    let username = obj
+        .get("username")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let password = obj
+        .get("password")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    if access_token.is_none() && (username.is_empty() || password.is_empty()) {
+        return no_store_json(
+            400,
+            json!({"error": "A valid homeserver and Matrix credentials are required."}),
+        );
+    }
+
+    let (token, matrix_user_id, device_id) = if let Some(tok) = access_token {
+        let whoami_url = format!("{homeserver}/_matrix/client/v3/account/whoami");
+        let resp = match state
+            .service
+            .http
+            .get(&whoami_url)
+            .bearer_auth(&tok)
+            .send()
+            .await
+        {
+            Ok(r) if r.status().is_success() => r,
+            _ => {
+                return no_store_json(
+                    400,
+                    json!({"error": "Matrix sign-in failed. Check credentials and homeserver availability."}),
+                );
+            }
+        };
+        let Ok(payload) = resp.json::<Value>().await else {
+            return no_store_json(
+                400,
+                json!({"error": "Matrix sign-in failed. Check credentials and homeserver availability."}),
+            );
+        };
+        let uid = payload
+            .get("user_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        if uid.is_empty() {
+            return no_store_json(
+                400,
+                json!({"error": "Matrix sign-in failed. Check credentials and homeserver availability."}),
+            );
+        }
+        let did = payload
+            .get("device_id")
+            .and_then(Value::as_str)
+            .unwrap_or("JAITGATEWAY")
+            .to_owned();
+        (tok, uid, did)
+    } else {
+        let login_url = format!("{homeserver}/_matrix/client/v3/login");
+        let resp = match state
+            .service
+            .http
+            .post(&login_url)
+            .json(&json!({
+                "type": "m.login.password",
+                "identifier": { "type": "m.id.user", "user": username },
+                "password": password,
+                "initial_device_display_name": "Jait Gateway"
+            }))
+            .send()
+            .await
+        {
+            Ok(r) if r.status().is_success() => r,
+            _ => {
+                return no_store_json(
+                    400,
+                    json!({"error": "Matrix sign-in failed. Check credentials and homeserver availability."}),
+                );
+            }
+        };
+        let Ok(payload) = resp.json::<Value>().await else {
+            return no_store_json(
+                400,
+                json!({"error": "Matrix sign-in failed. Check credentials and homeserver availability."}),
+            );
+        };
+        let tok = payload
+            .get("access_token")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let uid = payload
+            .get("user_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let did = payload
+            .get("device_id")
+            .and_then(Value::as_str)
+            .unwrap_or("JAITGATEWAY")
+            .to_owned();
+        if tok.is_empty() || uid.is_empty() {
+            return no_store_json(
+                400,
+                json!({"error": "Matrix sign-in failed. Check credentials and homeserver availability."}),
+            );
+        }
+        (tok, uid, did)
+    };
+
+    let (next_batch, rooms) = state
+        .service
+        .fetch_sync(&homeserver, &token, None)
+        .await
+        .unwrap_or((None, Vec::new()));
+
+    let session = PersistedSession {
+        owner_id: user.id.clone(),
+        homeserver,
+        user_id: matrix_user_id,
+        device_id,
+        access_token: token,
+        assistant_access: false,
+        next_batch,
+        keys_restored: false,
+        presence_state: "online".into(),
+        presence_keep: false,
+        presence_pings: 0,
+        sync_ticks: 1,
+        rooms,
+    };
+    let snapshot = session.snapshot(None);
+    state.service.save_session(&session);
+    {
+        let mut guard = state
+            .service
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.insert(user.id.clone(), session);
+    }
+    no_store_json(200, json!({ "snapshot": snapshot }))
+}
+
+async fn disconnect(State(state): State<MessengerRoutes>, headers: HeaderMap) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(u) => u,
+        Err(e) => return *e,
+    };
+    let removed = {
+        let mut guard = state
+            .service
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.remove(&user.id)
+    };
+    if let Some(session) = removed {
+        let logout_url = format!("{}/_matrix/client/v3/logout", session.homeserver);
+        let _ = state
+            .service
+            .http
+            .post(&logout_url)
+            .bearer_auth(&session.access_token)
+            .json(&json!({}))
+            .send()
+            .await;
+    }
+    state.service.delete_session_file(&user.id);
+    no_store_json(
+        200,
+        json!({
+            "snapshot": {
+                "connected": false,
+                "homeserver": Value::Null,
+                "userId": Value::Null,
+                "deviceId": Value::Null,
+                "assistantAccess": false,
+                "keysRestored": false,
+                "syncTicks": 0,
+                "rooms": [],
+                "activeRoom": Value::Null,
+            }
+        }),
+    )
+}
+
+async fn get_bridge_status(
+    State(state): State<MessengerRoutes>,
+    RawQuery(raw): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(e) = auth::require_user(&state.auth, &headers).await {
+        return *e;
+    }
+    let force = raw
+        .as_deref()
+        .and_then(|q| query_param(q, "refresh"))
+        .is_some_and(|v| v == "1" || v == "true");
+    let bridges = state.service.probe_bridge_statuses(force).await;
+    no_store_json(200, json!({ "bridges": bridges }))
+}
+
+async fn post_bridge_status(State(state): State<MessengerRoutes>, headers: HeaderMap) -> Response {
+    if let Err(e) = auth::require_user(&state.auth, &headers).await {
+        return *e;
+    }
+    let bridges = state.service.probe_bridge_statuses(true).await;
+    no_store_json(200, json!({ "bridges": bridges }))
+}
+
+async fn get_presence(State(state): State<MessengerRoutes>, headers: HeaderMap) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(u) => u,
+        Err(e) => return *e,
+    };
+    let guard = state
+        .service
+        .sessions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let payload = match guard.get(&user.id) {
+        Some(s) => json!({
+            "connected": true,
+            "state": if s.presence_state.is_empty() { "online" } else { s.presence_state.as_str() },
+            "keep": s.presence_keep,
+            "pings": s.presence_pings,
+        }),
+        None => json!({
+            "connected": false,
+            "state": "offline",
+            "keep": false,
+            "pings": 0,
+        }),
+    };
+    no_store_json(200, payload)
+}
+
+async fn put_presence(
+    State(state): State<MessengerRoutes>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(u) => u,
+        Err(e) => return *e,
+    };
+    let body = match auth::parse_body(body, &headers).await {
+        Ok(b) => b,
+        Err(e) => return *e,
+    };
+    let Some(obj) = body.as_object() else {
+        return no_store_json(400, json!({"error": "Invalid presence."}));
+    };
+    if obj.keys().any(|k| k != "state" && k != "keep") {
+        return no_store_json(400, json!({"error": "Invalid presence."}));
+    }
+    let Some(next_state) = obj
+        .get("state")
+        .and_then(Value::as_str)
+        .filter(|s| matches!(*s, "online" | "unavailable" | "offline"))
+    else {
+        return no_store_json(400, json!({"error": "Invalid presence."}));
+    };
+    let keep = match obj.get("keep") {
+        None => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return no_store_json(400, json!({"error": "Invalid presence."})),
+    };
+    let target = {
+        let guard = state
+            .service
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.get(&user.id).map(|s| {
+            (
+                s.homeserver.clone(),
+                s.access_token.clone(),
+                s.user_id.clone(),
+            )
+        })
+    };
+    let Some((homeserver, access_token, matrix_user_id)) = target else {
+        return no_store_json(
+            400,
+            json!({"error": "Could not update presence. Connect Matrix first."}),
+        );
+    };
+    let url = format!(
+        "{homeserver}/_matrix/client/v3/presence/{}/status",
+        encode_uri_component(&matrix_user_id)
+    );
+    let ok = state
+        .service
+        .http
+        .put(&url)
+        .bearer_auth(&access_token)
+        .json(&json!({ "presence": next_state }))
+        .send()
+        .await
+        .is_ok_and(|r| r.status().is_success());
+    if !ok {
+        return no_store_json(
+            400,
+            json!({"error": "Could not update presence. Connect Matrix first."}),
+        );
+    }
+    let pings = {
+        let mut guard = state
+            .service
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(session) = guard.get_mut(&user.id) {
+            session.presence_state = next_state.to_owned();
+            session.presence_keep = keep;
+            session.presence_pings = session.presence_pings.saturating_add(1);
+            let copy = session.clone();
+            let p = session.presence_pings;
+            drop(guard);
+            state.service.save_session(&copy);
+            p
+        } else {
+            0
+        }
+    };
+    no_store_json(
+        200,
+        json!({
+            "connected": true,
+            "state": next_state,
+            "keep": keep,
+            "pings": pings,
+        }),
+    )
+}
+
+async fn get_teams_reauth(State(state): State<MessengerRoutes>, headers: HeaderMap) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(u) => u,
+        Err(e) => return *e,
+    };
+    let guard = state
+        .service
+        .reauth
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let current = guard
+        .get(&user.id)
+        .map(|entry| entry.state.clone())
+        .unwrap_or_else(TeamsReauthState::idle);
+    no_store_json(200, serde_json::to_value(current).unwrap())
+}
+
+async fn start_teams_reauth(
+    State(state): State<MessengerRoutes>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(u) => u,
+        Err(e) => return *e,
+    };
+    let raw_bytes = match axum::body::to_bytes(body, 64 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return no_store_json(400, json!({"error": "Invalid Teams login request."})),
+    };
+    if !raw_bytes.is_empty() {
+        let Ok(val) = serde_json::from_slice::<Value>(&raw_bytes) else {
+            return no_store_json(400, json!({"error": "Invalid Teams login request."}));
+        };
+        if !val.is_null() {
+            let Some(obj) = val.as_object() else {
+                return no_store_json(400, json!({"error": "Invalid Teams login request."}));
+            };
+            let allowed = ["signInEmail", "accountId", "tenantId"];
+            if obj.keys().any(|k| !allowed.contains(&k.as_str())) {
+                return no_store_json(400, json!({"error": "Invalid Teams login request."}));
+            }
+            if let Some(email) = obj.get("signInEmail")
+                && !email.as_str().is_some_and(is_valid_teams_email)
+            {
+                return no_store_json(400, json!({"error": "Invalid Teams login request."}));
+            }
+            let has_account = obj.contains_key("accountId");
+            let has_tenant = obj.contains_key("tenantId");
+            if has_account != has_tenant {
+                return no_store_json(400, json!({"error": "Invalid Teams login request."}));
+            }
+            if has_account {
+                static ACC: OnceLock<Regex> = OnceLock::new();
+                static TEN: OnceLock<Regex> = OnceLock::new();
+                let acc_ok = obj
+                    .get("accountId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| {
+                        ACC.get_or_init(|| {
+                            Regex::new(r"^8:orgid:[0-9a-fA-F-]{36}$").expect("acc regex")
+                        })
+                        .is_match(s)
+                    });
+                let ten_ok = obj.get("tenantId").and_then(Value::as_str).is_some_and(|s| {
+                    TEN.get_or_init(|| {
+                        Regex::new(
+                            r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                        )
+                        .expect("tenant regex")
+                    })
+                    .is_match(s)
+                });
+                if !acc_ok || !ten_ok {
+                    return no_store_json(400, json!({"error": "Invalid Teams login request."}));
+                }
+            }
+        }
+    }
+
+    let poll_ms = std::env::var("JAIT_TEAMS_REAUTH_POLL_INTERVAL_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&ms| ms >= 20)
+        .unwrap_or(2_500);
+    let initial = TeamsReauthState {
+        phase: "waiting_login".into(),
+        message: "Waiting for Microsoft Teams sign-in.".into(),
+        live_view_url: std::env::var("JAIT_LIVE_VIEW_PORT")
+            .ok()
+            .and_then(|v| v.parse::<u16>().ok())
+            .map(|p| format!("/noVNC/vnc_lite.html?path=api/live-view/{p}/websockify")),
+        started_at: Some(now_iso()),
+        polls: 0,
+    };
+    let svc = state.service.clone();
+    let uid = user.id.clone();
+    let task = tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_millis(poll_ms));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            let done_file = std::env::var("JAIT_TEAMS_REAUTH_SIGNAL_FILE").ok();
+            let completed = done_file
+                .as_deref()
+                .is_some_and(|p| std::path::Path::new(p).is_file());
+            let mut guard = svc.reauth.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(entry) = guard.get_mut(&uid) else {
+                break;
+            };
+            entry.state.polls = entry.state.polls.saturating_add(1);
+            if completed {
+                entry.state.phase = "done".into();
+                entry.state.message = "Microsoft Teams sign-in applied.".into();
+                entry.state.live_view_url = None;
+                break;
+            }
+        }
+    });
+    {
+        let mut guard = state
+            .service
+            .reauth
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(prev) = guard.remove(&user.id)
+            && let Some(prev_task) = prev.task
+        {
+            prev_task.abort();
+        }
+        guard.insert(
+            user.id.clone(),
+            TeamsReauthEntry {
+                state: initial.clone(),
+                task: Some(task),
+            },
+        );
+    }
+    no_store_json(200, serde_json::to_value(initial).unwrap())
+}
+
+async fn cancel_teams_reauth(State(state): State<MessengerRoutes>, headers: HeaderMap) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(u) => u,
+        Err(e) => return *e,
+    };
+    {
+        let mut guard = state
+            .service
+            .reauth
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.remove(&user.id)
+            && let Some(task) = entry.task
+        {
+            task.abort();
+        }
+    }
+    no_store_json(200, serde_json::to_value(TeamsReauthState::idle()).unwrap())
+}
+
+async fn delete_teams_account(
+    State(state): State<MessengerRoutes>,
+    RawQuery(raw): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(e) = auth::require_user(&state.auth, &headers).await {
+        return *e;
+    }
+    let Some(account_id) = raw
+        .as_deref()
+        .and_then(|q| query_param(q, "id"))
+        .filter(|id| !id.is_empty() && id.len() <= 100)
+    else {
+        return no_store_json(400, json!({"error": "Invalid account ID."}));
+    };
+    if let Ok(cmd) = std::env::var("JAIT_TEAMS_REMOVE_ACCOUNT_CMD")
+        && !cmd.trim().is_empty()
+    {
+        let out = tokio::time::timeout(
+            Duration::from_secs(10),
+            tokio::process::Command::new("/bin/sh")
+                .args(["-c", cmd.trim()])
+                .env("JAIT_TEAMS_ACCOUNT_ID", &account_id)
+                .stdin(std::process::Stdio::null())
+                .output(),
+        )
+        .await;
+        if !matches!(out, Ok(Ok(res)) if res.status.success()) {
+            return no_store_json(502, json!({"error": "Removing the account failed."}));
+        }
+    }
+    let bridges = state.service.probe_bridge_statuses(true).await;
+    no_store_json(200, json!({ "bridges": bridges }))
+}
+
+async fn search_messages(
+    State(state): State<MessengerRoutes>,
+    RawQuery(raw): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(u) => u,
+        Err(e) => return *e,
+    };
+    let Some(query) = raw
+        .as_deref()
+        .and_then(|q| query_param(q, "query"))
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty() && s.len() <= 200)
+    else {
+        return no_store_json(400, json!({"error": "Search text is required."}));
+    };
+    let direct_results = {
+        let guard = state
+            .service
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.get(&user.id).map(|session| {
+            let needle = query.to_ascii_lowercase();
+            let mut hits = Vec::new();
+            for room in &session.rooms {
+                for ev in &room.events {
+                    if ev.body.to_ascii_lowercase().contains(&needle) {
+                        hits.push(json!({
+                            "roomId": room.id,
+                            "roomName": room.name,
+                            "eventId": ev.id,
+                            "sender": ev.sender,
+                            "body": ev.body,
+                            "timestamp": ev.timestamp,
+                        }));
+                    }
+                }
+            }
+            hits
+        })
+    };
+    if let Some(results) = direct_results {
+        return no_store_json(200, json!({ "results": results }));
+    }
+    if state.service.bridge.has_client(&user.id) {
+        let cmd = json!({ "action": "search", "query": query, "limit": 20 });
+        if let Ok(resp) = state
+            .service
+            .bridge
+            .request(Some(&user.id), &cmd, None, Some(5_000.0))
+            .await
+            && resp.ok
+        {
+            let results = resp
+                .data
+                .and_then(|d| d.get("results").cloned())
+                .unwrap_or_else(|| json!([]));
+            return no_store_json(200, json!({ "results": results }));
+        }
+    }
+    no_store_json(200, json!({ "results": [] }))
+}
+
+async fn restore_keys(
+    State(state): State<MessengerRoutes>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(u) => u,
+        Err(e) => return *e,
+    };
+    let body = match auth::parse_body(body, &headers).await {
+        Ok(b) => b,
+        Err(e) => return *e,
+    };
+    let Some(obj) = body.as_object() else {
+        return no_store_json(
+            400,
+            json!({"error": "A Matrix backup recovery key is required."}),
+        );
+    };
+    if obj.len() != 1
+        || !obj
+            .get("recoveryKey")
+            .and_then(Value::as_str)
+            .is_some_and(|k| !k.is_empty() && k.len() <= 200)
+    {
+        return no_store_json(
+            400,
+            json!({"error": "A Matrix backup recovery key is required."}),
+        );
+    }
+    let target = {
+        let guard = state
+            .service
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard
+            .get(&user.id)
+            .map(|s| (s.homeserver.clone(), s.access_token.clone()))
+    };
+    let Some((homeserver, access_token)) = target else {
+        return no_store_json(
+            400,
+            json!({"error": "Could not restore encrypted history. Check the recovery key and server backup."}),
+        );
+    };
+    let url = format!("{homeserver}/_matrix/client/v3/room_keys/version");
+    let ok = state
+        .service
+        .http
+        .get(&url)
+        .bearer_auth(&access_token)
+        .send()
+        .await
+        .is_ok_and(|r| r.status().is_success());
+    if !ok {
+        return no_store_json(
+            400,
+            json!({"error": "Could not restore encrypted history. Check the recovery key and server backup."}),
+        );
+    }
+    {
+        let mut guard = state
+            .service
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(session) = guard.get_mut(&user.id) {
+            session.keys_restored = true;
+            let copy = session.clone();
+            drop(guard);
+            state.service.save_session(&copy);
+        }
+    }
+    no_store_json(200, json!({ "ok": true }))
+}
+
+async fn notification_avatar(
+    State(state): State<MessengerRoutes>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(u) => u,
+        Err(e) => return *e,
+    };
+    let body = match auth::parse_body(body, &headers).await {
+        Ok(b) => b,
+        Err(e) => return *e,
+    };
+    let Some(obj) = body.as_object() else {
+        return no_store_json(400, json!({"error": "Invalid avatar reference."}));
+    };
+    if obj
+        .keys()
+        .any(|k| !matches!(k.as_str(), "roomId" | "eventId" | "kind"))
+    {
+        return no_store_json(400, json!({"error": "Invalid avatar reference."}));
+    }
+    let Some(room_id) = obj
+        .get("roomId")
+        .and_then(Value::as_str)
+        .filter(|s| is_valid_room_id(s))
+    else {
+        return no_store_json(400, json!({"error": "Invalid avatar reference."}));
+    };
+    let Some(event_id) = obj
+        .get("eventId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 512)
+    else {
+        return no_store_json(400, json!({"error": "Invalid avatar reference."}));
+    };
+    if let Some(kind) = obj.get("kind")
+        && kind.as_str() != Some("room")
+    {
+        return no_store_json(400, json!({"error": "Invalid avatar reference."}));
+    }
+    let mxc = {
+        let guard = state
+            .service
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.get(&user.id).and_then(|s| {
+            let room = s.rooms.iter().find(|r| r.id == room_id)?;
+            room.events
+                .iter()
+                .find(|e| e.id == event_id)
+                .and_then(|e| e.avatar_mxc.clone())
+                .or_else(|| room.avatar_mxc.clone())
+        })
+    };
+    let Some(mxc) = mxc else {
+        return no_store_json(404, json!({"error": "Avatar unavailable."}));
+    };
+    match state.service.fetch_mxc(&user.id, &mxc).await {
+        Ok(bytes) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "image/jpeg"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => no_store_json(404, json!({"error": "Avatar unavailable."})),
+    }
+}
+
+async fn notification_image(
+    State(state): State<MessengerRoutes>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(u) => u,
+        Err(e) => return *e,
+    };
+    let body = match auth::parse_body(body, &headers).await {
+        Ok(b) => b,
+        Err(e) => return *e,
+    };
+    let Some(obj) = body.as_object() else {
+        return no_store_json(400, json!({"error": "Invalid image reference."}));
+    };
+    if obj
+        .keys()
+        .any(|k| !matches!(k.as_str(), "roomId" | "eventId"))
+    {
+        return no_store_json(400, json!({"error": "Invalid image reference."}));
+    }
+    let Some(room_id) = obj
+        .get("roomId")
+        .and_then(Value::as_str)
+        .filter(|s| is_valid_room_id(s))
+    else {
+        return no_store_json(400, json!({"error": "Invalid image reference."}));
+    };
+    let Some(event_id) = obj
+        .get("eventId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 512)
+    else {
+        return no_store_json(400, json!({"error": "Invalid image reference."}));
+    };
+    let mxc = {
+        let guard = state
+            .service
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.get(&user.id).and_then(|s| {
+            s.rooms
+                .iter()
+                .find(|r| r.id == room_id)?
+                .events
+                .iter()
+                .find(|e| e.id == event_id)
+                .and_then(|e| e.image_mxc.clone())
+        })
+    };
+    let Some(mxc) = mxc else {
+        return no_store_json(404, json!({"error": "Image unavailable."}));
+    };
+    match state.service.fetch_mxc(&user.id, &mxc).await {
+        Ok(bytes) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "image/jpeg"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => no_store_json(404, json!({"error": "Image unavailable."})),
+    }
+}
+
+async fn download_media(
+    State(state): State<MessengerRoutes>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(u) => u,
+        Err(e) => return *e,
+    };
+    let body = match auth::parse_body(body, &headers).await {
+        Ok(b) => b,
+        Err(e) => return *e,
+    };
+    let Some(obj) = body.as_object() else {
+        return no_store_json(400, json!({"error": "Invalid Matrix attachment."}));
+    };
+    if obj.keys().any(|k| !matches!(k.as_str(), "url" | "file")) {
+        return no_store_json(400, json!({"error": "Invalid Matrix attachment."}));
+    }
+    let Some(url) = obj
+        .get("url")
+        .and_then(Value::as_str)
+        .filter(|u| u.starts_with("mxc://") && u.len() <= 2048)
+    else {
+        return no_store_json(400, json!({"error": "Invalid Matrix attachment."}));
+    };
+    match state.service.fetch_mxc(&user.id, url).await {
+        Ok(bytes) => no_store_json(
+            200,
+            json!({ "data": base64::engine::general_purpose::STANDARD.encode(bytes) }),
+        ),
+        Err(_) => no_store_json(
+            400,
+            json!({"error": "Could not load or decrypt Matrix attachment."}),
+        ),
+    }
+}
+
+async fn run_command(
+    State(state): State<MessengerRoutes>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(u) => u,
+        Err(e) => return *e,
+    };
+    let body = match auth::parse_body(body, &headers).await {
+        Ok(b) => b,
+        Err(e) => return *e,
+    };
+    let Some(obj) = body.as_object() else {
+        return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+    };
+    let Some(action) = obj.get("action").and_then(Value::as_str) else {
+        return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+    };
+    match action {
+        "assistantAccess" => {
+            let Some(enabled) = obj.get("enabled").and_then(Value::as_bool) else {
+                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+            };
+            let mut guard = state
+                .service
+                .sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let Some(session) = guard.get_mut(&user.id) else {
+                return no_store_json(
+                    400,
+                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+                );
+            };
+            session.assistant_access = enabled;
+            let copy = session.clone();
+            drop(guard);
+            state.service.save_session(&copy);
+            no_store_json(200, json!({ "ok": true, "assistantAccess": enabled }))
+        }
+        "send" => {
+            let Some(room_id) = obj
+                .get("roomId")
+                .and_then(Value::as_str)
+                .filter(|s| is_valid_room_id(s))
+            else {
+                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+            };
+            let Some(text) = obj
+                .get("text")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.len() <= 10_000)
+            else {
+                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+            };
+            let target = {
+                let guard = state
+                    .service
+                    .sessions
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                guard.get(&user.id).map(|s| {
+                    (
+                        s.homeserver.clone(),
+                        s.access_token.clone(),
+                        s.user_id.clone(),
+                    )
+                })
+            };
+            let Some((homeserver, access_token, matrix_user)) = target else {
+                return no_store_json(
+                    400,
+                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+                );
+            };
+            let txn = uuid::Uuid::new_v4().to_string();
+            let url = format!(
+                "{homeserver}/_matrix/client/v3/rooms/{}/send/m.room.message/{}",
+                encode_uri_component(room_id),
+                encode_uri_component(&txn)
+            );
+            let resp = state
+                .service
+                .http
+                .put(&url)
+                .bearer_auth(&access_token)
+                .json(&json!({ "msgtype": "m.text", "body": text }))
+                .send()
+                .await;
+            let Ok(res) = resp else {
+                return no_store_json(
+                    400,
+                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+                );
+            };
+            if !res.status().is_success() {
+                return no_store_json(
+                    400,
+                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+                );
+            }
+            let payload: Value = res.json().await.unwrap_or(Value::Null);
+            let event_id = payload
+                .get("event_id")
+                .and_then(Value::as_str)
+                .unwrap_or(&txn)
+                .to_owned();
+            {
+                let mut guard = state
+                    .service
+                    .sessions
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if let Some(session) = guard.get_mut(&user.id) {
+                    if let Some(room) = session.rooms.iter_mut().find(|r| r.id == room_id) {
+                        room.events.push(LoadedEvent {
+                            id: event_id.clone(),
+                            sender: matrix_user,
+                            body: text.to_owned(),
+                            timestamp: chrono::Utc::now().timestamp_millis(),
+                            edited: false,
+                            reactions: Vec::new(),
+                            avatar_mxc: room.avatar_mxc.clone(),
+                            image_mxc: None,
+                        });
+                    }
+                    let copy = session.clone();
+                    drop(guard);
+                    state.service.save_session(&copy);
+                }
+            }
+            no_store_json(200, json!({ "ok": true, "eventId": event_id }))
+        }
+        "edit" => {
+            let Some(room_id) = obj
+                .get("roomId")
+                .and_then(Value::as_str)
+                .filter(|s| is_valid_room_id(s))
+            else {
+                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+            };
+            let Some(event_id) = obj
+                .get("eventId")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty() && s.len() <= 512)
+            else {
+                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+            };
+            let Some(text) = obj
+                .get("text")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.len() <= 10_000)
+            else {
+                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+            };
+            let mut guard = state
+                .service
+                .sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let Some(session) = guard.get_mut(&user.id) else {
+                return no_store_json(
+                    400,
+                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+                );
+            };
+            let Some(room) = session.rooms.iter_mut().find(|r| r.id == room_id) else {
+                return no_store_json(
+                    400,
+                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+                );
+            };
+            let Some(ev) = room.events.iter_mut().find(|e| e.id == event_id) else {
+                return no_store_json(
+                    400,
+                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+                );
+            };
+            ev.body = text.to_owned();
+            ev.edited = true;
+            no_store_json(200, json!({ "ok": true }))
+        }
+        "react" => {
+            let Some(room_id) = obj
+                .get("roomId")
+                .and_then(Value::as_str)
+                .filter(|s| is_valid_room_id(s))
+            else {
+                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+            };
+            let Some(event_id) = obj
+                .get("eventId")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty() && s.len() <= 512)
+            else {
+                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+            };
+            let Some(key) = obj
+                .get("key")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.len() <= 64)
+            else {
+                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+            };
+            let mut guard = state
+                .service
+                .sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let Some(session) = guard.get_mut(&user.id) else {
+                return no_store_json(
+                    400,
+                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+                );
+            };
+            if let Some(ev) = session
+                .rooms
+                .iter_mut()
+                .find(|r| r.id == room_id)
+                .and_then(|r| r.events.iter_mut().find(|e| e.id == event_id))
+            {
+                ev.reactions.push(key.to_owned());
+                return no_store_json(200, json!({ "ok": true }));
+            }
+            no_store_json(
+                400,
+                json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+            )
+        }
+        "open" => {
+            let Some(target_user) = obj
+                .get("userId")
+                .and_then(Value::as_str)
+                .filter(|s| is_valid_matrix_user_id(s))
+            else {
+                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+            };
+            let mut guard = state
+                .service
+                .sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let Some(session) = guard.get_mut(&user.id) else {
+                return no_store_json(
+                    400,
+                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+                );
+            };
+            let room_id = format!("!dm-{}:local", uuid::Uuid::new_v4().simple());
+            session.rooms.push(LoadedRoom {
+                id: room_id.clone(),
+                name: target_user.to_owned(),
+                joined: true,
+                unread: false,
+                hidden: false,
+                avatar_mxc: None,
+                read_event_id: None,
+                events: Vec::new(),
+            });
+            no_store_json(200, json!({ "ok": true, "roomId": room_id }))
+        }
+        "join" | "leave" | "earlier" | "unread" | "remove" | "hide" | "unhide" | "read"
+        | "attachment" => {
+            let Some(room_id) = obj
+                .get("roomId")
+                .and_then(Value::as_str)
+                .filter(|s| is_valid_room_id(s))
+            else {
+                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
+            };
+            let mut guard = state
+                .service
+                .sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let Some(session) = guard.get_mut(&user.id) else {
+                return no_store_json(
+                    400,
+                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+                );
+            };
+            if let Some(room) = session.rooms.iter_mut().find(|r| r.id == room_id) {
+                match action {
+                    "join" => room.joined = true,
+                    "leave" => room.joined = false,
+                    "unread" => room.unread = true,
+                    "read" => {
+                        room.unread = false;
+                        room.read_event_id = obj
+                            .get("eventId")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
+                    }
+                    "hide" => room.hidden = true,
+                    "unhide" => room.hidden = false,
+                    "remove" => {
+                        session.rooms.retain(|r| r.id != room_id);
+                    }
+                    _ => {}
+                }
+                return no_store_json(200, json!({ "ok": true }));
+            }
+            no_store_json(
+                400,
+                json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+            )
+        }
+        _ => no_store_json(400, json!({"error": "Invalid Messenger action."})),
+    }
+}

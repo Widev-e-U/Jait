@@ -440,6 +440,14 @@ impl MessengerBridge {
     pub fn pending_count(&self) -> usize {
         self.state.lock().unwrap().pending.len()
     }
+    pub fn has_client(&self, user_id: &str) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .clients
+            .iter()
+            .any(|(_, client)| client.user_id == user_id)
+    }
 }
 // Count ECMAScript JSON UTF-16 units without recursive graph conversion or a
 // second full copy of untrusted browser output. Stop as soon as the cap is crossed.

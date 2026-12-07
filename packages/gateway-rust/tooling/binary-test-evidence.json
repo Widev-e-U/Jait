@@ -2,16 +2,6 @@
   "version": 1,
   "http": [
     {
-      "method": "POST",
-      "path": "/api/messages",
-      "tests": [
-        {
-          "file": "tests/binary_msteams_channel.rs",
-          "name": "msteams_webhook_listener_authenticates_and_serves_messages_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "GET",
       "path": "/api/channels/:id/setup",
       "tests": [
@@ -4810,6 +4800,186 @@
           "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
         }
       ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/messenger",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/messenger",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/messenger",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/messenger/presence",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/messenger/presence",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/messenger/search",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/messenger/keys",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/messenger/notification-avatar",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/messenger/notification-image",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/messenger/media",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/messenger/command",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/messenger/bridge-status",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/messenger/bridge-status",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/messenger/bridge-reauth/teams",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/messenger/bridge-reauth/teams",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/messenger/bridge-reauth/teams",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/messenger/bridge-accounts/teams",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/messages",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "msteams_webhook_listener_and_whatsapp_connection_through_the_binary"
+        }
+      ]
     }
   ],
   "ws": [
@@ -6336,6 +6506,36 @@
           "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
         }
       ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "messenger.register",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "client-to-server-candidate",
+      "type": "messenger.result",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
+      "type": "messenger.request",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ]
     }
   ],
   "services": [
@@ -6605,11 +6805,47 @@
       ]
     },
     {
+      "name": "messengerConnection",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "messengerPresence",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "teamsReauthFlowPoll",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ]
+    },
+    {
       "name": "teamsWebhookListener",
       "tests": [
         {
-          "file": "tests/binary_msteams_channel.rs",
-          "name": "msteams_webhook_listener_authenticates_and_serves_messages_through_the_binary"
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "msteams_webhook_listener_and_whatsapp_connection_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "whatsappConnection",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "msteams_webhook_listener_and_whatsapp_connection_through_the_binary"
         }
       ]
     }
