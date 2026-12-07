@@ -1941,6 +1941,10 @@
       "rustFile": "routes/threads.rs",
       "binaryTests": [
         {
+          "file": "tests/binary_boot_services.rs",
+          "name": "persona_profile_runtime_aggregates_owned_threads_through_the_binary"
+        },
+        {
           "file": "tests/binary_thread_routes.rs",
           "name": "thread_routes_through_the_binary"
         }
@@ -3508,6 +3512,14 @@
       "testPathReference": true,
       "rustFile": "routes/threads.rs",
       "binaryTests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "persona_profile_runtime_aggregates_owned_threads_through_the_binary"
+        },
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+        },
         {
           "file": "tests/binary_thread_routes.rs",
           "name": "thread_routes_through_the_binary"

@@ -204,6 +204,49 @@ describe("thread routes", () => {
   });
 
 
+  it("reports owned persona thread runtime through profile and runtime reads", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const service = new ThreadService(db);
+    const app = Fastify();
+    const config = { ...loadConfig(), nodeEnv: "test" as const };
+    registerThreadRoutes(app, config, { threadService: service, providerRegistry: new ProviderRegistry() });
+    try {
+      const headers = await authHeader(config.jwtSecret, "owner");
+      const legacy = service.create({ userId: "owner", title: "Legacy", providerId: "codex" });
+      service.savePersonaAgent("owner", { id: "member", chatThreadId: legacy.id });
+      const modern = service.create({ userId: "owner", title: "Current", providerId: "codex", personaAgentId: "member" });
+      const foreign = service.create({ userId: "foreign", title: "Foreign", providerId: "codex", personaAgentId: "member" });
+      const runtimeUrl = `/api/threads/${modern.id}/runtime`;
+      const expectProfile = async (activeTasks: number, liveState: string) => {
+        const response = await app.inject({ method: "GET", url: "/api/persona-agents", headers });
+        expect(response.statusCode).toBe(200);
+        expect(response.json().agents).toEqual([expect.objectContaining({ id: "member", activeTasks, liveState })]);
+      };
+      await expectProfile(0, "idle");
+      service.update(modern.id, { status: "running" });
+      service.queueRestartRecovery();
+      service.update(foreign.id, { status: "running" });
+      await expectProfile(0, "queued");
+      service.update(legacy.id, { status: "running" });
+      await expectProfile(1, "running");
+      service.update(modern.id, { status: "running" });
+      const userMessage = service.addActivity(modern.id, "message", "Run", { role: "user" });
+      service.addActivity(modern.id, "tool.approval", "Waiting", { requestId: "action", tool: "Tool" });
+      service.addActivity(modern.id, "tool.approval-response", "Other", { requestId: "other" });
+      await expectProfile(2, "waiting");
+      const runtime = await app.inject({ method: "GET", url: runtimeUrl, headers });
+      expect(runtime.json()).toEqual({ running: true, startedAt: userMessage.createdAt, state: "waiting" });
+      service.addActivity(modern.id, "tool.approval-response", "Answered", { requestId: "action" });
+      await expectProfile(2, "running");
+      const foreignHeaders = await authHeader(config.jwtSecret, "foreign");
+      expect((await app.inject({ method: "GET", url: runtimeUrl, headers: foreignHeaders })).statusCode).toBe(404);
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
+  });
+
   it.each([false, true])("persists interruption with immediate abort event = %s", async immediate => {
     const { db, sqlite } = await openDatabase(":memory:"); migrateDatabase(sqlite);
     const threadService = new ThreadService(db);

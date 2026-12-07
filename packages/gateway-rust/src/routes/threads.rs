@@ -34,7 +34,9 @@ use rusqlite::{
 use serde_json::{Map, Value, json};
 
 use crate::routes::auth::{self, AuthState};
+use crate::security::consent_manager::ConsentManager;
 use crate::services::thread_activity::ThreadText;
+use crate::services::thread_recovery::get_recovery;
 
 type Res<T> = Result<T, Box<Response>>;
 
@@ -88,6 +90,7 @@ pub struct ThreadRoutes {
     auth: AuthState,
     provider_check: Option<ProviderCheck>,
     persona_node_provider_check: Option<PersonaNodeProviderCheck>,
+    consent: Option<ConsentManager>,
     events: Option<ThreadEventSink>,
     lifecycle: Option<ThreadLifecycleSink>,
     cancel_turn: Option<TurnCancel>,
@@ -100,6 +103,7 @@ impl ThreadRoutes {
             auth,
             provider_check: None,
             persona_node_provider_check: None,
+            consent: None,
             events: None,
             lifecycle: None,
             cancel_turn: None,
@@ -112,6 +116,7 @@ impl ThreadRoutes {
             auth,
             provider_check: Some(check),
             persona_node_provider_check: None,
+            consent: None,
             events: None,
             lifecycle: None,
             cancel_turn: None,
@@ -129,6 +134,11 @@ impl ThreadRoutes {
 
     pub fn with_pr_runner(mut self, runner: ThreadPrRunner) -> Self {
         self.pr_runner = Some(runner);
+        self
+    }
+
+    pub(crate) fn with_consent(mut self, consent: ConsentManager) -> Self {
+        self.consent = Some(consent);
         self
     }
 
@@ -560,6 +570,104 @@ fn run_started_at(conn: &Connection, thread_id: &str) -> rusqlite::Result<Option
     .optional()
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadRuntime {
+    running: bool,
+    started_at: Option<String>,
+    state: &'static str,
+}
+
+fn has_unanswered_run_approval(
+    conn: &Connection,
+    id: &str,
+    started_at: &str,
+) -> rusqlite::Result<bool> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {ACTIVITY_COLUMNS} FROM agent_thread_activities WHERE thread_id = ?1 \
+         ORDER BY created_at DESC, rowid DESC LIMIT 100"
+    ))?;
+    let activities = statement
+        .query_map([id], activity_json)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(activities.iter().any(|approval| {
+        let created_at = approval["createdAt"].as_str().unwrap_or_default();
+        if approval["kind"] != "tool.approval" || created_at < started_at {
+            return false;
+        }
+        let payload = &approval["payload"];
+        !activities.iter().any(|event| {
+            if event["createdAt"].as_str().unwrap_or_default() < created_at {
+                return false;
+            }
+            let key = match event["kind"].as_str() {
+                Some("tool.approval-response") => "requestId",
+                Some("tool.result" | "tool.error") => "tool",
+                _ => return false,
+            };
+            payload[key]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .is_some_and(|value| event["payload"][key] == value)
+        })
+    }))
+}
+
+fn read_thread_runtime(
+    conn: &Connection,
+    consent: Option<&ConsentManager>,
+    owner: &str,
+    id: &str,
+    session_id: Option<&str>,
+    status: &str,
+) -> rusqlite::Result<ThreadRuntime> {
+    if status == "running" {
+        let started_at = run_started_at(conn, id)?;
+        let pending_consent = match consent.zip(session_id.filter(|id| !id.is_empty())) {
+            // Native thread turns address the consent queue by chat session ID.
+            // Check that the session belongs to this thread's owner before using its queue.
+            Some((consent, session)) if !consent.list_pending(Some(session)).is_empty() => conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?1 AND user_id = ?2)",
+                    params![session, owner],
+                    |row| row.get::<_, bool>(0),
+                )?,
+            _ => false,
+        };
+        let waiting = pending_consent
+            || match &started_at {
+                Some(started_at) => has_unanswered_run_approval(conn, id, started_at)?,
+                None => false,
+            };
+        return Ok(ThreadRuntime {
+            running: true,
+            started_at,
+            state: if waiting { "waiting" } else { "running" },
+        });
+    }
+
+    let queued = get_recovery(conn, id)?.is_some_and(|recovery| recovery.pending)
+        || conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM team_room_deliveries \
+             WHERE session_id = ?1 AND status = 'queued')",
+            [id],
+            |row| row.get::<_, bool>(0),
+        )?;
+    let state = match (queued, status) {
+        (true, _) => "queued",
+        (_, "error") => "failed",
+        (_, "completed") => "completed",
+        (_, "blocked") => "blocked",
+        (_, "interrupted") => "interrupted",
+        _ => "idle",
+    };
+    Ok(ThreadRuntime {
+        running: false,
+        started_at: None,
+        state,
+    })
+}
+
 // ---------------------------------------------------------------------------
 // persona agents
 // ---------------------------------------------------------------------------
@@ -570,16 +678,54 @@ async fn list_persona_agents(State(state): State<ThreadRoutes>, request: Request
         Ok(user) => user,
         Err(response) => return *response,
     };
-    let user_id = user.id.clone();
+    let user_id = user.id;
+    let consent = state.consent.clone();
     let agents = match run(&state, move |conn| {
-        let mut stmt = conn.prepare(
+        let mut profiles = conn.prepare(
             "SELECT id, user_id, data, updated_at FROM persona_agents WHERE user_id = ?1 \
              ORDER BY updated_at DESC",
         )?;
-        let rows = stmt.query_map(params![user_id], persona_agent_json)?;
+        let mut threads = conn.prepare(
+            "SELECT id, session_id, status FROM agent_threads \
+             WHERE user_id = ?1 AND (persona_agent_id = ?2 OR id = ?3) \
+             ORDER BY updated_at DESC",
+        )?;
+        let rows = profiles.query_map([&user_id], persona_agent_json)?;
         let mut agents = Vec::new();
         for row in rows {
-            agents.push(row?);
+            let mut agent = row?;
+            let mut associated = threads.query(params![
+                user_id,
+                agent["id"].as_str(),
+                agent["chatThreadId"].as_str(),
+            ])?;
+            let mut active_tasks = 0;
+            let mut newest = None;
+            let mut waiting = false;
+            let mut queued = false;
+            while let Some(thread) = associated.next()? {
+                let session_id = thread.get::<_, Option<String>>(1)?;
+                let runtime = read_thread_runtime(
+                    conn,
+                    consent.as_ref(),
+                    &user_id,
+                    &thread.get::<_, String>(0)?,
+                    session_id.as_deref(),
+                    &thread.get::<_, String>(2)?,
+                )?;
+                newest.get_or_insert(runtime.state);
+                active_tasks += usize::from(runtime.running);
+                waiting |= runtime.state == "waiting";
+                queued |= runtime.state == "queued";
+            }
+            agent["activeTasks"] = json!(active_tasks);
+            agent["liveState"] = json!(match (waiting, active_tasks, queued) {
+                (true, _, _) => "waiting",
+                (_, 1.., _) => "running",
+                (_, _, true) => "queued",
+                _ => newest.unwrap_or("idle"),
+            });
+            agents.push(agent);
         }
         Ok(agents)
     })
@@ -588,19 +734,6 @@ async fn list_persona_agents(State(state): State<ThreadRoutes>, request: Request
         Ok(agents) => agents,
         Err(response) => return *response,
     };
-
-    // The TypeScript route decorates each profile with live task/stream state
-    // from the runtime hook; no native hook exists yet, so those are null.
-    let agents: Vec<Value> = agents
-        .into_iter()
-        .map(|mut agent| {
-            if let Value::Object(map) = &mut agent {
-                map.insert("activeTasks".to_string(), Value::Null);
-                map.insert("liveState".to_string(), Value::Null);
-            }
-            agent
-        })
-        .collect();
 
     json_response(200, json!({ "agents": agents }))
 }
@@ -1762,26 +1895,26 @@ async fn thread_runtime(
         Ok(user) => user,
         Err(response) => return *response,
     };
-    let user_id = user.id.clone();
-
+    let user_id = user.id;
+    let consent = state.consent.clone();
     let result = run(&state, move |conn| {
         let Some(thread) = select_owned_thread(conn, &id, &user_id)? else {
             return Ok(None);
         };
-        let running = thread["status"] == "running";
-        let started_at = if running {
-            run_started_at(conn, &id)?
-        } else {
-            None
-        };
-        Ok(Some((running, started_at)))
+        read_thread_runtime(
+            conn,
+            consent.as_ref(),
+            &user_id,
+            &id,
+            thread["sessionId"].as_str(),
+            thread["status"].as_str().unwrap_or_default(),
+        )
+        .map(Some)
     })
     .await;
 
     match result {
-        Ok(Some((running, started_at))) => {
-            json_response(200, json!({ "running": running, "startedAt": started_at }))
-        }
+        Ok(Some(runtime)) => json_response(200, json!(runtime)),
         Ok(None) => error_response(404, "Thread not found"),
         Err(response) => *response,
     }

@@ -536,6 +536,8 @@ async fn persona_profile_validates_and_cleans_up_reporting_lines_through_the_bin
     assert_eq!(agents.len(), 1);
     assert_eq!(agents[0]["id"], "member");
     assert_eq!(agents[0].get("reportsToId"), Some(&Value::Null));
+    assert_eq!(agents[0]["activeTasks"], 0);
+    assert_eq!(agents[0]["liveState"], "idle");
     let thread = http
         .get(format!("{threads_url}/{}", thread["id"].as_str().unwrap()))
         .bearer_auth(&owner)
@@ -548,6 +550,149 @@ async fn persona_profile_validates_and_cleans_up_reporting_lines_through_the_bin
         .await
         .unwrap();
     assert_eq!(thread.get("personaAgentId"), Some(&Value::Null));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn persona_profile_runtime_aggregates_owned_threads_through_the_binary() {
+    let dir = scratch_dir("persona-runtime");
+    let state_dir = dir.join(".jait");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let gw = Gateway::spawn_in(dir, state_dir, &[]).await;
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let (owner, foreign) = register_owner_and_foreign(&http, &gw.base).await;
+    let profiles_url = format!("{}/api/persona-agents", gw.base);
+    for (token, agent, legacy) in [
+        (&owner, "member", "legacy"),
+        (&owner, "unrelated", "foreign-active"),
+        (&foreign, "foreign-member", "modern"),
+    ] {
+        let mut profile = persona_profile();
+        profile["chatThreadId"] = json!(legacy);
+        http.put(format!("{profiles_url}/{agent}"))
+            .bearer_auth(token)
+            .json(&profile)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    }
+
+    // Seed saved TypeScript thread activities and runtime rows while the gateway is running.
+    let db = rusqlite::Connection::open(gw.state_dir.join("gateway.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    db.execute_batch(
+        "INSERT INTO agent_threads
+            (id, user_id, persona_agent_id, title, provider_id, status, created_at, updated_at)
+         SELECT 'modern', user_id, 'member', 'Modern', 'codex', 'error', '2026-01-02', '2026-01-02'
+           FROM persona_agents WHERE id = 'member';
+         INSERT INTO agent_threads
+            (id, user_id, persona_agent_id, title, provider_id, status, created_at, updated_at)
+         SELECT 'foreign-active', user_id, 'member', 'Foreign', 'codex', 'running', '2026-01-03', '2026-01-03'
+           FROM persona_agents WHERE id = 'foreign-member';
+         INSERT INTO agent_threads
+            (id, user_id, title, provider_id, status, created_at, updated_at)
+         SELECT 'legacy', user_id, 'Legacy', 'codex', 'completed', '2026-01-01', '2026-01-01'
+           FROM persona_agents WHERE id = 'member';",
+    )
+    .unwrap();
+
+    let list = |token: &str| http.get(&profiles_url).bearer_auth(token).send();
+    let assert_member = |active, state| {
+        let request = list(&owner);
+        async move {
+            let response = request.await.unwrap().error_for_status().unwrap();
+            let profiles: Value = response.json().await.unwrap();
+            let agents = profiles["agents"].as_array().unwrap();
+            assert_eq!(agents.len(), 2);
+            let member = agents.iter().find(|agent| agent["id"] == "member").unwrap();
+            assert_eq!(member["activeTasks"], active);
+            assert_eq!(member["liveState"], state);
+            let unrelated = agents
+                .iter()
+                .find(|agent| agent["id"] == "unrelated")
+                .unwrap();
+            assert_eq!(unrelated["activeTasks"], 0);
+            assert_eq!(unrelated["liveState"], "idle");
+        }
+    };
+    assert_member(0, "failed").await;
+    let foreign_profiles: Value = list(&foreign)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(foreign_profiles["agents"].as_array().unwrap().len(), 1);
+    assert_eq!(foreign_profiles["agents"][0]["id"], "foreign-member");
+    assert_eq!(foreign_profiles["agents"][0]["activeTasks"], 0);
+    assert_eq!(foreign_profiles["agents"][0]["liveState"], "idle");
+
+    db.execute_batch(
+        "UPDATE agent_threads SET status = 'interrupted' WHERE id = 'modern';
+         INSERT INTO thread_recovery (thread_id) VALUES ('modern');",
+    )
+    .unwrap();
+    assert_member(0, "queued").await;
+    db.execute_batch(
+        "UPDATE thread_recovery SET pending = 0 WHERE thread_id = 'modern';
+         INSERT INTO team_room_deliveries (id, room_id, message_id, agent_id, session_id, status)
+         VALUES ('delivery', 'room', 'message', 'member', 'legacy', 'queued');",
+    )
+    .unwrap();
+    assert_member(0, "queued").await;
+
+    db.execute_batch("UPDATE agent_threads SET status = 'running' WHERE id = 'legacy';")
+        .unwrap();
+    assert_member(1, "running").await;
+    db.execute_batch(
+        r#"UPDATE agent_threads SET persona_agent_id = 'member' WHERE id = 'legacy';
+         UPDATE agent_threads SET status = 'running' WHERE id = 'modern';
+         INSERT INTO agent_thread_activities (id, thread_id, kind, summary, payload, created_at) VALUES
+         ('old-approval', 'modern', 'tool.approval', '', '{"tool":"Old tool"}', '2026-01-01'),
+         ('user-message', 'modern', 'message', '', '{"role":"user"}', '2026-01-02'),
+         ('approval', 'modern', 'tool.approval', '', '{"requestId":"action","tool":"Tool"}', '2026-01-03'),
+         ('unrelated-response', 'modern', 'tool.approval-response', '', '{"requestId":"other"}', '2026-01-04');"#,
+    ).unwrap();
+    assert_member(2, "waiting").await;
+    let runtime: Value = http
+        .get(format!("{}/api/threads/modern/runtime", gw.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        runtime,
+        json!({"running": true, "startedAt": "2026-01-02", "state": "waiting"})
+    );
+    db.execute(
+        "UPDATE agent_thread_activities SET payload = ?1 WHERE id = 'unrelated-response'",
+        [r#"{"requestId":"action"}"#],
+    )
+    .unwrap();
+    assert_member(2, "running").await;
+    db.execute_batch(
+        "UPDATE team_room_deliveries SET status = 'completed' WHERE id = 'delivery';
+         UPDATE agent_threads SET status = 'completed', updated_at = '2026-01-05' WHERE id = 'legacy';
+         UPDATE agent_threads SET status = 'blocked' WHERE id = 'modern';",
+    ).unwrap();
+    assert_member(0, "completed").await;
+    db.execute_batch("UPDATE agent_threads SET updated_at = '2026-01-06' WHERE id = 'modern';")
+        .unwrap();
+    assert_member(0, "blocked").await;
+    db.execute_batch("UPDATE agent_threads SET status = 'interrupted' WHERE id = 'modern';")
+        .unwrap();
+    assert_member(0, "interrupted").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -157,7 +157,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/network/nodes` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/network.ts |
 | GET | `/api/network/scan/latest` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/network.ts |
 | GET | `/api/network/topology` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/network.ts |
-| GET | `/api/persona-agents` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
+| GET | `/api/persona-agents` | native-tested | native-tested | `tests/binary_boot_services.rs::persona_profile_runtime_aggregates_owned_threads_through_the_binary`, `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | GET | `/api/plan-runs` | native-tested | native-tested | `tests/binary_coverage_90.rs::plan_run_views_include_live_approvals_through_the_binary` | routes/plan-runs.ts |
 | GET | `/api/plan-runs/:runId` | native-tested | native-tested | `tests/binary_coverage_90.rs::plan_run_views_include_live_approvals_through_the_binary` | routes/plan-runs.ts |
 | GET | `/api/plan-runs/:runId/integration` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_integration_reports_owned_local_review_branch_through_the_binary` | routes/plan-runs.ts |
@@ -245,7 +245,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/threads` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | GET | `/api/threads/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | GET | `/api/threads/:id/activities` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
-| GET | `/api/threads/:id/runtime` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
+| GET | `/api/threads/:id/runtime` | native-tested | native-tested | `tests/binary_boot_services.rs::persona_profile_runtime_aggregates_owned_threads_through_the_binary`, `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary`, `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | GET | `/api/tools` | native-tested | native-tested | `tests/binary_tool_policy.rs::tool_catalogue_lists_the_runnable_tools_through_the_binary` | routes/terminals.ts |
 | GET | `/api/tools/sessions.list` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/sessions.ts |
 | GET | `/api/tools/sessions.status` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/sessions.ts |

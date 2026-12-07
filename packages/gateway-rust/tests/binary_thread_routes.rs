@@ -162,7 +162,10 @@ async fn gateway_restart_reconciles_interrupted_thread_runtime() {
         .json::<Value>()
         .await
         .unwrap();
-    assert_eq!(runtime, json!({"running":false,"startedAt":null}));
+    assert_eq!(
+        runtime,
+        json!({"running":false,"startedAt":null,"state":"queued"})
+    );
     let database = rusqlite::Connection::open(database_path).unwrap();
     let recovery = database.query_row(
             "SELECT pending, attempts, stale_provider_session_id FROM thread_recovery WHERE thread_id = ?1",
@@ -436,7 +439,13 @@ async fn thread_routes_through_the_binary() {
         None,
     )
     .await;
-    assert_eq!((st, b), (200, json!({"running":false,"startedAt":null})));
+    assert_eq!(
+        (st, b),
+        (
+            200,
+            json!({"running":false,"startedAt":null,"state":"idle"})
+        )
+    );
     let (st, b) = call(
         M::GET,
         format!("/api/threads/{tid}/activities"),

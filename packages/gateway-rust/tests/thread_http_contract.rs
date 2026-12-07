@@ -180,7 +180,10 @@ async fn get_patch_runtime_activities_and_delete() {
     );
     let (status, runtime) = request(&s, "GET", "/api/threads/owned/runtime", auth, None).await;
     assert_eq!(status, 200);
-    assert_eq!(runtime, json!({"running":false,"startedAt":null}));
+    assert_eq!(
+        runtime,
+        json!({"running":false,"startedAt":null,"state":"idle"})
+    );
     let (status, activities) =
         request(&s, "GET", "/api/threads/owned/activities", auth, None).await;
     assert_eq!(status, 200);
@@ -331,6 +334,9 @@ async fn session_list_filters_by_owner() {
 #[tokio::test]
 async fn invalid_runtime_mode_is_ignored_like_typescript() {
     let s = fixture().await;
+    let (status, before) = request(&s, "GET", "/api/threads/owned", Some(&s.owner), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(before["runtimeMode"], "supervised");
     let (status, body) = request(
         &s,
         "PATCH",
@@ -340,7 +346,7 @@ async fn invalid_runtime_mode_is_ignored_like_typescript() {
     )
     .await;
     assert_eq!(status, 200);
-    assert_eq!(body["runtimeMode"], "full-access");
+    assert_eq!(body["runtimeMode"], before["runtimeMode"]);
 }
 
 #[tokio::test]

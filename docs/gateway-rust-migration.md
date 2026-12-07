@@ -2567,5 +2567,24 @@ credential revocation.
 
 The composed persona profile tests cover shared-schema validation, server-owned
 runtime fields, reporting-line ownership and cycle checks, unlinking on deletion,
-and owner-scoped WebSocket notifications. The profile list still needs native
-runtime state aggregation to match `activeTasks` and `liveState` in the reference.
+and owner-scoped WebSocket notifications.
+
+The Rust profile list and thread runtime endpoint derive state from the caller's
+threads, current approvals, recovery entries, and queued team deliveries. The
+profile list includes both the current persona association and the legacy
+`chatThreadId`. Native thread consent is keyed by chat session, so the runtime
+projection checks that the session belongs to the thread owner before reading
+its queue. `persona_profile_runtime_aggregates_owned_threads_through_the_binary`
+covers association, state precedence and owner isolation. The composed
+`thread_turn_waits_for_consent_and_completes_through_the_binary` test checks a
+real consent wait and completion. An ACP permission decision can leave a
+continuing thread in `waiting` until a matching tool result arrives. The native
+ACP owner resolves the provider request but does not yet append the reference
+`tool.approval-response` activity.
+
+Persona-attributed direct chat remains an open parity gap. The TypeScript
+`getPersonaChatRuntime` counts active streams belonging to the caller and
+attributed to the persona. The Rust chat route currently rejects
+`personaAgentId` in `UNSUPPORTED_CHAT_OPTIONS`. The web client sends that
+option from the Agents page, so chat activity must be added to the profile
+runtime projection when Rust supports that send path.

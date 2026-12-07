@@ -915,7 +915,10 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
     assert_eq!(status, 200);
     let started_at = &user_activity["payload"]["activity"]["createdAt"];
     assert!(started_at.is_string());
-    assert_eq!(runtime, json!({"running":true,"startedAt":started_at}));
+    assert_eq!(
+        runtime,
+        json!({"running":true,"startedAt":started_at,"state":"waiting"})
+    );
 
     let (status, activities) = send_json(
         client
@@ -1050,7 +1053,10 @@ async fn thread_turn_waits_for_consent_and_completes_through_the_binary() {
     .await;
     assert_eq!(
         (status, runtime),
-        (200, json!({"running":false,"startedAt":null}))
+        (
+            200,
+            json!({"running":false,"startedAt":null,"state":"completed"})
+        )
     );
 
     // A completed thread accepts a follow-up turn on the same session.

@@ -1387,6 +1387,7 @@ impl Application {
                     })
                 })
                 .with_thread_events(thread_events.clone())
+                .with_consent(consent.clone())
                 .with_persona_node_provider_check({
                     let nodes = nodes.clone();
                     Arc::new(move |owner, provider| {
