@@ -1112,7 +1112,12 @@ async fn team_rooms_enforce_thread_ownership_and_persist_messages() {
         client
             .put(format!("{base}/api/persona-agents/pa1"))
             .bearer_auth(owner)
-            .json(&json!({"name":"Helper"}))
+            .json(&json!({
+                "name": "Helper", "persona": "Help the owner", "avatar": "Nova", "providerId": "codex",
+                "requiresApproval": false, "paused": false, "repositoryIds": [], "skillIds": [],
+                "allowedTools": [], "schedule": { "kind": "adaptive", "rules": "" },
+                "notificationChannels": [], "notificationEvents": []
+            }))
             .send()
             .await
             .unwrap()

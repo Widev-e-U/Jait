@@ -1387,6 +1387,21 @@ impl Application {
                     })
                 })
                 .with_thread_events(thread_events.clone())
+                .with_persona_node_provider_check({
+                    let nodes = nodes.clone();
+                    Arc::new(move |owner, provider| {
+                        let nodes = nodes.clone();
+                        Box::pin(async move {
+                            nodes.filesystem_nodes(owner).await.is_ok_and(|nodes| {
+                                nodes.iter().any(|node| {
+                                    node["providers"].as_array().is_some_and(|providers| {
+                                        providers.iter().any(|id| id.as_str() == Some(&provider))
+                                    })
+                                })
+                            })
+                        })
+                    })
+                })
                 .with_thread_lifecycle(owner_events)
                 .with_turn_cancel(turn_cancel.clone())
                 .with_pr_runner({

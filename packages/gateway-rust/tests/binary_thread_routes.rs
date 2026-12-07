@@ -518,7 +518,12 @@ async fn thread_routes_through_the_binary() {
         M::PUT,
         "/api/persona-agents/pa1".into(),
         owner.clone(),
-        Some(json!({"name":"Helper"})),
+        Some(json!({
+            "name": "Helper", "persona": "Help the owner", "avatar": "Nova", "providerId": pid.as_str(),
+            "requiresApproval": false, "paused": false, "repositoryIds": [], "skillIds": [],
+            "allowedTools": [], "schedule": { "kind": "adaptive", "rules": "" },
+            "notificationChannels": [], "notificationEvents": []
+        })),
     )
     .await;
     assert!(

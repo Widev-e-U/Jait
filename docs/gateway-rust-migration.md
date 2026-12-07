@@ -2552,3 +2552,20 @@ credentials. In contrast, the Node WebSocket hub authenticates paired nodes with
 node credentials and closes their connections when credentials are revoked.
 Consequently the HTTP route and its test do not establish paired-node support or
 live-connection revocation parity; both remain required before replacement.
+
+## Persona profile write contracts
+
+The TypeScript `PUT /api/persona-agents/:id` handler accepts a provider advertised
+by any connected filesystem node returned by `getFsNodes()` in
+`packages/gateway/src/ws.ts`. Rust accepts an exact provider ID from a connected
+node only when its active credential belongs to the authenticated profile owner.
+This preserves the node credential ownership boundary when saving profiles. The
+web client in `apps/web/src/lib/agents-api.ts` already displays the endpoint's
+`400` error message. The composed `binary_node_credentials` bootstrap test
+verifies acceptance for the owner and rejection for a different user or after
+credential revocation.
+
+The composed persona profile tests cover shared-schema validation, server-owned
+runtime fields, reporting-line ownership and cycle checks, unlinking on deletion,
+and owner-scoped WebSocket notifications. The profile list still needs native
+runtime state aggregation to match `activeTasks` and `liveState` in the reference.

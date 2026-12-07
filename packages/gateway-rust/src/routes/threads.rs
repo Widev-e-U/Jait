@@ -19,7 +19,7 @@
 //! Note: `ThreadService.addActivity` in TypeScript is called from the PATCH
 //! handler on PR-state changes; that path is reproduced here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::Router;
@@ -28,7 +28,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use rusqlite::types::Value as SqlValue;
-use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+use rusqlite::{
+    Connection, OptionalExtension, Transaction, TransactionBehavior, params, params_from_iter,
+};
 use serde_json::{Map, Value, json};
 
 use crate::routes::auth::{self, AuthState};
@@ -54,6 +56,9 @@ const ACTIVITY_COLUMNS: &str = "id, thread_id, kind, summary, payload, created_a
 /// [`ThreadRoutes::with_provider_check`]. When absent, the existence check is
 /// skipped (the requested provider id is still persisted verbatim).
 pub type ProviderCheck = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
+
+type PersonaNodeProviderCheck =
+    Arc<dyn Fn(String, String) -> futures_util::future::BoxFuture<'static, bool> + Send + Sync>;
 
 /// Broadcasts a thread event to every authorized WebSocket client, as Node's `broadcastAll` does.
 pub type ThreadEventSink = Arc<dyn Fn(&str, Value) + Send + Sync>;
@@ -82,6 +87,7 @@ pub type ThreadPrRunner = Arc<
 pub struct ThreadRoutes {
     auth: AuthState,
     provider_check: Option<ProviderCheck>,
+    persona_node_provider_check: Option<PersonaNodeProviderCheck>,
     events: Option<ThreadEventSink>,
     lifecycle: Option<ThreadLifecycleSink>,
     cancel_turn: Option<TurnCancel>,
@@ -93,6 +99,7 @@ impl ThreadRoutes {
         Self {
             auth,
             provider_check: None,
+            persona_node_provider_check: None,
             events: None,
             lifecycle: None,
             cancel_turn: None,
@@ -104,11 +111,20 @@ impl ThreadRoutes {
         Self {
             auth,
             provider_check: Some(check),
+            persona_node_provider_check: None,
             events: None,
             lifecycle: None,
             cancel_turn: None,
             pr_runner: None,
         }
+    }
+
+    pub(crate) fn with_persona_node_provider_check(
+        mut self,
+        check: PersonaNodeProviderCheck,
+    ) -> Self {
+        self.persona_node_provider_check = Some(check);
+        self
     }
 
     pub fn with_pr_runner(mut self, runner: ThreadPrRunner) -> Self {
@@ -599,59 +615,102 @@ async fn save_persona_agent(
         Ok(user) => user,
         Err(response) => return *response,
     };
-    let user_id = user.id.clone();
-    let body = match json_body(request).await {
+    let mut body = match auth::parse_body(request.into_body(), &headers).await {
         Ok(body) => body,
         Err(response) => return *response,
     };
-    let Some(body) = body.as_object().cloned() else {
-        return error_response(400, "Invalid request body");
+    if let Some(fields) = body.as_object_mut() {
+        fields.insert("id".into(), json!(id));
+    }
+    let Ok(mut profile) = crate::tools::persona_agents::parse_profile(&body) else {
+        return error_response(400, "Invalid agent profile");
     };
+    let provider = profile["providerId"]
+        .as_str()
+        .expect("validated provider id");
+    if state
+        .provider_check
+        .as_ref()
+        .is_some_and(|check| !check(&user.id, provider))
+    {
+        let available_on_node = match &state.persona_node_provider_check {
+            Some(check) => check(user.id.clone(), provider.to_owned()).await,
+            None => false,
+        };
+        if !available_on_node {
+            return error_response(400, "Invalid agent profile");
+        }
+    }
 
+    let fields = profile.as_object_mut().expect("validated profile object");
+    fields.remove("activeTasks");
+    fields.remove("liveState");
+    let user_id = user.id.clone();
     let saved = run(&state, move |conn| {
-        let existing = conn
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        let stored_owner: Option<String> = tx
             .query_row(
-                "SELECT data FROM persona_agents WHERE id = ?1 AND user_id = ?2",
-                params![id, user_id],
-                |row| row.get::<_, String>(0),
+                "SELECT user_id FROM persona_agents WHERE id = ?1",
+                [&id],
+                |row| row.get(0),
             )
             .optional()?;
-        let mut data = match existing {
-            Some(text) => match serde_json::from_str::<Value>(&text) {
-                Ok(Value::Object(map)) => map,
-                _ => Map::new(),
-            },
-            None => Map::new(),
-        };
-        for (key, value) in body.iter() {
-            if key == "id" {
-                continue;
-            }
-            data.insert(key.clone(), value.clone());
+        if stored_owner.is_some_and(|owner| owner != user_id) {
+            return Ok(PersonaSave::NotFound);
         }
-        data.insert("id".to_string(), Value::String(id.clone()));
+        if !valid_reporting_line(&tx, &user_id, &id, profile["reportsToId"].as_str())? {
+            return Ok(PersonaSave::InvalidReportingLine);
+        }
         let now = now_iso();
-        let text = Value::Object(data).to_string();
-        conn.execute(
+        profile["updatedAt"] = json!(now);
+        tx.execute(
             "INSERT INTO persona_agents (id, user_id, data, updated_at) VALUES (?1, ?2, ?3, ?4) \
              ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at \
              WHERE persona_agents.user_id = excluded.user_id",
-            params![id, user_id, text, now],
+            params![id, user_id, profile.to_string(), now],
         )?;
-        select_persona_agent(conn, &id, &user_id)
+        tx.commit()?;
+        Ok(PersonaSave::Saved(profile))
     })
     .await;
 
     match saved {
-        Ok(Some(agent)) => {
+        Ok(PersonaSave::Saved(agent)) => {
             if let Some(lifecycle) = &state.lifecycle {
                 lifecycle(&user.id, "agent.profile.changed", json!({}));
             }
             json_response(200, agent)
         }
-        Ok(None) => error_response(404, "Agent profile not found"),
+        Ok(PersonaSave::NotFound) => error_response(404, "Agent profile not found"),
+        Ok(PersonaSave::InvalidReportingLine) => error_response(400, "Invalid reporting line"),
         Err(response) => *response,
     }
+}
+
+enum PersonaSave {
+    Saved(Value),
+    NotFound,
+    InvalidReportingLine,
+}
+
+fn valid_reporting_line(
+    conn: &Connection,
+    owner: &str,
+    agent_id: &str,
+    manager_id: Option<&str>,
+) -> rusqlite::Result<bool> {
+    let mut seen = HashSet::from([agent_id.to_owned()]);
+    let mut next = manager_id.map(str::to_owned);
+    while let Some(manager) = next {
+        if !seen.insert(manager.clone()) {
+            return Ok(false);
+        }
+        let Some(profile) = select_persona_agent(conn, &manager, owner)? else {
+            return Ok(false);
+        };
+        next = profile["reportsToId"].as_str().map(str::to_owned);
+    }
+    Ok(true)
 }
 
 async fn delete_persona_agent(
@@ -666,11 +725,27 @@ async fn delete_persona_agent(
     };
     let user_id = user.id.clone();
     let deleted = run(&state, move |conn| {
-        conn.execute(
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
             "DELETE FROM persona_agents WHERE id = ?1 AND user_id = ?2",
             params![id, user_id],
-        )
-        .map(|changed| changed != 0)
+        )?;
+        if changed == 0 {
+            return Ok(false);
+        }
+        let now = now_iso();
+        tx.execute(
+            "UPDATE persona_agents SET data = json_set(data, '$.reportsToId', NULL, '$.updatedAt', ?3), \
+             updated_at = ?3 WHERE user_id = ?2 \
+             AND CASE WHEN json_valid(data) THEN json_extract(data, '$.reportsToId') END = ?1",
+            params![id, user_id, now],
+        )?;
+        tx.execute(
+            "UPDATE agent_threads SET persona_agent_id = NULL WHERE persona_agent_id = ?1 AND user_id = ?2",
+            params![id, user_id],
+        )?;
+        tx.commit()?;
+        Ok(true)
     })
     .await;
     match deleted {

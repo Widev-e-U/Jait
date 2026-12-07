@@ -188,13 +188,40 @@ async fn authenticated_node_hello_bootstraps_a_revocable_credential() {
         &mut issuer,
         json!({"type":"fs.register-node", "payload":{
             "id":"bootstrap-node", "name":"Bootstrap Node", "platform":"linux",
-            "providers":[], "confirmRegistration":true
+            "providers":["node-only-provider"], "confirmRegistration":true
         }}),
     )
     .await;
     let registration = node_ws_read(&mut issuer).await;
     assert_eq!(registration["type"], "node.registration");
     assert_eq!(registration["payload"]["ok"], true);
+
+    let save_profile = |token, id| {
+        client
+            .put(format!("{}/api/persona-agents/{id}", gateway.base))
+            .bearer_auth(token)
+            .json(&json!({
+                "name": "Node helper", "persona": "Help the owner", "avatar": "Nova",
+                "providerId": "node-only-provider", "requiresApproval": false, "paused": false,
+                "repositoryIds": [], "skillIds": [], "allowedTools": [],
+                "schedule": { "kind": "adaptive", "rules": "" },
+                "notificationChannels": [], "notificationEvents": []
+            }))
+            .send()
+    };
+    assert_eq!(
+        save_profile(owner_token, "owner-agent")
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let rejected = save_profile(foreign_token, "foreign-agent").await.unwrap();
+    assert_eq!(rejected.status(), 400);
+    assert_eq!(
+        rejected.json::<Value>().await.unwrap(),
+        json!({"error": "Invalid agent profile"})
+    );
 
     let mut paired = node_ws_connect(&gateway.base, Some(credential)).await;
     assert_eq!(
@@ -217,6 +244,12 @@ async fn authenticated_node_hello_bootstraps_a_revocable_credential() {
     for socket in [&mut issuer, &mut paired] {
         assert_eq!(node_ws_read_frame(socket).await.close_code(), Some(4001));
     }
+    let rejected = save_profile(owner_token, "revoked-agent").await.unwrap();
+    assert_eq!(rejected.status(), 400);
+    assert_eq!(
+        rejected.json::<Value>().await.unwrap(),
+        json!({"error": "Invalid agent profile"})
+    );
     let mut revoked = node_ws_connect(&gateway.base, Some(credential)).await;
     assert_eq!(
         node_ws_read(&mut revoked).await["payload"]["code"],

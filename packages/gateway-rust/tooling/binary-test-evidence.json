@@ -1866,6 +1866,14 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "persona_agent_chat_through_the_binary"
+        },
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "persona_profile_validates_and_cleans_up_reporting_lines_through_the_binary"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "authenticated_node_hello_bootstraps_a_revocable_credential"
         }
       ]
     },
@@ -1886,6 +1894,10 @@
         {
           "file": "tests/binary_thread_routes.rs",
           "name": "thread_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "persona_profile_validates_and_cleans_up_reporting_lines_through_the_binary"
         }
       ]
     },

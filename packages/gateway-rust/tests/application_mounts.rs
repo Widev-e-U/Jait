@@ -4773,7 +4773,12 @@ async fn team_rooms_are_stored_per_user_and_authenticated() {
     let agent: serde_json::Value = client
         .put(format!("{base}/api/persona-agents/lead"))
         .bearer_auth(&token)
-        .json(&serde_json::json!({"name": "Lead", "providerId": "p"}))
+        .json(&serde_json::json!({
+            "name": "Lead", "persona": "Help the owner", "avatar": "Nova", "providerId": "codex",
+            "requiresApproval": false, "paused": false, "repositoryIds": [], "skillIds": [],
+            "allowedTools": [], "schedule": { "kind": "adaptive", "rules": "" },
+            "notificationChannels": [], "notificationEvents": []
+        }))
         .send()
         .await
         .unwrap()

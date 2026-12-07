@@ -407,6 +407,149 @@ async fn boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary()
     );
 }
 
+fn persona_profile() -> Value {
+    json!({
+        "name": "Helper", "persona": "Help the owner", "avatar": "Nova", "providerId": "codex",
+        "requiresApproval": false, "paused": false, "repositoryIds": [], "skillIds": [],
+        "allowedTools": [], "schedule": { "kind": "adaptive", "rules": "" },
+        "notificationChannels": [], "notificationEvents": []
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn persona_profile_validates_and_cleans_up_reporting_lines_through_the_binary() {
+    let dir = scratch_dir("persona-reporting-line");
+    let state_dir = dir.join(".jait");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let gw = Gateway::spawn_in(dir, state_dir, &[]).await;
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let (owner, foreign) = register_owner_and_foreign(&http, &gw.base).await;
+    let base = format!("{}/api/persona-agents", gw.base);
+    let put = |token, id, fields: Value| {
+        http.put(format!("{base}/{id}"))
+            .bearer_auth(token)
+            .json(&fields)
+            .send()
+    };
+    for (fields, error) in [
+        (json!({"name": "Partial"}), "Invalid agent profile"),
+        (
+            {
+                let mut profile = persona_profile();
+                profile["providerId"] = json!("missing-provider");
+                profile
+            },
+            "Invalid agent profile",
+        ),
+    ] {
+        let response = put(owner.as_str(), "member", fields).await.unwrap();
+        assert_eq!(response.status(), 400);
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            json!({"error": error})
+        );
+    }
+    let mut profile = persona_profile();
+    profile["activeTasks"] = json!(99);
+    profile["liveState"] = json!("running");
+    let saved = put(owner.as_str(), "manager", profile)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(saved.get("activeTasks").is_none());
+    assert!(saved.get("liveState").is_none());
+    assert_eq!(
+        put(foreign.as_str(), "foreign-manager", persona_profile())
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+
+    for (agent, manager) in [
+        ("member", "member"),
+        ("member", "missing"),
+        ("member", "foreign-manager"),
+        ("member", "manager"),
+        ("manager", "member"),
+    ] {
+        let mut profile = persona_profile();
+        profile["reportsToId"] = json!(manager);
+        let response = put(owner.as_str(), agent, profile).await.unwrap();
+        if manager == "manager" {
+            assert_eq!(response.status(), 200);
+            assert_eq!(
+                response.json::<Value>().await.unwrap()["reportsToId"],
+                "manager"
+            );
+        } else {
+            assert_eq!(response.status(), 400);
+            assert_eq!(
+                response.json::<Value>().await.unwrap(),
+                json!({"error": "Invalid reporting line"})
+            );
+        }
+    }
+
+    let threads_url = format!("{}/api/threads", gw.base);
+    let thread = http
+        .post(&threads_url)
+        .bearer_auth(&owner)
+        .json(&json!({"title": "Research", "providerId": "codex", "personaAgentId": "manager"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(thread["personaAgentId"], "manager");
+    assert_eq!(
+        http.delete(format!("{base}/manager"))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let profiles = http
+        .get(&base)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let agents = profiles["agents"].as_array().unwrap();
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0]["id"], "member");
+    assert_eq!(agents[0].get("reportsToId"), Some(&Value::Null));
+    let thread = http
+        .get(format!("{threads_url}/{}", thread["id"].as_str().unwrap()))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(thread.get("personaAgentId"), Some(&Value::Null));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ws_persona_profile_changes_are_owner_scoped_through_the_binary() {
     let dir = scratch_dir("ws-persona-profile");
@@ -425,12 +568,7 @@ async fn ws_persona_profile_changes_are_owner_scoped_through_the_binary() {
     }
 
     let url = format!("{}/api/persona-agents/helper", gw.base);
-    let profile = json!({
-        "name": "Helper", "persona": "Help the owner", "avatar": "Nova", "providerId": "codex",
-        "requiresApproval": false, "paused": false, "repositoryIds": [], "skillIds": [],
-        "allowedTools": [], "schedule": { "kind": "adaptive", "rules": "" },
-        "notificationChannels": [], "notificationEvents": []
-    });
+    let profile = persona_profile();
     let put = |token| http.put(&url).bearer_auth(token).json(&profile).send();
     let delete = |token| http.delete(&url).bearer_auth(token).send();
     assert_eq!(put(owner.as_str()).await.unwrap().status(), 200);
