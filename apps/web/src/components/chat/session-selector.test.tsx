@@ -280,11 +280,12 @@ describe('SessionSelector', () => {
 
   it('keeps a read active project at normal weight', () => {
     const project = createProject()
+    const other = createProject({ id: 'project-2', title: 'Other' })
     // Mark every session as read, including the active one.
-    project.sessions.forEach((session) => { session.viewedAt = '2026-07-07T00:00:00.000Z' })
+    for (const item of [project, other]) item.sessions.forEach((session) => { session.viewedAt = '2026-07-07T00:00:00.000Z' })
     const markup = renderToStaticMarkup(
       <SessionSelector
-        projects={[project]}
+        projects={[project, other]}
         activeProjectId="project-1"
         activeSessionId="session-1"
         onCreateProject={() => {}}
@@ -293,7 +294,26 @@ describe('SessionSelector', () => {
       />
     )
     expect(markup).not.toContain('bg-blue-500')
-    expect(markup).toContain('truncate text-compact-label font-medium')
+    // The active project opens (bold like any open project); the collapsed
+    // read project stays at normal weight.
+    expect(markup).toContain('truncate text-compact-label font-medium" title="Other"')
+  })
+
+  it('opens the active project so a restored chat is visible after reload', () => {
+    const render = (activeProjectId: string | null) => renderToStaticMarkup(
+      <SessionSelector
+        projects={[createProject(), createProject({ id: 'project-2', title: 'Other' })]}
+        activeProjectId={activeProjectId}
+        activeSessionId={activeProjectId ? 'session-1' : null}
+        onCreateProject={() => {}}
+        onRemoveProject={() => {}}
+        onChangeDirectory={() => {}}
+      />
+    )
+    const expanded = (markup: string) => markup.match(/aria-expanded="true"/g)?.length ?? 0
+    expect(expanded(render('project-1'))).toBe(1)
+    expect(render('project-1')).toMatch(/aria-label="Chats in Jait"[^>]*aria-expanded="true"|aria-expanded="true"[^>]*aria-label="Chats in Jait"/)
+    expect(expanded(render(null))).toBe(0)
   })
 
   it('keeps project actions visible on mobile alongside the editor state', () => {

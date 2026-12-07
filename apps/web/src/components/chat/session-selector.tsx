@@ -312,7 +312,15 @@ export function SessionSelector({
     () => (sessionWaits ? primarySessionWaits(sessionWaits) : null),
     [sessionWaits],
   )
-  const [expandedProjectId, setExpandedProjectId] = useState<string | null>(null)
+  const [expandedProjectId, setExpandedProjectId] = useState<string | null>(activeProjectId)
+  // Open the active project's chats whenever the selection lands on another
+  // project — including the selection restored after a reload, which arrives
+  // after the first render. Switching to a personal chat leaves it as is.
+  const [followedProjectId, setFollowedProjectId] = useState<string | null>(activeProjectId)
+  if (activeProjectId !== followedProjectId) {
+    setFollowedProjectId(activeProjectId)
+    if (activeProjectId) setExpandedProjectId(activeProjectId)
+  }
   const projectChatsId = useId()
   const showProjects = view !== 'chats'
   const showPersonalChats = view !== 'projects'
