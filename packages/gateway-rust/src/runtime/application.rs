@@ -3761,7 +3761,7 @@ mod ownership_tests {
         let job = tokio::spawn(async move {
             auth.with_database(move |_| {
                 let _ = started.send(());
-                let _ = wait.recv();
+                wait.recv_timeout(Duration::from_secs(10))?;
                 Ok(())
             })
             .await
@@ -3774,7 +3774,9 @@ mod ownership_tests {
         job.abort();
         let _ = job.await;
         assert!(acquire_database_owner(&path).is_err());
-        release.send(()).unwrap();
+        release
+            .send(())
+            .expect("database job stopped before release");
         assert!(matches!(
             retained_worker.run(|_| Ok(())).await,
             Err(db::worker::DatabaseError::Closed)
@@ -3870,7 +3872,12 @@ mod ownership_tests {
         })
         .await
         .unwrap();
-        assert!(Application::bind(listener.clone(), config()).await.is_err());
+        let error = Application::bind(listener.clone(), config())
+            .await
+            .err()
+            .expect("a second application opened a live database");
+        let database_busy = "Gateway database is already owned or cannot be locked";
+        assert_eq!(error.to_string(), database_busy);
         let state: String = first
             .auth
             .with_database(|db| {
@@ -3882,18 +3889,19 @@ mod ownership_tests {
         drop(turn);
         first.auth.shutdown().await.unwrap();
         drop(first);
-        // Under parallel `cargo test`, a sibling test spawning a child process can briefly
-        // duplicate the O_CLOEXEC lock fd across fork/exec before close-on-exec releases it.
-        let restarted = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                match Application::bind(listener.clone(), config()).await {
-                    Ok(app) => break app,
-                    Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+        // A parallel test can briefly inherit the lock fd between fork and exec.
+        // Retry only lock contention. Startup after acquiring the lock can take
+        // longer under load, and other startup errors must surface immediately.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let restarted = loop {
+            match Application::bind(listener.clone(), config()).await {
+                Ok(app) => break app,
+                Err(error) if error.to_string() == database_busy && Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
                 }
+                Err(error) => panic!("application restart failed after database shutdown: {error}"),
             }
-        })
-        .await
-        .expect("restarted application did not acquire database lock after shutdown");
+        };
         let state: String = restarted
             .auth
             .with_database(|db| {

@@ -142,6 +142,17 @@ async fn plugin_routes_discover_persist_configure_and_toggle_through_the_binary(
         .unwrap();
     assert_eq!(initial, json!([]));
 
+    let missing_enable = http
+        .post(format!(
+            "{}/api/plugins/does-not-exist/enable",
+            gateway.base
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing_enable.status(), 400);
+
     // Add manifests after startup discovery so this test exercises the explicit scan.
     std::fs::write(
         native_dir.join("jait.plugin.json"),

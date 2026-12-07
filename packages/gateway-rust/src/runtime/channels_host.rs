@@ -550,26 +550,12 @@ impl NativeChannelHost {
 
     fn read_config_sync(&self, id: &str) -> ChannelResult<ChannelFields> {
         let id = id.to_owned();
-        let row = self.run_db(move |conn| {
-            let mut stmt = conn
-                .prepare("SELECT enabled, config FROM channels WHERE id = ?1")
-                .map_err(|error| error.to_string())?;
-            let mut rows = stmt.query([&id]).map_err(|error| error.to_string())?;
-            if let Some(row) = rows.next().map_err(|error| error.to_string())? {
-                let enabled: i64 = row.get(0).map_err(|error| error.to_string())?;
-                let config: String = row.get(1).map_err(|error| error.to_string())?;
-                Ok(Some((enabled != 0, config)))
-            } else {
-                Ok(None)
-            }
-        })?;
-        let Some((enabled, raw_config)) = row else {
-            return Ok(ChannelFields::new());
-        };
-        let mut fields: ChannelFields = serde_json::from_str(&raw_config)
-            .map_err(|error| ChannelError::Message(format!("Invalid channel config: {error}")))?;
-        fields.insert("enabled".into(), raw(enabled));
-        Ok(fields)
+        let row =
+            self.run_db(move |conn| read_config_row(conn, &id).map_err(|error| error.to_string()))?;
+        match row {
+            Some((enabled, config)) => parse_config_fields(enabled, &config),
+            None => Ok(ChannelFields::new()),
+        }
     }
 
     fn write_config_sync(&self, id: &str, patch: ChannelFields) -> ChannelResult<ChannelFields> {
@@ -636,19 +622,65 @@ impl NativeChannelHost {
 
     /// Auto-start every persisted channel marked `enabled` (Node `ChannelManager.startEnabled`).
     pub async fn start_enabled(&self) {
-        let ids: Vec<String> = self.channels.keys().cloned().collect();
-        for id in ids {
-            let enabled = self
-                .read_config_sync(&id)
-                .ok()
-                .and_then(|fields| fields.get("enabled").cloned())
-                .and_then(|v| serde_json::from_str::<Value>(v.get()).ok())
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            if enabled {
-                let _ = self.start(id, ChannelPairOptions::default()).await;
+        for id in self.channels.keys() {
+            let config_id = id.clone();
+            // Startup runs on the async executor while other jobs can hold the SQLite worker.
+            let Ok(Some((true, config))) = self
+                .db
+                .run(move |conn| Ok(read_config_row(conn, &config_id)?))
+                .await
+            else {
+                continue;
+            };
+            if let Ok(fields) = parse_config_fields(true, &config) {
+                let _ = self
+                    .start_configured(id, &fields, ChannelPairOptions::default())
+                    .await;
             }
         }
+    }
+
+    async fn start_configured(
+        &self,
+        id: &str,
+        fields: &ChannelFields,
+        options: ChannelPairOptions,
+    ) -> ChannelResult<()> {
+        let entry = self.channel(id)?;
+        {
+            let status = entry.record.lock().expect("channel record poisoned").status;
+            if matches!(
+                status,
+                ChannelStatus::Connected | ChannelStatus::Connecting | ChannelStatus::Qr
+            ) {
+                return Ok(());
+            }
+        }
+        let record = Arc::clone(&entry.record);
+        let db = self.db.clone();
+        let runtime = self.runtime.clone();
+        let channel_id = id.to_owned();
+        let msteams = self.msteams.clone();
+        let events = Arc::new(ChannelConnectorEvents {
+            on_inbound: Arc::new(|_msg| {}),
+            on_status: Arc::new(move |status, detail| {
+                if let Ok(mut guard) = record.lock() {
+                    guard.status = status;
+                    guard.detail = detail_to_map(detail);
+                }
+            }),
+            on_paired: Some(Arc::new(move |pairing| {
+                let host = NativeChannelHost {
+                    db: db.clone(),
+                    runtime: runtime.clone(),
+                    channels: BTreeMap::new(),
+                    msteams: msteams.clone(),
+                };
+                host.record_pairing(&channel_id, &pairing);
+            })),
+        });
+        let config = parse_channel_config(fields);
+        entry.connector.start(events, config, options).await
     }
 
     /// Best-effort connector shutdown on gateway stop without clearing persisted `enabled`.
@@ -661,6 +693,27 @@ impl NativeChannelHost {
             }
         }
     }
+}
+
+fn read_config_row(
+    conn: &rusqlite::Connection,
+    id: &str,
+) -> rusqlite::Result<Option<(bool, String)>> {
+    use rusqlite::OptionalExtension;
+
+    conn.query_row(
+        "SELECT enabled, config FROM channels WHERE id = ?1",
+        [id],
+        |row| Ok((row.get::<_, i64>(0)? != 0, row.get(1)?)),
+    )
+    .optional()
+}
+
+fn parse_config_fields(enabled: bool, config: &str) -> ChannelResult<ChannelFields> {
+    let mut fields: ChannelFields = serde_json::from_str(config)
+        .map_err(|error| ChannelError::Message(format!("Invalid channel config: {error}")))?;
+    fields.insert("enabled".into(), raw(enabled));
+    Ok(fields)
 }
 
 fn detail_to_map(detail: Option<ChannelStatusDetail>) -> Map<String, Value> {
@@ -780,45 +833,11 @@ impl ChannelHost for NativeChannelHost {
 
     fn start(&self, id: String, options: ChannelPairOptions) -> BoxFuture<'_, ChannelResult<()>> {
         Box::pin(async move {
-            let entry = self.channel(&id)?;
+            self.channel(&id)?;
             let mut enable_patch = ChannelFields::new();
             enable_patch.insert("enabled".into(), raw(true));
             let current_fields = self.write_config_sync(&id, enable_patch)?;
-            {
-                let status = entry.record.lock().expect("channel record poisoned").status;
-                if matches!(
-                    status,
-                    ChannelStatus::Connected | ChannelStatus::Connecting | ChannelStatus::Qr
-                ) {
-                    return Ok(());
-                }
-            }
-            let record = Arc::clone(&entry.record);
-            let db = self.db.clone();
-            let runtime = self.runtime.clone();
-            let channel_id = id.clone();
-            let msteams = self.msteams.clone();
-            let events = Arc::new(ChannelConnectorEvents {
-                on_inbound: Arc::new(|_msg| {}),
-                on_status: Arc::new(move |status, detail| {
-                    if let Ok(mut guard) = record.lock() {
-                        guard.status = status;
-                        guard.detail = detail_to_map(detail);
-                    }
-                }),
-                on_paired: Some(Arc::new(move |pairing| {
-                    let host = NativeChannelHost {
-                        db: db.clone(),
-                        runtime: runtime.clone(),
-                        channels: BTreeMap::new(),
-                        msteams: msteams.clone(),
-                    };
-                    host.record_pairing(&channel_id, &pairing);
-                })),
-            });
-            let config = parse_channel_config(&current_fields);
-            entry.connector.start(events, config, options).await?;
-            Ok(())
+            self.start_configured(&id, &current_fields, options).await
         })
     }
 

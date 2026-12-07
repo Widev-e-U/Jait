@@ -4800,9 +4800,7 @@
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_plugins_routes.rs"
       ],
-      "inProcessTests": [
-        "packages/gateway-rust/tests/application_mounts.rs"
-      ],
+      "inProcessTests": [],
       "clients": []
     },
     {
