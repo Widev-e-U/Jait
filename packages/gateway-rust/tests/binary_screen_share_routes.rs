@@ -1,5 +1,6 @@
 //! Black-box HTTP + WebSocket tests for `/api/screen-share/*` through the composed `jait-gateway` binary.
 
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -8,6 +9,8 @@ use std::{
     sync::mpsc,
     time::Duration,
 };
+
+use tokio_tungstenite::{connect_async, tungstenite::Message as WsMessage};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -209,6 +212,69 @@ impl WsClient {
         }
         None
     }
+}
+
+#[tokio::test]
+async fn screen_share_capture_and_record_return_reference_placeholders() {
+    let gateway = Gateway::spawn();
+    let http = client();
+    let capture_url = format!("{}/api/screen-share/capture", gateway.base);
+    let record_url = format!("{}/api/screen-share/record", gateway.base);
+    for url in [&capture_url, &record_url] {
+        let response = http.post(url).send().await.unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
+    }
+
+    let token = sign_in(&http, &gateway.base, "capture-owner", "password123", None).await;
+    // The TypeScript service returns placeholder metadata without starting a media session.
+    let capture: Value = http
+        .post(capture_url)
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let captured_at = capture["capture"]["capturedAt"].as_str().unwrap();
+    chrono::DateTime::parse_from_rfc3339(captured_at).expect("capture timestamp");
+    assert_eq!(
+        capture,
+        json!({
+            "ok": true,
+            "capture": {
+                "mimeType": "image/png",
+                "data": "screen-capture-placeholder",
+                "capturedAt": captured_at,
+            }
+        })
+    );
+
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let recording: Value = http
+            .post(&record_url)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let id = recording["recording"]["recordingId"].as_str().unwrap();
+        let uuid = uuid::Uuid::parse_str(id).expect("recording UUID");
+        assert_eq!(uuid.get_version_num(), 4);
+        assert_eq!(
+            recording,
+            json!({"ok": true, "recording": {"recordingId": id, "status": "recording"}})
+        );
+        ids.push(uuid);
+    }
+    assert_ne!(ids[0], ids[1]);
 }
 
 #[tokio::test]
@@ -525,4 +591,482 @@ async fn screen_share_routes_and_ws_broadcasts_work_through_the_binary() {
         .unwrap()
         .status();
     assert_eq!(after_stop_status, 404);
+}
+
+type NodeSocket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn ws_connect(base: &str, token: &str) -> NodeSocket {
+    let ws_url = format!("{}/ws?token={token}", base.replacen("http://", "ws://", 1));
+    let (stream, _) = connect_async(&ws_url).await.expect("connect ws");
+    stream
+}
+
+async fn ws_read(stream: &mut NodeSocket) -> Value {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(Ok(msg)) = stream.next().await {
+            if let WsMessage::Text(text) = msg {
+                return serde_json::from_str::<Value>(&text).unwrap();
+            }
+        }
+        panic!("ws closed unexpectedly");
+    })
+    .await
+    .expect("ws read timeout")
+}
+
+async fn ws_send(stream: &mut NodeSocket, value: Value) {
+    stream
+        .send(WsMessage::Text(value.to_string().into()))
+        .await
+        .unwrap();
+}
+
+async fn share_response(request: reqwest::RequestBuilder, expected: u16) -> Value {
+    let response = request.send().await.unwrap();
+    let status = response.status();
+    let body = response.text().await.unwrap();
+    assert_eq!(status, expected, "{body}");
+    serde_json::from_str(&body).unwrap()
+}
+
+async fn expect_node_stop(stopped: &mut tokio::sync::mpsc::UnboundedReceiver<String>, id: &str) {
+    let received = tokio::time::timeout(WAIT, stopped.recv())
+        .await
+        .expect("node stop request");
+    assert_eq!(received.as_deref(), Some(id));
+}
+
+#[tokio::test]
+async fn screen_share_control_through_the_binary() {
+    let gateway = Gateway::spawn();
+    let http = client();
+    let owner = sign_in(
+        &http,
+        &gateway.base,
+        "control-owner",
+        "control-owner-password",
+        None,
+    )
+    .await;
+    let other = sign_in_invited(
+        &http,
+        &gateway.base,
+        &owner,
+        "other-user",
+        "other-user-password",
+    )
+    .await;
+
+    let mut owner_ws = ws_connect(&gateway.base, &owner).await;
+    assert_eq!(
+        ws_read(&mut owner_ws).await["payload"]["authenticated"],
+        true
+    );
+
+    let mut pairing_ws = ws_connect(&gateway.base, &owner).await;
+    assert_eq!(
+        ws_read(&mut pairing_ws).await["payload"]["authenticated"],
+        true
+    );
+    let mut hello = json!({
+        "type": "node.hello",
+        "payload": {
+            "id": "win-desk",
+            "name": "Windows Desk",
+            "platform": "windows",
+            "role": "desktop",
+            "appVersion": "1.0.0",
+            "capabilities": {
+                "tools": [
+                    "computer.session", "computer.act", "computer.geometry",
+                    "computer.share.capture", "computer.clipboard.read", "computer.clipboard.write"
+                ],
+                "screenShare": true
+            },
+            "pairCredential": true
+        }
+    });
+    ws_send(&mut pairing_ws, hello.clone()).await;
+    let paired = ws_read(&mut pairing_ws).await;
+    assert_eq!(paired["type"], "node.credential", "{paired}");
+    let credential = paired["payload"]["credential"].as_str().unwrap();
+    assert_eq!(ws_read(&mut owner_ws).await["type"], "node.updated");
+    assert_eq!(ws_read(&mut owner_ws).await["type"], "nodes.permissions");
+    drop(pairing_ws);
+
+    let mut node_ws = ws_connect(&gateway.base, credential).await;
+    assert_eq!(
+        ws_read(&mut node_ws).await["payload"]["authenticated"],
+        true
+    );
+    hello["payload"]
+        .as_object_mut()
+        .unwrap()
+        .remove("pairCredential");
+    ws_send(&mut node_ws, hello.clone()).await;
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let frame = ws_read(&mut owner_ws).await;
+            if frame["type"] == "node.updated"
+                && frame["payload"]["id"] == "win-desk"
+                && frame["payload"]["capabilities"]["tools"]
+                    .as_array()
+                    .is_some_and(|tools| !tools.is_empty())
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("paired node announced tool capabilities");
+
+    // Grant `input` capability to win-desk
+    ws_send(
+        &mut owner_ws,
+        json!({
+            "type": "nodes.update-permissions",
+            "payload": {
+                "nodeId": "win-desk",
+                "grants": { "input": true }
+            }
+        }),
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            if ws_read(&mut owner_ws).await["type"] == "nodes.permissions" {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("node permissions updated");
+
+    // Spawn paired-node tool.op-request responder
+    let spawn_node = |mut node_ws: NodeSocket| {
+        let (stopped_tx, stopped) = tokio::sync::mpsc::unbounded_channel();
+        let task = tokio::spawn(async move {
+            let mut clipboard = String::new();
+            while let Some(Ok(msg)) = node_ws.next().await {
+                let WsMessage::Text(text) = msg else {
+                    continue;
+                };
+                let Ok(frame) = serde_json::from_str::<Value>(&text) else {
+                    continue;
+                };
+                if frame["type"] != "tool.op-request" {
+                    continue;
+                }
+                let payload = &frame["payload"];
+                let request_id = payload["requestId"].as_str().unwrap_or("");
+                let tool = payload["tool"].as_str().unwrap_or("");
+                let args = &payload["args"];
+                let result = match tool {
+                    "computer.share.capture" => json!({
+                        "ok": true,
+                        "data": { "width": 1920, "height": 1080 }
+                    }),
+                    "computer.geometry" => json!({
+                        "ok": true,
+                        "data": {
+                            "monitorCount": 1,
+                            "originX": 0,
+                            "originY": 0,
+                            "width": 1920,
+                            "height": 1080
+                        }
+                    }),
+                    "computer.session" => {
+                        if args["action"] == "stop" {
+                            stopped_tx
+                                .send(args["sessionId"].as_str().unwrap().to_owned())
+                                .unwrap();
+                        }
+                        json!({ "ok": true, "data": { "active": args["action"] == "start" } })
+                    }
+                    "computer.act" => json!({ "ok": true }),
+                    "computer.clipboard.write" => {
+                        if let Some(t) = args["text"].as_str() {
+                            clipboard = t.to_owned();
+                        }
+                        json!({ "ok": true })
+                    }
+                    "computer.clipboard.read" => {
+                        json!({ "ok": true, "data": { "text": clipboard } })
+                    }
+                    _ => json!({ "ok": false, "error": format!("unexpected tool {tool}") }),
+                };
+                let _ = node_ws
+                    .send(WsMessage::Text(
+                        json!({
+                            "type": "tool.op-response",
+                            "payload": {
+                                "requestId": request_id,
+                                "result": result
+                            }
+                        })
+                        .to_string()
+                        .into(),
+                    ))
+                    .await;
+            }
+        });
+        (stopped, task)
+    };
+    let (mut stopped, node_task) = spawn_node(node_ws);
+
+    let chat_id = owned_chat(&http, &gateway.base, &owner, &gateway.directory).await;
+    let post_share = |path: &str| http.post(format!("{}/api/screen-share/{path}", gateway.base));
+    let start_share = || {
+        post_share("start").bearer_auth(&owner).json(&json!({
+            "hostDeviceId": "win-desk", "viewerDeviceIds": ["viewer-web"],
+            "chatId": chat_id, "nodeId": "win-desk", "initiatedBy": "user"
+        }))
+    };
+
+    for (id, name, platform, caps) in [
+        (
+            "win-desk",
+            "Windows Host",
+            "desktop",
+            json!(["remote-input"]),
+        ),
+        ("viewer-web", "Web Viewer", "web", json!([])),
+    ] {
+        assert_eq!(
+            http.post(format!(
+                "{}/api/screen-share/devices/register",
+                gateway.base
+            ))
+            .bearer_auth(&owner)
+            .json(&json!({
+                "id": id,
+                "name": name,
+                "platform": platform,
+                "capabilities": caps
+            }))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+            200
+        );
+    }
+
+    let started = share_response(start_share(), 200).await;
+    let mut share_id = started["session"]["id"].as_str().unwrap().to_owned();
+    share_response(
+        post_share("approve")
+            .bearer_auth(&owner)
+            .json(&json!({ "sessionId": share_id, "approved": true })),
+        200,
+    )
+    .await;
+    share_response(
+        post_share("join")
+            .bearer_auth(&owner)
+            .json(&json!({ "sessionId": share_id, "viewerDeviceId": "viewer-web" })),
+        200,
+    )
+    .await;
+    for path in ["stop", "transfer-control"] {
+        share_response(
+            post_share(path)
+                .bearer_auth(&other)
+                .json(&json!({ "sessionId": share_id, "controllerDeviceId": "viewer-web" })),
+            404,
+        )
+        .await;
+    }
+
+    let start_grant = |share_id: &str, request_id: &str, token: &str| {
+        post_share("control/start").bearer_auth(token).json(&json!({
+            "sessionId": share_id, "chatId": chat_id,
+            "viewerDeviceId": "viewer-web", "requestId": request_id
+        }))
+    };
+    let control = |op: &str, share_id: &str, control_id: &str, extra: Value| {
+        let mut body = json!({
+            "sessionId": share_id, "chatId": chat_id,
+            "viewerDeviceId": "viewer-web", "controlId": control_id
+        });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        post_share(&format!("control/{op}"))
+            .bearer_auth(&owner)
+            .json(&body)
+    };
+    share_response(start_grant(&share_id, "foreign", &other), 404).await;
+    let grant = share_response(start_grant(&share_id, "owner", &owner), 200).await;
+    assert_eq!(grant["ok"], true);
+    assert!(grant["expiresAt"].is_string());
+    let control_id = grant["controlId"].as_str().unwrap();
+    let click = json!({ "input": { "action": "click", "x": 0.5, "y": 0.5, "button": "left" } });
+    share_response(control("act", &share_id, control_id, click.clone()), 200).await;
+    share_response(
+        control(
+            "clipboard-write",
+            &share_id,
+            control_id,
+            json!({"text": "hello-clipboard"}),
+        ),
+        200,
+    )
+    .await;
+    let read = share_response(
+        control("clipboard-read", &share_id, control_id, json!({})),
+        200,
+    )
+    .await;
+    assert_eq!(read["text"], "hello-clipboard");
+    share_response(control("stop", &share_id, control_id, json!({})), 200).await;
+    expect_node_stop(&mut stopped, control_id).await;
+
+    share_response(
+        post_share("control/cancel")
+            .bearer_auth(&owner)
+            .json(&json!({
+                "sessionId": share_id, "chatId": chat_id,
+                "viewerDeviceId": "viewer-web", "requestId": "cancelled"
+            })),
+        200,
+    )
+    .await;
+    share_response(start_grant(&share_id, "cancelled", &owner), 409).await;
+
+    for path in ["leave", "handoff", "start", "stop"] {
+        let grant = share_response(start_grant(&share_id, path, &owner), 200).await;
+        let control_id = grant["controlId"].as_str().unwrap();
+        let request = match path {
+            "start" => start_share(),
+            _ => post_share(path).bearer_auth(&owner).json(&json!({
+                "sessionId": share_id, "viewerDeviceId": "viewer-web",
+                "chatId": chat_id, "controlOwner": "agent"
+            })),
+        };
+        let changed = share_response(request, 200).await;
+        expect_node_stop(&mut stopped, control_id).await;
+        share_response(control("act", &share_id, control_id, click.clone()), 409).await;
+        match path {
+            "leave" => {
+                share_response(
+                    post_share("join")
+                        .bearer_auth(&owner)
+                        .json(&json!({ "sessionId": share_id, "viewerDeviceId": "viewer-web" })),
+                    200,
+                )
+                .await;
+            }
+            "handoff" => {
+                share_response(post_share("handoff").bearer_auth(&owner)
+                    .json(&json!({ "sessionId": share_id, "chatId": chat_id, "controlOwner": "user" })), 200).await;
+            }
+            "start" => {
+                let replacement = changed["session"]["id"].as_str().unwrap();
+                assert_ne!(replacement, share_id);
+                share_id = replacement.to_owned();
+                share_response(
+                    post_share("approve")
+                        .bearer_auth(&owner)
+                        .json(&json!({ "sessionId": share_id, "approved": true })),
+                    200,
+                )
+                .await;
+                share_response(
+                    post_share("join")
+                        .bearer_auth(&owner)
+                        .json(&json!({ "sessionId": share_id, "viewerDeviceId": "viewer-web" })),
+                    200,
+                )
+                .await;
+            }
+            _ => assert_eq!(changed["session"]["status"], "idle"),
+        }
+    }
+    let replacement = share_response(start_share(), 200).await;
+    let share_id = replacement["session"]["id"].as_str().unwrap();
+    share_response(
+        post_share("approve")
+            .bearer_auth(&owner)
+            .json(&json!({"sessionId": share_id, "approved": true})),
+        200,
+    )
+    .await;
+    share_response(
+        post_share("join")
+            .bearer_auth(&owner)
+            .json(&json!({"sessionId": share_id, "viewerDeviceId": "viewer-web"})),
+        200,
+    )
+    .await;
+    let grant = share_response(start_grant(share_id, "host-stop", &owner), 200).await;
+    let control_id = grant["controlId"].as_str().unwrap();
+    ws_send(
+        &mut owner_ws,
+        json!({"type": "subscribe", "deviceId": "win-desk"}),
+    )
+    .await;
+    ws_send(
+        &mut owner_ws,
+        json!({
+            "type": "screen-share:stop-request", "payload": {"sessionId": share_id}
+        }),
+    )
+    .await;
+    expect_node_stop(&mut stopped, control_id).await;
+    share_response(control("act", share_id, control_id, click.clone()), 409).await;
+
+    let replacement = share_response(start_share(), 200).await;
+    let share_id = replacement["session"]["id"].as_str().unwrap();
+    share_response(
+        post_share("approve")
+            .bearer_auth(&owner)
+            .json(&json!({"sessionId": share_id, "approved": true})),
+        200,
+    )
+    .await;
+    share_response(
+        post_share("join")
+            .bearer_auth(&owner)
+            .json(&json!({"sessionId": share_id, "viewerDeviceId": "viewer-web"})),
+        200,
+    )
+    .await;
+    let grant = share_response(start_grant(share_id, "disconnect", &owner), 200).await;
+    let disconnected = grant["controlId"].as_str().unwrap();
+    node_task.abort();
+    assert!(node_task.await.unwrap_err().is_cancelled());
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let frame = ws_read(&mut owner_ws).await;
+            if frame["type"] == "node.disconnected" && frame["payload"]["nodeId"] == "win-desk" {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("node disconnected");
+    let mut node_ws = ws_connect(&gateway.base, credential).await;
+    assert_eq!(
+        ws_read(&mut node_ws).await["payload"]["authenticated"],
+        true
+    );
+    ws_send(&mut node_ws, hello).await;
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let frame = ws_read(&mut owner_ws).await;
+            if frame["type"] == "node.updated" && frame["payload"]["id"] == "win-desk" {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("node reconnected");
+    let (_stopped, node_task) = spawn_node(node_ws);
+    share_response(control("act", share_id, disconnected, click), 409).await;
+    let grant = share_response(start_grant(share_id, "reconnected", &owner), 200).await;
+    assert_ne!(grant["controlId"], disconnected);
+    node_task.abort();
 }

@@ -6,22 +6,22 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 
 ```json
 {
-  "httpTotal": 474,
-  "native-tested": 422,
-  "missing": 28,
-  "mounted-fail-closed": 19,
-  "mounted-incomplete": 5,
-  "nativeRouteReferencePct": 89,
-  "nativeTested": 592,
-  "nativeTestedDenominator": 657,
-  "nativeTestedPct": 90.11,
+  "httpTotal": 470,
+  "native-tested": 436,
+  "missing": 20,
+  "mounted-fail-closed": 12,
+  "mounted-incomplete": 2,
+  "nativeRouteReferencePct": 92.8,
+  "nativeTested": 606,
+  "nativeTestedDenominator": 653,
+  "nativeTestedPct": 92.8,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
   "wsOutboundCandidates": 97,
   "wsWithoutDirectionalRustReference": 16,
   "clientPathCandidates": 271,
-  "clientOnlyRoutes": 4,
+  "clientOnlyRoutes": 0,
   "rustOnlyRoutes": 18,
   "clientRequestCalls": 408,
   "clientNonLiteralRequestCalls": 89,
@@ -29,9 +29,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 5,
   "httpRustStatus": {
-    "native-tested": 422,
+    "native-tested": 436,
     "native-untested": 0,
-    "missing": 52
+    "missing": 34
   },
   "wsRustStatus": {
     "native-tested": 141,
@@ -75,7 +75,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | DELETE | `/api/projects/:id` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/projects.ts |
 | DELETE | `/api/projects/:id/members/:userId` | native-tested | native-tested | `tests/binary_project_membership.rs::project_membership_is_owner_managed_and_revocable` | routes/projects.ts |
 | DELETE | `/api/projects/archived` | native-tested | native-tested | `tests/binary_project_repository_assignment.rs::permanent_archive_deletion_is_atomic_and_owner_scoped` | routes/projects.ts |
-| DELETE | `/api/provider-accounts/:id` | missing | mounted-fail-closed |  | routes/providers.ts |
+| DELETE | `/api/provider-accounts/:id` | native-tested | native-tested | `tests/binary_coverage_100_batch1.rs::provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary` | routes/providers.ts |
 | DELETE | `/api/reminders/:id` | native-tested | native-tested | `tests/binary_reminders.rs::engine_memories_are_listed_and_forgotten_through_the_binary` | routes/reminders.ts |
 | DELETE | `/api/repo-proposals/:id` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` | routes/repo-proposals.ts |
 | DELETE | `/api/repos/:id` | native-tested | native-tested | `tests/binary_repos.rs::repository_crud_and_strategy_are_owned_through_the_binary` | routes/repositories.ts |
@@ -343,8 +343,8 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/git/pr-checks` | native-tested | native-tested | `tests/binary_git_routes.rs::github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary` | routes/git.ts |
 | POST | `/api/git/pull` | native-tested | native-tested | `tests/binary_git_routes.rs::git_fetch_and_pull_require_destination_consent_through_the_binary` | routes/git.ts |
 | POST | `/api/git/remove-worktree` | native-tested | native-tested | `tests/binary_git_routes.rs::git_worktree_routes_create_and_remove_sibling_worktrees_through_the_binary` | routes/git.ts |
-| POST | `/api/git/run-commit-flow` | missing | missing |  | routes/git.ts |
-| POST | `/api/git/run-stacked-action` | missing | mounted-incomplete |  | routes/git.ts |
+| POST | `/api/git/run-commit-flow` | native-tested | native-tested | `tests/binary_coverage_100_batch1b.rs::git_stacked_action_commit_push_pr_commit_flow_and_thread_create_pr_through_the_binary` | routes/git.ts |
+| POST | `/api/git/run-stacked-action` | native-tested | native-tested | `tests/binary_coverage_100_batch1b.rs::git_stacked_action_commit_push_pr_commit_flow_and_thread_create_pr_through_the_binary` | routes/git.ts |
 | POST | `/api/git/stage` | native-tested | native-tested | `tests/binary_git_routes.rs::git_routes_operate_on_owned_repositories_through_the_binary`, `tests/binary_repos.rs::stage_option_like_filename_does_not_stage_other_files` | routes/git.ts |
 | POST | `/api/git/status` | native-tested | native-tested | `tests/binary_git_routes.rs::git_routes_operate_on_owned_repositories_through_the_binary` | routes/git.ts |
 | POST | `/api/git/sync` | native-tested | native-tested | `tests/binary_git_routes.rs::git_routes_operate_on_owned_repositories_through_the_binary` | routes/git.ts |
@@ -389,8 +389,8 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/plans/:id/start` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
 | POST | `/api/plans/:id/tasks/:taskId/start` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
 | POST | `/api/plugins/:id/disable` | native-tested | native-tested | `tests/binary_misc_routes.rs::plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary`, `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary` | routes/plugins.ts |
-| POST | `/api/plugins/:id/enable` | missing | mounted-incomplete |  | routes/plugins.ts |
-| POST | `/api/plugins/scan` | missing | mounted-incomplete |  | routes/plugins.ts |
+| POST | `/api/plugins/:id/enable` | native-tested | native-tested | `tests/binary_coverage_100_batch1b.rs::plugins_scan_and_enable_execute_pinned_plugin_code_and_enforce_collisions_through_the_binary` | routes/plugins.ts |
+| POST | `/api/plugins/scan` | native-tested | native-tested | `tests/binary_coverage_100_batch1b.rs::plugins_scan_and_enable_execute_pinned_plugin_code_and_enforce_collisions_through_the_binary` | routes/plugins.ts |
 | POST | `/api/preview/access` | native-tested | native-tested | `tests/binary_session_routes.rs::preview_lifecycle_and_dev_proxy_work_through_the_binary` | server.ts |
 | POST | `/api/preview/devtools` | missing | mounted-fail-closed |  | routes/browser-devtools.ts |
 | POST | `/api/preview/history` | missing | mounted-fail-closed |  | routes/preview.ts |
@@ -419,9 +419,9 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/projects/:id/restore` | native-tested | native-tested | `tests/binary_project_repository_assignment.rs::project_created_events_follow_commit_and_are_owner_scoped` | routes/projects.ts |
 | POST | `/api/projects/:id/sessions` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/projects.ts |
 | POST | `/api/projects/select` | native-tested | native-tested | `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/projects.ts |
-| POST | `/api/provider-accounts` | missing | mounted-fail-closed |  | routes/providers.ts |
-| POST | `/api/provider-accounts/:id/opencode-go` | missing | mounted-fail-closed |  | routes/providers.ts |
-| POST | `/api/provider-usage/codex/:accountId/reset-credit` | missing | missing |  | routes/providers.ts |
+| POST | `/api/provider-accounts` | native-tested | native-tested | `tests/binary_coverage_100_batch1.rs::provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary` | routes/providers.ts |
+| POST | `/api/provider-accounts/:id/opencode-go` | native-tested | native-tested | `tests/binary_coverage_100_batch1.rs::provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary` | routes/providers.ts |
+| POST | `/api/provider-usage/codex/:accountId/reset-credit` | native-tested | native-tested | `tests/binary_coverage_100_batch1.rs::provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary` | routes/providers.ts |
 | POST | `/api/provider-usage/ollama/api-key` | native-tested | native-tested | `tests/binary_providers_routes.rs::ollama_cloud_credentials_are_verified_before_saving_through_the_binary`, `tests/binary_providers_routes.rs::ollama_credentials_require_a_successful_cloud_check_through_the_binary`, `tests/binary_providers_routes.rs::provider_routes_through_the_binary` | routes/providers.ts |
 | POST | `/api/provider-usage/ollama/session` | native-tested | native-tested | `tests/binary_providers_routes.rs::ollama_cloud_credentials_are_verified_before_saving_through_the_binary`, `tests/binary_providers_routes.rs::ollama_credentials_require_a_successful_cloud_check_through_the_binary`, `tests/binary_providers_routes.rs::provider_routes_through_the_binary` | routes/providers.ts |
 | POST | `/api/providers/:id/auth/login` | native-tested | native-tested | `tests/binary_providers_routes.rs::acp_provider_login_and_logout_through_the_binary`, `tests/binary_providers_routes.rs::configured_acp_agent_managed_auth_status_through_the_binary` | routes/providers.ts |
@@ -437,19 +437,19 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/repos/:repoId/proposals` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` | routes/repo-proposals.ts |
 | POST | `/api/repos/:id/pull-requests/:number/comments` | native-tested | native-tested | `tests/binary_git_routes.rs::github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary` | routes/pull-requests.ts |
 | POST | `/api/repos/:id/pull-requests/:number/merge` | native-tested | native-tested | `tests/binary_git_routes.rs::github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary` | routes/pull-requests.ts |
-| POST | `/api/repos/:id/pull-requests/:number/resolve-conflicts` | missing | mounted-fail-closed |  | routes/pull-requests.ts |
+| POST | `/api/repos/:id/pull-requests/:number/resolve-conflicts` | native-tested | native-tested | `tests/binary_coverage_100_batch1.rs::pull_request_conflict_resolution_through_the_binary` | routes/pull-requests.ts |
 | POST | `/api/repos/:id/pull-requests/:number/reviews` | native-tested | native-tested | `tests/binary_git_routes.rs::github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary` | routes/pull-requests.ts |
 | POST | `/api/repos/:id/strategy/generate` | native-tested | native-tested | `tests/binary_repos.rs::repository_strategy_generation_supports_ollama_and_requires_a_configured_openai_key`, `tests/binary_repos.rs::repository_strategy_generation_uses_the_owners_model_and_scoped_context` | routes/repositories.ts |
 | POST | `/api/repos/:repoId/todos` | native-tested | native-tested | `tests/binary_misc_routes.rs::misc_routes_are_owned_through_the_binary` | routes/repo-proposals.ts |
 | POST | `/api/repos/:repoId/todos/generate` | native-tested | native-tested | `tests/binary_coverage_90.rs::plans_and_todos_generate_routes_work_through_the_binary` | routes/repo-proposals.ts |
 | POST | `/api/screen-share/approve` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`, `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary` | routes/screen-share.ts |
-| POST | `/api/screen-share/capture` | missing | mounted-fail-closed |  | routes/screen-share.ts |
-| POST | `/api/screen-share/control/:operation` | missing | missing |  | routes/screen-share.ts |
+| POST | `/api/screen-share/capture` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_capture_and_record_return_reference_placeholders` | routes/screen-share.ts |
+| POST | `/api/screen-share/control/:operation` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_control_through_the_binary` | routes/screen-share.ts |
 | POST | `/api/screen-share/devices/register` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`, `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary` | routes/screen-share.ts |
 | POST | `/api/screen-share/handoff` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`, `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary` | routes/screen-share.ts |
 | POST | `/api/screen-share/join` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`, `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary` | routes/screen-share.ts |
 | POST | `/api/screen-share/leave` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`, `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary` | routes/screen-share.ts |
-| POST | `/api/screen-share/record` | missing | mounted-fail-closed |  | routes/screen-share.ts |
+| POST | `/api/screen-share/record` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_capture_and_record_return_reference_placeholders` | routes/screen-share.ts |
 | POST | `/api/screen-share/start` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`, `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary` | routes/screen-share.ts |
 | POST | `/api/screen-share/stop` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`, `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary` | routes/screen-share.ts |
 | POST | `/api/screen-share/transfer-control` | native-tested | native-tested | `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`, `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary` | routes/screen-share.ts |
@@ -489,7 +489,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/terminals/:id/write` | native-tested | native-tested | `tests/binary_terminals_routes.rs::terminal_routes_through_the_binary` | routes/terminals.ts |
 | POST | `/api/threads` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | POST | `/api/threads/:id/approve` | native-tested | native-tested | `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary` | routes/threads.ts |
-| POST | `/api/threads/:id/create-pr` | missing | missing |  | routes/threads.ts |
+| POST | `/api/threads/:id/create-pr` | native-tested | native-tested | `tests/binary_coverage_100_batch1b.rs::git_stacked_action_commit_push_pr_commit_flow_and_thread_create_pr_through_the_binary` | routes/threads.ts |
 | POST | `/api/threads/:id/interrupt` | native-tested | native-tested | `tests/binary_thread_turns.rs::thread_stop_and_interrupt_match_the_node_contract_through_the_binary` | routes/threads.ts |
 | POST | `/api/threads/:id/resume` | native-tested | native-tested | `tests/binary_thread_routes.rs::halt_interrupts_running_acp_thread_through_binary` | routes/threads.ts |
 | POST | `/api/threads/:id/send` | native-tested | native-tested | `tests/binary_thread_turns.rs::thread_turn_waits_for_consent_and_completes_through_the_binary` | routes/threads.ts |
@@ -498,7 +498,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/threads/:id/stop` | native-tested | native-tested | `tests/binary_thread_turns.rs::thread_stop_and_interrupt_match_the_node_contract_through_the_binary` | routes/threads.ts |
 | POST | `/api/tools/execute` | native-tested | native-tested | `tests/binary_tool_policy.rs::direct_execution_tracks_live_disabled_tool_settings` | routes/terminals.ts |
 | POST | `/api/trust/levels/:actionType/reset` | native-tested | native-tested | `tests/binary_move_trust.rs::session_move_trust_and_project_search_through_the_binary` | routes/trust.ts |
-| POST | `/api/update/apply` | missing | mounted-fail-closed |  | routes/update.ts |
+| POST | `/api/update/apply` | native-tested | native-tested | `tests/binary_coverage_100_batch1.rs::gateway_update_apply_stages_validates_and_hands_off_to_systemd_through_the_binary` | routes/update.ts |
 | POST | `/api/update/nodes/:nodeId/apply` | native-tested | native-tested | `tests/binary_ws_messages.rs::node_update_apply_checks_authority_and_correlates_replies_through_the_binary` | routes/update.ts |
 | POST | `/api/user-questions/requests/:id/cancel` | native-tested | native-tested | `tests/user_question_requests.rs::pending_questions_are_answered_and_cancelled_by_their_owner_only` | routes/user-questions.ts |
 | POST | `/api/user-questions/requests/:id/submit` | native-tested | native-tested | `tests/user_question_requests.rs::pending_questions_are_answered_and_cancelled_by_their_owner_only` | routes/user-questions.ts |
@@ -520,10 +520,6 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | PUT | `/api/persona-agents/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | PUT | `/api/repos/:id/strategy` | native-tested | native-tested | `tests/binary_repos.rs::repository_crud_and_strategy_are_owned_through_the_binary` | routes/repositories.ts |
 | PUT | `/api/sessions/:sessionId/loop/checks` | native-tested | native-tested | `tests/binary_session_routes.rs::session_loop_checks_plan_and_retry_tool_work_through_the_binary` | routes/chat.ts |
-| ANY | `/api/dev-file` | missing | missing |  |  |
-| ANY | `/api/dev-proxy` | missing | missing |  |  |
-| ANY | `/api/meeting-recordings` | missing | missing |  |  |
-| ANY | `/api/security/findings` | missing | missing |  |  |
 
 ## Background services (reviewed)
 
@@ -593,7 +589,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 
 ## Client path candidates (heuristic)
 
-Lexical `/api/` references from web, desktop, CLI and API-client source may include comments, partial expressions and non-requests. Shapes are normalized (glued query suffixes and trailing punctuation dropped). A shape that matches a Node route references it; any other shape has its own row in the HTTP table with an empty Node source. A matching path does not identify a method or establish parity. Dynamic constructions that are not literal may still be omitted.
+Lexical `/api/` references from web, desktop, CLI and API-client source may include comments, partial expressions and non-requests. Shapes are normalized (glued query suffixes and trailing punctuation dropped). A shape that matches a Node route references it. Reviewed URL prefixes used to build or recognize subpaths appear here only. Other unmatched candidates have a row in the HTTP table with an empty Node source. A matching path does not identify a method or establish parity. Dynamic constructions that are not literal may still be omitted.
 
 - `/api/{}/{}/runtime` — ALL /api/dev-proxy/:port/*, DELETE /api/assistants/profiles/:id, DELETE /api/calendar/accounts/:id, DELETE /api/email/accounts/:id, DELETE /api/meeting-recordings/jobs/:id, DELETE /api/mobile/push-devices/:deviceId, DELETE /api/preview/devtools/:grantId, DELETE /api/security/checks/:id, DELETE /api/store/skills/:slug, GET /api/assistants/profiles/:id, GET /api/consent/pending/:sessionId, GET /api/dev-file/:encodedPath/*, GET /api/email/connect/:provider, GET /api/email/messages/:id, GET /api/maintenance/runs/:id, GET /api/preview/inspect/:sessionId, GET /api/preview/logs/:sessionId, GET /api/preview/screenshot/:sessionId, GET /api/preview/session/:sessionId, GET /api/screen-share/chat/:chatId, GET /api/security/assessments/:id, GET /api/security/checks/:id, GET /api/sessions/:sessionId/runtime, GET /api/store/skills/:slug, GET /api/threads/:id/runtime, GET /api/trust/levels/:actionType, GET /api/voice/state/:sessionId, PATCH /api/assistants/profiles/:id, PATCH /api/email/accounts/:id, PATCH /api/voice/state/:sessionId, POST /api/email/config/:provider, POST /api/screen-share/control/:operation, PUT /api/mobile/routines/:kind — apps/web/src/lib/agents-api.ts
 - `/api/{}/{}/state` — ALL /api/dev-proxy/:port/*, DELETE /api/assistants/profiles/:id, DELETE /api/calendar/accounts/:id, DELETE /api/email/accounts/:id, DELETE /api/meeting-recordings/jobs/:id, DELETE /api/mobile/push-devices/:deviceId, DELETE /api/preview/devtools/:grantId, DELETE /api/security/checks/:id, DELETE /api/store/skills/:slug, GET /api/assistants/profiles/:id, GET /api/consent/pending/:sessionId, GET /api/dev-file/:encodedPath/*, GET /api/email/connect/:provider, GET /api/email/messages/:id, GET /api/maintenance/runs/:id, GET /api/preview/inspect/:sessionId, GET /api/preview/logs/:sessionId, GET /api/preview/screenshot/:sessionId, GET /api/preview/session/:sessionId, GET /api/projects/:id/state, GET /api/screen-share/chat/:chatId, GET /api/security/assessments/:id, GET /api/security/checks/:id, GET /api/sessions/:id/state, GET /api/store/skills/:slug, GET /api/trust/levels/:actionType, GET /api/voice/state/:sessionId, PATCH /api/assistants/profiles/:id, PATCH /api/email/accounts/:id, PATCH /api/projects/:id/state, PATCH /api/sessions/:id/state, PATCH /api/voice/state/:sessionId, POST /api/email/config/:provider, POST /api/screen-share/control/:operation, PUT /api/mobile/routines/:kind — apps/web/src/hooks/useBackendState.ts, apps/web/src/lib/state-batch.ts
@@ -642,9 +638,9 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/consent/pending/{}` — GET /api/consent/pending/:sessionId, POST /api/consent/:id/approve, POST /api/consent/:id/approve-all, POST /api/consent/:id/reject — apps/web/src/components/consent/action-card.tsx
 - `/api/consent/pending/{}/approve-all` — DELETE /api/consent/pending/:sessionId/approve-all, GET /api/consent/pending/:sessionId/approve-all, POST /api/consent/pending/:sessionId/approve-all — apps/web/src/App.tsx
 - `/api/consent/policy` — GET /api/consent/:id, GET /api/consent/policy — apps/web/src/components/consent/action-card.tsx
-- `/api/dev-file` — client-only row (see HTTP table) — apps/web/src/lib/version-watchdog.ts
+- `/api/dev-file` — reviewed URL prefix — apps/web/src/lib/version-watchdog.ts
 - `/api/dev-file/{}` — GET /api/dev-file/:encodedPath — apps/web/src/components/chat/dev-preview-panel.tsx
-- `/api/dev-proxy` — client-only row (see HTTP table) — apps/web/src/lib/chat-image-url.ts, apps/web/src/lib/version-watchdog.ts
+- `/api/dev-proxy` — reviewed URL prefix — apps/web/src/lib/chat-image-url.ts, apps/web/src/lib/version-watchdog.ts
 - `/api/dev-proxy/{}` — ALL /api/dev-proxy/:port — apps/web/src/components/chat/dev-preview-panel.tsx
 - `/api/email/accounts` — GET /api/email/accounts, POST /api/email/accounts — apps/web/src/lib/email-api.ts
 - `/api/email/accounts/{}` — DELETE /api/email/accounts/:id, PATCH /api/email/accounts/:id — apps/web/src/lib/email-api.ts
@@ -672,7 +668,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/jobs/{}/runs/{}` — GET /api/jobs/:id/runs/:runId — apps/web/src/lib/jobs-api.ts
 - `/api/jobs/{}/trigger` — POST /api/jobs/:id/trigger — apps/web/src/lib/jobs-api.ts
 - `/api/jobs/providers/available` — GET /api/jobs/providers/available — apps/web/src/lib/jobs-api.ts
-- `/api/meeting-recordings` — client-only row (see HTTP table) — packages/api-client/src/meeting-recordings.ts
+- `/api/meeting-recordings` — reviewed URL prefix — packages/api-client/src/meeting-recordings.ts
 - `/api/messenger` — DELETE /api/messenger, GET /api/messenger, POST /api/messenger — apps/web/src/lib/messenger/gateway-store.ts
 - `/api/messenger/bridge-accounts/teams` — DELETE /api/messenger/bridge-accounts/teams — apps/web/src/components/messenger/teams-connection-card.tsx
 - `/api/messenger/bridge-reauth/teams` — DELETE /api/messenger/bridge-reauth/teams, GET /api/messenger/bridge-reauth/teams, POST /api/messenger/bridge-reauth/teams — apps/web/src/components/messenger/teams-connection-card.tsx
@@ -799,7 +795,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/security/checks` — POST /api/security/checks — packages/api-client/src/client.ts
 - `/api/security/comparisons` — POST /api/security/comparisons — packages/api-client/src/client.ts
 - `/api/security/engines` — GET /api/security/engines — packages/api-client/src/client.ts
-- `/api/security/findings` — client-only row (see HTTP table) — packages/api-client/src/client.ts
+- `/api/security/findings` — reviewed URL prefix — packages/api-client/src/client.ts
 - `/api/security/monitors` — POST /api/security/monitors — packages/api-client/src/client.ts
 - `/api/security/scopes` — POST /api/security/scopes — apps/web/src/components/network/service-checks.tsx, packages/api-client/src/client.ts
 - `/api/security/workbench` — GET /api/security/workbench — packages/api-client/src/client.ts

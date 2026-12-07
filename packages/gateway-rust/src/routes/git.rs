@@ -40,7 +40,7 @@ use serde_json::{Map, Value, json};
 use super::auth::{self, AuthState};
 
 /// Handlers that exist in the TypeScript module but are not ported yet.
-pub const DEFERRED: [&str; 1] = ["run-commit-flow"];
+pub const DEFERRED: [&str; 0] = [];
 
 #[derive(Clone)]
 pub struct GitRoutes {
@@ -115,6 +115,7 @@ impl GitRoutes {
                 "/api/git/run-stacked-action",
                 post(run_stacked_action_route),
             )
+            .route("/api/git/run-commit-flow", post(run_commit_flow_route))
             .route("/api/git/identity", post(identity))
             .route("/api/git/checkout", post(checkout))
             .route("/api/git/create-branch", post(create_branch))
@@ -439,13 +440,76 @@ pub(crate) fn pull_request_port(
         MergeMethod, PullRequestOperation, PullRequestRequest, ReviewEvent,
     };
     use crate::runtime::git_network::{
-        PR_COMMENT_OPERATION, PR_EDIT_OPERATION, PR_MERGE_OPERATION, PR_READ_OPERATION,
-        PR_REVIEW_OPERATION,
+        PR_COMMENT_OPERATION, PR_CONFLICT_OPERATION, PR_EDIT_OPERATION, PR_MERGE_OPERATION,
+        PR_READ_OPERATION, PR_REVIEW_OPERATION,
     };
     use crate::services::github_pull_requests::{
-        self as forge, GitHubPullRequestService, ListState,
+        self as forge, ConflictEffect, ConflictEffectKind, ConflictError, ConflictWorkspaceLease,
+        GitHubPullRequestService, ListState,
     };
-    use std::sync::Arc;
+    use std::{
+        path::{Path, PathBuf},
+        sync::Arc,
+    };
+
+    struct DisposableConflictLease {
+        owner: String,
+        root: PathBuf,
+    }
+    impl DisposableConflictLease {
+        fn create(base_root: &Path, owner: String) -> Result<Self, String> {
+            let parent = base_root.join("conflict-workspaces");
+            std::fs::create_dir_all(&parent).map_err(|e| e.to_string())?;
+            let root = parent.join(crate::db::identifiers::uuidv7().to_string());
+            std::fs::create_dir(&root).map_err(|e| e.to_string())?;
+            Ok(Self { owner, root })
+        }
+    }
+    impl Drop for DisposableConflictLease {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+    impl ConflictWorkspaceLease for DisposableConflictLease {
+        fn owner(&self) -> &str {
+            &self.owner
+        }
+        fn root(&self) -> &Path {
+            &self.root
+        }
+        fn approve<'a>(
+            &'a mut self,
+            effect: ConflictEffect,
+            cancel: crate::execution::process_runner::ProcessCancellation,
+        ) -> futures_util::future::BoxFuture<'a, crate::services::git_forge::ForgeResult<()>>
+        {
+            Box::pin(async move {
+                use crate::services::git_forge::ForgeError;
+                if cancel.is_cancelled() {
+                    return Err(ForgeError::Cancelled);
+                }
+                if effect.owner != self.owner || effect.root != self.root {
+                    return Err(ForgeError::Denied);
+                }
+                if matches!(
+                    effect.kind,
+                    ConflictEffectKind::Fetch | ConflictEffectKind::Push
+                ) {
+                    let ok = effect
+                        .destination
+                        .as_deref()
+                        .and_then(|url| url::Url::parse(url).ok())
+                        .is_some_and(|url| {
+                            url.scheme() == "https" && url.host_str() == Some("github.com")
+                        });
+                    if !ok {
+                        return Err(ForgeError::Denied);
+                    }
+                }
+                Ok(())
+            })
+        }
+    }
 
     Arc::new(move |request: PullRequestRequest, cancel| {
         let state = state.clone();
@@ -475,9 +539,7 @@ pub(crate) fn pull_request_port(
                     PR_EDIT_OPERATION
                 }
                 PullRequestOperation::Merge { .. } => PR_MERGE_OPERATION,
-                PullRequestOperation::ResolveConflicts { .. } => {
-                    return Err("Pull request operation is unavailable".into());
-                }
+                PullRequestOperation::ResolveConflicts { .. } => PR_CONFLICT_OPERATION,
             };
             execution::pull_request_scope(
                 &state,
@@ -495,10 +557,13 @@ pub(crate) fn pull_request_port(
                         } else {
                             "Connect GitHub before changing pull requests"
                         })?;
-                    let service = GitHubPullRequestService::new(
+                    let forge_session = if scope == PR_CONFLICT_OPERATION {
+                        execution::forge_conflict_session(target, token)
+                    } else {
                         execution::forge_auth_session(target, token)
-                            .map_err(|error| error.to_string())?,
-                    );
+                    }
+                    .map_err(|error| error.to_string())?;
+                    let service = GitHubPullRequestService::new(forge_session);
                     state
                         .authorize_network(scope, vec![repository_target])
                         .await
@@ -568,8 +633,55 @@ pub(crate) fn pull_request_port(
                                 .await
                                 .map(|()| Value::Null)
                         }
-                        PullRequestOperation::ResolveConflicts { .. } => {
-                            return Err("Pull request operation is unavailable".into());
+                        PullRequestOperation::ResolveConflicts { number, resolution } => {
+                            let (_, session_root, _, _) = service
+                                .session()
+                                .conflict_context()
+                                .map_err(|e| e.to_string())?;
+                            let mut lease =
+                                DisposableConflictLease::create(session_root, owner.clone())?;
+                            let choices = resolution.map(|map| {
+                                map.into_iter()
+                                    .map(|(path, side)| {
+                                        let mapped = match side {
+                                            crate::routes::pull_requests::ConflictSide::Ours => {
+                                                forge::ConflictSide::Ours
+                                            }
+                                            crate::routes::pull_requests::ConflictSide::Theirs => {
+                                                forge::ConflictSide::Theirs
+                                            }
+                                        };
+                                        (path, mapped)
+                                    })
+                                    .collect()
+                            });
+                            return service
+                                .resolve_conflicts(number, &mut lease, choices.as_ref(), cancel)
+                                .await
+                                .map(forge::ConflictOutcome::into_json)
+                                .map_err(|error| match error {
+                                    ConflictError::Forge(inner) => inner.to_string(),
+                                    ConflictError::NotOpen => {
+                                        "Pull request is not open for conflict resolution".into()
+                                    }
+                                    ConflictError::UnsupportedWorkspace => {
+                                        "Conflict resolution workspace is unavailable".into()
+                                    }
+                                    ConflictError::SnapshotChanged => {
+                                        "Pull request branches changed during conflict resolution"
+                                            .into()
+                                    }
+                                    ConflictError::InvalidStages => {
+                                        "Pull request conflict stages could not be read".into()
+                                    }
+                                    ConflictError::InvalidChoices => {
+                                        "Conflict resolution must select every conflicted file"
+                                            .into()
+                                    }
+                                    ConflictError::PushUncertain => {
+                                        "Conflict resolution push outcome is uncertain".into()
+                                    }
+                                });
                         }
                     };
                     result.map_err(|error| error.to_string())
@@ -1701,7 +1813,7 @@ fn run_stacked_action(
     feature_branch: bool,
     base_branch: Option<&str>,
 ) -> Result<Value, String> {
-    let pushing = action == "commit_push";
+    let pushing = action == "commit_push" || action == "commit_push_pr";
     let mut branch_result = json!({ "status": "skipped_not_requested" });
     let mut commit_result = json!({ "status": "skipped_no_changes" });
     let mut push_result = json!({ "status": "skipped_not_requested" });
@@ -1806,28 +1918,51 @@ fn run_stacked_action(
         }
 
         if let Some(upstream) = upstream {
-            push_result = match git_exec(cwd, &["push", "--no-verify", "--force-with-lease"]) {
-                Ok(_) => {
-                    json!({ "status": "pushed", "branch": branch, "upstreamBranch": upstream })
-                }
-                Err(error) => {
-                    json!({ "status": "failed", "branch": branch, "upstreamBranch": upstream, "error": error })
-                }
+            let remote = upstream
+                .split('/')
+                .next()
+                .filter(|r| !r.is_empty())
+                .map(str::to_string)
+                .or_else(|| preferred_remote(cwd, Some(branch)));
+            push_result = match remote {
+                Some(remote) => match git_exec(
+                    cwd,
+                    &["push", "--no-verify", "--force-with-lease", &remote, branch],
+                ) {
+                    Ok(_) => {
+                        json!({ "status": "pushed", "branch": branch, "upstreamBranch": upstream })
+                    }
+                    Err(error) => {
+                        json!({ "status": "failed", "branch": branch, "upstreamBranch": upstream, "error": error })
+                    }
+                },
+                None => json!({ "status": "skipped_no_remote", "branch": branch }),
             };
         } else {
             match preferred_remote(cwd, Some(branch)) {
                 None => push_result = json!({ "status": "skipped_no_remote", "branch": branch }),
                 Some(remote) => {
-                    git_exec(
+                    match git_exec(
                         cwd,
                         &["push", "--no-verify", "--set-upstream", &remote, branch],
-                    )?;
-                    push_result = json!({
-                        "status": "pushed",
-                        "branch": branch,
-                        "upstreamBranch": format!("{remote}/{branch}"),
-                        "setUpstream": true,
-                    });
+                    ) {
+                        Ok(_) => {
+                            push_result = json!({
+                                "status": "pushed",
+                                "branch": branch,
+                                "upstreamBranch": format!("{remote}/{branch}"),
+                                "setUpstream": true,
+                            });
+                        }
+                        Err(error) => {
+                            push_result = json!({
+                                "status": "failed",
+                                "branch": branch,
+                                "upstreamBranch": format!("{remote}/{branch}"),
+                                "error": error,
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -1855,15 +1990,298 @@ fn run_stacked_action(
     }))
 }
 
+fn bump_patch_semver(version: &str) -> Option<String> {
+    let trimmed = version.trim();
+    let mut parts = trimmed.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next()?.parse::<u64>().ok()?;
+    let patch_part = parts.next()?;
+    let patch = patch_part.parse::<u64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(format!("{major}.{minor}.{}", patch + 1))
+}
+
+fn bump_project_package_versions(cwd: &str) -> Result<Value, String> {
+    let root = std::path::Path::new(cwd);
+    let pkg_path = root.join("package.json");
+    let raw = std::fs::read_to_string(&pkg_path)
+        .map_err(|_| "package.json not found in project root".to_owned())?;
+    let mut manifest: Value =
+        serde_json::from_str(&raw).map_err(|e| format!("Invalid package.json: {e}"))?;
+    let prev = manifest
+        .get("version")
+        .and_then(Value::as_str)
+        .ok_or("package.json is missing a version field")?
+        .to_owned();
+    let next = bump_patch_semver(&prev)
+        .ok_or_else(|| format!("Unsupported package.json version: {prev}"))?;
+    if let Some(obj) = manifest.as_object_mut() {
+        obj.insert("version".into(), Value::String(next.clone()));
+    }
+    let formatted = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())? + "\n";
+    std::fs::write(&pkg_path, formatted).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "previousVersion": prev,
+        "nextVersion": next,
+        "updatedFiles": ["package.json"],
+    }))
+}
+
+fn is_non_fast_forward_push_error(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    lower.contains("non-fast-forward")
+        || lower.contains("fetch first")
+        || lower.contains("rejected")
+        || lower.contains("stale info")
+}
+
+async fn finish_stacked_pr(
+    state: &GitRoutes,
+    owner: &str,
+    cwd: &str,
+    mut payload: Value,
+    commit_message: Option<&str>,
+    base_branch: Option<&str>,
+) -> Result<Value, (u16, String)> {
+    use crate::execution::process_runner::ProcessCancellation;
+    if payload["push"]["status"] == "failed" {
+        return Ok(payload);
+    }
+    let cwd_owned = cwd.to_owned();
+    let base_owned = base_branch.map(str::to_owned);
+    let info = git_task(move || {
+        let branch = current_branch(&cwd_owned);
+        let remote = preferred_remote(&cwd_owned, branch.as_deref());
+        let url = remote.as_deref().and_then(|r| remote_url(&cwd_owned, r));
+        let resolved_base = base_owned
+            .as_deref()
+            .map(str::trim)
+            .filter(|b| !b.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                ["main", "master"]
+                    .into_iter()
+                    .find(|name| {
+                        git_exec(
+                            &cwd_owned,
+                            &["rev-parse", "--verify", &format!("refs/heads/{name}")],
+                        )
+                        .is_ok()
+                    })
+                    .unwrap_or("main")
+                    .to_owned()
+            });
+        Ok(json!({
+            "branch": branch,
+            "remoteUrl": url,
+            "baseBranch": resolved_base,
+        }))
+    })
+    .await
+    .map_err(|_| (500, "Failed to inspect branch for pull request".to_owned()))?;
+
+    let Some(branch) = info["branch"].as_str().map(str::to_owned) else {
+        return Ok(payload);
+    };
+    let resolved_base = info["baseBranch"].as_str().unwrap_or("main").to_owned();
+    let Some(target) = info["remoteUrl"].as_str().and_then(github_auth_repository) else {
+        return Ok(payload);
+    };
+    let token = stored_github_token(state, owner)
+        .await
+        .map_err(|_| (500, "Secret storage failed".to_owned()))?
+        .ok_or_else(|| {
+            (
+                401,
+                "Connect GitHub before creating pull requests".to_owned(),
+            )
+        })?;
+    let repo_target = target.target();
+    let session = execution::forge_auth_session(target, token).map_err(|e| (502, e.to_string()))?;
+
+    state
+        .authorize_network(
+            crate::runtime::git_network::FORGE_OPERATION,
+            vec![repo_target.clone()],
+        )
+        .await
+        .map_err(|_| (403, "GitHub network access was not approved".to_owned()))?;
+
+    let cancel = ProcessCancellation::default();
+    let list_args = vec![
+        "pr".into(),
+        "list".into(),
+        "--repo".into(),
+        repo_target.clone(),
+        "--head".into(),
+        branch.clone(),
+        "--state".into(),
+        "all".into(),
+        "--limit".into(),
+        "100".into(),
+        "--json".into(),
+        "number,url,title,state,baseRefName,headRefName".into(),
+    ];
+    if let Ok(existing_list) = session
+        .gh_json("pr-list-for-stacked", list_args, cancel.clone())
+        .await
+        && let Some(open_pr) = existing_list.as_array().and_then(|rows| {
+            rows.iter().find(|pr| {
+                pr["state"]
+                    .as_str()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("OPEN"))
+            })
+        })
+    {
+        payload["pr"] = json!({
+            "status": "opened_existing",
+            "url": open_pr["url"].as_str().unwrap_or(""),
+            "number": open_pr["number"].as_u64(),
+            "baseBranch": open_pr["baseRefName"].as_str().unwrap_or(&resolved_base),
+            "headBranch": open_pr["headRefName"].as_str().unwrap_or(&branch),
+            "title": open_pr["title"].as_str().unwrap_or(""),
+        });
+        return Ok(payload);
+    }
+
+    state
+        .authorize_network(
+            crate::runtime::git_network::PR_CREATE_OPERATION,
+            vec![repo_target.clone()],
+        )
+        .await
+        .map_err(|_| {
+            (
+                403,
+                "GitHub pull request creation was not approved".to_owned(),
+            )
+        })?;
+
+    let pr_title = payload["commit"]["subject"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| commit_message.map(str::trim).filter(|s| !s.is_empty()))
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("Changes from {branch}"));
+    let pr_body = format!("Automated pull request for branch `{branch}`.");
+    let create_args = vec![
+        "pr".into(),
+        "create".into(),
+        "--repo".into(),
+        repo_target,
+        "--base".into(),
+        resolved_base.clone(),
+        "--head".into(),
+        branch.clone(),
+        format!("--title={pr_title}"),
+        "--body-file".into(),
+        "-".into(),
+    ];
+    let created_out = session
+        .gh("create-pr", create_args, Some(pr_body), 1024 * 1024, cancel)
+        .await
+        .map_err(|e| (502, e.to_string()))?;
+    let pr_url = created_out
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| line.starts_with("https://"))
+        .unwrap_or(created_out.trim())
+        .to_owned();
+    let pr_number = pr_url
+        .rsplit('/')
+        .next()
+        .and_then(|seg| seg.parse::<u64>().ok());
+    payload["pr"] = json!({
+        "status": "created",
+        "url": pr_url,
+        "number": pr_number,
+        "baseBranch": resolved_base,
+        "headBranch": branch,
+        "title": pr_title,
+    });
+    Ok(payload)
+}
+
+impl GitRoutes {
+    /// Execute a full `commit_push_pr` stacked action inside an authorized project-root scope,
+    /// used by `POST /api/threads/:id/create-pr`.
+    pub async fn execute_stacked_pr(
+        &self,
+        owner: &str,
+        cwd: &str,
+        commit_message: Option<String>,
+        base_branch: Option<String>,
+        expected_branch: Option<String>,
+    ) -> Result<Value, (u16, String)> {
+        let state = self.clone();
+        let owner_owned = owner.to_owned();
+        let cwd_owned = cwd.to_owned();
+        execution::cwd_scope(self, owner, cwd, "thread-create-pr", async move {
+            let cwd_for_branch = cwd_owned.clone();
+            let expected = expected_branch.clone();
+            let remote = git_task(move || {
+                if let Some(target_branch) = expected.as_deref().filter(|b| !b.is_empty()) {
+                    let cur = current_branch(&cwd_for_branch);
+                    if cur.as_deref() != Some(target_branch)
+                        && git_exec(&cwd_for_branch, &["checkout", target_branch]).is_err()
+                    {
+                        let _ = git_exec(&cwd_for_branch, &["checkout", "-b", target_branch]);
+                    }
+                }
+                let branch = current_branch(&cwd_for_branch);
+                Ok(json!({ "remote": preferred_remote(&cwd_for_branch, branch.as_deref()) }))
+            })
+            .await
+            .map_err(|_| (500, "Failed to inspect git repository".to_owned()))?;
+            if let Some(remote_name) = remote["remote"].as_str().map(str::to_owned) {
+                state
+                    .authorize_network("fetch", vec![remote_name.clone()])
+                    .await
+                    .map_err(|_| (403, "Git fetch network access was not approved".to_owned()))?;
+                state
+                    .authorize_network("push", vec![remote_name])
+                    .await
+                    .map_err(|_| (403, "Git push network access was not approved".to_owned()))?;
+            }
+            let cwd_task = cwd_owned.clone();
+            let msg_task = commit_message.clone();
+            let base_task = base_branch.clone();
+            let stacked = git_task(move || {
+                run_stacked_action(
+                    &cwd_task,
+                    "commit_push_pr",
+                    msg_task.as_deref(),
+                    false,
+                    base_task.as_deref(),
+                )
+            })
+            .await
+            .map_err(|_| (500, "Stacked git action failed".to_owned()))?;
+            finish_stacked_pr(
+                &state,
+                &owner_owned,
+                &cwd_owned,
+                stacked,
+                commit_message.as_deref(),
+                base_branch.as_deref(),
+            )
+            .await
+        })
+        .await
+    }
+}
+
 /// `POST /api/git/run-stacked-action` (git.ts:429)
-///
-/// `commit_push_pr` needs the forge/`gh` integration and answers 501 until it
-/// is ported; `run-commit-flow` stays deferred for the same network reasons.
 async fn run_stacked_action_route(State(state): State<GitRoutes>, request: Request) -> Response {
     let headers = request.headers().clone();
-    if let Err(response) = auth::require_user(&state.auth, &headers).await {
-        return *response;
-    }
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(response) => return *response,
+    };
     let body = match json_body(request).await {
         Ok(body) => body,
         Err(response) => return *response,
@@ -1880,26 +2298,196 @@ async fn run_stacked_action_route(State(state): State<GitRoutes>, request: Reque
     if !["commit", "commit_push", "commit_push_pr"].contains(&action.as_str()) {
         return error_response(400, &format!("Invalid action: {action}"));
     }
-    if action == "commit_push_pr" {
-        return error_response(
-            501,
-            "commit_push_pr is not available in the Rust gateway yet",
-        );
-    }
     let message = string_field(&body, "commitMessage");
     let feature_branch = body.get("featureBranch").and_then(Value::as_bool) == Some(true);
     let base_branch = string_field(&body, "baseBranch");
 
+    if action == "commit_push" || action == "commit_push_pr" {
+        let cwd_probe = cwd.clone();
+        if let Ok(info) = git_task(move || {
+            let branch = current_branch(&cwd_probe);
+            Ok(json!({ "remote": preferred_remote(&cwd_probe, branch.as_deref()) }))
+        })
+        .await
+            && let Some(remote_name) = info["remote"].as_str().map(str::to_owned)
+        {
+            if let Err(response) = state
+                .authorize_network("fetch", vec![remote_name.clone()])
+                .await
+            {
+                return response;
+            }
+            if let Err(response) = state.authorize_network("push", vec![remote_name]).await {
+                return response;
+            }
+        }
+    }
+
+    let cwd_task = cwd.clone();
+    let action_task = action.clone();
+    let msg_task = message.clone();
+    let base_task = base_branch.clone();
     let result = git_task(move || {
         run_stacked_action(
-            &cwd,
-            &action,
-            message.as_deref(),
+            &cwd_task,
+            &action_task,
+            msg_task.as_deref(),
             feature_branch,
-            base_branch.as_deref(),
+            base_task.as_deref(),
         )
     })
     .await;
+    let payload = match result {
+        Ok(payload) => payload,
+        Err(response) => return *response,
+    };
+    if action == "commit_push_pr" {
+        match finish_stacked_pr(
+            &state,
+            &user.id,
+            &cwd,
+            payload,
+            message.as_deref(),
+            base_branch.as_deref(),
+        )
+        .await
+        {
+            Ok(completed) => ok_json(completed),
+            Err((status, message)) => error_response(status, &message),
+        }
+    } else {
+        ok_json(payload)
+    }
+}
+
+/// `POST /api/git/run-commit-flow` (git.ts:474)
+async fn run_commit_flow_route(State(state): State<GitRoutes>, request: Request) -> Response {
+    let headers = request.headers().clone();
+    if let Err(response) = auth::require_user(&state.auth, &headers).await {
+        return *response;
+    }
+    let body = match json_body(request).await {
+        Ok(body) => body,
+        Err(response) => return *response,
+    };
+    let cwd = match require_cwd(&body) {
+        Ok(cwd) => cwd,
+        Err(response) => return *response,
+    };
+
+    let cwd_probe = cwd.clone();
+    let pre = match git_task(move || {
+        let branch = current_branch(&cwd_probe);
+        let upstream = branch
+            .as_deref()
+            .and_then(|b| branch_upstream(&cwd_probe, b));
+        let behind = upstream
+            .as_deref()
+            .and_then(|up| {
+                git_exec(&cwd_probe, &["rev-list", "--count", &format!("HEAD..{up}")]).ok()
+            })
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        let remote = upstream
+            .as_deref()
+            .and_then(|up| up.split('/').next().map(str::to_owned))
+            .or_else(|| preferred_remote(&cwd_probe, branch.as_deref()));
+        Ok(json!({
+            "branch": branch,
+            "upstream": upstream,
+            "behind": behind,
+            "remote": remote,
+        }))
+    })
+    .await
+    {
+        Ok(pre) => pre,
+        Err(response) => return *response,
+    };
+
+    if let Some(remote_name) = pre["remote"].as_str().map(str::to_owned) {
+        if let Err(response) = state
+            .authorize_network("fetch", vec![remote_name.clone()])
+            .await
+        {
+            return response;
+        }
+        if let Err(response) = state.authorize_network("push", vec![remote_name]).await {
+            return response;
+        }
+    }
+
+    let result = git_task(move || {
+        let branch = pre["branch"].as_str().map(str::to_owned);
+        let upstream = pre["upstream"].as_str().map(str::to_owned);
+        let behind = pre["behind"].as_u64().unwrap_or(0);
+        let remote = pre["remote"].as_str().map(str::to_owned);
+
+        let sync = if let (Some(branch_name), Some(up)) = (branch.as_deref(), upstream.as_deref()) {
+            if behind > 0 {
+                let remote_name = remote.as_deref().unwrap_or("origin");
+                git_exec(
+                    &cwd,
+                    &["pull", "--rebase", "--autostash", remote_name, branch_name],
+                )
+                .map_err(|e| {
+                    format!("Pull before push failed. Resolve the rebase conflict and retry. {e}")
+                })?;
+                json!({ "status": "pulled", "branch": branch_name, "upstreamBranch": up })
+            } else {
+                json!({ "status": "skipped_up_to_date", "branch": branch_name, "upstreamBranch": up })
+            }
+        } else {
+            json!({ "status": "skipped_no_upstream", "branch": branch, "upstreamBranch": Value::Null })
+        };
+
+        let version = bump_project_package_versions(&cwd)?;
+        let next_version = version["nextVersion"].as_str().unwrap_or("0.0.1");
+        let commit_message = format!("chore: bump version to v{next_version}");
+        let mut git = run_stacked_action(&cwd, "commit_push", Some(&commit_message), false, None)?;
+
+        if git["push"]["status"] == "failed" {
+            let err_text = git["push"]["error"].as_str().unwrap_or("Push failed").to_owned();
+            if is_non_fast_forward_push_error(&err_text) {
+                let b = current_branch(&cwd).ok_or_else(|| {
+                    "Push retry failed because the current branch could not be determined."
+                        .to_owned()
+                })?;
+                let remote_name = remote
+                    .as_deref()
+                    .or_else(|| {
+                        git["push"]["upstreamBranch"]
+                            .as_str()
+                            .and_then(|u| u.split('/').next())
+                    })
+                    .unwrap_or("origin");
+                git_exec(&cwd, &["pull", "--rebase", "--autostash", remote_name, &b]).map_err(
+                    |e| {
+                        format!(
+                            "Push was rejected and pull --rebase failed. Resolve the conflict and retry. {e}"
+                        )
+                    },
+                )?;
+                git_exec(&cwd, &["push", "--no-verify", remote_name, &b])
+                    .map_err(|e| format!("Push retry failed after pulling latest changes. {e}"))?;
+                git["push"] = json!({
+                    "status": "pushed",
+                    "branch": b,
+                    "upstreamBranch": git["push"]["upstreamBranch"],
+                });
+            } else {
+                return Err(err_text);
+            }
+        }
+
+        Ok(json!({
+            "version": version,
+            "sync": sync,
+            "git": git,
+        }))
+    })
+    .await;
+
     match result {
         Ok(payload) => ok_json(payload),
         Err(response) => *response,

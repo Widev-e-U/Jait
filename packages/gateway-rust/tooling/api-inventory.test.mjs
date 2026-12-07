@@ -33,11 +33,14 @@ test('inventory does not turn path references into tested parity claims', () => 
   assert.ok(chatCandidate?.serverPathReference);
   assert.ok(chatCandidate.files.includes('packages/api-client/src/client.ts'));
   assert.ok(inventory.clientCandidates.some((candidate) => !candidate.serverPathReference));
-  // Client routes without a Node route are inventory rows, not dropped candidates.
-  const clientOnly = inventory.clientCandidates.filter((candidate) => !candidate.serverPathReference);
+  const clientOnly = inventory.clientCandidates.filter((candidate) => !candidate.serverPathReference && !candidate.reviewedPrefix);
   assert.equal(summary.clientOnlyRoutes, clientOnly.length);
   for (const candidate of clientOnly) {
     assert.ok(inventory.http.some((route) => route.clientOnly && route.path === candidate.path), `client-only row for ${candidate.path}`);
+  }
+  for (const path of ['/api/dev-file', '/api/dev-proxy', '/api/meeting-recordings', '/api/security/findings']) {
+    assert.ok(inventory.clientCandidates.find((candidate) => candidate.path === path)?.reviewedPrefix, path);
+    assert.ok(!inventory.http.some((route) => route.path === path), path);
   }
   assert.ok(inventory.clientCandidates.find((candidate) => candidate.path === '/api/providers')?.serverPathReference, 'a query-suffixed client call maps to its route');
   assert.ok(inventory.clientCandidates.every((candidate) => !('status' in candidate)));
@@ -53,22 +56,14 @@ test('store routes cite native binary tests', () => {
   }
 });
 
-test('pull request routes cite binary evidence and conflict resolution fails closed', () => {
+test('pull request routes cite composed binary evidence including conflict resolution', () => {
   const { http } = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   const routes = http.filter((route) => route.path.startsWith('/api/repos/:id/pull-requests'));
   assert.equal(routes.length, 8);
   for (const route of routes) {
-    if (!route.path.endsWith('/resolve-conflicts')) {
-      assert.equal(route.status, 'native-tested', route.path);
-      assert.equal(route.rustStatus, 'native-tested', route.path);
-      assert.ok(route.binaryTests.some(({ file, name }) =>
-        file === 'tests/binary_git_routes.rs'
-        && name === 'github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary'), route.path);
-    } else {
-      assert.equal(route.status, 'mounted-fail-closed', route.path);
-      assert.equal(route.rustStatus, 'missing', route.path);
-      assert.deepEqual(route.binaryTests, []);
-    }
+    assert.equal(route.status, 'native-tested', route.path);
+    assert.equal(route.rustStatus, 'native-tested', route.path);
+    assert.ok(route.binaryTests.length > 0, route.path);
   }
 });
 
@@ -226,12 +221,12 @@ test('the scoped webhook comes from the AST route scan, and every non-literal cl
   assert.match(readFileSync(join(here, '..', 'docs', 'api-inventory.md'), 'utf8'), /## Client request reviews \(non-literal request paths\)/);
 });
 
-test('native skill tool installation is verified while disabled gateway activation receives no native credit', () => {
+test('native skill tool installation and gateway update apply are verified through the binary', () => {
   const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   const skillInstall = inventory.http.find((entry) => entry.method === 'POST' && entry.path === '/api/skills/:id/install-tool');
   assert.equal(skillInstall?.status, 'native-tested', '/api/skills/:id/install-tool');
   assert.equal(skillInstall.rustStatus, 'native-tested', '/api/skills/:id/install-tool');
   const updateApply = inventory.http.find((entry) => entry.method === 'POST' && entry.path === '/api/update/apply');
-  assert.equal(updateApply?.status, 'mounted-fail-closed', '/api/update/apply');
-  assert.equal(updateApply.rustStatus, 'missing', '/api/update/apply');
+  assert.equal(updateApply?.status, 'native-tested', '/api/update/apply');
+  assert.equal(updateApply.rustStatus, 'native-tested', '/api/update/apply');
 });

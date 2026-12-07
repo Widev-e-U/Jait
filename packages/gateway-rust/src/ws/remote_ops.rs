@@ -74,7 +74,11 @@ impl Drop for RemoteOpGuard<'_> {
 }
 
 pub(crate) fn capability_for_tool(tool: &str) -> NodeCapability {
-    if tool.starts_with("terminal.") || tool == "jait.terminal" || tool == "execute" {
+    if tool == "computer.observe" {
+        NodeCapability::Screen
+    } else if tool.starts_with("computer.") {
+        NodeCapability::Input
+    } else if tool.starts_with("terminal.") || tool == "jait.terminal" || tool == "execute" {
         NodeCapability::Terminal
     } else if tool.starts_with("file.") || tool.starts_with("fs.") {
         NodeCapability::Filesystem
@@ -133,6 +137,29 @@ impl WsHub {
         session_id: &str,
         project_root: Option<&str>,
     ) -> Result<Value, FilesystemRequestError> {
+        self.request_tool_op_with_timeout(
+            user,
+            node,
+            tool,
+            args,
+            session_id,
+            project_root,
+            REMOTE_OP_TIMEOUT,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn request_tool_op_with_timeout(
+        &self,
+        user: &str,
+        node: &str,
+        tool: &str,
+        args: Value,
+        session_id: &str,
+        project_root: Option<&str>,
+        timeout: Duration,
+    ) -> Result<Value, FilesystemRequestError> {
         let capability = capability_for_tool(tool);
         let payload = json!({
             "tool": tool,
@@ -140,13 +167,14 @@ impl WsHub {
             "sessionId": session_id,
             "projectRoot": project_root,
         });
-        self.request_paired_remote_op(
+        self.request_paired_remote_op_with_timeout(
             user,
             node,
             RemoteOpKind::Tool,
             capability,
             session_id,
             payload,
+            timeout,
         )
         .await
     }
@@ -185,15 +213,32 @@ impl WsHub {
         kind: RemoteOpKind,
         capability: NodeCapability,
         session_id: &str,
-        mut payload: Value,
+        payload: Value,
     ) -> Result<Value, FilesystemRequestError> {
-        let request_id = Uuid::new_v4();
-        payload["requestId"] = json!(request_id.to_string());
         let timeout = if kind == RemoteOpKind::Provider && payload["op"] == "update" {
             Duration::from_millis(crate::services::provider_updates::UPDATE_TIMEOUT_MS)
         } else {
             REMOTE_OP_TIMEOUT
         };
+        self.request_paired_remote_op_with_timeout(
+            user, node, kind, capability, session_id, payload, timeout,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn request_paired_remote_op_with_timeout(
+        &self,
+        user: &str,
+        node: &str,
+        kind: RemoteOpKind,
+        capability: NodeCapability,
+        session_id: &str,
+        mut payload: Value,
+        timeout: Duration,
+    ) -> Result<Value, FilesystemRequestError> {
+        let request_id = Uuid::new_v4();
+        payload["requestId"] = json!(request_id.to_string());
         let frame = envelope(kind.request_type(), Some(session_id), payload);
         tokio::time::timeout(timeout, async {
             let client_id = self.capability_target(user, node, capability).await?;

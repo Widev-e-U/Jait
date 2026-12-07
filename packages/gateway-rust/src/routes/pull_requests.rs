@@ -150,8 +150,6 @@ async fn dispatch(s: PullRequestRoutes, req: Request) -> ApiResult<Response> {
     let repo = owned(&s.auth, parts[2].clone(), owner.clone()).await?;
     let port = if method == Method::GET {
         s.reads.or(s.operations)
-    } else if parts.get(5).is_some_and(|part| part == "resolve-conflicts") {
-        s.operations
     } else {
         s.writes.or(s.operations)
     };

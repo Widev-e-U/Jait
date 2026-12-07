@@ -3877,6 +3877,26 @@
     },
     {
       "method": "POST",
+      "path": "/api/screen-share/capture",
+      "tests": [
+        {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_capture_and_record_return_reference_placeholders"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/screen-share/control/:operation",
+      "tests": [
+        {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_control_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/screen-share/handoff",
       "tests": [
         {
@@ -3914,6 +3934,16 @@
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/screen-share/record",
+      "tests": [
+        {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_capture_and_record_return_reference_placeholders"
         }
       ]
     },
@@ -4498,6 +4528,116 @@
         {
           "file": "tests/binary_ws_remote_ops.rs",
           "name": "ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/provider-accounts",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1.rs",
+          "name": "provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/provider-accounts/:id",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1.rs",
+          "name": "provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/provider-accounts/:id/opencode-go",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1.rs",
+          "name": "provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/provider-usage/codex/:accountId/reset-credit",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1.rs",
+          "name": "provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/repos/:id/pull-requests/:number/resolve-conflicts",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1.rs",
+          "name": "pull_request_conflict_resolution_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/update/apply",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1.rs",
+          "name": "gateway_update_apply_stages_validates_and_hands_off_to_systemd_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugins/scan",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1b.rs",
+          "name": "plugins_scan_and_enable_execute_pinned_plugin_code_and_enforce_collisions_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugins/:id/enable",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1b.rs",
+          "name": "plugins_scan_and_enable_execute_pinned_plugin_code_and_enforce_collisions_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/git/run-stacked-action",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1b.rs",
+          "name": "git_stacked_action_commit_push_pr_commit_flow_and_thread_create_pr_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/git/run-commit-flow",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1b.rs",
+          "name": "git_stacked_action_commit_push_pr_commit_flow_and_thread_create_pr_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/threads/:id/create-pr",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1b.rs",
+          "name": "git_stacked_action_commit_push_pr_commit_flow_and_thread_create_pr_through_the_binary"
         }
       ]
     }

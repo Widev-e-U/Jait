@@ -997,6 +997,7 @@ pub struct WsHubConfig {
     /// Screen-share sessions shared with the REST routes (`ws.ts` `screenShareSessionLookup`).
     /// When unset, screen-share signaling and stop requests are ignored.
     pub screen_shares: Option<ScreenShares>,
+    pub screen_control: Option<Arc<dyn crate::routes::screen_share::ScreenShareControlPort>>,
 }
 
 /// The screen-share domain state the REST routes and the socket share.
@@ -1231,6 +1232,7 @@ impl Default for WsHubConfig {
             chat_notification_read: None,
             session_waits: None,
             screen_shares: None,
+            screen_control: None,
         }
     }
 }
@@ -3052,6 +3054,9 @@ impl WsHub {
             .retain(|_, pending| pending.socket.client_id != id);
         if let Some(nodes) = &self.config.nodes {
             for (node, filesystem_owner) in nodes.disconnect_client(id) {
+                if let Some(control) = &self.config.screen_control {
+                    control.node_disconnected(&node.id);
+                }
                 Self::enqueue_node_event(
                     inner,
                     envelope(
@@ -3789,6 +3794,12 @@ async fn request_share_stop(hub: &WsHub, client_id: &str, payload: Value) {
     };
     if !stopped.is_null() {
         hub.broadcast_screen_share_state(&stopped);
+        if let (Some(control), Some(id)) = (&hub.config.screen_control, stopped["id"].as_str()) {
+            let control = control.clone();
+            let id = id.to_owned();
+            // This socket may carry the reply to the teardown request.
+            tokio::task::spawn_blocking(move || control.stop_for_share(&id));
+        }
     }
 }
 

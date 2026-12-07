@@ -477,6 +477,7 @@ pub struct Application {
     ws_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
     /// Screen-share sessions shared by the REST routes and the socket hub.
     screen_shares: crate::ws::ScreenShares,
+    screen_control: Option<Arc<dyn crate::routes::screen_share::ScreenShareControlPort>>,
     nodes: Arc<crate::runtime::node_ws::ComposedNodes>,
     consent: Option<crate::security::consent_manager::ConsentManager>,
     /// WebSocket `consent.approve` / `consent.reject` handler: the composed HTTP consent
@@ -978,6 +979,12 @@ impl Application {
         ));
         let ws_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>> = Arc::new(Mutex::new(None));
         let screen_shares: crate::ws::ScreenShares = Arc::new(Mutex::new(Default::default()));
+        let screen_routes = super::channels_mount::screen_share_routes(
+            &auth,
+            screen_shares.clone(),
+            Arc::downgrade(&ws_hub),
+        );
+        let screen_control = screen_routes.control.clone();
         let filesystem_nodes = Arc::new(GatewayFilesystemNodes {
             gateway: std::sync::Mutex::new(None),
             registry: nodes.clone(),
@@ -1379,6 +1386,23 @@ impl Application {
                 .with_thread_events(thread_events.clone())
                 .with_thread_lifecycle(owner_events)
                 .with_turn_cancel(turn_cancel.clone())
+                .with_pr_runner({
+                    let git_routes = git_routes.clone();
+                    Arc::new(move |owner, cwd, commit_message, base_branch, expected_branch| {
+                        let git_routes = git_routes.clone();
+                        Box::pin(async move {
+                            git_routes
+                                .execute_stacked_pr(
+                                    &owner,
+                                    &cwd,
+                                    commit_message,
+                                    base_branch,
+                                    expected_branch,
+                                )
+                                .await
+                        })
+                    })
+                })
                 .router(),
             )
             .merge(ReminderRoutes::new(auth.clone()).with_native_projects().with_native_threads().with_native_memory().router())
@@ -1420,13 +1444,14 @@ impl Application {
                 UpdateRoutes {
                     auth: auth.clone(),
                     backend: Arc::new(
-                        crate::routes::update::ReadOnlyUpdateBackend::new()
+                        crate::routes::update::NativeUpdateBackend::new(state_dir.clone())
                             .map_err(|error| ApplicationError::from(error.detail))?,
                     ),
                     nodes: Some(nodes.clone()),
                     node_dispatch: ws_hub.clone(),
                     current_version: crate::VERSION.to_owned(),
-                    systemd_managed: false,
+                    systemd_managed: std::env::var_os("INVOCATION_ID")
+                        .is_some_and(|value| !value.is_empty()),
                 }
                 .router(),
             )
@@ -1488,14 +1513,7 @@ impl Application {
                 .router(),
             )
             .merge(pull_requests.router())
-            .merge(
-                super::channels_mount::screen_share_routes(
-                    &auth,
-                    screen_shares.clone(),
-                    Arc::downgrade(&ws_hub),
-                )
-                .router(),
-            )
+            .merge(screen_routes.router())
             .merge(
                 super::channels_mount::github_app_routes(&auth, &secrets_key)
                     .map_err(std::io::Error::other)?
@@ -1803,6 +1821,7 @@ impl Application {
                 ws_transport: None,
                 ws_hub,
                 screen_shares,
+                screen_control,
                 nodes,
                 consent: settings_chat.then_some(consent),
                 consent_decisions,
@@ -1926,6 +1945,7 @@ impl Application {
             .map(super::chat_completion::read_sink);
         config.session_waits = Some(self.session_waits.clone());
         config.screen_shares = Some(self.screen_shares.clone());
+        config.screen_control = self.screen_control.clone();
         let hub = Arc::new(crate::ws::WsHub::new(config));
         let generated_root = std::env::var_os("JAIT_RUST_WATCH_GENERATED_ROOT")
             .map(std::path::PathBuf::from)

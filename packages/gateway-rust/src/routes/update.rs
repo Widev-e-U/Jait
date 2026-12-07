@@ -253,7 +253,7 @@ async fn handle(State(state): State<UpdateRoutes>, request: Request) -> Response
                     200,
                     json!({"currentVersion":state.current_version,"latestVersion":latest,
                     "hasUpdate":latest != state.current_version && compare_versions(latest, &state.current_version) > 0.0,
-                    "canApply":false}),
+                    "canApply":state.systemd_managed}),
                 )
             }
             Err(error) => response(
@@ -372,6 +372,183 @@ async fn handle(State(state): State<UpdateRoutes>, request: Request) -> Response
 
 type LatestCheck = futures_util::future::Shared<BoxFuture<'static, Result<String, UpdateError>>>;
 type CompareCache = std::collections::HashMap<(String, String), (std::time::Instant, Vec<Commit>)>;
+
+/// Production update backend that reads npm/GitHub metadata and stages verified
+/// updates under `<state_dir>/updates/` before handing restart off to systemd.
+pub struct NativeUpdateBackend {
+    inner: ReadOnlyUpdateBackend,
+    state_dir: std::path::PathBuf,
+    unit: String,
+}
+
+impl NativeUpdateBackend {
+    pub fn new(state_dir: std::path::PathBuf) -> Result<Self, UpdateError> {
+        let unit = std::env::var("JAIT_UNIT")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "jait-gateway".to_owned());
+        Ok(Self {
+            inner: ReadOnlyUpdateBackend::new()?,
+            state_dir,
+            unit,
+        })
+    }
+}
+
+struct StageCleanup(std::path::PathBuf);
+impl Drop for StageCleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl UpdateBackend for NativeUpdateBackend {
+    fn latest(&self) -> BoxFuture<'_, Result<String, UpdateError>> {
+        self.inner.latest()
+    }
+    fn releases(&self) -> BoxFuture<'_, Result<Vec<Release>, UpdateError>> {
+        self.inner.releases()
+    }
+    fn latest_release(&self) -> BoxFuture<'_, Result<Release, UpdateError>> {
+        self.inner.latest_release()
+    }
+    fn commits(
+        &self,
+        base: String,
+        head: String,
+    ) -> BoxFuture<'_, Result<Vec<Commit>, UpdateError>> {
+        self.inner.commits(base, head)
+    }
+    fn apply(&self, version: String) -> BoxFuture<'_, Result<String, UpdateError>> {
+        let state_dir = self.state_dir.clone();
+        let unit = self.unit.clone();
+        Box::pin(async move {
+            use crate::update::safe_update::{inspect_staged_package, npm_install_args};
+            use std::process::Stdio;
+            use tokio::io::AsyncReadExt;
+
+            let stage_root = state_dir.join("updates");
+            std::fs::create_dir_all(&stage_root).map_err(update_error)?;
+            let stage = stage_root.join(format!("stage-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir(&stage).map_err(update_error)?;
+            let _cleanup = StageCleanup(stage.clone());
+
+            let args = npm_install_args(&stage, &version).map_err(update_error)?;
+            let npm_bin = std::env::var("JAIT_UPDATE_NPM_BIN")
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| if cfg!(windows) { "npm.cmd" } else { "npm" }.to_owned());
+            let mut npm_cmd = tokio::process::Command::new(&npm_bin);
+            npm_cmd
+                .args(&args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+            let mut child = npm_cmd.spawn().map_err(update_error)?;
+            let mut stderr = child
+                .stderr
+                .take()
+                .ok_or_else(|| update_error("missing stderr"))?
+                .take(65537);
+            let npm_result = tokio::time::timeout(std::time::Duration::from_secs(120), async {
+                let (err, status) = tokio::join!(
+                    async {
+                        let mut buf = Vec::new();
+                        stderr.read_to_end(&mut buf).await.map(|_| buf)
+                    },
+                    child.wait()
+                );
+                let (err, status) = (err.map_err(update_error)?, status.map_err(update_error)?);
+                if !status.success() {
+                    let detail = String::from_utf8_lossy(&err).trim().to_owned();
+                    return Err(UpdateError {
+                        detail: if detail.is_empty() {
+                            format!("npm exited with status {status}")
+                        } else {
+                            detail
+                        },
+                        code: status.code().map(|c| c.to_string()),
+                    });
+                }
+                Ok(())
+            })
+            .await;
+            match npm_result {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => return Err(error),
+                Err(_) => {
+                    let _ = child.kill().await;
+                    return Err(update_error("Update staging timed out"));
+                }
+            }
+
+            let candidate = {
+                let unix = stage.join("lib/node_modules/@jait/gateway");
+                if unix.is_dir() {
+                    unix
+                } else {
+                    stage.join("node_modules/@jait/gateway")
+                }
+            };
+            let new_version = inspect_staged_package(&candidate).map_err(update_error)?;
+
+            let systemctl_bin = std::env::var("JAIT_UPDATE_SYSTEMCTL_BIN")
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| "systemctl".to_owned());
+            let mut restart = tokio::process::Command::new(&systemctl_bin);
+            restart
+                .args(["restart", "--no-block", &unit])
+                .env("JAIT_STAGED_UPDATE_PATH", &candidate)
+                .env("JAIT_STAGED_UPDATE_VERSION", &new_version)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+            let mut restart_child = restart.spawn().map_err(update_error)?;
+            let mut restart_err = restart_child
+                .stderr
+                .take()
+                .ok_or_else(|| update_error("missing stderr"))?
+                .take(65537);
+            let restart_result = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+                let (err, status) = tokio::join!(
+                    async {
+                        let mut buf = Vec::new();
+                        restart_err.read_to_end(&mut buf).await.map(|_| buf)
+                    },
+                    restart_child.wait()
+                );
+                let (err, status) = (err.map_err(update_error)?, status.map_err(update_error)?);
+                if !status.success() {
+                    let detail = String::from_utf8_lossy(&err).trim().to_owned();
+                    return Err(UpdateError {
+                        detail: if detail.is_empty() {
+                            format!("systemctl restart exited with status {status}")
+                        } else {
+                            detail
+                        },
+                        code: status.code().map(|c| c.to_string()),
+                    });
+                }
+                Ok(())
+            })
+            .await;
+            match restart_result {
+                Ok(Ok(())) => Ok(new_version),
+                Ok(Err(error)) => Err(error),
+                Err(_) => {
+                    let _ = restart_child.kill().await;
+                    Err(update_error("Update activation handoff timed out"))
+                }
+            }
+        })
+    }
+}
 
 /// Read-only implementation. Activation is deliberately unavailable until a host
 /// supplies an independent controller with rollback and health verification.

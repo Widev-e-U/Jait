@@ -322,6 +322,52 @@ pub(super) async fn pull_request_scope<T>(
     REQUEST_CONTEXT.scope(context, work).await
 }
 
+/// Enter a project-root Git scope granted by `state.authority`, for non-middleware callers
+/// such as `POST /api/threads/:id/create-pr`.
+pub(super) async fn cwd_scope<T>(
+    state: &GitRoutes,
+    owner: &str,
+    cwd: &str,
+    operation: &str,
+    work: impl Future<Output = Result<T, (u16, String)>>,
+) -> Result<T, (u16, String)> {
+    let Some(authority) = state.authority.as_ref() else {
+        return Err((403, "Git execution authority is not configured".into()));
+    };
+    let _permit = state
+        .admission
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| (503, "Git request capacity exhausted".into()))?;
+    let mut body = Map::new();
+    body.insert("cwd".into(), Value::String(cwd.to_owned()));
+    let cancel = ProcessCancellation::default();
+    let grant = tokio::time::timeout(
+        Duration::from_secs(5),
+        authority(
+            GitAuthorizationRequest {
+                owner: owner.to_owned(),
+                operation: operation.into(),
+                body,
+            },
+            cancel.clone(),
+        ),
+    )
+    .await
+    .map_err(|_| (504, "Git authority timed out".into()))?
+    .map_err(|message| (403, message))?;
+    if grant.owner != owner || !grant.root.is_absolute() {
+        return Err((403, "Git authority owner/root mismatch".into()));
+    }
+    let context = request_context(state, operation.into(), grant, cancel);
+    tokio::time::timeout(
+        Duration::from_secs(120),
+        REQUEST_CONTEXT.scope(context, work),
+    )
+    .await
+    .map_err(|_| (504, "Git request timed out".into()))?
+}
+
 pub(super) fn request_cancellation() -> Option<ProcessCancellation> {
     REQUEST_CONTEXT
         .try_with(|context| context.cancel.clone())
@@ -610,13 +656,16 @@ impl Command {
     }
 }
 /// Routes that may open a forge session; the session is built from the request scope only.
-const FORGE_OPERATIONS: [&str; 6] = [
+const FORGE_OPERATIONS: [&str; 9] = [
     "forge-auth",
     "gh-auth",
     "forge-status",
     "gh-status",
     "forge-pr-checks",
     "pr-checks",
+    "run-stacked-action",
+    "run-commit-flow",
+    "thread-create-pr",
 ];
 
 /// Return the authenticated owner only for a matching forge-auth grant.
@@ -663,6 +712,29 @@ pub(super) fn forge_auth_session(
         return Err(ForgeError::Denied);
     }
     ForgeSession::new_scoped(
+        ctx.owner,
+        ctx.grant.root,
+        repository,
+        token,
+        ctx.grant.command_authority,
+        ctx.pool,
+    )
+}
+
+pub(super) fn forge_conflict_session(
+    repository: crate::services::git_forge::ForgeRepository,
+    token: String,
+) -> crate::services::git_forge::ForgeResult<crate::services::git_forge::ForgeSession> {
+    use crate::services::git_forge::{ForgeError, ForgeSession};
+    let ctx = REQUEST_CONTEXT
+        .try_with(Clone::clone)
+        .map_err(|_| ForgeError::Denied)?;
+    if ctx.operation != crate::runtime::git_network::PR_CONFLICT_OPERATION
+        || ctx.grant.owner != ctx.owner
+    {
+        return Err(ForgeError::Denied);
+    }
+    ForgeSession::new(
         ctx.owner,
         ctx.grant.root,
         repository,
