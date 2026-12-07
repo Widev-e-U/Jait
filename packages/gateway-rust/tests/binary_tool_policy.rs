@@ -169,6 +169,90 @@ async fn direct_execution_tracks_live_disabled_tool_settings() {
 }
 
 #[tokio::test]
+async fn direct_file_patch_replaces_first_match_after_owner_approval() {
+    let gateway = Gateway::start();
+    let notes = gateway.directory.join("notes.txt");
+    std::fs::write(&notes, "marker marker").unwrap();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let registered: Value = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = registered["access_token"].as_str().unwrap();
+    let session: Value = client
+        .post(url("/api/sessions"))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let request = client
+        .post(url("/api/tools/execute"))
+        .bearer_auth(token)
+        .json(&json!({
+            "tool":"file.patch", "sessionId":session["id"],
+            "input":{"path":"notes.txt", "search":"marker", "replace":"updated"}
+        }));
+    let running = tokio::spawn(async move { request.send().await.unwrap() });
+    let consent_id = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let pending: Value = client
+                .get(url("/api/consent/pending"))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if let Some(id) = pending["requests"][0]["id"].as_str() {
+                break id.to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("file.patch must request consent");
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "marker marker");
+    let approved = client
+        .post(url(&format!("/api/consent/{consent_id}/approve")))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(approved.status(), 200);
+    let result: Value = running
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "updated marker");
+}
+
+#[tokio::test]
 async fn direct_execution_rejects_invalid_request_bodies() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()

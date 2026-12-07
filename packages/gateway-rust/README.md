@@ -11,14 +11,14 @@ health only. The application also needs an explicit `JAIT_RUST_DB`, `JWT_SECRET`
 loopback-only unless `JAIT_RUST_ALLOW_NON_LOOPBACK=1` is set (default off). No dotenv or host state is discovered.
 `tooling/smoke/start.sh` starts the binary on its own, beside a mock OpenAI-compatible model, for browser runs.
 
-**Inventory** (`node tooling/api-inventory.mjs --check`): 658 of 847 entries are native and tested (77.69%).
+**Inventory** (`node tooling/api-inventory.mjs --check`): 659 of 847 entries are native and tested (77.8%).
 
 | Area | Native and tested | Native, untested | Missing |
 |---|---|---|---|
 | HTTP routes | 470 | 0 | 0 |
 | WebSocket messages and upgrades | 149 | 0 | 0 |
 | Background services | 34 | 0 | 0 |
-| Agent tools (Node registry: 194) | 5 | 1 | 188 |
+| Agent tools (Node registry: 194) | 6 | 0 | 188 |
 
 **Agent tools.** Chat and thread turns compose `file.read`, `file.write`, `file.list`, `file.patch`, `terminal.run`,
 and `user.ask`. `/api/tools` and the gateway MCP server use the five project tools. Node registers 194 tools.

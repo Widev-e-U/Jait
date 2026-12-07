@@ -9,9 +9,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "httpTotal": 470,
   "native-tested": 470,
   "nativeRouteReferencePct": 100,
-  "nativeTested": 658,
+  "nativeTested": 659,
   "nativeTestedDenominator": 847,
-  "nativeTestedPct": 77.69,
+  "nativeTestedPct": 77.8,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -42,8 +42,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   },
   "toolsTotal": 194,
   "toolRustStatus": {
-    "native-tested": 5,
-    "native-untested": 1,
+    "native-tested": 6,
+    "native-untested": 0,
     "missing": 188
   },
   "toolsWithUnwiredRustReference": 149,
@@ -660,7 +660,7 @@ The Node snapshot records the names createToolRegistry registers with every opti
 | `email_view` | missing | rust-reference-unwired |  |
 | `execute` | missing | rust-reference-unwired |  |
 | `file.list` | native-tested | native-tested | `tests/binary_boot_services.rs::ws_session_closed_message_delta_and_tool_call_stream_through_the_binary` |
-| `file.patch` | native-untested | native-untested |  |
+| `file.patch` | native-tested | native-tested | `tests/binary_tool_policy.rs::direct_file_patch_replaces_first_match_after_owner_approval` |
 | `file.read` | native-tested | native-tested | `tests/binary_tool_policy.rs::direct_execution_tracks_live_disabled_tool_settings` |
 | `file.stat` | missing | rust-reference-unwired |  |
 | `file.write` | native-tested | native-tested | `tests/binary_thread_turns.rs::thread_file_tools_create_files_and_refuse_secret_paths_through_the_binary` |
