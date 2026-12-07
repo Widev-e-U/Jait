@@ -1544,6 +1544,7 @@
         "packages/gateway-rust/tests/binary_mobile.rs",
         "packages/gateway-rust/tests/binary_mobile_routes.rs",
         "packages/gateway-rust/tests/binary_move_trust.rs",
+        "packages/gateway-rust/tests/binary_msteams_channel.rs",
         "packages/gateway-rust/tests/binary_network_security_routes.rs",
         "packages/gateway-rust/tests/binary_node_credentials.rs",
         "packages/gateway-rust/tests/binary_plans_routes.rs",
@@ -1975,7 +1976,8 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
-        "packages/gateway-rust/tests/binary_misc_routes.rs"
+        "packages/gateway-rust/tests/binary_misc_routes.rs",
+        "packages/gateway-rust/tests/binary_msteams_channel.rs"
       ],
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"

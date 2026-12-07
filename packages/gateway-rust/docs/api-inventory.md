@@ -7,14 +7,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 470,
-  "native-tested": 436,
-  "missing": 20,
+  "native-tested": 437,
+  "missing": 19,
   "mounted-fail-closed": 12,
   "mounted-incomplete": 2,
-  "nativeRouteReferencePct": 92.8,
-  "nativeTested": 606,
+  "nativeRouteReferencePct": 93,
+  "nativeTested": 608,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 92.8,
+  "nativeTestedPct": 93.11,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -27,11 +27,11 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "clientNonLiteralRequestCalls": 89,
   "clientReviewedRequestSites": 74,
   "backgroundServices": 34,
-  "backgroundServicesMissing": 5,
+  "backgroundServicesMissing": 4,
   "httpRustStatus": {
-    "native-tested": 436,
+    "native-tested": 437,
     "native-untested": 0,
-    "missing": 34
+    "missing": 33
   },
   "wsRustStatus": {
     "native-tested": 141,
@@ -39,9 +39,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 8
   },
   "serviceRustStatus": {
-    "native-tested": 29,
+    "native-tested": 30,
     "native-untested": 0,
-    "missing": 5
+    "missing": 4
   }
 }
 ```
@@ -359,7 +359,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/meeting-recordings/jobs/:id/submit` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary` | routes/meeting-recordings.ts |
 | POST | `/api/meeting-recordings/preview` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_settings_and_live_preview_through_the_binary` | routes/meeting-recordings.ts |
 | POST | `/api/meeting-recordings/test` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_settings_and_live_preview_through_the_binary` | routes/meeting-recordings.ts |
-| POST | `/api/messages` | missing | missing |  | channels/msteams/connector.ts |
+| POST | `/api/messages` | native-tested | native-tested | `tests/binary_msteams_channel.rs::msteams_webhook_listener_authenticates_and_serves_messages_through_the_binary` | channels/msteams/connector.ts |
 | POST | `/api/messenger` | missing | missing |  | routes/messenger.ts |
 | POST | `/api/messenger/bridge-reauth/teams` | missing | missing |  | routes/messenger.ts |
 | POST | `/api/messenger/bridge-status` | missing | missing |  | routes/messenger.ts |
@@ -557,7 +557,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `providerUpdateChecks` (service) — native-tested; Rust keyword hint present; Node: services/provider-updates.ts:93 setInterval; Rust: runtime/application.rs; tests: tests/binary_providers_routes.rs::provider_update_checks_background_service_populates_and_refreshes_provider_updates
 - `telegramLongPolling` (service) — native-tested; Rust keyword hint present; Node: channels/telegram/connector.ts:453 for (!signal.aborted), channels/telegram/connector.ts:726 while (!signal.aborted); Rust: integrations/telegram.rs; tests: tests/binary_channels_routes.rs::channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary
 - `browserSandboxBootCleanup` (boot-task) — native-tested; Rust keyword hint absent; Node: index.ts:1619 browserSandboxManager.cleanupBrowserSandboxes; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
-- `teamsWebhookListener` (service) — missing; Rust keyword hint present; Node: channels/msteams/connector.ts:371 server.listen
+- `teamsWebhookListener` (service) — native-tested; Rust keyword hint present; Node: channels/msteams/connector.ts:371 server.listen; Rust: runtime/channels_host.rs; tests: tests/binary_msteams_channel.rs::msteams_webhook_listener_authenticates_and_serves_messages_through_the_binary
 - `whatsappConnection` (service) — missing; Rust keyword hint present; Node: channels/whatsapp/connector.ts:169 this.buildSocket
 
 ## Reviewed timers and loops (not services)

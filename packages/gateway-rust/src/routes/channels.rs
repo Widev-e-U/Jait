@@ -87,6 +87,15 @@ fn public_config(mut fields: ChannelFields) -> ChannelResult<ChannelFields> {
         "tokenSet".into(),
         raw(token.is_some_and(|s| !js_trim(&s).is_empty())),
     );
+    if let Some(app_password) = fields.remove("appPassword") {
+        let app_password = serde_json::from_str::<Option<String>>(app_password.get())
+            .ok()
+            .flatten();
+        fields.insert(
+            "appPasswordSet".into(),
+            raw(app_password.is_some_and(|s| !js_trim(&s).is_empty())),
+        );
+    }
     Ok(fields)
 }
 fn sanitize(body: Value) -> ChannelFields {

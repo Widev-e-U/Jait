@@ -274,7 +274,7 @@ for (const route of gatewayRoutes(nodeSources)) {
 
 // Modules whose routers the production composition root (runtime/application.rs, Gateway
 // mount_* helpers) actually serves. Everything else is a library router no binary serves yet.
-const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/terminals.rs', 'routes/projects.rs', 'routes/project.rs', 'routes/chat.rs', 'routes/store.rs', 'routes/threads.rs', 'routes/reminders.rs', 'routes/filesystem.rs', 'routes/secrets.rs', 'routes/git.rs', 'routes/plans.rs', 'routes/plan_runs.rs', 'routes/meeting_recordings.rs', 'routes/repo_proposals.rs', 'routes/repositories.rs', 'routes/assistant_profiles.rs', 'routes/architecture.rs', 'routes/user_questions.rs', 'routes/code_graph.rs', 'routes/update.rs', 'routes/environment.rs', 'routes/calendar.rs', 'routes/voice.rs', 'routes/skills.rs', 'routes/consent.rs', 'routes/providers.rs', 'routes/pull_requests.rs', 'routes/jobs.rs', 'routes/maintenance.rs', 'routes/trust.rs', 'routes/network.rs', 'routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/hooks.rs', 'routes/email.rs', 'routes/agent_github_apps.rs', 'routes/agent_control.rs', 'routes/preview.rs', 'routes/mobile.rs', 'routes/security_assessments.rs', 'routes/security_workbench.rs', 'routes/mcp_server.rs', 'routes/browser_devtools.rs', 'routes/node_credentials.rs', 'routes/preview_file.rs', 'routes/browser_screenshot.rs', 'routes/preview_proxy.rs', 'runtime/tools_mount.rs', 'runtime/application.rs', 'runtime/team_chat_mount.rs']);
+const MOUNTED = new Set(['routes/auth.rs', 'routes/sessions.rs', 'routes/terminals.rs', 'routes/projects.rs', 'routes/project.rs', 'routes/chat.rs', 'routes/store.rs', 'routes/threads.rs', 'routes/reminders.rs', 'routes/filesystem.rs', 'routes/secrets.rs', 'routes/git.rs', 'routes/plans.rs', 'routes/plan_runs.rs', 'routes/meeting_recordings.rs', 'routes/repo_proposals.rs', 'routes/repositories.rs', 'routes/assistant_profiles.rs', 'routes/architecture.rs', 'routes/user_questions.rs', 'routes/code_graph.rs', 'routes/update.rs', 'routes/environment.rs', 'routes/calendar.rs', 'routes/voice.rs', 'routes/skills.rs', 'routes/consent.rs', 'routes/providers.rs', 'routes/pull_requests.rs', 'routes/jobs.rs', 'routes/maintenance.rs', 'routes/trust.rs', 'routes/network.rs', 'routes/channels.rs', 'routes/plugins.rs', 'routes/screen_share.rs', 'routes/hooks.rs', 'routes/email.rs', 'routes/agent_github_apps.rs', 'routes/agent_control.rs', 'routes/preview.rs', 'routes/mobile.rs', 'routes/security_assessments.rs', 'routes/security_workbench.rs', 'routes/mcp_server.rs', 'routes/browser_devtools.rs', 'routes/node_credentials.rs', 'routes/preview_file.rs', 'routes/browser_screenshot.rs', 'routes/preview_proxy.rs', 'runtime/tools_mount.rs', 'runtime/application.rs', 'runtime/team_chat_mount.rs', 'runtime/channels_host.rs']);
 // Mounted, but the production host behind them refuses the effect (no connector, loader, device or backend
 // yet). They are served and are NOT counted native.
 const FAIL_CLOSED = new Set(['routes/browser_devtools.rs']);
@@ -375,6 +375,15 @@ for (const rel of ['routes/projects.rs']) {
 if (/web_ui::service\(/.test(readFileSync(join(rustSrc, 'runtime/application.rs'), 'utf8'))) {
   rustRoutes.add('GET /');
   setRustFile('GET /', 'runtime/application.rs');
+}
+
+// --- POST /api/messages is served by TeamsListener::bind when the composed channel host starts msteams.
+{
+  const channelsHost = readFileSync(join(rustSrc, 'runtime/channels_host.rs'), 'utf8');
+  if (/TeamsListener::bind\(/.test(channelsHost) && channelsHost.includes('"/api/messages"')) {
+    rustRoutes.add('POST /api/messages');
+    setRustFile('POST /api/messages', 'runtime/channels_host.rs');
+  }
 }
 
 // --- "tested" heuristic: path literal appears in a Rust test file or contract test ---
@@ -559,6 +568,8 @@ const composedServices = new Map([
   ['diskJanitor', 'runtime/application.rs'],
   // The composed channel host starts and stops the Telegram connector's polling task.
   ['telegramLongPolling', 'integrations/telegram.rs'],
+  // The composed channel host starts and stops the Microsoft Teams webhook listener (POST /api/messages).
+  ['teamsWebhookListener', 'runtime/channels_host.rs'],
   ['browserDevtoolsGrantCleanup', 'runtime/application.rs'],
   ['terminalReaper', 'runtime/application.rs'],
   ['browserReaper', 'runtime/application.rs'],

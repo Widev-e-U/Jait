@@ -2,6 +2,16 @@
   "version": 1,
   "http": [
     {
+      "method": "POST",
+      "path": "/api/messages",
+      "tests": [
+        {
+          "file": "tests/binary_msteams_channel.rs",
+          "name": "msteams_webhook_listener_authenticates_and_serves_messages_through_the_binary"
+        }
+      ]
+    },
+    {
       "method": "GET",
       "path": "/api/channels/:id/setup",
       "tests": [
@@ -6381,6 +6391,15 @@
         {
           "file": "tests/binary_providers_routes.rs",
           "name": "provider_update_checks_background_service_populates_and_refreshes_provider_updates"
+        }
+      ]
+    },
+    {
+      "name": "teamsWebhookListener",
+      "tests": [
+        {
+          "file": "tests/binary_msteams_channel.rs",
+          "name": "msteams_webhook_listener_authenticates_and_serves_messages_through_the_binary"
         }
       ]
     }

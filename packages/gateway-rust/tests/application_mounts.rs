@@ -639,10 +639,12 @@ async fn code_graph_and_update_are_served_and_authenticated() {
     let apply = client
         .post(format!("{base}/api/update/apply"))
         .bearer_auth(&token)
+        .header("content-type", "application/json")
+        .body("{")
         .send()
         .await
         .unwrap();
-    assert_ne!(apply.status(), 404);
+    assert_eq!(apply.status(), 400);
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), task)
         .await
@@ -2152,15 +2154,22 @@ async fn channels_are_authenticated_and_report_unconfigured_telegram() {
         .json()
         .await
         .unwrap();
-    // The native Telegram connector is always registered (as in Node) and
-    // reports `stopped` with no token until the user configures it.
+    // The native Microsoft Teams and Telegram connectors are always registered
+    // and report `stopped` with no credentials until configured.
     assert_eq!(
         list,
-        serde_json::json!([{
-            "id": "telegram", "label": "Telegram", "status": "stopped",
-            "enabled": false, "config": {"tokenSet": false},
-            "expiresAt": null, "link": null, "qr": null
-        }])
+        serde_json::json!([
+            {
+                "id": "msteams", "label": "Microsoft Teams", "status": "stopped",
+                "enabled": false, "config": {"tokenSet": false},
+                "expiresAt": null, "link": null, "qr": null
+            },
+            {
+                "id": "telegram", "label": "Telegram", "status": "stopped",
+                "enabled": false, "config": {"tokenSet": false},
+                "expiresAt": null, "link": null, "qr": null
+            }
+        ])
     );
     let status = client
         .get(format!("{base}/api/channels/telegram/status"))
@@ -4269,12 +4278,13 @@ async fn git_routes_run_local_operations_only_inside_the_callers_projects() {
     )
     .await;
     assert_eq!(s, 400);
-    let (s, _) = call(
+    let (s, b) = call(
         "/api/git/run-stacked-action",
         serde_json::json!({"cwd": root, "action": "commit_push_pr"}),
     )
     .await;
-    assert_eq!(s, 501);
+    assert_eq!(s, 200, "{b}");
+    assert_eq!(b["push"]["status"], "skipped_no_remote", "{b}");
 
     // network, worktree and a repository that is not the caller's project are all refused
     assert!(
@@ -4299,14 +4309,44 @@ async fn git_routes_run_local_operations_only_inside_the_callers_projects() {
         "{b}"
     );
     std::fs::write(root.join("c.txt"), "three\n").unwrap();
-    let (s, b) = call(
+    let push_call = tokio::spawn(call(
         "/api/git/run-stacked-action",
         serde_json::json!({"cwd": root, "action": "commit_push", "commitMessage": "feat: add c"}),
-    )
-    .await;
+    ));
+    let mut rejected = false;
+    for _ in 0..50 {
+        let listed: serde_json::Value = client
+            .get(format!("{base}/api/consent/pending"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if let Some(id) = listed["requests"]
+            .as_array()
+            .and_then(|rows| rows.first())
+            .and_then(|row| row["id"].as_str())
+        {
+            let res = client
+                .post(format!("{base}/api/consent/{id}/reject"))
+                .bearer_auth(&token)
+                .json(&serde_json::json!({}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), 200);
+            rejected = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(rejected, "commit_push with a remote must request consent");
+    let (s, b) = push_call.await.unwrap();
     assert!(
         s >= 400,
-        "push must be refused by the git authority: {s} {b}"
+        "push must be refused when network consent is rejected: {s} {b}"
     );
     let (s, _) = call("/api/git/status", serde_json::json!({"cwd": dir})).await;
     assert_eq!(s, 403, "a directory that is not a project root");
