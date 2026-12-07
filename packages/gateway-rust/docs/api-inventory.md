@@ -7,14 +7,13 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 470,
-  "native-tested": 436,
-  "missing": 20,
+  "native-tested": 440,
+  "missing": 18,
   "mounted-fail-closed": 12,
-  "mounted-incomplete": 2,
-  "nativeRouteReferencePct": 92.8,
-  "nativeTested": 606,
+  "nativeRouteReferencePct": 93.6,
+  "nativeTested": 610,
   "nativeTestedDenominator": 653,
-  "nativeTestedPct": 92.8,
+  "nativeTestedPct": 93.42,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -29,9 +28,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 5,
   "httpRustStatus": {
-    "native-tested": 436,
+    "native-tested": 440,
     "native-untested": 0,
-    "missing": 34
+    "missing": 30
   },
   "wsRustStatus": {
     "native-tested": 141,
@@ -373,19 +372,19 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/mobile/devices/:deviceId/heartbeat` | native-tested | native-tested | `tests/binary_mobile_routes.rs::mobile_routes_through_the_binary` | routes/mobile.ts |
 | POST | `/api/mobile/devices/register` | native-tested | native-tested | `tests/binary_mobile_routes.rs::push_devices_and_routines_are_owner_scoped_through_the_binary` | routes/mobile.ts |
 | POST | `/api/mobile/push-devices/test` | native-tested | native-tested | `tests/binary_mobile_routes.rs::push_devices_and_routines_are_owner_scoped_through_the_binary` | routes/mobile.ts |
-| POST | `/api/network/deploy` | missing | missing |  | routes/network.ts |
+| POST | `/api/network/deploy` | native-tested | native-tested | `tests/binary_coverage_100_batch2.rs::network_ssh_test_and_deploy_enforce_scope_and_work_through_the_binary` | routes/network.ts |
 | POST | `/api/network/nodes/register` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/network.ts |
 | POST | `/api/network/scan` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/network.ts |
 | POST | `/api/network/ssh/enable` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/network.ts |
-| POST | `/api/network/ssh/test` | missing | missing |  | routes/network.ts |
+| POST | `/api/network/ssh/test` | native-tested | native-tested | `tests/binary_coverage_100_batch2.rs::network_ssh_test_and_deploy_enforce_scope_and_work_through_the_binary` | routes/network.ts |
 | POST | `/api/nodes/:id/credential` | native-tested | native-tested | `tests/binary_misc_routes.rs::node_credentials_enforce_ownership_and_revocation_through_binary` | server.ts |
 | POST | `/api/plan-runs/:runId/apply` | native-tested | native-tested | `tests/binary_session_routes.rs::plan_run_apply_and_cleanup_work_through_the_binary` | routes/plan-runs.ts |
 | POST | `/api/plan-runs/:runId/cancel` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary` | routes/plan-runs.ts |
 | POST | `/api/plan-runs/:runId/cleanup` | native-tested | native-tested | `tests/binary_session_routes.rs::plan_run_apply_and_cleanup_work_through_the_binary` | routes/plan-runs.ts |
-| POST | `/api/plan-runs/:runId/resume` | missing | mounted-incomplete |  | routes/plan-runs.ts |
+| POST | `/api/plan-runs/:runId/resume` | native-tested | native-tested | `tests/binary_coverage_100_batch2.rs::plan_runs_dag_claims_verification_and_resume_through_the_binary` | routes/plan-runs.ts |
 | POST | `/api/plan-templates/:id/instantiate` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_template_instantiation_validates_and_returns_proposed_tasks_through_the_binary` | routes/plan-runs.ts |
 | POST | `/api/plans/:id/generate` | native-tested | native-tested | `tests/binary_coverage_90.rs::plans_and_todos_generate_routes_work_through_the_binary` | routes/plans.ts |
-| POST | `/api/plans/:id/runs` | missing | mounted-incomplete |  | routes/plan-runs.ts |
+| POST | `/api/plans/:id/runs` | native-tested | native-tested | `tests/binary_coverage_100_batch2.rs::plan_runs_dag_claims_verification_and_resume_through_the_binary` | routes/plan-runs.ts |
 | POST | `/api/plans/:id/start` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
 | POST | `/api/plans/:id/tasks/:taskId/start` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_routes_through_the_binary` | routes/plans.ts |
 | POST | `/api/plugins/:id/disable` | native-tested | native-tested | `tests/binary_misc_routes.rs::plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary`, `tests/binary_plugins_routes.rs::plugin_routes_discover_persist_configure_and_toggle_through_the_binary` | routes/plugins.ts |

@@ -1642,6 +1642,7 @@ impl Application {
             .merge(
                 super::channels_mount::network_routes(&auth, assessments.clone())
                     .map_err(std::io::Error::other)?
+                    .with_terminals(Arc::new(terminal_routes.clone()))
                     .router(),
             )
             .merge(

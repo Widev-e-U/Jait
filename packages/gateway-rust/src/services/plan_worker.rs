@@ -223,11 +223,123 @@ impl PlanWorker {
                     && result.tool_calls.is_empty()
                     && result.finish_reason.as_deref() == Some("stop") =>
             {
-                report(&attempt, &result.content_text, &model.openai_api_key)
+                let parsed = report(&attempt, &result.content_text, &model.openai_api_key);
+                match parsed {
+                    TextOutcome::Passed { report, .. } => {
+                        run_verification_gates(&attempt, report, cancelled, &model.openai_api_key)
+                            .await
+                    }
+                    other => other,
+                }
             }
             Ok(_) => TextOutcome::Interrupted(WORKER_FAILED),
             Err(_) => TextOutcome::Interrupted(WORKER_TIMED_OUT),
         }
+    }
+}
+
+async fn run_verification_gates(
+    attempt: &TextAttempt,
+    report: Value,
+    cancelled: &ProcessCancellation,
+    api_key: &str,
+) -> TextOutcome {
+    if attempt.task.verification.is_empty() {
+        return TextOutcome::Passed {
+            report,
+            verification: Vec::new(),
+        };
+    }
+    let cwd = attempt
+        .repo_path
+        .as_deref()
+        .filter(|p| p.is_dir())
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| {
+            std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+        });
+    let mut results = Vec::with_capacity(attempt.task.verification.len());
+    for gate in &attempt.task.verification {
+        if cancelled.is_cancelled() {
+            return TextOutcome::Interrupted(WORKER_STOPPED);
+        }
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.arg("-c")
+            .arg(&gate.command)
+            .current_dir(&cwd)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        let run = tokio::time::timeout(Duration::from_secs(gate.timeout_seconds), cmd.output());
+        let outcome = tokio::select! {
+            _ = cancelled.wait_cancelled() => return TextOutcome::Interrupted(WORKER_STOPPED),
+            res = run => res,
+        };
+        match outcome {
+            Ok(Ok(output)) => {
+                let exit_code = output.status.code().unwrap_or(-1);
+                let passed = output.status.success();
+                let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                if !stderr.is_empty() {
+                    if !combined.is_empty() {
+                        combined.push('\n');
+                    }
+                    combined.push_str(&stderr);
+                }
+                let output_clean = clean(&combined, 16_384, api_key);
+                results.push(json!({
+                    "label": gate.label,
+                    "command": gate.command,
+                    "passed": passed,
+                    "exitCode": exit_code,
+                    "output": output_clean,
+                }));
+                if !passed {
+                    return TextOutcome::Failed {
+                        error: format!("verification gate failed: {}", gate.label),
+                        report: Some(report),
+                        verification: Some(results),
+                        retryable: true,
+                    };
+                }
+            }
+            Ok(Err(err)) => {
+                results.push(json!({
+                    "label": gate.label,
+                    "command": gate.command,
+                    "passed": false,
+                    "exitCode": -1,
+                    "output": clean(&err.to_string(), 1000, api_key),
+                }));
+                return TextOutcome::Failed {
+                    error: format!("verification gate failed: {}", gate.label),
+                    report: Some(report),
+                    verification: Some(results),
+                    retryable: true,
+                };
+            }
+            Err(_) => {
+                results.push(json!({
+                    "label": gate.label,
+                    "command": gate.command,
+                    "passed": false,
+                    "exitCode": -1,
+                    "output": "verification gate timed out",
+                }));
+                return TextOutcome::Failed {
+                    error: format!("verification gate timed out: {}", gate.label),
+                    report: Some(report),
+                    verification: Some(results),
+                    retryable: true,
+                };
+            }
+        }
+    }
+    TextOutcome::Passed {
+        report,
+        verification: results,
     }
 }
 
@@ -270,6 +382,7 @@ fn report(attempt: &TextAttempt, text: &str, key: &str) -> TextOutcome {
     let rejected = || TextOutcome::Failed {
         error: "invalid agent report: expected a text-only report for this attempt".into(),
         report: None,
+        verification: None,
         retryable: true,
     };
     if text.len() > 64 * 1024 {
@@ -302,11 +415,15 @@ fn report(attempt: &TextAttempt, text: &str, key: &str) -> TextOutcome {
         .collect();
     report.error = report.error.map(|error| clean(&error, 2000, key));
     match (report.status.as_str(), report.error.as_ref()) {
-        ("completed", None) => TextOutcome::Passed(json!(report)),
+        ("completed", None) => TextOutcome::Passed {
+            report: json!(report),
+            verification: Vec::new(),
+        },
         ("failed" | "blocked", Some(error)) if !error.is_empty() => TextOutcome::Failed {
             error: error.clone(),
             retryable: report.status == "failed",
             report: Some(json!(report)),
+            verification: None,
         },
         _ => rejected(),
     }
