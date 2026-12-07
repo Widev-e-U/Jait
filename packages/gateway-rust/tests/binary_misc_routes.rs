@@ -882,6 +882,192 @@ async fn release_routes_report_upstream_failures_through_the_binary() {
 }
 
 #[tokio::test]
+async fn persona_agent_chat_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let base = &gateway.base;
+    let open_url = format!("{base}/api/persona-agents/helper/chat");
+    let register = |body: Value| {
+        client
+            .post(format!("{base}/api/auth/register"))
+            .json(&body)
+            .send()
+    };
+    let owner: Value = register(json!({"username":"owner", "password":"owner-pass-123"}))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let owner = owner["access_token"].as_str().unwrap();
+    let invitation: Value = client
+        .post(format!("{base}/api/auth/invitations"))
+        .bearer_auth(owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let other: Value = register(json!({
+        "username":"other", "password":"other-pass-123", "invitation":invitation["invitation"]
+    }))
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let other = other["access_token"].as_str().unwrap();
+    let profile_url = format!("{base}/api/persona-agents/helper");
+    let profile = json!({
+        "name":"Helper", "persona":"Help the owner", "avatar":"Nova", "providerId":"codex",
+        "requiresApproval":false, "paused":false, "repositoryIds":[], "skillIds":[],
+        "allowedTools":[], "schedule":{"kind":"adaptive", "rules":""},
+        "notificationChannels":[], "notificationEvents":[], "chatThreadId":"legacy",
+        "legacyChatThreadIds":["archived", 42], "customField":{"keep":true}
+    });
+    client
+        .put(&profile_url)
+        .bearer_auth(owner)
+        .json(&profile)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let foreign_save = client
+        .put(&profile_url)
+        .bearer_auth(other)
+        .json(&profile)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(foreign_save.status(), 404);
+    assert_eq!(
+        foreign_save.json::<Value>().await.unwrap(),
+        json!({"error":"Agent profile not found"})
+    );
+
+    let unauthorized = client.post(&open_url).send().await.unwrap();
+    assert_eq!(unauthorized.status(), 401);
+    let open = |token: &str| client.post(&open_url).bearer_auth(token).send();
+    let forbidden = open(other).await.unwrap();
+    assert_eq!(forbidden.status(), 404);
+    assert_eq!(
+        forbidden.json::<Value>().await.unwrap(),
+        json!({"error":"Agent profile not found"})
+    );
+
+    let (first, second) = tokio::join!(open(owner), open(owner));
+    let first: Value = first
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let second: Value = second
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(first, second);
+    let session_id = first["sessionId"].as_str().unwrap();
+    assert_eq!(first, json!({"sessionId":session_id, "projectId":null}));
+    let session_url = format!("{base}/api/sessions/{session_id}");
+    let session: Value = client
+        .get(&session_url)
+        .bearer_auth(owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(session["name"], "Chat with Helper");
+    let metadata: Value = serde_json::from_str(session["metadata"].as_str().unwrap()).unwrap();
+    assert_eq!(metadata["chatPersonaAgentId"], "helper");
+    let state: Value = client
+        .get(format!("{session_url}/state"))
+        .bearer_auth(owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(state["chat.providerRuntimeMode"], "supervised");
+    let profiles = || {
+        client
+            .get(format!("{base}/api/persona-agents"))
+            .bearer_auth(owner)
+            .send()
+    };
+    let saved: Value = profiles()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(saved["agents"][0]["chatSessionId"], session_id);
+    assert_eq!(saved["agents"][0]["customField"], json!({"keep":true}));
+    assert_eq!(
+        saved["agents"][0]["legacyChatThreadIds"],
+        json!(["archived", "legacy"])
+    );
+
+    client
+        .post(format!("{session_url}/archive"))
+        .bearer_auth(owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let reopened: Value = open(owner)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_ne!(reopened["sessionId"], first["sessionId"]);
+    let saved: Value = profiles()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(saved["agents"][0]["chatSessionId"], reopened["sessionId"]);
+    assert_eq!(
+        saved["agents"][0]["legacyChatThreadIds"],
+        json!(["archived", "legacy"])
+    );
+}
+
+#[tokio::test]
 async fn team_rooms_enforce_thread_ownership_and_persist_messages() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()

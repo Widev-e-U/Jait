@@ -7,13 +7,13 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 477,
-  "native-tested": 471,
-  "missing": 3,
+  "native-tested": 472,
   "native-untested": 3,
-  "nativeRouteReferencePct": 99.4,
-  "nativeTested": 654,
+  "missing": 2,
+  "nativeRouteReferencePct": 99.6,
+  "nativeTested": 655,
   "nativeTestedDenominator": 672,
-  "nativeTestedPct": 97.32,
+  "nativeTestedPct": 97.47,
   "wsTotal": 159,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -28,9 +28,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 36,
   "backgroundServicesMissing": 2,
   "httpRustStatus": {
-    "native-tested": 471,
+    "native-tested": 472,
     "native-untested": 3,
-    "missing": 3
+    "missing": 2
   },
   "wsRustStatus": {
     "native-tested": 149,
@@ -379,7 +379,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/network/ssh/enable` | native-tested | native-tested | `tests/binary_network_security_routes.rs::network_security_codegraph_through_the_binary` | routes/network.ts |
 | POST | `/api/network/ssh/test` | native-tested | native-tested | `tests/binary_coverage_100_batch2.rs::network_ssh_test_and_deploy_enforce_scope_and_work_through_the_binary` | routes/network.ts |
 | POST | `/api/nodes/:id/credential` | native-tested | native-tested | `tests/binary_misc_routes.rs::node_credentials_enforce_ownership_and_revocation_through_binary` | server.ts |
-| POST | `/api/persona-agents/:id/chat` | missing | missing |  | routes/team-chat.ts |
+| POST | `/api/persona-agents/:id/chat` | native-tested | native-tested | `tests/binary_misc_routes.rs::persona_agent_chat_through_the_binary` | routes/team-chat.ts |
 | POST | `/api/plan-runs/:runId/apply` | native-tested | native-tested | `tests/binary_session_routes.rs::plan_run_apply_and_cleanup_work_through_the_binary` | routes/plan-runs.ts |
 | POST | `/api/plan-runs/:runId/cancel` | native-tested | native-tested | `tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary` | routes/plan-runs.ts |
 | POST | `/api/plan-runs/:runId/cleanup` | native-tested | native-tested | `tests/binary_session_routes.rs::plan_run_apply_and_cleanup_work_through_the_binary` | routes/plan-runs.ts |
@@ -518,7 +518,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | PUT | `/api/meeting-recordings/settings` | native-tested | native-tested | `tests/binary_plans_routes.rs::meeting_settings_and_live_preview_through_the_binary` | routes/meeting-recordings.ts |
 | PUT | `/api/messenger/presence` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary` | routes/messenger.ts |
 | PUT | `/api/mobile/routines/:kind` | native-tested | native-tested | `tests/binary_mobile_routes.rs::push_devices_and_routines_are_owner_scoped_through_the_binary` | routes/mobile.ts |
-| PUT | `/api/persona-agents/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
+| PUT | `/api/persona-agents/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary`, `tests/binary_misc_routes.rs::persona_agent_chat_through_the_binary` | routes/threads.ts |
 | PUT | `/api/repos/:id/strategy` | native-tested | native-tested | `tests/binary_repos.rs::repository_crud_and_strategy_are_owned_through_the_binary` | routes/repositories.ts |
 | PUT | `/api/sessions/:sessionId/loop/checks` | native-tested | native-tested | `tests/binary_session_routes.rs::session_loop_checks_plan_and_retry_tool_work_through_the_binary` | routes/chat.ts |
 | POST | `/api/chat/cancel` | native-untested | native-untested |  |  |

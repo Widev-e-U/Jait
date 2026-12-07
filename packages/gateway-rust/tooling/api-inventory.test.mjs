@@ -25,12 +25,14 @@ test('inventory does not turn path references into tested parity claims', () => 
   assert.deepEqual(remaining.map(({ method, path, status }) => `${status} ${method} ${path}`).sort(), [
     'missing ANY /api/dev-proxy',
     'missing ANY /api/projects/{}/skill-proposals',
-    'missing POST /api/persona-agents/:id/chat',
     'native-untested POST /api/chat/cancel',
     'native-untested POST /api/jait-todos/{}/start',
     'native-untested POST /api/jait-todos/{}/work',
   ]);
   assert.equal(inventory.http.find((route) => route.method === 'POST' && route.path === '/api/jobs/:id/review')?.status, 'native-tested');
+  const personaChat = inventory.http.find((route) => route.method === 'POST' && route.path === '/api/persona-agents/:id/chat');
+  assert.equal(personaChat?.status, 'native-tested');
+  assert.ok(personaChat.binaryTests.some(({ name }) => name === 'persona_agent_chat_through_the_binary'));
   for (const prefix of ['/api/git', '/api/project']) {
     assert.ok(!inventory.http.some((route) => route.clientOnly && route.path === prefix), `wildcard prefix ${prefix}`);
   }

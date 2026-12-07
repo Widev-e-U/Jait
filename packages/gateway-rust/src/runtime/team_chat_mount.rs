@@ -7,6 +7,8 @@
 //! not mounted here, so a posted message is recorded and routed but no agent turn runs yet.
 use crate::routes::auth::{self, AuthState, response};
 use crate::routes::team_chat::{self as handlers, AuthUser as TeamUser};
+use crate::services::json_state::SessionStateService;
+use crate::services::sessions::{CreateSession, SessionRecord, SessionService};
 use crate::services::team_chat::{
     AgentDirectory, NewThread, PersonaAgentProfile, SessionLookup, SessionRef, TeamChatService,
     TeamChatStore, TeamDelivery, TeamRoom, TeamRoomMessage, ThreadRef, ThreadWriter,
@@ -17,8 +19,8 @@ use axum::{
     response::Response,
     routing::{get, post},
 };
-use rusqlite::{Connection, OptionalExtension, params};
-use serde_json::Value;
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde_json::{Value, json};
 
 #[derive(Clone)]
 pub struct TeamChatRoutes {
@@ -28,6 +30,7 @@ pub struct TeamChatRoutes {
 impl TeamChatRoutes {
     pub fn router(self) -> Router {
         Router::new()
+            .route("/api/persona-agents/{id}/chat", post(open_profile_chat))
             .route("/api/team-rooms", get(list).post(create))
             .route("/api/team-rooms/{id}", get(get_room))
             .route("/api/team-rooms/{id}/messages", post(post_message))
@@ -342,6 +345,104 @@ impl SessionLookup for SqlSessions<'_> {
             .ok()
             .flatten()
             .and_then(|s| s.metadata)
+    }
+}
+
+fn profile_chat(
+    db: &Connection,
+    user_id: &str,
+    agent_id: &str,
+) -> rusqlite::Result<Option<SessionRecord>> {
+    let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+    let data: Option<String> = tx
+        .query_row(
+            "SELECT data FROM persona_agents WHERE id=?1 AND user_id=?2",
+            params![agent_id, user_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(mut profile) = data
+        .and_then(decode)
+        .and_then(|value| crate::tools::persona_agents::parse_profile(&value).ok())
+        .filter(|profile| profile["id"].as_str() == Some(agent_id))
+    else {
+        return Ok(None);
+    };
+
+    let sessions = SessionService::new(&tx);
+    if let Some(session_id) = profile["chatSessionId"].as_str()
+        && let Some(session) = sessions.get(session_id, Some(user_id))?
+        && session.status.as_deref() == Some("active")
+    {
+        return Ok(Some(session));
+    }
+
+    let session = sessions.create(CreateSession {
+        user_id: Some(user_id.to_owned()),
+        name: Some(format!(
+            "Chat with {}",
+            profile["name"].as_str().expect("validated profile name")
+        )),
+        metadata: Some(
+            [("chatPersonaAgentId".into(), json!(agent_id))]
+                .into_iter()
+                .collect(),
+        ),
+        ..CreateSession::default()
+    })?;
+    SessionStateService::new(&tx).set(
+        &session.id,
+        &[("chat.providerRuntimeMode".into(), json!("supervised"))]
+            .into_iter()
+            .collect(),
+    )?;
+
+    let mut legacy_threads: Vec<_> = profile["legacyChatThreadIds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if let Some(thread) = profile["chatThreadId"].as_str()
+        && !legacy_threads.contains(&thread)
+    {
+        legacy_threads.push(thread);
+    }
+    profile["legacyChatThreadIds"] = json!(legacy_threads);
+    profile["chatSessionId"] = json!(session.id);
+    let now = chrono_now();
+    profile["updatedAt"] = json!(now);
+    let fields = profile.as_object_mut().expect("validated profile object");
+    fields.remove("activeTasks");
+    fields.remove("liveState");
+    tx.execute(
+        "UPDATE persona_agents SET data=?3, updated_at=?4 WHERE id=?1 AND user_id=?2",
+        params![agent_id, user_id, profile.to_string(), now],
+    )?;
+    tx.commit()?;
+    Ok(Some(session))
+}
+
+async fn open_profile_chat(
+    Path(id): Path<String>,
+    State(state): State<TeamChatRoutes>,
+    request: Request,
+) -> Response {
+    let user = match auth::require_user(&state.auth, request.headers()).await {
+        Ok(user) => user,
+        Err(error) => return *error,
+    };
+    match state
+        .auth
+        .with_database(move |db| Ok(profile_chat(db, &user.id, &id)?))
+        .await
+    {
+        Ok(Some(session)) => response(
+            200,
+            json!({"sessionId": session.id, "projectId": session.project_id}),
+        ),
+        Ok(None) => response(404, json!({"error": "Agent profile not found"})),
+        Err(_) => response(500, json!({"error": "Database operation failed"})),
     }
 }
 

@@ -1,13 +1,13 @@
 {
   "summary": {
     "httpTotal": 477,
-    "native-tested": 471,
-    "missing": 3,
+    "native-tested": 472,
     "native-untested": 3,
-    "nativeRouteReferencePct": 99.4,
-    "nativeTested": 654,
+    "missing": 2,
+    "nativeRouteReferencePct": 99.6,
+    "nativeTested": 655,
     "nativeTestedDenominator": 672,
-    "nativeTestedPct": 97.32,
+    "nativeTestedPct": 97.47,
     "wsTotal": 159,
     "wsUpgrades": 6,
     "wsInbound": 46,
@@ -22,9 +22,9 @@
     "backgroundServices": 36,
     "backgroundServicesMissing": 2,
     "httpRustStatus": {
-      "native-tested": 471,
+      "native-tested": 472,
       "native-untested": 3,
-      "missing": 3
+      "missing": 2
     },
     "wsRustStatus": {
       "native-tested": 149,
@@ -5822,10 +5822,16 @@
       "nodeFiles": [
         "routes/team-chat.ts"
       ],
-      "status": "missing",
+      "status": "native-tested",
       "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustFile": "runtime/team_chat_mount.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "persona_agent_chat_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -8298,6 +8304,10 @@
         {
           "file": "tests/binary_thread_routes.rs",
           "name": "thread_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "persona_agent_chat_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"

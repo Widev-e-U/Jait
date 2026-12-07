@@ -1862,6 +1862,20 @@
         {
           "file": "tests/binary_thread_routes.rs",
           "name": "thread_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "persona_agent_chat_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/persona-agents/:id/chat",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "persona_agent_chat_through_the_binary"
         }
       ]
     },

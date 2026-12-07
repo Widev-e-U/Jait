@@ -634,8 +634,8 @@ async fn save_persona_agent(
         let text = Value::Object(data).to_string();
         conn.execute(
             "INSERT INTO persona_agents (id, user_id, data, updated_at) VALUES (?1, ?2, ?3, ?4) \
-             ON CONFLICT(id) DO UPDATE SET user_id = excluded.user_id, data = excluded.data, \
-             updated_at = excluded.updated_at",
+             ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at \
+             WHERE persona_agents.user_id = excluded.user_id",
             params![id, user_id, text, now],
         )?;
         select_persona_agent(conn, &id, &user_id)
@@ -644,7 +644,7 @@ async fn save_persona_agent(
 
     match saved {
         Ok(Some(agent)) => json_response(200, agent),
-        Ok(None) => error_response(400, "Failed to save agent profile"),
+        Ok(None) => error_response(404, "Agent profile not found"),
         Err(response) => *response,
     }
 }
