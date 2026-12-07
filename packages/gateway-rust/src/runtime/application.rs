@@ -508,6 +508,9 @@ pub struct Application {
     plugins: crate::routes::plugins::PluginManagerPort,
     /// Shared with the provider routes; `serve` owns periodic CLI update checks.
     provider_updates: Option<crate::services::provider_updates::ProviderUpdateService>,
+    /// Shared Matrix messenger routes and background connection/presence/reauth services.
+    messenger_bridge: Arc<crate::services::messenger_bridge::MessengerBridge>,
+    messenger: Arc<crate::routes::messenger::NativeMessengerService>,
 }
 
 struct SchedulerOwner {
@@ -1836,6 +1839,18 @@ impl Application {
             consent_decisions = Some(Arc::new(routes.clone()));
             router = router.merge(routes.router());
         }
+        let messenger_bridge = Arc::new(crate::services::messenger_bridge::MessengerBridge::default());
+        let messenger = Arc::new(crate::routes::messenger::NativeMessengerService::new(
+            state_dir.clone(),
+            messenger_bridge.clone(),
+        ));
+        router = router.merge(
+            crate::routes::messenger::MessengerRoutes {
+                auth: auth.clone(),
+                service: messenger.clone(),
+            }
+            .router(),
+        );
         router = router.merge(
             super::mobile_mount::composed_mobile_routes(&auth, consent.clone(), scheduler.clone())
                 .router(),
@@ -1880,6 +1895,8 @@ impl Application {
                 channels,
                 plugins,
                 provider_updates,
+                messenger_bridge,
+                messenger,
             }),
             Err(error) => {
                 scheduler_stop.cancel();
@@ -1983,6 +2000,7 @@ impl Application {
         config.session_waits = Some(self.session_waits.clone());
         config.screen_shares = Some(self.screen_shares.clone());
         config.screen_control = self.screen_control.clone();
+        config.messenger = Some(self.messenger_bridge.clone());
         let hub = Arc::new(crate::ws::WsHub::new(config));
         let generated_root = std::env::var_os("JAIT_RUST_WATCH_GENERATED_ROOT")
             .map(std::path::PathBuf::from)
@@ -2273,6 +2291,18 @@ impl Application {
             tokio::spawn(async move { worker.run_thread_restart_recovery(stopped).await })
         });
         let store_close = self.store_supervisor.as_ref().map(|owner| owner.0.clone());
+        let messenger_conn_task = {
+            let svc = self.messenger.clone();
+            let stop = scheduler_stop.clone();
+            tokio::spawn(async move { svc.run_connection_loop(stop).await })
+        };
+        let messenger_presence_task = {
+            let svc = self.messenger.clone();
+            let stop = scheduler_stop.clone();
+            tokio::spawn(async move { svc.run_presence_loop(stop).await })
+        };
+        let shutdown_messenger = self.messenger.clone();
+        let shutdown_messenger_bridge = self.messenger_bridge.clone();
         let shutdown_channels = self.channels.clone();
         let shutdown_provider_updates = provider_updates.clone();
         let ws = self.ws_transport.clone();
@@ -2286,6 +2316,10 @@ impl Application {
             terminal_reaper_stop.cancel();
             background_sweeps_stop.cancel();
             sandbox_maintenance_stop.cancel();
+            shutdown_messenger.stop_all_reauth();
+            shutdown_messenger_bridge.stop();
+            let _ = messenger_conn_task.await;
+            let _ = messenger_presence_task.await;
             if let Some(updates) = &shutdown_provider_updates {
                 updates.stop();
             }

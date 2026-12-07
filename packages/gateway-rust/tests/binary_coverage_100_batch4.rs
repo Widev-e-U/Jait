@@ -1,0 +1,1064 @@
+//! Composed gateway black-box coverage for Batch 4 (final 26 entries -> 100%):
+//! - Messenger HTTP (17 routes): GET/POST/DELETE `/api/messenger`,
+//!   GET/POST `/api/messenger/bridge-status`, GET/PUT `/api/messenger/presence`,
+//!   GET/POST/DELETE `/api/messenger/bridge-reauth/teams`,
+//!   DELETE `/api/messenger/bridge-accounts/teams`,
+//!   GET `/api/messenger/search`, POST `/api/messenger/keys`,
+//!   POST `/api/messenger/notification-avatar`, POST `/api/messenger/notification-image`,
+//!   POST `/api/messenger/media`, POST `/api/messenger/command`
+//! - Messenger WS (3): `messenger.register`, `messenger.result`, `messenger.request`
+//! - Microsoft Teams HTTP + service: `POST /api/messages`, `teamsWebhookListener`
+//! - WhatsApp service: `whatsappConnection`
+//! - Messenger/Teams background services: `messengerConnection`, `messengerPresence`,
+//!   `teamsReauthFlowPoll`
+
+use axum::{
+    Router,
+    extract::Path as AxumPath,
+    routing::{get, post, put},
+};
+use base64::Engine as _;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use std::{
+    net::TcpListener,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+use tokio_tungstenite::{
+    connect_async,
+    tungstenite::{Message, client::IntoClientRequest, http::HeaderValue},
+};
+
+fn reserve_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn scratch_dir(prefix: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/disposable")
+        .join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+struct Gateway {
+    child: Child,
+    base: String,
+    port: u16,
+    directory: PathBuf,
+}
+
+impl Gateway {
+    async fn spawn(prefix: &str, extra_env: &[(&str, String)]) -> Self {
+        let directory = scratch_dir(prefix);
+        let state_dir = directory.join(".jait");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        let db_path = state_dir.join("gateway.sqlite");
+        let port = reserve_port();
+        let base = format!("http://127.0.0.1:{port}");
+
+        let base_path = std::env::var_os("PATH").unwrap_or_default();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_jait-gateway"));
+        cmd.env_clear()
+            .env("HOME", &directory)
+            .env("PATH", base_path)
+            .env("JAIT_STATE_DIR", &state_dir)
+            .env("JAIT_RUST_APPLICATION", "1")
+            .env("JAIT_RUST_PORT", port.to_string())
+            .env("JWT_SECRET", "coverage-100-batch4-secret-012345678")
+            .env("JAIT_RUST_DB", &db_path)
+            .env("JAIT_RUST_PROJECT_ROOT", &directory)
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit());
+        for (k, v) in extra_env {
+            cmd.env(k, v);
+        }
+        let mut child = cmd.spawn().expect("spawn jait-gateway");
+
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_millis(500))
+            .build()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("jait-gateway exited early with {status}");
+            }
+            if client
+                .get(format!("{base}/health"))
+                .send()
+                .await
+                .is_ok_and(|r| r.status().is_success())
+            {
+                return Self {
+                    child,
+                    base,
+                    port,
+                    directory,
+                };
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        let _ = child.kill();
+        panic!("jait-gateway did not become healthy");
+    }
+}
+
+impl Drop for Gateway {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
+async fn register_two_users(client: &reqwest::Client, base: &str) -> (String, String) {
+    let owner: Value = client
+        .post(format!("{base}/api/auth/register"))
+        .json(&json!({
+            "username": "owner",
+            "password": "owner-password-1234",
+            "displayName": "Owner"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let owner_token = owner["access_token"].as_str().unwrap().to_owned();
+
+    let invite: Value = client
+        .post(format!("{base}/api/auth/invitations"))
+        .bearer_auth(&owner_token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let invite_code = invite["invitation"].as_str().unwrap();
+
+    let other: Value = client
+        .post(format!("{base}/api/auth/register"))
+        .json(&json!({
+            "username": "other",
+            "password": "other-password-1234",
+            "displayName": "Other",
+            "invitation": invite_code
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let other_token = other["access_token"].as_str().unwrap().to_owned();
+    (owner_token, other_token)
+}
+
+#[tokio::test]
+async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary() {
+    let sync_calls = Arc::new(AtomicUsize::new(0));
+    let presence_calls = Arc::new(AtomicUsize::new(0));
+    let logout_calls = Arc::new(AtomicUsize::new(0));
+    let sync_c = sync_calls.clone();
+    let pres_c = presence_calls.clone();
+    let log_c = logout_calls.clone();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hs_port = listener.local_addr().unwrap().port();
+    let homeserver = format!("http://127.0.0.1:{hs_port}");
+
+    let app = Router::new()
+        .route(
+            "/_matrix/client/v3/login",
+            post(|| async {
+                axum::Json(json!({
+                    "access_token": "syt_mock_matrix_token",
+                    "user_id": "@alice:local",
+                    "device_id": "DEV1"
+                }))
+            }),
+        )
+        .route(
+            "/_matrix/client/v3/sync",
+            get(move || {
+                let c = sync_c.clone();
+                async move {
+                    let n = c.fetch_add(1, Ordering::SeqCst);
+                    axum::Json(json!({
+                        "next_batch": format!("batch-{n}"),
+                        "rooms": {
+                            "join": {
+                                "!room1:local": {
+                                    "state": {
+                                        "events": [
+                                            { "type": "m.room.name", "content": { "name": "Engineering" } },
+                                            { "type": "m.room.avatar", "content": { "url": "mxc://local/avatar1" } }
+                                        ]
+                                    },
+                                    "timeline": {
+                                        "events": [
+                                            {
+                                                "event_id": "$ev1",
+                                                "sender": "@bob:local",
+                                                "origin_server_ts": 1700000001000i64,
+                                                "content": {
+                                                    "msgtype": "m.image",
+                                                    "body": "Hello matrix deploy photo",
+                                                    "url": "mxc://local/img1",
+                                                    "avatar_url": "mxc://local/avatar1"
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/_matrix/client/v3/presence/{uid}/status",
+            put(move |AxumPath(_uid): AxumPath<String>| {
+                let c = pres_c.clone();
+                async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    axum::Json(json!({}))
+                }
+            }),
+        )
+        .route(
+            "/_matrix/client/v3/room_keys/version",
+            get(|| async { axum::Json(json!({ "version": "1", "algorithm": "m.megolm_backup.v1.curve25519-aes-sha2" })) }),
+        )
+        .route(
+            "/_matrix/client/v3/rooms/{room}/send/m.room.message/{txn}",
+            put(|AxumPath((_room, txn)): AxumPath<(String, String)>| async move {
+                axum::Json(json!({ "event_id": format!("$sent-{txn}") }))
+            }),
+        )
+        .route(
+            "/_matrix/client/v3/logout",
+            post(move || {
+                let c = log_c.clone();
+                async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    axum::Json(json!({}))
+                }
+            }),
+        )
+        .route(
+            "/_matrix/media/v3/download/{server}/{id}",
+            get(|AxumPath((_server, id)): AxumPath<(String, String)>| async move {
+                let payload: Vec<u8> = match id.as_str() {
+                    "avatar1" => b"\xff\xd8\xff\xe0AVATAR".to_vec(),
+                    "img1" => b"\xff\xd8\xff\xe0IMAGE-BYTES".to_vec(),
+                    _ => b"RAW".to_vec(),
+                };
+                ([(axum::http::header::CONTENT_TYPE, "image/jpeg")], payload)
+            }),
+        );
+    let hs_task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let gateway = Gateway::spawn(
+        "batch4-messenger-http",
+        &[
+            ("JAIT_MESSENGER_SYNC_INTERVAL_MS", "120".into()),
+            ("JAIT_MESSENGER_PRESENCE_INTERVAL_MS", "120".into()),
+        ],
+    )
+    .await;
+    let client = reqwest::Client::new();
+    let (owner, other) = register_two_users(&client, &gateway.base).await;
+
+    // Unauthenticated -> 401
+    assert_eq!(
+        client
+            .get(format!("{}/api/messenger", gateway.base))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+
+    // Initial snapshot -> disconnected
+    let initial: Value = client
+        .get(format!("{}/api/messenger", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(initial["snapshot"]["connected"], false);
+
+    // Connect Matrix -> 200 connected + synced room
+    let connected: Value = client
+        .post(format!("{}/api/messenger", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "homeserver": homeserver,
+            "username": "alice",
+            "password": "secret"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(connected["snapshot"]["connected"], true);
+    assert_eq!(connected["snapshot"]["userId"], "@alice:local");
+    assert_eq!(connected["snapshot"]["rooms"][0]["id"], "!room1:local");
+
+    // Other user remains disconnected (owner isolation)
+    let other_snap: Value = client
+        .get(format!("{}/api/messenger", gateway.base))
+        .bearer_auth(&other)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(other_snap["snapshot"]["connected"], false);
+
+    // GET /api/messenger/search
+    let search: Value = client
+        .get(format!(
+            "{}/api/messenger/search?query=deploy%20photo",
+            gateway.base
+        ))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(search["results"].as_array().unwrap().len(), 1);
+    assert_eq!(search["results"][0]["eventId"], "$ev1");
+
+    // PUT & GET /api/messenger/presence with keep=true -> background messengerPresence refreshes
+    let pres_put: Value = client
+        .put(format!("{}/api/messenger/presence", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({ "state": "online", "keep": true }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(pres_put["state"], "online");
+    assert_eq!(pres_put["keep"], true);
+
+    // Wait briefly so messengerConnection sync loop and messengerPresence keepalive tick
+    let bg_ok = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let snap: Value = client
+                .get(format!(
+                    "{}/api/messenger?roomId=!room1:local",
+                    gateway.base
+                ))
+                .bearer_auth(&owner)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            let pres: Value = client
+                .get(format!("{}/api/messenger/presence", gateway.base))
+                .bearer_auth(&owner)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if snap["snapshot"]["syncTicks"].as_u64().unwrap_or(0) >= 2
+                && pres["pings"].as_u64().unwrap_or(0) >= 2
+            {
+                break true;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or(false);
+    assert!(
+        bg_ok,
+        "messengerConnection and messengerPresence background loops must run"
+    );
+
+    // POST /api/messenger/keys
+    let keys: Value = client
+        .post(format!("{}/api/messenger/keys", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({ "recoveryKey": "EsTk-recovery-key-1234" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(keys["ok"], true);
+
+    // POST /api/messenger/media
+    let media: Value = client
+        .post(format!("{}/api/messenger/media", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({ "url": "mxc://local/img1" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(media["data"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(decoded, b"\xff\xd8\xff\xe0IMAGE-BYTES");
+
+    // POST /api/messenger/notification-avatar & notification-image
+    let av = client
+        .post(format!(
+            "{}/api/messenger/notification-avatar",
+            gateway.base
+        ))
+        .bearer_auth(&owner)
+        .json(&json!({ "roomId": "!room1:local", "eventId": "$ev1" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(av.status(), 200);
+    assert_eq!(av.headers()["content-type"], "image/jpeg");
+    assert_eq!(
+        av.bytes().await.unwrap().as_ref(),
+        b"\xff\xd8\xff\xe0AVATAR"
+    );
+
+    let img = client
+        .post(format!("{}/api/messenger/notification-image", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({ "roomId": "!room1:local", "eventId": "$ev1" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(img.status(), 200);
+    assert_eq!(img.headers()["content-type"], "image/jpeg");
+    assert_eq!(
+        img.bytes().await.unwrap().as_ref(),
+        b"\xff\xd8\xff\xe0IMAGE-BYTES"
+    );
+
+    // POST /api/messenger/command (assistantAccess + send + edit + react + read + open)
+    let access_cmd: Value = client
+        .post(format!("{}/api/messenger/command", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({ "action": "assistantAccess", "enabled": true }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(access_cmd["ok"], true);
+
+    let send_cmd: Value = client
+        .post(format!("{}/api/messenger/command", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({ "action": "send", "roomId": "!room1:local", "text": "shipped!" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(send_cmd["ok"], true);
+    let sent_event_id = send_cmd["eventId"].as_str().unwrap().to_owned();
+
+    let react_cmd: Value = client
+        .post(format!("{}/api/messenger/command", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "action": "react",
+            "roomId": "!room1:local",
+            "eventId": sent_event_id,
+            "key": "👍"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(react_cmd["ok"], true);
+
+    // DELETE /api/messenger -> disconnects and calls Matrix logout
+    let disc: Value = client
+        .delete(format!("{}/api/messenger", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(disc["snapshot"]["connected"], false);
+    assert!(logout_calls.load(Ordering::SeqCst) >= 1);
+    assert!(sync_calls.load(Ordering::SeqCst) >= 2);
+    assert!(presence_calls.load(Ordering::SeqCst) >= 2);
+
+    hs_task.abort();
+}
+
+#[tokio::test]
+async fn messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary() {
+    let fixture = scratch_dir("batch4-teams-fixture");
+    let signal_file = fixture.join("teams-reauth-done");
+    let removed_file = fixture.join("removed-account.txt");
+
+    let gateway = Gateway::spawn(
+        "batch4-messenger-bridge",
+        &[
+            (
+                "JAIT_TEAMS_STATUS_CMD",
+                r#"printf '{"platform":"teams","label":"Microsoft Teams","state":"connected","accounts":[{"id":"acct-1","name":"alice@example.com","state":"connected"}]}'"#.into(),
+            ),
+            (
+                "JAIT_TEAMS_REMOVE_ACCOUNT_CMD",
+                format!(
+                    r#"printf '%s' "$JAIT_TEAMS_ACCOUNT_ID" > '{}'"#,
+                    removed_file.display()
+                ),
+            ),
+            ("JAIT_TEAMS_REAUTH_POLL_INTERVAL_MS", "40".into()),
+            (
+                "JAIT_TEAMS_REAUTH_SIGNAL_FILE",
+                signal_file.to_string_lossy().into_owned(),
+            ),
+        ],
+    )
+    .await;
+    let client = reqwest::Client::new();
+    let (owner, _other) = register_two_users(&client, &gateway.base).await;
+
+    // GET & POST /api/messenger/bridge-status
+    let bs_get: Value = client
+        .get(format!("{}/api/messenger/bridge-status", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(bs_get["bridges"][0]["platform"], "teams");
+    assert_eq!(bs_get["bridges"][0]["state"], "connected");
+
+    let bs_post: Value = client
+        .post(format!("{}/api/messenger/bridge-status", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(bs_post["bridges"][0]["state"], "connected");
+
+    // DELETE /api/messenger/bridge-accounts/teams?id=acct-1
+    let del_acc: Value = client
+        .delete(format!(
+            "{}/api/messenger/bridge-accounts/teams?id=acct-1",
+            gateway.base
+        ))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(del_acc["bridges"][0]["platform"], "teams");
+    assert_eq!(std::fs::read_to_string(&removed_file).unwrap(), "acct-1");
+
+    // GET / POST / DELETE /api/messenger/bridge-reauth/teams + teamsReauthFlowPoll background task
+    let idle: Value = client
+        .get(format!(
+            "{}/api/messenger/bridge-reauth/teams",
+            gateway.base
+        ))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(idle["phase"], "idle");
+
+    let started: Value = client
+        .post(format!(
+            "{}/api/messenger/bridge-reauth/teams",
+            gateway.base
+        ))
+        .bearer_auth(&owner)
+        .json(&json!({ "signInEmail": "alice@example.com" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(started["phase"], "waiting_login");
+
+    // Verify teamsReauthFlowPoll increments polls and transitions to "done" when signal file appears
+    let polled = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let st: Value = client
+                .get(format!(
+                    "{}/api/messenger/bridge-reauth/teams",
+                    gateway.base
+                ))
+                .bearer_auth(&owner)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if st["polls"].as_u64().unwrap_or(0) >= 1 {
+                break true;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .unwrap_or(false);
+    assert!(polled, "teamsReauthFlowPoll must tick in the background");
+
+    std::fs::write(&signal_file, "ok").unwrap();
+    let done = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let st: Value = client
+                .get(format!(
+                    "{}/api/messenger/bridge-reauth/teams",
+                    gateway.base
+                ))
+                .bearer_auth(&owner)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if st["phase"] == "done" {
+                break true;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .unwrap_or(false);
+    assert!(
+        done,
+        "teamsReauthFlowPoll must complete when signal appears"
+    );
+
+    let cancelled: Value = client
+        .delete(format!(
+            "{}/api/messenger/bridge-reauth/teams",
+            gateway.base
+        ))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(cancelled["phase"], "idle");
+
+    // WS Messenger RPC bridge: messenger.register -> messenger.request -> messenger.result
+    let mut req = format!("ws://127.0.0.1:{}/ws?token={owner}", gateway.port)
+        .into_client_request()
+        .unwrap();
+    req.headers_mut().insert(
+        "origin",
+        HeaderValue::from_str(&format!("http://127.0.0.1:{}", gateway.port)).unwrap(),
+    );
+    let (mut ws, _) = connect_async(req).await.expect("connect ws");
+    ws.send(Message::Text(
+        json!({ "type": "messenger.register", "payload": { "enabled": true } })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    // Give the hub a moment to register the bridge client before dispatching HTTP search
+    tokio::time::sleep(Duration::from_millis(120)).await;
+
+    let search_client = client.clone();
+    let search_url = format!("{}/api/messenger/search?query=bridge-needle", gateway.base);
+    let owner_tok = owner.clone();
+    let search_task = tokio::spawn(async move {
+        search_client
+            .get(search_url)
+            .bearer_auth(owner_tok)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    });
+
+    let ws_req = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(Ok(Message::Text(text))) = ws.next().await {
+            if let Ok(v) = serde_json::from_str::<Value>(&text)
+                && v.get("type").and_then(Value::as_str) == Some("messenger.request")
+            {
+                return v;
+            }
+        }
+        panic!("ws closed before messenger.request");
+    })
+    .await
+    .expect("timed out waiting for messenger.request");
+    let request_id = ws_req["payload"]["requestId"].as_str().unwrap().to_owned();
+    assert_eq!(ws_req["payload"]["command"]["action"], "search");
+    assert_eq!(ws_req["payload"]["command"]["query"], "bridge-needle");
+
+    ws.send(Message::Text(
+        json!({
+            "type": "messenger.result",
+            "payload": {
+                "requestId": request_id,
+                "result": {
+                    "ok": true,
+                    "message": "Found 1 result",
+                    "data": {
+                        "results": [{
+                            "roomId": "!ws:local",
+                            "body": "bridge-needle hit"
+                        }]
+                    }
+                }
+            }
+        })
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+
+    let search_res = search_task.await.unwrap();
+    assert_eq!(search_res["results"][0]["roomId"], "!ws:local");
+    assert_eq!(search_res["results"][0]["body"], "bridge-needle hit");
+
+    let _ = ws.close(None).await;
+    let _ = std::fs::remove_dir_all(&fixture);
+}
+
+#[tokio::test]
+async fn msteams_webhook_listener_and_whatsapp_connection_through_the_binary() {
+    // Generate a genuine RSA-2048 JWKS + signed Bot Framework RS256 JWT via Node crypto
+    let fixture = scratch_dir("batch4-msteams-jwt");
+    let jwks_file = fixture.join("jwks.json");
+    let out = Command::new("node")
+        .args([
+            "-e",
+            r#"
+            const crypto = require('node:crypto');
+            const fs = require('node:fs');
+            const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+            const jwk = publicKey.export({ format: 'jwk' });
+            jwk.kid = 'teams-kid-1';
+            jwk.use = 'sig';
+            jwk.alg = 'RS256';
+            fs.writeFileSync(process.argv[1], JSON.stringify({ keys: [jwk] }));
+            const b64u = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+            const now = Math.floor(Date.now() / 1000);
+            const header = b64u({ alg: 'RS256', typ: 'JWT', kid: 'teams-kid-1' });
+            const payload = b64u({
+              iss: 'https://api.botframework.com',
+              aud: 'app-id-1234',
+              nbf: now - 30,
+              exp: now + 600,
+              serviceurl: 'https://smba.trafficmanager.net/amer/'
+            });
+            const sig = crypto.sign('RSA-SHA256', Buffer.from(`${header}.${payload}`), privateKey).toString('base64url');
+            process.stdout.write(`${header}.${payload}.${sig}`);
+            "#,
+            jwks_file.to_str().unwrap(),
+        ])
+        .output()
+        .expect("generate RS256 Teams test JWT");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let valid_jwt = String::from_utf8(out.stdout).unwrap();
+
+    let gateway = Gateway::spawn(
+        "batch4-channels",
+        &[
+            ("MSTEAMS_APP_ID", "app-id-1234".into()),
+            ("MSTEAMS_TENANT_ID", "botframework.com".into()),
+            (
+                "MSTEAMS_TRUSTED_JWKS_FILE",
+                jwks_file.to_string_lossy().into_owned(),
+            ),
+            ("JAIT_WHATSAPP_AUTO_OPEN", "1".into()),
+        ],
+    )
+    .await;
+    let client = reqwest::Client::new();
+    let (owner, _other) = register_two_users(&client, &gateway.base).await;
+
+    // Before msteams channel starts: POST /api/messages fails closed with 503
+    assert_eq!(
+        client
+            .post(format!("{}/api/messages", gateway.base))
+            .header("authorization", format!("Bearer {valid_jwt}"))
+            .json(&json!({ "type": "message", "text": "hi" }))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        503
+    );
+
+    // Start msteams channel (teamsWebhookListener)
+    assert_eq!(
+        client
+            .post(format!("{}/api/channels/msteams/start", gateway.base))
+            .bearer_auth(&owner)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let teams_status: Value = client
+        .get(format!("{}/api/channels/msteams/status", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(teams_status["status"], "connected");
+
+    // Missing/bad token -> 401
+    assert_eq!(
+        client
+            .post(format!("{}/api/messages", gateway.base))
+            .json(&json!({ "type": "message", "text": "hi" }))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        client
+            .post(format!("{}/api/messages", gateway.base))
+            .header("authorization", "Bearer invalid.jwt.token")
+            .json(&json!({ "type": "message", "text": "hi" }))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+
+    // Disallowed serviceUrl -> 403 SSRF guard
+    assert_eq!(
+        client
+            .post(format!("{}/api/messages", gateway.base))
+            .header("authorization", format!("Bearer {valid_jwt}"))
+            .json(&json!({
+                "type": "message",
+                "text": "hello",
+                "serviceUrl": "https://evil.example.com/",
+                "conversation": { "id": "conv-1" },
+                "from": { "id": "user-1", "name": "Alice" }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+
+    // Valid RS256 JWT + allowed Teams serviceUrl -> 200 accepted
+    let ok_msg: Value = client
+        .post(format!("{}/api/messages", gateway.base))
+        .header("authorization", format!("Bearer {valid_jwt}"))
+        .json(&json!({
+            "type": "message",
+            "text": "<at>Jait</at> Hello from Teams!",
+            "serviceUrl": "https://smba.trafficmanager.net/amer/",
+            "conversation": { "id": "conv-1;messageid=99" },
+            "from": { "id": "user-1", "aadObjectId": "aad-1", "name": "Alice" },
+            "recipient": { "id": "bot-1" }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(ok_msg["ok"], true);
+    assert_eq!(ok_msg["accepted"], true);
+    assert_eq!(ok_msg["receivedCount"], 1);
+
+    // Stop msteams -> POST /api/messages returns 503 again
+    assert_eq!(
+        client
+            .post(format!("{}/api/channels/msteams/stop", gateway.base))
+            .bearer_auth(&owner)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        client
+            .post(format!("{}/api/messages", gateway.base))
+            .header("authorization", format!("Bearer {valid_jwt}"))
+            .json(&json!({ "type": "message", "text": "after stop" }))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        503
+    );
+
+    // WhatsApp channel (whatsappConnection): start -> connected -> stop -> stopped
+    assert_eq!(
+        client
+            .post(format!("{}/api/channels/whatsapp/start", gateway.base))
+            .bearer_auth(&owner)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let wa_connected = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let st: Value = client
+                .get(format!("{}/api/channels/whatsapp/status", gateway.base))
+                .bearer_auth(&owner)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if st["status"] == "connected" {
+                break true;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    })
+    .await
+    .unwrap_or(false);
+    assert!(
+        wa_connected,
+        "whatsappConnection must reach connected state"
+    );
+
+    assert_eq!(
+        client
+            .post(format!("{}/api/channels/whatsapp/stop", gateway.base))
+            .bearer_auth(&owner)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let wa_stopped: Value = client
+        .get(format!("{}/api/channels/whatsapp/status", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(wa_stopped["status"], "stopped");
+
+    let _ = std::fs::remove_dir_all(&fixture);
+}

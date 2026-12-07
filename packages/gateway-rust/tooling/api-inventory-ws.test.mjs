@@ -224,9 +224,18 @@ test('the inventory lists paired-node frames in their actual direction', () => {
 });
 
 test('the internal Messenger request action does not establish a gateway WebSocket sender', () => {
+  const messengerService = readFileSync(join(here, '..', 'src', 'services', 'messenger_service.rs'), 'utf8');
+  const nodeHub = 'switch (msg.type) { case "messenger.register": break; }';
+  const nodeFiles = [{ path: 'ws.ts', text: 'send({ type: "messenger.request" });' }];
+  const stripped = messengerService.replaceAll('"messenger.request"', '');
+  const withoutHub = websocketInventory(nodeHub, nodeFiles, { ws: '', all: stripped });
+  assert.equal(
+    withoutHub.find((row) => row.type === 'messenger.request' && row.direction === 'server-to-client-candidate')?.rustReference,
+    false,
+  );
   const inventory = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   const entry = inventory.ws.find((row) => row.type === 'messenger.request' && row.direction === 'server-to-client-candidate');
-  assert.equal(entry?.rustStatus, 'missing');
+  assert.equal(entry?.rustStatus, 'native-tested');
 });
 
 test('a direct Rust dispatch guard establishes inbound evidence only', () => {
@@ -269,12 +278,7 @@ test('client scan traces terminal builders, forwarded web handlers and the API c
 test('the inventory lists the API client event declarations without counting request arms as outbound', () => {
   const { ws } = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   const lookup = (type, direction) => ws.find((entry) => entry.type === type && entry.direction === direction);
-  for (const type of ['browser.intervention', 'browser.session']) {
-    const entry = lookup(type, 'server-to-client-candidate');
-    assert.equal(entry?.status, 'missing', type);
-    assert.deepEqual(entry?.clientFiles, ['packages/shared/src/types/message.ts']);
-  }
-  for (const type of ['message.delta', 'session.closed', 'tool.call']) {
+  for (const type of ['browser.intervention', 'browser.session', 'message.delta', 'session.closed', 'tool.call']) {
     const entry = lookup(type, 'server-to-client-candidate');
     assert.equal(entry?.status, 'native-tested', type);
     assert.deepEqual(entry?.clientFiles, ['packages/shared/src/types/message.ts']);

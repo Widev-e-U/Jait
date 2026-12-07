@@ -2152,15 +2152,22 @@ async fn channels_are_authenticated_and_report_unconfigured_telegram() {
         .json()
         .await
         .unwrap();
-    // The native Telegram connector is always registered (as in Node) and
-    // reports `stopped` with no token until the user configures it.
+    // The native channel connectors (msteams, telegram, whatsapp) are registered and
+    // report `stopped` until configured/started.
+    let items = list.as_array().expect("channels array");
+    let ids: Vec<&str> = items
+        .iter()
+        .filter_map(|c| c.get("id").and_then(serde_json::Value::as_str))
+        .collect();
+    assert_eq!(ids, vec!["msteams", "telegram", "whatsapp"]);
+    let telegram = items.iter().find(|c| c["id"] == "telegram").unwrap();
     assert_eq!(
-        list,
-        serde_json::json!([{
+        telegram,
+        &serde_json::json!({
             "id": "telegram", "label": "Telegram", "status": "stopped",
             "enabled": false, "config": {"tokenSet": false},
             "expiresAt": null, "link": null, "qr": null
-        }])
+        })
     );
     let status = client
         .get(format!("{base}/api/channels/telegram/status"))

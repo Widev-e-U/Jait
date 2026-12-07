@@ -998,6 +998,8 @@ pub struct WsHubConfig {
     /// When unset, screen-share signaling and stop requests are ignored.
     pub screen_shares: Option<ScreenShares>,
     pub screen_control: Option<Arc<dyn crate::routes::screen_share::ScreenShareControlPort>>,
+    /// Legacy browser Messenger RPC bridge (`ws.ts` `messenger.register` / `messenger.result`).
+    pub messenger: Option<Arc<crate::services::messenger_bridge::MessengerBridge>>,
 }
 
 /// The screen-share domain state the REST routes and the socket share.
@@ -1233,6 +1235,7 @@ impl Default for WsHubConfig {
             session_waits: None,
             screen_shares: None,
             screen_control: None,
+            messenger: None,
         }
     }
 }
@@ -3037,6 +3040,9 @@ impl WsHub {
     }
 
     fn unregister(&self, id: &str) {
+        if let Some(messenger) = &self.config.messenger {
+            messenger.unregister(id);
+        }
         let mut inner = self.inner.lock().expect("hub state");
         inner.clients.remove(id);
         self.disconnect_registered_nodes(&mut inner, id);
@@ -4134,6 +4140,75 @@ async fn handle_message(
         "ui.state" => update_ui_state(hub, client_id, payload).await,
         "architecture.render-result" => {
             hub.receive_architecture_render_result(client_id, &payload);
+        }
+        "messenger.register" => {
+            if let Some(messenger) = hub.config.messenger.clone() {
+                let user_id = {
+                    let inner = hub.inner.lock().expect("hub state");
+                    inner
+                        .clients
+                        .get(client_id)
+                        .and_then(|c| c.user_id.clone())
+                };
+                if let Some(user_id) = user_id {
+                    if payload.get("enabled") == Some(&Value::Bool(true)) {
+                        let cid_active = client_id.to_owned();
+                        let hub_active = Arc::downgrade(hub);
+                        let cid_send = client_id.to_owned();
+                        let hub_send = Arc::downgrade(hub);
+                        messenger.register(
+                            client_id.to_owned(),
+                            crate::services::messenger_bridge::BrowserClient {
+                                user_id,
+                                active: Arc::new(move || {
+                                    Ok(hub_active.upgrade().is_some_and(|h| {
+                                        h.inner
+                                            .lock()
+                                            .expect("hub state")
+                                            .clients
+                                            .contains_key(&cid_active)
+                                    }))
+                                }),
+                                send: Arc::new(move |request| {
+                                    let Some(h) = hub_send.upgrade() else {
+                                        return Err("hub stopped".into());
+                                    };
+                                    let value = serde_json::to_value(request)
+                                        .map_err(|e| e.to_string())?;
+                                    if h.send_to_client(
+                                        &cid_send,
+                                        envelope("messenger.request", Some(""), value),
+                                    ) {
+                                        Ok(())
+                                    } else {
+                                        Err("client disconnected".into())
+                                    }
+                                }),
+                            },
+                        );
+                    } else {
+                        messenger.unregister(client_id);
+                    }
+                }
+            }
+        }
+        "messenger.result" => {
+            if let Some(messenger) = hub.config.messenger.clone() {
+                let user_id = {
+                    let inner = hub.inner.lock().expect("hub state");
+                    inner
+                        .clients
+                        .get(client_id)
+                        .and_then(|c| c.user_id.clone())
+                };
+                if let (Some(user_id), Some(request_id), Some(result)) = (
+                    user_id,
+                    payload.get("requestId").and_then(Value::as_str),
+                    payload.get("result"),
+                ) {
+                    messenger.complete(client_id, &user_id, request_id, result);
+                }
+            }
         }
         "screen-share:offer" | "screen-share:answer" | "screen-share:ice-candidate" => {
             relay_share_signal(hub, client_id, kind, payload).await;
