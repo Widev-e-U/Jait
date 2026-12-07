@@ -246,6 +246,8 @@ async fn repository_todos_and_proposal_aliases_are_owner_scoped() {
         .unwrap();
     assert_eq!(response.status(), 200);
     assert_eq!(response.json::<Value>().await.unwrap(), json!({"ok": true}));
+    // Todo generation is wired natively in the composed binary; without a configured
+    // provider/API key for the owner, inference fails closed instead of writing todos.
     let response = client
         .post(url(&format!("{todos}/generate")))
         .bearer_auth(&owner)
@@ -253,7 +255,7 @@ async fn repository_todos_and_proposal_aliases_are_owner_scoped() {
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 503);
+    assert_eq!(response.status(), 500);
     let response = client
         .delete(url(&todo))
         .bearer_auth(&owner)

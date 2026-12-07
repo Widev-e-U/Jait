@@ -171,19 +171,18 @@ async fn repository_crud_and_strategy_are_owned_through_the_binary() {
     .await;
     assert_eq!(status, 200, "{created}");
     let id = created["repo"]["id"].as_str().unwrap().to_owned();
-    // Ownership is enforced before the forge adapter reports its availability.
-    for (method, suffix) in [
-        (M::GET, ""),
-        (M::GET, "/1"),
-        (M::GET, "/1/diff"),
-        (M::PATCH, "/1"),
-        (M::POST, "/1/comments"),
-        (M::POST, "/1/reviews"),
-        (M::POST, "/1/merge"),
-        (M::POST, "/1/resolve-conflicts"),
+    // Ownership is enforced before validation or the forge adapter runs.
+    for (method, suffix, owned_status) in [
+        (M::GET, "", 502),
+        (M::GET, "/1", 502),
+        (M::GET, "/1/diff", 502),
+        (M::PATCH, "/1", 400),
+        (M::POST, "/1/comments", 400),
+        (M::POST, "/1/reviews", 400),
+        (M::POST, "/1/merge", 502),
+        (M::POST, "/1/resolve-conflicts", 503),
     ] {
         let path = format!("/api/repos/{id}/pull-requests{suffix}");
-        let owned_status = if method == M::GET { 502 } else { 503 };
         for (token, expected) in [("", 401), (&other, 404), (&owner, owned_status)] {
             let (status, body) = call(method.clone(), path.clone(), token.to_owned(), None).await;
             assert_eq!(status, expected, "{method} {path}: {body}");
@@ -529,14 +528,57 @@ esac
         .await
         .unwrap();
     assert_eq!(diff, json!({"patch":"stub patch", "truncated":false}));
-    let refused = client
-        .post(format!("{endpoint}/7/comments"))
+    // Conflict resolution has no native write backend yet and fails closed with 503.
+    let unresolved = client
+        .post(format!("{endpoint}/7/resolve-conflicts"))
         .bearer_auth(token)
-        .json(&json!({"body":"do not send"}))
+        .json(&json!({}))
         .send()
         .await
         .unwrap();
-    assert_eq!(refused.status(), 503);
+    assert_eq!(unresolved.status(), 503);
+    // Pull-request writes require a separate consent decision (read approval never grants writes).
+    let comment_req = client
+        .post(format!("{endpoint}/7/comments"))
+        .bearer_auth(token)
+        .json(&json!({"body":"do not send"}));
+    let pending_comment = tokio::spawn(async move { comment_req.send().await.unwrap() });
+    let write_consent_id = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let queue = client
+                .get(format!("{}/api/consent/pending", gateway.base))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            if let Some(entry) = queue["requests"].as_array().unwrap().first() {
+                assert_ne!(entry["toolName"], "git.forge-pr-read");
+                break entry["id"].as_str().unwrap().to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("pull request write must wait for its own consent");
+    client
+        .post(format!(
+            "{}/api/consent/{write_consent_id}/reject",
+            gateway.base
+        ))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let refused = pending_comment.await.unwrap();
+    assert_eq!(refused.status(), 502);
     assert_eq!(
         std::fs::read_to_string(marker).unwrap(),
         "list\nview\ndiff\n"
