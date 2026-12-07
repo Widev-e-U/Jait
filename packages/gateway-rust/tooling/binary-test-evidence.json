@@ -4650,6 +4650,46 @@
           "name": "git_stacked_action_commit_push_pr_commit_flow_and_thread_create_pr_through_the_binary"
         }
       ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/network/ssh/test",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch2.rs",
+          "name": "network_ssh_test_and_deploy_enforce_scope_and_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/network/deploy",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch2.rs",
+          "name": "network_ssh_test_and_deploy_enforce_scope_and_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/plans/:id/runs",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch2.rs",
+          "name": "plan_runs_dag_claims_verification_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/plan-runs/:runId/resume",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch2.rs",
+          "name": "plan_runs_dag_claims_verification_and_resume_through_the_binary"
+        }
+      ]
     }
   ],
   "ws": [

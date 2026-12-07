@@ -294,10 +294,7 @@ const FAIL_CLOSED_ROUTES = new Set([
 ]);
 // Mounted endpoints with a working subset and missing production collaborators. An empty
 // success is not evidence that the omitted backend has no data. Keys use normalized paths.
-const INCOMPLETE_ROUTES = new Set([
-  // Plan dispatch handles one tool-free task. Dependency graphs, workspaces and verification remain missing.
-  'POST /api/plans/{}/runs', 'POST /api/plan-runs/{}/resume',
-]);
+const INCOMPLETE_ROUTES = new Set([]);
 
 // --- Rust routes (axum) ---
 const rustRoutes = new Set();

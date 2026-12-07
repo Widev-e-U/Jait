@@ -1553,8 +1553,11 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     let (status, refused) = call(M::POST, proposed, &owner, Some(json!({}))).await;
     assert_eq!(status, 400, "{refused}");
     assert_eq!(refused["issues"][0]["code"], "task_not_approved");
-    let scoped = create_plan(json!({"id":"scoped","title":"Write","status":"approved","resources":{"writes":["out.txt"]}})).await;
-    assert_eq!(call(M::POST, scoped, &owner, Some(json!({}))).await.0, 501);
+    let unsupported = create_plan(json!({"id":"scoped","title":"Write","status":"approved","worker":{"kind":"acp","providerId":"codex"},"resources":{"writes":["out.txt"]}})).await;
+    assert_eq!(
+        call(M::POST, unsupported, &owner, Some(json!({}))).await.0,
+        501
+    );
 
     let held = create_plan(
         json!({"id":"held","title":"Hold","status":"approved","resources":{},"maxAttempts":1}),

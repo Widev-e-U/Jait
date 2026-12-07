@@ -83,6 +83,7 @@ pub struct NetworkRoutes {
     pub local: LocalNetworkView,
     pub inventory: Arc<dyn NetworkInventory>,
     pub clock: Clock,
+    pub terminals: Option<Arc<dyn crate::ws::WsTerminalControl>>,
     state: Arc<Mutex<NetworkState>>,
 }
 impl NetworkRoutes {
@@ -99,8 +100,14 @@ impl NetworkRoutes {
             local,
             inventory,
             clock,
+            terminals: None,
             state: Arc::new(Mutex::new(NetworkState::default())),
         }
+    }
+
+    pub fn with_terminals(mut self, terminals: Arc<dyn crate::ws::WsTerminalControl>) -> Self {
+        self.terminals = Some(terminals);
+        self
     }
 
     pub fn router(self) -> Router {
@@ -108,12 +115,85 @@ impl NetworkRoutes {
             .route("/api/network/interfaces", get(handle))
             .route("/api/network/scan/latest", get(handle))
             .route("/api/network/scan", post(handle))
+            .route("/api/network/ssh/test", post(handle))
             .route("/api/network/ssh/enable", post(handle))
+            .route("/api/network/deploy", post(handle))
             .route("/api/network/nodes", get(handle))
             .route("/api/network/nodes/register", post(handle))
             .route("/api/network/devices", get(handle))
             .route("/api/network/topology", get(handle))
             .with_state(self)
+    }
+
+    async fn authorize_target(
+        &self,
+        owner: &str,
+        scope_id: Option<&str>,
+        ip: std::net::IpAddr,
+        port: Option<u16>,
+    ) -> Result<(), String> {
+        let now_ms = (self.clock)();
+        let target_str = ip.to_string();
+        let scope_permits = |scope: &Value| -> bool {
+            let Some(expires_at) = scope.get("expiresAt").and_then(Value::as_str) else {
+                return false;
+            };
+            let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(expires_at) else {
+                return false;
+            };
+            if parsed.timestamp_millis() <= now_ms {
+                return false;
+            }
+            let excluded = ["exclusions", "excludedTargets"].iter().any(|field| {
+                scope
+                    .get(*field)
+                    .and_then(Value::as_array)
+                    .is_some_and(|list| {
+                        list.iter().any(|v| v.as_str() == Some(target_str.as_str()))
+                    })
+            });
+            if excluded {
+                return false;
+            }
+            let targeted = scope
+                .get("targets")
+                .and_then(Value::as_array)
+                .is_some_and(|list| list.iter().any(|v| v.as_str() == Some(target_str.as_str())));
+            if !targeted {
+                return false;
+            }
+            if let Some(port) = port {
+                let port_allowed = scope
+                    .get("ports")
+                    .and_then(Value::as_array)
+                    .is_some_and(|list| list.iter().any(|v| v.as_u64() == Some(u64::from(port))));
+                if !port_allowed {
+                    return false;
+                }
+            }
+            true
+        };
+        let service = self.assessments.get().await;
+        if let Some(id) = scope_id {
+            let scope = service
+                .get_scope(id, owner)
+                .await
+                .map_err(|_| "Authorized assessment scope not found".to_owned())?;
+            if scope_permits(&scope) {
+                return Ok(());
+            }
+            return Err("Target is not permitted by the specified assessment scope".into());
+        }
+        let history = service.history(owner).await?;
+        let permitted = history
+            .get("scopes")
+            .and_then(Value::as_array)
+            .is_some_and(|scopes| scopes.iter().any(scope_permits));
+        if permitted {
+            Ok(())
+        } else {
+            Err("Target is not within an active authorized assessment scope".into())
+        }
     }
 
     fn nodes(&self, owner: &str) -> Vec<Value> {
@@ -401,10 +481,233 @@ async fn handle(State(state): State<NetworkRoutes>, request: Request) -> Respons
                 Ok(None) => response(200, no_scan()),
                 Err(error) => response(500, json!({"error":error})),
             },
+            (Method::POST, "/api/network/ssh/test") => {
+                let ip_raw = body
+                    .get("ip")
+                    .filter(|v| !v.is_null())
+                    .map(js_text)
+                    .unwrap_or_default();
+                let ip_trimmed = ip_raw.trim();
+                if ip_trimmed.is_empty() {
+                    return response(400, json!({"error":"IP address required"}));
+                }
+                let Ok(ip) = ip_trimmed.parse::<std::net::IpAddr>() else {
+                    return response(
+                        400,
+                        json!({"error":"Only literal IP addresses are supported"}),
+                    );
+                };
+                let port = match body.get("port") {
+                    None | Some(Value::Null) => 22u16,
+                    Some(v) => match v
+                        .as_u64()
+                        .and_then(|p| u16::try_from(p).ok())
+                        .filter(|&p| p >= 1)
+                    {
+                        Some(p) => p,
+                        None => return response(400, json!({"error":"Port must be 1-65535"})),
+                    },
+                };
+                let scope_id = body
+                    .get("scopeId")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty() && s.len() <= 256);
+                if let Err(error) = state
+                    .authorize_target(&user.id, scope_id, ip, Some(port))
+                    .await
+                {
+                    return response(403, json!({"error": error}));
+                }
+                let addr = std::net::SocketAddr::new(ip, port);
+                match tokio::time::timeout(
+                    Duration::from_secs(3),
+                    tokio::net::TcpStream::connect(addr),
+                )
+                .await
+                {
+                    Ok(Ok(mut stream)) => {
+                        use tokio::io::AsyncReadExt;
+                        let mut buf = [0u8; 256];
+                        let banner = match tokio::time::timeout(
+                            Duration::from_secs(1),
+                            stream.read(&mut buf),
+                        )
+                        .await
+                        {
+                            Ok(Ok(n)) if n > 0 => {
+                                let text = String::from_utf8_lossy(&buf[..n]);
+                                let line = text
+                                    .lines()
+                                    .next()
+                                    .unwrap_or("")
+                                    .trim()
+                                    .chars()
+                                    .filter(|c| c.is_ascii_graphic() || *c == ' ')
+                                    .take(100)
+                                    .collect::<String>();
+                                (!line.is_empty()).then_some(line)
+                            }
+                            _ => None,
+                        };
+                        let mut result = json!({
+                            "ip": ip_trimmed,
+                            "reachable": true,
+                            "authMethods": ["password", "publickey"],
+                        });
+                        if let Some(platform) = banner {
+                            result["platform"] = json!(platform);
+                        }
+                        bounded(200, result)
+                    }
+                    _ => bounded(
+                        200,
+                        json!({
+                            "ip": ip_trimmed,
+                            "reachable": false,
+                            "authMethods": [],
+                        }),
+                    ),
+                }
+            }
             (Method::POST, "/api/network/ssh/enable") => bounded(
                 200,
                 guidance(&body.get("platform").map(js_text).unwrap_or_default()),
             ),
+            (Method::POST, "/api/network/deploy") => {
+                let ip_raw = body
+                    .get("ip")
+                    .filter(|v| !v.is_null())
+                    .map(js_text)
+                    .unwrap_or_default();
+                let ip_trimmed = ip_raw.trim();
+                if ip_trimmed.is_empty() {
+                    return response(400, json!({"error":"IP address is required"}));
+                }
+                let Ok(ip) = ip_trimmed.parse::<std::net::IpAddr>() else {
+                    return response(400, json!({"error":"Invalid IP address"}));
+                };
+                let username_raw = body
+                    .get("username")
+                    .filter(|v| !v.is_null())
+                    .map(js_text)
+                    .unwrap_or_else(|| "root".into());
+                let username = username_raw.trim();
+                if username.is_empty()
+                    || username.len() > 64
+                    || username.starts_with('-')
+                    || !username
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+                {
+                    return response(400, json!({"error":"Invalid username"}));
+                }
+                let scope_id = body
+                    .get("scopeId")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty() && s.len() <= 256);
+                if let Err(error) = state.authorize_target(&user.id, scope_id, ip, None).await {
+                    return response(403, json!({"error": error}));
+                }
+                let terminal_id = body
+                    .get("terminalId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                if !terminal_id.is_empty() {
+                    let Some(terminals) = state.terminals.clone() else {
+                        return response(404, json!({"error":"Deploy terminal not found"}));
+                    };
+                    let target = format!("{username}@{ip_trimmed}");
+                    let cmd = format!(
+                        "ssh -o StrictHostKeyChecking=accept-new -- '{}' 'mkdir -p ~/.jait && echo Jait deploy ready'\r",
+                        target.replace('\'', "'\\''")
+                    );
+                    let owner = user.id.clone();
+                    let tid = terminal_id.to_owned();
+                    let written =
+                        tokio::task::spawn_blocking(move || terminals.write(&owner, &tid, &cmd))
+                            .await;
+                    match written {
+                        Ok(Ok(())) => {
+                            return bounded(
+                                200,
+                                json!({
+                                    "ok": true,
+                                    "terminalId": terminal_id,
+                                    "logs": [
+                                        format!("Deploy started for {username}@{ip_trimmed}."),
+                                        "Continue in the embedded terminal.",
+                                        "SSH and sudo prompts will appear there.",
+                                    ],
+                                }),
+                            );
+                        }
+                        _ => {
+                            return response(404, json!({"error":"Deploy terminal not found"}));
+                        }
+                    }
+                }
+                let port = body
+                    .get("port")
+                    .and_then(Value::as_u64)
+                    .and_then(|p| u16::try_from(p).ok())
+                    .filter(|&p| p >= 1)
+                    .unwrap_or(22);
+                let ssh_bin = std::env::var("JAIT_SSH_BIN").unwrap_or_else(|_| "ssh".into());
+                let target = format!("{username}@{ip_trimmed}");
+                let mut logs = vec![format!("[1/2] Connecting to {target}...")];
+                let output = tokio::process::Command::new(&ssh_bin)
+                    .args([
+                        "-o",
+                        "BatchMode=yes",
+                        "-o",
+                        "ConnectTimeout=5",
+                        "-o",
+                        "StrictHostKeyChecking=accept-new",
+                        "-o",
+                        "UserKnownHostsFile=/dev/null",
+                        "-p",
+                        &port.to_string(),
+                        "--",
+                        &target,
+                        "mkdir -p ~/.jait && echo 'Jait Gateway deployed successfully'",
+                    ])
+                    .stdin(std::process::Stdio::null())
+                    .output()
+                    .await;
+                match output {
+                    Ok(out) if out.status.success() => {
+                        let stdout = String::from_utf8_lossy(&out.stdout);
+                        for line in stdout
+                            .lines()
+                            .map(str::trim)
+                            .filter(|l| !l.is_empty())
+                            .take(50)
+                        {
+                            logs.push(line.chars().take(500).collect());
+                        }
+                        let url = format!("http://{ip_trimmed}:8000");
+                        logs.push(format!("[2/2] Dashboard: {url}"));
+                        bounded(200, json!({"ok": true, "logs": logs, "url": url}))
+                    }
+                    Ok(out) => {
+                        let stderr = String::from_utf8_lossy(&out.stderr);
+                        let err_msg = stderr.trim().chars().take(500).collect::<String>();
+                        let err_msg = if err_msg.is_empty() {
+                            "SSH deployment command failed".to_owned()
+                        } else {
+                            err_msg
+                        };
+                        logs.push(err_msg.clone());
+                        bounded(500, json!({"ok": false, "logs": logs, "error": err_msg}))
+                    }
+                    Err(err) => {
+                        let err_msg = format!("Failed to launch ssh: {err}");
+                        logs.push(err_msg.clone());
+                        bounded(500, json!({"ok": false, "logs": logs, "error": err_msg}))
+                    }
+                }
+            }
             (Method::POST, "/api/network/nodes/register") => {
                 match state.register_node(&user.id, &body) {
                     Ok(node) => bounded(200, json!({"ok":true,"node":node})),

@@ -115,14 +115,55 @@ struct Claims {
     protects: Option<Vec<String>>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TaskClaims {
+    #[serde(default)]
+    pub reads: Vec<String>,
+    #[serde(default)]
+    pub writes: Vec<String>,
+    #[serde(default)]
+    pub protects: Vec<String>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct VerificationGate {
+    pub label: String,
+    pub command: String,
+    #[serde(default = "default_gate_timeout")]
+    pub timeout_seconds: u64,
+}
+
+fn default_gate_timeout() -> u64 {
+    60
+}
+
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TextTask {
     pub id: String,
     pub title: String,
+    #[serde(default)]
     pub description: String,
+    #[serde(default = "default_task_timeout")]
     pub timeout_seconds: u64,
+    #[serde(default = "default_task_attempts")]
     pub max_attempts: u32,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub claims: TaskClaims,
+    #[serde(default)]
+    pub verification: Vec<VerificationGate>,
+}
+
+fn default_task_timeout() -> u64 {
+    1800
+}
+
+fn default_task_attempts() -> u32 {
+    2
 }
 
 pub enum CreateRun {
@@ -170,13 +211,18 @@ pub(super) struct TextAttempt {
     pub id: String,
     pub task: TextTask,
     pub number: u32,
+    pub repo_path: Option<std::path::PathBuf>,
 }
 
 pub(super) enum TextOutcome {
-    Passed(Value),
+    Passed {
+        report: Value,
+        verification: Vec<Value>,
+    },
     Failed {
         error: String,
         report: Option<Value>,
+        verification: Option<Vec<Value>>,
         retryable: bool,
     },
     Interrupted(&'static str),
@@ -194,10 +240,6 @@ fn issue(code: &str, id: Option<&str>, message: impl Into<String>) -> Value {
     json!({"code":code,"taskId":id,"message":message.into()})
 }
 
-fn empty_list(value: Option<&Value>) -> bool {
-    value.is_none_or(|value| value.as_array().is_some_and(Vec::is_empty))
-}
-
 fn integer(value: Option<&Value>, default: u64, maximum: u64) -> Option<u64> {
     let number = match value {
         None => default,
@@ -206,10 +248,116 @@ fn integer(value: Option<&Value>, default: u64, maximum: u64) -> Option<u64> {
     (1..=maximum).contains(&number).then_some(number)
 }
 
-fn text_task(raw: &Value) -> Result<TextTask, CreateRun> {
+fn parse_claim_list(
+    raw: Option<&Value>,
+    task_id: &str,
+    field: &str,
+) -> Result<Vec<String>, CreateRun> {
+    let invalid = |message: String| {
+        CreateRun::Invalid(vec![issue("invalid_resources", Some(task_id), message)])
+    };
+    let Some(value) = raw else {
+        return Ok(Vec::new());
+    };
+    let Some(items) = value.as_array() else {
+        return Err(invalid(format!(
+            "resources.{field} must be an array of strings"
+        )));
+    };
+    if items.len() > 64 {
+        return Err(invalid(format!(
+            "resources.{field} may list at most 64 entries"
+        )));
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(text) = item.as_str().map(crate::text::js_trim) else {
+            return Err(invalid(format!(
+                "resources.{field} entries must be strings"
+            )));
+        };
+        if text.is_empty()
+            || text.len() > 512
+            || text.contains('\0')
+            || text.split('/').any(|seg| seg == "..")
+        {
+            return Err(invalid(format!(
+                "invalid resource claim in resources.{field}"
+            )));
+        }
+        out.push(text.to_owned());
+    }
+    Ok(out)
+}
+
+fn parse_verification(
+    raw: Option<&Value>,
+    task_id: &str,
+) -> Result<Vec<VerificationGate>, CreateRun> {
+    let invalid = |message: String| {
+        CreateRun::Invalid(vec![issue("invalid_verification", Some(task_id), message)])
+    };
+    let Some(value) = raw else {
+        return Ok(Vec::new());
+    };
+    let Some(items) = value.as_array() else {
+        return Err(invalid("verification must be an array".into()));
+    };
+    if items.len() > 16 {
+        return Err(invalid("verification may contain at most 16 gates".into()));
+    }
+    let mut gates = Vec::with_capacity(items.len());
+    for (idx, item) in items.iter().enumerate() {
+        let Some(obj) = item.as_object() else {
+            return Err(invalid(format!(
+                "verification gate #{} must be an object",
+                idx + 1
+            )));
+        };
+        let command = obj
+            .get("command")
+            .and_then(Value::as_str)
+            .map(crate::text::js_trim)
+            .unwrap_or_default();
+        if command.is_empty() || command.len() > 1024 || command.contains('\0') {
+            return Err(invalid(format!(
+                "verification gate #{} requires a command (1-1024 chars)",
+                idx + 1
+            )));
+        }
+        let label = obj
+            .get("label")
+            .and_then(Value::as_str)
+            .map(crate::text::js_trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(command)
+            .chars()
+            .take(120)
+            .collect();
+        let Some(timeout_seconds) = integer(obj.get("timeoutSeconds"), 60, 600) else {
+            return Err(invalid(format!(
+                "verification gate #{} timeoutSeconds must be 1-600",
+                idx + 1
+            )));
+        };
+        gates.push(VerificationGate {
+            label,
+            command: command.to_owned(),
+            timeout_seconds,
+        });
+    }
+    Ok(gates)
+}
+
+fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
     let invalid = |code, id, message| CreateRun::Invalid(vec![issue(code, id, message)]);
+    let label = format!("task #{}", index + 1);
     let Some(task) = raw.as_object() else {
-        return Err(invalid("invalid_shape", None, "task #1 must be an object"));
+        return Err(invalid(
+            "invalid_shape",
+            None,
+            format!("{label} must be an object"),
+        ));
     };
     let id = task.get("id").and_then(Value::as_str).unwrap_or_default();
     if id.len() > 64
@@ -221,7 +369,7 @@ fn text_task(raw: &Value) -> Result<TextTask, CreateRun> {
         return Err(invalid(
             "invalid_task_id",
             None,
-            "task #1 needs an id of letters, digits, \".\", \"_\" or \"-\" (max 64)",
+            format!("{label} needs an id of letters, digits, \".\", \"_\" or \"-\" (max 64)"),
         ));
     }
     let title = task
@@ -233,7 +381,7 @@ fn text_task(raw: &Value) -> Result<TextTask, CreateRun> {
         return Err(invalid(
             "invalid_title",
             Some(id),
-            "title must be 1-200 characters",
+            "title must be 1-200 characters".into(),
         ));
     }
     let description = match task.get("description") {
@@ -243,7 +391,7 @@ fn text_task(raw: &Value) -> Result<TextTask, CreateRun> {
             return Err(invalid(
                 "invalid_shape",
                 Some(id),
-                "description must be a string",
+                "description must be a string".into(),
             ));
         }
     };
@@ -251,52 +399,268 @@ fn text_task(raw: &Value) -> Result<TextTask, CreateRun> {
         return Err(invalid(
             "invalid_description",
             Some(id),
-            "description must be at most 4000 characters",
+            "description must be at most 4000 characters".into(),
         ));
     }
     let Some(max_attempts) = integer(task.get("maxAttempts"), 2, 5) else {
         return Err(invalid(
             "invalid_attempts",
             Some(id),
-            "maxAttempts must be an integer from 1 to 5",
+            "maxAttempts must be an integer from 1 to 5".into(),
         ));
     };
     let Some(timeout_seconds) = integer(task.get("timeoutSeconds"), 1800, 86_400) else {
         return Err(invalid(
             "invalid_timeout",
             Some(id),
-            "timeoutSeconds must be an integer from 1 to 86400",
+            "timeoutSeconds must be an integer from 1 to 86400".into(),
         ));
     };
-    // Omitted resources imply write access to the project. Admit only explicit
-    // empty claims, no verification commands and the in-process Jait worker.
     if !task
-        .get("resources")
-        .and_then(Value::as_object)
-        .is_some_and(|claims| {
-            claims
-                .keys()
-                .all(|key| ["reads", "writes", "protects"].contains(&key.as_str()))
-                && claims.values().all(|claim| empty_list(Some(claim)))
-        })
-        || !empty_list(task.get("dependsOn"))
-        || !empty_list(task.get("verification"))
-        || !task
-            .get("worker")
-            .is_none_or(|worker| worker["kind"] == "jait")
-        || !task
-            .get("priority")
-            .is_none_or(|p| p.as_i64().is_some_and(|p| (-10..=10).contains(&p)))
+        .get("worker")
+        .is_none_or(|worker| worker["kind"] == "jait")
     {
         return Err(CreateRun::Unsupported);
     }
-    Ok(TextTask {
-        id: id.into(),
-        title: title.into(),
-        description: description.into(),
-        timeout_seconds,
-        max_attempts: max_attempts as u32,
-    })
+    let priority = match task.get("priority") {
+        None => 0,
+        Some(p) => match p.as_i64().filter(|p| (-10..=10).contains(p)) {
+            Some(p) => p,
+            None => {
+                return Err(invalid(
+                    "invalid_priority",
+                    Some(id),
+                    "priority must be an integer from -10 to 10".into(),
+                ));
+            }
+        },
+    };
+    let claims = match task.get("resources") {
+        None => TaskClaims::default(),
+        Some(Value::Object(obj)) => {
+            if !obj
+                .keys()
+                .all(|key| ["reads", "writes", "protects"].contains(&key.as_str()))
+            {
+                return Err(invalid(
+                    "invalid_resources",
+                    Some(id),
+                    "resources may only contain reads, writes, and protects".into(),
+                ));
+            }
+            TaskClaims {
+                reads: parse_claim_list(obj.get("reads"), id, "reads")?,
+                writes: parse_claim_list(obj.get("writes"), id, "writes")?,
+                protects: parse_claim_list(obj.get("protects"), id, "protects")?,
+            }
+        }
+        Some(_) => {
+            return Err(invalid(
+                "invalid_resources",
+                Some(id),
+                "resources must be an object".into(),
+            ));
+        }
+    };
+    let depends_on = match task.get("dependsOn") {
+        None => Vec::new(),
+        Some(Value::Array(items)) => {
+            if items.len() > 64 {
+                return Err(invalid(
+                    "invalid_depends_on",
+                    Some(id),
+                    "dependsOn may list at most 64 tasks".into(),
+                ));
+            }
+            let mut deps = Vec::with_capacity(items.len());
+            for item in items {
+                let Some(dep) = item.as_str() else {
+                    return Err(invalid(
+                        "invalid_depends_on",
+                        Some(id),
+                        "dependsOn entries must be task ID strings".into(),
+                    ));
+                };
+                if dep == id {
+                    return Err(invalid(
+                        "self_dependency",
+                        Some(id),
+                        format!("task \"{id}\" cannot depend on itself"),
+                    ));
+                }
+                if !deps.iter().any(|existing: &String| existing == dep) {
+                    deps.push(dep.to_owned());
+                }
+            }
+            deps
+        }
+        Some(_) => {
+            return Err(invalid(
+                "invalid_depends_on",
+                Some(id),
+                "dependsOn must be an array".into(),
+            ));
+        }
+    };
+    let verification = parse_verification(task.get("verification"), id)?;
+    Ok((
+        TextTask {
+            id: id.into(),
+            title: title.into(),
+            description: description.into(),
+            timeout_seconds,
+            max_attempts: max_attempts as u32,
+            depends_on,
+            claims,
+            verification,
+        },
+        priority,
+    ))
+}
+
+type ParsedPlanTasks = (Vec<String>, Vec<(TextTask, i64)>);
+
+fn parse_plan_tasks(raw_tasks: &[Value]) -> Result<ParsedPlanTasks, CreateRun> {
+    if raw_tasks.is_empty() {
+        return Err(CreateRun::Invalid(vec![issue(
+            "empty_plan",
+            None,
+            "a plan needs at least one task",
+        )]));
+    }
+    if raw_tasks.len() > 64 {
+        return Err(CreateRun::Invalid(vec![issue(
+            "too_many_tasks",
+            None,
+            "a plan may have at most 64 tasks",
+        )]));
+    }
+    let mut parsed = Vec::with_capacity(raw_tasks.len());
+    let mut seen = std::collections::HashSet::new();
+    for (idx, raw) in raw_tasks.iter().enumerate() {
+        let (task, priority) = parse_task(raw, idx)?;
+        if !seen.insert(task.id.clone()) {
+            return Err(CreateRun::Invalid(vec![issue(
+                "duplicate_task_id",
+                Some(&task.id),
+                format!("duplicate task id \"{}\"", task.id),
+            )]));
+        }
+        parsed.push((task, priority));
+    }
+    // Validate dependency references and compute topological order via Kahn's algorithm.
+    let mut in_degree: HashMap<String, usize> = HashMap::new();
+    let mut dependents: HashMap<String, Vec<String>> = HashMap::new();
+    for (task, _) in &parsed {
+        in_degree.insert(task.id.clone(), task.depends_on.len());
+        for dep in &task.depends_on {
+            if !seen.contains(dep) {
+                return Err(CreateRun::Invalid(vec![issue(
+                    "unknown_dependency",
+                    Some(&task.id),
+                    format!("task \"{}\" depends on unknown task \"{}\"", task.id, dep),
+                )]));
+            }
+            dependents
+                .entry(dep.clone())
+                .or_default()
+                .push(task.id.clone());
+        }
+    }
+    let mut queue: std::collections::VecDeque<String> = parsed
+        .iter()
+        .filter(|(task, _)| task.depends_on.is_empty())
+        .map(|(task, _)| task.id.clone())
+        .collect();
+    let mut order = Vec::with_capacity(parsed.len());
+    while let Some(id) = queue.pop_front() {
+        order.push(id.clone());
+        if let Some(children) = dependents.get(&id) {
+            for child in children {
+                if let Some(deg) = in_degree.get_mut(child) {
+                    *deg = deg.saturating_sub(1);
+                    if *deg == 0 {
+                        queue.push_back(child.clone());
+                    }
+                }
+            }
+        }
+    }
+    if order.len() != parsed.len() {
+        return Err(CreateRun::Invalid(vec![issue(
+            "dependency_cycle",
+            None,
+            "plan task dependencies contain a cycle",
+        )]));
+    }
+    Ok((order, parsed))
+}
+
+fn claims_conflict(a: &TaskClaims, b: &TaskClaims) -> bool {
+    let touches = |writes: &[String], other: &TaskClaims| {
+        writes.iter().any(|w| {
+            other.writes.iter().any(|x| x == w)
+                || other.reads.iter().any(|x| x == w)
+                || other.protects.iter().any(|x| x == w)
+        })
+    };
+    touches(&a.writes, b) || touches(&b.writes, a)
+}
+
+fn propagate_blocked(
+    tx: &Transaction<'_>,
+    run: &str,
+    failed_id: &str,
+    tasks: &[TextTask],
+    now: &str,
+) -> rusqlite::Result<()> {
+    let mut stack = vec![failed_id.to_owned()];
+    let mut visited = std::collections::HashSet::new();
+    visited.insert(failed_id.to_owned());
+    while let Some(cur) = stack.pop() {
+        for task in tasks {
+            if task.depends_on.iter().any(|dep| dep == &cur) && visited.insert(task.id.clone()) {
+                let reason = format!(r#"blocked by failed dependency "{failed_id}""#);
+                tx.execute(
+                    "UPDATE orchestration_task_runs
+                     SET state = 'blocked', last_error = ?3, finished_at = ?4, updated_at = ?4
+                     WHERE run_id = ?1 AND task_id = ?2 AND state IN ('pending', 'ready')",
+                    params![run, task.id, reason, now],
+                )?;
+                stack.push(task.id.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn recompute_run_status(
+    tx: &Transaction<'_>,
+    run: &str,
+    now: &str,
+) -> rusqlite::Result<(&'static str, bool)> {
+    let mut stmt = tx.prepare("SELECT state FROM orchestration_task_runs WHERE run_id = ?1")?;
+    let states: Vec<String> = stmt
+        .query_map([run], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let any_active = states.iter().any(|s| s == "running" || s == "ready");
+    let any_interrupted = states.iter().any(|s| s == "interrupted");
+    let all_passed = !states.is_empty() && states.iter().all(|s| s == "passed");
+    let (run_state, paused, finished) = if any_active {
+        ("running", false, None)
+    } else if any_interrupted {
+        ("interrupted", true, None)
+    } else if all_passed {
+        ("passed", false, Some(now))
+    } else {
+        ("failed", false, Some(now))
+    };
+    tx.execute(
+        "UPDATE orchestration_runs SET status = ?2, paused = ?3, error = NULL, updated_at = ?4, finished_at = ?5
+         WHERE id = ?1 AND status IN ('running', 'interrupted')",
+        params![run, run_state, paused, now, finished],
+    )?;
+    Ok((run_state, paused))
 }
 
 pub enum AttemptHistory {
@@ -374,41 +738,41 @@ impl PlanRunStore<'_> {
         if !unapproved.is_empty() {
             return Ok(CreateRun::Invalid(unapproved));
         }
-        let task = match plan.tasks.as_slice() {
-            [] => {
-                return Ok(CreateRun::Invalid(vec![issue(
-                    "empty_plan",
-                    None,
-                    "a plan needs at least one task",
-                )]));
-            }
-            [single] => match text_task(single) {
-                Ok(task) => task,
-                Err(result) => return Ok(result),
-            },
-            _ => return Ok(CreateRun::Unsupported),
+        let (order, parsed_tasks) = match parse_plan_tasks(&plan.tasks) {
+            Ok(parsed) => parsed,
+            Err(result) => return Ok(result),
         };
         if text_queue_full(&tx, owner)? {
             return Ok(CreateRun::Full);
         }
         let run = crate::db::identifiers::uuidv7().to_string();
-        let mut definition = json!(task);
-        definition["dependsOn"] = json!([]);
-        definition["claims"] = json!({"reads":[],"writes":[]});
-        definition["worker"] = json!({"kind":"jait"});
-        definition["priority"] = plan.tasks[0].get("priority").cloned().unwrap_or(json!(0));
-        definition["verification"] = json!([]);
+        let task_defs: Vec<Value> = parsed_tasks
+            .iter()
+            .map(|(task, priority)| {
+                let mut definition = json!(task);
+                definition["worker"] = json!({"kind":"jait"});
+                definition["priority"] = json!(priority);
+                definition
+            })
+            .collect();
         let definition =
-            json!({"order":[task.id], "tasks":[definition], "rustQueue":TEXT_QUEUE}).to_string();
+            json!({"order": order, "tasks": task_defs, "rustQueue": TEXT_QUEUE}).to_string();
         tx.execute(
             "INSERT INTO orchestration_runs (id, plan_id, user_id, repo_id, title, status, max_workers, definition, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7, ?8, ?8)",
             params![run, plan.id, owner, plan.repo_id, plan.title, max_workers, definition, now],
         )?;
-        tx.execute(
-            "INSERT INTO orchestration_task_runs (run_id, task_id, state, updated_at) VALUES (?1, ?2, 'ready', ?3)",
-            params![run, task.id, now],
-        )?;
+        for (task, _) in &parsed_tasks {
+            let initial = if task.depends_on.is_empty() {
+                "ready"
+            } else {
+                "pending"
+            };
+            tx.execute(
+                "INSERT INTO orchestration_task_runs (run_id, task_id, state, updated_at) VALUES (?1, ?2, ?3, ?4)",
+                params![run, task.id, initial, now],
+            )?;
+        }
         let view = PlanRunStore(&tx)
             .get(owner, &run)?
             .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
@@ -444,73 +808,90 @@ impl PlanRunStore<'_> {
         if definition["rustQueue"] != TEXT_QUEUE {
             return Ok(ResumeRun::Unsupported);
         }
-        let task: TextTask = serde_json::from_value(definition["tasks"][0].clone())
+        let tasks: Vec<TextTask> = serde_json::from_value(definition["tasks"].clone())
             .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-        let (state, attempt_count): (String, u32) = tx.query_row(
-            "SELECT state, attempt_count FROM orchestration_task_runs WHERE run_id = ?1 AND task_id = ?2",
-            params![run, task.id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+        let task_by_id: HashMap<&str, &TextTask> =
+            tasks.iter().map(|t| (t.id.as_str(), t)).collect();
+        let mut stmt = tx.prepare(
+            "SELECT task_id, state, attempt_count FROM orchestration_task_runs WHERE run_id = ?1",
         )?;
-        let mut inspection = None;
+        let rows: HashMap<String, (String, u32)> = stmt
+            .query_map([run], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    (row.get::<_, String>(1)?, row.get::<_, u32>(2)?),
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        drop(stmt);
+
+        let mut inspections: HashMap<String, (bool, String)> = HashMap::new();
         for decision in decisions {
-            if decision.task_id != task.id || state != "interrupted" {
+            let Some((state, attempt_count)) = rows.get(&decision.task_id) else {
+                return conflict(format!(r#"task "{}" is not interrupted"#, decision.task_id));
+            };
+            let Some(task) = task_by_id.get(decision.task_id.as_str()) else {
+                return conflict(format!(r#"task "{}" is not interrupted"#, decision.task_id));
+            };
+            if state != "interrupted" {
                 return conflict(format!(r#"task "{}" is not interrupted"#, decision.task_id));
             }
-            if inspection.is_some() {
-                return conflict(format!(r#"duplicate decision for task "{}""#, task.id));
+            if inspections.contains_key(&decision.task_id) {
+                return conflict(format!(
+                    r#"duplicate decision for task "{}""#,
+                    decision.task_id
+                ));
             }
             let note = crate::text::js_trim(&decision.note);
             if !(1..=500).contains(&note.encode_utf16().count()) {
                 return conflict(format!(
                     r#"inspection note for "{}" must be 1-500 characters"#,
-                    task.id
+                    decision.task_id
                 ));
             }
             let retry = decision.decision == InspectionAction::Retry;
-            if retry && attempt_count >= task.max_attempts.saturating_add(MANUAL_RETRY_BUDGET) {
+            if retry && *attempt_count >= task.max_attempts.saturating_add(MANUAL_RETRY_BUDGET) {
                 return conflict(format!(
                     r#"task "{}" has no attempts left; decide fail instead"#,
-                    task.id
+                    decision.task_id
                 ));
             }
-            inspection = Some((retry, note));
+            inspections.insert(decision.task_id.clone(), (retry, note.to_owned()));
         }
-        if state == "interrupted" && inspection.is_none() {
-            return conflict(format!(
-                r#"task "{}" was interrupted; inspect it and record a retry or fail decision"#,
-                task.id
-            ));
+        for (task_id, (state, _)) in &rows {
+            if state == "interrupted" && !inspections.contains_key(task_id) {
+                return conflict(format!(
+                    r#"task "{task_id}" was interrupted; inspect it and record a retry or fail decision"#
+                ));
+            }
+            if state == "running" && paused {
+                return conflict(format!(
+                    r#"task "{task_id}" is still shutting down its previous attempt"#
+                ));
+            }
         }
-        if state == "running" && paused {
-            return conflict(format!(
-                r#"task "{}" is still shutting down its previous attempt"#,
-                task.id
-            ));
-        }
-        let failed = inspection.is_some_and(|(retry, _)| !retry);
-        if paused && !failed && text_queue_full(&tx, owner)? {
+        let will_run = inspections.values().any(|(retry, _)| *retry)
+            || rows.values().any(|(state, _)| state == "ready");
+        if paused && will_run && text_queue_full(&tx, owner)? {
             return Ok(ResumeRun::Full);
         }
-        let finished = failed.then_some(&now);
-        if let Some((retry, note)) = inspection {
-            let (next, action) = if retry {
-                ("ready", "resumed")
+        for (task_id, (retry, note)) in &inspections {
+            let (next, action, finished) = if *retry {
+                ("ready", "resumed", None)
             } else {
-                ("failed", "failed")
+                ("failed", "failed", Some(&now))
             };
             tx.execute(
                 "UPDATE orchestration_task_runs SET state = ?3, last_error = ?4, finished_at = ?5, updated_at = ?6
                  WHERE run_id = ?1 AND task_id = ?2 AND state = 'interrupted'",
-                params![run, task.id, next, format!("{action} after inspection: {note}"), finished, now],
+                params![run, task_id, next, format!("{action} after inspection: {note}"), finished, now],
             )?;
+            if !*retry {
+                propagate_blocked(&tx, run, task_id, &tasks, &now)?;
+            }
         }
-        if paused || inspection.is_some() {
-            let next = if failed { "failed" } else { "running" };
-            tx.execute(
-                "UPDATE orchestration_runs SET status = ?3, paused = 0, error = NULL, finished_at = ?4, updated_at = ?5
-                 WHERE id = ?1 AND user_id = ?2",
-                params![run, owner, next, finished, now],
-            )?;
+        if paused || !inspections.is_empty() {
+            recompute_run_status(&tx, run, &now)?;
         }
         let view = PlanRunStore(&tx)
             .get(owner, run)?
@@ -521,26 +902,93 @@ impl PlanRunStore<'_> {
 
     pub(super) fn claim_text_attempt(&self) -> rusqlite::Result<Option<TextAttempt>> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
-        let next = tx.query_row(
-            "SELECT r.id, r.user_id, r.definition, t.attempt_count, t.task_id
+        let mut stmt = tx.prepare(
+            "SELECT r.id, r.user_id, r.repo_id, r.max_workers, r.definition, t.attempt_count, t.task_id
              FROM orchestration_runs r JOIN orchestration_task_runs t ON t.run_id = r.id
              WHERE r.status = 'running' AND r.paused = 0 AND t.state = 'ready'
                AND json_valid(r.definition) AND json_extract(r.definition, '$.rustQueue') = ?1
                AND NOT EXISTS (SELECT 1 FROM agent_control a WHERE a.user_id = r.user_id AND a.halted = 1)
-             ORDER BY t.updated_at, r.id LIMIT 1",
-            [TEXT_QUEUE], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?, row.get::<_, u32>(3)?, row.get::<_, String>(4)?)),
-        ).optional()?;
-        let Some((run, owner, definition, previous, task_id)) = next else {
+             ORDER BY t.updated_at, r.id, t.task_id LIMIT 64",
+        )?;
+        struct ClaimCandidate {
+            run: String,
+            owner: String,
+            repo_id: Option<String>,
+            max_workers: i64,
+            def_raw: String,
+            previous: u32,
+            task_id: String,
+        }
+        let candidates: Vec<ClaimCandidate> = stmt
+            .query_map([TEXT_QUEUE], |row| {
+                Ok(ClaimCandidate {
+                    run: row.get(0)?,
+                    owner: row.get(1)?,
+                    repo_id: row.get(2)?,
+                    max_workers: row.get(3)?,
+                    def_raw: row.get(4)?,
+                    previous: row.get(5)?,
+                    task_id: row.get(6)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        drop(stmt);
+
+        let mut selected = None;
+        for ClaimCandidate {
+            run,
+            owner,
+            repo_id,
+            max_workers,
+            def_raw,
+            previous,
+            task_id,
+        } in candidates
+        {
+            let definition: Value = serde_json::from_str(&def_raw)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            let tasks: Vec<TextTask> = serde_json::from_value(definition["tasks"].clone())
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            let Some(task) = tasks.iter().find(|t| t.id == task_id).cloned() else {
+                continue;
+            };
+            if previous >= task.max_attempts.saturating_add(MANUAL_RETRY_BUDGET) {
+                continue;
+            }
+            let mut running_stmt = tx.prepare(
+                "SELECT task_id FROM orchestration_task_runs WHERE run_id = ?1 AND state = 'running'",
+            )?;
+            let running_ids: Vec<String> = running_stmt
+                .query_map([&run], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            drop(running_stmt);
+            if running_ids.len() as i64 >= max_workers.max(1) {
+                continue;
+            }
+            let conflicts = running_ids.iter().any(|rid| {
+                tasks
+                    .iter()
+                    .find(|t| t.id == *rid)
+                    .is_some_and(|other| claims_conflict(&task.claims, &other.claims))
+            });
+            if conflicts {
+                continue;
+            }
+            selected = Some((run, owner, repo_id, previous, task));
+            break;
+        }
+        let Some((run, owner, repo_id, previous, task)) = selected else {
             return Ok(None);
         };
-        let definition: Value = serde_json::from_str(&definition)
-            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-        let task: TextTask = serde_json::from_value(definition["tasks"][0].clone())
-            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-        if task.id != task_id || previous >= task.max_attempts.saturating_add(MANUAL_RETRY_BUDGET) {
-            return Err(rusqlite::Error::InvalidQuery);
-        }
+        let repo_path = match repo_id {
+            Some(id) => RepositoryService::new(&tx)
+                .get(&id)?
+                .filter(|repo| {
+                    repo.user_id.as_deref() == Some(owner.as_str()) && repo.device_id.is_none()
+                })
+                .map(|repo| std::path::PathBuf::from(repo.local_path)),
+            None => None,
+        };
         let id = crate::db::identifiers::uuidv7().to_string();
         let number = previous + 1;
         let now = now();
@@ -563,6 +1011,7 @@ impl PlanRunStore<'_> {
             id,
             task,
             number,
+            repo_path,
         }))
     }
 
@@ -586,12 +1035,20 @@ impl PlanRunStore<'_> {
             outcome = TextOutcome::Interrupted(DEFAULT_HALTED_MESSAGE);
         }
         let (state, next, error, report, verification) = match outcome {
-            TextOutcome::Passed(report) => {
-                ("passed", "passed", None, Some(report), Some(json!([])))
-            }
+            TextOutcome::Passed {
+                report,
+                verification,
+            } => (
+                "passed",
+                "passed",
+                None,
+                Some(report),
+                Some(Value::Array(verification)),
+            ),
             TextOutcome::Failed {
                 error,
                 report,
+                verification,
                 retryable,
             } => {
                 let next = if retryable && attempt.number < attempt.task.max_attempts {
@@ -599,7 +1056,13 @@ impl PlanRunStore<'_> {
                 } else {
                     "failed"
                 };
-                ("failed", next, Some(error), report, None)
+                (
+                    "failed",
+                    next,
+                    Some(error),
+                    report,
+                    verification.map(Value::Array),
+                )
             }
             TextOutcome::Interrupted(reason) => (
                 "interrupted",
@@ -618,16 +1081,51 @@ impl PlanRunStore<'_> {
             params![attempt.run, attempt.task.id, attempt.id, next, error,
                 report.as_ref().map(ToString::to_string), verification.as_ref().map(ToString::to_string), now, finished],
         )? == 0 { return Ok(()) }
-        let saved =
-            report.map(|report| json!({"report":report,"verification":verification}).to_string());
+        let saved = if report.is_some() || verification.is_some() {
+            Some(json!({"report": report, "verification": verification}).to_string())
+        } else {
+            None
+        };
         tx.execute("UPDATE orchestration_attempts SET state = ?2, outcome = ?3, error = ?4, finished_at = ?5
                     WHERE id = ?1 AND state = 'running'", params![attempt.id, state, saved, error, now])?;
-        let run_state = if next == "ready" { "running" } else { next };
-        let run_finished = (next == "passed" || next == "failed").then_some(&now);
-        tx.execute("UPDATE orchestration_runs SET status = ?2, paused = ?3, updated_at = ?4, finished_at = ?5
-                    WHERE id = ?1 AND status = 'running'",
-            params![attempt.run, run_state, next == "interrupted", now, run_finished],
+
+        let def_raw: String = tx.query_row(
+            "SELECT definition FROM orchestration_runs WHERE id = ?1",
+            [&attempt.run],
+            |row| row.get(0),
         )?;
+        let definition: Value = serde_json::from_str(&def_raw)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        let tasks: Vec<TextTask> = serde_json::from_value(definition["tasks"].clone())
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+
+        if next == "passed" {
+            // Unlock any pending task whose dependencies are all passed.
+            let mut stmt =
+                tx.prepare("SELECT task_id, state FROM orchestration_task_runs WHERE run_id = ?1")?;
+            let states: HashMap<String, String> = stmt
+                .query_map([&attempt.run], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            drop(stmt);
+            for task in &tasks {
+                if states.get(&task.id).map(String::as_str) == Some("pending")
+                    && task
+                        .depends_on
+                        .iter()
+                        .all(|dep| states.get(dep).map(String::as_str) == Some("passed"))
+                {
+                    tx.execute(
+                        "UPDATE orchestration_task_runs SET state = 'ready', updated_at = ?3
+                         WHERE run_id = ?1 AND task_id = ?2 AND state = 'pending'",
+                        params![attempt.run, task.id, now],
+                    )?;
+                }
+            }
+        } else if next == "failed" {
+            propagate_blocked(&tx, &attempt.run, &attempt.task.id, &tasks, &now)?;
+        }
+
+        recompute_run_status(&tx, &attempt.run, &now)?;
         tx.commit()
     }
 
