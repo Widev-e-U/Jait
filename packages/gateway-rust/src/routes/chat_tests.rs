@@ -1553,7 +1553,7 @@ async fn stream_replays_durable_events_with_ascending_ids() {
     assert!(!durable.is_empty(), "a completed turn persists UI frames");
 
     let stream = fixture
-        .get("/api/sessions/session/stream")
+        .get("/api/sessions/session/events")
         .header("Last-Event-ID", "0")
         .send()
         .await
@@ -1637,7 +1637,7 @@ async fn provisional_identity_survives_http_snapshot_and_reconnect() {
         sink(event).await.unwrap();
     }
     let stream = fixture
-        .get("/api/sessions/session/stream")
+        .get("/api/sessions/session/events")
         .header("Last-Event-ID", before.to_string())
         .send()
         .await
@@ -1762,12 +1762,38 @@ async fn stream_gates_authentication_and_session_ownership() {
 }
 
 #[tokio::test]
+async fn idle_stream_emits_snapshot_and_done_and_closes() {
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    let stream = fixture
+        .get("/api/sessions/session/stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stream.status(), 200);
+    assert_eq!(
+        stream.headers().get(header::CONTENT_TYPE).unwrap(),
+        "text/event-stream"
+    );
+    let body = tokio::time::timeout(Duration::from_secs(3), stream.text())
+        .await
+        .expect("idle /stream must close after snapshot and done")
+        .unwrap();
+    let payloads = frame_payloads(&body);
+    assert_eq!(payloads.len(), 2, "{body}");
+    assert_eq!(payloads[0]["type"], "snapshot");
+    assert_eq!(payloads[0]["streaming"], false);
+    assert_eq!(payloads[1]["type"], "done");
+    assert_eq!(payloads[1]["session_id"], "session");
+    fixture.finish().await;
+}
+
+#[tokio::test]
 async fn stream_delivers_live_events_published_after_subscribe() {
     // The paused provider holds the turn open, so anything observed here was
     // pushed by the bus rather than read back from SQLite.
     let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
     let stream = fixture
-        .get("/api/sessions/session/stream")
+        .get("/api/sessions/session/events")
         .send()
         .await
         .unwrap();

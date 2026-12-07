@@ -208,6 +208,7 @@ pub struct TerminalRoutes {
     registry: SurfaceRegistry,
     control: Arc<dyn TerminalControl>,
     sessions: Arc<dyn SessionAccess>,
+    database_sessions: bool,
     project_root: Arc<str>,
     ws_hub: Option<Arc<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>>,
 }
@@ -219,9 +220,16 @@ impl TerminalRoutes {
             registry: SurfaceRegistry::default(),
             control: Arc::new(NoTerminalControl),
             sessions: Arc::new(DenyNonDefaultSessions),
+            database_sessions: false,
             project_root: Arc::from(default_project_root()),
             ws_hub: None,
         }
+    }
+
+    /// Authorize non-default personal sessions and threads against the gateway's SQLite store.
+    pub fn with_database_sessions(mut self) -> Self {
+        self.database_sessions = true;
+        self
     }
 
     pub fn with_ws_hub(
@@ -622,7 +630,35 @@ async fn create_terminal(
     let cols = dimension(body.get("cols"), DEFAULT_COLS);
     let rows = dimension(body.get("rows"), DEFAULT_ROWS);
 
-    if !state.sessions.can_access_session(&user.id, &session_id) {
+    let session_allowed = if state.sessions.can_access_session(&user.id, &session_id) {
+        true
+    } else if state.database_sessions {
+        let uid = user.id.clone();
+        let sid = session_id.clone();
+        matches!(
+            state
+                .auth
+                .with_database(move |db| {
+                    if crate::services::sessions::SessionService::new(db)
+                        .get(&sid, Some(&uid))?
+                        .is_some_and(|record| record.status.as_deref() != Some("deleted"))
+                    {
+                        return Ok(true);
+                    }
+                    let owns_thread: bool = db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM threads WHERE id = ?1 AND user_id = ?2)",
+                        rusqlite::params![&sid, &uid],
+                        |row| row.get(0),
+                    )?;
+                    Ok(owns_thread)
+                })
+                .await,
+            Ok(true)
+        )
+    } else {
+        false
+    };
+    if !session_allowed {
         return auth::response(404, json!({ "error": "Session not found" }));
     }
     if !node_id.is_empty()
@@ -892,9 +928,18 @@ async fn execute_in_terminal(
     } else {
         output
     };
+    let ok = !outcome.timed_out && outcome.exit_code == Some(0);
+    let message = match (outcome.timed_out, outcome.exit_code) {
+        (true, _) => format!("Command timed out after {timeout_ms}ms"),
+        (false, Some(0)) => "Command completed (exit code 0)".to_owned(),
+        (false, Some(code)) => format!("Command failed (exit code {code})"),
+        (false, None) => "Command failed (exit status unavailable)".to_owned(),
+    };
     auth::response(
         200,
         json!({
+            "ok": ok,
+            "message": message,
             "output": output,
             "exitCode": outcome.exit_code,
             "timedOut": outcome.timed_out,
@@ -1941,6 +1986,8 @@ mod tests {
         .await;
         assert_eq!(status, 200);
         assert_eq!(body["output"], "greened");
+        assert_eq!(body["ok"], false);
+        assert_eq!(body["message"], "Command failed (exit code 7)");
         assert_eq!(body["exitCode"], 7);
         assert_eq!(body["timedOut"], false);
         let runs = handle.runs();

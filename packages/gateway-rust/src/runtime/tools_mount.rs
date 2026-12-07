@@ -29,6 +29,7 @@ struct ToolsState {
     consent: ConsentManager,
     project_root: PathBuf,
     ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
+    terminals: Option<crate::runtime::chat_terminal::ChatTerminals>,
 }
 
 pub fn tools_routes(
@@ -36,6 +37,7 @@ pub fn tools_routes(
     consent: ConsentManager,
     project_root: PathBuf,
     ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
+    terminals: Option<crate::runtime::chat_terminal::ChatTerminals>,
 ) -> Router {
     Router::new()
         .route("/api/tools", get(list_tools))
@@ -45,6 +47,7 @@ pub fn tools_routes(
             consent,
             project_root,
             ws_hub,
+            terminals,
         })
 }
 
@@ -333,12 +336,13 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
         Ok(disabled_tools) => disabled_tools.into_iter().collect(),
         Err(_) => return auth::internal_error(),
     };
-    let (_, mut executor) = match chat_tools::project_tools_with_policy(
+    let (_, mut executor) = match chat_tools::project_tools_with_terminals(
         &user.id,
         &session_id,
         state.consent.clone(),
         None,
         disabled_tools,
+        state.terminals.clone(),
     ) {
         Ok(pair) => pair,
         Err(_) => return auth::internal_error(),

@@ -14,7 +14,7 @@ use crate::runtime::chat_events::{Frame, Message, provider_tool_frame};
 use axum::{
     body::Body,
     extract::{Path, State},
-    http::{HeaderMap, header},
+    http::{HeaderMap, Uri, header},
     response::{IntoResponse, Response},
 };
 use futures_util::{Stream, StreamExt};
@@ -293,12 +293,213 @@ impl Stream for SessionEventStream {
     }
 }
 
-pub async fn stream(
+/// Long-lived durable event subscription (`GET /api/sessions/{id}/events`).
+pub async fn events(
     State(state): State<ChatRoutes>,
     Path(session_id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
     serve(state, session_id, headers, false).await
+}
+
+struct ResumeStream {
+    state: ChatRoutes,
+    receiver: broadcast::Receiver<Message>,
+    session: String,
+    owner: String,
+    queued: VecDeque<String>,
+    last: i64,
+    bytes: usize,
+    ticks: usize,
+    done: bool,
+    timer: Interval,
+}
+
+fn is_terminal_stream_frame(data: &str) -> bool {
+    serde_json::from_str::<Value>(data)
+        .ok()
+        .and_then(|value| value.get("type").and_then(Value::as_str).map(str::to_owned))
+        .is_some_and(|kind| matches!(kind.as_str(), "done" | "error"))
+}
+
+/// Snapshot-and-resume SSE stream (`GET /api/sessions/{id}/stream`).
+/// Matches the Node contract: immediately emits a `snapshot` frame; when the
+/// session is idle, emits `done` and closes; when streaming, forwards live
+/// frames until `done` or `error` and then closes.
+pub async fn stream(
+    State(state): State<ChatRoutes>,
+    Path(session_id): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(user) => user,
+        Err(error) => return *error,
+    };
+    if let Err(error) = owned_session(&state, &user.id, &session_id).await {
+        return *error;
+    }
+    let limit = uri.query().and_then(|query| {
+        url::form_urlencoded::parse(query.as_bytes())
+            .find(|(key, _)| key == "limit")
+            .and_then(|(_, raw)| raw.trim().parse::<usize>().ok())
+            .filter(|value| *value > 0)
+    });
+    // Subscribe before taking the snapshot so frames committed in between are never missed.
+    let (receiver, failure) = match state.events.subscribe(&session_id, &user.id) {
+        Ok(result) => result,
+        Err(_) => return auth::response(503, json!({"error":"STREAM_CAPACITY_UNAVAILABLE"})),
+    };
+    let snapshot = match state.owner_snapshot(&user.id, &session_id, limit).await {
+        Ok(Some(value)) if value.is_null() => {
+            drop(receiver);
+            state.events.unsubscribe(&session_id);
+            return auth::response(404, json!({"error":"SESSION_NOT_FOUND"}));
+        }
+        Ok(Some(value)) => value,
+        Ok(None) => {
+            drop(receiver);
+            state.events.unsubscribe(&session_id);
+            return auth::response(503, json!({"error":"CHAT_SNAPSHOT_BUSY"}));
+        }
+        Err(_) => {
+            drop(receiver);
+            state.events.unsubscribe(&session_id);
+            return auth::internal_error();
+        }
+    };
+    let is_streaming = snapshot["streaming"].as_bool().unwrap_or(false);
+    let seq = snapshot["seq"].as_i64().unwrap_or(0);
+    let snapshot_frame = format!(
+        "data: {}\n\n",
+        json!({
+            "type": "snapshot",
+            "messages": snapshot["messages"],
+            "streaming": is_streaming,
+            "seq": seq,
+            "total": snapshot["total"],
+            "hasMore": snapshot["hasMore"],
+            "limit": snapshot["limit"],
+        })
+    );
+    if snapshot_frame.len() > state.limits.stream_bytes {
+        drop(receiver);
+        state.events.unsubscribe(&session_id);
+        return auth::internal_error();
+    }
+    let sse_headers = [
+        (header::CONTENT_TYPE, "text/event-stream"),
+        (header::CACHE_CONTROL, "no-cache, no-transform"),
+        (header::CONTENT_ENCODING, "identity"),
+        (header::HeaderName::from_static("x-accel-buffering"), "no"),
+    ];
+    if !is_streaming {
+        drop(receiver);
+        state.events.unsubscribe(&session_id);
+        let prompt_count = snapshot["messages"]
+            .as_array()
+            .map(|messages| {
+                messages
+                    .iter()
+                    .filter(|message| {
+                        message.get("role").and_then(Value::as_str) == Some("user")
+                            && message.get("synthetic").and_then(Value::as_bool) != Some(true)
+                    })
+                    .count()
+            })
+            .unwrap_or(0);
+        let done_frame = format!(
+            "data: {}\n\n",
+            json!({
+                "type": "done",
+                "session_id": session_id,
+                "prompt_count": prompt_count,
+                "remaining_prompts": Value::Null,
+            })
+        );
+        return (
+            sse_headers,
+            Body::from(format!("{snapshot_frame}{done_frame}")),
+        )
+            .into_response();
+    }
+    let mut queued = VecDeque::new();
+    queued.push_back(snapshot_frame);
+    let mut done = false;
+    if let Some(data) = failure {
+        if is_terminal_stream_frame(&data) {
+            done = true;
+        }
+        queued.push_back(format!("data: {data}\n\n"));
+    }
+    let mut timer = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_secs(1),
+        Duration::from_secs(1),
+    );
+    timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let resume = ResumeStream {
+        state,
+        receiver,
+        session: session_id,
+        owner: user.id,
+        queued,
+        last: seq,
+        bytes: 0,
+        ticks: 0,
+        done,
+        timer,
+    };
+    let body = futures_util::stream::unfold(resume, |mut stream| async move {
+        loop {
+            let (frame, terminal) = if let Some(queued) = stream.queued.pop_front() {
+                (Some(queued), stream.done && stream.queued.is_empty())
+            } else if stream.done {
+                return None;
+            } else {
+                tokio::select! {
+                    _ = stream.timer.tick() => {
+                        stream.ticks += 1;
+                        ((stream.ticks % 15 == 0).then(|| ": keepalive\n\n".to_owned()), false)
+                    }
+                    event = stream.receiver.recv() => match event {
+                        Ok(Message::Durable(frame)) if frame.log_id > stream.last => {
+                            stream.last = frame.log_id;
+                            let terminal = is_terminal_stream_frame(&frame.data);
+                            (Some(format!("data: {}\n\n", frame.data)), terminal)
+                        }
+                        Ok(Message::Failure { owner, data }) if owner == stream.owner => {
+                            let terminal = is_terminal_stream_frame(&data);
+                            (Some(format!("data: {data}\n\n")), terminal)
+                        }
+                        Ok(_) => (None, false),
+                        Err(_) => return None,
+                    }
+                }
+            };
+            let query_session = stream.session.clone();
+            let query_owner = stream.owner.clone();
+            let authorized = stream
+                .state
+                .auth
+                .with_database(move |db| Ok(is_owner(db, &query_session, &query_owner)?))
+                .await
+                .unwrap_or(false);
+            if !authorized {
+                return None;
+            }
+            if terminal {
+                stream.done = true;
+            }
+            if let Some(frame) = frame {
+                stream.bytes = stream.bytes.saturating_add(frame.len());
+                if stream.bytes > stream.state.limits.stream_bytes {
+                    return None;
+                }
+                return Some((Ok::<_, Infallible>(frame), stream));
+            }
+        }
+    });
+    (sse_headers, Body::from_stream(body)).into_response()
 }
 
 /// Project only conversational events; unrecognized or malformed frames are never forwarded.

@@ -3644,7 +3644,7 @@ async fn web_shaped_acp_turn_runs_the_registered_provider_through_the_binary() {
     let owner = register(&client, &base).await;
     let session = new_chat_session(&client, &base, &owner, &gateway.directory).await;
 
-    let stream_url = format!("{base}/api/sessions/{session}/stream");
+    let stream_url = format!("{base}/api/sessions/{session}/events");
     let live_stream = client
         .get(&stream_url)
         .bearer_auth(&owner)

@@ -178,6 +178,8 @@ async fn terminal_routes_through_the_binary() {
             .contains("binary-terminal-marker"),
         "{b}"
     );
+    assert_eq!(b["ok"], true, "{b}");
+    assert_eq!(b["message"], "Command completed (exit code 0)", "{b}");
     assert_eq!(b["exitCode"], 0, "{b}");
     let (st, _) = call(
         M::POST,
@@ -234,5 +236,50 @@ async fn terminal_routes_through_the_binary() {
     assert!(st == 200 && b["ok"] == true, "{b}");
     let (st, _) = call(M::GET, format!("/api/terminals/{id}"), o.clone(), None).await;
     assert_eq!(st, 404);
+
+    // Owned personal sessions can spawn terminals; foreign and missing sessions return 404.
+    let (st, session) = call(
+        M::POST,
+        "/api/sessions".into(),
+        o.clone(),
+        Some(json!({"name": "personal-terminal-session"})),
+    )
+    .await;
+    assert_eq!(st, 201, "{session}");
+    let session_id = session["id"].as_str().unwrap().to_owned();
+    let (st, foreign) = call(
+        M::POST,
+        "/api/terminals".into(),
+        x.clone(),
+        Some(json!({"sessionId": session_id})),
+    )
+    .await;
+    assert_eq!(st, 404, "{foreign}");
+    let (st, missing) = call(
+        M::POST,
+        "/api/terminals".into(),
+        o.clone(),
+        Some(json!({"sessionId": "session-does-not-exist"})),
+    )
+    .await;
+    assert_eq!(st, 404, "{missing}");
+    let (st, owned) = call(
+        M::POST,
+        "/api/terminals".into(),
+        o.clone(),
+        Some(json!({"sessionId": session_id, "cols": 80, "rows": 24})),
+    )
+    .await;
+    assert_eq!(st, 201, "{owned}");
+    assert_eq!(owned["sessionId"], session_id);
+    let owned_term_id = owned["id"].as_str().unwrap().to_owned();
+    let (st, _) = call(
+        M::DELETE,
+        format!("/api/terminals/{owned_term_id}"),
+        o.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200);
     let _ = &client;
 }

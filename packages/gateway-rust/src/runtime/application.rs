@@ -1078,12 +1078,17 @@ impl Application {
         );
         // Chat commands run in the same terminal registry the terminal routes and sockets serve.
         let terminals = TerminalRoutes::new(auth.clone())
+            .with_database_sessions()
             .with_project_root(config.project_root.to_string_lossy().into_owned())
             .with_ws_hub(ws_hub.clone());
         #[cfg(unix)]
         let local_terminals = crate::surfaces::local_terminal::LocalTerminalControl::new();
         #[cfg(unix)]
         let terminals = terminals.with_control(local_terminals.clone());
+        let chat_terminals = cfg!(unix).then(|| {
+            super::chat_terminal::ChatTerminals::new(terminals.clone(), ws_hub.clone())
+                .with_secrets(secret_input.clone())
+        });
         // The settings factory needs the opened auth state, so it is built here on request.
         let factory = match (factory, settings_chat) {
             (Some(factory), _) => Some(factory),
@@ -1097,10 +1102,7 @@ impl Application {
                 .with_registered_acp(provider_registry.clone(), acp_definitions.clone())
                 .with_questions(questions.clone())
                 // Only Unix builds attach a local terminal runtime to the routes.
-                .with_terminals(cfg!(unix).then(|| {
-                    super::chat_terminal::ChatTerminals::new(terminals.clone(), ws_hub.clone())
-                        .with_secrets(secret_input.clone())
-                })),
+                .with_terminals(chat_terminals.clone()),
             ) as Arc<dyn ChatFactory>),
             (None, false) => None,
         };
@@ -1362,6 +1364,7 @@ impl Application {
                 consent.clone(),
                 config.project_root.clone(),
                 ws_hub.clone(),
+                chat_terminals,
             ))
             .merge(projects.router())
             .merge(project_collection.router())
@@ -3775,7 +3778,18 @@ mod ownership_tests {
         drop(turn);
         first.auth.shutdown().await.unwrap();
         drop(first);
-        let restarted = Application::bind(listener, config()).await.unwrap();
+        // Under parallel `cargo test`, a sibling test spawning a child process can briefly
+        // duplicate the O_CLOEXEC lock fd across fork/exec before close-on-exec releases it.
+        let restarted = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match Application::bind(listener.clone(), config()).await {
+                    Ok(app) => break app,
+                    Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+                }
+            }
+        })
+        .await
+        .expect("restarted application did not acquire database lock after shutdown");
         let state: String = restarted
             .auth
             .with_database(|db| {

@@ -378,6 +378,37 @@ async fn session_sub_routes_are_owned_through_the_binary() {
         assert_eq!(st, 404, "{m} {p} {b}");
     }
 
+    // Idle GET /api/sessions/:id/stream emits snapshot (streaming=false) + done and closes.
+    let idle_stream = client
+        .get(url(&format!("/api/sessions/{id}/stream")))
+        .bearer_auth(&o)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(idle_stream.status(), 200);
+    let stream_body = idle_stream.text().await.unwrap();
+    let stream_events: Vec<Value> = stream_body
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .map(|raw| serde_json::from_str::<Value>(raw).unwrap())
+        .collect();
+    assert_eq!(
+        stream_events.first().map(|e| &e["type"]),
+        Some(&json!("snapshot"))
+    );
+    assert_eq!(
+        stream_events.first().map(|e| &e["streaming"]),
+        Some(&json!(false))
+    );
+    assert_eq!(
+        stream_events.last().map(|e| &e["type"]),
+        Some(&json!("done"))
+    );
+    assert_eq!(
+        stream_events.last().map(|e| &e["session_id"]),
+        Some(&json!(id))
+    );
+
     // A check-bearing goal imported from Node can be paused but must not be
     // rewritten or accepted without evaluating its configured checks.
     let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();

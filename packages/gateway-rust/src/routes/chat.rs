@@ -249,6 +249,28 @@ impl ChatRoutes {
         }).await.map_err(|_| "Session access could not be checked".to_owned())
     }
 
+    pub(super) async fn owner_snapshot(
+        &self,
+        owner: &str,
+        session: &str,
+        limit: Option<usize>,
+    ) -> Result<Option<Value>, String> {
+        consistent_snapshot(&self.active, owner, session, || async {
+            crate::runtime::chat_projection::project_messages_for_reader(
+                self.auth.clone(),
+                owner.to_owned(),
+                session.to_owned(),
+                limit,
+                None,
+                false,
+                self.consent.clone(),
+            )
+            .await
+            .map(|result| result.unwrap_or(Value::Null))
+        })
+        .await
+    }
+
     pub(super) async fn shared_snapshot(
         &self,
         owner: &str,
@@ -392,7 +414,7 @@ impl ChatRoutes {
                 "/api/sessions/{id}/shared-stream",
                 get(super::chat_events::shared_stream),
             )
-            .route("/api/sessions/{id}/events", get(super::chat_events::stream))
+            .route("/api/sessions/{id}/events", get(super::chat_events::events))
             .route(
                 "/api/sessions/{id}/trajectory",
                 get(super::chat_events::trajectory),
