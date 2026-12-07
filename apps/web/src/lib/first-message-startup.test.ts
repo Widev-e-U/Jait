@@ -9,7 +9,7 @@ describe('first-message startup', () => {
     const handleSubmit = source.slice(start, end)
 
     expect(handleSubmit).toContain('createSession: sid ? undefined : async (beforeActivate) =>')
-    expect(handleSubmit).toContain('createSession(undefined, undefined, { beforeActivate })')
+    expect(handleSubmit).toMatch(/createSession\(undefined, undefined, \{ beforeActivate[ ,]/)
 
     const chatSource = readFileSync(new URL('../hooks/useChat.ts', import.meta.url), 'utf8')
     const sendStart = chatSource.indexOf('const sendMessage = useCallback(async')

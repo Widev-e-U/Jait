@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
+import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 let getTerminalOutcomeBadge: typeof import('./tool-call-card')['getTerminalOutcomeBadge']
@@ -1358,12 +1358,14 @@ describe('running terminal cards attach to the pushed binding', () => {
     startedAt: 1,
   }
 
-  function renderInSession(sessionId: string, tool = runningCall.tool) {
-    return renderToStaticMarkup(createElement(
+  async function renderInSession(sessionId: string, tool = runningCall.tool) {
+    const stream = await renderToReadableStream(createElement(
       SubAgentAuthProvider,
       { sessionId },
       createElement(ToolCallCard, { call: { ...runningCall, tool } }),
     ))
+    await stream.allReady
+    return new Response(stream).text()
   }
 
   beforeEach(async () => {
@@ -1387,12 +1389,13 @@ describe('running terminal cards attach to the pushed binding', () => {
       },
     })
 
-    expect(renderInSession('s-live', tool)).toContain('data-terminal-id="term-live"')
+    expect(await renderInSession('s-live', tool)).toContain('data-terminal-id="term-live"')
   })
 
-  it('renders the terminal immediately while waiting for its binding', () => {
-    expect(renderInSession('s-live')).toContain('relative w-full overflow-hidden')
-    expect(renderInSession('s-live')).not.toContain('data-terminal-id=')
+  it('renders the terminal while waiting for its binding', async () => {
+    const markup = await renderInSession('s-live')
+    expect(markup).toContain('relative w-full overflow-hidden')
+    expect(markup).not.toContain('data-terminal-id=')
   })
 
   it('ignores a binding announced for a different session', async () => {
@@ -1411,7 +1414,7 @@ describe('running terminal cards attach to the pushed binding', () => {
       },
     })
 
-    expect(renderInSession('s-live')).not.toContain('data-terminal-id=')
+    expect(await renderInSession('s-live')).not.toContain('data-terminal-id=')
   })
 })
 

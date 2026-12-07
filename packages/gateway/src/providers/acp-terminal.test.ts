@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AcpTerminal } from "./acp-terminal.js";
 
 describe("ACP terminal failed spawn lifecycle", () => {
   it("settles exit and completion waits when no child process was created", async () => {
-    const terminal = new AcpTerminal({ command: "jait-fixture-missing-acp-executable-7b8d4c" });
+    const terminal = new AcpTerminal({ command: process.execPath, cwd: join(process.cwd(), ".jait", `missing-acp-cwd-${randomUUID()}`) });
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const status = await Promise.race([
