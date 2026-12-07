@@ -788,7 +788,7 @@ function MessageInner({
           'rounded-md border border-border/60 p-0.5 shadow-sm',
           'pointer-events-none opacity-0 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100',
           desktopUserActions
-            ? 'z-10 col-start-1 row-start-1 justify-self-end bg-background group-hover/user-bubble:pointer-events-auto group-hover/user-bubble:opacity-100'
+            ? 'absolute bottom-0 right-0 z-10 bg-background group-hover/user-bubble:pointer-events-auto group-hover/user-bubble:opacity-100'
             : 'bg-background/95 group-hover/message:pointer-events-auto group-hover/message:opacity-100',
           !desktopUserActions && (inline ? 'ml-auto' : 'absolute z-10 right-1'),
           !desktopUserActions && !inline && (showSendStatus ? '-bottom-8' : outsideBubble ? '-bottom-6' : '-bottom-5'),
@@ -1156,19 +1156,10 @@ function MessageInner({
                         </div>
                         {messenger?.attachment}
                       </div>
-                      {hasDesktopUserActions ? (
-                        <div className="-mx-3 -mb-3 mt-1 flex justify-end">
-                          {/* Reserve space for delivery status and the full toolbar while sending. */}
-                          <div className={cn('grid', supportsEdit && 'min-w-[4.625rem]')}>
-                            {sendStatus && (
-                              <div className="col-start-1 row-start-1 mr-1 flex self-end justify-self-end">{sendStatus}</div>
-                            )}
-                            {renderActions()}
-                          </div>
-                        </div>
-                      ) : showSendStatus && !hasCompactMobileActions && (
-                        <div className="absolute bottom-0 right-2 flex max-w-[calc(100%-1rem)]">{sendStatus}</div>
+                      {sendStatus && !hasCompactMobileActions && (
+                        <div className={cn('absolute bottom-0 flex', hasDesktopUserActions ? 'right-1' : 'right-2')}>{sendStatus}</div>
                       )}
+                      {hasDesktopUserActions && renderActions()}
                     </AIMessageContent>
 
                     {messenger && isUser && !messenger.pending && !messenger.failed && <div className="pr-10"><MessageReadStatus readers={messenger.readBy ?? []} /></div>}

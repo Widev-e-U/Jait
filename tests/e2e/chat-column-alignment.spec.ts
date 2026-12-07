@@ -255,6 +255,8 @@ test('older and latest desktop user messages use the same inset hover toolbar', 
     expect(rightInset).toBeLessThanOrEqual(6)
     expect(bottomInset).toBeGreaterThan(0)
     expect(bottomInset).toBeLessThanOrEqual(6)
+    // Same gap to the right edge as to the bottom edge.
+    expect(Math.abs(rightInset - bottomInset)).toBeLessThanOrEqual(0.5)
     expect(toolbarBounds.x).toBeGreaterThan(bubbleBounds.x)
     expect(toolbarBounds.y).toBeGreaterThan(bubbleBounds.y)
     if (hasStatus) {

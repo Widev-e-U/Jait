@@ -133,3 +133,29 @@ for (const width of [320, 393, 1280]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
   })
 }
+
+test('the running composer combines activity and stop in one button', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 640 })
+  await page.goto('/src/e2e-fixtures/index.html', { waitUntil: 'domcontentloaded' })
+  await page.evaluate(() => import('/src/e2e-fixtures/message-send-status.tsx'))
+  await page.evaluate(() => document.documentElement.classList.add('dark'))
+  await page.getByRole('button', { name: 'Confirm sent', exact: true }).click()
+  const composer = page.getByTestId('chat-composer')
+  const stop = composer.getByRole('button', { name: 'Stop generating', exact: true })
+  await expect(stop).toBeEnabled()
+  await expect(stop.locator('svg')).toHaveCount(2)
+  await expect(composer.getByRole('button', { name: 'Sending', exact: true })).toHaveCount(0)
+
+  const bubble = page.getByTestId('message-2').locator('[data-message-from="user"]').last()
+  await bubble.hover()
+  await expect(bubble.locator('[data-user-message-actions]')).toHaveCSS('opacity', '1')
+  await expect(bubble.getByRole('img', { name: 'Accepted by Jait' })).toBeVisible()
+  await page.locator('main').screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-stop-and-message-actions.png') })
+
+  const input = composer.getByRole('textbox')
+  await input.fill('A follow-up')
+  await expect(composer.getByRole('button', { name: 'Add to queue (Enter)' })).toBeEnabled()
+  await stop.press('Enter')
+  await expect(composer.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled()
+  await expect(stop).toHaveCount(0)
+})

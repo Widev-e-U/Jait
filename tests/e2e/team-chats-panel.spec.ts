@@ -86,10 +86,10 @@ for (const mobile of [false, true]) {
   })
 }
 
-for (const width of [1440, 390]) {
+for (const width of [1440, 390, 320]) {
   test(`Projects & Chats opens saved agents and team rooms at ${width}px`, async ({ page }) => {
     test.setTimeout(90_000)
-    const mobile = width === 390
+    const mobile = width <= 390
     await page.setViewportSize({ width, height: 900 })
     const agents = [
       { id: 'nova', name: 'Nova', avatar: 'Nova', reportsToId: null },
@@ -100,8 +100,14 @@ for (const width of [1440, 390]) {
       requiresApproval: true, paused: false, skillIds: [], repositoryIds: [], allowedTools: [],
       schedule: { kind: 'adaptive', rules: '' }, notificationChannels: [], notificationEvents: [], tasks: [],
     }))
-    const room = { id: 'design', name: 'Design team', rootAgentId: 'nova', memberIds: ['nova', 'atlas'], goal: null }
+    // No explicit memberIds: membership is the root's reporting tree, like the Team Chats panel.
+    const room = { id: 'design', name: 'Design team', rootAgentId: 'nova', goal: null }
     const directChat = { id: 'nova-chat', projectId: null, name: 'Chat with Nova', status: 'active', createdAt: '2026-01-01T09:00:00Z', lastActiveAt: '2026-01-01T10:00:00Z' }
+    const parentChat = { ...directChat, id: 'investigate', name: 'Investigate slow terminal commands', viewedAt: directChat.lastActiveAt }
+    const forkChat = {
+      ...parentChat, id: 'investigate-fork', name: `Fork · ${parentChat.name}`, lastActiveAt: '2026-01-01T10:05:00Z',
+      metadata: JSON.stringify({ branch: { kind: 'manual', parentSessionId: parentChat.id } }),
+    }
     const directChatSnapshot = {
       sessionId: directChat.id, seq: 0, streaming: false, total: 2, hasMore: false,
       messages: [
@@ -124,15 +130,17 @@ for (const width of [1440, 390]) {
       let json: unknown = {}
       if (pathname === '/api/persona-agents') json = { agents: agents.map(agent => agent.id === 'nova' && agentRequests ? { ...agent, chatSessionId: directChat.id } : agent) }
       else if (pathname === '/api/persona-agents/nova/chat') { agentRequests++; json = { sessionId: directChat.id, projectId: null } }
+      else if (pathname === '/api/sessions/investigate') json = parentChat
+      else if (pathname === '/api/sessions/investigate-fork') json = forkChat
       else if (pathname === '/api/sessions/nova-chat') json = directChat
       else if (pathname === '/api/sessions/nova-chat/messages') json = directChatSnapshot
       else if (pathname === '/api/sessions/nova-chat/events') {
         await route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ type: 'snapshot', ...directChatSnapshot })}\n\n` })
         return
       }
-      else if (pathname === '/api/sessions') json = { sessions: [] }
+      else if (pathname === '/api/sessions') json = { sessions: [forkChat, parentChat, ...(agentRequests ? [directChat] : [])] }
       else if (pathname === '/api/team-rooms') { roomRequests++; json = { rooms: [room] } }
-      else if (pathname === '/api/team-rooms/design') json = { room, members: agents.slice(0, 2), messages: [], deliveries: [] }
+      else if (pathname === '/api/team-rooms/design') json = { room, members: agents, messages: [], deliveries: [] }
       else if (pathname === '/api/auth/me') json = { id: 'fixture-user', username: 'Fixture' }
       else if (pathname === '/api/auth/settings') json = { settings: { chat_provider: 'codex', selected_model: 'test-model' } }
       else if (pathname === '/api/projects') json = { projects: [] }
@@ -155,6 +163,12 @@ for (const width of [1440, 390]) {
     const chatList = page.getByRole('navigation', { name: 'Agents & Team Chats' })
     if (!mobile) await page.getByRole('button', { name: 'Projects & Chats', exact: true }).click()
     await expect(chatList.getByRole('button')).toHaveCount(4)
+    await expect(chatList.getByRole('button', { name: /Design team/ }).locator('[data-member-id]')).toHaveCount(3)
+    const personalChats = page.getByRole('region', { name: 'Chats', exact: true })
+    await expect(personalChats.getByRole('navigation', { name: 'Agents & Team Chats' })).toHaveCount(0)
+    const personalRows = personalChats.locator('[data-dnd-key^="session:"]')
+    await expect(personalRows).toHaveText([new RegExp(`^${parentChat.name}`), new RegExp(forkChat.name)])
+    await expect(personalRows.nth(1).locator('.lucide-corner-down-right')).toBeVisible()
     await chatList.getByRole('button', { name: /Design team/ }).click()
     await expect(page.getByRole('heading', { name: 'Design team', exact: true })).toBeVisible({ timeout: 25_000 })
     await expect(page).toHaveURL(/\/\?panel=team-chats&teamRoom=design$/)
@@ -167,6 +181,7 @@ for (const width of [1440, 390]) {
     expect(agentRequests).toBe(1)
     await expect(page).toHaveURL(url => !url.searchParams.has('panel'))
     if (mobile) await page.getByRole('button', { name: 'Open menu' }).click()
+    await expect(personalChats.getByText(directChat.name, { exact: true })).toHaveCount(0)
     await chatList.getByRole('button', { name: /Design team/ }).click()
     await expect(page.getByTestId('chat-composer').getByRole('textbox')).toHaveText('Design notes for tomorrow')
     await page.goto('/agents?panel=team-chats&teamRoom=design')

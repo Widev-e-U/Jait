@@ -28,6 +28,7 @@ export function sessionSidebarBranches<T extends BranchSession>(
   limit = Infinity,
   manualOrder?: readonly string[],
   collapsedParents?: ReadonlySet<string>,
+  priorityTime?: (session: T) => string | null,
 ): { rows: SessionBranchRow<T>[]; hasOlder: boolean } {
   const indices = new Map(sessions.map((session, index) => [session.id, index]))
   const sessionsById = new Map(sessions.map((session) => [session.id, session]))
@@ -46,18 +47,21 @@ export function sessionSidebarBranches<T extends BranchSession>(
   }
 
   const seen = new Set<string>()
-  const groups: Array<{ rows: SessionBranchRow<T>[]; rank: number }> = []
+  const groups: Array<{ rows: SessionBranchRow<T>[]; rank: number; priority: number }> = []
   // The second pass also keeps rows reachable if older or malformed metadata forms a cycle.
   for (const root of [...roots, ...sessions]) {
     if (seen.has(root.id)) continue
     const rows: Array<Omit<SessionBranchRow<T>, 'hasChildren'>> = []
     let rank = indices.get(root.id)!
+    let priority = -Infinity
     const pending: typeof rows = [{ session: root, depth: 0 }]
     while (pending.length) {
       const row = pending.pop()!
       if (seen.has(row.session.id)) continue
       seen.add(row.session.id)
       rows.push(row)
+      const time = priorityTime?.(row.session)
+      if (time) priority = Math.max(priority, Date.parse(time) || 0)
       // Recent forks can bring an older parent into view. Reordering an existing
       // child only changes its place among siblings.
       if (!arranged.has(row.session.id)) rank = Math.min(rank, indices.get(row.session.id)!)
@@ -74,10 +78,10 @@ export function sessionSidebarBranches<T extends BranchSession>(
       visibleRows.push({ ...row, hasChildren })
       collapsedDepth = hasChildren && collapsedParents?.has(row.session.id) ? row.depth : Infinity
     }
-    groups.push({ rows: visibleRows, rank })
+    groups.push({ rows: visibleRows, rank, priority })
   }
 
-  groups.sort((a, b) => a.rank - b.rank)
+  groups.sort((a, b) => b.priority - a.priority || a.rank - b.rank)
   return {
     rows: groups.slice(0, limit).flatMap((group) => group.rows),
     hasOlder: groups.length > limit,

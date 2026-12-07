@@ -2582,7 +2582,28 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
 
   const sendButtonClass = cn('shrink-0', isMessenger ? 'h-9 w-9 rounded-full' : 'rounded-lg')
 
-  const sendRegion = onVoiceSend && (voiceRecording || voiceTranscribing) ? (
+  const sending = isLoading && sendTarget !== 'thread'
+  const showVoiceSend = Boolean(onVoiceSend) && (voiceRecording || voiceTranscribing)
+  const showStreamingSend = !submitEmpty && hasStreamingSendAction
+  const stopButton = onStop ? (
+    <TooltipHint side="bottom" content="Stop generating">
+      <Button
+        type="button"
+        size="icon"
+        variant="outline"
+        className={sendButtonClass}
+        onClick={onStop}
+        aria-label="Stop generating"
+      >
+        <span className="relative inline-flex size-5 items-center justify-center" aria-hidden="true">
+          <Loader2 className="absolute inset-0 !size-5 text-muted-foreground motion-safe:animate-spin" />
+          <Square className="!size-2 fill-current" />
+        </span>
+      </Button>
+    </TooltipHint>
+  ) : null
+
+  const sendRegion = showVoiceSend ? (
     <TooltipHint side="bottom" content={voiceRecording ? 'Stop recording and send' : 'Transcribing'}>
       <Button
         type="button"
@@ -2595,19 +2616,8 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         {voiceTranscribing ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" aria-hidden="true" />}
       </Button>
     </TooltipHint>
-  ) : isLoading && sendTarget !== 'thread' ? (
-    submitEmpty || !hasStreamingSendAction ? (
-      <TooltipHint side="bottom" content="Sending">
-        <Button
-          type="button"
-          size="icon"
-          className={sendButtonClass}
-          disabled aria-label="Sending"
-        >
-          <Loader2 className="h-4 w-4 animate-spin" />
-        </Button>
-      </TooltipHint>
-    ) : (
+  ) : sending ? (
+    showStreamingSend ? (
       <ComposerSendSplitButton
         primary={streamingSendPrimary}
         options={streamingSendOptions}
@@ -2615,8 +2625,14 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         loading={Boolean(submitLoading)}
         onAction={handleSendAction}
       />
+    ) : stopButton ?? (
+      <TooltipHint side="bottom" content="Sending">
+        <Button type="button" size="icon" className={sendButtonClass} disabled aria-label="Sending">
+          <Loader2 className="h-4 w-4 motion-safe:animate-spin" />
+        </Button>
+      </TooltipHint>
     )
-  ) : !isLoading || sendTarget === 'thread' ? (
+  ) : (
     <TooltipHint side="bottom" content={submitLoading ? 'Loading chat' : undefined}>
       <Button
         type="button"
@@ -2629,17 +2645,6 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         {submitLoading
           ? <Loader2 className="h-4 w-4 animate-spin" />
           : submitLabel ?? <ArrowUp className="h-4 w-4" aria-hidden="true" />}
-      </Button>
-    </TooltipHint>
-  ) : (
-    <TooltipHint side="bottom" content="Sending">
-      <Button
-        type="button"
-        size="icon"
-        className={sendButtonClass}
-        disabled aria-label="Sending"
-      >
-        <Loader2 className="h-4 w-4 animate-spin" />
       </Button>
     </TooltipHint>
   )
@@ -2675,19 +2680,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         </div>
       )}
       {!isMessenger && footerTrailingContent}
-      {isLoading && sendTarget !== 'thread' && (
-        <TooltipHint side="bottom" content="Stop generating">
-          <Button
-            type="button"
-            size="icon"
-            variant="outline"
-            className={cn('shrink-0 rounded-lg', isMessenger && 'h-9 w-9 rounded-full')}
-            onClick={onStop} aria-label="Stop generating"
-          >
-            <Square className="h-3.5 w-3.5 fill-current" />
-          </Button>
-        </TooltipHint>
-      )}
+      {sending && (showVoiceSend || showStreamingSend) && stopButton}
       {/* Messenger attach sits on the trailing edge, just ahead of the mic and send. */}
       {isMessenger && attachButton}
       {showComposerMic && dictateButton}

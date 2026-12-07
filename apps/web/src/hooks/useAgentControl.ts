@@ -3,7 +3,7 @@ import { agentsApi } from '@/lib/agents-api'
 import type { TeamActivityMember } from '@/lib/team-activity'
 import { agentControlApi, type AgentControlState, type AgentHaltResult } from '@/lib/agent-control-api'
 
-type AgentControlMember = TeamActivityMember & { chatSessionId?: string }
+type AgentControlMember = TeamActivityMember & { chatSessionId?: string; reportsToId?: string | null }
 
 const NO_MEMBERS: AgentControlMember[] = []
 
@@ -53,7 +53,7 @@ export function useAgentControl({ token, enabled = true, profileRefreshKey }: Us
   useEffect(() => {
     let active = true
     if (enabled) void agentsApi.listPersonaAgents().then(agents => {
-      if (active) setProfiles({ token, members: agents.map(({ id, name, avatar, chatSessionId }) => ({ id, name, avatar, chatSessionId })) })
+      if (active) setProfiles({ token, members: agents.map(({ id, name, avatar, chatSessionId, reportsToId }) => ({ id, name, avatar, chatSessionId, reportsToId })) })
     }).catch(() => {})
     return () => { active = false }
   }, [token, enabled, profileRefreshKey])

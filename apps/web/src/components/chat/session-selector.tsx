@@ -1,10 +1,11 @@
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
-import { CircleX, CircleQuestionMark, ShieldQuestion, Folder, FolderOpen, FolderInput, FolderX, Monitor, Plus, Smartphone, Globe, Archive, WifiOff, Loader2, GitBranch, Search, MoreVertical, ChevronRight, ChevronDown, ChevronsDownUp, ChevronsUpDown, FolderPlus, Settings2, CornerUpLeft, Code, GripVertical, ListFilter, CircleDot, Play, BellRing } from 'lucide-react'
+import { CircleQuestionMark, ShieldQuestion, Folder, FolderOpen, FolderInput, FolderX, Monitor, Plus, Smartphone, Globe, Archive, WifiOff, Loader2, GitBranch, Search, MoreVertical, ChevronRight, ChevronDown, ChevronsDownUp, ChevronsUpDown, FolderPlus, Settings2, CornerUpLeft, Code, GripVertical, ListFilter, CircleDot, Play, BellRing } from 'lucide-react'
 import { buildProjectTree, flattenProjectTree, readChatLoop, resolveProjectColor, validateProjectMove } from '@jait/shared'
 import { ProjectColorDot } from '@/components/project/project-color-picker'
 import { getSessionContextMenuHeight, SessionContextMenu } from '@/components/chat/session-context-menu'
 import { Button } from '@/components/ui/button'
+import { CenteredBadgeText } from '@/components/ui/centered-badge-text'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -141,30 +142,6 @@ export function sortSessionsByActivity<T extends { createdAt: string; lastActive
 
 function newestChatFirst(a: ProjectSession, b: ProjectSession): number {
   return Date.parse(b.createdAt) - Date.parse(a.createdAt)
-}
-
-function sidebarChatRows(
-  sessions: readonly ProjectSession[],
-  priorityTime: (session: ProjectSession) => string | null,
-  limit = Infinity,
-  manualOrder?: string[],
-  collapsedParents?: ReadonlySet<string>,
-) {
-  const prioritized: { session: ProjectSession; time: number }[] = []
-  const other: ProjectSession[] = []
-  for (const session of sessions) {
-    const time = priorityTime(session)
-    if (time === null) other.push(session)
-    else prioritized.push({ session, time: Date.parse(time) })
-  }
-  // Running and unread forks stay visible even when their parent is collapsed.
-  const prioritizedRows = prioritized.sort((a, b) => b.time - a.time).slice(0, limit)
-    .map(({ session }) => ({ session, depth: 0, hasChildren: false }))
-  const otherPage = sessionSidebarBranches(other, limit - prioritizedRows.length, manualOrder, collapsedParents)
-  return {
-    rows: [...prioritizedRows, ...otherPage.rows],
-    hasOlder: prioritized.length > prioritizedRows.length || otherPage.hasOlder,
-  }
 }
 
 export function moveSidebarItem(ids: string[], source: string, target: string, after: boolean): string[] {
@@ -842,12 +819,12 @@ export function SessionSelector({
         .some((term) => term?.toLowerCase().includes(normalizedSearchQuery))
     ))
   }, [displayedPersonalSessions, orderedPersonalSessions, normalizedSearchQuery, onSearch, matchesStatus])
-  const { rows: recentPersonalSessions, hasOlder: hasOlderPersonalSessions } = sidebarChatRows(
+  const { rows: recentPersonalSessions, hasOlder: hasOlderPersonalSessions } = sessionSidebarBranches(
     filteredPersonalSessions,
-    chatPriorityTime,
     normalizedSearchQuery ? undefined : visiblePersonalSessions,
     normalizedSearchQuery ? undefined : manualOrder['sessions:personal'],
     showChatBranchesExpanded ? undefined : collapsedChats,
+    chatPriorityTime,
   )
   sessionOrderIdsRef.current.set('sessions:personal', personalOrderIds)
 
@@ -862,12 +839,12 @@ export function SessionSelector({
     !normalizedSearchQuery || searchMatchesProject || !!onSearch || [session.name, session.projectPath].some((term) => term?.toLowerCase().includes(normalizedSearchQuery))
   ))
   const projectSessionLimit = (expandedProject && visibleSessionsByProject[expandedProject.id]) ?? PROJECT_SESSIONS_PAGE_SIZE
-  const { rows: recentProjectSessions, hasOlder: hasOlderProjectSessions } = sidebarChatRows(
+  const { rows: recentProjectSessions, hasOlder: hasOlderProjectSessions } = sessionSidebarBranches(
     filteredProjectSessions,
-    chatPriorityTime,
     normalizedSearchQuery ? undefined : projectSessionLimit,
     projectSessionOrder,
     showChatBranchesExpanded ? undefined : collapsedChats,
+    chatPriorityTime,
   )
   function showOlderProjectSessions() {
     if (!expandedProject || !hasOlderProjectSessions) return
@@ -1262,22 +1239,24 @@ export function SessionSelector({
                         )}
                       </button>
                       <div className="flex shrink-0 items-center gap-0.5">
-                        {!isExpanded && (
-                          <div className="flex items-center gap-1.5 tabular-nums" role="group" aria-label="Chat counts">
-                            {([
-                              ['Running', counts.running, Loader2, 'text-primary motion-safe:[&>svg]:animate-spin'],
-                              ['Error', counts.error, CircleX, 'text-destructive'],
-                              ...(counts.unread ? [['Unread', counts.unread, CircleDot, 'text-foreground']] as const : []),
-                            ] as const).map(([label, count, Icon, color]) => (
-                              <TooltipHint key={label} content={`${label} chats: ${count}`}>
-                                <span aria-label={`${label} chats: ${count}`} className={`inline-flex items-center gap-0.5 text-2xs ${count ? color : 'text-muted-foreground'}`}>
-                                  <Icon className="size-3 shrink-0" aria-hidden="true" />
-                                  {count}
-                                </span>
-                              </TooltipHint>
-                            ))}
-                          </div>
-                        )}
+                        <div className="flex items-center gap-1 tabular-nums" role="group" aria-label="Chat counts">
+                          {([
+                            ['Running', counts.running, 'text-primary', 'border-r-transparent', 'motion-safe:animate-spin'],
+                            ['Unread', counts.unread, 'text-foreground bg-foreground/10', 'border-solid', ''],
+                            ['Error', counts.error, 'text-destructive', 'border-dashed', ''],
+                          ] as const).map(([label, count, color, ring, animation]) => (
+                            <TooltipHint key={label} content={`${label} chats: ${count}`}>
+                              <span
+                                role="img"
+                                aria-label={`${label} chats: ${count}`}
+                                className={`relative grid shrink-0 place-items-center rounded-full text-[0.5625rem] font-semibold leading-none ${count > 99 ? 'size-6' : 'size-5'} ${count ? color : 'text-muted-foreground'}`}
+                              >
+                                <span aria-hidden="true" className={`pointer-events-none absolute inset-0 rounded-full border-[1.5px] border-current ${ring} ${count ? animation : 'opacity-55'}`} />
+                                <CenteredBadgeText text={count} aria-hidden />
+                              </span>
+                            </TooltipHint>
+                          ))}
+                        </div>
                         {onNewChatInProject && (
                           <TooltipHint content="New chat">
                             <Button variant="ghost" size="icon" aria-label={`New chat in ${project.title || (isFolder ? 'folder' : 'project')}`}
@@ -1595,7 +1574,8 @@ export function SessionSelector({
                 </div>
               )}
               {showPersonalChats && (
-                <div
+                <section
+                  aria-label="Chats"
                   className="flex min-h-0 flex-col"
                   style={showProjects ? { flex: `1 1 ${(1 - splitRatio) * 100}%` } : { flex: '1 1 auto' }}
                 >
@@ -1662,7 +1642,6 @@ export function SessionSelector({
                     {view === 'chats' && normalizedSearchQuery && !searchLoading && filteredPersonalSessions.length === 0 && (
                       <p className="py-4 text-center text-xs text-muted-foreground">No matching personal chats.</p>
                     )}
-                    {renderAgentChats?.(normalizedSearchQuery)}
                     {recentPersonalSessions.map(({ session, depth, hasChildren }) => {
                       const isActive = openSessionIds?.has(session.id) ?? (activeProjectId === null && session.id === activeSessionId)
                       const isStreaming = streamingSessionIds?.has(session.id) ?? false
@@ -1726,9 +1705,10 @@ export function SessionSelector({
                 )}
                     </div>
                   </ScrollArea>
-                </div>
+                </section>
               )}
             </div>
+            {showPersonalChats && renderAgentChats?.(normalizedSearchQuery)}
           </div>
 
           {sessionContextMenu && (

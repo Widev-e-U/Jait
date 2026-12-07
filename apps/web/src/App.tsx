@@ -3146,6 +3146,16 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }
   }
 
+  const agentChatSessionIds = useMemo(() => new Set(agentControl.members.map(agent => agent.chatSessionId)), [agentControl.members])
+  const sidebarPersonalSessions = useMemo(
+    () => personalSessions.filter(session => !agentChatSessionIds.has(session.id)),
+    [personalSessions, agentChatSessionIds],
+  )
+  const sidebarSearchResults = useMemo(() => searchResults && ({
+    ...searchResults,
+    personalSessions: searchResults.personalSessions.filter(session => !agentChatSessionIds.has(session.id)),
+  }), [searchResults, agentChatSessionIds])
+
   const renderAgentChats = (query: string) => (
     <AgentChatList
       agents={agentControl.members}
@@ -5779,14 +5789,14 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       fsNodes={fsNodes}
                       hasMoreProjects={hasMoreProjects}
                       isMobile={isMobile}
-                      personalSessions={personalSessions}
+                      personalSessions={sidebarPersonalSessions}
                       previewOpen={previewOpen}
                       projectListLimit={projectListLimit}
                       projects={projects}
                       projectsLoading={projectsLoading}
                       repositories={automation.repositories}
                       searchLoading={searchLoading}
-                      searchResults={searchResults}
+                      searchResults={sidebarSearchResults}
                       sessionInfo={sessionInfo}
                       showArchitecture={showArchitecture}
                       showSidebar={showSidebar}
@@ -6187,7 +6197,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                   <ErrorBoundary name="Project sidebar" variant="section" className="h-full" resetKeys={[activeProjectId, activeSessionId, projects.length, personalSessions.length]}>
                     <SessionSelector
                       projects={projects}
-                      personalSessions={personalSessions}
+                      personalSessions={sidebarPersonalSessions}
                       activeProjectId={activeProjectId}
                       activeSessionId={activeSessionId}
                       isMobile
@@ -6196,7 +6206,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       hasMoreProjects={hasMoreProjects}
                       showFewerProjects={projects.length > projectListLimit}
                       searchLoading={searchLoading}
-                      searchResults={searchResults}
+                      searchResults={sidebarSearchResults}
                       onSearch={searchChats}
                       onLoadProject={loadProject}
                       onNewChatInProject={(projectId) => {

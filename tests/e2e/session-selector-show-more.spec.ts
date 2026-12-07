@@ -106,18 +106,40 @@ test('expands one project inline and keeps the project list and personal chats a
   const sidebar = page.getByRole('complementary', { name: 'Projects and chats' })
   const project = projectRow(page, 'project-1')
   const chats = sidebar.locator('[data-dnd-key^="session:Project chat"], [data-dnd-key^="session:earlier-"]')
-  await expect(project.getByLabel('Running chats: 1')).toBeVisible()
-  await expect(project.getByLabel('Error chats: 1')).toBeVisible()
-  await expect(project.getByLabel('Unread chats: 43')).toBeVisible()
-  await expect(project.getByLabel(/Finished chats/)).toHaveCount(0)
-  await expect(project.getByLabel('Running chats: 1').locator('svg')).toHaveCSS('animation-name', 'spin')
+  const counts = project.getByRole('group', { name: 'Chat counts' })
+  for (const [label, count] of [['Running', 1], ['Unread', 43], ['Error', 1]] as const) {
+    const badge = counts.getByRole('img', { name: `${label} chats: ${count}` })
+    await expect(badge).toHaveText(String(count))
+    await expect.poll(() => badge.evaluate(element => {
+      const numeral = element.querySelector<HTMLElement>('[data-badge-text]')!
+      const baseline = numeral.querySelector<HTMLElement>('[data-badge-baseline]')!.getBoundingClientRect()
+      const text = numeral.getBoundingClientRect()
+      const { x, y, width, height } = element.getBoundingClientRect()
+      const style = getComputedStyle(numeral)
+      const canvas = document.createElement('canvas').getContext('2d')!
+      canvas.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+      const ink = canvas.measureText(numeral.textContent!)
+      const inkX = text.left + (ink.actualBoundingBoxRight - ink.actualBoundingBoxLeft) / 2
+      const inkY = baseline.top + (ink.actualBoundingBoxDescent - ink.actualBoundingBoxAscent) / 2
+      return Math.max(Math.abs(inkX - (x + width / 2)), Math.abs(inkY - (y + height / 2)))
+    })).toBeLessThan(0.1)
+  }
+  await expect(counts.getByRole('img')).toHaveCount(3)
+  const runningRing = counts.getByRole('img', { name: 'Running chats: 1' }).locator(':scope > span').first()
+  await expect(runningRing).toHaveCSS('animation-name', 'spin')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(runningRing).toHaveCSS('animation-name', 'none')
+  await expect(projectRow(page, 'project-2').getByRole('img', { name: 'Unread chats: 0' })).toBeVisible()
   await expect(chats).toHaveCount(0)
   await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/project-list.png'), animations: 'disabled' })
+
+  await project.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/project-status-counts.png') })
 
   await openProject(page, 'Jait').focus()
   await page.keyboard.press('Enter')
   await expect(openProject(page, 'Jait')).toBeFocused()
   await expect(openProject(page, 'Jait')).toHaveAttribute('aria-expanded', 'true')
+  await expect(counts.getByRole('img')).toHaveCount(3)
   await expect(sidebar.getByText('/home/jakob/jait', { exact: true })).toBeVisible()
   await expect(sidebar.getByText('Local-first agent workspace')).toBeVisible()
   await expect(sidebar.getByRole('button', { name: 'New chat in Jait' })).toBeVisible()
@@ -225,49 +247,59 @@ test.describe('mobile status filters', () => {
 })
 
 
-test('moves an older chat to the top when it finishes and down after reading and leaving', async ({ page }) => {
+test('prioritizes a running or unread fork with its parent and restores order after reading', async ({ page }) => {
   test.slow()
   await page.setViewportSize({ width: 800, height: 600 })
   await page.goto('/src/e2e-fixtures/index.html?runningFirst=1')
   await loadSidebar(page)
   const sidebar = page.getByRole('complementary', { name: 'Projects and chats' })
   const chats = (scope: string) => sidebar.locator(`[data-dnd-key^="session:${scope} chat-"]`)
-  const beforeFinishing = [/Verify the chat sidebar/, /Run the browser checks/, /Review the latest reply/]
-  const afterFinishing = [/Run the browser checks/, /Verify the chat sidebar/, /Review the latest reply/]
-  const afterReading = [/Verify the chat sidebar/, /Review the latest reply/, /Run the browser checks/]
+  const parent = /Review the latest reply/
+  const fork = /Run the browser checks/
+  const other = /Verify the chat sidebar/
+  const originalOrder = [other, parent, fork]
+  const prioritizedOrder = [parent, fork, other]
   const personalChats = chats('Personal')
-  await expect(personalChats).toHaveText(beforeFinishing)
+  await expect(personalChats).toHaveText(originalOrder)
   await openProject(page, 'Jait').click()
   const projectChats = chats('Project')
-  await expect(projectChats).toHaveText(beforeFinishing)
+  await expect(projectChats).toHaveText(originalOrder)
+  for (const rows of [personalChats, projectChats]) {
+    await expect(rows.filter({ hasText: fork }).locator('.lucide-corner-down-right')).toBeVisible()
+  }
   await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-before-finishing.png'), animations: 'disabled' })
 
   await page.getByRole('button', { name: 'Finish older run' }).click()
-  await expect(projectChats).toHaveText(afterFinishing)
+  await expect(projectChats).toHaveText(prioritizedOrder)
   const finishedProjectChat = projectChats.getByText('Run the browser checks')
   await expect(finishedProjectChat).toHaveClass(/font-bold/)
+  const projectParent = projectChats.filter({ hasText: parent })
+  await projectParent.getByRole('button', { name: 'Collapse subchats' }).click()
+  await expect(finishedProjectChat).toHaveCount(0)
+  await projectParent.getByRole('button', { name: 'Expand subchats' }).click()
+  await expect(projectChats).toHaveText(prioritizedOrder)
   await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-finished-unread.png'), animations: 'disabled' })
 
   await finishedProjectChat.click()
   await page.getByRole('button', { name: 'View latest reply' }).click()
   await expect(finishedProjectChat).toHaveClass(/font-normal/)
-  await expect(projectChats).toHaveText(afterFinishing)
+  await expect(projectChats).toHaveText(prioritizedOrder)
   await projectChats.getByText('Verify the chat sidebar').click()
-  await expect(projectChats).toHaveText(afterReading)
+  await expect(projectChats).toHaveText(originalOrder)
   await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-finished-read.png'), animations: 'disabled' })
 
   await openProject(page, 'Jait').click()
-  await expect(personalChats).toHaveText(afterFinishing)
+  await expect(personalChats).toHaveText(prioritizedOrder)
   const finishedPersonalChat = personalChats.getByText('Run the browser checks')
   await finishedPersonalChat.click()
   await personalChats.getByText('Review the latest reply').click()
-  await expect(personalChats).toHaveText(afterFinishing)
+  await expect(personalChats).toHaveText(prioritizedOrder)
   await finishedPersonalChat.click()
   await page.getByRole('button', { name: 'View latest reply' }).click()
   await expect(finishedPersonalChat).toHaveClass(/font-normal/)
-  await expect(personalChats).toHaveText(afterFinishing)
+  await expect(personalChats).toHaveText(prioritizedOrder)
   await personalChats.getByText('Review the latest reply').click()
-  await expect(personalChats).toHaveText(afterReading)
+  await expect(personalChats).toHaveText(originalOrder)
 })
 
 test('forks appear below their parent in project and personal chats', async ({ page }) => {

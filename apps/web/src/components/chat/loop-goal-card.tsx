@@ -134,7 +134,7 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false }: {
                 const current = index === completedMilestones
                 const selected = index === selectedIndex
                 return <li key={index} aria-current={current ? 'step' : undefined} className={mobile ? 'flex grow' : undefined}>
-                  {index > 0 && <MilestoneArrow aria-hidden="true" className={`size-3 text-muted-foreground ${mobile ? 'shrink-0 self-center rtl:rotate-180' : 'ml-3'}`} />}
+                  {index > 0 && <MilestoneArrow aria-hidden="true" className={`size-3 text-muted-foreground ${mobile ? 'shrink-0 self-center rtl:rotate-180' : 'mx-auto'}`} />}
                   <button type="button" data-scroll-target={selected ? '' : undefined} onClick={() => selectMilestone(index)}
                     aria-controls={milestoneDetailId} aria-pressed={!collapsed && selected}
                     className={`flex min-h-8 items-center rounded-md border py-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${mobile ? 'w-[4.75rem] grow flex-col gap-1 px-0.5 text-center' : 'w-full gap-1.5 px-2 text-left'} ${selected ? 'border-primary/50 bg-primary/10 text-foreground' : done ? 'border-border bg-muted/35 text-foreground' : 'border-border text-muted-foreground'} ${current ? 'font-medium' : ''}`}>

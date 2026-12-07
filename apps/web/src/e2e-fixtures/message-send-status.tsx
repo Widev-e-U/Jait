@@ -1,11 +1,14 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Message } from '@/components/chat/message'
+import { PromptInput } from '@/components/chat/prompt-input'
 import { ConfirmDialogProvider } from '@/components/ui/confirm-dialog'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import '@/index.css'
 
 function Harness() {
+  const [draft, setDraft] = useState('')
+  const [running, setRunning] = useState(true)
   const [sendState, setSendState] = useState<'sending' | 'sent'>()
   return <ConfirmDialogProvider><TooltipProvider>
     <main className="mx-auto max-w-3xl p-4">
@@ -17,6 +20,15 @@ function Harness() {
         </div>
       ))}
       <div data-testid="following-message"><Message role="assistant" content="Following reply" /></div>
+      <PromptInput
+        value={draft}
+        onChange={setDraft}
+        onSubmit={() => setRunning(true)}
+        onStop={() => setRunning(false)}
+        onQueue={() => setDraft('')}
+        onVoiceInput={() => {}}
+        isLoading={running}
+      />
     </main>
   </TooltipProvider></ConfirmDialogProvider>
 }

@@ -1,3 +1,4 @@
+import { deliveryAdvances, type DeliveryState } from '@jait/shared'
 import { userMessageTextFromSegments, type UserMessageSegment } from '@/lib/user-message-segments'
 
 export function createOptimisticMessageId(prefix: 'user' | 'assistant' | 'notice' | 'observed-user'): string {
@@ -17,6 +18,7 @@ export interface OptimisticUserMessageLike {
   displayContent?: string
   displaySegments?: UserMessageSegment[]
   optimistic?: boolean
+  sendState?: Exclude<DeliveryState, 'failed'>
 }
 
 export function createOptimisticAssistantPlaceholder(id: string): OptimisticUserMessageLike {
@@ -133,8 +135,13 @@ export function mergeSnapshotMessagesWithOptimisticUsers<T extends OptimisticUse
       if (response?.role === 'assistant' && !snapshotIds.has(response.id)) matched = response
     }
     matchedPromptIndex = message.role === 'user' && matched ? currentIndices.get(matched.id) : undefined
-    const renderId = matched?.renderId ?? (matched && (matched.optimistic || matched.id !== message.id) ? matched.id : undefined)
-    return renderId && renderId !== message.renderId ? { ...message, renderId } : message
+    const renderId = matched?.renderId ?? (matched && (matched.optimistic || matched.id !== message.id) ? matched.id : message.renderId)
+    const sendState = message.sendState && matched?.sendState && deliveryAdvances(message.sendState, matched.sendState)
+      ? matched.sendState
+      : message.sendState
+    return renderId !== message.renderId || sendState !== message.sendState
+      ? { ...message, renderId, sendState }
+      : message
   })
   return unmatchedOptimisticMessages.length === 0
     ? reconciled

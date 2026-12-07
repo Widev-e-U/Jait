@@ -542,6 +542,7 @@ export function mapSnapshotMessages(rawMsgs: RawSnapshotMessage[], snapshotStrea
       return { id: m.id, role: 'user', kind: 'system-notice', content: safeContent }
     }
     const msg: ChatMessage = { id: m.id, role: m.role, content: safeContent, thinking: m.thinking, persona: parseChatPersona(m.persona), ...(m.clientMessageId ? { clientMessageId: m.clientMessageId } : {}), ...(m.authorUserId ? { authorUserId: m.authorUserId } : {}) }
+    if (m.role === 'user') msg.sendState = 'sent'
     if (m.hasContextFlow) msg.hasContextFlow = true
     if (m.hasMemoryProvenance) msg.hasMemoryProvenance = true
     if (m.role === 'user' && Array.isArray(m.segments) && m.segments.length > 0) {
@@ -1218,6 +1219,7 @@ export function useChat(
             ? {
                 id: createOptimisticMessageId('observed-user'),
                 role: 'user',
+                sendState: 'sent',
                 ...(typeof data.authorUserId === 'string' ? { authorUserId: data.authorUserId } : {}),
                 content: drainedItem.content,
                 optimistic: true,
@@ -1229,6 +1231,7 @@ export function useChat(
             : {
                 id: createOptimisticMessageId('observed-user'),
                 role: 'user',
+                sendState: 'sent',
                 ...(typeof data.authorUserId === 'string' ? { authorUserId: data.authorUserId } : {}),
                 content: data.content as string,
                 displayContent: data.content as string,
@@ -1782,6 +1785,7 @@ export function useChat(
       const olderMsgs: ChatMessage[] = data.messages.map(m => {
         const safeContent = typeof m.content === 'string' ? m.content : String(m.content ?? '')
         const msg: ChatMessage = { id: m.id, role: m.role, content: safeContent, thinking: m.thinking, persona: parseChatPersona(m.persona) }
+        if (m.role === 'user') msg.sendState = 'sent'
         if (m.hasContextFlow) msg.hasContextFlow = true
         if (m.hasMemoryProvenance) msg.hasMemoryProvenance = true
         if (m.role === 'user' && Array.isArray(m.segments) && m.segments.length > 0) {

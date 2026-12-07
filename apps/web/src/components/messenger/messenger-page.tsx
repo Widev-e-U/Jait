@@ -28,7 +28,7 @@ import { MessengerContext, useMessenger, useMessengerBadge } from './messenger-p
 import { MAX_ATTACHMENT_BYTES, isStatusRoom, messengerError, presenceLabel, type MessengerMessage, type MessengerRoom } from '@/lib/messenger/model'
 import { chatListAvatarProps, messageAvatarProps } from '@/lib/messenger/room-avatar'
 import { MessengerPeerAvatar } from './messenger-peer'
-import { CenteredBadgeText } from './centered-badge-text'
+import { CenteredBadgeText } from '@/components/ui/centered-badge-text'
 import { TooltipHint } from '@/components/ui/tooltip'
 import { DeliveryIndicator } from '@/components/chat/delivery-indicator'
 import { useMessengerListHidden } from '@/lib/messenger/list-visibility'

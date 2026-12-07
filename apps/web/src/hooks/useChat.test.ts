@@ -30,6 +30,15 @@ describe('mapSnapshotMessages', () => {
     expect(messages[0]?.authorUserId).toBe('user-1')
     expect(messages[1]?.authorUserId).toBeUndefined()
   })
+
+  it('marks saved prompts as sent while leaving system notices and replies without a receipt', () => {
+    const messages = mapSnapshotMessages([
+      { id: 'prompt', role: 'user', content: 'Hello' },
+      { id: 'notice', role: 'system', content: 'Background process finished' },
+      { id: 'reply', role: 'assistant', content: 'Hi' },
+    ], false)
+    expect(messages.map(message => message.sendState)).toEqual(['sent', undefined, undefined])
+  })
 })
 
 describe('formatChatHttpError', () => {

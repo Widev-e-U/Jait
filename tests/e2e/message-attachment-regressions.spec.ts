@@ -87,7 +87,7 @@ test.describe('inline image references on touchscreens', () => {
 })
 
 for (const width of [390, 1280]) {
-  test(`user message controls stay clear of message text at ${width}px`, async ({ page }) => {
+  test(`user message controls fit the compact bubble at ${width}px`, async ({ page }) => {
     await openFixture(page, width)
     const sent = page.getByTestId('sent')
     const bubble = sent.locator('[data-message-from="user"]').last()
@@ -106,7 +106,7 @@ for (const width of [390, 1280]) {
       expect(bubbleBox.y + bubbleBox.height - controlsBox.y - controlsBox.height).toBeCloseTo(2.67, 1)
     } else {
       const textBox = (await sent.getByText('Before ', { exact: true }).boundingBox())!
-      expect(controlsBox.y).toBeGreaterThan(textBox.y + textBox.height)
+      expect(controlsBox.y).toBeLessThan(textBox.y + textBox.height)
       expect(controlsBox.y + controlsBox.height).toBeLessThan(bubbleBox.y + bubbleBox.height)
     }
     if (width < 768) {
