@@ -8,7 +8,7 @@ use crate::services::{
         PlanRunStore, ResumeRun,
     },
     plan_templates,
-    plan_worker::PlanWorker,
+    plan_worker::{PlanRunEvents, PlanWorker},
     sessions::SessionService,
 };
 use axum::{
@@ -25,6 +25,7 @@ use serde_json::{Map, Value, json};
 pub struct PlanRunRoutes {
     pub auth: AuthState,
     pub worker: Option<PlanWorker>,
+    pub(crate) events: PlanRunEvents,
     pub(crate) integration: PlanIntegration,
     pub consent: Option<crate::security::consent_manager::ConsentManager>,
 }
@@ -101,7 +102,8 @@ async fn resume(
                 return Ok(None);
             }
             let result = PlanRunStore(db).resume_text_run(&user.id, &run, &body.decisions)?;
-            if matches!(result, ResumeRun::Resumed(_)) {
+            if let ResumeRun::Resumed(view) = &result {
+                (state.events)(&user.id, &run, view["planId"].as_str());
                 worker.wake();
             }
             Ok(Some(result))
@@ -152,7 +154,10 @@ async fn create(
             }
             let result = PlanRunStore(db).create_text_run(&user.id, &id, body.max_workers)?;
             // Notify on the committing job even if the client disconnected.
-            if matches!(result, CreateRun::Created(_)) {
+            if let CreateRun::Created(run) = &result {
+                if let Some(run_id) = run["id"].as_str() {
+                    (state.events)(&user.id, run_id, Some(&id));
+                }
                 worker.wake();
             }
             Ok(Some(result))
@@ -585,16 +590,19 @@ async fn cancel(
         .auth
         .with_database(move |db| {
             let result = PlanRunStore(db).cancel(&user.id, &id, &now)?;
-            if matches!(result, CancelRun::Found(_))
-                && let Some(worker) = worker
-            {
-                worker.cancel_run(&user.id, &id);
+            if let CancelRun::Found { run, changed } = &result {
+                if *changed {
+                    (state.events)(&user.id, &id, run["planId"].as_str());
+                }
+                if let Some(worker) = worker {
+                    worker.cancel_run(&user.id, &id);
+                }
             }
             Ok(result)
         })
         .await
     {
-        Ok(CancelRun::Found(run)) => response(200, json!({"run":run})),
+        Ok(CancelRun::Found { run, .. }) => response(200, json!({"run":run})),
         Ok(CancelRun::Missing) => response(404, json!({"error":"run not found"})),
         Ok(CancelRun::Final(status)) => response(
             409,

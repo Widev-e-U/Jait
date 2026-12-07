@@ -6477,6 +6477,16 @@
     },
     {
       "direction": "server-to-client-candidate",
+      "type": "plan.run.changed",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "approved_text_plan_dispatch_and_cancel_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
       "type": "agent.profile.changed",
       "tests": [
         {

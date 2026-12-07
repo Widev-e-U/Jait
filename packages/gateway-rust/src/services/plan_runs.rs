@@ -207,6 +207,7 @@ pub enum ResumeRun {
 
 pub(super) struct TextAttempt {
     pub run: String,
+    pub plan_id: Option<String>,
     pub owner: String,
     pub id: String,
     pub task: TextTask,
@@ -668,7 +669,7 @@ pub enum AttemptHistory {
 }
 
 pub enum CancelRun {
-    Found(Value),
+    Found { run: Value, changed: bool },
     Missing,
     Final(String),
 }
@@ -980,13 +981,15 @@ impl PlanRunStore<'_> {
                     WHERE run_id = ?1 AND task_id = ?2",
             params![run, task.id, number, id, now],
         )?;
-        tx.execute(
-            "UPDATE orchestration_runs SET updated_at = ?2 WHERE id = ?1",
+        let plan_id = tx.query_row(
+            "UPDATE orchestration_runs SET updated_at = ?2 WHERE id = ?1 RETURNING plan_id",
             params![run, now],
+            |row| row.get(0),
         )?;
         tx.commit()?;
         Ok(Some(TextAttempt {
             run,
+            plan_id,
             owner,
             id,
             task,
@@ -1009,7 +1012,7 @@ impl PlanRunStore<'_> {
         &self,
         attempt: &TextAttempt,
         mut outcome: TextOutcome,
-    ) -> rusqlite::Result<()> {
+    ) -> rusqlite::Result<bool> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
         if !PlanRunStore(&tx).text_attempt_admitted(attempt)? {
             outcome = TextOutcome::Interrupted(DEFAULT_HALTED_MESSAGE);
@@ -1060,7 +1063,7 @@ impl PlanRunStore<'_> {
              WHERE run_id = ?1 AND task_id = ?2 AND current_attempt_id = ?3 AND state = 'running'",
             params![attempt.run, attempt.task.id, attempt.id, next, error,
                 report.as_ref().map(ToString::to_string), verification.as_ref().map(ToString::to_string), now, finished],
-        )? == 0 { return Ok(()) }
+        )? == 0 { return Ok(false) }
         let saved = if report.is_some() || verification.is_some() {
             Some(json!({"report": report, "verification": verification}).to_string())
         } else {
@@ -1106,17 +1109,23 @@ impl PlanRunStore<'_> {
         }
 
         recompute_run_status(&tx, &attempt.run, &now)?;
-        tx.commit()
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Mirrors Node `OrchestrationStore.pauseRunsForUser`: a halt pauses every
     /// unfinished run so an operator can inspect and resume it; it never cancels.
-    pub(crate) fn pause_owner_runs(&self, owner: &str) -> rusqlite::Result<usize> {
-        self.0.execute(
+    pub(crate) fn pause_owner_runs(
+        &self,
+        owner: &str,
+    ) -> rusqlite::Result<Vec<(String, Option<String>)>> {
+        let mut statement = self.0.prepare(
             "UPDATE orchestration_runs SET paused = 1, updated_at = ?2
-             WHERE user_id = ?1 AND status IN ('running', 'interrupted')",
-            params![owner, now()],
-        )
+             WHERE user_id = ?1 AND status IN ('running', 'interrupted') RETURNING id, plan_id",
+        )?;
+        statement
+            .query_map(params![owner, now()], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
     }
 
     pub fn recover_interrupted(&self, now: &str) -> rusqlite::Result<()> {
@@ -1193,7 +1202,10 @@ impl PlanRunStore<'_> {
             .get(owner, run)?
             .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
         tx.commit()?;
-        Ok(CancelRun::Found(view))
+        Ok(CancelRun::Found {
+            run: view,
+            changed: status.as_deref() != Some("cancelled"),
+        })
     }
 
     pub fn list(&self, owner: &str) -> rusqlite::Result<Vec<Value>> {

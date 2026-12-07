@@ -30,18 +30,22 @@ struct ActiveAttempt {
     stopped: ProcessCancellation,
 }
 
+pub(crate) type PlanRunEvents = Arc<dyn Fn(&str, &str, Option<&str>) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct PlanWorker {
     database: DatabaseWorker,
+    events: PlanRunEvents,
     ready: Arc<Notify>,
     active: Arc<Mutex<Option<ActiveAttempt>>>,
     stop: ProcessCancellation,
 }
 
 impl PlanWorker {
-    pub fn new(database: DatabaseWorker) -> Self {
+    pub(crate) fn new(database: DatabaseWorker, events: PlanRunEvents) -> Self {
         Self {
             database,
+            events,
             ready: Arc::new(Notify::new()),
             active: Arc::new(Mutex::new(None)),
             stop: ProcessCancellation::default(),
@@ -113,7 +117,11 @@ impl PlanWorker {
             .database
             .run(move |db| {
                 if worker.accepting() {
-                    Ok(PlanRunStore(db).claim_text_attempt()?)
+                    let attempt = PlanRunStore(db).claim_text_attempt()?;
+                    if let Some(attempt) = &attempt {
+                        (worker.events)(&attempt.owner, &attempt.run, attempt.plan_id.as_deref());
+                    }
+                    Ok(attempt)
                 } else {
                     Ok(None)
                 }
@@ -139,6 +147,7 @@ impl PlanWorker {
             }
         }
         let outcome = self.execute(attempt.clone(), &cancelled).await;
+        let events = self.events.clone();
         let saved = self
             .database
             .run(move |db| {
@@ -147,7 +156,10 @@ impl PlanWorker {
                 } else {
                     outcome
                 };
-                Ok(PlanRunStore(db).finish_text_attempt(&attempt, outcome)?)
+                if PlanRunStore(db).finish_text_attempt(&attempt, outcome)? {
+                    events(&attempt.owner, &attempt.run, attempt.plan_id.as_deref());
+                }
+                Ok(())
             })
             .await;
         self.active

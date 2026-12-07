@@ -5,14 +5,14 @@
     "native-untested": 3,
     "missing": 1,
     "nativeRouteReferencePct": 99.8,
-    "nativeTested": 656,
+    "nativeTested": 657,
     "nativeTestedDenominator": 669,
-    "nativeTestedPct": 98.06,
+    "nativeTestedPct": 98.21,
     "wsTotal": 157,
     "wsUpgrades": 6,
     "wsInbound": 46,
     "wsOutboundCandidates": 105,
-    "wsWithoutDirectionalRustReference": 14,
+    "wsWithoutDirectionalRustReference": 13,
     "clientPathCandidates": 277,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 23,
@@ -27,9 +27,9 @@
       "missing": 1
     },
     "wsRustStatus": {
-      "native-tested": 150,
+      "native-tested": 151,
       "native-untested": 1,
-      "missing": 6
+      "missing": 5
     },
     "serviceRustStatus": {
       "native-tested": 34,
@@ -9658,10 +9658,15 @@
     {
       "type": "plan.run.changed",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "approved_text_plan_dispatch_and_cancel_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "plan.updated",

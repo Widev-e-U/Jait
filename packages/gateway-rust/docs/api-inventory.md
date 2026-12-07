@@ -11,14 +11,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "native-untested": 3,
   "missing": 1,
   "nativeRouteReferencePct": 99.8,
-  "nativeTested": 656,
+  "nativeTested": 657,
   "nativeTestedDenominator": 669,
-  "nativeTestedPct": 98.06,
+  "nativeTestedPct": 98.21,
   "wsTotal": 157,
   "wsUpgrades": 6,
   "wsInbound": 46,
   "wsOutboundCandidates": 105,
-  "wsWithoutDirectionalRustReference": 14,
+  "wsWithoutDirectionalRustReference": 13,
   "clientPathCandidates": 277,
   "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 23,
@@ -33,9 +33,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 1
   },
   "wsRustStatus": {
-    "native-tested": 150,
+    "native-tested": 151,
     "native-untested": 1,
-    "missing": 6
+    "missing": 5
   },
   "serviceRustStatus": {
     "native-tested": 34,
@@ -1074,7 +1074,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `notification.snapshot` — native-tested — `tests/binary_thread_turns.rs::completed_chat_turn_notifies_and_notification_read_clears_it_through_the_binary`
 - server-to-client-candidate: `plan.created` — native-tested — `tests/binary_plans_routes.rs::plan_routes_through_the_binary`
 - server-to-client-candidate: `plan.deleted` — native-tested — `tests/binary_plans_routes.rs::plan_routes_through_the_binary`
-- server-to-client-candidate: `plan.run.changed` — missing — no binary test
+- server-to-client-candidate: `plan.run.changed` — native-tested — `tests/binary_plans_routes.rs::approved_text_plan_dispatch_and_cancel_through_the_binary`
 - server-to-client-candidate: `plan.updated` — native-tested — `tests/binary_plans_routes.rs::plan_routes_through_the_binary`
 - server-to-client-candidate: `preview.session` — native-tested — `tests/binary_session_routes.rs::preview_lifecycle_and_dev_proxy_work_through_the_binary`
 - server-to-client-candidate: `project.activity` — native-tested — `tests/binary_ws_messages.rs::project_activity_reaches_only_current_members_through_the_binary`, `tests/binary_ws_messages.rs::project_activity_tracks_committed_chat_start_and_finish_through_the_binary`

@@ -1491,6 +1491,8 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         .build()
         .unwrap();
     let (owner, other) = gateway.register_users(&client).await;
+    let mut owner_socket = WsClient::connect(&gateway.base, &owner).await;
+    let mut other_socket = WsClient::connect(&gateway.base, &other).await;
     let call = |method: M, path: String, token: &str, body: Option<Value>| {
         let client = client.clone();
         let target = format!("{}{path}", gateway.base);
@@ -1580,11 +1582,31 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         .unwrap()
         .unwrap();
     assert_eq!(first["taskId"], "held");
+    let held_changed = json!({"runId":run["run"]["id"],"planId":run["run"]["planId"]});
+    for checkpoint in ["run creation", "worker claim"] {
+        let event = owner_socket
+            .until("plan.run.changed", Duration::from_secs(5))
+            .await
+            .unwrap_or_else(|| panic!("missing plan.run.changed for {checkpoint}"));
+        assert_eq!(event["sessionId"], "");
+        assert_eq!(event["payload"], held_changed);
+    }
     let cancel = format!("{held_run}/cancel");
     assert_eq!(call(M::POST, cancel.clone(), &other, None).await.0, 404);
     let (status, run) = call(M::POST, cancel, &owner, None).await;
     assert_eq!(status, 200, "{run}");
     assert_eq!(run["run"]["status"], "cancelled");
+    let cancelled = owner_socket
+        .until("plan.run.changed", Duration::from_secs(5))
+        .await
+        .expect("a committed cancellation changes the run");
+    assert_eq!(cancelled["payload"], held_changed);
+    assert!(
+        other_socket
+            .until("plan.run.changed", Duration::from_millis(250))
+            .await
+            .is_none()
+    );
     let (_, history) = call(
         M::GET,
         format!("{held_run}/tasks/held/attempts"),
@@ -1619,6 +1641,14 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     .await
     .unwrap();
     assert_eq!(completed["run"]["status"], "passed", "{completed}");
+    let finished_changed = json!({"runId":run["run"]["id"],"planId":run["run"]["planId"]});
+    for checkpoint in ["run creation", "worker claim", "worker finish"] {
+        let event = owner_socket
+            .until("plan.run.changed", Duration::from_secs(5))
+            .await
+            .unwrap_or_else(|| panic!("missing plan.run.changed for {checkpoint}"));
+        assert_eq!(event["payload"], finished_changed);
+    }
     assert_eq!(
         completed["run"]["tasks"][0]["result"]["summary"],
         "Completed with [redacted]"

@@ -1338,8 +1338,27 @@ impl Application {
         )
         .map_err(|error| ApplicationError::from(error.to_string()))?;
         let meetings = meeting_routes.worker();
-        let plan_worker =
-            settings_chat.then(|| crate::services::plan_worker::PlanWorker::new(auth.worker()));
+        let plan_run_events: crate::services::plan_worker::PlanRunEvents = {
+            let hub = ws_hub.clone();
+            Arc::new(move |owner, run_id, plan_id| {
+                if let Ok(slot) = hub.lock()
+                    && let Some(hub) = slot.as_ref()
+                {
+                    hub.broadcast_user_event(
+                        owner,
+                        serde_json::json!({
+                            "type": "plan.run.changed",
+                            "sessionId": "",
+                            "timestamp": crate::security::protocols::now_iso8601(),
+                            "payload": {"runId": run_id, "planId": plan_id},
+                        }),
+                    );
+                }
+            })
+        };
+        let plan_worker = settings_chat.then(|| {
+            crate::services::plan_worker::PlanWorker::new(auth.worker(), plan_run_events.clone())
+        });
         let git_routes = GitRoutes::new(auth.clone())
             .with_authority(super::git_mount::git_authority(
                 &auth,
@@ -1450,6 +1469,7 @@ impl Application {
             .merge(crate::routes::plan_runs::PlanRunRoutes {
                 auth: auth.clone(),
                 worker: plan_worker.clone(),
+                events: plan_run_events.clone(),
                 integration: super::plan_integration::PlanIntegration::new(config.project_root.clone(), &state_dir),
                 consent: Some(consent.clone()),
             }.router())
@@ -1544,12 +1564,17 @@ impl Application {
                 let mut routes = crate::routes::agent_control::AgentControlRoutes::new(auth.clone());
                 let halt_chat = chat.clone();
                 let halt_plans = plan_worker.clone();
+                let plan_run_events = plan_run_events.clone();
                 routes.on_halt_persisted = Arc::new(move |db, owner| {
                     if let Some(chat) = &halt_chat {
                         chat.cancel_owner_threads(owner);
                     }
                     if halt_plans.is_some() {
-                        crate::services::plan_runs::PlanRunStore(db).pause_owner_runs(owner)?;
+                        for (run_id, plan_id) in
+                            crate::services::plan_runs::PlanRunStore(db).pause_owner_runs(owner)?
+                        {
+                            plan_run_events(owner, &run_id, plan_id.as_deref());
+                        }
                     }
                     Ok(())
                 });
