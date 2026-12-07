@@ -87,6 +87,13 @@ impl SessionRoutes {
         }
     }
     pub fn router(self) -> Router {
+        self.router_with_chat_trajectory(None)
+    }
+
+    pub(crate) fn router_with_chat_trajectory(
+        self,
+        chat: Option<super::chat::ChatRoutes>,
+    ) -> Router {
         let state = self.session_state;
         let mut router = Router::new()
             .route("/api/sessions", get(handle).post(handle))
@@ -96,7 +103,10 @@ impl SessionRoutes {
                 "/api/sessions/{id}",
                 get(handle).patch(handle).delete(handle),
             )
-            .route("/api/sessions/{id}/trajectory", get(export_trajectory))
+            .route(
+                "/api/sessions/{id}/trajectory",
+                get(move |state, path, request| export_trajectory(state, path, request, chat)),
+            )
             .route("/api/sessions/{id}/share", axum::routing::patch(handle))
             .route("/api/sessions/{id}/archive", post(handle))
             .route("/api/sessions/{id}/viewed", post(handle))
@@ -128,12 +138,23 @@ async fn export_trajectory(
     State(state): State<SessionRoutes>,
     Path(session_id): Path<String>,
     request: Request,
+    chat: Option<super::chat::ChatRoutes>,
 ) -> Response {
+    let query = Query::parse(request.uri().query().unwrap_or(""));
+    if let Some(chat) = chat
+        && query.get("projectId").is_none()
+    {
+        return super::chat_events::trajectory(
+            State(chat),
+            Path(session_id),
+            request.headers().clone(),
+        )
+        .await;
+    }
     let user = match auth::require_user(&state.auth, request.headers()).await {
         Ok(user) => user,
         Err(error) => return *error,
     };
-    let query = Query::parse(request.uri().query().unwrap_or(""));
     let Some(project_id) = truthy_id(query.get("projectId")).map(str::to_owned) else {
         return response(
             400,
