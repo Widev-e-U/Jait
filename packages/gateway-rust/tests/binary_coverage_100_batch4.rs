@@ -31,7 +31,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio_tungstenite::{
-    connect_async,
+    MaybeTlsStream, WebSocketStream, connect_async,
     tungstenite::{Message, client::IntoClientRequest, http::HeaderValue},
 };
 
@@ -558,6 +558,54 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     hs_task.abort();
 }
 
+type MessengerSocket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn open_messenger_socket(port: u16, token: &str) -> MessengerSocket {
+    let mut request = format!("ws://127.0.0.1:{port}/ws?token={token}")
+        .into_client_request()
+        .unwrap();
+    request.headers_mut().insert(
+        "origin",
+        HeaderValue::from_str(&format!("http://127.0.0.1:{port}")).unwrap(),
+    );
+    let (mut socket, _) = connect_async(request).await.expect("connect ws");
+    socket
+        .send(Message::Ping(b"ready".as_slice().into()))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Message::Pong(data) = socket.next().await.unwrap().unwrap() {
+                assert_eq!(data.as_ref(), b"ready");
+                break;
+            }
+        }
+    })
+    .await
+    .expect("WebSocket must be ready before starting Teams reauthentication");
+    socket
+}
+
+async fn next_messenger_event(socket: &mut MessengerSocket, kind: &str) -> Value {
+    loop {
+        if let Message::Text(text) = socket.next().await.unwrap().unwrap() {
+            let event: Value = serde_json::from_str(text.as_ref()).unwrap();
+            if event["type"] == kind {
+                return event;
+            }
+        }
+    }
+}
+
+async fn assert_messenger_event(socket: &mut MessengerSocket, kind: &str) {
+    let event = tokio::time::timeout(Duration::from_secs(5), next_messenger_event(socket, kind))
+        .await
+        .expect("WebSocket did not receive messenger event");
+    assert_eq!(event["sessionId"], "");
+    assert_eq!(event["payload"], json!({}));
+    chrono::DateTime::parse_from_rfc3339(event["timestamp"].as_str().unwrap()).unwrap();
+}
+
 #[tokio::test]
 async fn messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary() {
     let fixture = scratch_dir("batch4-teams-fixture");
@@ -587,7 +635,11 @@ async fn messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_bin
     )
     .await;
     let client = reqwest::Client::new();
-    let (owner, _other) = register_two_users(&client, &gateway.base).await;
+    let (owner, other) = register_two_users(&client, &gateway.base).await;
+    let mut ws = open_messenger_socket(gateway.port, &owner).await;
+    let mut other_ws = open_messenger_socket(gateway.port, &other).await;
+    let reauth_url = format!("{}/api/messenger/bridge-reauth/teams", gateway.base);
+    let reauth_event = "messenger.teams-reauth.changed";
 
     // GET & POST /api/messenger/bridge-status
     let bs_get: Value = client
@@ -666,6 +718,45 @@ async fn messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_bin
         .await
         .unwrap();
     assert_eq!(started["phase"], "waiting_login");
+    assert_messenger_event(&mut ws, reauth_event).await;
+
+    let repeated: Value = client
+        .post(&reauth_url)
+        .bearer_auth(&owner)
+        .json(&json!({"signInEmail": "alice@example.com"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(repeated["phase"], "waiting_login");
+    assert_eq!(repeated["startedAt"], started["startedAt"]);
+
+    let conflicting: Value = client
+        .post(&reauth_url)
+        .bearer_auth(&owner)
+        .json(&json!({
+            "accountId": "8:orgid:00000000-0000-4000-8000-000000000001",
+            "tenantId": "00000000-0000-4000-8000-000000000002",
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(conflicting["phase"], "error");
+    assert_eq!(conflicting["startedAt"], started["startedAt"]);
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(160),
+            next_messenger_event(&mut ws, reauth_event),
+        )
+        .await
+        .is_err(),
+        "duplicate starts, conflicting starts, and polls must not trigger refreshes"
+    );
 
     // Verify teamsReauthFlowPoll increments polls and transitions to "done" when signal file appears
     let polled = tokio::time::timeout(Duration::from_secs(5), async {
@@ -719,6 +810,7 @@ async fn messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_bin
         done,
         "teamsReauthFlowPoll must complete when signal appears"
     );
+    assert_messenger_event(&mut ws, reauth_event).await;
 
     let cancelled: Value = client
         .delete(format!(
@@ -735,16 +827,18 @@ async fn messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_bin
         .await
         .unwrap();
     assert_eq!(cancelled["phase"], "idle");
+    assert_messenger_event(&mut ws, reauth_event).await;
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(160),
+            next_messenger_event(&mut other_ws, reauth_event),
+        )
+        .await
+        .is_err(),
+        "another signed-in user must not receive the owner's Teams events"
+    );
 
     // WS Messenger RPC bridge: messenger.register -> messenger.request -> messenger.result
-    let mut req = format!("ws://127.0.0.1:{}/ws?token={owner}", gateway.port)
-        .into_client_request()
-        .unwrap();
-    req.headers_mut().insert(
-        "origin",
-        HeaderValue::from_str(&format!("http://127.0.0.1:{}", gateway.port)).unwrap(),
-    );
-    let (mut ws, _) = connect_async(req).await.expect("connect ws");
     ws.send(Message::Text(
         json!({ "type": "messenger.register", "payload": { "enabled": true } })
             .to_string()

@@ -7,6 +7,7 @@ use crate::{
         messenger_bridge::MessengerBridge,
         messenger_service::{encode_uri_component, messenger_homeserver},
     },
+    ws::WsHub,
 };
 use axum::{
     Router,
@@ -24,13 +25,14 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock, Weak},
     time::{Duration, Instant},
 };
 use tokio::task::JoinHandle;
 
 const MAX_MEDIA_BYTES: usize = 20 * 1024 * 1024;
 const BRIDGE_CACHE_TTL: Duration = Duration::from_secs(45);
+const TEAMS_REAUTH_CHANGED: &str = "messenger.teams-reauth.changed";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct LoadedEvent {
@@ -173,6 +175,8 @@ impl TeamsReauthState {
 }
 
 struct TeamsReauthEntry {
+    id: uuid::Uuid,
+    tenant: Option<(String, String)>,
     state: TeamsReauthState,
     task: Option<JoinHandle<()>>,
 }
@@ -188,11 +192,16 @@ pub struct NativeMessengerService {
     reauth: Mutex<HashMap<String, TeamsReauthEntry>>,
     bridge_cache: Mutex<Option<BridgeCache>>,
     bridge: Arc<MessengerBridge>,
+    ws_hub: Weak<Mutex<Option<Arc<WsHub>>>>,
     http: reqwest::Client,
 }
 
 impl NativeMessengerService {
-    pub fn new(state_dir: PathBuf, bridge: Arc<MessengerBridge>) -> Self {
+    pub fn new(
+        state_dir: PathBuf,
+        bridge: Arc<MessengerBridge>,
+        ws_hub: Weak<Mutex<Option<Arc<WsHub>>>>,
+    ) -> Self {
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
@@ -206,7 +215,21 @@ impl NativeMessengerService {
             reauth: Mutex::new(HashMap::new()),
             bridge_cache: Mutex::new(None),
             bridge,
+            ws_hub,
             http,
+        }
+    }
+
+    fn ws_hub(&self) -> Option<Arc<WsHub>> {
+        self.ws_hub.upgrade()?.lock().ok()?.clone()
+    }
+
+    fn notify_owner(&self, owner: &str, kind: &str) {
+        if let Some(hub) = self.ws_hub() {
+            hub.broadcast_user_event(
+                owner,
+                json!({"type": kind, "sessionId": "", "timestamp": now_iso(), "payload": {}}),
+            );
         }
     }
 
@@ -1201,6 +1224,7 @@ async fn start_teams_reauth(
         Ok(b) => b,
         Err(_) => return no_store_json(400, json!({"error": "Invalid Teams login request."})),
     };
+    let mut tenant = None;
     if !raw_bytes.is_empty() {
         let Ok(val) = serde_json::from_slice::<Value>(&raw_bytes) else {
             return no_store_json(400, json!({"error": "Invalid Teams login request."}));
@@ -1226,16 +1250,13 @@ async fn start_teams_reauth(
             if has_account {
                 static ACC: OnceLock<Regex> = OnceLock::new();
                 static TEN: OnceLock<Regex> = OnceLock::new();
-                let acc_ok = obj
-                    .get("accountId")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| {
-                        ACC.get_or_init(|| {
-                            Regex::new(r"^8:orgid:[0-9a-fA-F-]{36}$").expect("acc regex")
-                        })
-                        .is_match(s)
-                    });
-                let ten_ok = obj.get("tenantId").and_then(Value::as_str).is_some_and(|s| {
+                let account = obj["accountId"].as_str().filter(|s| {
+                    ACC.get_or_init(|| {
+                        Regex::new(r"^8:orgid:[0-9a-fA-F-]{36}$").expect("acc regex")
+                    })
+                    .is_match(s)
+                });
+                let organization = obj["tenantId"].as_str().filter(|s| {
                     TEN.get_or_init(|| {
                         Regex::new(
                             r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
@@ -1244,9 +1265,10 @@ async fn start_teams_reauth(
                     })
                     .is_match(s)
                 });
-                if !acc_ok || !ten_ok {
+                let (Some(account), Some(organization)) = (account, organization) else {
                     return no_store_json(400, json!({"error": "Invalid Teams login request."}));
-                }
+                };
+                tenant = Some((account.to_owned(), organization.to_owned()));
             }
         }
     }
@@ -1266,8 +1288,31 @@ async fn start_teams_reauth(
         started_at: Some(now_iso()),
         polls: 0,
     };
+    let mut guard = state
+        .service
+        .reauth
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(entry) = guard.get(&user.id)
+        && entry.state.phase == "waiting_login"
+    {
+        let current = if entry.tenant == tenant {
+            entry.state.clone()
+        } else {
+            TeamsReauthState {
+                phase: "error".into(),
+                message: "Another Teams sign-in is already in progress.".into(),
+                live_view_url: None,
+                started_at: entry.state.started_at.clone(),
+                polls: entry.state.polls,
+            }
+        };
+        return no_store_json(200, serde_json::to_value(current).unwrap());
+    }
+
     let svc = state.service.clone();
     let uid = user.id.clone();
+    let id = uuid::Uuid::new_v4();
     let task = tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_millis(poll_ms));
         interval.tick().await;
@@ -1278,7 +1323,7 @@ async fn start_teams_reauth(
                 .as_deref()
                 .is_some_and(|p| std::path::Path::new(p).is_file());
             let mut guard = svc.reauth.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(entry) = guard.get_mut(&uid) else {
+            let Some(entry) = guard.get_mut(&uid).filter(|entry| entry.id == id) else {
                 break;
             };
             entry.state.polls = entry.state.polls.saturating_add(1);
@@ -1286,29 +1331,21 @@ async fn start_teams_reauth(
                 entry.state.phase = "done".into();
                 entry.state.message = "Microsoft Teams sign-in applied.".into();
                 entry.state.live_view_url = None;
+                svc.notify_owner(&uid, TEAMS_REAUTH_CHANGED);
                 break;
             }
         }
     });
-    {
-        let mut guard = state
-            .service
-            .reauth
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if let Some(prev) = guard.remove(&user.id)
-            && let Some(prev_task) = prev.task
-        {
-            prev_task.abort();
-        }
-        guard.insert(
-            user.id.clone(),
-            TeamsReauthEntry {
-                state: initial.clone(),
-                task: Some(task),
-            },
-        );
-    }
+    guard.insert(
+        user.id.clone(),
+        TeamsReauthEntry {
+            id,
+            tenant,
+            state: initial.clone(),
+            task: Some(task),
+        },
+    );
+    state.service.notify_owner(&user.id, TEAMS_REAUTH_CHANGED);
     no_store_json(200, serde_json::to_value(initial).unwrap())
 }
 
@@ -1323,10 +1360,11 @@ async fn cancel_teams_reauth(State(state): State<MessengerRoutes>, headers: Head
             .reauth
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = guard.remove(&user.id)
-            && let Some(task) = entry.task
-        {
-            task.abort();
+        if let Some(entry) = guard.remove(&user.id) {
+            if let Some(task) = entry.task {
+                task.abort();
+            }
+            state.service.notify_owner(&user.id, TEAMS_REAUTH_CHANGED);
         }
     }
     no_store_json(200, serde_json::to_value(TeamsReauthState::idle()).unwrap())

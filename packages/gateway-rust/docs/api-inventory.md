@@ -11,14 +11,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "native-untested": 3,
   "missing": 1,
   "nativeRouteReferencePct": 99.8,
-  "nativeTested": 660,
+  "nativeTested": 661,
   "nativeTestedDenominator": 669,
-  "nativeTestedPct": 98.65,
+  "nativeTestedPct": 98.8,
   "wsTotal": 157,
   "wsUpgrades": 6,
   "wsInbound": 46,
   "wsOutboundCandidates": 105,
-  "wsWithoutDirectionalRustReference": 11,
+  "wsWithoutDirectionalRustReference": 10,
   "clientPathCandidates": 277,
   "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 23,
@@ -33,9 +33,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 1
   },
   "wsRustStatus": {
-    "native-tested": 154,
+    "native-tested": 155,
     "native-untested": 0,
-    "missing": 3
+    "missing": 2
   },
   "serviceRustStatus": {
     "native-tested": 34,
@@ -1060,7 +1060,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `messenger.bridge-status.changed` — missing — no binary test
 - server-to-client-candidate: `messenger.changed` — missing — no binary test
 - server-to-client-candidate: `messenger.request` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary`
-- server-to-client-candidate: `messenger.teams-reauth.changed` — missing — no binary test
+- server-to-client-candidate: `messenger.teams-reauth.changed` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary`
 - server-to-client-candidate: `node.credential` — native-tested — `tests/binary_node_credentials.rs::authenticated_node_hello_bootstraps_a_revocable_credential`, `tests/binary_node_credentials.rs::outbound_primary_link_reconnects_with_saved_credential_after_registration`
 - server-to-client-candidate: `node.disconnected` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - server-to-client-candidate: `node.registration` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
