@@ -7,7 +7,6 @@
       },
       "title": "Chat",
       "path": "/",
-      "mode": "developer",
       "description": "Ask Jait to work in a personal or project conversation, use tools, and inspect the results.",
       "examples": [
         "Start a chat",
@@ -38,6 +37,29 @@
             "loop.check",
             "loop.pause",
             "loop.resume"
+          ]
+        },
+        {
+          "id": "project_chat",
+          "description": "Create a separate project chat and start it with an initial message.",
+          "toolRefs": [
+            "project.chat.create"
+          ]
+        },
+        {
+          "id": "chat_control",
+          "description": "Check, send, queue, steer or stop messages in another existing chat.",
+          "toolRefs": [
+            "chat.control"
+          ]
+        },
+        {
+          "id": "attachments",
+          "description": "Find and read original uploads in this chat, or save an exact copy for local processing.",
+          "toolRefs": [
+            "chat.attachment.list",
+            "chat.attachment.read",
+            "chat.attachment.save"
           ]
         },
         {
@@ -81,13 +103,13 @@
         "q": "Filter conversations by name or network.",
         "messageQ": "Search loaded decrypted message text; bounded to 50 joined rooms, not complete history.",
         "service": "Filter conversations by exact service label, e.g. WhatsApp.",
+        "filter": "Chat list filter: unread, direct, groups or hidden; omit for all. Combine with q and service.",
         "roomId": "Select a Matrix conversation.",
         "homeserver": "Prefill existing Matrix homeserver sign-in; no credentials.",
         "username": "Optional Matrix username to prefill."
       },
       "title": "Messenger",
       "path": "/messenger",
-      "mode": "developer",
       "description": "Read and reply to personal conversations through a Matrix homeserver and installed bridges. This inbox is independent of AI chat and assistant channels.",
       "examples": [
         "Open my messenger",
@@ -103,6 +125,7 @@
             "messenger.status",
             "messenger.rooms",
             "messenger.messages",
+            "messenger.attachment",
             "messenger.search",
             "messenger.send",
             "messenger.open"
@@ -121,7 +144,6 @@
       },
       "title": "Agents",
       "path": "/agents",
-      "mode": "manager",
       "description": "Manage persistent Jait people and teams: profiles, personas, roles, reporting lines, providers, models, repositories, skills, and tool preferences. These are saved agents from the Agents page, distinct from temporary execution workers.",
       "examples": [
         "Set up a Scrum team",
@@ -164,7 +186,6 @@
     "threads": {
       "title": "Threads",
       "path": "/threads",
-      "mode": "manager",
       "description": "Create, start, resume, interrupt, and review execution threads, including work assigned to saved agents.",
       "examples": [
         "Start work for this agent",
@@ -189,7 +210,6 @@
     "pulls": {
       "title": "Pull Requests",
       "path": "/pulls",
-      "mode": "developer",
       "description": "Inspect repository pull requests and prepare changes for review.",
       "examples": [
         "Show my pull requests",
@@ -215,7 +235,6 @@
       },
       "title": "Todo",
       "path": "/todo",
-      "mode": "developer",
       "description": "Manage saved follow-up tasks across chats and track multi-step work.",
       "examples": [
         "Save a task for later",
@@ -243,7 +262,6 @@
       },
       "title": "Email",
       "path": "/emails",
-      "mode": "developer",
       "description": "Read and organize mail using connected accounts and available channel tools.",
       "examples": [
         "Read my email",
@@ -252,15 +270,54 @@
       "features": [
         {
           "id": "mail",
-          "description": "Connect multiple Gmail, Outlook or secure IMAP/SMTP accounts, manage account signatures, and render messages in chat. Account setup requires the Email page; sending and deletion retain their tool consent checks.",
+          "description": "Read connected Gmail, Outlook or IMAP mailboxes, save mailbox drafts, and render messages in chat. Manage accounts and signatures in Settings → Mail & Calendar; drafting, sending, and deletion use tool consent checks.",
           "toolRefs": [
             "email_accounts",
             "email_list",
             "email_read",
             "email_view",
+            "email_draft",
             "email_send",
             "email_tag",
-            "email_delete"
+            "email_delete",
+            "email_folders"
+          ]
+        },
+        {
+          "id": "outlook-drafts",
+          "description": "Edit or send Outlook drafts, save replies and forwards in a conversation, and transfer attachments between Outlook and a project.",
+          "toolRefs": [
+            "email_conversation_draft",
+            "email_draft_update",
+            "email_draft_send",
+            "email_attachments",
+            "email_attachment_save",
+            "email_draft_attachment_add",
+            "email_draft_attachment_remove"
+          ]
+        },
+        {
+          "id": "outlook-organization",
+          "description": "Organize Outlook folders and messages, including archiving, read state and follow-up flags.",
+          "toolRefs": [
+            "email_folder_create",
+            "email_folder_rename",
+            "email_folder_move",
+            "email_folder_copy",
+            "email_folder_delete",
+            "email_message_transfer",
+            "email_message_transfer_many",
+            "email_message_state"
+          ]
+        },
+        {
+          "id": "outlook-rules",
+          "description": "Manage server-side Outlook inbox rules. Microsoft may require reconnecting Outlook to grant access to mailbox settings.",
+          "toolRefs": [
+            "email_rules",
+            "email_rule_create",
+            "email_rule_update",
+            "email_rule_delete"
           ]
         }
       ],
@@ -275,7 +332,6 @@
     "calendar": {
       "title": "Calendar",
       "path": "/calendar",
-      "mode": "developer",
       "description": "View and manage calendar events using connected calendar accounts.",
       "examples": [
         "Show my calendar",
@@ -296,12 +352,12 @@
     "memory": {
       "title": "Memory",
       "path": "/memory",
-      "mode": "developer",
       "description": "Inspect and maintain durable memories, preferences, and reminders. Saved memory is separate from persisted chat history.",
       "examples": [
         "What do you remember",
         "Save this preference",
-        "Find my reminders"
+        "Find my reminders",
+        "Enter an API key privately and write it into a file"
       ],
       "features": [
         {
@@ -311,6 +367,13 @@
             "memory.search",
             "memory.save",
             "memory.list"
+          ]
+        },
+        {
+          "id": "secrets",
+          "description": "Save credentials in the encrypted vault and approve private API key writes to files.",
+          "toolRefs": [
+            "file.write_secret"
           ]
         }
       ],
@@ -322,7 +385,6 @@
     "jobs": {
       "title": "Jobs",
       "path": "/jobs",
-      "mode": "developer",
       "description": "Manage scheduled and recurring work and inspect job execution.",
       "examples": [
         "Schedule a task",
@@ -351,7 +413,6 @@
     "network": {
       "title": "Network",
       "path": "/network",
-      "mode": "developer",
       "description": "Discover connected nodes and authorized network assets, manage assessment scopes, inspect evidence and findings, and verify improvements.",
       "examples": [
         "Show my network",
@@ -385,7 +446,7 @@
     "settings": {
       "queryParameters": {
         "q": "Search settings across tabs; overrides saved search, including q= to clear.",
-        "tab": "Settings tab: general, api, tools, extensions, skills, email, channels, nodes, shortcuts, usage, activity, changelog.",
+        "tab": "Settings tab: general, voice, api, tools, extensions, skills, email, channels, nodes, shortcuts, usage, activity, changelog.",
         "toolsQ": "Filter tools; use tab=tools.",
         "extensionsQ": "Filter extensions; use tab=extensions.",
         "skillsQ": "Filter installed skills; use tab=skills&skillsTab=installed.",
@@ -394,7 +455,6 @@
       },
       "title": "Settings",
       "path": "/settings",
-      "mode": "both",
       "description": "Configure Jait, providers, models, tool policies, skills, plugins, channels, and gateway services.",
       "examples": [
         "Configure Jait",
@@ -403,6 +463,14 @@
         "Manage skills"
       ],
       "features": [
+        {
+          "id": "account",
+          "description": "Read and update account preferences, provider defaults, tool availability, and API or voice options.",
+          "toolRefs": [
+            "settings.get",
+            "settings.update"
+          ]
+        },
         {
           "id": "discovery",
           "description": "Inspect available tools and the live product capability catalog.",

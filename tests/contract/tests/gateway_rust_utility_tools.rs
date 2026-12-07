@@ -45,8 +45,17 @@ fn links(values: Vec<Value>) {
 }
 #[test]
 fn internal_links_validate_path_label_control_fragment_and_utf16_boundaries() {
+    // A raw null never reaches either registered tool through the schema. The
+    // direct Node factory throws, while the Rust renderer returns a failure.
+    let raw_null = reference(json!({"op":"nativeutility.links","values":[null]}));
+    assert_eq!(
+        raw_null[0],
+        json!({"safe":null,"parsed":null,"result":{"error":true}})
+    );
+    assert_eq!(links::safe_notification_link(&Value::Null), None);
+    assert_eq!(links::parse_jait_rendered_link(&Value::Null), None);
+    assert_eq!(links::render_link(&Value::Null)["ok"], false);
     let mut values = vec![
-        Value::Null,
         json!(1),
         json!([]),
         json!({}),
@@ -96,6 +105,19 @@ fn internal_links_validate_path_label_control_fragment_and_utf16_boundaries() {
     }
     links(values);
 }
+#[test]
+fn exact_destinations_match_reference_encoding_and_validation() {
+    links(vec![
+        json!({"destination":"chat.change","parameters":{"sessionId":"a & b","changeId":"#🦀"},"label":"Open change"}),
+        json!({"destination":"email.signature","parameters":{"accountId":"a/b"},"label":"Signature"}),
+        json!({"destination":"email.settings","parameters":null,"label":"Email settings"}),
+        json!({"destination":"agents.team","parameters":{"teamRoom":".."},"label":"Team"}),
+        json!({"destination":"jobs.run","parameters":{"jobId":"one","runId":"two","extra":"value"},"label":"Run"}),
+        json!({"destination":"settings.channel","parameters":{"channelId":"one"},"search":"two","label":"Channel"}),
+        json!({"destination":"missing.page","label":"Missing"}),
+    ]);
+}
+
 #[test]
 fn link_search_preserves_parameters_replaces_duplicates_and_form_encodes_unicode() {
     let mut values = vec![];

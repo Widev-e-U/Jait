@@ -9,9 +9,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "httpTotal": 470,
   "native-tested": 470,
   "nativeRouteReferencePct": 100,
-  "nativeTested": 660,
+  "nativeTested": 662,
   "nativeTestedDenominator": 847,
-  "nativeTestedPct": 77.92,
+  "nativeTestedPct": 78.16,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -42,12 +42,12 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   },
   "toolsTotal": 194,
   "toolRustStatus": {
-    "native-tested": 7,
+    "native-tested": 9,
     "native-untested": 0,
-    "missing": 187
+    "missing": 185
   },
-  "toolsWithUnwiredRustReference": 148,
-  "toolsAbsentInRust": 39
+  "toolsWithUnwiredRustReference": 172,
+  "toolsAbsentInRust": 13
 }
 ```
 
@@ -608,9 +608,9 @@ The Node snapshot records the names createToolRegistry registers with every opti
 | `browser.workflow.save` | missing | absent |  |
 | `calendar_events` | missing | rust-reference-unwired |  |
 | `calendar_list` | missing | rust-reference-unwired |  |
-| `chat.attachment.list` | missing | absent |  |
-| `chat.attachment.read` | missing | absent |  |
-| `chat.attachment.save` | missing | absent |  |
+| `chat.attachment.list` | missing | rust-reference-unwired |  |
+| `chat.attachment.read` | missing | rust-reference-unwired |  |
+| `chat.attachment.save` | missing | rust-reference-unwired |  |
 | `chat.control` | missing | rust-reference-unwired |  |
 | `chat.traces` | missing | rust-reference-unwired |  |
 | `codegraph.index` | missing | rust-reference-unwired |  |
@@ -631,30 +631,30 @@ The Node snapshot records the names createToolRegistry registers with every opti
 | `diagram.render` | missing | rust-reference-unwired |  |
 | `edit` | missing | rust-reference-unwired |  |
 | `email_accounts` | missing | rust-reference-unwired |  |
-| `email_attachment_save` | missing | absent |  |
-| `email_attachments` | missing | absent |  |
-| `email_conversation_draft` | missing | absent |  |
+| `email_attachment_save` | missing | rust-reference-unwired |  |
+| `email_attachments` | missing | rust-reference-unwired |  |
+| `email_conversation_draft` | missing | rust-reference-unwired |  |
 | `email_delete` | missing | rust-reference-unwired |  |
-| `email_draft` | missing | absent |  |
-| `email_draft_attachment_add` | missing | absent |  |
-| `email_draft_attachment_remove` | missing | absent |  |
-| `email_draft_send` | missing | absent |  |
-| `email_draft_update` | missing | absent |  |
-| `email_folder_copy` | missing | absent |  |
-| `email_folder_create` | missing | absent |  |
-| `email_folder_delete` | missing | absent |  |
-| `email_folder_move` | missing | absent |  |
-| `email_folder_rename` | missing | absent |  |
-| `email_folders` | missing | absent |  |
+| `email_draft` | missing | rust-reference-unwired |  |
+| `email_draft_attachment_add` | missing | rust-reference-unwired |  |
+| `email_draft_attachment_remove` | missing | rust-reference-unwired |  |
+| `email_draft_send` | missing | rust-reference-unwired |  |
+| `email_draft_update` | missing | rust-reference-unwired |  |
+| `email_folder_copy` | missing | rust-reference-unwired |  |
+| `email_folder_create` | missing | rust-reference-unwired |  |
+| `email_folder_delete` | missing | rust-reference-unwired |  |
+| `email_folder_move` | missing | rust-reference-unwired |  |
+| `email_folder_rename` | missing | rust-reference-unwired |  |
+| `email_folders` | missing | rust-reference-unwired |  |
 | `email_list` | missing | rust-reference-unwired |  |
-| `email_message_state` | missing | absent |  |
-| `email_message_transfer` | missing | absent |  |
-| `email_message_transfer_many` | missing | absent |  |
+| `email_message_state` | missing | rust-reference-unwired |  |
+| `email_message_transfer` | missing | rust-reference-unwired |  |
+| `email_message_transfer_many` | missing | rust-reference-unwired |  |
 | `email_read` | missing | rust-reference-unwired |  |
-| `email_rule_create` | missing | absent |  |
-| `email_rule_delete` | missing | absent |  |
-| `email_rule_update` | missing | absent |  |
-| `email_rules` | missing | absent |  |
+| `email_rule_create` | missing | rust-reference-unwired |  |
+| `email_rule_delete` | missing | rust-reference-unwired |  |
+| `email_rule_update` | missing | rust-reference-unwired |  |
+| `email_rules` | missing | rust-reference-unwired |  |
 | `email_send` | missing | rust-reference-unwired |  |
 | `email_tag` | missing | rust-reference-unwired |  |
 | `email_view` | missing | rust-reference-unwired |  |
@@ -672,8 +672,8 @@ The Node snapshot records the names createToolRegistry registers with every opti
 | `homeassistant.states` | missing | rust-reference-unwired |  |
 | `image.view` | missing | rust-reference-unwired |  |
 | `jait` | missing | rust-reference-unwired |  |
-| `jait.catalog` | missing | rust-reference-unwired |  |
-| `jait.link` | missing | rust-reference-unwired |  |
+| `jait.catalog` | native-tested | native-tested | `tests/binary_tool_policy.rs::jait_catalog_reports_mounted_tools_and_exact_destinations_over_http_and_mcp` |
+| `jait.link` | native-tested | native-tested | `tests/binary_tool_policy.rs::jait_link_renders_scoped_destinations_over_http_and_mcp` |
 | `jait.terminal` | missing | rust-reference-unwired |  |
 | `jait.todos` | missing | rust-reference-unwired |  |
 | `linux.desktop.sandbox.start` | missing | rust-reference-unwired |  |
@@ -745,8 +745,8 @@ The Node snapshot records the names createToolRegistry registers with every opti
 | `security.web.scan` | missing | rust-reference-unwired |  |
 | `session.search` | missing | rust-reference-unwired |  |
 | `session.sql` | missing | rust-reference-unwired |  |
-| `settings.get` | missing | absent |  |
-| `settings.update` | missing | absent |  |
+| `settings.get` | missing | rust-reference-unwired |  |
+| `settings.update` | missing | rust-reference-unwired |  |
 | `ssh.run` | missing | rust-reference-unwired |  |
 | `surfaces.list` | missing | rust-reference-unwired |  |
 | `surfaces.start` | missing | rust-reference-unwired |  |

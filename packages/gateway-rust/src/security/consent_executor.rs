@@ -44,6 +44,7 @@ impl ToolResult {
 pub enum ExecutionOrigin {
     #[default]
     Agent,
+    Mcp,
     User,
     Scheduler,
 }

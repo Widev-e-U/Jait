@@ -1449,7 +1449,9 @@ impl ProjectMcpTools {
             .map(|d| {
                 let name = d["name"].as_str().unwrap_or_default();
                 let risk = match name {
-                    "file.read" | "file.list" | "file.stat" => "read",
+                    "file.read" | "file.list" | "file.stat" | "jait.link" | "jait.catalog" => {
+                        "read"
+                    }
                     "terminal.run" => "execute",
                     _ => "write",
                 };
@@ -1555,7 +1557,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 session_id,
                 action_id: ctx.action_id,
                 project_root,
-                origin: crate::security::consent_executor::ExecutionOrigin::Agent,
+                origin: crate::security::consent_executor::ExecutionOrigin::Mcp,
                 runtime_mode: crate::security::consent_executor::RuntimeMode::Guarded,
                 cancellation: Default::default(),
                 on_output: None,

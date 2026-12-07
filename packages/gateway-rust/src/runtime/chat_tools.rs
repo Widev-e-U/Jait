@@ -14,13 +14,16 @@ use super::chat_turn::TurnTool;
 use crate::{
     contracts::bounded_json::Utf16Text,
     security::{
-        consent_executor::{ConsentAwareExecutor, ConsentExecutorOptions, ToolDelegate, ToolTrust},
+        consent_executor::{
+            ConsentAwareExecutor, ConsentExecutorOptions, ExecutionOrigin, ToolDelegate, ToolTrust,
+        },
         consent_manager::ConsentManager,
         contracts::Risk,
         path_guard::PathGuard,
         tool_permissions::{ConsentLevel, ToolPermission},
     },
     tools::{
+        catalog::{self, CatalogTool, NativeCatalog},
         core_io::{HostError, HostPort},
         core_jait::JaitPort,
         file_tools::{
@@ -290,6 +293,14 @@ fn execute_port(tool: Rc<FileTool<Ctx>>) -> ExecutePort<RegistryAuthority> {
     })
 }
 
+fn rendered_result(out: Value) -> RegistryResult {
+    RegistryResult {
+        ok: out["ok"].clone(),
+        message: Utf16Text::from(out["message"].as_str().unwrap_or_default().to_owned()),
+        data: out.get("data").cloned(),
+    }
+}
+
 /// Full definitions of the tools the gateway can execute today (the same set `project_tools` mounts).
 pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
     let read = metadata("read")
@@ -312,7 +323,16 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
     let stat = metadata("stat")
         .ok_or("file.stat definition missing")?
         .clone();
-    Ok(vec![read, write, terminal, list, patch, stat])
+    Ok(vec![
+        read,
+        write,
+        terminal,
+        list,
+        patch,
+        stat,
+        crate::tools::links::metadata().clone(),
+        catalog::metadata().clone(),
+    ])
 }
 
 /// Recheck session and project authority after consent, immediately before dispatch.
@@ -435,6 +455,8 @@ pub(crate) fn project_tools_with_terminals(
         turn_tool(&list_definition, "file.list"),
         turn_tool(&patch_definition, "file.patch"),
         turn_tool(&stat_definition, "file.stat"),
+        turn_tool(crate::tools::links::metadata(), "jait.link"),
+        turn_tool(catalog::metadata(), "jait.catalog"),
     ];
     let question_context = crate::tools::user_ask::AskContext {
         session_id: session_id.to_owned(),
@@ -446,6 +468,7 @@ pub(crate) fn project_tools_with_terminals(
     }
     turn_tools
         .retain(|tool| !crate::tools::tool_names::is_tool_disabled(&tool.name, &disabled_tools));
+    let catalog_disabled = disabled_tools.clone();
     let terminal_definition_for_registry = terminal_definition.clone();
     let (handle_tx, handle_rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
@@ -501,6 +524,13 @@ pub(crate) fn project_tools_with_terminals(
                         })
                     }),
                 );
+                registry.register(
+                    crate::tools::links::metadata().clone(),
+                    Rc::new(|_definition, input, _ctx| {
+                        let out = crate::tools::links::render_link(&input.value());
+                        Box::pin(async move { Ok(rendered_result(out)) })
+                    }),
+                );
                 if let Some(questions) = questions {
                     registry.register(
                         crate::tools::user_ask::metadata().clone(),
@@ -529,6 +559,29 @@ pub(crate) fn project_tools_with_terminals(
                         }),
                     );
                 }
+                let registry = Rc::new_cyclic(
+                    |registry_ref: &std::rc::Weak<ToolRegistry<RegistryAuthority>>| {
+                        let registry_ref = registry_ref.clone();
+                        registry.register(
+                            catalog::metadata().clone(),
+                            Rc::new(move |_definition, input, ctx| {
+                                let catalog =
+                                    registry_ref.upgrade().expect("registry owns the catalog");
+                                let tool = CatalogTool::new(NativeCatalog {
+                                    registry: &catalog,
+                                    disabled: &catalog_disabled,
+                                });
+                                let context = match ctx.capabilities.execution().origin {
+                                    ExecutionOrigin::Mcp => json!({"requestedBy":"mcp-client"}),
+                                    _ => Value::Null,
+                                };
+                                let out = tool.execute(&input.value(), &context);
+                                Box::pin(async move { Ok(rendered_result(out)) })
+                            }),
+                        );
+                        registry
+                    },
+                );
                 let (owner, handle) =
                     RegistryOwner::new(registry, None, NonZeroUsize::new(8).unwrap());
                 let _ = handle_tx.send(handle);
@@ -583,6 +636,18 @@ pub(crate) fn project_tools_with_terminals(
                     ConsentLevel::None,
                     Risk::Low,
                     "List a directory inside the project",
+                ),
+                permission(
+                    "jait.catalog",
+                    ConsentLevel::None,
+                    Risk::Low,
+                    "Discover available Jait capabilities",
+                ),
+                permission(
+                    "jait.link",
+                    ConsentLevel::None,
+                    Risk::Low,
+                    "Render an internal Jait link",
                 ),
                 permission(
                     "file.stat",

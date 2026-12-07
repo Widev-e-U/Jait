@@ -11,23 +11,26 @@ health only. The application also needs an explicit `JAIT_RUST_DB`, `JWT_SECRET`
 loopback-only unless `JAIT_RUST_ALLOW_NON_LOOPBACK=1` is set (default off). No dotenv or host state is discovered.
 `tooling/smoke/start.sh` starts the binary on its own, beside a mock OpenAI-compatible model, for browser runs.
 
-**Inventory** (`node tooling/api-inventory.mjs --check`): 660 of 847 entries are native and tested (77.92%).
+**Inventory** (`node tooling/api-inventory.mjs --check`): 662 of 847 entries are native and tested (78.16%).
 
 | Area | Native and tested | Native, untested | Missing |
 |---|---|---|---|
 | HTTP routes | 470 | 0 | 0 |
 | WebSocket messages and upgrades | 149 | 0 | 0 |
 | Background services | 34 | 0 | 0 |
-| Agent tools (Node registry: 194) | 7 | 0 | 187 |
+| Agent tools (Node registry: 194) | 9 | 0 | 185 |
 
 **Agent tools.** Chat and thread turns compose `file.read`, `file.write`, `file.list`, `file.patch`, `file.stat`,
-`terminal.run`, and `user.ask`. `/api/tools` and the gateway MCP server use the six project tools.
+`terminal.run`, `jait.catalog`, `jait.link`, and `user.ask`. `/api/tools` and the gateway MCP server expose the project
+tools and navigation tools. `jait.catalog` reports the mounted tools and exact destinations for the caller.
+`jait.link` validates those destinations and renders internal links.
 `file.stat` gets metadata for paths beneath the local project root and rejects symlinks. Node registers 194 tools.
-For 148 of the 187 missing tools, Rust source or embedded metadata names the tool, but nothing composes it. Some of
-these have real Rust implementations under `tools/` (for example the security, OS-control, code-graph and
-Home Assistant groups). Others appear only in catalog or chat-mode metadata JSON. The other 39 are not named
-anywhere in Rust: the browser workflow, observe, eval, extract, network and task tools; the email draft, folder, rule and
-attachment tools; the chat-attachment tools; `settings.get`/`settings.update`; and `homeassistant.assist`.
+For 172 of the 185 missing tools, Rust source or embedded metadata names the tool, but the production tool registry
+has no handler. Some have implementations under `tools/`. Others appear only in catalog or chat-mode metadata,
+including the email draft, folder, rule and attachment tools. Rust source has no references to the remaining 13,
+which include the browser workflow, observe, eval, extract, network and task tools and `homeassistant.assist`.
+Run `bun packages/gateway-rust/tooling/extract-navigation-assets.mjs --check` from the repository root to verify
+that the embedded catalog and link definitions match the shared navigation contracts.
 
 **Browser automation.** `BrowserDriver` has a test implementation. The composed gateway has preview and
 screenshot routes, and its live-view and DevTools relay test uses mock WebSocket backends. Those tests cover the
@@ -471,7 +474,7 @@ uses the owner's own session: the stored session is used only when it belongs to
 active "Scheduled jobs" session is reused or created. The owner's disabled tools apply, and consent and path confinement
 work as in chat. Each run is recorded in `scheduled_job_runs`.
 
-Runnable tools are `file.read`, `file.write`, `file.list`, `file.patch`, `file.stat` and `terminal.run`, the project tools that
+Runnable tools are `file.read`, `file.write`, `file.list`, `file.patch`, `file.stat`, `terminal.run`, `jait.catalog`, and `jait.link`, the tools that
 `project_tools_with_policy` builds with no question service. `user.ask` is not registered for scheduled runs, so a job
 that names it fails, as does any other unknown tool name.
 
@@ -789,7 +792,7 @@ Route evidence. Each test runs through the composed binary and asserts a success
 
 - `GET /api/tools`: `tool_catalogue_lists_the_runnable_tools_through_the_binary` (`tests/binary_tool_policy.rs`). A
   request without a token gets 401. With a token, the catalogue is exactly `file.read`, `file.write`, `file.list`,
-  `file.patch`, `file.stat`, and `terminal.run`.
+  `file.patch`, `file.stat`, `terminal.run`, `jait.catalog`, and `jait.link`.
 - `POST /api/code-graph/index` and `POST /api/code-graph/path`, plus the success paths of `GET
   /api/code-graph/snapshot` and `POST /api/code-graph/query`: `owner_index_builds_the_graph_through_the_binary`
   (`tests/binary_code_graph.rs`). It is unix-only. A local fake Graphify executable, selected with

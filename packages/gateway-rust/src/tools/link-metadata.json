@@ -1,7 +1,7 @@
 {
   "name": "jait.link",
   "displayName": "Show Jait link",
-  "description": "Render a clickable link in chat to where a Jait change happened, or a relevant Jait page the user requested. Optional navigation card for a relevant user-viewable result inside Jait. Ordinary Markdown links are clickable and preferred in replies; do not call this after unrelated code edits or internal task tracking. This only displays a link and does not navigate automatically or modify anything. Use a short descriptive label, e.g. View the updated team. Supported pages: Chat: /, Messenger: /messenger, Agents: /agents, Threads: /threads, Pull Requests: /pulls, Todo: /todo, Email: /emails, Calendar: /calendar, Memory: /memory, Jobs: /jobs, Network: /network, Settings: /settings. Specific chats support /chat?sessionId=<id>; threads support /threads?threadId=<id>. Searchable pages support q, e.g. /emails?q=from%3Aalice or /settings?q=providers. Use search to set q with automatic URL encoding, or put parameters directly in href. jait.catalog exposes each page's supported queryParameters, including settings tab and nested search fields. Do not invent unsupported detail routes.",
+  "description": "Render a clickable link in chat to where a Jait change happened, or a relevant Jait page the user requested. Optional navigation card for a relevant user-viewable result inside Jait. Ordinary Markdown links are clickable and preferred in replies; do not call this after unrelated code edits or internal task tracking. This only displays a link and does not navigate automatically or modify anything. Use a short descriptive label, e.g. View the updated team. Supported pages: Chat: /, Messenger: /messenger, Agents: /agents, Threads: /threads, Pull Requests: /pulls, Todo: /todo, Email: /emails, Calendar: /calendar, Memory: /memory, Jobs: /jobs, Network: /network, Settings: /settings. Specific chats support /chat?sessionId=<id>; threads support /threads?threadId=<id>. Searchable pages support q, e.g. /emails?q=from%3Aalice or /settings?q=providers. Use search to set q with automatic URL encoding, or put parameters directly in href. jait.catalog exposes each page's supported queryParameters, including settings tab and nested search fields. Use a catalog destination name and its parameters to open an exact resource. Do not invent unsupported detail routes.",
   "tier": "core",
   "category": "meta",
   "page": "chat",
@@ -19,13 +19,90 @@
   "parameters": {
     "type": "object",
     "required": [
-      "href",
       "label"
     ],
     "properties": {
       "href": {
         "type": "string",
         "description": "Internal Jait path from jait.catalog, e.g. /agents, /jobs, /settings or /network. Use only supported query parameters."
+      },
+      "destination": {
+        "type": "string",
+        "enum": [
+          "chat.session",
+          "chat.change",
+          "threads.thread",
+          "messenger.room",
+          "agents.profile",
+          "agents.team",
+          "settings.channel",
+          "email.settings",
+          "email.account",
+          "email.signature",
+          "email.message",
+          "todo.item",
+          "jobs.job",
+          "jobs.run"
+        ],
+        "description": "Exact destination ID from jait.catalog. Use in place of href."
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Chat session ID"
+          },
+          "changeId": {
+            "type": "string",
+            "description": "Change record ID"
+          },
+          "threadId": {
+            "type": "string",
+            "description": "Thread ID"
+          },
+          "roomId": {
+            "type": "string",
+            "description": "Messenger room ID"
+          },
+          "agentId": {
+            "type": "string",
+            "description": "Agent profile ID"
+          },
+          "teamRoom": {
+            "type": "string",
+            "description": "Team room ID"
+          },
+          "channelId": {
+            "type": "string",
+            "description": "Channel ID"
+          },
+          "accountId": {
+            "type": "string",
+            "description": "Email account ID"
+          },
+          "messageId": {
+            "type": "string",
+            "description": "Provider message ID"
+          },
+          "repoId": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "todoId": {
+            "type": "string",
+            "description": "Todo ID"
+          },
+          "jobId": {
+            "type": "string",
+            "description": "Job ID"
+          },
+          "runId": {
+            "type": "string",
+            "description": "Run ID"
+          }
+        },
+        "description": "Destination parameters from jait.catalog."
       },
       "search": {
         "type": "string",
