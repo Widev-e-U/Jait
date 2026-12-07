@@ -177,6 +177,70 @@ impl ConsentAwareExecutor {
                 "Tool is disabled in user settings",
             ));
         }
+        if name == super::project_tool_batch::NAME && self.options.permissions.contains_key(name) {
+            if context.origin == ExecutionOrigin::Scheduler {
+                return Ok(ToolResult::message(
+                    false,
+                    "File batches require an interactive session",
+                ));
+            }
+            return Ok(self.execute_project_batch(input, context, options).await);
+        }
+        self.execute_single(name, input, context, options).await
+    }
+
+    async fn execute_project_batch(
+        &self,
+        input: &Value,
+        context: &ToolExecutionContext,
+        options: ExecuteOptions,
+    ) -> ToolResult {
+        let batch = match super::project_tool_batch::Batch::parse(input) {
+            Ok(batch) => batch,
+            Err(message) => return ToolResult::message(false, message),
+        };
+        let mut results = Vec::with_capacity(batch.steps.len());
+        let mut ok = true;
+        for (index, step) in batch.steps.iter().enumerate() {
+            if context.cancellation.is_cancelled() {
+                ok = false;
+                break;
+            }
+            let mut action = context.clone();
+            action.action_id = uuid::Uuid::new_v4().to_string();
+            let result =
+                if crate::tools::tool_names::is_tool_disabled(&step.tool, &self.disabled_tools) {
+                    ToolResult::message(false, "Tool is disabled in user settings")
+                } else {
+                    self.execute_single(&step.tool, &step.input, &action, options)
+                        .await
+                        .unwrap_or_else(|_| ToolResult::message(false, "Step execution failed"))
+                };
+            ok = result.ok;
+            results.push(step.report(index, result));
+            if !ok {
+                break;
+            }
+        }
+        let message = if ok {
+            "File batch completed"
+        } else {
+            "File batch stopped"
+        };
+        ToolResult {
+            ok,
+            message: message.into(),
+            data: Some(json!({"results": results, "totalSteps": batch.steps.len()})),
+        }
+    }
+
+    async fn execute_single(
+        &self,
+        name: &str,
+        input: &Value,
+        context: &ToolExecutionContext,
+        options: ExecuteOptions,
+    ) -> Result<ToolResult, String> {
         // ToolParametersSchema.type is "object" in the shared tool contract.
         // Reject malformed model arguments before they can reach policy previews or a delegate.
         if !input.is_object() {

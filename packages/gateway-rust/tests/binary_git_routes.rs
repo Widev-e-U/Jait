@@ -1159,6 +1159,8 @@ async fn git_worktree_routes_create_and_remove_sibling_worktrees_through_the_bin
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["ok"], json!(true));
     let worktree = gateway.directory.join("wt-repo-feat-wt");
+    assert_eq!(body["path"], json!(worktree));
+    assert_eq!(body["branch"], json!("feat-wt"));
     assert!(
         worktree.is_dir(),
         "expected sibling worktree at {worktree:?}"

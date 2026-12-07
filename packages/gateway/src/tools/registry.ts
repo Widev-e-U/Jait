@@ -563,7 +563,7 @@ export class ToolRegistry {
         actionType: "tool.result",
         toolName: name,
         inputs: input,
-        outputs: result.data,
+        outputs: result.ok ? result.data : { message: result.message, data: result.data },
         ...(changeFields?.length ? { sideEffects: { kind: "jait-change", fields: changeFields } } : {}),
         status: result.ok ? "completed" : "failed",
         parentActionId: actionId,

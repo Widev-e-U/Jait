@@ -120,7 +120,7 @@ function ImageViewer({ src, alt }: { src: string; alt: string }) {
         else return
         event.preventDefault()
       }}>
-      <img ref={image} src={src} alt={alt} draggable={false} onLoad={() => update(initialView)}
+      <img ref={image} src={src} alt={alt} referrerPolicy="no-referrer" draggable={false} onLoad={() => update(initialView)}
         className="pointer-events-none max-h-full max-w-full shrink-0 object-contain"
         style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }} />
     </div>

@@ -209,7 +209,7 @@ describe("persistent chat goal loops", () => {
     expect(chatLoopInstructions(loops.get(sessionId))).toContain("Loop status: paused");
     const resumed = loops.control(sessionId, "resume");
     expect(chatLoopInstructions(resumed)).toContain("Before ending each turn");
-    expect(chatLoopInstructions(resumed)).toContain("on every loop.check, pass completedMilestones");
+    expect(chatLoopInstructions(resumed)).toContain("even in the middle of a turn");
     loops.check(sessionId, { revision: resumed.revision, outcome: "complete", summary: "Verified", evidence: ["All checks passed"] });
     expect(chatLoopInstructions(loops.get(sessionId))).toContain("user.ask");
   });

@@ -52,6 +52,8 @@ export interface AppConfig {
   omnirouteApiKey: string;
   /** Max context window tokens (auto-detected from model name if not set) */
   contextWindow: number;
+  /** Explicit CONTEXT_WINDOW setting for compatible API backends. */
+  contextWindowOverride?: number;
   /**
    * Autonomous checkpoint interval for user-facing Jait turns.
    * `0` uses the default 64-round interval. The loop continues after each
@@ -167,6 +169,10 @@ export function loadConfig(): AppConfig {
   generatedHookSecret ??= randomBytes(32).toString("hex");
   const jwtSecret = process.env["JWT_SECRET"]?.trim() || generatedJwtSecret;
   const hookSecret = process.env["HOOK_SECRET"]?.trim() || generatedHookSecret;
+  const rawContextWindow = Number(process.env["CONTEXT_WINDOW"]);
+  const contextWindowOverride = Number.isSafeInteger(rawContextWindow) && rawContextWindow > 0
+    ? rawContextWindow
+    : undefined;
   const primaryGateway = process.env["JAIT_PRIMARY_GATEWAY"]?.trim() ?? "";
   const nodeOnlyRaw = process.env["JAIT_NODE_ONLY"]?.trim().toLowerCase();
   const nodeOnly = nodeOnlyRaw
@@ -191,10 +197,8 @@ export function loadConfig(): AppConfig {
     openaiBaseUrl: process.env["OPENAI_BASE_URL"] ?? "https://api.openai.com/v1",
     omnirouteBaseUrl: process.env["OMNIROUTE_BASE_URL"] ?? "http://localhost:20128/v1",
     omnirouteApiKey: process.env["OMNIROUTE_API_KEY"] ?? "",
-    contextWindow: parseInt(
-      process.env["CONTEXT_WINDOW"] ?? "0",
-      10,
-    ) || inferContextWindow(process.env["OPENAI_MODEL"] ?? "gpt-4o"),
+    contextWindow: contextWindowOverride ?? inferContextWindow(process.env["OPENAI_MODEL"] ?? "gpt-4o"),
+    contextWindowOverride,
     agentMaxRounds: parseInt(process.env["JAIT_MAX_ROUNDS"] ?? "0", 10) || 0,
     ollamaContextWindow: parseInt(process.env["OLLAMA_CONTEXT_LENGTH"] ?? "0", 10) || 32768,
     hookSecret,

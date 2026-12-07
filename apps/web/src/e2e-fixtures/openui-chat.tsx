@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ConfirmDialogProvider } from '@/components/ui/confirm-dialog'
 import { Message } from '@/components/chat/message'
 import { OpenUIActionContext } from '@/components/chat/openui-block'
+import { PromptInput, type PromptInputHandle } from '@/components/chat/prompt-input'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AssistantMarkdown } from '@/components/chat/assistant-markdown'
 import type { LlmContextFlow } from '@/hooks/useChat'
@@ -25,7 +26,9 @@ const partial = [
   'bar = BarChart("Latency by Service", ["Gateway", "Web UI", "SQLite", "MCP"], [42, 18, 9, 27], "ms")',
   'line = LineChart("Requests / min", ["10:00", "10:05", "10:10", "10:15", "10:20"], [120, 165, 148, 210, 195])',
   'tabs = Tabs([tab1, tab2])',
-  'tab1 = Tab("Overview", [notice, tbl])',
+  'tab1 = Tab("Overview", [notice, tbl, notes])',
+  'notes = Form("deployForm", "Release Notes", [note])',
+  'note = Input("note", "Build note")',
   'notice = Callout("info", "Interactive replies enabled", "Buttons and forms send visible chat replies without running tools silently.")',
   'tbl = Table(["Component", "Category", "Status"], [["BarChart / LineChart", "Charts", "Ready"], ["Table / KeyValue", "Data", "Ready"], ["Form / ActionButton", "Interactive", "Ready"]], "OpenUI Catalog")',
   'tab2 = Tab("Configure", [kv, form])',
@@ -44,15 +47,40 @@ const complete = [
   'more = Details("Notes", "Ready to review")',
   'actions = Row([act1, act2])',
   'act1 = ActionButton("Run healthcheck", "Run bun run healthcheck", "default")',
-  'act2 = ActionButton("Inspect diff", "Show git diff summary", "outline")',
+  'act2 = ActionButton("Inspect diff", "Inspect diff", "outline")',
   '```',
   '',
   'After',
 ].join('\n')
 
+function useFixtureComposer(onSendReply: (reply: string) => void) {
+  const ref = useRef<PromptInputHandle>(null)
+  const [draft, setDraft] = useState('')
+  const onDraftReply = (message: string) => {
+    const composer = ref.current
+    if (!composer) return
+    composer.insertSegments([{ type: 'text', text: composer.getSegments().length ? `\n\n${message}` : message }])
+    composer.focus()
+  }
+  const composer = (
+    <PromptInput
+      ref={ref}
+      value={draft}
+      onChange={setDraft}
+      onSubmit={() => {
+        onSendReply(draft.trim())
+        setDraft('')
+      }}
+    />
+  )
+  return { onDraftReply, composer }
+}
+
 function Fixture() {
   const [finished, setFinished] = useState(false)
   const [replies, setReplies] = useState<string[]>([])
+  const onSendReply = (reply: string) => setReplies((prev) => [...prev, reply])
+  const { onDraftReply, composer } = useFixtureComposer(onSendReply)
 
   return (
     <TooltipProvider>
@@ -69,11 +97,9 @@ function Fixture() {
             {finished ? 'Stream complete' : 'Streaming…'}
           </span>
         </div>
-        <AssistantMarkdown
-          content={finished ? complete : partial}
-          isStreaming={!finished}
-          onOpenUIAction={(msg) => setReplies((prev) => [...prev, msg])}
-        />
+        <OpenUIActionContext.Provider value={{ onSendReply, onDraftReply }}>
+          <AssistantMarkdown content={finished ? complete : partial} isStreaming={!finished} />
+        </OpenUIActionContext.Provider>
         {replies.length > 0 && (
           <section aria-label="Sent replies" className="space-y-2 rounded-lg border border-border bg-muted/30 p-3">
             <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Sent replies</h2>
@@ -84,6 +110,7 @@ function Fixture() {
             ))}
           </section>
         )}
+        {composer}
       </main>
     </TooltipProvider>
   )
@@ -122,10 +149,11 @@ const sampleContext: LlmContextFlow = {
 function MobileMessageFixture({ segmented }: { segmented: boolean }) {
   const [reply, setReply] = useState('')
   const [openedPath, setOpenedPath] = useState('')
+  const { onDraftReply, composer } = useFixtureComposer(setReply)
   return (
     <TooltipProvider>
       <ConfirmDialogProvider>
-        <OpenUIActionContext.Provider value={{ onSendReply: setReply }}>
+        <OpenUIActionContext.Provider value={{ onSendReply: setReply, onDraftReply }}>
           <main className="mx-auto w-full max-w-3xl px-3">
             <Message role="user" content="Wie steht es um die Partnerliste?" />
             <Message
@@ -137,6 +165,7 @@ function MobileMessageFixture({ segmented }: { segmented: boolean }) {
             />
             {openedPath ? <output aria-label="Opened project file">{openedPath}</output> : null}
             <Message role="user" content={reply || 'Zeig mir bitte auch den E-Mail-Entwurf.'} />
+            {composer}
           </main>
         </OpenUIActionContext.Provider>
       </ConfirmDialogProvider>

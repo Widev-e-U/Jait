@@ -15,6 +15,7 @@ function Harness() {
   const isMobile = window.innerWidth < 768
   const retryMode = new URLSearchParams(window.location.search).get('retry')
   const goalMode = new URLSearchParams(window.location.search).get('goal')
+  const pagedHistory = new URLSearchParams(window.location.search).has('paged-history')
   const messageRailMode = new URLSearchParams(window.location.search).has('message-rail')
   const longConversation = new URLSearchParams(window.location.search).has('long')
   const approvalMode = new URLSearchParams(window.location.search).has('approval')
@@ -58,6 +59,9 @@ function Harness() {
         { type: 'toolGroup', callIds: [approvalCall.callId] },
       ],
     },
+  ] : pagedHistory ? [
+    { id: 'sample-chat-120', role: 'user', content: 'Summarize the deployment' },
+    { id: 'sample-chat-121', role: 'assistant', content: 'The deployment completed successfully.' },
   ] : messageRailMode ? [
     { id: 'rail-first', role: 'user', content: 'Review the deployment logs' },
     { id: 'rail-notice', role: 'user', kind: 'system-notice', content: 'Background log collection completed' },
@@ -86,8 +90,8 @@ function Harness() {
     activeProjectId: null,
     activeProjectDisplayName: null,
     activeProjectRoot: null,
-    activeSessionId: approvalMode ? 'sample-chat' : 'queue-edit-fixture',
-    sessionMetadata: goalMode && showGoal ? JSON.stringify({ loop: { id: 'layout-goal', goal: 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur.', criteria: goalMode === 'long' ? Array.from({ length: 20 }, (_, i) => `Criterion ${i + 1}: Verify the migration preserves authorization boundaries and records deterministic evidence.`) : ['Chat stays in place'], status: 'running', iteration: 1, revision: 1, checkedIteration: 0, summary: '', nextMessage: '', evidence: [], updatedAt: new Date().toISOString() } }) : null,
+    activeSessionId: approvalMode || pagedHistory ? 'sample-chat' : 'queue-edit-fixture',
+    sessionMetadata: goalMode && showGoal ? JSON.stringify({ loop: { id: 'layout-goal', goal: goalMode !== 'long' ? 'Improve the milestone layout in chat' : 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur.', criteria: goalMode === 'long' ? Array.from({ length: 20 }, (_, i) => `Criterion ${i + 1}: Verify the migration preserves authorization boundaries and records deterministic evidence.`) : ['Chat stays in place'], ...(goalMode === 'long' ? {} : { milestones: ['Reproduce the layout issue', 'Arrange milestones', 'Check screen sizes', 'Verify chat interactions'], completedMilestones: 1 }), status: 'running', iteration: 1, revision: 1, checkedIteration: 0, summary: '', nextMessage: '', evidence: [], updatedAt: new Date().toISOString() } }) : null,
     availableFilesForMention: [{ path: 'src/queue-example.ts', name: 'queue-example.ts' }],
     availableSkills: [],
     changedFiles: [],
@@ -124,7 +128,7 @@ function Harness() {
     limitReached: false,
     managerThreads: [],
     messageContents: fixtureMessages.map(message => message.content),
-    messageQueue: approvalMode || retryMode || goalMode || messageRailMode ? [] : items,
+    messageQueue: approvalMode || retryMode || goalMode || messageRailMode || pagedHistory ? [] : items,
     messages: fixtureMessages,
     pendingPlan: null,
     previewOpen: false,
@@ -166,6 +170,7 @@ function Harness() {
     onHandleInputChange: value => { inputValueRef.current = value },
     onHandleMemoryFeedback: noop,
     onHandleSuggestion: noop,
+    onSendOpenUIReply: noop,
     onMemorySourceOpen: noop,
     onOpenAddProject: noop,
     onOpenMessagePath: noop,

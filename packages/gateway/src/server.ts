@@ -22,6 +22,7 @@ import type { AppConfig } from "./config.js";
 const require = createRequire(import.meta.url);
 const { version: PKG_VERSION } = require("../package.json") as { version: string };
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
+const MAX_SCREENSHOT_BYTES = 32 * 1024 * 1024;
 const HTML_EXTENSIONS = new Set([".html", ".htm"]);
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -535,7 +536,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
   });
 
   if (deps.sessionService && deps.audit) {
-    registerSessionRoutes(app, config, deps.sessionService, deps.audit, deps.hooks, deps.sessionState, deps.projectService, deps.ws, deps.userService);
+    registerSessionRoutes(app, config, deps.sessionService, deps.audit, deps.hooks, deps.sessionState, deps.projectService, deps.ws, deps.userService, deps.providerRegistry);
   }
   const { projectService, ws } = deps;
   if (projectService && ws) {
@@ -937,29 +938,27 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
 function registerBrowserAssetRoutes(app: FastifyInstance, config: AppConfig, deps: ServerDeps, access: ControlAccess): void {
   app.get("/api/browser/screenshot", async (request, reply) => {
     const { path, sessionId } = request.query as { path?: string; sessionId?: string };
-    if (!path || !path.trim()) {
-      return reply.status(400).send({ error: "MISSING_PATH", message: "path is required" });
+    if (typeof path !== "string" || !path.trim() || path.includes("\0")) {
+      return reply.status(400).send({ error: "MISSING_PATH", message: "A valid path is required" });
+    }
+    if (typeof sessionId !== "string" || !sessionId.trim()) {
+      return reply.status(400).send({ error: "MISSING_SESSION", message: "sessionId is required" });
     }
 
-    // Tool paths belong to the chat's project, which can differ from the
-    // gateway's launch directory. Never accept a client-supplied project root.
-    let projectRoot = process.cwd();
-    if (sessionId) {
-      const user = await requireAuth(request, reply, config.jwtSecret);
-      if (!user) return;
-      if (!access.session(sessionId, user.id)) {
-        return reply.status(404).send({ error: "NOT_FOUND", message: "Chat not found" });
-      }
-      const session = deps.sessionService?.getById(sessionId, user.id);
-      const thread = deps.threadService?.getById(sessionId);
-      const surface = deps.surfaceRegistry?.getSurface(`fs-${sessionId}`);
-      const surfaceRoot = surface?.state === "running" && surface.type === "filesystem"
-        ? surface.snapshot().metadata.projectRoot as string | undefined : undefined;
-      const root = session?.projectPath || thread?.workingDirectory || surfaceRoot;
-      if (!root) {
-        return reply.status(404).send({ error: "NO_PROJECT", message: "Chat has no project" });
-      }
-      projectRoot = root;
+    const user = await requireAuth(request, reply, config.jwtSecret);
+    if (!user) return;
+    if (!access.session(sessionId, user.id)) {
+      return reply.status(404).send({ error: "NOT_FOUND", message: "Chat not found" });
+    }
+    // Tool paths belong to the owned chat or thread's project.
+    const session = deps.sessionService?.getById(sessionId, user.id);
+    const thread = deps.threadService?.getById(sessionId);
+    const surface = deps.surfaceRegistry?.getSurface(`fs-${sessionId}`);
+    const surfaceRoot = surface?.state === "running" && surface.type === "filesystem"
+      ? surface.snapshot().metadata.projectRoot as string | undefined : undefined;
+    const projectRoot = session?.projectPath || thread?.workingDirectory || surfaceRoot;
+    if (!projectRoot) {
+      return reply.status(404).send({ error: "NO_PROJECT", message: "Chat has no project" });
     }
 
     const resolvedRoot = resolve(projectRoot);
@@ -976,9 +975,12 @@ function registerBrowserAssetRoutes(app: FastifyInstance, config: AppConfig, dep
     }
 
     try {
-      const fileInfo = await stat(resolvedPath);
+      const fileInfo = await stat(canonicalPath);
       if (!fileInfo.isFile()) {
         return reply.status(404).send({ error: "NOT_FOUND", message: "Screenshot file not found" });
+      }
+      if (fileInfo.size > MAX_SCREENSHOT_BYTES) {
+        return reply.status(413).send({ error: "FILE_TOO_LARGE", message: "Screenshot is too large" });
       }
 
       const contentType = extension === ".png"
@@ -989,7 +991,7 @@ function registerBrowserAssetRoutes(app: FastifyInstance, config: AppConfig, dep
             ? "image/gif"
             : "image/jpeg";
 
-      const data = await readFile(resolvedPath);
+      const data = await readFile(canonicalPath);
       return reply
         .header("Cache-Control", "no-store")
         .type(contentType)

@@ -257,17 +257,20 @@ export function applyThemeToDocument(options: {
 }): void {
   if (typeof document === 'undefined') return
   const root = document.documentElement
+  root.classList.add('theme-switching')
   root.classList.toggle('dark', options.colorMode === 'dark')
   root.dataset.monacoTheme = options.monacoThemeName
 
   for (const key of appliedThemeVariableKeys) root.style.removeProperty(key)
   appliedThemeVariableKeys.clear()
 
-  if (!options.theme) return
-  for (const [key, value] of Object.entries(options.theme.cssVariables)) {
+  for (const [key, value] of Object.entries(options.theme?.cssVariables ?? {})) {
     root.style.setProperty(key, value)
     appliedThemeVariableKeys.add(key)
   }
+  // Flush the new colors while transitions are disabled, then restore them.
+  void root.offsetWidth
+  requestAnimationFrame(() => root.classList.remove('theme-switching'))
 }
 
 function buildMonacoRules(tokenColors: VsCodeThemeTokenRule[]): MonacoStandaloneThemeRule[] {

@@ -3,6 +3,7 @@
 use rusqlite::{Connection, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -71,6 +72,80 @@ impl<'a> ChatTracesService<'a> {
     pub fn new(db: &'a Connection) -> Self {
         Self { db }
     }
+    /// Export only structural events from a single owned chat in an accessible
+    /// project. No prompt, output, tool payload or arbitrary label is selected.
+    pub fn export_trajectory(
+        &self,
+        user: &str,
+        project: &str,
+        chat: &str,
+    ) -> rusqlite::Result<Option<String>> {
+        let Ok(run) = uuid::Uuid::parse_str(chat) else {
+            return Ok(None);
+        };
+        let snapshot = self.db.unchecked_transaction()?;
+        if super::projects::ProjectService::new(&snapshot)
+            .get_accessible(project, user)?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let found: bool = snapshot.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND user_id=?2 AND project_id=?3 AND status IS NOT 'deleted')",
+            params![chat, user, project],
+            |row| row.get(0),
+        )?;
+        if !found {
+            return Ok(None);
+        }
+        const LIMIT: usize = 5_000;
+        let mut statement = snapshot.prepare(
+            "WITH owned_threads AS (
+                SELECT id, status, created_at, updated_at, completed_at FROM agent_threads
+                WHERE session_id=?1 AND user_id=?2
+            ), first_messages AS (
+                SELECT created_at, id, role FROM messages WHERE session_id=?1
+                ORDER BY created_at, id LIMIT ?3
+            ), ordered_events AS (
+                SELECT created_at AS at, 0 AS source, id AS ordering,
+                    CASE role WHEN 'user' THEN 'user_message' WHEN 'assistant' THEN 'assistant_message'
+                        WHEN 'tool' THEN 'tool_message' ELSE 'other_message' END AS event
+                FROM first_messages
+                UNION ALL
+                SELECT created_at, 1, id, 'thread_created' FROM owned_threads
+                UNION ALL
+                SELECT a.created_at, 2, a.id,
+                    CASE a.kind WHEN 'tool.start' THEN 'tool_call' WHEN 'tool.approval' THEN 'approval_required'
+                        WHEN 'tool.result' THEN 'tool_result' WHEN 'tool.error' THEN 'tool_error'
+                        WHEN 'error' THEN 'thread_error' WHEN 'message' THEN 'thread_message'
+                        ELSE 'other_activity' END
+                FROM agent_thread_activities a JOIN owned_threads t ON t.id=a.thread_id
+                UNION ALL
+                SELECT coalesce(completed_at, updated_at), 3, id,
+                    CASE status WHEN 'completed' THEN 'thread_completed' WHEN 'error' THEN 'thread_failed'
+                        WHEN 'blocked' THEN 'thread_blocked' ELSE 'thread_interrupted' END
+                FROM owned_threads WHERE status IN ('completed','error','blocked','interrupted')
+            ) SELECT event FROM ordered_events ORDER BY at, source, ordering LIMIT ?3",
+        )?;
+        let events: Vec<String> = statement
+            .query_map(params![chat, user, (LIMIT + 1) as i64], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut pseudonym = Sha256::new();
+        pseudonym.update(b"jait-chat-trajectory-v1:");
+        pseudonym.update(run.as_bytes());
+        let run_id = hex::encode(pseudonym.finalize());
+        let header =
+            json!({"version":1,"type":"trajectory","runId":run_id,"truncated":events.len()>LIMIT});
+        use std::fmt::Write as _;
+        let mut output = String::new();
+        writeln!(output, "{header}").expect("string write");
+        for (number, event) in events.into_iter().take(LIMIT).enumerate() {
+            let line = json!({"sequence":number+1,"type":event});
+            writeln!(output, "{line}").expect("string write");
+        }
+        Ok(Some(output))
+    }
+
     pub fn traces(&self, options: &ChatTracesOptions) -> rusqlite::Result<Value> {
         let session = rows(self.db, "SELECT id,user_id AS userId,project_id AS projectId,name,project_path AS projectPath,status,created_at AS createdAt,last_active_at AS lastActiveAt FROM sessions WHERE id=?1 AND (?2 IS NULL OR user_id=?2) LIMIT 1", params![options.chat_id,options.user_id])?.into_iter().next();
         let mut messages = vec![];

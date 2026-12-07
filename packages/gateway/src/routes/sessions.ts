@@ -20,9 +20,12 @@ import type { HookBus } from "../scheduler/hooks.js";
 import { requireAuth } from "../security/http-auth.js";
 import type { ProjectService } from "../services/projects.js";
 import type { WsControlPlane } from "../ws.js";
+import { resolveChatNodeId } from "@jait/shared";
+import type { ProviderRegistry } from "../providers/registry.js";
+import { RemoteCliProvider } from "../providers/remote-cli-provider.js";
 import type { WsEventType } from "@jait/shared/types";
 import type { UserService } from "../services/users.js";
-import { generateTitleViaApi, normalizeGeneratedThreadTitle } from "../services/thread-title.js";
+import { generateTitleViaApi, generateTitleViaTurn, normalizeGeneratedThreadTitle } from "../services/thread-title.js";
 
 export function registerSessionRoutes(
   app: FastifyInstance,
@@ -34,6 +37,7 @@ export function registerSessionRoutes(
   projectService?: ProjectService,
   ws?: WsControlPlane,
   userService?: UserService,
+  providerRegistry?: ProviderRegistry,
 ) {
   /** Broadcast a chat/session event over WS to the owning user's other clients */
   const broadcastChatEvent = (
@@ -256,16 +260,57 @@ export function registerSessionRoutes(
     }
 
     const settings = userService?.getSettings(authUser.id);
+    const providerId = typeof body["provider"] === "string" ? body["provider"].trim() : undefined;
+    const model = typeof body["model"] === "string" ? body["model"] : undefined;
     let generated = true;
     let title: string;
     try {
-      title = await generateTitleViaApi({
-        task: prompt,
-        config,
-        apiKeys: settings?.apiKeys,
-        model: typeof body["model"] === "string" ? body["model"] : undefined,
-        jaitBackend: settings?.jaitBackend,
-      });
+      if (providerId && providerId !== "jait") {
+        const registered = providerRegistry?.getForUser(providerId, authUser.id);
+        const project = session.projectId ? projectService?.getById(session.projectId, authUser.id) : undefined;
+        const nodeId = resolveChatNodeId(session, project?.nodeId);
+        let provider = registered;
+        if (nodeId !== "gateway") {
+          const providerType = registered?.providerType ?? providerId;
+          const node = ws?.getFsNodes().find((candidate) => candidate.id === nodeId && !candidate.isGateway);
+          provider = ws && registered && ws.canAccessNode?.(nodeId, authUser.id)
+            && (!registered.executionNodeId || registered.executionNodeId === nodeId)
+            && node?.providers?.includes(providerType)
+            ? new RemoteCliProvider(ws, nodeId, providerId, providerType)
+            : undefined;
+        } else if (registered?.executionNodeId && registered.executionNodeId !== "gateway") {
+          provider = undefined;
+        }
+        if (!provider) throw new Error(`Selected title provider ${providerId} is unavailable`);
+
+        // Keep the title turn independent of the conversation and its tools.
+        const titleSession = await provider.startSession({
+          threadId: uuidv7(),
+          workingDirectory: project?.rootPath?.trim() || (nodeId === "gateway" ? process.cwd() : "."),
+          mode: "supervised",
+          model,
+          mcpServers: [],
+        });
+        try {
+          const rawTitle = await generateTitleViaTurn(provider, titleSession.id, prompt);
+          title = normalizeGeneratedThreadTitle(rawTitle, "");
+          if (!title) throw new Error("Title generation returned no usable title");
+        } finally {
+          await provider.stopSession(titleSession.id).catch((err) => {
+            request.log.warn({ err, providerId }, "Failed to stop the title provider session");
+          });
+        }
+      } else {
+        title = await generateTitleViaApi({
+          task: prompt,
+          config,
+          apiKeys: settings?.apiKeys,
+          model,
+          jaitBackend: providerId === "jait" && (!settings?.jaitBackend || settings.jaitBackend === "openai")
+            ? config.llmProvider
+            : settings?.jaitBackend,
+        });
+      }
     } catch (err) {
       generated = false;
       title = normalizeGeneratedThreadTitle(prompt, "New Chat");
@@ -276,7 +321,8 @@ export function registerSessionRoutes(
         {
           err: err instanceof Error ? err.message : String(err),
           sessionId: id,
-          model: typeof body["model"] === "string" ? body["model"] : undefined,
+          providerId,
+          model,
         },
         "Session title generation failed — falling back to prompt-derived title",
       );

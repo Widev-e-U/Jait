@@ -145,7 +145,7 @@ export function NodePermissionsGate({ token, onOpenNodeSettings, onFirstRunCompl
         <div className="w-full max-w-lg">
           <div className="mb-5 flex items-center gap-2">
             <ShieldCheck className="h-6 w-6 text-primary" />
-            <h1 className="text-lg font-semibold">Configure this device</h1>
+            <h1 className="workspace-title">Configure this device</h1>
           </div>
           <p className="mb-5 text-sm text-muted-foreground">
             Welcome! This device (the local node) is connected to your gateway. For safety it starts with

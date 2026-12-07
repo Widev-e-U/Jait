@@ -26,6 +26,8 @@ import {
   type OpenAIToolCall,
 } from "./agent-loop.js";
 import { ToolRegistry } from "./registry.js";
+import { computeContextUsage } from "./token-estimator.js";
+import { fetchOpenAIModels } from "../providers/model-fetchers.js";
 import { getReminderInstructions } from "./prompts/index.js";
 
 // Test scaffolding: the provider→internal inverse is derived from the names that
@@ -2450,6 +2452,70 @@ describe("runAgentLoop tool-loop detection", () => {
       "data: [DONE]\n\n",
     ]);
   }
+
+  it("learns an endpoint context limit after a tool call and budgets future chats before sending", async () => {
+    const userMessage = "What do you know about me?";
+    const system = "system instructions ".repeat(1_100);
+    const output = `Known facts ${"additional details ".repeat(600)} evidence tail`;
+    const sent: Array<{ messages: AgentMessage[]; tools?: unknown[]; tokens: number }> = [];
+    const limit = 8_192;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (String(url).endsWith("/models")) {
+        return Response.json({ data: [{ id: "opaque-model-id", max_model_len: limit }] });
+      }
+      const body = JSON.parse(String(init?.body)) as { messages: AgentMessage[]; tools?: unknown[] };
+      const tokens = computeContextUsage(body.messages, body.tools ?? [], limit).total;
+      sent.push({ ...body, tokens });
+      if (tokens > limit) {
+        return new Response(JSON.stringify({ error: {
+          message: `This model's maximum context length is 8192 tokens. However, your prompt contains ${tokens} input tokens, which exceeds this limit even without any output tokens.`,
+        } }), { status: 400 });
+      }
+      if (body.messages.some(message => message.role === "tool")) return textResponse("Here is what I found.");
+      return toolCallSSE("facts", "file_read");
+    });
+    const execute = vi.fn(async () => ({ ok: true, message: output }));
+    const run = (sessionId: string, openaiBaseUrl = "https://small-model.test/v1") => runAgentLoop({
+      llm: { openaiApiKey: "test-key", openaiBaseUrl, openaiModel: "opaque-model-id", contextWindow: 128_000 },
+      history: [{ role: "system", content: system }, { role: "user", content: userMessage }],
+      toolSchemas: [{ type: "function", function: { name: "file_read", description: "Read evidence", parameters: {} } }],
+      hasTools: true,
+      sessionId,
+      abort: new AbortController(),
+      mode: "agent",
+    }, execute);
+
+    const result = await run("learn-context");
+    expect(result.content).toBe("Here is what I found.");
+    expect(result.executedToolCalls[0]?.message).toBe(output);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveLength(3);
+    expect(sent[1]?.tokens).toBeGreaterThan(limit);
+    expect(sent[2]?.tokens).toBeLessThan(limit);
+    expect(sent[2]?.messages).toEqual(expect.arrayContaining([
+      { role: "system", content: system },
+      { role: "user", content: userMessage },
+      expect.objectContaining({ role: "tool", tool_call_id: "facts", content: expect.stringContaining("evidence tail") }),
+    ]));
+
+    sent.length = 0;
+    expect((await run("reuse-context")).content).toBe("Here is what I found.");
+    expect(sent).toHaveLength(2);
+    expect(sent.every(request => request.tokens < limit)).toBe(true);
+    expect(execute).toHaveBeenCalledTimes(2);
+
+    sent.length = 0;
+    expect((await run("different-endpoint", "https://other-model.test/v1")).content).toBe("Here is what I found.");
+    expect(sent).toHaveLength(3);
+    expect(sent[1]?.tokens).toBeGreaterThan(limit);
+
+    sent.length = 0;
+    const advertisedUrl = "https://advertised-model.test/v1";
+    await fetchOpenAIModels("test-key", advertisedUrl);
+    expect((await run("advertised-context", advertisedUrl)).content).toBe("Here is what I found.");
+    expect(sent).toHaveLength(2);
+    expect(sent.every(request => request.tokens < limit)).toBe(true);
+  });
 
   it("quarantines a ping-pong loop and lets the provider recover", async () => {
     let fetchCalls = 0;

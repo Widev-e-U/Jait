@@ -1,3 +1,4 @@
+import { scrollBehavior } from '@/lib/motion'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 
 /**
@@ -123,7 +124,7 @@ export function useStickToBottom(): StickToBottomScroll {
     if (!el) return
     detachedRef.current = false
     stickToBottomRef.current = true
-    el.scrollTo({ top: el.scrollHeight, behavior })
+    el.scrollTo({ top: el.scrollHeight, behavior: scrollBehavior(behavior) })
     setIsAtBottom(true)
   }, [])
 

@@ -577,6 +577,131 @@ mod tests {
         auth.shutdown().await.unwrap();
     }
     #[tokio::test]
+    async fn todo_work_claim_recovery_and_review() {
+        let (auth, repo_id, other, token) = fixture();
+        let secret = "route-test-secret-at-least-thirty-two-bytes";
+        let other_token = sign_auth_token(
+            &AuthUser {
+                id: other.clone(),
+                username: "route-other".into(),
+            },
+            secret,
+        )
+        .unwrap();
+        let repo = repo_id.clone();
+        database(&auth, move |db| {
+            let owner = RepositoryService::new(db).get(&repo)?.unwrap().user_id.unwrap();
+            for agent in ["first", "second", "foreign"] {
+                let user = if agent == "foreign" { &other } else { &owner };
+                db.execute("INSERT INTO persona_agents VALUES (?1,?2,'{}','2026-01-01')", rusqlite::params![agent, user])?;
+            }
+            for (id, path) in [("thread", "/explicit-test-root"), ("other-thread", "/other-root")] {
+                db.execute("INSERT INTO agent_threads(id,user_id,persona_agent_id,title,provider_id,working_directory,created_at,updated_at)
+                    VALUES (?1,?2,'second','Review','test',?3,'2026-01-01','2026-01-01')", rusqlite::params![id, owner, path])?;
+            }
+            Ok(())
+        }).await.unwrap();
+        let server =
+            server(super::super::repo_proposals::RepoProposalRoutes::new(auth.clone()).router())
+                .await;
+        let (code, created) = request(
+            &server,
+            &token,
+            "POST",
+            &format!("/api/repos/{repo_id}/todos"),
+            Some(json!({"message":"Work item"})),
+        )
+        .await;
+        assert_eq!(code, 201);
+        assert!(created["todo"].get("work").is_none());
+        let todo_id = created["todo"]["id"].as_str().unwrap();
+        let todo_path = format!("/api/jait-todos/{todo_id}");
+        let path = format!("{todo_path}/work");
+        let action = |body| request(&server, &token, "POST", &path, Some(body));
+        let assign = json!({"action":"assign","agentId":"first","revision":0});
+        assert_eq!(
+            request(&server, &other_token, "POST", &path, Some(assign.clone()))
+                .await
+                .0,
+            404
+        );
+        assert_eq!(
+            action(json!({"action":"assign","agentId":"foreign","revision":0}))
+                .await
+                .0,
+            404
+        );
+        assert_eq!(action(assign).await.0, 200);
+        let claim = json!({"action":"claim","revision":1});
+        let (a, b) = tokio::join!(action(claim.clone()), action(claim));
+        let (winner, loser) = if a.0 == 200 { (a, b) } else { (b, a) };
+        assert_eq!((winner.0, loser.0), (200, 409));
+        let old_attempt = winner.1["todo"]["work"]["attemptId"].as_str().unwrap();
+        assert_eq!(
+            request(
+                &server,
+                &token,
+                "PATCH",
+                &todo_path,
+                Some(json!({"status":"done"}))
+            )
+            .await
+            .0,
+            409
+        );
+        let key = todo_id.to_owned();
+        database(&auth, move |db| {
+            db.execute(
+                "UPDATE repo_todo_work SET lease_expires_at='2026-01-01' WHERE todo_id=?1",
+                [key],
+            )
+        })
+        .await
+        .unwrap();
+        let (code, reclaimed) = action(json!({"action":"claim","revision":2})).await;
+        assert_eq!(code, 200);
+        let current = &reclaimed["todo"]["work"]["attemptId"];
+        assert_ne!(current, old_attempt);
+        assert_eq!(
+            action(
+                json!({"action":"handoff","revision":3,"attemptId":old_attempt,"agentId":"second"})
+            )
+            .await
+            .0,
+            409
+        );
+        assert_eq!(
+            action(json!({"action":"handoff","revision":3,"attemptId":current,"agentId":"second"}))
+                .await
+                .0,
+            200
+        );
+        let (code, assigned) = action(json!({"action":"claim","revision":4})).await;
+        assert_eq!(code, 200);
+        let attempt = &assigned["todo"]["work"]["attemptId"];
+        assert_eq!(action(json!({"action":"request_review","revision":5,"attemptId":attempt,"threadId":"other-thread"})).await.0, 404);
+        assert_eq!(action(json!({"action":"request_review","revision":5,"attemptId":attempt,"threadId":"thread"})).await.0, 200);
+        let (code, approved) = action(json!({"action":"review","revision":6,"approve":true})).await;
+        assert_eq!(code, 200);
+        assert_eq!(approved["todo"]["status"], "done");
+        assert_eq!(approved["todo"]["work"]["threadId"], "thread");
+        assert_eq!(approved["todo"]["work"]["reviewState"], "approved");
+        let history: Value =
+            serde_json::from_str(approved["todo"]["completionHistory"].as_str().unwrap()).unwrap();
+        assert_eq!(history[0]["previousStatus"], "in_progress");
+        let (code, rows) = request(
+            &server,
+            &token,
+            "GET",
+            &format!("/api/repos/{repo_id}/todos"),
+            None,
+        )
+        .await;
+        assert_eq!(code, 200);
+        assert_eq!(rows["todos"][0], approved["todo"]);
+        auth.shutdown().await.unwrap();
+    }
+    #[tokio::test]
     async fn pull_requests_deny_missing_authority_validate_and_bind_owner() {
         use super::super::pull_requests::*;
         let (auth, id, _, token) = fixture();

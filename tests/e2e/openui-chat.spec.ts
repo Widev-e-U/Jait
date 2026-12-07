@@ -21,11 +21,22 @@ test('renders streamed OpenUI, then supports local and interactive reply actions
   await page.getByText('Notes', { exact: true }).click()
   await expect(page.getByText('Ready to review', { exact: true })).toBeVisible()
 
-  // ActionButton sends a visible chat reply
+  const composer = page.getByRole('textbox', { name: 'Message' })
+  const replies = page.getByLabel('Sent replies')
+  await page.getByRole('button', { name: 'Inspect diff' }).click()
+  await expect(replies).toContainText('Inspect diff')
+  await composer.fill('My draft')
   await page.getByRole('button', { name: 'Run healthcheck' }).click()
-  await expect(page.getByLabel('Sent replies')).toContainText('Run bun run healthcheck')
+  await expect(composer).toBeFocused()
+  await expect(composer).toHaveText('My draft\n\nRun bun run healthcheck')
+  await expect(replies).not.toContainText('Run bun run healthcheck')
+  await page.screenshot({ path: path.join(shotsDir, 'openui-reply-review.png') })
+  await composer.fill('Run healthcheck with my changes')
+  await composer.press('Enter')
+  await expect(replies).toContainText('Run healthcheck with my changes')
 
-  // Tab switching and interactive Form submission
+  // A second tab with the same form name submits only its own displayed fields.
+  await page.getByLabel('Build note').fill('Review notes later')
   await page.getByRole('tab', { name: 'Configure' }).click()
   await expect(page.getByText('Quick Release Form', { exact: true })).toBeVisible()
   await page.getByLabel('Target branch').fill('release/openui')
@@ -35,6 +46,7 @@ test('renders streamed OpenUI, then supports local and interactive reply actions
   await expect(page.getByLabel('Sent replies')).toContainText('- Target branch: release/openui')
   await expect(page.getByLabel('Sent replies')).toContainText('- Version bump: minor')
   await expect(page.getByLabel('Sent replies')).toContainText('- Run E2E suite: Yes')
+  await expect(page.getByLabel('Sent replies')).not.toContainText('Review notes later')
 
   await expect(page.getByText('OpenUI source')).toHaveCount(0)
 })
@@ -76,7 +88,8 @@ for (const layout of ['segmented', 'plain']) {
     await file.click()
     await expect(page.getByLabel('Opened project file')).toHaveText('planung/Standortkonzept-Neufeld.html')
     await action.click()
-    await expect(page.getByText('Aktualisiere die Partnerliste', { exact: true })).toBeVisible()
+    await expect(page.getByRole('textbox', { name: 'Message' })).toHaveText('Aktualisiere die Partnerliste')
+    await expect(page.getByText('Zeig mir bitte auch den E-Mail-Entwurf.', { exact: true })).toBeVisible()
     await menu.click()
     await expect(page.getByRole('menuitem', { name: 'Copy message' })).toBeVisible()
   })

@@ -177,6 +177,24 @@ describe("ProviderUsageService", () => {
     );
   });
 
+  it("replaces Codex windows when an account switches to a weekly-only plan", () => {
+    const service = new ProviderUsageService(db);
+    const fiveHour = { usedPercent: 10, windowDurationMins: 300, resetsAt: 1_700_000_000 };
+    const weekly = { usedPercent: 22, windowDurationMins: 10_080, resetsAt: 1_700_100_000 };
+    service.recordCodexRateLimits("privat", {
+      rateLimits: { primary: fiveHour, secondary: weekly, planType: "plus" },
+    });
+    service.recordCodexRateLimits("other", { rateLimits: { primary: fiveHour } });
+    service.recordCodexRateLimits("privat", {
+      rateLimits: { primary: { ...weekly, usedPercent: 0 }, secondary: null, planType: "prolite" },
+    });
+
+    expect(service.listForUser(["privat"])).toEqual([
+      expect.objectContaining({ rateLimitType: "seven_day", planType: "prolite", utilization: 0 }),
+    ]);
+    expect(service.listForUser(["other"])).toHaveLength(1);
+  });
+
   it("keeps Codex reset credits available to spend on every window row", () => {
     const service = new ProviderUsageService(db);
     service.recordCodexRateLimits("codex-account", {

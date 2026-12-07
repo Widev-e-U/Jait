@@ -5,6 +5,7 @@ use crate::{
     security::http_auth::AuthUser,
     services::{
         audit::{AuditEntry, AuditWriter},
+        chat_traces::ChatTracesService,
         json_state::{CONSUMED_QUEUE_IDS_KEY, SessionStateService},
         projects::{CreateProject, ProjectService},
         sessions::{CreateSession, SessionFilter, SessionRecord, SessionService},
@@ -14,9 +15,9 @@ use crate::{
 };
 use axum::{
     Router,
-    extract::{Request, State},
-    http::Method,
-    response::Response,
+    extract::{Path, Request, State},
+    http::{Method, header},
+    response::{IntoResponse, Response},
     routing::{any, get, post},
 };
 use rusqlite::OptionalExtension;
@@ -95,6 +96,7 @@ impl SessionRoutes {
                 "/api/sessions/{id}",
                 get(handle).patch(handle).delete(handle),
             )
+            .route("/api/sessions/{id}/trajectory", get(export_trajectory))
             .route("/api/sessions/{id}/share", axum::routing::patch(handle))
             .route("/api/sessions/{id}/archive", post(handle))
             .route("/api/sessions/{id}/viewed", post(handle))
@@ -122,6 +124,50 @@ impl SessionRoutes {
         );
     }
 }
+async fn export_trajectory(
+    State(state): State<SessionRoutes>,
+    Path(session_id): Path<String>,
+    request: Request,
+) -> Response {
+    let user = match auth::require_user(&state.auth, request.headers()).await {
+        Ok(user) => user,
+        Err(error) => return *error,
+    };
+    let query = Query::parse(request.uri().query().unwrap_or(""));
+    let Some(project_id) = truthy_id(query.get("projectId")).map(str::to_owned) else {
+        return response(
+            400,
+            json!({"error":"VALIDATION_ERROR","details":"projectId query param required"}),
+        );
+    };
+    if !state.projects {
+        return missing("Session");
+    }
+    let export = state
+        .auth
+        .with_database(move |db| {
+            Ok(ChatTracesService::new(db).export_trajectory(&user.id, &project_id, &session_id)?)
+        })
+        .await;
+    match export {
+        Ok(Some(body)) => (
+            [
+                (header::CONTENT_TYPE, "application/x-ndjson"),
+                (
+                    header::CONTENT_DISPOSITION,
+                    "attachment; filename=trajectory.jsonl",
+                ),
+                (header::CACHE_CONTROL, "private, no-store"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            body,
+        )
+            .into_response(),
+        Ok(None) => missing("Session"),
+        Err(error) => session_error(&error),
+    }
+}
+
 fn parser_error(error: Response) -> Response {
     if error.status() == 415 {
         response(

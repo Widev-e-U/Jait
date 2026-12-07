@@ -104,20 +104,17 @@ function StagedFile({ file, onRemove }: { file: File; onRemove: () => void }) {
 
 type MessengerComposerHandle = { reset: () => void; setDraft: (value: string) => void; focus: () => void }
 
-/** Keep keystrokes local to the editor instead of rerendering the timeline. */
+/** Let the editor own local edits while the page retains drafts for room switches. */
 const MessengerComposer = forwardRef<MessengerComposerHandle, Omit<ComponentProps<typeof PromptInput>, 'value' | 'onChange'> & { initialDraft: string; initialSegments?: UserMessageSegment[]; onDraftChange: (value: string, segments: UserMessageSegment[]) => void }>(function MessengerComposer({ initialDraft, initialSegments, onDraftChange, ...props }, ref) {
-  const [value, setValue] = useState(initialDraft)
-  const [segments, setSegments] = useState(initialSegments)
+  const [draft] = useState(() => ({ value: initialDraft, segments: initialSegments }))
   const input = useRef<PromptInputHandle>(null)
   useImperativeHandle(ref, () => ({
-    reset: () => { input.current?.reset(); setSegments(undefined); setValue('') },
-    setDraft: next => { setSegments(undefined); setValue(next) },
+    reset: () => input.current?.reset(),
+    setDraft: next => input.current?.replaceDraftText(next),
     focus: () => input.current?.focus(),
   }), [])
-  return <PromptInput {...props} ref={input} value={value} segments={segments} onChange={next => {
-    setSegments(undefined)
-    setValue(next)
-    onDraftChange(next, input.current?.getSegments() ?? [])
+  return <PromptInput {...props} {...draft} ref={input} onChange={value => {
+    onDraftChange(value, input.current?.getSegments() ?? [])
   }} />
 })
 
@@ -210,7 +207,7 @@ function ConnectionForm() {
   return <div className="m-auto w-full max-w-lg space-y-6 p-5 sm:p-8">
     <div className="space-y-2">
       <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary"><MessageCircle className="h-6 w-6" /></div>
-      <h2 className="text-xl font-semibold">All your conversations, together</h2>
+      <h2 className="workspace-title">All your conversations, together</h2>
       <p className="text-sm text-muted-foreground">Connect a Matrix account to read and reply to your conversations here. Your server’s bridges bring in your other messaging accounts.</p>
     </div>
     <form className="space-y-4" onSubmit={event => void submit(event)}>
@@ -596,8 +593,8 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
           </div>
         </MessengerConversationList>
         <main onPointerDown={() => { if (roomId && room && !statusRoom && document.hasFocus()) void store.markRead(roomId).catch(() => {}) }} onKeyDown={() => { if (roomId && room && !statusRoom && document.hasFocus()) void store.markRead(roomId).catch(() => {}) }} className={(roomId ? 'flex ' : 'hidden md:flex ') + 'relative min-h-0 min-w-0 flex-1 flex-col'}>
-          {!room ? <div className="m-auto max-w-sm space-y-2 p-6 text-center text-muted-foreground"><MessageCircle className="mx-auto h-10 w-10 text-primary/60" /><h2 className="font-medium text-foreground">Your personal inbox</h2><p className="text-sm">{roomId ? 'Waiting for this conversation to sync. Use Back to choose another.' : 'Choose a conversation to read and reply as yourself.'}</p>{roomId && <Button variant="outline" size="sm" onClick={() => selectRoom(null)}>Back to conversations</Button>}</div> : <>
-            <div className="flex h-14 shrink-0 items-center gap-3 border-b px-3"><Button variant="ghost" size="icon" className="h-8 w-8 md:hidden" onClick={() => selectRoom(null)} aria-label="Back to conversations"><ArrowLeft className="h-4 w-4" /></Button><MessengerPeerAvatar name={room.peer?.name || room.name} mxcUrl={room.peer?.avatarUrl ?? room.avatarUrl} presence={room.peer?.presence} /><div className="min-w-0 flex-1"><h2 className="truncate text-sm font-semibold">{room.kind === 'channel' ? '#' + room.name : room.name}</h2><p className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">{hasServiceLogo(room.service) && <ServiceLogo service={room.service} className="size-3 shrink-0" />}<span className="truncate">{room.kind === 'channel' ? [room.team, room.service].filter(Boolean).join(' · ') : [presenceLabel(room.peer?.presence, room.peer?.lastActiveAgo), room.service, room.network].filter(Boolean).join(' · ')}</span></p></div>{roomMenu(room, 'Conversation options')}{room.encrypted && <TooltipHint content="Encrypted Matrix room"><span><LockKeyhole className="h-4 w-4 text-muted-foreground" aria-label="Encrypted room" /></span></TooltipHint>}</div>
+          {!room ? <div className="m-auto max-w-sm space-y-2 p-6 text-center text-muted-foreground"><MessageCircle className="mx-auto size-6 text-primary" /><h2 className="section-title text-foreground">Your personal inbox</h2><p className="text-sm">{roomId ? 'Waiting for this conversation to sync. Use Back to choose another.' : 'Choose a conversation to read and reply as yourself.'}</p>{roomId && <Button variant="outline" size="sm" onClick={() => selectRoom(null)}>Back to conversations</Button>}</div> : <>
+            <div className="flex h-14 shrink-0 items-center gap-3 border-b px-3"><Button variant="ghost" size="icon" className="md:hidden" onClick={() => selectRoom(null)} aria-label="Back to conversations"><ArrowLeft className="h-4 w-4" /></Button><MessengerPeerAvatar name={room.peer?.name || room.name} mxcUrl={room.peer?.avatarUrl ?? room.avatarUrl} presence={room.peer?.presence} /><div className="min-w-0 flex-1"><h2 className="section-title truncate">{room.kind === 'channel' ? '#' + room.name : room.name}</h2><p className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">{hasServiceLogo(room.service) && <ServiceLogo service={room.service} className="size-3 shrink-0" />}<span className="truncate">{room.kind === 'channel' ? [room.team, room.service].filter(Boolean).join(' · ') : [presenceLabel(room.peer?.presence, room.peer?.lastActiveAgo), room.service, room.network].filter(Boolean).join(' · ')}</span></p></div>{roomMenu(room, 'Conversation options')}{room.encrypted && <TooltipHint content="Encrypted Matrix room"><span><LockKeyhole className="h-4 w-4 text-muted-foreground" aria-label="Encrypted room" /></span></TooltipHint>}</div>
             {room.kind === 'channel' && room.topic && <p data-channel-topic className="truncate border-b bg-muted/30 px-3 py-1 text-xs text-muted-foreground">{room.topic}</p>}
             {search && <div role="status" className="flex shrink-0 items-center gap-2 border-b bg-muted/40 px-3 py-1 text-xs text-muted-foreground"><span className="truncate">Showing {messages.length} matching {messages.length === 1 ? 'message' : 'messages'}</span><button type="button" className="ml-auto shrink-0 underline" onClick={() => setSearch('')}>Clear search</button></div>}
             {room.membership === 'invite' ? <div className="m-auto space-y-4 p-6 text-center"><p>You have been invited to this conversation.</p><div className="flex justify-center gap-2"><Button disabled={!ready || busy} onClick={() => void act(() => store.join(room.id))}>Accept invitation</Button><Button variant="outline" disabled={!ready || busy} onClick={() => void act(() => store.leave(room.id))}>Decline</Button></div></div> : statusRoom ? <MessengerStatusView key={room.id} messages={messages} hasEarlier={!!snapshot.hasEarlier && ready} loadingEarlier={loadingHistory} onLoadEarlier={() => void loadEarlier()} /> : <>
@@ -698,6 +695,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
                     key={room.id}
                     ref={composerRef}
                     variant="messenger"
+                    messengerService={room.service}
                     initialDraft={drafts.current[room.id] ?? ''}
                     initialSegments={draftSegments.current[room.id]}
                     onDraftChange={(value, segments) => {

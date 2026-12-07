@@ -3,7 +3,11 @@ use super::{
     auth::{self, AuthState, response},
     repositories::*,
 };
-use crate::services::{repo_proposals::*, users::Patch};
+use crate::services::{
+    repo_proposals::*,
+    repo_todo_work::{self, WorkRequest, WorkResult},
+    users::Patch,
+};
 use axum::{
     Router,
     extract::{Request, State},
@@ -32,6 +36,7 @@ impl RepoProposalRoutes {
             .route("/api/repos/{repoId}/todos/generate", post(handle))
             .route("/api/repo-proposals/{id}", patch(handle).delete(handle))
             .route("/api/jait-todos/{id}", patch(handle).delete(handle))
+            .route("/api/jait-todos/{id}/work", post(handle))
             .with_state(self)
     }
 }
@@ -206,7 +211,14 @@ async fn dispatch(s: RepoProposalRoutes, req: Request) -> ApiResult<Response> {
                 RepoProposalService::new(db).list_by_repo(&repo.id)
             })
             .await?;
-            return Ok(bounded(200, json!({(plural):rows})));
+            return Ok(bounded(
+                200,
+                if plural == "todos" {
+                    json!({"todos":rows,"workActionsAvailable":true})
+                } else {
+                    json!({(plural):rows})
+                },
+            ));
         }
         let params = create(repo.id.clone(), owner.clone(), &body)?;
         let row = with_repo(&s.auth, repo.id, owner, move |db, _| {
@@ -216,6 +228,24 @@ async fn dispatch(s: RepoProposalRoutes, req: Request) -> ApiResult<Response> {
         return Ok(bounded(201, json!({(singular):row})));
     }
     let id = parts[2].clone();
+    if parts.get(3).is_some_and(|part| part == "work") {
+        let request: WorkRequest =
+            serde_json::from_value(body).map_err(|_| error(400, "Invalid Todo work action"))?;
+        let result = database(&s.auth, move |db| {
+            repo_todo_work::transition(db, &id, &owner, request)
+        })
+        .await?;
+        return match result {
+            WorkResult::Updated(todo) => Ok(bounded(200, json!({"todo":todo}))),
+            WorkResult::Conflict => Err(error(
+                409,
+                "Todo work changed or the action is no longer available",
+            )),
+            WorkResult::MissingTodo => Err(error(404, "Todo not found")),
+            WorkResult::MissingAgent => Err(error(404, "Agent not found")),
+            WorkResult::MissingThread => Err(error(404, "Thread not found for this assignment")),
+        };
+    }
     let key = id.clone();
     let row = database(&s.auth, move |db| RepoProposalService::new(db).get(&key))
         .await?
@@ -246,9 +276,35 @@ async fn dispatch(s: RepoProposalRoutes, req: Request) -> ApiResult<Response> {
         tags: tags(body.get("tags")),
     };
     let row = with_proposal(&s.auth, row.id, owner, move |db, row| {
-        RepoProposalService::new(db).update(&row.id, params)
+        let tx =
+            rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+        let proposals = RepoProposalService::new(&tx);
+        let Some(current) = proposals.get(&row.id)? else {
+            return Ok(Ok(None));
+        };
+        let status_changed = params
+            .status
+            .as_ref()
+            .is_some_and(|status| status != &current.status);
+        if status_changed
+            && current
+                .work
+                .as_ref()
+                .is_some_and(|work| work.blocks_manual_move(chrono::Utc::now()))
+        {
+            return Ok(Err(()));
+        }
+        let result = proposals.update(&row.id, params)?;
+        tx.commit()?;
+        Ok(Ok(result))
     })
-    .await?;
+    .await?
+    .map_err(|()| {
+        error(
+            409,
+            "Resolve the active claim or review before moving this Todo",
+        )
+    })?;
     let key = if parts[1] == "jait-todos" {
         "todo"
     } else {

@@ -12,12 +12,13 @@ import {
 import { cn } from '@/lib/utils'
 import { FileIcon } from '@/components/icons/file-icons'
 import { parseInlinePathCandidate, parseProjectLinkTarget } from '@/lib/project-links'
-import { resolveChatImageUrl } from '@/lib/chat-image-url'
+import { getChatImageSource, resolveChatImageUrl } from '@/lib/chat-image-url'
 import { useGatewayImage } from '@/hooks/useGatewayImage'
 import { safeNotificationLink } from '@jait/shared'
 import { parseFileDownloadLink } from '@/components/ui/file-download-link'
 import { MessageLink } from '@/components/ui/message-link'
 import { TooltipHint } from '@/components/ui/tooltip'
+import { ChatImageConsent } from './chat-image-consent'
 import { OpenUIBlock } from './openui-block'
 
 /**
@@ -27,16 +28,28 @@ import { OpenUIBlock } from './openui-block'
  * identically to a normal assistant reply.
  */
 
-function ChatMarkdownImage({ src, alt, ...props }: ComponentProps<'img'>) {
-  const source = typeof src === 'string' ? resolveChatImageUrl(src) : null
-  const { src: displaySrc, failed } = useGatewayImage(source)
-  if (!source || failed) {
+function ChatMarkdownImage({ src, sessionId, ...props }: ComponentProps<'img'> & { sessionId?: string | null }) {
+  const image = typeof src === 'string' ? getChatImageSource(resolveChatImageUrl(src, undefined, sessionId)) : null
+  return <ChatImagePreview key={image?.src} source={image?.src ?? null} externalHost={image?.externalHost} {...props} />
+}
+
+function ChatImagePreview({ source, externalHost, alt, ...props }: Omit<ComponentProps<'img'>, 'src'> & {
+  source: string | null
+  externalHost?: string
+}) {
+  const [requested, setRequested] = useState(false)
+  const [unavailable, setUnavailable] = useState(false)
+  const { src: displaySrc, failed } = useGatewayImage(externalHost && !requested ? null : source)
+  if (externalHost && !requested) {
+    return <ChatImageConsent host={externalHost} alt={alt} onLoad={() => setRequested(true)} />
+  }
+  if (!source || failed || unavailable) {
     return <span className="inline-flex rounded-md border border-dashed border-border/70 px-2 py-1 text-xs text-muted-foreground">image unavailable</span>
   }
   if (!displaySrc) return <span className="text-xs text-muted-foreground">Loading image…</span>
   return (
     <a href={displaySrc} target="_blank" rel="noreferrer" className="not-prose block overflow-hidden rounded-xl border border-border/60 bg-muted/20 no-underline">
-      <img src={displaySrc} alt={alt ?? 'Chat image'} loading="lazy" className="max-h-[28rem] w-full object-contain bg-background/80" {...props} />
+      <img {...props} src={displaySrc} alt={alt ?? 'Chat image'} loading="lazy" referrerPolicy="no-referrer" className="max-h-[28rem] w-full object-contain bg-background/80" onError={() => setUnavailable(true)} />
     </a>
   )
 }
@@ -195,7 +208,7 @@ function HighlightedCode({
 }
 
 export function proseClassName(_compact?: boolean) {
-  return 'prose dark:prose-invert max-w-none break-words [overflow-wrap:anywhere] prose-pre:bg-muted prose-pre:border prose-pre:max-w-full prose-pre:overflow-x-auto prose-code:before:content-none prose-code:after:content-none prose-p:leading-relaxed [font-size:0.9rem]'
+  return 'prose dark:prose-invert max-w-none break-words [overflow-wrap:anywhere] prose-pre:bg-muted prose-pre:border prose-pre:max-w-full prose-pre:overflow-x-auto prose-code:before:content-none prose-code:after:content-none prose-p:leading-relaxed text-base'
 }
 
 function getFileLinkLabel(path: string): string {
@@ -246,6 +259,7 @@ export function buildMarkdownComponents(
   onOpenPath?: OnOpenPath,
   isStreaming = false,
   onOpenUIAction?: (message: string) => void,
+  sessionId?: string | null,
 ): Components | undefined {
   return {
     pre: ({ children }) => <>{children}</>,
@@ -326,7 +340,7 @@ export function buildMarkdownComponents(
         </table>
       </div>
     ),
-    img: ({ node: _node, ref: _ref, ...props }) => <ChatMarkdownImage {...props} />,
+    img: ({ node: _node, ref: _ref, ...props }) => <ChatMarkdownImage {...props} sessionId={sessionId} />,
   }
 }
 
@@ -352,16 +366,18 @@ function StaticMarkdown({
   isStreaming,
   onOpenPath,
   onOpenUIAction,
+  sessionId,
 }: {
   content: string
   compact?: boolean
   isStreaming: boolean
   onOpenPath?: OnOpenPath
   onOpenUIAction?: (message: string) => void
+  sessionId?: string | null
 }) {
   const components = useMemo(
-    () => buildMarkdownComponents(onOpenPath, isStreaming, onOpenUIAction),
-    [isStreaming, onOpenPath, onOpenUIAction],
+    () => buildMarkdownComponents(onOpenPath, isStreaming, onOpenUIAction, sessionId),
+    [isStreaming, onOpenPath, onOpenUIAction, sessionId],
   )
   // A streaming assistant message re-parses its entire markdown on every token
   // flush, and that cost grows with message length — in long chats it starts
@@ -384,6 +400,7 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
   isStreaming = false,
   onOpenPath,
   onOpenUIAction,
+  sessionId,
 }: {
   content: string
   compact?: boolean
@@ -391,6 +408,7 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
   preferLlmUi?: boolean
   onOpenPath?: OnOpenPath
   onOpenUIAction?: (message: string) => void
+  sessionId?: string | null
 }) {
   return (
     <StaticMarkdown
@@ -399,6 +417,7 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
       isStreaming={isStreaming}
       onOpenPath={onOpenPath}
       onOpenUIAction={onOpenUIAction}
+      sessionId={sessionId}
     />
   )
 })

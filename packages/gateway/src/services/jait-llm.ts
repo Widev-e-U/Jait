@@ -260,7 +260,7 @@ export function resolveJaitLlmConfig(options: ResolveJaitLlmOptions): ResolvedJa
         || "omniroute",
       openaiBaseUrl: omnirouteBaseUrl.replace(/\/+$/, ""),
       openaiModel: omnirouteModel,
-      contextWindow: inferContextWindow(omnirouteModel),
+      contextWindow: options.config.contextWindowOverride ?? inferContextWindow(omnirouteModel),
     };
   }
 
@@ -295,7 +295,7 @@ export function resolveJaitLlmConfig(options: ResolveJaitLlmOptions): ResolvedJa
       openaiApiKey: apiKey,
       openaiBaseUrl: apiBaseUrl.replace(/\/+$/, ""),
       openaiModel: apiModel,
-      contextWindow: inferContextWindow(apiModel),
+      contextWindow: options.config.contextWindowOverride ?? inferContextWindow(apiModel),
     };
   }
 
@@ -335,6 +335,6 @@ export function resolveJaitLlmConfig(options: ResolveJaitLlmOptions): ResolvedJa
         ? "https://openrouter.ai/api/v1"
         : configuredBaseUrl,
     openaiModel: effectiveModel,
-    contextWindow: inferContextWindow(effectiveModel),
+    contextWindow: options.config.contextWindowOverride ?? inferContextWindow(effectiveModel),
   };
 }

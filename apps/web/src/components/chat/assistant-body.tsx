@@ -45,6 +45,7 @@ function ThinkingDots() {
 }
 
 export interface AssistantBodyProps {
+  sessionId?: string | null
   /** Ordered interleaving of text, thinking, and tool-group segments. */
   segments: MessageSegment[]
   toolCalls?: ToolCallInfo[]
@@ -97,6 +98,7 @@ export function SystemNoticeLine({ content }: { content: string }) {
 }
 
 export function AssistantBody({
+  sessionId,
   segments,
   toolCalls,
   isStreaming = false,
@@ -158,6 +160,7 @@ export function AssistantBody({
         } else if (seg.type === 'thinking') {
           node = seg.content.trim() ? (
             <Reasoning
+              sessionId={sessionId}
               key={`th-${i}`}
               content={seg.content}
               isStreaming={!!isStreaming && i === segments.length - 1}
@@ -221,6 +224,7 @@ export function AssistantBody({
               className="max-w-full bg-card/78"
             >
               <AssistantMarkdown
+                sessionId={sessionId}
                 content={seg.content}
                 compact={compact}
                 isStreaming={!!isStreaming && i === segments.length - 1}

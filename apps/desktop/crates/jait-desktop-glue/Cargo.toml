@@ -7,6 +7,7 @@ edition.workspace = true
 jait-desktop-core = { path = "../jait-desktop-core" }
 serde.workspace = true
 serde_json.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
 uuid.workspace = true
 dirs.workspace = true
 parking_lot.workspace = true

@@ -1,3 +1,4 @@
+import { scrollBehavior } from '@/lib/motion'
 import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, CheckCircle2, Loader2, Monitor, Save, Smartphone, Trash2 } from 'lucide-react'
 import { Card } from '@/components/ui/card'
@@ -38,7 +39,7 @@ export function NodesPermissionsTab({ token, focusNodeId }: { token: string | nu
   useEffect(() => {
     if (!focusNodeId || !nodes.some((node) => node.id === focusNodeId) || scrolledToNode.current === focusNodeId) return
     const timer = window.setTimeout(() => {
-      document.getElementById(`node-permissions-${focusNodeId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      document.getElementById(`node-permissions-${focusNodeId}`)?.scrollIntoView({ behavior: scrollBehavior(), block: 'center' })
       scrolledToNode.current = focusNodeId
     }, 300)
     return () => window.clearTimeout(timer)

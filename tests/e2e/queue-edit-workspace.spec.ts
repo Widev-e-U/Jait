@@ -114,3 +114,65 @@ test('the workspace message rail jumps to prompts, notices, and errors in virtua
   await rail.getByRole('button', { name: 'Message 2: Summarize what happened' }).press('Enter')
   await expect(transcript.getByText('Summarize what happened', { exact: true })).toBeInViewport({ ratio: 1 })
 })
+
+test('the message rail opens unloaded prompts and fills the transcript while scrolling down', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 850 })
+  const prompts = new Map([
+    [0, 'Review the deployment logs'],
+    [18, 'Check the database migration'],
+    [50, 'Identify the slowest requests'],
+    [75, 'Compare with the previous release'],
+    [100, 'Verify the rollback plan'],
+    [120, 'Summarize the deployment'],
+  ])
+  const messages = Array.from({ length: 122 }, (_, index) => ({
+    id: `sample-chat-${index}`,
+    role: prompts.has(index) ? 'user' : 'assistant',
+    content: prompts.get(index) ?? (index === 121
+      ? 'The deployment completed successfully.'
+      : `Deployment observation ${index}`),
+  }))
+  const pageStarts: number[] = []
+  await page.route(/\/api\/sessions\/sample-chat\/messages\?/, async route => {
+    const params = new URL(route.request().url()).searchParams
+    if (params.get('view') === 'prompt-index') {
+      await route.fulfill({ json: { prompts: [...prompts].map(([index, preview]) => ({ id: messages[index].id, index, preview })) } })
+      return
+    }
+    const start = Number(params.get('start'))
+    const end = Math.min(start + Number(params.get('limit')), messages.length)
+    pageStarts.push(start)
+    await route.fulfill({ json: { start, end, total: messages.length, messages: messages.slice(start, end) } })
+  })
+
+  await page.goto('/src/e2e-fixtures/queue-edit-workspace.html?paged-history')
+  const rail = page.getByRole('navigation', { name: 'Chat message navigation' })
+  const transcript = page.locator('[data-conversation-scroll]')
+  const firstLine = rail.getByRole('button', { name: 'Message 1: Review the deployment logs' })
+  const firstPrompt = transcript.getByText('Review the deployment logs', { exact: true })
+  await expect(rail.getByRole('button')).toHaveCount(prompts.size)
+  await expect(firstPrompt).toHaveCount(0)
+  expect(pageStarts).toEqual([])
+  await firstLine.click()
+  await expect(firstPrompt).toBeInViewport({ ratio: 1 })
+  expect(pageStarts).toEqual([0])
+  await rail.getByRole('button', { name: 'Message 3: Identify the slowest requests' }).hover()
+  await expect(page.getByRole('tooltip')).toHaveText('Identify the slowest requests')
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-rail-unloaded-history.png') })
+
+  const scrollDown = () => transcript.evaluate(element => { element.scrollTop = element.scrollHeight })
+  for (const start of [40, 80]) {
+    await scrollDown()
+    await expect.poll(() => pageStarts.includes(start)).toBe(true)
+    // The following page must have grown the scroll range while preserving the old position.
+    await expect.poll(() => transcript.evaluate(element => element.scrollHeight - element.scrollTop - element.clientHeight)).toBeGreaterThan(200)
+  }
+  await scrollDown()
+  await expect.poll(() => pageStarts).toEqual([0, 40, 80, 120])
+  await expect(rail.getByRole('button')).toHaveCount(prompts.size)
+  await scrollDown()
+  await expect(transcript.getByText('The deployment completed successfully.')).toBeInViewport()
+
+  await rail.getByRole('button', { name: 'Message 1: Review the deployment logs' }).click()
+  await expect(firstPrompt).toBeInViewport({ ratio: 1 })
+})

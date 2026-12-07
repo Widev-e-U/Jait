@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { executeInTerminal, type WorkflowCommandStop } from "./terminal-tools.js";
+import type { SurfaceRegistry } from "../surfaces/registry.js";
+import { createJaitTerminalTool, executeInTerminal, type WorkflowCommandStop } from "./terminal-tools.js";
 
 type Surface = Parameters<typeof executeInTerminal>[0];
 
@@ -142,5 +143,29 @@ describe("workflow command stop", () => {
     controller.abort();
     await expect(running).resolves.toMatchObject({ exitCode: null });
     expect(terminal.writes).toContain("\x03");
+  });
+});
+
+describe("foreground terminal tool status", () => {
+  it.each([0, 1])("reports exit code %i independently of failure-like output", async (exitCode) => {
+    const terminal = makeTerminal();
+    const terminalId = "terminal-result-test";
+    const surface = Object.assign(terminal.surface, {
+      type: "terminal",
+      state: "running",
+      touch() {},
+      write() {
+        queueMicrotask(() => {
+          terminal.emit("connection refused\n");
+          terminal.exit(exitCode);
+        });
+      },
+    });
+    const registry = { getSurface: () => surface } as unknown as SurfaceRegistry;
+    const result = await createJaitTerminalTool(registry).execute(
+      { command: "printf 'connection refused\\n'", terminalId },
+      { sessionId: "terminal-result-test", actionId: `exit-${exitCode}`, requestedBy: "user", projectRoot: process.cwd() },
+    );
+    expect(result).toMatchObject({ ok: exitCode === 0, data: { exitCode, output: "connection refused" } });
   });
 });

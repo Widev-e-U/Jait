@@ -1,7 +1,7 @@
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AgentRuntimeState, TeamRoom } from '@jait/shared'
-import { Check, MessagesSquare, Plus, Search, X } from 'lucide-react'
+import { ArrowLeft, Check, MessagesSquare, Plus, Search } from 'lucide-react'
 import { agentsApi } from '@/lib/agents-api'
 import { teamChatApi } from '@/lib/team-chat-api'
 import { teamMembers } from '@/lib/agent-organization'
@@ -12,27 +12,22 @@ import { AgentAvatar } from './agent-avatar'
 import { TeamAvatar } from './team-avatar'
 import { TeamRoomView } from './team-room'
 
-export function TeamChatsPanel({ isMobile = false, onHide }: { isMobile?: boolean; onHide?: () => void }) {
+export function TeamChatsPanel({ isMobile, children, onClose }: { isMobile: boolean; children: ReactNode; onClose?: () => void }) {
   const [rooms, setRooms] = useState<TeamRoom[]>([])
   const [agents, setAgents] = useState<PersonaAgentDraft[]>([])
-  const [selectedId, setSelectedId] = useUrlSearchState('agents', 'teamRoom')
-  const [mobileList, setMobileList] = useState(!selectedId)
-  useEffect(() => { setMobileList(!selectedId) }, [selectedId])
+  const [selectedId, setSelectedId] = useUrlSearchState('chat', 'teamRoom')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
   const [memberIds, setMemberIds] = useState<string[]>([])
-  const [search, setSearch] = useUrlSearchState('agents', 'teamQ')
-  const [agentSearch, setAgentSearch] = useUrlSearchState('agents', 'agentQ')
+  const [search, setSearch] = useUrlSearchState('chat', 'teamQ')
+  const [agentSearch, setAgentSearch] = useUrlSearchState('chat', 'agentQ')
   useEffect(() => { if (agentSearch) setCreating(true) }, [agentSearch])
   const [saving, setSaving] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const drafts = useRef(new Map<string, string>())
   const [runtime, setRuntime] = useState<{ roomId: string; memberStates: ReadonlyMap<string, AgentRuntimeState> } | null>(null)
-  const selectRoom = (id: string) => {
-    setSelectedId(id); setMobileList(false)
-  }
   useEffect(() => {
     let active = true
     Promise.all([teamChatApi.list(), agentsApi.listPersonaAgents()]).then(([result, profiles]) => {
@@ -47,7 +42,7 @@ export function TeamChatsPanel({ isMobile = false, onHide }: { isMobile?: boolea
     setSaving(true); setCreateError(null)
     try {
       const { room } = await teamChatApi.create({ name: name.trim(), memberIds })
-      setRooms(existing => [room, ...existing]); selectRoom(room.id); setCreating(false)
+      setRooms(existing => [room, ...existing]); setSelectedId(room.id); setCreating(false)
     } catch (error) { setCreateError(error instanceof Error ? error.message : 'Could not create team chat') }
     finally { setSaving(false) }
   }
@@ -55,14 +50,12 @@ export function TeamChatsPanel({ isMobile = false, onHide }: { isMobile?: boolea
   const selected = rooms.find(room => room.id === selectedId)
   const membersFor = (room: TeamRoom) => room.memberIds ? agents.filter(agent => room.memberIds!.includes(agent.id)) : teamMembers(room.rootAgentId, agents)
   const missingRoom = !loading && !error && !!selectedId && !selected
-  return <section aria-label="Team chats" className={isMobile
-    ? 'flex min-h-0 min-w-0 flex-1'
-    : `absolute inset-y-0 left-0 z-30 flex min-h-0 border-r bg-background shadow-2xl transition-[width] duration-200 ${selected ? 'w-[min(56rem,100%)]' : 'w-80'}`}>
-    {(isMobile ? mobileList || !selected : true) && <aside aria-label="Team chats panel" className={`flex min-h-0 shrink-0 flex-col bg-background ${isMobile ? 'w-full' : `w-80 ${selected ? 'border-r' : ''}`}`}>
+  return <section aria-label="Team chats" className={`flex min-h-0 min-w-0 flex-1 ${isMobile ? 'flex-col' : ''}`}>
+    <aside aria-label="Team chats panel" className={`flex min-h-0 shrink-0 flex-col bg-background ${isMobile ? 'max-h-[34%] w-full border-b' : 'w-80 border-r'}`}>
       <header className="flex min-h-11 items-center gap-2 border-b px-3">
-        <MessagesSquare className="h-4 w-4 text-muted-foreground" /><h1 className="flex-1 text-sm font-semibold">Team Chats</h1>
+        {onClose && <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Back to chat" onClick={onClose}><ArrowLeft className="h-4 w-4" /></Button>}
+        <MessagesSquare className="h-4 w-4 text-muted-foreground" /><h1 className="section-title flex-1">Team Chats</h1>
         <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="New team chat" onClick={openCreate}><Plus className="h-4 w-4" /></Button>
-        {onHide && <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Hide team chats panel" onClick={onHide}><X className="h-4 w-4" /></Button>}
       </header>
       <label className="relative m-3"><Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" /><input aria-label="Search team chats" placeholder="Search team chats" value={search} onChange={event => setSearch(event.target.value)} className="h-9 w-full rounded-md border bg-background pl-8 pr-2 text-sm" /></label>
       <nav aria-label="Team chat list" className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-3">
@@ -70,14 +63,15 @@ export function TeamChatsPanel({ isMobile = false, onHide }: { isMobile?: boolea
         {missingRoom && <p role="status" className="px-2 text-sm text-muted-foreground">This team room is unavailable.</p>}
         {error && <p role="alert" className="px-2 text-sm text-destructive">{error}</p>}
         {!loading && !error && !rooms.length && <p className="px-2 text-sm text-muted-foreground">Create a team chat and choose its agents.</p>}
-        {rooms.filter(room => room.name.toLowerCase().includes(search.toLowerCase())).map(room => <button key={room.id} type="button" aria-current={selectedId === room.id ? 'page' : undefined} onClick={() => selectRoom(room.id)} className={`flex w-full items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-accent ${selectedId === room.id ? 'bg-accent' : ''}`}>
+        {rooms.filter(room => room.name.toLowerCase().includes(search.toLowerCase())).map(room => <button key={room.id} type="button" aria-current={selectedId === room.id ? 'page' : undefined} onClick={() => setSelectedId(room.id)} className={`flex w-full items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-accent ${selectedId === room.id ? 'bg-accent' : ''}`}>
           <TeamAvatar members={membersFor(room)} memberStates={runtime?.roomId === room.id ? runtime.memberStates : undefined} size={32} />
           <span className="min-w-0"><span className="block truncate text-sm font-medium">{room.name}</span><span className="block truncate text-xs text-muted-foreground">{membersFor(room).map(agent => agent.name).join(', ') || 'No members'}</span></span>
         </button>)}
       </nav>
-    </aside>}
-    {(!isMobile || !mobileList) && selected && <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <TeamRoomView key={selected.id} roomId={selected.id} initialIdentity={{ id: selected.id, name: selected.name, members: membersFor(selected) }} onBack={() => setMobileList(true)} backLabel="Back to team chats" showBack={isMobile} initialInput={drafts.current.get(selected.id) ?? ''} onInputChange={text => drafts.current.set(selected.id, text)} onRuntimeChange={setRuntime} />
+    </aside>
+    <div hidden={!!selected} className={selected ? 'hidden' : 'flex min-h-0 min-w-0 flex-1 flex-col'}>{children}</div>
+    {selected && <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <TeamRoomView key={selected.id} roomId={selected.id} initialIdentity={{ id: selected.id, name: selected.name, members: membersFor(selected) }} onBack={() => setSelectedId('')} backLabel="Back to team chats" initialInput={drafts.current.get(selected.id) ?? ''} onInputChange={text => drafts.current.set(selected.id, text)} onRuntimeChange={setRuntime} />
     </div>}
     <Dialog open={creating} onOpenChange={open => { if (!saving) setCreating(open) }}>
       <DialogContent className="max-w-lg">

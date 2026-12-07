@@ -70,8 +70,8 @@ export function MobileNavDrawer({
     <>
       {/* Backdrop */}
       <div
-        className={`fixed inset-0 z-[60] bg-black/40 backdrop-blur-[1px] transition-opacity duration-300 ${
-          open ? 'opacity-100' : 'pointer-events-none opacity-0'
+        className={`fixed inset-0 z-[60] bg-black/40 backdrop-blur-[1px] transition-opacity ${
+          open ? 'opacity-100 duration-overlay' : 'pointer-events-none opacity-0 duration-exit'
         }`}
         onClick={onClose}
         aria-hidden="true"
@@ -79,8 +79,8 @@ export function MobileNavDrawer({
 
       {/* Drawer */}
       <aside
-        className={`fixed right-0 top-0 z-[61] flex h-[100dvh] w-[min(20rem,88vw)] flex-col border-l bg-background shadow-2xl transition-transform duration-300 ease-out safe-top safe-bottom ${
-          open ? 'translate-x-0' : 'translate-x-full'
+        className={`fixed right-0 top-0 z-[61] flex h-[100dvh] w-[min(20rem,88vw)] flex-col border-l bg-background shadow-2xl transition-transform safe-top safe-bottom ${
+          open ? 'translate-x-0 duration-overlay' : 'translate-x-full duration-exit'
         }`}
         inert={!open}
         role="dialog"
@@ -90,8 +90,8 @@ export function MobileNavDrawer({
         {/* Header */}
         <div className="flex h-12 shrink-0 items-center justify-between border-b px-3">
           <span className="text-sm font-semibold">Menu</span>
-          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onClose} aria-label="Close menu">
-            <X className="h-4 w-4" />
+          <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close menu">
+            <X className="size-icon-md" />
           </Button>
         </div>
 
@@ -122,7 +122,7 @@ export function MobileNavDrawer({
           </nav>
 
           {contextualItems && (
-            <nav aria-label="Thread tools" className="shrink-0 space-y-0.5 border-b p-2">
+            <nav aria-label={currentView === 'threads' ? 'Thread tools' : 'Chat tools'} className="shrink-0 space-y-0.5 border-b p-2">
               {contextualItems.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
                 <Button
                   key={id}

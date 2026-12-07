@@ -8,6 +8,8 @@ const projectIds = (page: Page) => page.locator('[data-dnd-key^="project:"]').ev
   rows => rows.map(row => row.getAttribute('data-dnd-key')!.slice('project:'.length)),
 )
 const projectRow = (page: Page, id: string) => page.locator(`[data-dnd-key="project:${id}"]`)
+const openProject = (page: Page, title = 'Project 1') => page.getByRole('button', { name: `Open ${title}`, exact: true })
+const backToProjects = (page: Page) => page.getByRole('button', { name: 'Back to projects' })
 
 async function openSidebar(page: Page, { order, touch = false }: { order?: string[]; touch?: boolean } = {}) {
   await page.setViewportSize({ width: 800, height: 1000 })
@@ -75,49 +77,83 @@ test('a project newer than the arranged ones still appears on top', async ({ pag
   await expect.poll(() => projectIds(page)).toEqual(['project-new', 'project-3', 'project-1', 'project-2', 'project-4'])
 })
 
-test('project header actions collapse and expand projects with search-bar alignment', async ({ page }) => {
-  await openSidebar(page)
-  const sidebar = page.getByRole('complementary', { name: 'Projects and chats' })
-  const header = sidebar.locator('[data-dnd-key="zone:root"]')
-  const search = sidebar.getByRole('searchbox').locator('..')
-  const collapse = header.getByRole('button', { name: 'Collapse all', exact: true })
-  const expand = header.getByRole('button', { name: 'Expand all', exact: true })
-  const project = projectRow(page, 'project-1')
-  const chat = sidebar.locator('[data-dnd-key="session:Project chat-1"]')
-  const personalChat = sidebar.locator('[data-dnd-key="session:Personal chat-1"]')
-
-  await expect(chat).toBeVisible()
-  await collapse.click()
-  await expect(project).toBeVisible()
-  await expect(chat).toHaveCount(0)
-  await expect(personalChat).toBeVisible()
-  const projectToggle = project.getByRole('button', { name: 'Expand project', exact: true })
-  const projectBox = (await project.boundingBox())!
-  const toggleBox = (await projectToggle.boundingBox())!
-  const gripBox = (await project.locator('.lucide-grip-vertical').boundingBox())!
-  const rowCenter = projectBox.y + projectBox.height / 2
-  for (const box of [toggleBox, gripBox]) {
-    expect(Math.abs(box.y + box.height / 2 - rowCenter)).toBeLessThan(0.5)
-  }
-  expect(toggleBox.x - (gripBox.x + gripBox.width)).toBeLessThanOrEqual(7)
-  await projectToggle.click()
-  await expect(chat).toBeVisible()
-  await collapse.click()
+test('project folders collapse and expand from the list header', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 1000 })
+  await page.goto('/src/e2e-fixtures/index.html?folders=1')
+  await loadSidebar(page)
+  const header = page.locator('[data-dnd-key="zone:root"]')
+  const parent = projectRow(page, 'project-1')
+  const child = projectRow(page, 'project-2')
+  await expect(child).toBeVisible()
+  await header.getByRole('button', { name: 'Collapse all', exact: true }).click()
+  await expect(parent).toBeVisible()
+  await expect(child).toHaveCount(0)
   await page.reload()
   await loadSidebar(page)
-  await expect(project).toBeVisible()
-  await expect(chat).toHaveCount(0)
-  await expand.click()
-  await expect(chat).toBeVisible()
+  await expect(parent.getByRole('button', { name: 'Expand folder' })).toBeVisible()
+  await expect(child).toHaveCount(0)
+  await header.getByRole('button', { name: 'Expand all', exact: true }).click()
+  await expect(child).toBeVisible()
+  await openProject(page, 'Project 2').click()
+  await expect(page.getByRole('heading', { name: 'Project 2' })).toBeVisible()
+  await expect(page.getByText('No chats yet.')).toBeVisible()
+})
 
-  const headerBox = (await header.boundingBox())!
-  expect(headerBox.height).toBe((await search.boundingBox())!.height)
-  for (const button of await header.getByRole('button').all()) {
-    const box = (await button.boundingBox())!
-    expect(Math.abs(box.y + box.height / 2 - (headerBox.y + headerBox.height / 2))).toBeLessThanOrEqual(1)
-  }
-  await page.mouse.move(400, 100)
-  await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/projects-header.png') })
+test('opens the selected project and loads older chats on scroll', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 500 })
+  await page.goto('/src/e2e-fixtures/index.html?status=1')
+  await page.evaluate(() => document.documentElement.classList.add('dark'))
+  await loadSidebar(page)
+  const sidebar = page.getByRole('complementary', { name: 'Projects and chats' })
+  const project = projectRow(page, 'project-1')
+  const chats = sidebar.locator('[data-dnd-key^="session:Project chat"], [data-dnd-key^="session:earlier-"]')
+  await expect(project.getByLabel('Running chats: 1')).toBeVisible()
+  await expect(project.getByLabel('Error chats: 1')).toBeVisible()
+  await expect(project.getByLabel('Finished chats: 43')).toBeVisible()
+  await expect(project.getByLabel('Running chats: 1').locator('svg')).toHaveCSS('animation-name', 'spin')
+  await expect(chats).toHaveCount(0)
+  await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/project-list.png'), animations: 'disabled' })
+
+  await openProject(page, 'Jait').focus()
+  await page.keyboard.press('Enter')
+  await expect(backToProjects(page)).toBeFocused()
+  await expect(sidebar.getByRole('heading', { name: 'Jait' })).toBeVisible()
+  await expect(sidebar.getByText('/home/jakob/jait', { exact: true })).toBeVisible()
+  await expect(sidebar.getByText('Local-first agent workspace')).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: 'New chat in Jait' })).toBeVisible()
+  await expect(projectRow(page, 'project-2')).toHaveCount(0)
+  await expect(sidebar.getByText('Personal chat 1', { exact: true })).toHaveCount(0)
+  await expect(chats).toHaveCount(20)
+  await expect(chats.filter({ hasText: 'Review chat sidebar navigation' })).toHaveAttribute('draggable', 'true')
+  await expect(chats.filter({ hasText: 'Reconnect after an interrupted stream' }).getByLabel('Last reply failed')).toBeVisible()
+  await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/project-chats.png'), animations: 'disabled' })
+
+  const search = sidebar.getByRole('searchbox', { name: 'Search project chats' })
+  await search.fill('release notes')
+  await expect(chats).toHaveCount(1)
+  await expect(chats.first()).toContainText('Prepare release notes')
+  await search.clear()
+  await expect(chats).toHaveCount(20)
+
+  const chatHistory = sidebar.getByRole('region', { name: 'Project chats' })
+  await chatHistory.hover()
+  await page.mouse.wheel(0, 100)
+  await expect.poll(() => chatHistory.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+  await expect(chats).toHaveCount(20)
+  await page.mouse.wheel(0, 3000)
+  await expect(chats).toHaveCount(40)
+  await expect(chats.nth(19)).toHaveAttribute('data-dnd-key', 'session:earlier-16')
+  await expect(chats.nth(20)).toHaveAttribute('data-dnd-key', 'session:earlier-17')
+  await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/project-chat-history.png'), animations: 'disabled' })
+  await page.mouse.wheel(0, 3000)
+  await expect(chats).toHaveCount(45)
+  await expect(chats.last()).toContainText('Prepare release notes')
+  await expect(sidebar.getByRole('button', { name: 'Show older' })).toHaveCount(0)
+  await backToProjects(page).click()
+  await expect(openProject(page, 'Jait')).toBeFocused()
+  await expect(projectRow(page, 'project-2')).toBeVisible()
+  await expect(sidebar.getByRole('searchbox')).toHaveValue('')
+  await expect(chats).toHaveCount(0)
 })
 
 for (const touch of [false, true]) {
@@ -143,34 +179,30 @@ for (const touch of [false, true]) {
     }
 
     await expect.poll(() => projectIds(page)).toEqual(['project-1', 'project-2', 'project-3', 'project-4', 'project-5'])
-    await expect.poll(() => chatIds('Project chat')).toEqual(['Project chat-1', 'Project chat-2', 'Project chat-3'])
     await expect.poll(() => chatIds('Personal chat')).toEqual(['Personal chat-1', 'Personal chat-2', 'Personal chat-3'])
-
     await drag(projectRow(page, 'project-2'), projectRow(page, 'project-1'), 'Project 2', false)
-    await drag(chatRow('Project chat-1'), chatRow('Project chat-3'), 'Project chat 1', true)
     await drag(chatRow('Personal chat-3'), chatRow('Personal chat-1'), 'Personal chat 3', false)
+    await openProject(page).click()
+    await expect.poll(() => chatIds('Project chat')).toEqual(['Project chat-1', 'Project chat-2', 'Project chat-3'])
+    await drag(chatRow('Project chat-1'), chatRow('Project chat-3'), 'Project chat 1', true)
+    await expect.poll(() => chatIds('Project chat')).toEqual(['Project chat-2', 'Project chat-3', 'Project chat-1'])
 
-    const expectManualOrder = async () => {
-      await expect.poll(() => projectIds(page)).toEqual(['project-2', 'project-1', 'project-3', 'project-4', 'project-5'])
-      await expect.poll(() => chatIds('Project chat')).toEqual(['Project chat-2', 'Project chat-3', 'Project chat-1'])
-      await expect.poll(() => chatIds('Personal chat')).toEqual(['Personal chat-3', 'Personal chat-1', 'Personal chat-2'])
-    }
-    await expectManualOrder()
     await page.reload()
     await loadSidebar(page)
-    await expectManualOrder()
+    await expect.poll(() => projectIds(page)).toEqual(['project-2', 'project-1', 'project-3', 'project-4', 'project-5'])
+    await expect.poll(() => chatIds('Personal chat')).toEqual(['Personal chat-3', 'Personal chat-1', 'Personal chat-2'])
+    await openProject(page).click()
+    await expect.poll(() => chatIds('Project chat')).toEqual(['Project chat-2', 'Project chat-3', 'Project chat-1'])
   })
 }
 
 test.describe('mobile status filters', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
 
-  test('center each icon and reveal unread chats in collapsed projects', async ({ page }) => {
-    await openSidebar(page, { touch: true })
-    await page.setViewportSize({ width: 390, height: 844 })
-    const project = projectRow(page, 'project-1')
+  test('centers each status icon and filters within an open project', async ({ page }) => {
+    await page.goto('/src/e2e-fixtures/index.html?touch=1&unread=1')
+    await loadSidebar(page)
     const chat = page.locator('[data-dnd-key="session:Project chat-1"]')
-    await project.getByRole('button', { name: 'Collapse project', exact: true }).click()
     await expect(chat).toHaveCount(0)
 
     const filters = page.getByRole('group', { name: 'Filter chats by status' })
@@ -183,12 +215,61 @@ test.describe('mobile status filters', () => {
     }
 
     await filters.getByRole('button', { name: 'Unread', exact: true }).click()
+    await openProject(page).tap()
     await expect(chat).toBeVisible()
-    await filters.getByRole('button', { name: 'All chats' }).click()
+    await filters.getByRole('button', { name: 'Running', exact: true }).tap()
     await expect(chat).toHaveCount(0)
+    await expect(page.getByText('No matching chats.')).toBeVisible()
+    await filters.getByRole('button', { name: 'All chats' }).tap()
+    await expect(chat).toBeVisible()
   })
 })
 
+
+test('moves an older chat to the top when it finishes and down after reading and leaving', async ({ page }) => {
+  test.slow()
+  await page.setViewportSize({ width: 800, height: 600 })
+  await page.goto('/src/e2e-fixtures/index.html?runningFirst=1')
+  await loadSidebar(page)
+  const sidebar = page.getByRole('complementary', { name: 'Projects and chats' })
+  const chats = (scope: string) => sidebar.locator(`[data-dnd-key^="session:${scope} chat-"]`)
+  const beforeFinishing = [/Verify the chat sidebar/, /Run the browser checks/, /Review the latest reply/]
+  const afterFinishing = [/Run the browser checks/, /Verify the chat sidebar/, /Review the latest reply/]
+  const afterReading = [/Verify the chat sidebar/, /Review the latest reply/, /Run the browser checks/]
+  const personalChats = chats('Personal')
+  await expect(personalChats).toHaveText(beforeFinishing)
+  await openProject(page, 'Jait').click()
+  const projectChats = chats('Project')
+  await expect(projectChats).toHaveText(beforeFinishing)
+  await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-before-finishing.png'), animations: 'disabled' })
+
+  await page.getByRole('button', { name: 'Finish older run' }).click()
+  await expect(projectChats).toHaveText(afterFinishing)
+  const finishedProjectChat = projectChats.getByText('Run the browser checks')
+  await expect(finishedProjectChat).toHaveClass(/font-bold/)
+  await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-finished-unread.png'), animations: 'disabled' })
+
+  await finishedProjectChat.click()
+  await page.getByRole('button', { name: 'View latest reply' }).click()
+  await expect(finishedProjectChat).toHaveClass(/font-normal/)
+  await expect(projectChats).toHaveText(afterFinishing)
+  await projectChats.getByText('Verify the chat sidebar').click()
+  await expect(projectChats).toHaveText(afterReading)
+  await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-finished-read.png'), animations: 'disabled' })
+
+  await backToProjects(page).click()
+  await expect(personalChats).toHaveText(afterFinishing)
+  const finishedPersonalChat = personalChats.getByText('Run the browser checks')
+  await finishedPersonalChat.click()
+  await personalChats.getByText('Review the latest reply').click()
+  await expect(personalChats).toHaveText(afterFinishing)
+  await finishedPersonalChat.click()
+  await page.getByRole('button', { name: 'View latest reply' }).click()
+  await expect(finishedPersonalChat).toHaveClass(/font-normal/)
+  await expect(personalChats).toHaveText(afterFinishing)
+  await personalChats.getByText('Review the latest reply').click()
+  await expect(personalChats).toHaveText(afterReading)
+})
 
 test('forks appear below their parent in project and personal chats', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 760 })
@@ -214,9 +295,10 @@ test('forks appear below their parent in project and personal chats', async ({ p
     expect(arrowBounds.x + arrowBounds.width / 2).toBeCloseTo(gripBounds.x + gripBounds.width / 2)
     expect(arrowBounds.x + arrowBounds.width).toBeLessThanOrEqual(childBounds.x + 0.5)
   }
+  await expectChild('Personal chat-3', 'manual-fork')
+  await openProject(page).click()
   await expectChild('Project chat-3', 'terminal-fork')
   await expectChild('terminal-fork', 'watcher-fork')
-  await expectChild('Personal chat-3', 'manual-fork')
 
   const gripToLabel = async (row: Locator, label: string) => {
     const grip = (await row.locator('.lucide-grip-vertical').boundingBox())!
@@ -236,15 +318,11 @@ test('forks appear below their parent in project and personal chats', async ({ p
       iconToLabel: text.x - (icon.x + icon.width),
     }
   }
-  const project = projectRow(page, 'project-1')
-  const projectSpacing = await gripToLabel(project, 'Project 1')
-  const projectGaps = await leadingGaps(project, 'Project 1', false)
-  expect(projectGaps.gripToIcon).toBeCloseTo(projectGaps.iconToLabel, 0)
+  const projectSpacing = await gripToLabel(chatRow('Project chat-3'), 'Rust migration')
   for (const [id, label, hasArrow] of [
     ['Project chat-3', 'Rust migration', false],
     ['terminal-fork', 'Background terminal · Rust migration', true],
     ['watcher-fork', 'Build review', true],
-    ['manual-fork', 'Fork · Release notes', true],
   ] as const) {
     expect(await gripToLabel(chatRow(id), label)).toBeCloseTo(projectSpacing)
     const gaps = await leadingGaps(chatRow(id), label, hasArrow)
@@ -255,13 +333,14 @@ test('forks appear below their parent in project and personal chats', async ({ p
     }
   }
 
+  await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/session-sidebar-subchats.png') })
+  await backToProjects(page).click()
   await chatRow('manual-fork').click()
   await expect(chatRow('manual-fork')).toHaveClass(/bg-secondary/)
-  await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/session-sidebar-subchats.png') })
 })
 
 
-test('collapses nested subchats locally and with the sidebar controls', async ({ page }) => {
+test('preserves nested subchat collapse state when navigating and reloading', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 1000 })
   await page.goto('/src/e2e-fixtures/index.html?forks=1')
   await loadSidebar(page)
@@ -270,37 +349,30 @@ test('collapses nested subchats locally and with the sidebar controls', async ({
   const projectParent = chatRow('Project chat-3')
   const watcher = chatRow('terminal-fork')
   const grandchild = chatRow('watcher-fork')
-  const personalParent = chatRow('Personal chat-3')
-  const personalChild = chatRow('manual-fork')
   const collapse = (row: Locator) => row.getByRole('button', { name: 'Collapse subchats' })
   const expand = (row: Locator) => row.getByRole('button', { name: 'Expand subchats' })
 
+  await openProject(page).click()
   await expect(grandchild).toBeVisible()
   await collapse(watcher).click()
   await expect(grandchild).toHaveCount(0)
   await collapse(projectParent).click()
   await expect(watcher).toHaveCount(0)
-  await expect(personalChild).toBeVisible()
   await expect(projectParent).not.toHaveClass(/bg-secondary/)
   await page.reload()
   await loadSidebar(page)
+  await openProject(page).click()
   await expect(expand(projectParent)).toHaveAttribute('aria-expanded', 'false')
   await expand(projectParent).click()
   await expect(expand(watcher)).toBeVisible()
   await expect(grandchild).toHaveCount(0)
 
-  await sidebar.getByRole('button', { name: 'Collapse all', exact: true }).click()
-  await expect(expand(personalParent)).toBeVisible()
-  await expect(personalChild).toHaveCount(0)
-  await projectRow(page, 'project-1').getByRole('button', { name: 'Expand project' }).click()
-  await expect(expand(projectParent)).toBeVisible()
-  await expect(watcher).toHaveCount(0)
   await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/session-sidebar-collapsed-subchats.png') })
-
-  await sidebar.getByRole('button', { name: 'Expand all', exact: true }).click()
-  await expect(collapse(projectParent)).toHaveAttribute('aria-expanded', 'true')
+  await backToProjects(page).click()
+  await expect(chatRow('manual-fork')).toBeVisible()
+  await openProject(page).click()
+  await expand(watcher).click()
   await expect(grandchild).toBeVisible()
-  await expect(personalChild).toBeVisible()
 })
 
 
@@ -311,7 +383,7 @@ test('the mobile sidebar applies live events and catches up after being hidden',
   await page.goto('/src/e2e-fixtures/index.html?touch=1&live=1')
   await loadSidebar(page)
   await expect.poll(() => sockets.length).toBe(1)
-  await expect(projectRow(page, 'project-1')).toBeVisible()
+  await openProject(page).click()
 
   const liveChat = await page.evaluate(async () => {
     const fixture = await import('/src/e2e-fixtures/session-selector-show-more.tsx')
@@ -325,7 +397,9 @@ test('the mobile sidebar applies live events and catches up after being hidden',
     return fixture.touchGatewayProject('project-2', '2026-07-01T08:00:00.000Z')
   })
   sockets[0].send(JSON.stringify({ type: 'project.activity', payload: projectActivity }))
+  await backToProjects(page).click()
   await expect.poll(async () => (await projectIds(page))[0]).toBe('project-2')
+  await openProject(page).click()
 
   await page.evaluate(async () => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: true })
@@ -355,7 +429,6 @@ test('the mobile sidebar applies live events and catches up after being hidden',
   })
   await expect(page.getByText('Build review recovered on resume')).toBeVisible()
   await expect(page.getByText('Release notes finalized')).toBeVisible()
-  await expect.poll(async () => (await projectIds(page))[0]).toBe('project-2')
   await page.getByRole('complementary', { name: 'Projects and chats' }).screenshot({
     path: path.resolve(__dirname, '../../.jait/shots/sidebar-live-sync.png'),
   })

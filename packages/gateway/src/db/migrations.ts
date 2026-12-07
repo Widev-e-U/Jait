@@ -1853,4 +1853,37 @@ export const migrations: Migration[] = [
       db.exec("ALTER TABLE user_settings ADD COLUMN default_chat_runtime_mode TEXT NOT NULL DEFAULT 'supervised'");
     },
   },
+  {
+    id: 88, name: "repo_todo_work",
+    run(db) {
+      db.exec(`CREATE TABLE IF NOT EXISTS repo_todo_work (
+        todo_id TEXT PRIMARY KEY REFERENCES automation_repo_proposals(id) ON DELETE CASCADE,
+        assignee_id TEXT NOT NULL,
+        attempt_id TEXT,
+        lease_expires_at TEXT,
+        thread_id TEXT,
+        review_state TEXT CHECK (review_state IN ('pending', 'changes_requested', 'approved')),
+        revision INTEGER NOT NULL CHECK (revision > 0)
+      )`);
+    },
+  },
+  {
+    id: 89, name: "project_skill_proposals",
+    run(db) {
+      db.exec(`CREATE TABLE IF NOT EXISTS project_skill_proposals (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        project_root TEXT NOT NULL,
+        skill_id TEXT NOT NULL,
+        source_session_id TEXT NOT NULL,
+        base_digest TEXT NOT NULL,
+        before_content TEXT NOT NULL,
+        after_content TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('pending', 'applying', 'applied', 'rejected')),
+        created_at TEXT NOT NULL,
+        resolved_at TEXT
+      )`);
+      db.exec("CREATE INDEX IF NOT EXISTS idx_project_skill_proposals ON project_skill_proposals(project_id, status, id DESC)");
+    },
+  },
 ];

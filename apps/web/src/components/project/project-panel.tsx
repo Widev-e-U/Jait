@@ -1,3 +1,4 @@
+import { scrollBehavior } from '@/lib/motion'
 import { projectLanguageForPath as inferLanguage } from './project-language'
 import { useGitChangeCounts, refreshGitChangeCounts } from '@/lib/git-service'
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef, forwardRef, useImperativeHandle, memo, type Dispatch, type ReactNode, type SetStateAction } from 'react'
@@ -1824,13 +1825,13 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
 
   useEffect(() => {
     if (previewSideTab === 'logs') {
-      previewLogsEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+      previewLogsEndRef.current?.scrollIntoView({ behavior: scrollBehavior() })
     }
   }, [previewSideTab, managedPreviewSession?.logs.length])
 
   useEffect(() => {
     if (previewSideTab === 'console') {
-      previewConsoleEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+      previewConsoleEndRef.current?.scrollIntoView({ behavior: scrollBehavior() })
     }
   }, [previewSideTab, previewConsoleEvents.length])
 
@@ -2198,7 +2199,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
       // File is at root level — no dirs to expand, just scroll
       requestAnimationFrame(() => {
         const el = document.querySelector<HTMLElement>(`[data-tree-path="${CSS.escape(activeNativePath)}"]`)
-        el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+        el?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() })
       })
       return
     }
@@ -2241,7 +2242,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
       // Scroll after the DOM updates with the expanded tree
       requestAnimationFrame(() => {
         const el = document.querySelector<HTMLElement>(`[data-tree-path="${CSS.escape(activeNativePath)}"]`)
-        el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+        el?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() })
       })
     })()
 

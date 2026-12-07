@@ -106,7 +106,7 @@ export function TodoList({ items: rawItems, className, onClear, merged }: TodoLi
           <span className="min-w-0 truncate text-xs font-medium text-foreground">{headerLabel}</span>
           <div className="flex-1 h-1.5 rounded-full bg-muted overflow-hidden">
             <div
-              className={cn('h-full rounded-full transition-all duration-300', progressBarClassName)}
+              className={cn('h-full rounded-full transition-[width,background-color] duration-overlay', progressBarClassName)}
               style={{ width: `${pct}%` }}
             />
           </div>

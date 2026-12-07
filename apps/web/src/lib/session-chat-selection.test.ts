@@ -51,6 +51,8 @@ describe('session chat selection', () => {
 
     expect(selection).not.toBeNull()
     expect(formatSessionChatSelectionLabel(selection!)).toBe('Antigravity · Gemini 4 Neon · Medium effort')
+    expect(formatSessionChatSelectionLabel(selection!, 'Google Antigravity: Privat'))
+      .toBe('Google Antigravity: Privat · Gemini 4 Neon · Medium effort')
 
     const markup = renderToStaticMarkup(createElement(SessionChatIcon, { metadata }))
     expect(markup).toContain('<title>Antigravity</title>')

@@ -30,6 +30,8 @@ Use a temporary 6 GiB high / 8 GiB max terminal memory budget for two-worker UI 
 
 ## Code and pull requests
 
+Follow the [Jait UI standard](docs/ui-standard.md) for frontend changes.
+
 - Use strict TypeScript with ES modules, two-space indentation, and the package's existing quote style.
 - Use kebab-case for modules, PascalCase for React component files and exports, and descriptive names. Reuse shared contracts from `packages/shared`.
 - Use the [shared shadcn/Radix tooltip](apps/web/src/components/ui/tooltip.tsx) for web tooltips. Keep accessible names, image alt text, and iframe titles for their accessibility roles. Use the tooltip component for hover text in place of native `title` tooltips or image `alt` text.

@@ -1538,12 +1538,14 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 return Err("Session project root is invalid".into());
             }
             let disabled_tools = self.disabled_tools(&user_id).await?;
-            let (_, mut executor) = super::chat_tools::project_tools_with_policy(
+            let (_, mut executor) = super::chat_tools::project_tools_with_terminals(
                 &user_id,
                 &session_id,
                 self.consent.clone(),
                 None,
                 disabled_tools,
+                None,
+                Some(self.auth.worker()),
             )?;
             super::chat_tools::enforce_session_authority(
                 &mut executor,

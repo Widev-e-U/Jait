@@ -4,6 +4,7 @@ import {
   type ValueAnimationTransition,
   animate,
   useMotionValue,
+  useReducedMotion,
 } from 'motion/react';
 
 /**
@@ -41,7 +42,8 @@ export interface UseAgentAudioVisualizerWaveArgs {
 export function useAgentAudioVisualizerWave({
   state,
 }: UseAgentAudioVisualizerWaveArgs) {
-  const speed = useMotionValue(DEFAULT_SPEED);
+  const reducedMotion = useReducedMotion();
+  const speed = useMotionValue(reducedMotion ? 0 : DEFAULT_SPEED);
   const amplitude = useMotionValue(DEFAULT_AMPLITUDE);
   const frequency = useMotionValue(DEFAULT_FREQUENCY);
   const opacity = useMotionValue(1.0);
@@ -63,6 +65,14 @@ export function useAgentAudioVisualizerWave({
 
   useEffect(() => {
     cancelAll();
+    if (reducedMotion) {
+      speed.set(0);
+      amplitude.set(canonical === 'disconnected' ? 0 : DEFAULT_AMPLITUDE);
+      frequency.set(DEFAULT_FREQUENCY);
+      opacity.set(1);
+      return;
+    }
+
     const ctrls: AnimationPlaybackControls[] = [];
 
     switch (canonical) {
@@ -117,7 +127,7 @@ export function useAgentAudioVisualizerWave({
 
     ctrlsRef.current = ctrls;
     return cancelAll;
-  }, [canonical, speed, amplitude, frequency, opacity]);
+  }, [canonical, reducedMotion, speed, amplitude, frequency, opacity]);
 
   return { speed, amplitude, frequency, opacity };
 }

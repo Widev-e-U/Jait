@@ -273,7 +273,7 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
       <div className="flex h-full flex-col items-center justify-center gap-6 p-8 text-center">
         <div className="rounded-full bg-muted p-5"><Mail className="h-10 w-10 text-muted-foreground" /></div>
         <div>
-          <h2 className="text-xl font-semibold">Connect your email</h2>
+          <h2 className="workspace-title">Connect your email</h2>
           <p className="mt-1 max-w-md text-sm text-muted-foreground">
             Connect your mailboxes to read, send and organize email here and in chat.
           </p>
@@ -409,7 +409,7 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
                 </Button>
               </div>
               <div className="min-h-0 min-w-0 flex-1 overflow-y-auto break-words [overflow-wrap:anywhere] p-4">
-                <h1 className="text-lg font-semibold">{openMessage.subject || '(no subject)'}</h1>
+                <h1 className="workspace-title [overflow-wrap:anywhere]">{openMessage.subject || '(no subject)'}</h1>
                 <div className="mt-2 text-sm">
                   <div className="font-medium">{senderName(openMessage.from)}</div>
                   <div className="text-xs text-muted-foreground">{openMessage.from}</div>

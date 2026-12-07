@@ -97,14 +97,17 @@ for (const width of [390, 1280]) {
     const bubbleBox = (await bubble.boundingBox())!
     const controlsBox = (await controls.boundingBox())!
     if (width < 768) {
-      expect(controlsBox.x + controlsBox.width).toBeLessThanOrEqual(bubbleBox.x)
-      expect(controlsBox.y).toBeGreaterThanOrEqual(bubbleBox.y)
-      expect(controlsBox.y + controlsBox.height).toBeLessThanOrEqual(bubbleBox.y + bubbleBox.height)
+      const textRight = await bubble.evaluate(element => {
+        const style = getComputedStyle(element)
+        return element.getBoundingClientRect().right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight)
+      })
+      expect(controlsBox.x).toBeGreaterThanOrEqual(textRight)
+      expect(bubbleBox.x + bubbleBox.width - controlsBox.x - controlsBox.width).toBeCloseTo(0, 1)
+      expect(bubbleBox.y + bubbleBox.height - controlsBox.y - controlsBox.height).toBeCloseTo(2.67, 1)
     } else {
-      // Desktop actions hang off the bubble's bottom edge so they do not intercept text clicks.
-      expect(controlsBox.y + controlsBox.height).toBeGreaterThanOrEqual(bubbleBox.y + bubbleBox.height)
-      expect(controlsBox.x).toBeGreaterThanOrEqual(0)
-      expect(controlsBox.x + controlsBox.width).toBeLessThanOrEqual(width)
+      const textBox = (await sent.getByText('Before ', { exact: true }).boundingBox())!
+      expect(controlsBox.y).toBeGreaterThan(textBox.y + textBox.height)
+      expect(controlsBox.y + controlsBox.height).toBeLessThan(bubbleBox.y + bubbleBox.height)
     }
     if (width < 768) {
       await controls.click()

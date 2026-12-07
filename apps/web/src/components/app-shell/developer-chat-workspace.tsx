@@ -1,8 +1,9 @@
+import { useChatHistoryNavigation } from '@/hooks/use-chat-history-navigation'
 import { RecordedChangeDialog } from '@/components/chat/recorded-change-dialog'
 import { getChatComposerDraftKey } from '@/lib/chat-composer-draft'
 import { latestUserTurnId } from '@/lib/conversation-turn'
 import { readChatLoop } from '@jait/shared'
-import { ChatLoopGoal } from '@/components/chat/loop-goal-card'
+import { ChatLoopGoal, ChatLoopGoalPlacement } from '@/components/chat/loop-goal-card'
 import { AlertTriangle, FolderOpen, RotateCcw, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 
@@ -147,6 +148,7 @@ interface DeveloperChatWorkspaceProps {
   onHandleInputChange: (value: string) => void
   onHandleMemoryFeedback: (...args: any[]) => void
   onHandleSuggestion: (suggestion: string) => void
+  onSendOpenUIReply: (message: string) => void
   onMemorySourceOpen: (source: any) => void
   onMoveRepoToGateway?: (...args: any[]) => void
   onOpenAddProject: () => void
@@ -234,9 +236,9 @@ export function DeveloperChatWorkspace({
   limitReached,
   managerThreads,
   chatPanelWidth: measuredChatPanelWidth,
-  messageContents,
+  messageContents: liveMessageContents,
   messageQueue,
-  messages,
+  messages: liveMessages,
   pendingPlan,
   previewOpen,
   promptBeforeProcessingQueuedMessage,
@@ -277,6 +279,7 @@ export function DeveloperChatWorkspace({
   onHandleInputChange,
   onHandleMemoryFeedback,
   onHandleSuggestion,
+  onSendOpenUIReply,
   onMemorySourceOpen,
   onMoveRepoToGateway,
   onOpenAddProject,
@@ -327,6 +330,16 @@ export function DeveloperChatWorkspace({
     }
   }, [activeSessionId, isLoading, isLoadingHistory, limitReached, onContinueChat, token, waitingForRuntimeMode])
   const retryDisabled = isLoading || isLoadingHistory || limitReached || waitingForRuntimeMode || isContinuing
+  const scrollToUserMessageId = useMemo(() => latestUserTurnId(liveMessages), [liveMessages])
+  const history = useChatHistoryNavigation({
+    sessionId: activeSessionId, token, liveMessages, liveTurnId: scrollToUserMessageId,
+    ready: !isLoadingHistory, streaming: isLoading,
+  })
+  const { messages, historyWindow, load } = history
+  const messageContents = useMemo(() => historyWindow ? messages.map(message => message.content) : liveMessageContents,
+    [historyWindow, liveMessageContents, messages])
+  const loadEarlierHistory = useCallback(() => void load('earlier'), [load])
+  const loadLaterHistory = useCallback(() => void load('later'), [load])
   const latestMessage = messages.at(-1)
   const latestMessageHasError = latestMessage?.role === 'assistant'
     && Array.isArray(latestMessage.segments) && latestMessage.segments.at(-1)?.type === 'error'
@@ -523,7 +536,6 @@ export function DeveloperChatWorkspace({
   const sharedRenderInputsRef = useRef<readonly unknown[] | undefined>(undefined)
   const sharedRenderVersionRef = useRef(0)
   const cacheSessionRef = useRef<string | null>(null)
-  const scrollToUserMessageId = useMemo(() => latestUserTurnId(messages), [messages])
   const activeProjectHasRepo = useMemo(
     () => {
       if (!activeProjectId) return false
@@ -542,12 +554,21 @@ export function DeveloperChatWorkspace({
   // bottom element so the reveal can dock it just above the keyboard; the
   // control row moves above it for as long as the keyboard is up.
   const controlRowAboveComposer = shouldPlaceControlRowAboveComposer(isMobile, keyboardInset)
+  const draftOpenUIReply = useCallback((message: string) => {
+    const composer = promptInputRef.current
+    if (!composer) return
+    const text = composer.getSegments().length ? `\n\n${message}` : message
+    composer.insertSegments([{ type: 'text', text }])
+    composer.focus()
+  }, [promptInputRef])
+
   const openUIActionContext = useMemo(
     () => ({
-      onSendReply: readOnly ? undefined : onHandleSuggestion,
-      disabled: isLoading || developerChatSubmitLoading,
+      onSendReply: readOnly ? undefined : onSendOpenUIReply,
+      onDraftReply: readOnly || !showNormalComposer || draftSettingsStatus ? undefined : draftOpenUIReply,
+      disabled: isLoading || developerChatSubmitLoading || limitReached,
     }),
-    [developerChatSubmitLoading, isLoading, onHandleSuggestion, readOnly],
+    [developerChatSubmitLoading, draftOpenUIReply, draftSettingsStatus, isLoading, limitReached, onSendOpenUIReply, readOnly, showNormalComposer],
   )
 
   if (!hasMessages && !readOnly) {
@@ -688,15 +709,15 @@ export function DeveloperChatWorkspace({
     const cache = elementCacheRef.current
     for (let idx = 0; idx < messages.length; idx++) {
       const msg = messages[idx]
-      const isStreaming = isLoading && msg.id === lastMsgId
-      const onTryContinue = msg.id === lastMsgId && latestMessageHasError && activeSessionId
+      const isStreaming = isLoading && (!historyWindow || history.reachesLive) && msg.id === lastMsgId
+      const onTryContinue = (!historyWindow || history.reachesLive) && msg.id === lastMsgId && latestMessageHasError && activeSessionId
         ? handleErrorRetry : undefined
       const isMessageContinuing = Boolean(onTryContinue && retryDisabled)
       const cached = cache.get(msg.id)
       const renderInputs = [readOnly,
         sharedRenderVersionRef.current,
-        idx,
-        messages.length - 1 - idx,
+        (historyWindow?.start ?? 0) + idx,
+        historyWindow && !history.reachesLive ? undefined : messages.length - 1 - idx,
         msg.renderId,
         msg.role,
         msg.kind,
@@ -728,8 +749,8 @@ export function DeveloperChatWorkspace({
         <Message
           key={msg.renderId ?? msg.id}
           messageId={msg.id}
-          messageIndex={idx}
-          messageFromEnd={messages.length - 1 - idx}
+          messageIndex={(historyWindow?.start ?? 0) + idx}
+          messageFromEnd={historyWindow && !history.reachesLive ? undefined : messages.length - 1 - idx}
           role={msg.role}
           kind={msg.kind}
           persona={msg.persona}
@@ -819,14 +840,10 @@ export function DeveloperChatWorkspace({
             </div>
           )}
           {!readOnly && !showDebugPanel && loop && activeSessionId && (
-            // Keep the card above the composer and allow more room for text on mobile.
-            <div
-              data-testid="chat-goal-overlay"
-              className={`pointer-events-none absolute left-2 z-40 flex flex-col items-start bg-transparent ${isMobile ? 'w-[calc(100%-1rem)]' : 'w-[calc(50%-0.5rem)]'}`}
-              style={{ top: goalTop, maxHeight: `calc(100% - ${goalTop + composerDockHeight + 8}px)` }}
-            >
+            <ChatLoopGoalPlacement mobile={isMobile} panelWidth={chatPanelWidth} top={goalTop}
+              headerHeight={activityHeaderHeight} composerHeight={composerDockHeight}>
               <ChatLoopGoal loop={loop} sessionId={activeSessionId} token={token} mobile={isMobile} />
-            </div>
+            </ChatLoopGoalPlacement>
           )}
           {shouldShowChatContextIndicator(Boolean(contextUsage), showDebugPanel) && contextUsage && (
             // On desktop the conversation shows the minimap scrollbar (96px) flush to
@@ -847,14 +864,14 @@ export function DeveloperChatWorkspace({
             <ErrorBoundary name="Chat transcript" variant="section" className={getChatTranscriptBoundaryClassName()} resetKeys={[activeSessionId, messages.length, messageQueue.length, showDesktopProject]}>
               <Suspense fallback={<div role="status" className="p-4 text-sm text-muted-foreground">Loading chat…</div>}>
                 <DeveloperChatTranscript
-                  key={transcriptKey}
+                  key={history.viewVersion === 0 ? transcriptKey : `${transcriptKey}-${history.viewVersion}`}
                   approvalRequests={consent.queue}
                   onReviewRequest={handleReviewRequest}
                   openUIActions={openUIActionContext}
                   readOnly={readOnly}
                   sessionId={activeSessionId}
                   authToken={token}
-                  onLatestContentViewed={onLatestContentViewed}
+                  onLatestContentViewed={!historyWindow || history.reachesLive ? onLatestContentViewed : undefined}
                   className={getChatTranscriptBoundaryClassName()}
                   compact={showDesktopProject}
                   mobile={isMobile}
@@ -864,15 +881,22 @@ export function DeveloperChatWorkspace({
                   loadingLabel="Loading chat"
                   messageContents={messageContents}
                   messageEstimateInputs={messages}
-                  hasMore={hasMoreMessages}
-                  onLoadMore={loadOlderMessages}
+                  hasMore={historyWindow ? historyWindow.start > 0 : hasMoreMessages}
+                  onLoadMore={historyWindow ? loadEarlierHistory : loadOlderMessages}
+                  onLoadLater={history.hasLater ? loadLaterHistory : undefined}
+                  onReturnToLatest={historyWindow && !history.reachesLive ? history.returnToLatest : undefined}
+                  promptIndex={history.prompts}
+                  onJumpToUnloadedPrompt={prompt => void load('jump', prompt)}
+                  historyJump={historyWindow?.jump}
+                  historyRequest={history.pending}
+                  historyError={history.failed}
                   onEditPreviousUserMessage={readOnly ? undefined : handleEditPreviousUserMessage}
-                  scrollToMessageId={scrollToUserMessageId}
+                  scrollToMessageId={historyWindow ? null : scrollToUserMessageId}
                   showMinimap={!isMobile}
                   elevatedMessageId={messages.find(message => message.id === editingMessageId)?.renderId ?? editingMessageId}
                 >
                   {messageElements}
-                  {!readOnly && messageQueue.length > 0 && (
+                  {(!historyWindow || history.reachesLive) && !readOnly && messageQueue.length > 0 && (
                     <MessageQueue
                       composerContext={composerContext}
                       items={messageQueue}

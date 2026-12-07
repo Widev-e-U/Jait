@@ -14,7 +14,22 @@ export default {
       }
     },
     extend: {
+      transitionDuration: {
+        DEFAULT: 'var(--motion-feedback)',
+        feedback: 'var(--motion-feedback)',
+        overlay: 'var(--motion-overlay)',
+        exit: 'var(--motion-exit)',
+      },
+      transitionTimingFunction: {
+        DEFAULT: 'var(--motion-ease-out)',
+      },
+      size: {
+        'icon-xs': '0.75rem', // Inline indicators and chevrons
+        'icon-sm': '0.875rem', // Compact row and control icons
+        'icon-md': '1rem', // Standard icons and provider marks
+      },
       fontSize: {
+        'compact-label': ['0.75rem', { lineHeight: '1.333333' }],
         '2xs': ['0.625rem', { lineHeight: '0.875rem' }],
         '3xs': ['0.5625rem', { lineHeight: '0.875rem' }],
       },
@@ -84,10 +99,10 @@ export default {
         }
       },
       animation: {
-        'accordion-down': 'accordion-down 0.2s ease-out',
-        'accordion-up': 'accordion-up 0.2s ease-out',
-        'fade-in': 'fade-in 0.3s ease-out',
-        'slide-from-top': 'slide-from-top 0.3s cubic-bezier(0.4,0,0.2,1)'
+        'accordion-down': 'accordion-down var(--motion-overlay) var(--motion-ease-out)',
+        'accordion-up': 'accordion-up var(--motion-exit) var(--motion-ease-out)',
+        'fade-in': 'fade-in var(--motion-overlay) var(--motion-ease-out)',
+        'slide-from-top': 'slide-from-top var(--motion-overlay) var(--motion-ease-out)'
       }
     }
   },

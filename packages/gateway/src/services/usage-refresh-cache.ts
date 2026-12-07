@@ -7,18 +7,14 @@ export class UsageRefreshCache<T> {
   constructor(private readonly now = Date.now) {}
 
   run(key: string, load: () => Promise<T>, options: {
-    force?: boolean; failed?: (value: T) => boolean;
+    force?: boolean; failed?: (value: T) => boolean; retryAt?: (value: T) => number | undefined;
   } = {}): Promise<T> {
     const previous = this.entries.get(key);
     const now = this.now();
-    // A manual refresh bypasses successful freshness and failure backoff. It
-    // still joins a request that is genuinely in flight, because that request
-    // has not produced a result yet. Backoff keeps automatic refreshes from
-    // hammering a failing provider; it must not make the Refresh button replay
-    // an already-settled answer and look dead.
     if (previous) {
-      const inFlight = previous.completedAt === null;
-      if (inFlight || (now < previous.nextAt && !options.force)) return previous.promise;
+      const canForce = options.force && previous.failures === 0 && previous.completedAt !== null
+        && now >= previous.completedAt + 30_000;
+      if (now < previous.nextAt && !canForce) return previous.promise;
     }
     // Do not evict throttled or in-flight entries: eviction could bypass limits.
     if (!previous && this.entries.size >= 1000) {
@@ -28,19 +24,31 @@ export class UsageRefreshCache<T> {
       if (this.entries.size >= 1000) return Promise.reject(new Error("Usage refresh capacity reached; try again later."));
     }
     const entry = { promise: null as unknown as Promise<T>, completedAt: null as number | null, nextAt: Infinity, failures: previous?.failures ?? 0 };
-    const complete = (failed: boolean) => {
+    const complete = (failed: boolean, retryAt = 0) => {
       entry.completedAt = this.now();
       entry.failures = failed ? entry.failures + 1 : 0;
-      entry.nextAt = entry.completedAt + Math.min(30 * 60_000, 5 * 60_000 * 2 ** Math.min(entry.failures, 3));
+      entry.nextAt = Math.max(retryAt, entry.completedAt + Math.min(30 * 60_000, 5 * 60_000 * 2 ** Math.min(entry.failures, 3)));
     };
     entry.promise = Promise.resolve().then(load).then(value => {
-      complete(options.failed?.(value) ?? false);
+      complete(options.failed?.(value) ?? false, options.retryAt?.(value));
       return value;
     }, error => {
-      complete(true);
+      complete(true, error instanceof UsageRateLimitError ? error.retryAt : undefined);
       throw error;
     });
     this.entries.set(key, entry);
     return entry.promise;
+  }
+}
+
+export class UsageRateLimitError extends Error {
+  readonly retryAt: number;
+
+  constructor(provider: string, retryAfter: string | null, now = Date.now()) {
+    super(`${provider} limited usage requests (HTTP 429). Jait will retry later.`);
+    const deadline = retryAfter && /^\d+$/.test(retryAfter)
+      ? now + Number(retryAfter) * 1000
+      : Date.parse(retryAfter ?? "");
+    this.retryAt = Number.isFinite(deadline) ? deadline : 0;
   }
 }

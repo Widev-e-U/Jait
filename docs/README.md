@@ -15,6 +15,7 @@ Public project documentation for Jait lives primarily in the repository root and
 
 ## Working on Jait
 
+- [Jait UI standard](ui-standard.md) — shared visual, interaction, and accessibility rules
 - [System Map](map/AGENTS.md) — find the owning code and downstream effects by task
 - [Tracked terminal commands](terminal-execution.md) — initial wait, deadline, inspection, and cancellation
 - [Public releases](releasing.md) — automated version bump and publishing

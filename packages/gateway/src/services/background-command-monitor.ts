@@ -87,6 +87,7 @@ const DEFAULT_MAX_WATCH_MS = 6 * 60 * 60_000;
 const MAX_OUTPUT_CHARS = 4000;
 /** Hard cap on simultaneously-watched background commands (safety valve). */
 const MAX_CONCURRENT_WATCHERS = 50;
+const MAX_COMPLETED_EXECUTIONS = 100;
 /**
  * How long to wait for the completion sentinel after the OSC 633;D marker
  * arrives. D is emitted by the shell's prompt hook, which runs *before* the
@@ -178,7 +179,21 @@ class BackgroundCommandMonitor {
     const key = JSON.stringify([sessionId, snapshot.terminalId, snapshot.executionId]);
     this.history.delete(key);
     this.history.set(key, { sessionId, snapshot });
-    while (this.history.size > 100) this.history.delete(this.history.keys().next().value!);
+    if (this.history.size <= MAX_COMPLETED_EXECUTIONS) return;
+
+    // Evict the oldest snapshot from the session holding the most entries so
+    // a busy session cannot churn through the entire shared history.
+    const counts = new Map<string, number>();
+    for (const entry of this.history.values()) {
+      counts.set(entry.sessionId, (counts.get(entry.sessionId) ?? 0) + 1);
+    }
+    const largestShare = Math.max(...counts.values());
+    for (const [historyKey, entry] of this.history) {
+      if (counts.get(entry.sessionId) === largestShare) {
+        this.history.delete(historyKey);
+        break;
+      }
+    }
   }
 
   recordCompletedExecution(sessionId: string, snapshot: TerminalExecutionSnapshot): void {

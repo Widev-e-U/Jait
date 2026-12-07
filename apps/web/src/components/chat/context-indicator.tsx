@@ -151,7 +151,7 @@ export function ContextIndicator({ usage, messages, compact }: ContextIndicatorP
             </div>
             <div className="w-full h-1.5 rounded-full bg-muted overflow-hidden">
               <div
-                className={`h-full rounded-full transition-all ${
+                className={`h-full rounded-full transition-[width,background-color] ${
                   pct >= 90 ? 'bg-red-500' : pct >= 75 ? 'bg-amber-500' : 'bg-emerald-500'
                 }`}
                 style={{ width: `${Math.min(pct, 100)}%` }}
@@ -188,7 +188,7 @@ export function ContextIndicator({ usage, messages, compact }: ContextIndicatorP
           <div className="space-y-3 pt-1">
             <div className="w-full h-2 rounded-full bg-muted overflow-hidden">
               <div
-                className={`h-full rounded-full transition-all ${
+                className={`h-full rounded-full transition-[width,background-color] ${
                   pct >= 90 ? 'bg-red-500' : pct >= 75 ? 'bg-amber-500' : 'bg-emerald-500'
                 }`}
                 style={{ width: `${Math.min(pct, 100)}%` }}

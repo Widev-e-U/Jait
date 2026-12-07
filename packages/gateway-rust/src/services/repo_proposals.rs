@@ -1,5 +1,6 @@
 //! Durable todo/proposal lifecycle. Caller authorizes the owning repository.
 use super::{
+    repo_todo_work::TodoWork,
     storage::{Storage, json_text, patch_text},
     users::Patch,
 };
@@ -23,6 +24,8 @@ pub struct ProposalRecord {
     pub source_thread_title: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<TodoWork>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,8 +56,22 @@ pub struct ProposalPatch {
     pub due_date: Patch<Option<String>>,
     pub tags: Option<Vec<String>>,
 }
-const COLUMNS: &str = "id,repo_id,user_id,message,status,priority,due_date,tags,completed_at,completion_history,source_thread_id,source_thread_title,created_at,updated_at";
+const SELECT: &str = "SELECT p.id,p.repo_id,p.user_id,p.message,p.status,p.priority,p.due_date,p.tags,
+    p.completed_at,p.completion_history,p.source_thread_id,p.source_thread_title,p.created_at,p.updated_at,
+    w.assignee_id,w.attempt_id,w.lease_expires_at,w.thread_id,w.review_state,w.revision
+    FROM automation_repo_proposals p LEFT JOIN repo_todo_work w ON w.todo_id=p.id";
 fn record(r: &rusqlite::Row<'_>) -> rusqlite::Result<ProposalRecord> {
+    let work = match r.get::<_, Option<String>>(14)? {
+        Some(assignee_id) => Some(TodoWork {
+            assignee_id,
+            attempt_id: r.get(15)?,
+            lease_expires_at: r.get(16)?,
+            thread_id: r.get(17)?,
+            review_state: r.get(18)?,
+            revision: r.get(19)?,
+        }),
+        None => None,
+    };
     Ok(ProposalRecord {
         id: r.get(0)?,
         repo_id: r.get(1)?,
@@ -70,6 +87,7 @@ fn record(r: &rusqlite::Row<'_>) -> rusqlite::Result<ProposalRecord> {
         source_thread_title: r.get(11)?,
         created_at: r.get(12)?,
         updated_at: r.get(13)?,
+        work,
     })
 }
 fn completion_history(raw: &str) -> Vec<Value> {
@@ -99,15 +117,17 @@ impl<'a> RepoProposalService<'a> {
     pub fn get(&self, id: &str) -> rusqlite::Result<Option<ProposalRecord>> {
         self.0
             .db
-            .query_row(
-                &format!("SELECT {COLUMNS} FROM automation_repo_proposals WHERE id=?"),
-                [id],
-                record,
-            )
+            .query_row(&format!("{SELECT} WHERE p.id=?1"), [id], record)
             .optional()
     }
     pub fn list_by_repo(&self, repo: &str) -> rusqlite::Result<Vec<ProposalRecord>> {
-        self.0.db.prepare(&format!("SELECT {COLUMNS} FROM automation_repo_proposals WHERE repo_id=? ORDER BY updated_at DESC"))?.query_map([repo],record)?.collect()
+        self.0
+            .db
+            .prepare(&format!(
+                "{SELECT} WHERE p.repo_id=?1 ORDER BY p.updated_at DESC"
+            ))?
+            .query_map([repo], record)?
+            .collect()
     }
     pub fn create(&self, data: CreateProposal) -> rusqlite::Result<ProposalRecord> {
         let id = crate::db::identifiers::uuidv7().to_string();

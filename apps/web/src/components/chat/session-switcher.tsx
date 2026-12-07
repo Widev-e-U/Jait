@@ -123,7 +123,7 @@ export function SessionSwitcher({
                       )}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <span className="truncate text-xs font-medium">
+                          <span className="truncate text-compact-label font-medium">
                             {session.name || 'Untitled'}
                           </span>
                           <SessionChatIcon metadata={session.metadata} />

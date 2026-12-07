@@ -1,3 +1,4 @@
+import { Dialog, DialogContent, DialogTitle } from '../ui/dialog'
 import { jaitDestinationHref } from '@jait/shared'
 import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
 import { useState, useEffect } from 'react'
@@ -22,6 +23,8 @@ import { Loader2, X, AlertCircle } from 'lucide-react'
 interface CreateJobDialogProps {
   isOpen: boolean
   onClose: () => void
+  onOpenAutoFocus?: (event: Event) => void
+  onCloseAutoFocus?: (event: Event) => void
   onCreated: (job: ScheduledJob) => void
   editJob?: ScheduledJob | null
   onUpdated?: (job: ScheduledJob) => void
@@ -32,6 +35,8 @@ const api = new JobsApi()
 export function CreateJobDialog({
   isOpen,
   onClose,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   onCreated,
   editJob,
   onUpdated,
@@ -196,201 +201,203 @@ export function CreateJobDialog({
     }
   }
 
-  if (!isOpen) return null
-
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="create-job-dialog-title"
+    <Dialog open={isOpen} onOpenChange={open => { if (!open) onClose() }}>
+      <DialogContent
+        layout="sheet"
+        showCloseButton={false}
+        aria-describedby={undefined}
+        onOpenAutoFocus={onOpenAutoFocus}
+        onCloseAutoFocus={onCloseAutoFocus}
         data-testid="create-job-dialog"
-        className="h-[92dvh] w-full overflow-y-auto rounded-xl border border-border bg-background text-foreground shadow-xl sm:h-auto sm:max-h-[90vh] sm:max-w-2xl"
+        className="flex h-[92dvh] flex-col gap-0 overflow-hidden p-0 sm:h-auto sm:max-h-[90dvh] sm:max-w-2xl"
       >
-        <div className="flex items-center justify-between border-b px-4 py-3 sm:p-4">
-          <h2 id="create-job-dialog-title" className="text-lg font-semibold sm:text-xl">
+        <div className="flex shrink-0 items-center justify-between border-b px-4 py-3 sm:p-4">
+          <DialogTitle>
             {editJob ? 'Edit Job' : 'Create New Job'}
-          </h2>
+          </DialogTitle>
           <div className="flex items-center gap-1">
             {editJob && <CopyDestinationLink href={jaitDestinationHref('jobs.job', { jobId: editJob.id })} label="Copy job link" />}
-            <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close dialog">
-              <X className="h-5 w-5" />
+            <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close dialog">
+              <X className="size-icon-md" />
             </Button>
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-5 p-4 sm:space-y-6">
-          {/* Job Type Selection */}
-          <Tabs value={jobType} onValueChange={(v) => setJobType(v as JobType)}>
-            <TabsList className="grid h-auto w-full grid-cols-2">
-              <TabsTrigger value="agent_task">Agent Task</TabsTrigger>
-              <TabsTrigger value="system_job">System Job</TabsTrigger>
-            </TabsList>
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 sm:space-y-6">
+            {/* Job Type Selection */}
+            <Tabs value={jobType} onValueChange={(v) => setJobType(v as JobType)}>
+              <TabsList className="grid h-auto w-full grid-cols-2">
+                <TabsTrigger value="agent_task">Agent Task</TabsTrigger>
+                <TabsTrigger value="system_job">System Job</TabsTrigger>
+              </TabsList>
 
-            {/* Agent Task Configuration */}
-            <TabsContent value="agent_task" className="space-y-4 mt-4">
-              <div className="space-y-2">
-                <Label id="provider-model-label">Provider &amp; Model</Label>
-                <ProviderModelSelector
-                  provider={provider}
-                  model={model || null}
-                  onProviderChange={(next) => {
-                    if (next !== provider) setModel('')
-                    setProvider(next)
-                  }}
-                  onModelChange={(next) => setModel(next ?? '')}
-                  className="w-full"
-                />
-              </div>
-
-              <div>
-                <Label htmlFor="prompt">Prompt</Label>
-                <Textarea
-                  id="prompt"
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  placeholder="What should the agent do?"
-                  rows={4}
-                />
-              </div>
-            </TabsContent>
-
-            {/* System Job Configuration */}
-            <TabsContent value="system_job" className="space-y-4 mt-4">
-              <div>
-                <Label htmlFor="command">Command</Label>
-                <Input
-                  id="command"
-                  value={command}
-                  onChange={(e) => setCommand(e.target.value)}
-                  placeholder="e.g., cleanup_old_files"
-                />
-              </div>
-
-              <div>
-                <Label htmlFor="args">Arguments (JSON)</Label>
-                <Textarea
-                  id="args"
-                  value={args}
-                  onChange={(e) => setArgs(e.target.value)}
-                  placeholder='{"days": 30}'
-                  rows={3}
-                />
-              </div>
-            </TabsContent>
-          </Tabs>
-
-          {/* Common Fields */}
-          <div className="border-t pt-4 space-y-4">
-            <div>
-              <Label htmlFor="name">Job Name</Label>
-              <Input
-                id="name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="My scheduled job"
-                required
-              />
-            </div>
-
-            <div>
-              <Label htmlFor="description">Description</Label>
-              <Textarea
-                id="description"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="What this job does (optional)"
-                rows={2}
-              />
-            </div>
-
-            {/* Schedule */}
-            <div>
-              <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <Label>Schedule</Label>
-                <div className="flex items-center gap-2">
-                  <Label htmlFor="custom-schedule" className="text-sm text-muted-foreground">
-                    Custom
-                  </Label>
-                  <Switch
-                    id="custom-schedule"
-                    checked={useCustomSchedule}
-                    onCheckedChange={setUseCustomSchedule}
+              {/* Agent Task Configuration */}
+              <TabsContent value="agent_task" className="space-y-4 mt-4">
+                <div className="space-y-2">
+                  <Label id="provider-model-label">Provider &amp; Model</Label>
+                  <ProviderModelSelector
+                    provider={provider}
+                    model={model || null}
+                    onProviderChange={(next) => {
+                      if (next !== provider) setModel('')
+                      setProvider(next)
+                    }}
+                    onModelChange={(next) => setModel(next ?? '')}
+                    className="w-full"
                   />
                 </div>
-              </div>
 
-              {useCustomSchedule ? (
                 <div>
-                  <Input
-                    value={customSchedule}
-                    onChange={(e) => setCustomSchedule(e.target.value)}
-                    placeholder="* * * * *"
-                    className={scheduleValidation.valid ? '' : 'border-red-500'}
+                  <Label htmlFor="prompt">Prompt</Label>
+                  <Textarea
+                    id="prompt"
+                    value={prompt}
+                    onChange={(e) => setPrompt(e.target.value)}
+                    placeholder="What should the agent do?"
+                    rows={4}
                   />
-                  {customSchedule && (
-                    <p className={`text-sm mt-1 ${scheduleValidation.valid ? 'text-muted-foreground' : 'text-red-500'}`}>
-                      {scheduleValidation.valid ? describeCron(customSchedule) : scheduleValidation.error}
-                    </p>
-                  )}
                 </div>
-              ) : (
-                <Select value={schedule} onValueChange={setSchedule}>
-                  <SelectTrigger data-testid="schedule-select">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {CRON_PRESETS.map((preset) => (
-                      <SelectItem key={preset.value} value={preset.value}>
-                        <div className="flex flex-col">
-                          <span>{preset.label}</span>
-                          <span className="text-xs text-muted-foreground font-mono">
-                            {preset.value}
-                          </span>
-                        </div>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </div>
+              </TabsContent>
 
-            {/* Enabled */}
-            <div className="flex items-center justify-between gap-3">
+              {/* System Job Configuration */}
+              <TabsContent value="system_job" className="space-y-4 mt-4">
+                <div>
+                  <Label htmlFor="command">Command</Label>
+                  <Input
+                    id="command"
+                    value={command}
+                    onChange={(e) => setCommand(e.target.value)}
+                    placeholder="e.g., cleanup_old_files"
+                  />
+                </div>
+
+                <div>
+                  <Label htmlFor="args">Arguments (JSON)</Label>
+                  <Textarea
+                    id="args"
+                    value={args}
+                    onChange={(e) => setArgs(e.target.value)}
+                    placeholder='{"days": 30}'
+                    rows={3}
+                  />
+                </div>
+              </TabsContent>
+            </Tabs>
+
+            {/* Common Fields */}
+            <div className="border-t pt-4 space-y-4">
               <div>
-                <Label htmlFor="enabled">Enabled</Label>
-                <p className="text-sm text-muted-foreground">
-                  Job will run according to schedule
-                </p>
+                <Label htmlFor="name">Job Name</Label>
+                <Input
+                  id="name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="My scheduled job"
+                  required
+                />
               </div>
-              <Switch
-                id="enabled"
-                checked={enabled}
-                onCheckedChange={setEnabled}
-              />
+
+              <div>
+                <Label htmlFor="description">Description</Label>
+                <Textarea
+                  id="description"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="What this job does (optional)"
+                  rows={2}
+                />
+              </div>
+
+              {/* Schedule */}
+              <div>
+                <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <Label>Schedule</Label>
+                  <div className="flex items-center gap-2">
+                    <Label htmlFor="custom-schedule" className="text-sm text-muted-foreground">
+                      Custom
+                    </Label>
+                    <Switch
+                      id="custom-schedule"
+                      checked={useCustomSchedule}
+                      onCheckedChange={setUseCustomSchedule}
+                    />
+                  </div>
+                </div>
+
+                {useCustomSchedule ? (
+                  <div>
+                    <Input
+                      value={customSchedule}
+                      onChange={(e) => setCustomSchedule(e.target.value)}
+                      placeholder="* * * * *"
+                      className={scheduleValidation.valid ? '' : 'border-red-500'}
+                    />
+                    {customSchedule && (
+                      <p className={`text-sm mt-1 ${scheduleValidation.valid ? 'text-muted-foreground' : 'text-red-500'}`}>
+                        {scheduleValidation.valid ? describeCron(customSchedule) : scheduleValidation.error}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <Select value={schedule} onValueChange={setSchedule}>
+                    <SelectTrigger data-testid="schedule-select">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {CRON_PRESETS.map((preset) => (
+                        <SelectItem key={preset.value} value={preset.value}>
+                          <div className="flex flex-col">
+                            <span>{preset.label}</span>
+                            <span className="text-xs text-muted-foreground font-mono">
+                              {preset.value}
+                            </span>
+                          </div>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
+
+              {/* Enabled */}
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <Label htmlFor="enabled">Enabled</Label>
+                  <p className="text-sm text-muted-foreground">
+                    Job will run according to schedule
+                  </p>
+                </div>
+                <Switch
+                  id="enabled"
+                  checked={enabled}
+                  onCheckedChange={setEnabled}
+                />
+              </div>
             </div>
           </div>
 
           {/* Error */}
           {error && (
-            <div className="flex items-center gap-2 text-destructive text-sm bg-destructive/10 p-3 rounded-md">
-              <AlertCircle className="h-4 w-4" />
+            <div role="alert" className="mx-4 mb-3 flex shrink-0 items-center gap-2 rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+              <AlertCircle aria-hidden="true" className="size-icon-md shrink-0" />
               {error}
             </div>
           )}
 
           {/* Actions */}
-          <div className="grid grid-cols-1 gap-3 border-t pt-4 sm:flex sm:justify-end">
+          <div className="grid shrink-0 grid-cols-2 gap-3 border-t px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:flex sm:justify-end">
             <Button type="button" variant="outline" onClick={onClose} className="w-full sm:w-auto">
               Cancel
             </Button>
             <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto">
-              {isSubmitting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              {isSubmitting && <Loader2 className="size-icon-md mr-2 animate-spin" />}
               {editJob ? 'Save Changes' : 'Create Job'}
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   )
 }

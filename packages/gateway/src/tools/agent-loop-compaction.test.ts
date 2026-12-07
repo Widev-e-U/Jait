@@ -1,3 +1,4 @@
+import { computeContextUsage } from "./token-estimator.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { __testUtils, compactActiveTurnHistory, generateLLMConversationSummary, pruneHistory, type AgentMessage, type LLMConfig } from "./agent-loop.js";
 
@@ -97,8 +98,8 @@ describe("context checkpoint handoff", () => {
     const input = JSON.stringify(requests[0].messages);
     expect(input).not.toContain("unnecessary-internal-narrative");
     expect(input).toContain("FINAL: 7 passed");
-    // A generous cap costs nothing when unused and leaves reasoning headroom.
-    expect(requests[0].options.num_predict).toBe(8192);
+    const inputTokens = computeContextUsage(requests[0].messages, [], llm.contextWindow).total;
+    expect(inputTokens + requests[0].options.num_predict).toBeLessThan(llm.contextWindow);
     expect(input).not.toContain("Use this EXACT format");
   });
 
@@ -186,7 +187,7 @@ describe("active turn handoff", () => {
       if (body.max_tokens === 8192) return new Response("max_tokens too large", { status: 400 });
       return Response.json({ choices: [{ message: { content: "Objective: verify rollback." }, finish_reason: "stop" }] });
     }));
-    const result = await generateLLMConversationSummary(history(), { ...llm, backend: "openai" });
+    const result = await generateLLMConversationSummary(history(), { ...llm, backend: "openai", contextWindow: 32_000 });
     expect(budgets).toEqual([8192, 2048]);
     expect(result).toContain("Objective: verify rollback.");
     expect(result).not.toContain("Degraded checkpoint");

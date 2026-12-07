@@ -135,7 +135,7 @@ export function CalendarPage() {
     <div className="mx-auto w-full max-w-5xl space-y-5 p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-2 text-xl font-semibold"><CalendarDays className="h-5 w-5" />Calendar</h1>
+          <h1 className="page-title flex items-center gap-2"><CalendarDays className="size-icon-md shrink-0" />Calendar</h1>
           <p className="mt-1 text-sm text-muted-foreground">Upcoming events available to you, agents, and scheduled jobs.</p>
         </div>
         {isAndroid && (

@@ -167,6 +167,29 @@ describe("ToolRegistry audit and validation behavior", () => {
     expect(writes[1]).toMatchObject({ actionType: "tool.result", status: "completed", toolName: "ok.tool" });
   });
 
+  it.each([undefined, { exitCode: 1 }])("records a returned failure's message with data %j", async (data) => {
+    const registry = new ToolRegistry();
+    const failure = { ok: false, message: "Command could not be completed", data };
+    registry.register({
+      name: "failed.tool",
+      description: "returns a failure",
+      parameters: { type: "object", properties: {} },
+      execute: async () => ({ ...failure }),
+    });
+    const write = vi.fn(() => "audit-id");
+    const audit = { write } as unknown as AuditWriter;
+
+    const result = await registry.execute("failed.tool", {}, context(), audit);
+    expect(result).toEqual({
+      ...failure,
+      data: { ...data, pageLinks: [expect.objectContaining({ pageId: "settings" })] },
+    });
+    expect(write).toHaveBeenLastCalledWith(expect.objectContaining({
+      actionType: "tool.result", status: "failed", toolName: "failed.tool",
+      outputs: { message: failure.message, data: result.data },
+    }));
+  });
+
   it("logs tool.error when tool throws", async () => {
     const registry = new ToolRegistry();
     registry.register({

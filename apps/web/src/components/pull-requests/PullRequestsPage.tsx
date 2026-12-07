@@ -500,7 +500,7 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
       <div className="mx-auto flex min-h-full max-w-2xl items-center justify-center p-6">
         <div className="rounded-2xl border bg-card p-8 text-center shadow-sm">
           <GitPullRequest className="mx-auto h-12 w-12 text-muted-foreground/50" />
-          <h1 className="mt-4 text-xl font-semibold">Pull Requests</h1>
+          <h1 className="workspace-title mt-4">Pull Requests</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             Add a GitHub URL to one of your Jait repositories to review and control its pull requests here.
           </p>
@@ -515,8 +515,8 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
         <div className="mx-auto flex max-w-[1600px] flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <div className="flex items-center gap-2">
-              <GitPullRequest className="h-5 w-5" />
-              <h1 className="text-lg font-semibold">Pull Requests</h1>
+              <GitPullRequest className="size-icon-md shrink-0" />
+              <h1 className="workspace-title">Pull Requests</h1>
             </div>
             <p className="mt-0.5 text-xs text-muted-foreground">
               Review, discuss, approve, close, and merge without leaving Jait.

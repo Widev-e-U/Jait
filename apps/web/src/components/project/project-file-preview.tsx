@@ -1,3 +1,4 @@
+import { scrollBehavior } from '@/lib/motion'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -80,8 +81,8 @@ export function ProjectPdfViewer({ src, path }: { src: string; path: string }) {
     if (!page || Number((element as HTMLElement).dataset.page) !== page) return
     const ordinal = currentMatches.slice(0, currentIndex).filter(value => value === page).length
     const mark = element.querySelector(`[data-pdf-match="${ordinal}"]`)
-    if (mark) { pendingReveal.current = null; mark.scrollIntoView({ block: 'center', behavior: 'smooth' }) }
-    else { pendingReveal.current = page; element.scrollIntoView({ block: 'center', behavior: 'smooth' }) }
+    if (mark) { pendingReveal.current = null; mark.scrollIntoView({ block: 'center', behavior: scrollBehavior() }) }
+    else { pendingReveal.current = page; element.scrollIntoView({ block: 'center', behavior: scrollBehavior() }) }
   }
 
   useEffect(() => {

@@ -1,3 +1,4 @@
+import { scrollBehavior } from '@/lib/motion'
 /**
  * useAutomation — hook encapsulating Manager-mode state.
  *
@@ -606,7 +607,7 @@ export function useAutomation(enabled = true) {
   // Auto-scroll activities
   useEffect(() => {
     if (!enabled) return
-    activityEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    activityEndRef.current?.scrollIntoView({ behavior: scrollBehavior() })
   }, [activities, enabled])
 
   // ── Filtered threads for selected repo ─────────────────────────

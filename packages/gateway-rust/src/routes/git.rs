@@ -3231,7 +3231,7 @@ async fn create_worktree(State(state): State<GitRoutes>, request: Request) -> Re
                 base_branch.as_str(),
             ],
         )?;
-        Ok(json!({ "ok": true }))
+        Ok(json!({ "ok": true, "path": target_str, "branch": new_branch }))
     })
     .await;
 

@@ -384,6 +384,85 @@ async fn sessions_and_projects_are_owned_through_the_binary() {
         !projects.to_string().contains("Too deep child"),
         "{projects}"
     );
+    let (status, trace_session) = call(
+        M::POST,
+        "/api/sessions".into(),
+        owner.clone(),
+        Some(json!({"projectId":pid})),
+    )
+    .await;
+    assert_eq!(status, 201, "{trace_session}");
+    let trace_id = trace_session["id"].as_str().unwrap();
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        db.execute(
+            "INSERT INTO messages (id,session_id,role,content,created_at) VALUES
+                ('z',?1,'assistant','private-response','2026-01-02'),
+                ('a',?1,'user','private-prompt','2026-01-01')",
+            [trace_id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,status,created_at,updated_at)
+                SELECT 'assignee-thread',user_id,id,'private-worker','jait','interrupted','2026-01-03','2026-01-05'
+                    FROM sessions WHERE id=?1",
+            [trace_id],
+        ).unwrap();
+        db.execute_batch(
+            "INSERT INTO agent_thread_activities (id,thread_id,kind,summary,payload,created_at) VALUES
+                ('tool-a','assignee-thread','tool.start','private-summary','private-args','2026-01-04')",
+        ).unwrap();
+    }
+    let export = format!("/api/sessions/{trace_id}/trajectory?projectId={pid}");
+    assert_eq!(client.get(url(&export)).send().await.unwrap().status(), 401);
+    assert_eq!(
+        call(M::GET, export.clone(), other.clone(), None).await.0,
+        404
+    );
+    let wrong_project = format!("/api/sessions/{trace_id}/trajectory?projectId={parent}");
+    assert_eq!(
+        call(M::GET, wrong_project, owner.clone(), None).await.0,
+        404
+    );
+    let response = client
+        .get(url(&export))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "application/x-ndjson");
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    let body = response.text().await.unwrap();
+    assert!(!body.contains("private-") && !body.contains(trace_id) && !body.contains(&pid));
+    let lines: Vec<Value> = body
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines[0]["version"], 1);
+    assert_eq!(lines[0]["truncated"], false);
+    assert_eq!(lines[0]["runId"].as_str().unwrap().len(), 64);
+    assert_eq!(
+        &lines[1..],
+        &[
+            json!({"sequence":1,"type":"user_message"}),
+            json!({"sequence":2,"type":"assistant_message"}),
+            json!({"sequence":3,"type":"thread_created"}),
+            json!({"sequence":4,"type":"tool_call"}),
+            json!({"sequence":5,"type":"thread_interrupted"}),
+        ]
+    );
+    let (status, repeated) = call(M::GET, export.clone(), owner.clone(), None).await;
+    assert_eq!((status, repeated), (200, Value::String(body)));
+    let _ = call(
+        M::DELETE,
+        format!("/api/sessions/{trace_id}"),
+        owner.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(call(M::GET, export, owner.clone(), None).await.0, 404);
+
     // Opening an existing root reuses its owned project; explicit creation conflicts.
     let root = "/binary-project-root";
     let (status, first) = call(

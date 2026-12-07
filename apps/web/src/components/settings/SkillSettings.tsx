@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { getApiUrl } from '@/lib/gateway-url'
+import { SkillProposalReview } from './SkillProposalReview'
 import type { SkillInfo } from '@jait/shared'
 
 const API_URL = getApiUrl()
@@ -457,7 +458,7 @@ interface SkillSettingsProps {
 export function SkillSettings({ token }: SkillSettingsProps) {
   const [tab, setTab] = useUrlSearchState('settings', 'skillsTab', 'installed')
   return (
-    <Tabs value={tab === 'marketplace' ? 'marketplace' : 'installed'} onValueChange={setTab} className="space-y-4">
+    <Tabs value={tab === 'marketplace' || tab === 'proposals' ? tab : 'installed'} onValueChange={setTab} className="space-y-4">
       <Card className="space-y-3 p-5">
         <div>
           <h2 className="text-base font-medium">Skills</h2>
@@ -468,6 +469,7 @@ export function SkillSettings({ token }: SkillSettingsProps) {
         <TabsList>
           <TabsTrigger value="installed">My skills</TabsTrigger>
           <TabsTrigger value="marketplace">Find skills</TabsTrigger>
+          <TabsTrigger value="proposals">Proposals</TabsTrigger>
         </TabsList>
       </Card>
 
@@ -477,6 +479,10 @@ export function SkillSettings({ token }: SkillSettingsProps) {
 
       <TabsContent value="marketplace" className="mt-0 space-y-4">
         <SkillMarketplace token={token} />
+      </TabsContent>
+
+      <TabsContent value="proposals" className="mt-0">
+        <SkillProposalReview key={token ?? "cookie"} token={token} />
       </TabsContent>
     </Tabs>
   )

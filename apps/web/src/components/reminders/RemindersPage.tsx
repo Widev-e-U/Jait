@@ -221,7 +221,7 @@ export function MemoryPage() {
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <span className="rounded-xl bg-primary/10 p-2.5 text-primary"><Brain className="h-6 w-6" /></span>
-              <h1 className="text-2xl font-semibold tracking-tight">Memory</h1>
+              <h1 className="page-title">Memory</h1>
             </div>
             <TooltipHint content="Refresh"><Button variant="outline" size="icon" onClick={() => void loadSnapshot()} disabled={isLoading} aria-label="Refresh"><RefreshCw className={cn('h-4 w-4', isLoading && 'animate-spin')} /></Button></TooltipHint>
           </div>

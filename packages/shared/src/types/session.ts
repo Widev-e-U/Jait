@@ -30,3 +30,11 @@ export interface AgentRuntime {
   /** Optional for compatibility with gateways that still return the legacy snapshot. */
   state?: AgentRuntimeState;
 }
+
+/** A user prompt's position in the visible session transcript. */
+export interface SessionPromptIndexEntry {
+  id: string;
+  index: number;
+  preview: string;
+  clientMessageId?: string;
+}

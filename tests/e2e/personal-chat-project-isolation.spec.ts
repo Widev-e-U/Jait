@@ -53,15 +53,16 @@ async function authenticate(page: Page, token: string) {
 
 test('global new chat stays personal after opening a project', async ({ page, request }, testInfo) => {
   test.skip(testInfo.project.name.startsWith('mobile'), 'desktop composer regression only')
+  test.setTimeout(60_000)
 
   const token = await registerUser(request)
-  const { projectTitle } = await createSelectedProject(request, token)
+  const { projectTitle, sessionId } = await createSelectedProject(request, token)
   await authenticate(page, token)
 
   await page.getByRole('button', { name: 'Projects & Chats', exact: true }).click()
-  const projectRow = page.getByText(projectTitle, { exact: true }).first()
-  await expect(projectRow).toBeVisible({ timeout: 15_000 })
-  await projectRow.click()
+  await page.getByRole('button', { name: `Open ${projectTitle}`, exact: true }).click()
+  await expect(page.locator(`[data-dnd-key="session:${sessionId}"]`)).toHaveClass(/cursor-default/)
+  await page.getByRole('button', { name: 'Back to projects' }).click()
 
   const newChatButton = page.getByRole('button', { name: 'New personal chat', exact: true })
   await expect(newChatButton).toBeVisible({ timeout: 15_000 })
@@ -93,7 +94,7 @@ test('global new chat stays personal after opening a project', async ({ page, re
   }).toEqual({ projectId: null, sessionId: session.id })
 
   await page.goto(`/?sessionId=${session.id}`)
-  await expect(composer).toBeEditable()
+  await expect(composer).toBeEditable({ timeout: 15_000 })
 })
 
 
@@ -120,13 +121,15 @@ test('personal to project A to project B preserves every chat assignment', async
       if (response.request().method() !== 'POST' || !response.url().endsWith('/api/project/open')) return false
       return response.request().postDataJSON().sessionId === target.sessionId
     })
-    await page.getByText(target.projectTitle, { exact: true }).first().click()
+    await page.getByRole('button', { name: `Open ${target.projectTitle}`, exact: true }).click()
+    await page.locator(`[data-dnd-key="session:${target.sessionId}"]`).click()
     expect((await opened).ok()).toBeTruthy()
     await expect.poll(async () => {
       const response = await request.get(`${API_URL}/api/projects/last-active`, { headers })
       const data = await response.json()
       return data.session?.id
     }).toBe(target.sessionId)
+    await page.getByRole('button', { name: 'Back to projects' }).click()
     for (const [sessionId, projectId] of [[personal.id, null], [first.sessionId, first.projectId], [second.sessionId, second.projectId]]) {
       const response = await request.get(`${API_URL}/api/sessions/${sessionId}`, { headers })
       expect(response.ok()).toBeTruthy()

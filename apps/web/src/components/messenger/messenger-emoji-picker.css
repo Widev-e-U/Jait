@@ -1,0 +1,34 @@
+/* Fluent Emoji Webfont v0.8.5, repacked as COLRv1 WOFF2. See public/licenses/FluentEmojiColor-LICENSE.txt. */
+@font-face {
+  font-family: 'Jait Fluent Emoji';
+  src: url('../../assets/messenger/FluentEmojiColor.woff2') format('woff2') tech(color-COLRv1);
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Local WhatsApp Emoji';
+  src: local('WhatsApp Emoji'), local('WhatsAppEmoji');
+}
+
+[data-emoji-service='teams'] .messenger-emoji-glyph {
+  font-family: 'Jait Fluent Emoji', emoji;
+}
+
+[data-emoji-service='whatsapp'] .messenger-emoji-glyph {
+  font-family: 'Local WhatsApp Emoji', emoji;
+}
+
+/* Twemoji Webfont v17.0.3. See public/licenses/TwemojiColor-LICENSE.txt. */
+@font-face {
+  font-family: 'Jait Twemoji';
+  src: url('../../assets/messenger/TwemojiColor.woff2') format('woff2') tech(color-COLRv1);
+  font-display: swap;
+}
+
+[data-emoji-service='discord'] .messenger-emoji-glyph {
+  font-family: 'Jait Twemoji', emoji;
+}
+
+[data-emoji-service='telegram'] .messenger-emoji-glyph {
+  font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', 'Jait Twemoji', emoji;
+}

@@ -1275,6 +1275,15 @@ async function searchOpenAI(
   }
 }
 
+function webSearchHttpFailure(provider: string, query: string, response: Response): ToolResult {
+  void response.body?.cancel().catch(() => undefined);
+  return {
+    ok: false,
+    message: `Web search (${provider}) failed (HTTP ${response.status}).`,
+    data: { provider, code: "upstream_http", status: response.status, query, results: [] },
+  };
+}
+
 async function searchBrave(
   guard: SSRFGuard,
   query: string,
@@ -1291,6 +1300,7 @@ async function searchBrave(
         "X-Subscription-Token": apiKey,
       },
     });
+    if (!response.ok) return webSearchHttpFailure("brave", query, response);
     const data = await response.json() as {
       web?: { results?: Array<{ title?: string; url?: string; description?: string }> };
     };
@@ -1303,8 +1313,8 @@ async function searchBrave(
       }))
       .filter((entry) => entry.title || entry.url || entry.snippet);
     return {
-      ok: response.ok,
-      message: response.ok ? "Search results (brave)" : `Brave search failed (${response.status})`,
+      ok: true,
+      message: "Search results (brave)",
       data: { provider: "brave", query, results },
     };
   } catch (err) {
@@ -1351,6 +1361,7 @@ async function searchPerplexity(
         messages: [{ role: "user", content: `Provide up to ${limit} web results for: ${query}` }],
       }),
     });
+    if (!response.ok) return webSearchHttpFailure("perplexity", query, response);
     const data = await response.json() as {
       choices?: Array<{ message?: { content?: string } }>;
       citations?: string[];
@@ -1367,8 +1378,8 @@ async function searchPerplexity(
       ? citationResults
       : [{ title: query, url: "", snippet: content }];
     return {
-      ok: response.ok,
-      message: response.ok ? "Search results (perplexity)" : `Perplexity search failed (${response.status})`,
+      ok: true,
+      message: "Search results (perplexity)",
       data: { provider: "perplexity", query, results },
     };
   } catch (err) {
@@ -1401,6 +1412,7 @@ async function searchGrok(
         tools: [{ type: "web_search" }],
       }),
     });
+    if (!response.ok) return webSearchHttpFailure("grok", query, response);
     const data = await response.json() as {
       output_text?: string;
       citations?: string[];
@@ -1421,8 +1433,8 @@ async function searchGrok(
       ? citationResults
       : [{ title: query, url: "", snippet: content }];
     return {
-      ok: response.ok,
-      message: response.ok ? "Search results (grok)" : `Grok search failed (${response.status})`,
+      ok: true,
+      message: "Search results (grok)",
       data: { provider: "grok", query, results },
     };
   } catch (err) {
@@ -1452,6 +1464,7 @@ async function searchGemini(
         tools: [{ google_search: {} }],
       }),
     });
+    if (!response.ok) return webSearchHttpFailure("gemini", query, response);
     const data = await response.json() as {
       candidates?: Array<{
         content?: { parts?: Array<{ text?: string }> };
@@ -1478,8 +1491,8 @@ async function searchGemini(
       ? grounded
       : [{ title: query, url: "", snippet: content }];
     return {
-      ok: response.ok,
-      message: response.ok ? "Search results (gemini)" : `Gemini search failed (${response.status})`,
+      ok: true,
+      message: "Search results (gemini)",
       data: { provider: "gemini", query, results },
     };
   } catch (err) {
@@ -1515,6 +1528,7 @@ async function searchKimi(
         tool_choice: "auto",
       }),
     });
+    if (!response.ok) return webSearchHttpFailure("kimi", query, response);
     const data = await response.json() as {
       search_results?: Array<{ title?: string; url?: string; content?: string }>;
       choices?: Array<{ message?: { content?: string } }>;
@@ -1535,8 +1549,8 @@ async function searchKimi(
       });
     }
     return {
-      ok: response.ok,
-      message: response.ok ? "Search results (kimi)" : `Kimi search failed (${response.status})`,
+      ok: true,
+      message: "Search results (kimi)",
       data: { provider: "kimi", query, results },
     };
   } catch (err) {

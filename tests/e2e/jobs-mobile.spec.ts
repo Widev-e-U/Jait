@@ -50,3 +50,45 @@ test('direct job and run links reach a job outside the list page', async ({ page
   await history.getByRole('button', { name: 'Close history dialog' }).click()
   await expect(page).toHaveURL(/\/jobs$/)
 })
+
+test('jobs distinguish a list failure from an empty result and can retry', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('jait-gateway-url', window.location.origin))
+  let requests = 0
+  await page.route('**/api/jobs**', route => ++requests === 1
+    ? route.fulfill({ status: 503, json: { error: 'Service unavailable' } })
+    : route.fulfill({ json: { items: [], total: 0, page: 1, size: 20 } }))
+  await page.goto('/src/e2e-fixtures/jobs-mobile.html')
+  await expect(page.getByRole('alert')).toContainText('Couldn’t load jobs')
+  await expect(page.getByText('No scheduled jobs yet')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'No scheduled jobs yet' })).toBeVisible()
+})
+
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`job dialog traps and restores focus with reduced motion set to ${reducedMotion}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion })
+    await page.setViewportSize({ width: 390, height: 840 })
+    await page.addInitScript(() => localStorage.setItem('jait-gateway-url', window.location.origin))
+    await page.route('**/api/jobs**', route => route.fulfill({ json: { items: [], total: 0, page: 1, size: 20 } }))
+    await page.goto('/src/e2e-fixtures/jobs-mobile.html')
+    const trigger = page.getByRole('button', { name: 'New Job', exact: true })
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'Create New Job' })
+    await expect(dialog).toBeVisible()
+    expect(await dialog.evaluate(el => el.contains(document.activeElement))).toBe(true)
+    const close = dialog.getByRole('button', { name: 'Close dialog' })
+    expect((await close.boundingBox())?.height).toBe(44)
+    await close.focus()
+    await page.keyboard.press('Shift+Tab')
+    const create = dialog.getByRole('button', { name: 'Create Job', exact: true })
+    await expect(create).toBeFocused()
+    await expect(create).toBeInViewport({ ratio: 1 })
+    const motion = await dialog.evaluate(el => parseFloat(getComputedStyle(el).animationDuration))
+    expect(motion).toBe(reducedMotion === 'reduce' ? 0.00001 : 0.18)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(trigger).toBeFocused()
+  })
+}

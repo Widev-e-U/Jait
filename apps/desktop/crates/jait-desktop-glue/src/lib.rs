@@ -784,6 +784,7 @@ impl HostState {
                     "login-input" => self.provider_login_input(&params),
                     "logout" => self.provider_logout(&params),
                     "list-models" => self.provider_list_models(&params),
+                    "read-usage" => self.provider_read_usage(&params),
                     "update-status" => self.provider_update_status(&params),
                     "update" => self.provider_update(&params),
                     "start" | "start-session" => self.provider_start(&params),
@@ -1665,6 +1666,73 @@ impl HostState {
         core::runner::list_codex_models(&*resolver, env)
     }
 
+    fn provider_read_usage(&self, params: &Value) -> Result<Value, String> {
+        let (provider_id, provider_type) = Self::provider_identity(params)?;
+        if !provider_id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        {
+            return Err("Invalid provider account ID".into());
+        }
+        if provider_type == "codex" {
+            let env = self.provider_account_env(&provider_id, &provider_type)?;
+            let resolver = self.resolver.lock().clone();
+            return core::runner::read_codex_usage(&*resolver, env);
+        }
+
+        let credential_path = self
+            .data_dir
+            .join("provider-accounts")
+            .join(provider_id)
+            .join(".claude")
+            .join(".credentials.json");
+        let credentials: Value = std::fs::read(credential_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let oauth = &credentials["claudeAiOauth"];
+        let token = oauth["accessToken"].as_str().filter(|token| !token.is_empty())
+            .filter(|_| oauth["expiresAt"].as_f64().is_none_or(|expires| expires >= chrono::Utc::now().timestamp_millis() as f64))
+            .ok_or("Claude is not signed in (or its session expired). Start a Claude chat on this device to re-authenticate.")?;
+        let response = reqwest::blocking::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .map_err(|_| "Could not initialize the Claude usage request")?
+            .get("https://api.anthropic.com/api/oauth/usage")
+            .bearer_auth(token)
+            .header("anthropic-beta", "oauth-2025-04-20")
+            .header("Accept", "application/json")
+            .send()
+            .map_err(|_| "Could not reach Claude for usage")?;
+        if !response.status().is_success() {
+            let retry_after = response
+                .headers()
+                .get("retry-after")
+                .and_then(|value| value.to_str().ok());
+            return Ok(json!({"status": response.status().as_u16(), "retryAfter": retry_after}));
+        }
+        let body: Value = serde_json::from_reader(std::io::Read::take(response, 64 * 1024))
+            .map_err(|_| "Claude returned an unexpected usage response")?;
+        let mut usage = serde_json::Map::new();
+        for name in [
+            "five_hour",
+            "seven_day",
+            "seven_day_opus",
+            "seven_day_sonnet",
+        ] {
+            if let Some(utilization) = body[name]["utilization"].as_f64() {
+                let resets_at = body[name]["resets_at"].as_str();
+                usage.insert(
+                    name.into(),
+                    json!({"utilization": utilization, "resets_at": resets_at}),
+                );
+            }
+        }
+        Ok(json!({"status": 200, "usage": usage}))
+    }
+
     fn provider_start(&self, params: &Value) -> Result<Value, String> {
         let provider = params
             .get("providerType")
@@ -2140,6 +2208,9 @@ while IFS= read -r line; do
       printf '{"id":%s,"result":{"userAgent":{"name":"fake-codex","version":"0.0.0"}}}\n' "$id" ;;
     thread/start)
       printf '{"id":%s,"result":{"thread":{"id":"thr-glue-1"}}}\n' "$id" ;;
+    account/rateLimits/read)
+      [ "$CODEX_HOME" = "$HOME" ] && [ "${CODEX_HOME##*/}" = "codex-work" ] || exit 1
+      printf '{"id":%s,"result":{"rateLimits":{"primary":{"usedPercent":10,"windowDurationMins":10080,"resetsAt":2000000000}}}}\n' "$id" ;;
     model/list)
       printf '{"id":%s,"result":{"data":[{"id":"gpt-5-codex","displayName":"GPT-5 Codex"}]}}\n' "$id" ;;
     turn/start)
@@ -3033,6 +3104,37 @@ exit 2
             })
         );
         assert!(dir.join("provider-accounts/codex-work").is_dir());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn provider_usage_reads_the_selected_codex_home() {
+        if !bash_available() {
+            return;
+        }
+        let dir = temp_dir();
+        let st = HostState::new_with_dir(dir.clone());
+        st.set_resolver(Box::new(fake_codex_resolver(&write_fake_codex(&dir))));
+
+        let result = st
+            .dispatch(
+                "desktop:provider-op",
+                &[
+                    json!("read-usage"),
+                    json!({"providerId": "codex-work", "providerType": "codex"}),
+                ],
+            )
+            .unwrap();
+        assert_eq!(result["rateLimits"]["primary"]["windowDurationMins"], 10080);
+        assert!(st
+            .dispatch(
+                "desktop:provider-op",
+                &[
+                    json!("read-usage"),
+                    json!({"providerId": "../other", "providerType": "codex"}),
+                ]
+            )
+            .is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
 

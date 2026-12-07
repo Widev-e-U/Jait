@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { SessionSelector } from '@/components/chat/session-selector'
 import { ConfirmDialogProvider, useConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -6,27 +7,32 @@ import { useProjects, type ProjectRecord, type ProjectSession } from '@/hooks/us
 import { useUICommands } from '@/hooks/useUICommands'
 import '@/index.css'
 
-const sessions = (prefix: string, projectId: string | null): ProjectSession[] => [2, 1, 3].map((index) => ({
-  id: `${prefix}-${index}`,
-  projectId,
-  name: `${prefix} ${index}`,
-  projectPath: null,
-  status: 'active',
-  createdAt: '2026-01-01T00:00:00.000Z',
-  lastActiveAt: new Date(Date.UTC(2026, 6, 4 - index)).toISOString(),
-  viewedAt: null,
-  metadata: null,
-}))
+const sessions = (prefix: string, projectId: string | null): ProjectSession[] => [2, 1, 3].map((index) => {
+  const lastActiveAt = new Date(Date.UTC(2026, 6, 4 - index)).toISOString()
+  return {
+    id: `${prefix}-${index}`,
+    projectId,
+    name: `${prefix} ${index}`,
+    projectPath: null,
+    status: 'active',
+    createdAt: new Date(Date.UTC(2026, 6, 3 - index)).toISOString(),
+    lastActiveAt,
+    viewedAt: lastActiveAt,
+    metadata: null,
+  }
+})
 
 const fixtureOptions = new URLSearchParams(window.location.search)
 
 function fork(parent: ProjectSession, id: string, kind: 'manual' | 'background-command'): ProjectSession {
   const label = kind === 'manual' ? 'Fork' : 'Background terminal'
+  const lastActiveAt = new Date().toISOString()
   return {
     ...parent,
     id,
     name: `${label} · ${parent.name}`,
-    lastActiveAt: new Date().toISOString(),
+    lastActiveAt,
+    viewedAt: lastActiveAt,
     metadata: JSON.stringify({ branch: { kind, parentSessionId: parent.id } }),
   }
 }
@@ -77,6 +83,47 @@ export function renameProjectChat(id: string, name: string) {
   return chat
 }
 
+if (fixtureOptions.has('unread')) gatewayProjects[0].sessions[1].viewedAt = null
+
+if (fixtureOptions.has('status')) {
+  const sample = gatewayProjects[0]
+  sample.title = 'Jait'
+  sample.rootPath = '/home/jakob/jait'
+  sample.description = 'Local-first agent workspace'
+  sample.sessions[0].name = 'Review chat sidebar navigation'
+  sample.sessions[1].name = 'Reconnect after an interrupted stream'
+  sample.sessions[1].metadata = JSON.stringify({ chat: { lastError: 'The connection closed' } })
+  sample.sessions[2].name = 'Update project setup docs'
+  for (const session of sample.sessions) session.viewedAt = null
+  const chatNames = ['Clean up the settings panel', 'Verify the mobile project view', 'Add terminal test coverage']
+  sample.sessions.push(...Array.from({ length: 42 }, (_, index): ProjectSession => ({
+    ...sample.sessions[2],
+    id: `earlier-${index}`,
+    name: index === 41 ? 'Prepare release notes' : chatNames[index] ?? `Project maintenance ${index + 1}`,
+    createdAt: new Date(Date.UTC(2026, 5, 27 - index)).toISOString(),
+    lastActiveAt: new Date(Date.UTC(2026, 5, 28 - index)).toISOString(),
+  })))
+}
+
+if (fixtureOptions.has('runningFirst')) {
+  const sample = gatewayProjects[0]
+  sample.title = 'Jait'
+  for (const chats of [sample.sessions, personalSessions]) {
+    const [newerRun, readChat, olderRun] = chats
+    newerRun.name = 'Verify the chat sidebar'
+    olderRun.name = 'Run the browser checks'
+    olderRun.lastActiveAt = '2026-07-05T00:00:00.000Z'
+    olderRun.viewedAt = olderRun.lastActiveAt
+    olderRun.metadata = JSON.stringify({ branch: { kind: 'manual', parentSessionId: readChat.id } })
+    readChat.name = 'Review the latest reply'
+  }
+}
+
+if (fixtureOptions.has('folders')) {
+  Object.assign(gatewayProjects[0], { kind: 'folder', rootPath: null })
+  gatewayProjects[1].parentId = gatewayProjects[0].id
+}
+
 if (fixtureOptions.has('forks')) {
   const personalParent = personalSessions.find((session) => session.id === 'Personal chat-3')!
   personalParent.name = 'Release notes'
@@ -92,7 +139,7 @@ if (fixtureOptions.has('forks')) {
 
 // Stands in for the gateway: `GET /api/projects?limit=N` returns the N most
 // recently active projects, newest first, and whether older ones remain.
-window.fetch = async (input) => {
+window.fetch = async (input, init) => {
   const url = new URL(String(input), window.location.href)
   let data: unknown = {}
   if (url.pathname.endsWith('/api/projects')) {
@@ -109,6 +156,13 @@ window.fetch = async (input) => {
     }
   } else if (url.pathname.endsWith('/api/sessions')) {
     data = { sessions: personalSessions }
+  } else if (url.pathname.endsWith('/viewed') && init?.method === 'POST') {
+    const sessionId = decodeURIComponent(url.pathname.split('/').at(-2)!)
+    const session = personalSessions.find((chat) => chat.id === sessionId)
+      ?? gatewayProjects.flatMap((project) => project.sessions).find((chat) => chat.id === sessionId)
+    if (!session) return new Response(null, { status: 404 })
+    session.viewedAt = JSON.parse(String(init.body)).lastActiveAt
+    data = { session }
   } else if (url.pathname.startsWith('/api/sessions/')) {
     const sessionId = decodeURIComponent(url.pathname.slice('/api/sessions/'.length))
     data = personalSessions.find((session) => session.id === sessionId)
@@ -121,6 +175,10 @@ window.fetch = async (input) => {
 
 function Harness() {
   const confirm = useConfirmDialog()
+  const [olderRunFinished, setOlderRunFinished] = useState(false)
+  const streamingSessionIds = fixtureOptions.has('runningFirst')
+    ? new Set(['Personal chat-2', 'Project chat-2', ...(!olderRunFinished ? ['Personal chat-3', 'Project chat-3'] : [])])
+    : fixtureOptions.has('status') ? new Set(['Project chat-2']) : undefined
   const liveToken = fixtureOptions.has('live') ? `fixture.${btoa(JSON.stringify({ sub: 'sidebar-fixture' }))}.fixture` : null
   const state = useProjects(liveToken ?? 'fixture')
   useUICommands({
@@ -141,9 +199,10 @@ function Harness() {
           hasMoreProjects={state.hasMoreProjects}
           showFewerProjects={state.projects.length > state.projectListLimit}
           isMobile={fixtureOptions.has('touch')}
+          streamingSessionIds={streamingSessionIds}
+          onNewChatInProject={fixtureOptions.has('status') ? () => {} : undefined}
           onSelectProjectSession={state.switchSession}
           onSelectPersonalSession={(sessionId) => state.switchSession(null, sessionId)}
-          onSelectProject={() => {}}
           onArchiveSession={fixtureOptions.has('archive') ? (sessionId) => {
             const session = state.personalSessions.find(candidate => candidate.id === sessionId)
             void confirm({
@@ -160,6 +219,20 @@ function Harness() {
           onShowFewer={state.showFewerProjects}
         />
       </aside>
+      {fixtureOptions.has('runningFirst') && <div>
+        <button onClick={() => {
+          for (const sessions of [gatewayProjects[0].sessions, personalSessions]) {
+            const olderRun = sessions.find((session) => session.id.endsWith('chat-3'))!
+            olderRun.lastActiveAt = '2026-07-06T00:00:00.000Z'
+          }
+          void state.fetchProjects().then(() => setOlderRunFinished(true))
+        }}>Finish older run</button>
+        <button onClick={() => {
+          const chat = [...state.personalSessions, ...state.projects.flatMap((project) => project.sessions)]
+            .find((session) => session.id === state.activeSessionId)
+          if (chat) void state.markSessionViewed(chat.id, chat.lastActiveAt)
+        }}>View latest reply</button>
+      </div>}
       {!fixtureOptions.has('live') && <button
         className="h-8 shrink-0 self-start rounded-md border px-3 text-sm"
         onClick={() => {

@@ -185,6 +185,28 @@ describe("chat route auth guards", () => {
       ],
     });
 
+    const promptIndexUrl = `/api/sessions/${session.id}/messages?view=prompt-index`;
+    const indexResponse = await app.inject({ method: "GET", url: promptIndexUrl, headers });
+    expect(indexResponse.statusCode).toBe(200);
+    expect(indexResponse.json()).toEqual({ prompts: [0, 2, 4, 6].map(index => ({
+      id: `${session.id}-${index}`, index, preview: `content-${index}`,
+    })) });
+    const unauthenticated = await app.inject({ method: "GET", url: promptIndexUrl });
+    expect(unauthenticated.statusCode).toBe(401);
+
+    const forwardResponse = await app.inject({
+      method: "GET", url: `/api/sessions/${session.id}/messages?start=2&limit=3`, headers,
+    });
+    expect(forwardResponse.statusCode).toBe(200);
+    expect(forwardResponse.json()).toMatchObject({
+      start: 2, end: 5, total: 8, hasMore: true,
+      messages: [2, 3, 4].map(index => ({ id: `${session.id}-${index}`, content: `content-${index}` })),
+    });
+    const finalPage = await app.inject({
+      method: "GET", url: `/api/sessions/${session.id}/messages?start=8&limit=3`, headers,
+    });
+    expect(finalPage.json()).toMatchObject({ start: 8, end: 8, total: 8, messages: [] });
+
     await app.close();
   });
 

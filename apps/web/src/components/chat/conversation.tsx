@@ -1,10 +1,12 @@
+import { scrollBehavior } from '@/lib/motion'
+import type { SessionPromptIndexEntry } from '@jait/shared'
 import { isUserTurn } from '@/lib/conversation-turn'
 import { Children, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { observeConversationRect } from '@/lib/conversation-viewport'
 import { ArrowRight, ChevronUp, Loader2 } from 'lucide-react'
 import { Conversation as AIConversation, ConversationScrollButton } from '@/components/ai-elements/conversation'
-import { ConversationMessageRail, getMessageRailPreview, type MessageRailEntry } from './conversation-message-rail'
+import { ConversationMessageRail, getMessageRailPreview, mergeMessageRailEntries, type MessageRailEntry } from './conversation-message-rail'
 import { TOOL_CARD_ANCHOR_SETTLE_MS, TOOL_CARD_TOGGLE_EVENT } from './tool-card-anchor'
 import { cn } from '@/lib/utils'
 import { getChatTranscriptColumnClassName } from './message-edit-layout'
@@ -42,6 +44,8 @@ interface ConversationProps {
    * at a flat default, leaving big gaps when scrolling through history.
    */
   messageEstimateInputs?: Array<{
+    id?: string
+    clientMessageId?: string
     content?: unknown
     displayContent?: string
     thinking?: unknown
@@ -72,6 +76,13 @@ interface ConversationProps {
   scrollToMessageId?: string | null
   /** Show navigation ticks for user messages, errors, and system notices in wide chat panels. */
   showMinimap?: boolean
+  promptIndex?: readonly SessionPromptIndexEntry[]
+  onJumpToUnloadedPrompt?: (prompt: SessionPromptIndexEntry) => void
+  historyJump?: { id: string }
+  onLoadLater?: () => void
+  onReturnToLatest?: () => void
+  historyRequest?: 'jump' | 'earlier' | 'later'
+  historyError?: 'jump' | 'earlier' | 'later'
   /** Message row that must paint above neighboring virtualized rows while editing. */
   elevatedMessageId?: string | null
 }
@@ -497,7 +508,7 @@ export function TerminalReceiptGroup({ receipts }: { receipts: string[] }) {
   )
 }
 
-export function Conversation({ variant = 'assistant', sessionId, authToken, children, className, mobile = false, loading, openingLayoutPending = false, isStreaming, loadingLabel = 'Loading conversation', messageContents, messageEstimateInputs, hasMore, onLoadMore, onEditPreviousUserMessage, scrollToMessageId, showMinimap = false, elevatedMessageId, onLatestContentViewed }: ConversationProps) {
+export function Conversation({ variant = 'assistant', sessionId, authToken, children, className, mobile = false, loading, openingLayoutPending = false, isStreaming, loadingLabel = 'Loading conversation', messageContents, messageEstimateInputs, hasMore, onLoadMore, onEditPreviousUserMessage, scrollToMessageId, showMinimap = false, promptIndex, onJumpToUnloadedPrompt, historyJump, onLoadLater, onReturnToLatest, historyRequest, historyError, elevatedMessageId, onLatestContentViewed }: ConversationProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   // The scroll container mounts once there is history to position.
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
@@ -538,8 +549,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
   messageRolesRef.current = messageRoles
   const messageRailEntries = useMemo(() => {
     if (!showMinimap) return []
-    let userMessageNumber = 0
-    return childItems.flatMap<MessageRailEntry>((child, index) => {
+    const loaded = childItems.flatMap<MessageRailEntry>((child, index) => {
       const message = messageEstimateInputs?.[index]
       if (!message || hiddenReceiptIndices.has(index)) return []
       const errorSegment = Array.isArray(message.segments)
@@ -547,7 +557,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
         : undefined
       const error = errorSegment?.content ?? message.error
       const key = typeof child === 'object' && child !== null && 'key' in child ? child.key : null
-      const entry = { key: key == null ? index : String(key), index }
+      const entry = { key: message.id ?? (key == null ? index : String(key)), index }
       if (typeof error === 'string' && error.trim()) {
         const preview = getMessageRailPreview(error)
         return [{ ...entry, kind: 'error', preview, label: `Error: ${preview}` }]
@@ -558,9 +568,10 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
       }
       if (messageRoles[index] !== 'user') return []
       const preview = getMessageRailPreview(message.displayContent ?? messageContents?.[index])
-      return [{ ...entry, kind: 'user', preview, label: `Message ${++userMessageNumber}: ${preview}` }]
+      return [{ ...entry, clientMessageId: message.clientMessageId, kind: 'user', preview, label: '' }]
     })
-  }, [showMinimap, childItems, messageEstimateInputs, hiddenReceiptIndices, messageContents, messageRoles])
+    return mergeMessageRailEntries(loaded, promptIndex)
+  }, [showMinimap, childItems, messageEstimateInputs, hiddenReceiptIndices, messageContents, messageRoles, promptIndex])
   const hasMessageRail = !loading && messageRailEntries.length > 0
   const [isAtBottom, setIsAtBottom] = useState(true)
   const [canJumpUp, setCanJumpUp] = useState(false)
@@ -616,14 +627,11 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
   const detachedRef = useRef(false)
   // Last scrollToMessageId handled, so we only force-scroll on a genuinely new
   // target (not on every re-render while the value stays constant).
-  const prevScrollTargetRef = useRef(
-    childItems.length === 1 && !!messageEstimateInputs?.[0] && isUserTurn(messageEstimateInputs[0])
-      ? null
-      : scrollToMessageId ?? null,
-  )
-  // Mounted before the transcript existed, so the first batch of messages is a
-  // candidate for initial history positioning.
-  const awaitingInitialTranscriptRef = useRef(childItems.length === 0)
+  const prevScrollTargetRef = useRef<string | null>(null)
+  // A transcript can mount with the prompt and reply placeholder already in
+  // place. Classify that first target when its row is available, like history
+  // that arrives after mount.
+  const awaitingInitialTranscriptRef = useRef(childItems.length === 0 || scrollToMessageId != null)
   const pendingTopAlignIdRef = useRef<string | null>(null)
   const heldNewTurnSpaceRef = useRef(false)
   const alignedTurnSizeRef = useRef<number | null>(null)
@@ -1116,7 +1124,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
     // very bottom edge (not merely near it), so new content arriving while the
     // user is scrolled up never re-enables stick-to-bottom.
     if (detachedRef.current) {
-      if (atVeryBottom && !scrollingUp) {
+      if (atVeryBottom && !scrollingUp && !onLoadLater) {
         detachedRef.current = false
         stickToBottomRef.current = true
         setStickToBottom(true)
@@ -1132,9 +1140,10 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
       stickToBottomRef.current = true
       setStickToBottom(true)
     }
-  }, [findPreviousUserMessage])
+  }, [findPreviousUserMessage, onLoadLater])
 
-  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth', settle = false, onSettled?: () => void) => {
+  const scrollToBottom = useCallback((requestedBehavior: ScrollBehavior = 'smooth', settle = false, onSettled?: () => void) => {
+    const behavior = scrollBehavior(requestedBehavior)
     const el = scrollRef.current
     if (!el) return
     // Resize and streaming follow-ups can replace each other. Keep the
@@ -1298,12 +1307,16 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
   }, [childItems, elevatedMessageId, pendingEditJumpIndex])
 
   const [pendingErrorJump, setPendingErrorJump] = useState<number | null>(null)
-  const jumpToRailEntry = useCallback(({ index, kind }: MessageRailEntry) => {
+  const jumpToRailEntry = useCallback(({ index, kind, prompt }: MessageRailEntry) => {
+    if (index == null) {
+      if (prompt) onJumpToUnloadedPrompt?.(prompt)
+      return
+    }
     setPreviousMessagePreviewSuppressed(false)
     detachFromBottom()
     setPendingErrorJump(kind === 'error' ? index : null)
     virtualizerRef.current.scrollToIndex(index, { align: kind === 'error' ? 'start' : 'center', behavior: 'auto' })
-  }, [detachFromBottom])
+  }, [detachFromBottom, onJumpToUnloadedPrompt])
 
   // Once the virtual row mounts, reveal the error itself within the reply.
   useLayoutEffect(() => {
@@ -1562,6 +1575,36 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
     return () => observer.disconnect()
   }, [variant, initialScrollReady, topAnchoredMessageId, restoreScrollAnchor, scrollToBottom, updateBottomState])
 
+  const lastHistoryJump = useRef<typeof historyJump>(undefined)
+  useLayoutEffect(() => {
+    if (!historyJump || historyJump === lastHistoryJump.current || !scrollElement) return
+    const index = messageEstimateInputs?.findIndex(message => message.id === historyJump.id) ?? -1
+    if (index < 0) return
+    lastHistoryJump.current = historyJump
+    pendingPrependAnchorRef.current = false
+    pendingPrependBaselineRef.current = null
+    loadMoreTriggeredRef.current = false
+    clearTimeout(rearmTimerRef.current)
+    pendingTopAlignIdRef.current = null
+    heldNewTurnSpaceRef.current = false
+    alignedTurnSizeRef.current = null
+    setTopAnchoredMessageId(null)
+    jumpToRailEntry({ index, key: historyJump.id, kind: 'user', label: '', preview: '' })
+    captureScrollAnchor()
+  }, [historyJump, messageEstimateInputs, scrollElement, jumpToRailEntry, captureScrollAnchor])
+
+  useEffect(() => {
+    if (!scrollElement || !initialScrollReady || !onLoadLater || historyRequest || historyError === 'later') return
+    const loadNearEnd = () => {
+      if (scrollElement.scrollHeight - scrollElement.clientHeight - scrollElement.scrollTop < LOAD_MORE_SCROLL_THRESHOLD_PX) {
+        onLoadLater()
+      }
+    }
+    loadNearEnd()
+    scrollElement.addEventListener('scroll', loadNearEnd, { passive: true })
+    return () => scrollElement.removeEventListener('scroll', loadNearEnd)
+  }, [committedSize, historyError, historyRequest, initialScrollReady, onLoadLater, scrollElement])
+
   const browser = useMemo(() => variant === 'assistant' ? findConversationBrowser(messageEstimateInputs ?? [], sessionId) : null, [variant, messageEstimateInputs, sessionId])
   // A screen share is only shown in the chat that owns it; shares owned by other
   // conversations (or gateway-wide shares) never render here.
@@ -1579,6 +1622,13 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
       <div className="chat-conversation-viewport relative flex min-h-0 flex-1 overflow-hidden" data-conversation-viewport>
         {(waitingForHistory || positioningHistory) && (
           <ConversationPositioningSkeleton label={loadingLabel} />
+        )}
+        {(historyRequest === 'jump' || historyError === 'jump') && (
+          <div role="status" className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center">
+            <span className="rounded-full border bg-background px-3 py-1 text-xs text-muted-foreground">
+              {historyRequest === 'jump' ? 'Loading message…' : 'Could not load message. Select its line to retry.'}
+            </span>
+          </div>
         )}
         {!waitingForHistory && (
           <div
@@ -1613,12 +1663,12 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
                     onClick={requestOlderMessages}
                     className="flex items-center gap-2 rounded-full border border-border/70 bg-background/95 px-3 py-1.5 text-xs text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-muted/50"
                   >
-                    {loading && loadMoreTriggeredRef.current ? (
+                    {(loading && loadMoreTriggeredRef.current) || historyRequest === 'earlier' ? (
                       <Loader2 className="h-3 w-3 animate-spin text-primary" aria-hidden="true" />
                     ) : (
                       <ChevronUp className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
                     )}
-                    <span>Load earlier messages</span>
+                    <span>{historyError === 'earlier' ? 'Retry loading earlier messages' : 'Load earlier messages'}</span>
                   </button>
                 </div>
               )}
@@ -1644,9 +1694,11 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
                     // while the sizer was current: a row that grew ahead of its
                     // measurement overflowed past it, so pinning to the bottom
                     // alternated between flush and padded — a 4–12px jiggle.
-                    className={virtualItem.index === childItems.length - 1
-                      ? (variant === 'messenger' ? 'pb-6' : 'pb-1 sm:pb-3')
-                      : undefined}
+                    className={cn(
+                      virtualItem.index === childItems.length - 1 && (variant === 'messenger' ? 'pb-6' : 'pb-1 sm:pb-3'),
+                      // Translated rows create stacking contexts. Keep the toolbar above the next row while in use.
+                      'has-[[data-user-message-actions]]:hover:z-10 has-[[data-user-message-actions]]:focus-within:z-10',
+                    )}
                     style={{
                       position: 'absolute',
                       top: 0,
@@ -1662,6 +1714,13 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
                   </div>
                 ))}
               </div>
+              {onLoadLater && (
+                <div className="flex justify-center py-3">
+                  <button type="button" className="rounded-full border px-3 py-1.5 text-xs text-muted-foreground disabled:opacity-70" onClick={onLoadLater} disabled={historyRequest != null}>
+                    {historyRequest === 'later' ? 'Loading newer messages…' : historyError === 'later' ? 'Retry loading newer messages' : 'Load newer messages'}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1703,13 +1762,17 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
           </div>
         )}
 
-        {initialScrollReady && !loading && !isAtBottom && (
+        {initialScrollReady && !loading && (!isAtBottom || onReturnToLatest) && (
           <TooltipHint content="Scroll to latest message">
           <ConversationScrollButton
             aria-label="Scroll to latest message"
             className={cn('chat-scroll-latest left-auto bottom-5 translate-x-0', hasMessageRail && 'chat-scroll-latest-with-rail')}
             style={{ '--scroll-control-gap': `${FLOATING_CONTROL_GAP_PX}px` } as CSSProperties}
             onClick={() => {
+              if (onReturnToLatest) {
+                onReturnToLatest()
+                return
+              }
               detachedRef.current = false
               setStickToBottom(true)
               stickToBottomRef.current = true

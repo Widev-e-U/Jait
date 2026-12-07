@@ -14,7 +14,7 @@ import type { OpenCodeGoUsage } from "./subscription-usage-fetchers.js";
  * snapshots are read from its authenticated usage endpoint.
  */
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, notInArray } from "drizzle-orm";
 import type { JaitDB } from "../db/connection.js";
 import { providerUsage } from "../db/schema.js";
 import type { NotificationService } from "./notifications.js";
@@ -187,31 +187,42 @@ export class ProviderUsageService {
       ["primary", rateLimits.primary],
       ["secondary", rateLimits.secondary],
     ] as const;
-    for (const [fallbackType, window] of windows) {
-      if (!window) continue;
-      const rateLimitType = window.windowDurationMins === 300 ? "five_hour" : window.windowDurationMins === 10_080 ? "seven_day" : fallbackType;
-      const utilization = Math.min(1, Math.max(0, window.usedPercent / 100));
-      this.recordSnapshot({
-        accountId,
-        rateLimitType,
-        providerType: "codex",
-        status: utilization >= 1 || accountExhausted ? "rejected" : utilization >= WARNING_THRESHOLD ? "allowed_warning" : "allowed",
-        utilization,
-        // Codex reports epoch seconds (verified against codex-cli 0.163).
-        resetsAt: typeof window.resetsAt === "number" ? new Date(window.resetsAt * 1000).toISOString() : null,
-        isUsingOverage: false,
-        raw: {
-          planType: rateLimits.planType ?? null,
-          ordinaryUsageAllowed: response.ordinaryUsageAllowed ?? null,
-          windowDurationMins: window.windowDurationMins,
-          resetSource: typeof window.resetsAt === "number" ? "provider-reported" : null,
-          credits: rateLimits.credits ?? null,
-          resetCredits: response.rateLimitResetCredits ?? null,
-          rateLimitReachedType: rateLimits.rateLimitReachedType ?? null,
-          spendControlReached: rateLimits.spendControlReached ?? null,
-        },
-      });
-    }
+    // A successful Codex read describes the complete set of subscription windows.
+    // Replace it as a unit so a removed window cannot survive a plan change.
+    this.db.transaction((tx) => {
+      const activeTypes: string[] = [];
+      for (const [fallbackType, window] of windows) {
+        if (!window) continue;
+        const rateLimitType = window.windowDurationMins === 300 ? "five_hour" : window.windowDurationMins === 10_080 ? "seven_day" : fallbackType;
+        const utilization = Math.min(1, Math.max(0, window.usedPercent / 100));
+        activeTypes.push(rateLimitType);
+        this.recordSnapshot({
+          accountId,
+          rateLimitType,
+          providerType: "codex",
+          status: utilization >= 1 || accountExhausted ? "rejected" : utilization >= WARNING_THRESHOLD ? "allowed_warning" : "allowed",
+          utilization,
+          // Codex reports epoch seconds (verified against codex-cli 0.163).
+          resetsAt: typeof window.resetsAt === "number" ? new Date(window.resetsAt * 1000).toISOString() : null,
+          isUsingOverage: false,
+          raw: {
+            planType: rateLimits.planType ?? null,
+            ordinaryUsageAllowed: response.ordinaryUsageAllowed ?? null,
+            windowDurationMins: window.windowDurationMins,
+            resetSource: typeof window.resetsAt === "number" ? "provider-reported" : null,
+            credits: rateLimits.credits ?? null,
+            resetCredits: response.rateLimitResetCredits ?? null,
+            rateLimitReachedType: rateLimits.rateLimitReachedType ?? null,
+            spendControlReached: rateLimits.spendControlReached ?? null,
+          },
+        }, tx);
+      }
+      tx.delete(providerUsage).where(and(
+        eq(providerUsage.accountId, accountId),
+        eq(providerUsage.providerType, "codex"),
+        activeTypes.length ? notInArray(providerUsage.rateLimitType, activeTypes) : undefined,
+      )).run();
+    });
   }
 
   recordOllamaUsage(
@@ -375,9 +386,9 @@ export class ProviderUsageService {
     resetsAt: string | null;
     isUsingOverage: boolean;
     raw: Record<string, unknown>;
-  }): void {
+  }, db = this.db): void {
     const updatedAt = new Date().toISOString();
-    const existing = this.db
+    const existing = db
       .select()
       .from(providerUsage)
       .where(and(eq(providerUsage.accountId, input.accountId), eq(providerUsage.rateLimitType, input.rateLimitType)))
@@ -394,13 +405,13 @@ export class ProviderUsageService {
       updatedAt,
     };
     if (existing) {
-      this.db
+      db
         .update(providerUsage)
         .set(row)
         .where(and(eq(providerUsage.accountId, input.accountId), eq(providerUsage.rateLimitType, input.rateLimitType)))
         .run();
     } else {
-      this.db.insert(providerUsage).values(row).run();
+      db.insert(providerUsage).values(row).run();
     }
   }
 

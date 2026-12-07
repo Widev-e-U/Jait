@@ -350,7 +350,7 @@ export function ThreadsPage({
           <div className={`flex-1 flex flex-col min-w-0 overflow-y-auto ${isMobile ? 'pt-8' : ''}`}>
             <div className="relative z-10 flex flex-col items-center px-3 pb-8 pt-8 sm:px-4 sm:pb-2 sm:pt-4">
               <div className="w-full max-w-4xl">
-                <h1 className="mb-3 text-center text-xl font-semibold tracking-tight sm:mb-4 sm:text-2xl">What do you want to build?</h1>
+                <h1 className="workspace-title mb-3 text-center sm:mb-4">What do you want to build?</h1>
                 {automation.error && (
                   <div className="flex items-center gap-2.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-400 mb-3">
                     <AlertTriangle className="h-4 w-4 shrink-0" />

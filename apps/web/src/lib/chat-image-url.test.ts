@@ -1,18 +1,20 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 
 let resolveChatImageUrl: typeof import('./chat-image-url')['resolveChatImageUrl']
+let getChatImageSource: typeof import('./chat-image-url')['getChatImageSource']
 
 describe('resolveChatImageUrl', () => {
   beforeAll(async () => {
     ;(globalThis as typeof globalThis & { window?: unknown }).window = {
       location: {
+        href: 'http://localhost:8000/',
         origin: 'http://localhost:8000',
         port: '8000',
         protocol: 'http:',
         hostname: 'localhost',
       },
     }
-    ;({ resolveChatImageUrl } = await import('./chat-image-url'))
+    ;({ getChatImageSource, resolveChatImageUrl } = await import('./chat-image-url'))
   })
 
   const apiUrl = 'http://localhost:8000'
@@ -37,6 +39,27 @@ describe('resolveChatImageUrl', () => {
     expect(resolveChatImageUrl('.jait/shots/provider-selector-390.png', apiUrl, 'chat-1')).toBe(
       'http://localhost:8000/api/browser/screenshot?path=.jait%2Fshots%2Fprovider-selector-390.png&sessionId=chat-1',
     )
+  })
+
+  it('adds the active chat to legacy screenshot links and serves files beside the project root', () => {
+    expect(resolveChatImageUrl('/api/browser/screenshot?path=shot.png', apiUrl, 'chat-1')).toBe(
+      `${apiUrl}/api/browser/screenshot?path=shot.png&sessionId=chat-1`,
+    )
+    expect(resolveChatImageUrl(`${apiUrl}/api/browser/screenshot?path=shot.png&sessionId=chat-2`, apiUrl, 'chat-1')).toBe(
+      `${apiUrl}/api/browser/screenshot?path=shot.png&sessionId=chat-2`,
+    )
+    expect(resolveChatImageUrl('shot.png', apiUrl, 'chat-1')).toBe(
+      `${apiUrl}/api/browser/screenshot?path=shot.png&sessionId=chat-1`,
+    )
+  })
+
+  it('requires consent for other origins and non-screenshot routes', () => {
+    const path = '/api/browser/screenshot?path=shot.png'
+    expect(getChatImageSource(`${apiUrl}${path}`, apiUrl)).toEqual({ src: `${apiUrl}${path}` })
+    expect(getChatImageSource(`http://localhost:8001${path}`, apiUrl)?.externalHost).toBe('localhost:8001')
+    expect(getChatImageSource(`${apiUrl}/api/dev-proxy/4173/shot.png`, apiUrl)?.externalHost).toBe('localhost:8000')
+    expect(getChatImageSource(resolveChatImageUrl('//example.com/shot.png', apiUrl), apiUrl)?.externalHost).toBe('example.com')
+    expect(getChatImageSource('https://user@example.com/shot.png', apiUrl)).toBeNull()
   })
 
   it('rejects non-image custom schemes', () => {

@@ -59,7 +59,7 @@ export function GatewayUnavailable({ onRetry, canSetBackend = false }: GatewayUn
           <ServerCrash className="h-10 w-10 text-destructive" />
         </div>
         <div className="space-y-2">
-          <h1 className="text-2xl font-semibold tracking-tight">Backend Unavailable</h1>
+          <h1 className="page-title">Backend Unavailable</h1>
           <p className="text-sm text-muted-foreground">
             Unable to connect to the Jait gateway at{' '}
             <code className="rounded bg-muted px-1.5 py-0.5 text-xs font-mono">

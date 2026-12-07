@@ -506,7 +506,7 @@ function milestoneInstructions(loop: ChatLoop): string[] {
   const done = Math.min(loop.completedMilestones ?? 0, milestones.length);
   return [
     `Milestones: ${JSON.stringify(milestones)}. Completed milestones: ${done} of ${milestones.length}.${milestones[done] ? ` Current milestone: ${JSON.stringify(milestones[done])}.` : ""}`,
-    "Keep milestones up to date throughout the loop: on every loop.check, pass completedMilestones with the number of consecutive milestones finished from the start of the list, as soon as a milestone is reached rather than at the end. The user follows progress through this count. Verify completion through the regular acceptance checks before finishing the last milestone.",
+    "As soon as you verify a new milestone, call loop.check with outcome=continue and the updated completedMilestones count before starting the next milestone or waiting on a command, even in the middle of a turn. Include a short summary of what you verified and what comes next. Use the latest revision for each check; this updates the visible progress card and you can keep working in the same turn. Report the count of consecutive milestones finished from the start on every check. Finishing the last milestone requires an accepted outcome=complete check.",
   ];
 }
 

@@ -1,3 +1,4 @@
+import { scrollBehavior } from '@/lib/motion'
 import { useCallback, useEffect, useRef } from 'react'
 
 /**
@@ -221,7 +222,7 @@ export function useToolCardToggleAnchor<T extends HTMLElement = HTMLDivElement>(
 
       if (headerWasVisible) {
         const nudge = toolCardVisibilityNudge(measureToolCardBox(card, container), container.clientHeight)
-        if (nudge !== 0) container.scrollTo({ top: container.scrollTop + nudge, behavior: 'smooth' })
+        if (nudge !== 0) container.scrollTo({ top: container.scrollTop + nudge, behavior: scrollBehavior() })
       }
       stop()
     }

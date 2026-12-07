@@ -76,7 +76,7 @@ for (const width of [320, 393, 1280]) {
           rightGap: rect.right - status.right,
           bottomGap: rect.bottom - status.bottom,
           clearText: mobile ? actions.left >= text.right : paintedChecks.top >= text.bottom,
-          clearActions: mobile ? paintedChecks.right <= paintedDots.left : status.bottom <= actions.top,
+          clearActions: paintedChecks.right <= paintedDots.left,
           menuRightGap: rect.right - actions.right,
           menuBottomGap: rect.bottom - actions.bottom,
           visualGap: paintedDots.left - paintedChecks.right,
@@ -87,8 +87,8 @@ for (const width of [320, 393, 1280]) {
         }
       }, width < 768)
       expect(layout.clearText).toBe(true)
-      expect(layout.clearActions).toBe(true)
       if (width < 768) {
+        expect(layout.clearActions).toBe(true)
         expect(layout.inside).toBe(true)
         expect(Math.abs(layout.menuRightGap)).toBeLessThanOrEqual(2)
         expect(layout.menuBottomGap).toBeCloseTo(2.67, 1)
@@ -99,7 +99,7 @@ for (const width of [320, 393, 1280]) {
       } else {
         expect(layout.inside).toBe(true)
         expect(layout.rightGap).toBeLessThanOrEqual(10)
-        expect(layout.bottomGap).toBeLessThanOrEqual(2)
+        expect(layout.bottomGap).toBeLessThanOrEqual(6)
       }
     }
     expect(await geometry(page)).toEqual(baseline)

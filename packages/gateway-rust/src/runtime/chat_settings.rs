@@ -147,6 +147,7 @@ impl SettingsChatFactory {
             self.questions.clone(),
             disabled_tools,
             self.terminals.clone(),
+            session.project_id.as_ref().map(|_| self.auth.worker()),
         )?;
         super::chat_tools::enforce_session_authority(
             &mut executor,
@@ -294,6 +295,7 @@ impl ChatFactory for SettingsChatFactory {
                 self.questions.clone(),
                 disabled_tools,
                 self.terminals.clone(),
+                session.project_id.as_ref().map(|_| self.auth.worker()),
             )?;
             super::chat_tools::enforce_session_authority(
                 &mut executor,

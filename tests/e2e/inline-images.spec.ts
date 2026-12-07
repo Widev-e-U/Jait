@@ -144,3 +144,47 @@ test('inline image clipboard round trip and selection deletion do not orphan upl
   await expect(page.getByTestId('sent').locator('[data-user-message-images] img')).toHaveCount(1)
   expect(JSON.parse((await page.getByTestId('saved-segments').textContent())!).map((segment: { type: string }) => segment.type)).toEqual(['image'])
 })
+
+test('composer and sent messages render file icons without external requests', async ({ page, baseURL }) => {
+  const appOrigin = new URL(baseURL!).origin
+  const externalImages: string[] = []
+  await page.route('**/*', route => {
+    const request = route.request()
+    if (request.resourceType() === 'image' && new URL(request.url()).origin !== appOrigin) {
+      externalImages.push(request.url())
+      return route.abort()
+    }
+    return route.continue()
+  })
+  await page.route('**/src/main.tsx', route => route.fulfill({ contentType: 'text/javascript', body: '' }))
+  await page.goto('/', { waitUntil: 'domcontentloaded' })
+  await page.evaluate(() => import('/src/e2e-fixtures/inline-images.tsx'))
+  const composer = page.getByTestId('composer')
+  const editor = composer.getByRole('textbox')
+  await editor.fill('Review these files: ')
+  await editor.evaluate(element => {
+    const clipboard = new DataTransfer()
+    clipboard.setData('application/x-jait-user-message+json', JSON.stringify({ version: 1, segments: [
+      { type: 'file', name: 'index.ts', path: 'src/index.ts', kind: 'file' },
+      { type: 'file', name: 'src', path: 'src', kind: 'dir' },
+      { type: 'attachment', name: 'notes.pdf', mimeType: 'application/pdf', data: 'JVBERg==' },
+      { type: 'file', name: 'build.mk', path: 'build.mk', kind: 'file' },
+    ] }))
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: clipboard, bubbles: true, cancelable: true }))
+  })
+  const sharedIcons = ['file_type_typescript.svg', 'default_file.svg', 'file_type_pdf.svg']
+  for (const icon of [...sharedIcons, 'folder_type_src.svg']) {
+    await expect.poll(() => editor.locator(`img[src$="/${icon}"]`).evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  }
+  if (process.env.JAIT_CAPTURE_FILE_ICONS) {
+    await composer.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/local-file-icons.png') })
+  }
+  await composer.getByRole('button', { name: 'Send message', exact: true }).click()
+  const sent = page.getByTestId('sent')
+  await expect(sent.getByRole('link', { name: 'Download notes.pdf' })).toBeVisible()
+  await expect(sent.getByText('src', { exact: true })).toBeVisible()
+  for (const icon of sharedIcons) {
+    await expect.poll(() => sent.locator(`img[src$="/${icon}"]`).evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  }
+  expect(externalImages).toEqual([])
+})

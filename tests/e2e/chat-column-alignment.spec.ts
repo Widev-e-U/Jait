@@ -213,3 +213,76 @@ for (const { width, reloaded } of [{ width: 320, reloaded: true }, { width: 393,
     }
   })
 }
+
+test('older and latest desktop user messages use the same inset hover toolbar', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/src/e2e-fixtures/index.html?compactActions', { waitUntil: 'domcontentloaded' })
+  await page.evaluate(() => import('/src/e2e-fixtures/chat-column-alignment.tsx'))
+  await expect(page.locator(MESSAGE_SELECTOR).first()).toBeVisible()
+  await expect(page.locator('[data-user-message-actions]')).toHaveCount(2)
+
+  for (const [text, hasStatus] of [['merge into main', false], ['A right aligned user message', true]] as const) {
+    const bubble = page.locator(USER_BUBBLE_SELECTOR).filter({ hasText: text })
+    const row = page.locator('[data-conv-key]').filter({ has: bubble })
+    const toolbar = bubble.locator('[data-user-message-actions]')
+    const edit = toolbar.getByRole('button', { name: 'Edit message', exact: true })
+    const status = bubble.getByTestId('user-message-send-status')
+    await expect(toolbar).toHaveCount(1)
+    await expect(status).toHaveCount(hasStatus ? 1 : 0)
+    const initialBubbleBounds = await bubble.boundingBox()
+    const initialStatusBounds = hasStatus ? await status.boundingBox() : null
+    await expect(toolbar).toHaveCSS('opacity', '0')
+    await row.hover({ position: { x: 8, y: 8 } })
+    await expect(toolbar).toHaveCSS('opacity', '0')
+    await edit.focus()
+    await expect(toolbar).toHaveCSS('opacity', '1')
+    if (hasStatus) expect(await status.boundingBox()).toEqual(initialStatusBounds)
+    await edit.blur()
+    await expect(toolbar).toHaveCSS('opacity', '0')
+
+    await bubble.hover()
+    await expect(toolbar).toHaveCSS('opacity', '1')
+    await expect(toolbar.getByRole('button')).toHaveCount(3)
+    await expect(toolbar.getByRole('button', { name: 'Retry from this message' })).toBeVisible()
+    await expect(toolbar.getByRole('button', { name: 'Copy message' })).toBeVisible()
+    await expect(bubble).not.toHaveAttribute('data-slot', 'tooltip-trigger')
+    const bubbleBounds = (await bubble.boundingBox())!
+    const toolbarBounds = (await toolbar.boundingBox())!
+    expect(bubbleBounds).toEqual(initialBubbleBounds)
+    const rightInset = bubbleBounds.x + bubbleBounds.width - toolbarBounds.x - toolbarBounds.width
+    const bottomInset = bubbleBounds.y + bubbleBounds.height - toolbarBounds.y - toolbarBounds.height
+    expect(rightInset).toBeGreaterThan(0)
+    expect(rightInset).toBeLessThanOrEqual(6)
+    expect(bottomInset).toBeGreaterThan(0)
+    expect(bottomInset).toBeLessThanOrEqual(6)
+    expect(toolbarBounds.x).toBeGreaterThan(bubbleBounds.x)
+    expect(toolbarBounds.y).toBeGreaterThan(bubbleBounds.y)
+    if (hasStatus) {
+      const statusBounds = (await status.boundingBox())!
+      expect(statusBounds).toEqual(initialStatusBounds)
+      expect(statusBounds.x).toBeGreaterThanOrEqual(toolbarBounds.x)
+      expect(statusBounds.x + statusBounds.width).toBeLessThanOrEqual(toolbarBounds.x + toolbarBounds.width)
+      expect(statusBounds.y).toBeGreaterThanOrEqual(toolbarBounds.y)
+      expect(statusBounds.y + statusBounds.height).toBeLessThanOrEqual(toolbarBounds.y + toolbarBounds.height)
+      expect(await toolbar.evaluate((element, { x, y, width, height }) => (
+        element.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+      ), statusBounds)).toBe(true)
+      await page.screenshot({
+        path: path.resolve(__dirname, '../../.jait/shots/user-message-toolbar-over-delivery.png'),
+        clip: { x: bubbleBounds.x + bubbleBounds.width - 292, y: bubbleBounds.y - 16, width: 308, height: 117 },
+      })
+    }
+
+    const bounds = (await edit.boundingBox())!
+    const x = bounds.x + bounds.width / 2
+    const y = bounds.y + bounds.height - 2
+    await page.mouse.move(x, y, { steps: 20 })
+    await expect.poll(() => edit.evaluate((button, point) => button.contains(document.elementFromPoint(point.x, point.y)), { x, y })).toBe(true)
+    await page.mouse.click(x, y)
+    const cancel = page.getByRole('button', { name: 'Cancel editing message' })
+    await expect(cancel).toBeVisible()
+    await cancel.click()
+    await row.hover({ position: { x: 8, y: 8 } })
+    await expect(toolbar).toHaveCSS('opacity', '0')
+  }
+})

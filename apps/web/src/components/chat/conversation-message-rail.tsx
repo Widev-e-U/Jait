@@ -1,9 +1,12 @@
+import type { SessionPromptIndexEntry } from '@jait/shared'
 import { memo, useLayoutEffect, useRef } from 'react'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 
 export interface MessageRailEntry {
   key: string | number
-  index: number
+  index: number | null
+  prompt?: SessionPromptIndexEntry
+  clientMessageId?: string
   kind: 'user' | 'notice' | 'error'
   label: string
   preview: string
@@ -15,6 +18,39 @@ export function getMessageRailPreview(text = ''): string {
   const preview = trimmed.slice(0, limit).replace(/\s+/g, ' ').trimEnd()
   if (!preview) return 'Message without text'
   return trimmed.length > limit ? `${preview}…` : preview
+}
+
+export function mergeMessageRailEntries(loaded: MessageRailEntry[], prompts?: readonly SessionPromptIndexEntry[]) {
+  const positions = new Map<string | number, number>()
+  prompts?.forEach((prompt, index) => {
+    positions.set(prompt.id, index)
+    if (prompt.clientMessageId) positions.set(prompt.clientMessageId, index)
+  })
+  const getPosition = (entry: MessageRailEntry) => positions.get(entry.clientMessageId ?? entry.key) ?? positions.get(entry.key)
+  const firstPosition = loaded.find(entry => getPosition(entry) !== undefined)
+  let cursor = 0
+  let userNumber = 0
+  const entries: MessageRailEntry[] = []
+  const add = (entry: MessageRailEntry) => entries.push(entry.kind === 'user'
+    ? { ...entry, label: `Message ${++userNumber}: ${entry.preview}` }
+    : entry)
+  const addUnloadedUntil = (end: number) => {
+    while (prompts && cursor < end) {
+      const prompt = prompts[cursor++]!
+      add({ key: prompt.id, index: null, prompt, kind: 'user', label: '', preview: getMessageRailPreview(prompt.preview) })
+    }
+  }
+  addUnloadedUntil(firstPosition ? getPosition(firstPosition)! : prompts?.length ?? 0)
+  for (const entry of loaded) {
+    const position = getPosition(entry)
+    if (position !== undefined) {
+      addUnloadedUntil(position)
+      cursor = Math.max(cursor, position + 1)
+    }
+    add(entry)
+  }
+  addUnloadedUntil(prompts?.length ?? 0)
+  return entries
 }
 
 export const ConversationMessageRail = memo(function ConversationMessageRail({ entries, onJump }: {

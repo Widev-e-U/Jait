@@ -3,7 +3,7 @@ import { useJaitDestination } from '@/hooks/useJaitDestination'
 import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertCircle, ArrowUpDown, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Circle, CircleDashed, Filter, Flag, GripVertical, History, ListChecks, Loader2, Mic, MicOff, Play, Plus, RefreshCw, Search, Tags, Trash2, X } from 'lucide-react'
+import { AlertCircle, ArrowUpDown, CalendarDays, CheckCircle2, Columns3, ChevronLeft, ChevronRight, Circle, CircleDashed, Filter, Flag, GripVertical, History, ListChecks, Loader2, Mic, MicOff, Play, Plus, RefreshCw, Search, Tags, Trash2, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -14,15 +14,19 @@ import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger , TooltipHint } from '@/components/ui/tooltip'
 import { agentsApi, type AutomationRepo, type JaitTodo, type ProviderId, type RuntimeMode } from '@/lib/agents-api'
 import { gitApi } from '@/lib/git-api'
+import type { PersonaAgentDraft } from '@/lib/persona-agents'
+import { AgentAvatar } from '@/components/manager/agent-avatar'
 import { persistTodoRepoSelection, resolveTodoRepoSelection } from '@/lib/todo-repo-selection-storage'
 import { buildTodoThreadRequest, buildTodoThreadStartOptions } from '@/lib/todo-thread'
 import { appendTranscript } from '@/lib/transcript-merge'
 import { VoiceLevelMeter } from '@/components/chat/prompt-input'
 import { cn } from '@/lib/utils'
+import { TodoWorkDialog } from './TodoWorkDialog'
+import { todoLeaseActive, useTodoLeaseClock } from './useTodoLeaseClock'
 
 type TodoSort = 'manual' | 'newest' | 'oldest'
 
-type TodoMode = 'list' | 'calendar'
+type TodoMode = 'list' | 'board' | 'calendar'
 type TodoStatus = JaitTodo['status']
 type TodoPriority = JaitTodo['priority']
 
@@ -699,6 +703,174 @@ function TagChipEditor({
   )
 }
 
+function boardMoveBlocked(todo: JaitTodo, now?: number) {
+  return todo.work?.reviewState === 'pending' || todoLeaseActive(todo, now)
+}
+
+function TodoAssignee({ work, agentsById, loadingAgents }: {
+  work: JaitTodo['work']
+  agentsById: ReadonlyMap<string, PersonaAgentDraft>
+  loadingAgents: boolean
+}) {
+  if (!work) return null
+  const assignee = agentsById.get(work.assigneeId)
+  const href = assignee ? jaitDestinationHref('agents.profile', { agentId: assignee.id }) : null
+  return (
+    <div className="mt-2 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+      <span className="shrink-0">Assigned to</span>
+      {assignee && href ? (
+        <a href={href} className="inline-flex min-w-0 items-center gap-1 rounded-sm font-medium text-foreground hover:underline">
+          <AgentAvatar avatar={assignee.avatar} className="h-5 w-5" />
+          <span className="min-w-0 break-words">{assignee.name}</span>
+        </a>
+      ) : <span>{loadingAgents ? '…' : 'Unavailable agent'}</span>}
+    </div>
+  )
+}
+
+function TodoBoard({ todos, agentsById, loadingAgents, runningTodoIds, onMove, onRun, onWork }: {
+  todos: JaitTodo[]
+  agentsById: ReadonlyMap<string, PersonaAgentDraft>
+  loadingAgents: boolean
+  runningTodoIds: ReadonlySet<string>
+  onMove: (todo: JaitTodo, status: TodoStatus) => Promise<void>
+  onRun: (todo: JaitTodo) => Promise<void>
+  onWork?: (todo: JaitTodo) => void
+}) {
+  const [moving, setMoving] = useState<ReadonlySet<string>>(new Set())
+  const pending = useRef(new Set<string>())
+  const [draggedId, setDraggedId] = useState<string | null>(null)
+  const [dropStatus, setDropStatus] = useState<TodoStatus | null>(null)
+  const draggedTodo = todos.find((todo) => todo.id === draggedId)
+  const now = useTodoLeaseClock(todos)
+
+  const clearDrag = () => {
+    setDraggedId(null)
+    setDropStatus(null)
+  }
+
+  const move = async (todo: JaitTodo, status: TodoStatus) => {
+    if (boardMoveBlocked(todo) || todo.status === status || pending.current.has(todo.id) || runningTodoIds.has(todo.id)) return
+    pending.current.add(todo.id)
+    setMoving(new Set(pending.current))
+    try {
+      await onMove(todo, status)
+    } finally {
+      pending.current.delete(todo.id)
+      setMoving(new Set(pending.current))
+    }
+  }
+
+  return (
+    <div className="grid items-start gap-3 md:grid-cols-3" aria-label="Todo board">
+      {statusOptions.map(({ value, label }) => {
+        const cards = todos.filter((todo) => todo.status === value)
+        return (
+          <section
+            key={value}
+            aria-label={label}
+            className={cn('min-w-0 rounded-lg border bg-muted/25 p-3', dropStatus === value && 'border-primary bg-primary/5')}
+            onDragOver={(event) => {
+              if (!draggedTodo || draggedTodo.status === value || pending.current.has(draggedTodo.id)) return
+              event.preventDefault()
+              event.dataTransfer.dropEffect = 'move'
+              if (dropStatus !== value) setDropStatus(value)
+            }}
+            onDragLeave={(event) => {
+              const next = event.relatedTarget
+              if (next instanceof Node && event.currentTarget.contains(next)) return
+              setDropStatus((current) => current === value ? null : current)
+            }}
+            onDrop={(event) => {
+              if (!draggedTodo) return
+              event.preventDefault()
+              clearDrag()
+              void move(draggedTodo, value)
+            }}
+          >
+            <h2 className="mb-3 flex items-center justify-between gap-2 text-sm font-semibold">
+              <span className="flex items-center gap-2"><TodoStatusIcon status={value} className="h-4 w-4" />{label}</span>
+              <Badge variant="secondary">{cards.length}</Badge>
+            </h2>
+            <div className="grid min-h-14 gap-2">
+              {cards.length === 0 && <p className="rounded-md border border-dashed px-3 py-4 text-sm text-muted-foreground">No tasks</p>}
+              {cards.map((todo) => {
+                const threadId = todo.work?.threadId
+                const threadHref = threadId ? jaitDestinationHref('threads.thread', { threadId }) : null
+                return (
+                  <article
+                    key={todo.id}
+                    data-todo-id={todo.id}
+                    className={cn('min-w-0 rounded-md border bg-card p-3 shadow-sm', draggedId === todo.id && 'opacity-50')}
+                  >
+                    <div className="flex items-start gap-2">
+                      <span
+                        aria-hidden="true"
+                        draggable={!boardMoveBlocked(todo, now) && !moving.has(todo.id) && !runningTodoIds.has(todo.id)}
+                        className="mt-0.5 shrink-0 cursor-grab text-muted-foreground active:cursor-grabbing"
+                        onDragStart={(event) => {
+                          event.dataTransfer.setData('text/plain', todo.id)
+                          event.dataTransfer.effectAllowed = 'move'
+                          setDraggedId(todo.id)
+                        }}
+                        onDragEnd={clearDrag}
+                      >
+                        <GripVertical className="h-4 w-4" />
+                      </span>
+                      <p className="min-w-0 whitespace-pre-wrap break-words text-sm font-medium">{todo.message}</p>
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                      {todo.priority === 'high' && <Badge variant="outline">High priority</Badge>}
+                      {todo.priority === 'low' && <Badge variant="outline">Low priority</Badge>}
+                      {todo.dueDate && <time dateTime={todo.dueDate} className="text-xs text-muted-foreground">Due {todo.dueDate}</time>}
+                      {parseTags(todo.tags).map((tag) => <Badge key={tag} variant="secondary" className="max-w-full break-all">{tag}</Badge>)}
+                      <select
+                        aria-label={`Move ${todo.message}`}
+                        value={todo.status}
+                        disabled={boardMoveBlocked(todo, now) || moving.has(todo.id) || runningTodoIds.has(todo.id)}
+                        onChange={(event) => void move(todo, event.target.value as TodoStatus)}
+                        className="ml-auto h-8 max-w-full rounded-md border bg-background px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                      >
+                        {statusOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                      </select>
+                      {todo.status === 'open' && !todo.work && (
+                        <TooltipHint content="Run todo as thread">
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-8 w-8"
+                            aria-label={`Run ${todo.message} as thread`}
+                            disabled={moving.has(todo.id) || runningTodoIds.has(todo.id)}
+                            onClick={() => void onRun(todo)}
+                          >
+                            {runningTodoIds.has(todo.id) ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+                          </Button>
+                        </TooltipHint>
+                      )}
+                    </div>
+                    <TodoAssignee work={todo.work} agentsById={agentsById} loadingAgents={loadingAgents} />
+                    {onWork && (todo.status !== 'done' || todo.work) && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <Button type="button" size="sm" variant="outline" onClick={() => onWork(todo)} aria-label={`Agent work for ${todo.message}`}>Agent work</Button>
+                        {todo.work?.reviewState === 'pending' && <Badge variant="secondary">In review</Badge>}
+                        {todo.work?.reviewState === 'changes_requested' && <Badge variant="secondary">Changes requested</Badge>}
+                        {todo.work?.reviewState === 'approved' && <Badge variant="secondary">Approved</Badge>}
+                        {threadHref && <a className="text-xs text-primary underline" href={threadHref}>Execution thread</a>}
+                        {todoLeaseActive(todo, now) && <Badge variant="secondary">Claimed</Badge>}
+                      </div>
+                    )}
+                  </article>
+                )
+              })}
+            </div>
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
 export function TodoPage({
   provider = 'jait',
   model = null,
@@ -717,7 +889,17 @@ export function TodoPage({
   const [repos, setRepos] = useState<AutomationRepo[]>([])
   const [repoId, setRepoId] = useState('')
   const [todos, setTodos] = useState<JaitTodo[]>([])
+  const [workRepoId, setWorkRepoId] = useState<string | null>(null)
+  const [workTodoId, setWorkTodoId] = useState<string | null>(null)
+  const workTodo = todos.find((item) => item.id === workTodoId && item.repoId === repoId)
   const [mode, setMode] = useState<TodoMode>('list')
+  const workActionsAvailable = workRepoId === repoId
+  const showWorkAgents = workActionsAvailable && (mode === 'board' || (mode === 'list' && todos.some((todo) => todo.repoId === repoId && todo.work)))
+  const [workAgents, setWorkAgents] = useState<PersonaAgentDraft[]>([])
+  const workAgentsById = useMemo(() => new Map(workAgents.map((agent) => [agent.id, agent])), [workAgents])
+  const [loadingWorkAgents, setLoadingWorkAgents] = useState(true)
+  const [workAgentError, setWorkAgentError] = useState<string | null>(null)
+  const [workAgentRefresh, setWorkAgentRefresh] = useState(0)
   const [todoPage, setTodoPage] = useState(0)
   const [statusFilter, setStatusFilter] = useState<TodoStatus | 'all'>('all')
   const [metadataSearch, setMetadataSearch] = useUrlSearchState('todo')
@@ -747,6 +929,21 @@ export function TodoPage({
   const dropTargetRef = useRef<typeof dropTarget>(null)
   const [dragPreview, setDragPreview] = useState<DragPreviewState | null>(null)
 
+  useEffect(() => {
+    if (!showWorkAgents) return
+    let mounted = true
+    setLoadingWorkAgents(true)
+    setWorkAgentError(null)
+    void agentsApi.listPersonaAgents().then((items) => {
+      if (mounted) setWorkAgents(items)
+    }).catch((failure: unknown) => {
+      if (mounted) setWorkAgentError(failure instanceof Error ? failure.message : 'Failed to load agents')
+    }).finally(() => {
+      if (mounted) setLoadingWorkAgents(false)
+    })
+    return () => { mounted = false }
+  }, [showWorkAgents, workAgentRefresh])
+
   const loadRepos = useCallback(async () => {
     const nextRepos = await agentsApi.listRepos()
     setRepos(nextRepos)
@@ -774,7 +971,9 @@ export function TodoPage({
     setIsLoading(true)
     setError(null)
     try {
-      setTodos(applyStoredTodoOrder(targetRepoId, await agentsApi.listJaitTodos(targetRepoId)))
+      const board = await agentsApi.listJaitTodoBoard(targetRepoId)
+      setWorkRepoId(board.workActionsAvailable ? targetRepoId : null)
+      setTodos(applyStoredTodoOrder(targetRepoId, board.todos))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load todo list')
     } finally {
@@ -957,8 +1156,8 @@ export function TodoPage({
       const updated = await agentsApi.updateJaitTodo(todo.id, patch)
       setTodos((current) => current.map((item) => item.id === todo.id ? updated : item))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update todo')
       void loadTodos(repoId)
+      setError(err instanceof Error ? err.message : 'Failed to update todo')
     }
   }
 
@@ -1061,7 +1260,7 @@ export function TodoPage({
   }
 
   const runTodoAsThread = async (todo: JaitTodo) => {
-    if (!selectedRepo || runningTodoIds.has(todo.id)) return
+    if (!selectedRepo || todo.work || runningTodoIds.has(todo.id)) return
     setRunningTodoIds((current) => new Set(current).add(todo.id))
     setError(null)
     try {
@@ -1244,8 +1443,8 @@ export function TodoPage({
     <div className="mx-auto flex max-w-7xl flex-col gap-4 px-3 py-4 sm:px-4 sm:py-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <h1 className="flex items-center gap-2 text-xl font-bold sm:text-2xl">
-            <ListChecks className="h-6 w-6" />
+          <h1 className="page-title flex items-center gap-2">
+            <ListChecks className="size-icon-md shrink-0" />
             Todo
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -1268,7 +1467,10 @@ export function TodoPage({
           <TooltipHint content="Refresh">
           <Button
             variant="outline"
-            onClick={() => void loadTodos(repoId)}
+            onClick={() => {
+              if (showWorkAgents) setWorkAgentRefresh((value) => value + 1)
+              void loadTodos(repoId)
+            }}
             disabled={isLoading || !repoId}
             aria-label="Refresh"
             className="h-10 w-10 shrink-0 p-0 sm:w-auto sm:px-4"
@@ -1428,8 +1630,21 @@ export function TodoPage({
           className="h-10 w-10 shrink-0"
           onClick={() => setMode('list')}
           aria-label="List view"
+          aria-pressed={mode === 'list'}
         >
           <ListChecks className="h-4 w-4" />
+        </Button>
+        </TooltipHint>
+        <TooltipHint content="Board view">
+        <Button
+          variant={mode === 'board' ? 'secondary' : 'outline'}
+          size="icon"
+          className="h-10 w-10 shrink-0"
+          onClick={() => setMode('board')}
+          aria-label="Board view"
+          aria-pressed={mode === 'board'}
+        >
+          <Columns3 className="h-4 w-4" />
         </Button>
         </TooltipHint>
         <TooltipHint content="Calendar view">
@@ -1439,6 +1654,7 @@ export function TodoPage({
           className="h-10 w-10 shrink-0"
           onClick={() => setMode('calendar')}
           aria-label="Calendar view"
+          aria-pressed={mode === 'calendar'}
         >
           <CalendarDays className="h-4 w-4" />
         </Button>
@@ -1548,6 +1764,20 @@ export function TodoPage({
         <div className="rounded-lg border-2 border-dashed px-4 py-16 text-center text-sm text-muted-foreground">
           Add a repository in manager mode before creating todo items.
         </div>
+      ) : mode === 'board' ? (
+        <>
+          <TodoBoard key={repoId} todos={filteredTodos} agentsById={workAgentsById} loadingAgents={loadingWorkAgents} runningTodoIds={runningTodoIds} onMove={updateTodoStatus} onRun={runTodoAsThread}
+            onWork={workActionsAvailable ? (todo) => {
+              if (workAgentError) setWorkAgentRefresh((value) => value + 1)
+              setWorkTodoId(todo.id)
+            } : undefined} />
+          {workTodo && selectedRepo && (
+            <TodoWorkDialog key={workTodo.id} todo={workTodo} repoPath={selectedRepo.localPath} provider={provider} model={model}
+              agents={workAgents} loadingAgents={loadingWorkAgents} agentsError={workAgentError}
+              onClose={() => setWorkTodoId(null)}
+              onUpdated={(updated) => setTodos((current) => current.map((item) => item.id === updated.id ? updated : item))} />
+          )}
+        </>
       ) : mode === 'calendar' ? (
         <div className="rounded-lg border">
           <div className="flex items-center justify-between border-b px-3 py-2">
@@ -1674,6 +1904,11 @@ export function TodoPage({
                       className="min-h-8 border-0 bg-transparent px-2 py-1 shadow-none focus-within:ring-0 focus-within:ring-offset-0"
                       inputClassName="text-xs"
                     />
+                    {todo.work && (
+                      <div className="px-2">
+                        <TodoAssignee work={todo.work} agentsById={workAgentsById} loadingAgents={loadingWorkAgents} />
+                      </div>
+                    )}
                   </div>
                   <div className="col-start-2 flex flex-wrap gap-0.5 text-xs text-muted-foreground sm:col-start-auto sm:grid sm:w-[4.25rem] sm:grid-cols-2">
                     <CopyDestinationLink href={jaitDestinationHref('todo.item', { repoId, todoId: todo.id })} label="Copy todo link" />
@@ -1707,18 +1942,20 @@ export function TodoPage({
                         className="rounded-md border-transparent bg-transparent text-muted-foreground shadow-none hover:bg-accent hover:text-foreground focus:ring-1 focus:ring-ring/50 focus:ring-offset-0"
                       />
                     </ControlTooltip>
-                    <TooltipHint content="Run todo as thread">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                      onClick={() => void runTodoAsThread(todo)}
-                      disabled={isRunningTodo || !selectedRepo}
-                      aria-label="Run todo as thread"
-                    >
-                      {isRunningTodo ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-                    </Button>
-                    </TooltipHint>
+                    {!todo.work && (
+                      <TooltipHint content="Run todo as thread">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                          onClick={() => void runTodoAsThread(todo)}
+                          disabled={isRunningTodo || !selectedRepo}
+                          aria-label="Run todo as thread"
+                        >
+                          {isRunningTodo ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+                        </Button>
+                      </TooltipHint>
+                    )}
                     <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground" onClick={() => void removeTodo(todo.id)} aria-label="Remove todo">
                       <Trash2 className="h-4 w-4" />
                     </Button>

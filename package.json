@@ -84,7 +84,9 @@
   ],
   "overrides": {
     "@types/node": "^26.4.1",
-    "@matrix-org/matrix-sdk-crypto-nodejs": "0.6.1"
+    "@matrix-org/matrix-sdk-crypto-nodejs": "0.6.1",
+    "dompurify": "^3.5.0",
+    "request": "npm:@cypress/request@4.0.1"
   },
   "patchedDependencies": {
     "@agentclientprotocol/codex-acp@2.1.1": "patches/@agentclientprotocol%2Fcodex-acp@2.1.1.patch"

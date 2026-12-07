@@ -8,6 +8,7 @@ pub mod audit;
 pub mod disk_space_watchdog;
 
 pub mod projects;
+pub mod project_skill_proposals;
 
 pub mod meeting_jobs;
 pub mod meeting_recordings;
@@ -17,6 +18,7 @@ pub(crate) mod plan_templates;
 pub mod plan_worker;
 pub mod plans;
 pub mod repo_proposals;
+pub mod repo_todo_work;
 pub mod repositories;
 pub(crate) mod storage;
 

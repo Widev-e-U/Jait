@@ -10,6 +10,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { filterEmojiRows, type EmojiRow } from '@/lib/messenger/emoji-search'
 import { cn } from '@/lib/utils'
 import { DelegatedTooltip } from '@/components/ui/delegated-tooltip'
+import './messenger-emoji-picker.css'
 
 /** WhatsApp Web shows a short hover row before letting you open the full picker. */
 export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'] as const
@@ -33,13 +34,14 @@ export function loadEmojiData(): Promise<EmojiData> {
  * Mounted only while open, so it always starts on a fresh search.
  */
 export function EmojiPickerPanel({
-  onSelect, actionLabel = 'React with', autoFocusSearch = true, className,
+  onSelect, actionLabel = 'React with', autoFocusSearch = true, className, service,
 }: {
   onSelect: (emoji: string) => void
   /** Leading words for the quick-row accessible labels. */
   actionLabel?: string
   autoFocusSearch?: boolean
   className?: string
+  service?: string
 }) {
   const panelRef = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
@@ -67,7 +69,7 @@ export function EmojiPickerPanel({
   }, [data, rows])
 
   return (
-    <div ref={panelRef} className={cn('flex min-h-0 flex-col gap-2', className)}>
+    <div ref={panelRef} data-emoji-service={service?.toLowerCase()} className={cn('flex min-h-0 flex-col gap-2', className)}>
       <DelegatedTooltip containerRef={panelRef} />
       {!needle && (
         <div className="flex items-center gap-1 rounded-lg border bg-muted/50 p-1">
@@ -78,7 +80,7 @@ export function EmojiPickerPanel({
               className="h-8 w-8 rounded-full text-xl leading-none"
               onClick={() => onSelect(emoji)}
             >
-              <span aria-hidden>{emoji}</span>
+              <span aria-hidden className="messenger-emoji-glyph">{emoji}</span>
             </Button>
           ))}
         </div>
@@ -110,7 +112,7 @@ export function EmojiPickerPanel({
                       className="h-8 w-8 text-xl leading-none"
                       onClick={() => onSelect(row[0])}
                     >
-                      <span aria-hidden>{row[0]}</span>
+                      <span aria-hidden className="messenger-emoji-glyph">{row[0]}</span>
                     </Button>
                   ))}
                 </div>

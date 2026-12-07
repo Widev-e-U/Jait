@@ -194,7 +194,7 @@ function UsageRow({ row }: { row: ProviderUsageSnapshot }) {
       {pct !== null && (
         <div className="w-full h-1.5 rounded-full bg-muted overflow-hidden">
           <div
-            className={`h-full rounded-full transition-all ${
+            className={`h-full rounded-full transition-[width,background-color] ${
               pct >= 90 ? 'bg-red-500' : pct >= 75 ? 'bg-amber-500' : 'bg-emerald-500'
             }`}
             style={{ width: `${Math.min(pct, 100)}%` }}

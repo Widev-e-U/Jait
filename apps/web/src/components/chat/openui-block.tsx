@@ -45,8 +45,8 @@ export function OpenUIBlock({
   const effectiveDisabled = disabled ?? inherited.disabled ?? false
 
   const contextValue = useMemo<OpenUIActionContextValue>(
-    () => ({ onSendReply: effectiveSendReply, onOpenPath, disabled: effectiveDisabled }),
-    [effectiveDisabled, effectiveSendReply, onOpenPath],
+    () => ({ onSendReply: effectiveSendReply, onDraftReply: inherited.onDraftReply, onOpenPath, disabled: effectiveDisabled }),
+    [effectiveDisabled, effectiveSendReply, inherited.onDraftReply, onOpenPath],
   )
 
   const handleAction = useCallback(

@@ -186,6 +186,31 @@ describe("session trajectory endpoint", () => {
     abort();
   });
 
+  it("loads authenticated history without an SSE connection and resumes from its last event", async () => {
+    const { sessionId, token, url } = await setup();
+    seedTurn(sessionId);
+
+    const historyUrl = `${url}?history=1`;
+    expect((await fetch(historyUrl)).status).toBe(401);
+    const response = await fetch(historyUrl, { headers: { authorization: `Bearer ${token}` } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const history = await response.json() as TrajectoryChunk[];
+    expect(history.map((event) => event.log_id)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+
+    // An event written after the snapshot must be replayed by the live stream.
+    emit(sessionId, { type: "token", content: "between requests" });
+    const { chunks, abort } = await collectEvents(`${url}?after=${history.at(-1)?.log_id}`, token);
+    try {
+      await waitFor(chunks, 1);
+      emit(sessionId, { type: "token", content: "live" });
+      await waitFor(chunks, 2);
+      expect(chunks.map(({ log_id, replay }) => [log_id, replay])).toEqual([[8, true], [9, false]]);
+    } finally {
+      abort();
+    }
+  });
+
   it("replays events that were persisted while no client was connected", async () => {
     const { sessionId, token, url } = await setup();
     // Nothing connected yet — emit a turn as a background turn would.

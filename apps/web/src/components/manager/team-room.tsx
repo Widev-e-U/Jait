@@ -229,7 +229,7 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
       {showBack && <Button size="icon" variant="ghost" onClick={onBack} aria-label={backLabel}><ArrowLeft className="h-4 w-4" /></Button>}
       {identity ? <TeamAvatar members={identity.members} memberStates={memberStates} />
         : <span role="img" aria-label="Loading team members" className="h-12 w-12 shrink-0 rounded-full bg-muted" />}
-      <div className="min-w-0"><h1 className="truncate font-semibold">{identity?.name ?? 'Team conversation'}</h1>
+      <div className="min-w-0"><h1 className="section-title truncate">{identity?.name ?? 'Team conversation'}</h1>
         <p className="truncate text-xs text-muted-foreground">{identity?.members.map(member => {
           const state = memberStates.get(member.id)
           return state && state !== 'idle' ? `${member.name} · ${agentLiveStatePresentation(state).label}` : member.name

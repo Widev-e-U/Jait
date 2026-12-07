@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { createServer } from "../server.js";
 import { loadConfig } from "../config.js";
@@ -77,6 +77,24 @@ describe("chat project screenshot paths", () => {
 
   it("requires authentication", async () => {
     expect((await app.inject({ ...request(), headers: {} })).statusCode).toBe(401);
+  });
+
+  it("requires a session identifying the project", async () => {
+    const query = new URLSearchParams({ path: imagePath });
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/browser/screenshot?" + query,
+      headers,
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: "MISSING_SESSION" });
+  });
+
+  it("rejects files larger than the screenshot size limit", async () => {
+    const path = ".jait/shots/too-large.png";
+    await writeFile(join(project, path), "");
+    await truncate(join(project, path), 32 * 1024 * 1024 + 1);
+    expect((await app.inject(request(path))).statusCode).toBe(413);
   });
 
   it("returns clear errors for missing images and unsupported formats", async () => {

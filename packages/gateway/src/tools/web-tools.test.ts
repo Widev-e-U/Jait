@@ -30,6 +30,24 @@ describe("web.fetch", () => {
   });
 });
 describe("web.search", () => {
+  it.each([
+    ["brave", "BRAVE_API_KEY", 502, "<html>Bad gateway</html>"],
+    ["perplexity", "PERPLEXITY_API_KEY", 429, '{"error":{"message":"Rate limit"}}'],
+    ["grok", "XAI_API_KEY", 503, "Service unavailable"],
+    ["gemini", "GEMINI_API_KEY", 403, '{"error":{"message":"Forbidden"}}'],
+    ["kimi", "MOONSHOT_API_KEY", 401, '{"error":{"message":"Unauthorized"}}'],
+  ] as const)("reports %s HTTP failures without parsing them as search results", async (provider, key, status, body) => {
+    vi.stubEnv(key, "test-key");
+    fetch.mockResolvedValue(new Response(body, { status }));
+
+    const result = await createWebSearchTool().execute({ query: "asset inventory", provider }, context);
+
+    expect(result).toMatchObject({
+      ok: false,
+      data: { provider, code: "upstream_http", status, query: "asset inventory", results: [] },
+    });
+    expect(result.message).toContain(`HTTP ${status}`);
+  });
   it("reports both the requested provider and missing fallback credentials", async () => {
     for (const key of ["GEMINI_API_KEY", "OPENAI_API_KEY"]) vi.stubEnv(key, "");
     const result = await createWebSearchTool().execute({ query: "asset inventory", provider: "gemini" }, context);

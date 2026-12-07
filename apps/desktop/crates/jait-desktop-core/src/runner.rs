@@ -463,6 +463,23 @@ pub fn list_codex_models(
     resolver: &dyn CommandResolver,
     env: HashMap<String, String>,
 ) -> Result<Value, String> {
+    read_codex_account(resolver, env, "model/list", RPC_TIMEOUT)
+}
+
+/// Read rate limits without starting a chat or submitting a turn.
+pub fn read_codex_usage(
+    resolver: &dyn CommandResolver,
+    env: HashMap<String, String>,
+) -> Result<Value, String> {
+    read_codex_account(resolver, env, "account/rateLimits/read", Duration::from_secs(10))
+}
+
+fn read_codex_account(
+    resolver: &dyn CommandResolver,
+    env: HashMap<String, String>,
+    method: &str,
+    timeout: Duration,
+) -> Result<Value, String> {
     let resolved = resolver
         .resolve("codex")
         .ok_or("provider CLI not found for codex (checked PATH and ~/.jait/bin)")?;
@@ -509,7 +526,7 @@ pub fn list_codex_models(
             &codex,
             "initialize",
             codex_handshake_body(),
-            RPC_TIMEOUT,
+            timeout,
         )?;
         let initialized = json!({ "method": "initialized", "params": {} });
         stdin
@@ -517,7 +534,7 @@ pub fn list_codex_models(
             .and_then(|_| stdin.write_all(b"\n"))
             .and_then(|_| stdin.flush())
             .map_err(|e| format!("rpc initialized write failed: {e}"))?;
-        send_rpc(stdin, &codex, "model/list", json!({}), RPC_TIMEOUT)
+        send_rpc(stdin, &codex, method, json!({}), timeout)
     })();
 
     let _ = child.kill();

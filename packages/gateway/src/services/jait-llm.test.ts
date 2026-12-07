@@ -46,6 +46,15 @@ const config = {
 };
 
 describe("resolveJaitLlmConfig", () => {
+  it("honors the configured API context window for an explicitly selected model", () => {
+    const llm = resolveJaitLlmConfig({
+      config: { ...config, contextWindowOverride: 8_192 },
+      requestedModel: "opaque-model-id",
+    });
+
+    expect(llm.contextWindow).toBe(8_192);
+  });
+
   it("normalizes bare OpenAI model ids for OpenRouter", () => {
     const llm = resolveJaitLlmConfig({
       config,

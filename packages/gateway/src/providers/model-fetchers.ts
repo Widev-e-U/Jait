@@ -88,12 +88,51 @@ const OPENAI_NON_CHAT_SUBSTRINGS = [
 
 // ── Caches ───────────────────────────────────────────────────────
 
-let openRouterCache: { models: ProviderModelInfo[]; fetchedAt: number } | null = null;
-const openaiCaches = new Map<string, { models: ProviderModelInfo[]; fetchedAt: number }>();
+interface ModelContextMetadata {
+  id: string;
+  context_length?: unknown;
+  context_window?: unknown;
+  max_model_len?: unknown;
+}
+
+interface RemoteModelCache {
+  models: ProviderModelInfo[];
+  fetchedAt: number;
+  contextWindows: Map<string, number>;
+}
+
+let openRouterCache: RemoteModelCache | null = null;
+const openaiCaches = new Map<string, RemoteModelCache>();
 const ollamaCaches = new Map<string, { models: ProviderModelInfo[]; fetchedAt: number }>();
 /** Cloud catalogue per daemon URL — `[]` records a signed-out daemon. */
 const ollamaCloudCaches = new Map<string, { models: ProviderModelInfo[]; fetchedAt: number }>();
-const omnirouteCaches = new Map<string, { models: ProviderModelInfo[]; fetchedAt: number }>();
+const omnirouteCaches = new Map<string, RemoteModelCache>();
+
+function contextWindowsFromCatalogue(models: ModelContextMetadata[]): Map<string, number> {
+  const windows = new Map<string, number>();
+  for (const model of models) {
+    for (const limit of [model.context_length, model.context_window, model.max_model_len]) {
+      if (typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0) {
+        windows.set(model.id, Math.min(limit, windows.get(model.id) ?? limit));
+      }
+    }
+  }
+  return windows;
+}
+
+/** Reuse metadata from model discovery without putting a network probe on the chat path. */
+export function cachedModelContextWindow(baseUrl: string, apiKey: string, model: string): number | undefined {
+  const url = normalizeJaitBackendBaseUrl(baseUrl);
+  const key = `${url}\n${apiKey}`;
+  const caches = [openaiCaches.get(key), omnirouteCaches.get(key)];
+  if (url === "https://openrouter.ai/api/v1") caches.push(openRouterCache ?? undefined);
+  const windows = caches.flatMap(cache => {
+    if (!cache || Date.now() - cache.fetchedAt >= REMOTE_CACHE_TTL) return [];
+    const window = cache.contextWindows.get(model);
+    return window === undefined ? [] : [window];
+  });
+  return windows.length ? Math.min(...windows) : undefined;
+}
 
 // In-flight guards so a stale-while-revalidate refresh never stampedes.
 let openRouterInflight: Promise<ProviderModelInfo[]> | null = null;
@@ -175,8 +214,7 @@ async function doFetchOpenRouterModels(apiKey: string): Promise<ProviderModelInf
     });
     if (!res.ok) return openRouterCache?.models ?? [];
     const data = (await res.json()) as {
-      data?: Array<{
-        id: string;
+      data?: Array<ModelContextMetadata & {
         name?: string;
         description?: string;
         pricing?: { prompt?: string; completion?: string };
@@ -196,7 +234,7 @@ async function doFetchOpenRouterModels(apiKey: string): Promise<ProviderModelInf
         if (pricing) info.pricing = pricing;
         return info;
       });
-    openRouterCache = { models, fetchedAt: Date.now() };
+    openRouterCache = { models, fetchedAt: Date.now(), contextWindows: contextWindowsFromCatalogue(data.data ?? []) };
     return models;
   } catch (err) {
     if (openRouterCache) return openRouterCache.models;
@@ -261,7 +299,7 @@ async function doFetchOpenAIModels(apiKey: string, url: string, cacheKey: string
       signal: controller.signal,
     });
     if (!res.ok) return openaiCaches.get(cacheKey)?.models ?? [];
-    const data = (await res.json()) as { data?: Array<{ id: string; owned_by?: string }> };
+    const data = (await res.json()) as { data?: Array<ModelContextMetadata & { owned_by?: string }> };
     const officialOpenAI = url.toLowerCase().includes("api.openai.com");
     const models: ProviderModelInfo[] = (data.data ?? [])
       .filter((m) => !officialOpenAI || isChatCapableOpenAIModelId(m.id))
@@ -272,7 +310,7 @@ async function doFetchOpenAIModels(apiKey: string, url: string, cacheKey: string
         description: m.owned_by ? `by ${m.owned_by}` : undefined,
         reasoningEffortSupported: supportsReasoningEffort(m.id),
       }));
-    openaiCaches.set(cacheKey, { models, fetchedAt: Date.now() });
+    openaiCaches.set(cacheKey, { models, fetchedAt: Date.now(), contextWindows: contextWindowsFromCatalogue(data.data ?? []) });
     return models;
   } catch (err) {
     const cached = openaiCaches.get(cacheKey);
@@ -333,7 +371,7 @@ async function doFetchOmniRouteModels(
       signal: controller.signal,
     });
     if (!res.ok) return omnirouteCaches.get(cacheKey)?.models ?? [];
-    const data = (await res.json()) as { data?: Array<{ id: string; owned_by?: string }> };
+    const data = (await res.json()) as { data?: Array<ModelContextMetadata & { owned_by?: string }> };
     const aliasIds = new Set(OMNIROUTE_ROUTING_ALIASES.map((m) => m.id));
     const catalogue: ProviderModelInfo[] = (data.data ?? [])
       .filter((m) => m.id && !aliasIds.has(m.id))
@@ -346,7 +384,7 @@ async function doFetchOmniRouteModels(
         reasoningEffortSupported: supportsReasoningEffort(m.id),
       }));
     const models = [...OMNIROUTE_ROUTING_ALIASES, ...catalogue];
-    omnirouteCaches.set(cacheKey, { models, fetchedAt: Date.now() });
+    omnirouteCaches.set(cacheKey, { models, fetchedAt: Date.now(), contextWindows: contextWindowsFromCatalogue(data.data ?? []) });
     return models;
   } catch {
     // The router is local and often simply not running — a normal state, not an

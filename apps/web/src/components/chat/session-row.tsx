@@ -95,7 +95,7 @@ function SessionWaitIcon({ wait, Icon }: { wait: SessionWait; Icon: LucideIcon }
   return (
     <TooltipHint content={title}>
       <Icon
-        className={`h-3.5 w-3.5 shrink-0 ${tone} ${wait.blocking ? '' : 'animate-pulse'}`}
+        className={`size-icon-sm shrink-0 ${tone} ${wait.blocking ? '' : 'animate-pulse'}`}
         aria-label={title}
         data-testid={`session-row-wait-${wait.kind}`}
       />
@@ -135,14 +135,14 @@ export function SessionRow({
   ) : isAwaitingAnswer ? (
     <TooltipHint content="Waiting for your answer">
       <CircleQuestionMark
-        className="h-3.5 w-3.5 shrink-0 text-amber-500"
+        className="size-icon-sm shrink-0 text-amber-500"
         aria-label="Waiting for your answer"
         data-testid="session-row-question"
       />
     </TooltipHint>
   ) : isWaitingForApproval ? (
     <TooltipHint content="Waiting for approval">
-      <ShieldQuestion className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-label="Waiting for approval" />
+      <ShieldQuestion className="size-icon-sm shrink-0 text-amber-500" aria-label="Waiting for approval" />
     </TooltipHint>
   ) : null
   const showRunningLoop = !waitStatusIcon && loop?.status === 'running'
@@ -150,24 +150,24 @@ export function SessionRow({
   const showLeadingStatus = !onToggleBranch || showRunningLoop || showStreamingSpinner
   const statusIcon = waitStatusIcon ?? (showRunningLoop ? (
     <TooltipHint content="Goal loop running">
-      <span className="relative flex size-3.5 shrink-0 items-center justify-center" role="status" aria-label="Goal loop running" data-testid="session-row-loop">
+      <span className="relative flex size-icon-sm shrink-0 items-center justify-center" role="status" aria-label="Goal loop running" data-testid="session-row-loop">
         <span className="absolute inset-[-2px] rounded-full border border-primary/25 border-t-primary animate-spin motion-reduce:animate-none" />
-        <InfinityIcon className="size-3 text-primary" />
+        <InfinityIcon className="size-icon-xs text-primary" />
       </span>
     </TooltipHint>
   ) : loop?.status === 'waiting' ? (
-    <CircleQuestionMark className="size-3.5 shrink-0 text-amber-500" aria-label="Loop waiting for your answer" />
+    <CircleQuestionMark className="size-icon-sm shrink-0 text-amber-500" aria-label="Loop waiting for your answer" />
   ) : showStreamingSpinner ? (
-    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+    <Loader2 className="size-icon-sm shrink-0 animate-spin text-primary" />
   ) : chatError || loop?.status === 'error' ? (
     <TooltipHint content={`Last reply failed: ${chatError?.message || loop?.summary}`}>
       <MessageSquareX
-        className="h-3.5 w-3.5 shrink-0 text-destructive"
+        className="size-icon-sm shrink-0 text-destructive"
         aria-label="Last reply failed"
       />
     </TooltipHint>
   ) : (
-    <MessageSquare className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-primary' : 'text-muted-foreground'}`} />
+    <MessageSquare className={`size-icon-sm shrink-0 ${isActive ? 'text-primary' : 'text-muted-foreground'}`} />
   ))
   return (
     <div
@@ -183,7 +183,7 @@ export function SessionRow({
     >
       {branchDepth > 0 && (
         <>
-          <CornerDownRight aria-hidden="true" className="pointer-events-none absolute -start-3 size-3 text-muted-foreground rtl:-scale-x-100" />
+          <CornerDownRight aria-hidden="true" className="pointer-events-none absolute -start-3 size-icon-xs text-muted-foreground rtl:-scale-x-100" />
           <span className="sr-only">Subchat</span>
         </>
       )}
@@ -195,21 +195,21 @@ export function SessionRow({
               type="button"
               aria-label={branchToggleLabel}
               aria-expanded={!branchCollapsed}
-              className="relative flex size-3.5 !min-w-0 shrink-0 items-center justify-center rounded text-muted-foreground before:absolute before:-inset-y-2 before:-inset-x-1 hover:text-foreground"
+              className="relative flex size-icon-sm !min-w-0 shrink-0 items-center justify-center rounded text-muted-foreground before:absolute before:-inset-y-2 before:-inset-x-1 hover:text-foreground"
               onPointerDown={(event) => event.stopPropagation()}
               onClick={(event) => {
                 event.stopPropagation()
                 onToggleBranch()
               }}
             >
-              {branchCollapsed ? <ChevronRight className="size-3" /> : <ChevronDown className="size-3" />}
+              {branchCollapsed ? <ChevronRight className="size-icon-xs" /> : <ChevronDown className="size-icon-xs" />}
             </button>
           </TooltipHint>
         ) : null}
         {showLeadingStatus && statusIcon}
       </div>
       <div className="min-w-0 flex-1">
-        <div className={`truncate text-xs ${unread ? 'font-bold text-foreground' : 'font-normal'}`}>
+        <div className={`truncate text-compact-label ${unread ? 'font-bold text-foreground' : 'font-normal'}`}>
           {session.name || fallbackLabel}
         </div>
       </div>

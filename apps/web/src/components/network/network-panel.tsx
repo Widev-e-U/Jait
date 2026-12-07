@@ -941,7 +941,7 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
 
   if (showServiceChecks) return <div className="h-full flex flex-col">
     <div className="flex items-center justify-between border-b px-4 py-3 shrink-0">
-      <h2 className="text-sm font-semibold">Network · Security assessments</h2>
+      <h1 className="workspace-title">Network · Security assessments</h1>
       <Button size="sm" variant="outline" onClick={() => setShowServiceChecks(false)}>Back to network</Button>
     </div>
     <SecurityWorkbench token={token ?? null} sessionId={sessionId} />
@@ -954,8 +954,8 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 shrink-0">
         <div className="flex min-w-0 items-center gap-2">
-          <Wifi className="h-4 w-4 text-primary" />
-          <h2 className="text-sm font-semibold">Network</h2>
+          <Wifi className="size-icon-md shrink-0 text-primary" />
+          <h1 className="workspace-title">Network</h1>
           {deviceCount > 0 && (
             <Badge variant="secondary" className="justify-center px-1 text-2xs tabular-nums">
               {deviceCount} resources

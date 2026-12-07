@@ -540,6 +540,15 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
         Err(response) => return *response,
     };
     let uid = user.id.clone();
+    let parts = super::repositories::segments(&path);
+    if let [api, projects, project, section, rest @ ..] = parts.as_slice()
+        && api == "api"
+        && projects == "projects"
+        && section == "skill-proposals"
+    {
+        return super::skill_proposals::dispatch(&state.auth, request, uid, project.clone(), rest)
+            .await;
+    }
 
     // ---- static project-collection routes -------------------------------
     // ---- static project-collection routes -------------------------------

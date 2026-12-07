@@ -530,7 +530,8 @@ function MessageInner({
       window.removeEventListener('resize', update)
     }
   }, [isEditing, isMobile])
-  const canEdit = !messenger && isUser && !!messageId && !!onEditMessage && sendState !== 'sending'
+  const supportsEdit = !messenger && isUser && !!messageId && !!onEditMessage
+  const canEdit = supportsEdit && sendState !== 'sending'
   const canRetry = canEdit
   const showStreamingIndicator = isStreaming && !thinking && !(typeof content === 'string' ? content : '').trim()
   const hasCopyableMessage = buildCopyText().length > 0
@@ -697,6 +698,8 @@ function MessageInner({
 
   // Keep delivery updates out of the bubble layout.
   const showSendStatus = isUser && !!sendState
+  const desktopUserActions = !isMobile && isUser && !messenger
+  const hasDesktopUserActions = desktopUserActions && !isEditing && canCopyMessage && messageActionItems.length > 0
   const compactMobileActions = isMobile && isUser && !messenger
   const hasCompactMobileActions = compactMobileActions && canCopyMessage && messageActionItems.length > 0
   const sendStatus = showSendStatus && shownSendState ? (
@@ -780,14 +783,16 @@ function MessageInner({
     const inline = !isUser && showMemoryBadge
     return (
       <div
+        data-user-message-actions={isUser ? '' : undefined}
         className={cn(
-          'rounded-md border border-border/60 bg-background/95 p-0.5 shadow-sm',
-          // Toolbar sits below the bubble, bottom-right: overlaying the message
-          // text made it unclickable (click-to-edit / lightbox regressions).
-          inline ? 'ml-auto' : 'absolute z-10 right-1',
-          !inline && (showSendStatus ? '-bottom-8' : outsideBubble ? '-bottom-6' : '-bottom-5'),
-          'pointer-events-none opacity-0 transition-opacity group-hover/message:pointer-events-auto group-hover/message:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
-          copied && 'pointer-events-auto opacity-100',
+          'rounded-md border border-border/60 p-0.5 shadow-sm',
+          'pointer-events-none opacity-0 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100',
+          desktopUserActions
+            ? 'z-10 col-start-1 row-start-1 justify-self-end bg-background group-hover/user-bubble:pointer-events-auto group-hover/user-bubble:opacity-100'
+            : 'bg-background/95 group-hover/message:pointer-events-auto group-hover/message:opacity-100',
+          !desktopUserActions && (inline ? 'ml-auto' : 'absolute z-10 right-1'),
+          !desktopUserActions && !inline && (showSendStatus ? '-bottom-8' : outsideBubble ? '-bottom-6' : '-bottom-5'),
+          !desktopUserActions && copied && 'pointer-events-auto opacity-100',
         )}
       >
         <MessageActions>
@@ -802,7 +807,7 @@ function MessageInner({
               disabled={item.disabled}
               aria-label={item.label}
               tooltip={item.label}
-              className={cn('h-5 w-5 rounded-md p-0 [&_svg]:h-3 [&_svg]:w-3', showSendStatus && 'sm:h-5 sm:w-5')}
+              className={cn('h-5 w-5 rounded-md p-0 [&_svg]:h-3 [&_svg]:w-3', (desktopUserActions || showSendStatus) && 'sm:size-5')}
             >
               {item.icon}
             </MessageAction>
@@ -914,6 +919,7 @@ function MessageInner({
         </div>}
         {!isUser && thinking && !hasThinkingSegment && (
           <Reasoning
+            sessionId={conversationId}
             content={thinking}
             isStreaming={!!isStreaming && !content}
             duration={thinkingDuration}
@@ -928,6 +934,7 @@ function MessageInner({
               assistantActionsLayout,
             )}>
               <AssistantBody
+                sessionId={conversationId}
                 segments={segments}
                 toolCalls={toolCalls}
                 isStreaming={isStreaming}
@@ -1073,13 +1080,13 @@ function MessageInner({
                         Steered into running turn
                       </span>
                     )}
-                    <TooltipHint content={canEdit && !isEditing ? 'Click to edit message' : undefined}>
                     <AIMessageContent
                       ref={userBubbleRef}
                       data-message-from={role}
                       className={cn(
                         'min-w-0 rounded-lg bg-muted p-4 break-words [overflow-wrap:anywhere]',
                         hasCompactMobileActions && 'pr-9',
+                        hasDesktopUserActions && 'group/user-bubble',
                         canEdit && !isEditing && 'cursor-text transition-colors hover:bg-muted/80',
                         'leading-relaxed [font-size:0.9rem]',
                         steered && 'border border-dashed border-primary/40 bg-primary/5',
@@ -1149,15 +1156,23 @@ function MessageInner({
                         </div>
                         {messenger?.attachment}
                       </div>
-                      {/* Use the existing padding so delivery updates never resize the bubble. */}
-                      {showSendStatus && !hasCompactMobileActions && (
+                      {hasDesktopUserActions ? (
+                        <div className="-mx-3 -mb-3 mt-1 flex justify-end">
+                          {/* Reserve space for delivery status and the full toolbar while sending. */}
+                          <div className={cn('grid', supportsEdit && 'min-w-[4.625rem]')}>
+                            {sendStatus && (
+                              <div className="col-start-1 row-start-1 mr-1 flex self-end justify-self-end">{sendStatus}</div>
+                            )}
+                            {renderActions()}
+                          </div>
+                        </div>
+                      ) : showSendStatus && !hasCompactMobileActions && (
                         <div className="absolute bottom-0 right-2 flex max-w-[calc(100%-1rem)]">{sendStatus}</div>
                       )}
                     </AIMessageContent>
-                    </TooltipHint>
 
                     {messenger && isUser && !messenger.pending && !messenger.failed && <div className="pr-10"><MessageReadStatus readers={messenger.readBy ?? []} /></div>}
-                    {renderActions(true)}
+                    {!desktopUserActions && renderActions(true)}
                   </div>
                 )
               ) : (
@@ -1170,6 +1185,7 @@ function MessageInner({
                     className="min-w-0 max-w-full break-words [overflow-wrap:anywhere]"
                   >
                     <AssistantMarkdown
+                      sessionId={conversationId}
                       content={content}
                       compact={compact}
                       isStreaming={isStreaming}

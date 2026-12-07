@@ -61,6 +61,58 @@ pilot is implemented: it would not establish the authorized standalone swap.
 Revisit only if a narrowly scoped, cross-runtime, packaged experiment can be
 shown without changing the replacement requirement.
 
+## Hermes-inspired launch work
+
+Ship these capabilities with the standalone Rust gateway and track their
+acceptance checks independently of migration parity and cutover.
+
+The repository Todo is the starting point for Kanban. It already has persisted
+statuses, owner-scoped routes, completion history and a manual thread action.
+A separate local board would duplicate task and access rules. An external board
+would add an account and network dependency. Extend the existing local records
+and use the thread and plan-run services for execution.
+
+1. **Repository board.** `TodoPage.tsx` provides Open, In progress and Done,
+   using `routes/repo_proposals.rs`. Existing Todo records appear without a
+   schema migration or API change. `tests/e2e/todo-board.spec.ts` exercises both
+   move controls, reload, reopening and completion history. Running a card is
+   a manual action through the existing thread flow.
+2. **Assignment, claims and review.** The Rust Todo routes persist the
+   assignee, lease, attempt ID, execution link and review decision. Existing
+   clients retain `open`, `in_progress` and `done`. Tickets show the saved agent's
+   profile. The Agent work dialog handles handoff, claim and review, and a card
+   links to its execution thread. SQLite checks covered concurrent claims,
+   reclaim after reopening the database, stale attempts and repository ownership.
+   Automatic startup remains open. A server-owned operation needs to bind the
+   active claim to a verified same-repository worktree and agent thread, then
+   recover interrupted starts without launching duplicates.
+3. **Reviewable skill learning.** In a local project chat, `skills.propose`
+   reads an existing project skill or stages a replacement with its base digest
+   and source chat. The project owner can review, apply or reject the change in
+   Settings → Skills → Proposals. Approval checks the current digest and replaces
+   `SKILL.md` atomically. Stale proposals require a fresh read and proposal.
+   Review is explicit. Background review of completed runs remains open.
+4. **Tool-heavy automation.** `file.batch` runs up to four project file
+   operations in sequence with the originating session, normal permissions
+   and per-step consent. It stops on the first failure or cancellation and
+   preserves completed effects. Each result is bounded, and `statusOnly`
+   omits data where only the outcome is needed. A general script runtime would
+   need separately verified isolation and dispatch before it could use tools.
+5. **Messaging, terminal UI and execution backends.** `jait chat` creates or
+   resumes an authenticated session and supports cancellation. Use
+   `JAIT_ACCESS_TOKEN` for credentials and `--session <id>` to resume. The CLI
+   points to the local gateway by default. It leaves approvals and questions to
+   the session in Jait. Telegram, WhatsApp and Teams have native adapter code.
+   Additional channel and cloud execution integrations need a specific service
+   and accounts for end-to-end verification. Cloud execution also needs scoped
+   credentials, bounded cancellation and cleanup before it can host project tools.
+6. **Batch evaluations and trajectory export.** `jait-eval-replay` runs local
+   deterministic fixtures with an optional versioned JSONL trace. The
+   authenticated session export projects persisted activity to a bounded list
+   of event categories scoped to the owning session and project. The isolated
+   paid Rust evaluation transport remains open. See
+   [Agent evaluations](agent-evaluations.md) for invocation and output details.
+
 ## Dependency waves and gates
 
 1. **Evidence and inventory** — reconcile source drift and missing/new files;

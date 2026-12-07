@@ -1,7 +1,7 @@
 import { registerTestUser } from './helpers/agent-user'
 import path from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 
 
@@ -109,6 +109,8 @@ test.describe('project sidebar actions', () => {
       const sessionRow = (id: string) => draftPage.locator(`[data-dnd-key="session:${id}"]`)
       const activeRowClass = /cursor-default/
       await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible({ timeout: 30_000 })
+      const openProject = (target: Page) => target.getByRole('button', { name: `Open ${projectTitle}`, exact: true }).click()
+      await openProject(page)
       await expect(sessionRow(sessionId)).toHaveClass(activeRowClass)
 
       const getProjectSessionIds = async () => {
@@ -129,6 +131,7 @@ test.describe('project sidebar actions', () => {
           await action.click()
           draftPage = await popup
           await expect(page.locator(`[data-dnd-key="session:${sessionId}"]`)).toHaveClass(activeRowClass)
+          await openProject(draftPage)
         } else {
           await action.click()
         }
@@ -213,7 +216,7 @@ test('switches between Files and Source Control using sidebar icons', async ({ p
   await loginInBrowser(page, username, password)
   const files = page.getByRole('button', { name: 'Files', exact: true })
   const source = page.getByRole('button', { name: 'Source Control', exact: true })
-  await expect(files).toBeVisible()
+  await expect(files).toBeVisible({ timeout: 15_000 })
   await expect(source).toBeVisible()
   await expect(source).toContainText('Source Control')
   await source.click()

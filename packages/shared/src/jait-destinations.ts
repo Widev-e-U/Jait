@@ -16,7 +16,7 @@ export const JAIT_DESTINATIONS = {
   "threads.thread": { pageId: "threads", title: "Execution thread", parameters: { threadId: "Thread ID" } },
   "messenger.room": { pageId: "messenger", title: "Messenger conversation", parameters: { roomId: "Messenger room ID" } },
   "agents.profile": { pageId: "agents", title: "Agent profile and reporting line", parameters: { agentId: "Agent profile ID" }, query: { agentTab: "profile" } },
-  "agents.team": { pageId: "agents", title: "Team chat and members", parameters: { teamRoom: "Team room ID" }, query: { panel: "team-chats" } },
+  "agents.team": { pageId: "chat", title: "Team chat and members", parameters: { teamRoom: "Team room ID" }, query: { panel: "team-chats" } },
   "settings.channel": { pageId: "settings", title: "Messaging channel settings", parameters: { channelId: "Channel ID" }, query: { tab: "channels" } },
   "email.settings": { pageId: "settings", title: "Email accounts and app credentials", parameters: {}, query: { tab: "email" } },
   "email.account": { pageId: "settings", title: "Email account settings", parameters: { accountId: "Email account ID" }, query: { tab: "email" } },

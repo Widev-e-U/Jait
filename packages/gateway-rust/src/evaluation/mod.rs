@@ -1,6 +1,7 @@
 //! Evaluation support (native port of `packages/gateway/src/evaluation/*`).
 
 pub mod agent_eval;
+pub mod agent_eval_batch;
 pub mod agent_eval_execution;
 pub mod isolated_gateway;
 

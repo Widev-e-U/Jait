@@ -441,7 +441,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
 
   return <section className={`${chatFullscreen && selected && tab === 'chat' ? 'fixed inset-0 z-50' : 'min-h-0 flex-1'} relative flex min-w-0 flex-col overflow-hidden bg-background`}>
     <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3">
-      <h1 className="flex items-center gap-2 text-base font-semibold"><UsersRound className="h-4 w-4 text-muted-foreground" />Agents</h1>
+      <h1 className="workspace-title flex items-center gap-2"><UsersRound className="size-icon-md shrink-0 text-muted-foreground" />Agents</h1>
       <span className="hidden text-xs text-muted-foreground sm:inline">{agents.length} people</span>
       <div className="ml-auto flex items-center gap-1">
         <Button size="sm" variant={organizationView === 'graph' ? 'secondary' : 'ghost'} aria-pressed={organizationView === 'graph'} onClick={() => { setOrganizationView('graph');  }}>Graph</Button>

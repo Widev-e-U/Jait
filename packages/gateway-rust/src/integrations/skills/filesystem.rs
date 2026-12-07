@@ -87,15 +87,22 @@ mod native {
             Ok(a.dev() == b.dev() && a.ino() == b.ino())
         }
         pub fn ensure_owned(&self) -> io::Result<()> {
+            self.check_owner(true)
+        }
+        fn check_owner(&self, private: bool) -> io::Result<()> {
             use std::os::unix::fs::{MetadataExt, PermissionsExt};
             let metadata = self.0.metadata()?;
             // SAFETY: geteuid has no arguments or side effects.
-            if metadata.uid() != unsafe { libc::geteuid() }
-                || metadata.permissions().mode() & 0o022 != 0
-            {
+            if metadata.uid() != unsafe { libc::geteuid() } {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
-                    "Skill storage must be owned by the gateway user and not group/world writable",
+                    "Skill storage must be owned by the gateway user",
+                ));
+            }
+            if private && metadata.permissions().mode() & 0o022 != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Skill staging must not be group/world writable",
                 ));
             }
             Ok(())
@@ -241,6 +248,15 @@ mod native {
             limit: usize,
             single_link: bool,
         ) -> io::Result<Vec<u8>> {
+            let file = self.open_regular(child, single_link)?;
+            let mut out = Vec::new();
+            file.take(limit as u64 + 1).read_to_end(&mut out)?;
+            if out.len() > limit {
+                return Err(io::Error::other("Skill file byte budget exceeded"));
+            }
+            Ok(out)
+        }
+        fn open_regular(&self, child: &str, single_link: bool) -> io::Result<File> {
             use std::os::unix::fs::MetadataExt;
             let n = name(child)?;
             // NONBLOCK prevents FIFO/device open from blocking before file-type check.
@@ -259,14 +275,84 @@ mod native {
             if single_link && metadata.nlink() != 1 {
                 return Err(io::Error::other("Input must have a single link"));
             }
-            let mut out = Vec::new();
-            file.take(limit as u64 + 1).read_to_end(&mut out)?;
-            if out.len() > limit {
-                return Err(io::Error::other("Skill file byte budget exceeded"));
-            }
-            Ok(out)
+            Ok(file)
         }
         pub fn write_new(&self, child: &str, bytes: &[u8]) -> io::Result<()> {
+            let mut file = self.create_file(child)?;
+            file.write_all(bytes)?;
+            file.sync_all()
+        }
+        pub fn stage_replacement(
+            &self,
+            original: &str,
+            staging: &Self,
+            staged: &str,
+            bytes: &[u8],
+        ) -> io::Result<()> {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            self.check_owner(false)?;
+            let metadata = self.open_regular(original, true)?.metadata()?;
+            if metadata.uid() != unsafe { libc::geteuid() } {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Skill file is owned by a different user",
+                ));
+            }
+            staging.check_private_staging()?;
+            let mut file = staging.create_file(staged)?;
+            let result = (|| {
+                if metadata.gid() != file.metadata()?.gid() {
+                    // SAFETY: File owns the live descriptor. An all-ones UID tells fchown to retain the owner.
+                    if unsafe { libc::fchown(file.as_raw_fd(), !0, metadata.gid()) } != 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                }
+                file.write_all(bytes)?;
+                file.set_permissions(std::fs::Permissions::from_mode(metadata.mode() & 0o777))?;
+                file.sync_all()
+            })();
+            if result.is_err() {
+                let _ = staging.remove_file(staged);
+            }
+            result
+        }
+        /// The staged source remains private even if the destination belongs to
+        /// a group-writable worktree. Rename replaces the entry without following it.
+        pub fn publish_replacement(
+            &self,
+            staged: &str,
+            destination: &Self,
+            to: &str,
+        ) -> io::Result<()> {
+            self.check_private_staging()?;
+            destination.check_owner(false)?;
+            self.rename_entry(staged, destination, to, true)
+        }
+        fn check_private_staging(&self) -> io::Result<()> {
+            use std::os::unix::fs::PermissionsExt;
+            self.check_owner(false)?;
+            if self.0.metadata()?.permissions().mode() & 0o077 != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Skill replacement staging must be private",
+                ));
+            }
+            Ok(())
+        }
+        pub fn remove_empty_staging(&self, child: &str, staging: &Self) -> io::Result<()> {
+            if !self.child(child, false)?.same_as(staging)? {
+                return Err(io::Error::other("Skill staging directory changed"));
+            }
+            let n = name(child)?;
+            if unsafe { libc::unlinkat(self.0.as_raw_fd(), n.as_ptr(), libc::AT_REMOVEDIR) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        }
+        pub fn sync(&self) -> io::Result<()> {
+            self.0.sync_all()
+        }
+        fn create_file(&self, child: &str) -> io::Result<File> {
             self.ensure_owned()?;
             let n = name(child)?;
             let fd = unsafe {
@@ -281,9 +367,7 @@ mod native {
                     0o600,
                 )
             };
-            let mut file = fd_file(fd)?;
-            file.write_all(bytes)?;
-            file.sync_all()
+            fd_file(fd)
         }
         pub fn exists(&self, child: &str) -> io::Result<bool> {
             let n = name(child)?;
@@ -315,6 +399,15 @@ mod native {
         ) -> io::Result<()> {
             self.ensure_owned()?;
             destination.ensure_owned()?;
+            self.rename_entry(from, destination, to, replace)
+        }
+        fn rename_entry(
+            &self,
+            from: &str,
+            destination: &Self,
+            to: &str,
+            replace: bool,
+        ) -> io::Result<()> {
             let from = name(from)?;
             let to = name(to)?;
             #[cfg(target_os = "linux")]
@@ -457,6 +550,18 @@ impl Directory {
         Self::unsupported()
     }
     pub fn write_new(&self, _: &str, _: &[u8]) -> io::Result<()> {
+        Self::unsupported()
+    }
+    pub fn stage_replacement(&self, _: &str, _: &Self, _: &str, _: &[u8]) -> io::Result<()> {
+        Self::unsupported()
+    }
+    pub fn publish_replacement(&self, _: &str, _: &Self, _: &str) -> io::Result<()> {
+        Self::unsupported()
+    }
+    pub fn remove_empty_staging(&self, _: &str, _: &Self) -> io::Result<()> {
+        Self::unsupported()
+    }
+    pub fn sync(&self) -> io::Result<()> {
         Self::unsupported()
     }
     pub fn exists(&self, _: &str) -> io::Result<bool> {

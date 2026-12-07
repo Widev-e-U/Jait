@@ -1,3 +1,4 @@
+import { UsageRateLimitError } from "./usage-refresh-cache.js";
 import { createRequire } from "node:module";
 import type { OllamaQuotaUsageResponse } from "./provider-quota-fetchers.js";
 
@@ -18,6 +19,7 @@ export async function fetchOpenCodeGoUsage(apiKey: string): Promise<OpenCodeGoUs
     headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
     redirect: "error", signal: AbortSignal.timeout(10_000),
   });
+  if (response.status === 429) throw new UsageRateLimitError("OpenCode Go", response.headers.get("Retry-After"));
   if (!response.ok) throw new Error(response.status === 401
     ? "OpenCode Go rejected this API key. Reconnect Go in Settings."
     : response.status === 403 ? "This key has no OpenCode Go subscription."
@@ -75,6 +77,7 @@ export async function fetchOllamaSettingsUsage(session: string): Promise<OllamaQ
   if (response.status >= 300 && response.status < 400 || response.status === 401 || response.status === 403) {
     throw new Error("Ollama browser session expired or was rejected. Reconnect it in Usage.");
   }
+  if (response.status === 429) throw new UsageRateLimitError("Ollama", response.headers.get("Retry-After"));
   if (!response.ok) throw new Error(`Ollama settings request failed (${response.status}).`);
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Ollama returned an empty settings response.");

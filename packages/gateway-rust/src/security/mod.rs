@@ -37,6 +37,7 @@ pub(crate) mod consent_replay_store;
 pub mod tool_profiles;
 
 pub mod consent_executor;
+pub(crate) mod project_tool_batch;
 
 pub mod sandbox_background_process;
 

@@ -1,3 +1,6 @@
+import { cachedModelContextWindow } from "../providers/model-fetchers.js";
+import { contextRejection, effectiveContextWindow, modelContextKey, observedModelContext, rememberModelContext } from "../services/model-context-limit.js";
+import { fitRequestContext, isContextCheckpoint } from "./request-context.js";
 import { isToolDisabled, toolPolicyNames } from "./tool-names.js";
 import { applyContextCaching, compareCachePrefix, type CachePrefixSnapshot } from "../services/context-cache.js";
 import { contextBudget, contextBudgetFromJson, boundSummaryInput, captureUsageAnchor, estimateAnchoredContext, pruneToolContext, compactionPlan, shouldCommitCompaction, priceTokenUsage, type ContextBudget, type UsageAnchor, type TokenPrices } from "../services/context-budget.js";
@@ -377,22 +380,6 @@ function describeTransportError(error: unknown): string {
   if (code === "UND_ERR_SOCKET" || code === "ECONNRESET" || code === "EPIPE") return `connection dropped (${code ?? "undici socket error"})`;
   if (code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT") return "timed out";
   return err?.message || "unknown transport failure";
-}
-
-/** Detect whether an LLM error response indicates context-window overflow. */
-function isContextOverflowError(status: number, responseText: string): boolean {
-  if (status !== 400 && status !== 413) return false;
-  const lower = responseText.toLowerCase();
-  return lower.includes("context length") ||
-    lower.includes("context_length") ||
-    lower.includes("maximum context") ||
-    lower.includes("max context") ||
-    lower.includes("too long") ||
-    lower.includes("too many tokens") ||
-    lower.includes("prompt is too long") ||
-    lower.includes("context window") ||
-    lower.includes("maximum number of tokens") ||
-    lower.includes("input is too long");
 }
 
 /** Priority levels for queued tool calls */
@@ -3006,10 +2993,6 @@ const CHECKPOINT_OUTPUT_TOKENS_FLOOR = 2048;
 const CHECKPOINT_TRUNCATION_NOTE =
   "_(This checkpoint stopped at the output token budget, so coverage may be partial. Re-verify specific details before relying on them.)_";
 
-function isContextCheckpoint(message: AgentMessage): boolean {
-  return message.role === "system" && /^\[(conversation-summary|active-turn-summary)\]/.test(conversationContentText(message.content).trim());
-}
-
 /**
  * Generate a concise context checkpoint using the LLM.
  *
@@ -3042,7 +3025,7 @@ export async function generateLLMConversationSummary(
       : `${llm.openaiBaseUrl}/chat/completions`;
     const requestBody = (budget: number): Record<string, unknown> =>
       isOllama
-        ? { model: llm.openaiModel, messages, stream: false, options: { num_ctx: llm.numCtx ?? llm.contextWindow, num_predict: budget } }
+        ? { model: llm.openaiModel, messages, stream: false, options: { num_ctx: effectiveContextWindow(llm.numCtx ?? llm.contextWindow, llm.contextWindow || undefined), num_predict: budget } }
         : { model: llm.openaiModel, messages, stream: false, max_tokens: budget };
 
     const send = async (budget: number): Promise<Response> =>
@@ -3053,11 +3036,16 @@ export async function generateLLMConversationSummary(
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
       });
 
-    let response = await send(CHECKPOINT_OUTPUT_TOKENS);
+    const inputTokens = computeContextUsage(messages, [], llm.contextWindow).total;
+    const outputBudget = llm.contextWindow > 0
+      ? Math.min(CHECKPOINT_OUTPUT_TOKENS, Math.floor(llm.contextWindow * 0.9) - inputTokens)
+      : CHECKPOINT_OUTPUT_TOKENS;
+    if (outputBudget < 256) return buildStructuredConversationSummary(removedMessages);
+    let response = await send(outputBudget);
     // Some backends reject a budget above the model's output limit instead of
     // clamping it. Retry once at the conservative floor so the checkpoint still
     // comes from the model rather than degrading to the regex fallback.
-    if (!response.ok && (response.status === 400 || response.status === 422)) {
+    if (!response.ok && outputBudget > CHECKPOINT_OUTPUT_TOKENS_FLOOR && (response.status === 400 || response.status === 422)) {
       try {
         await response.body?.cancel();
       } catch {
@@ -3324,6 +3312,7 @@ export async function runAgentLoop(
     log = console,
   } = options;
   const llm = { ...configuredLlm, sessionId };
+  const contextKey = modelContextKey(llm, auth?.userId);
   const budget = configuredLlm.contextBudget ? contextBudget(configuredLlm.contextBudget) : contextBudgetFromJson(process.env.JAIT_CONTEXT_BUDGET);
   llm.contextBudget = budget;
   if (!llm.tokenPrices && process.env.JAIT_TOKEN_PRICES) {
@@ -3447,8 +3436,11 @@ export async function runAgentLoop(
   /** Consecutive failures per signature that returned the same error text. */
   const repeatedFailureCounts = new Map<string, { message: string; count: number }>();
   const readCoverageByTarget = new Map<string, ReadCoverageState>();
-  /** Whether we've already attempted overflow recovery (compact + retry) in this loop run. */
-  let overflowRecoveryAttempted = false;
+  // Rejected requests did not execute tools. Retry the same round with a
+  // tighter projection, without consuming its tool-round budget.
+  let contextRetries = 0;
+  let retryInputBudget = Infinity;
+  let unreportedInputBudget = Infinity;
   /**
    * Consecutive transient transport failures (undici timeouts, reset sockets)
    * retried without consuming a round — see the catch around the LLM fetch.
@@ -3609,10 +3601,13 @@ export async function runAgentLoop(
     }
 
     // Model-only projection. The UI and persisted executedToolCalls retain full evidence.
-    const contextWindow = llm.contextWindow;
-    const identity = JSON.stringify([llm.backend, llm.openaiBaseUrl, llm.openaiModel, activeSchemas]);
+    const observed = observedModelContext(contextKey);
+    const advertisedWindow = cachedModelContextWindow(llm.openaiBaseUrl, llm.openaiApiKey, llm.openaiModel);
+    const contextWindow = effectiveContextWindow(effectiveContextWindow(llm.contextWindow, advertisedWindow), observed?.window);
+    const requestIdentity = (schemas: OpenAIToolSchema[]) => JSON.stringify([contextKey, schemas]);
+    const identity = requestIdentity(activeSchemas);
     try {
-      if (contextWindow > 0) {
+      if (contextWindow > 0 && contextRetries === 0) {
         let usage = computeContextUsage(history, activeSchemas, contextWindow);
         const anchored = estimateAnchoredContext(history, identity, usageAnchor, usage.total);
         const plan = compactionPlan({ tokens: anchored.tokens, contextWindow, owner: "jait", nativeAvailable: false,
@@ -3626,7 +3621,7 @@ export async function runAgentLoop(
           const before = computeContextUsage(history, activeSchemas, contextWindow).total;
           if (before >= plan.trigger) {
             const candidate = history.map(message => ({ ...message }));
-            const summaryGenerator = (removed: AgentMessage[]) => { summaryAttempted = true; return generateLLMConversationSummary(removed, summaryLlm, abort.signal); };
+            const summaryGenerator = (removed: AgentMessage[]) => { summaryAttempted = true; return generateLLMConversationSummary(removed, summaryLlm === llm ? { ...llm, contextWindow } : summaryLlm, abort.signal); };
             await pruneHistory(candidate, plan.targetWindow, activeSchemas, { summaryGenerator });
             await compactActiveTurnHistory(candidate, activeSchemas, plan.targetWindow, { summaryGenerator, keepToolRounds: Math.max(2, Math.min(8, budget.tailToolResults * 2)) });
             const after = computeContextUsage(candidate, activeSchemas, contextWindow).total;
@@ -3663,21 +3658,37 @@ export async function runAgentLoop(
     // end of the round, which otherwise creates a circular inference (TS7022).
     const answerOnlyRound: boolean = forceFinalAnswer;
     forceFinalAnswer = false;
-    const roundToolSchemas = answerOnlyRound
+    const availableSchemas = answerOnlyRound
       ? []
       : roundQuarantinedToolNames.size > 0
         ? activeSchemas.filter((schema) => !roundQuarantinedToolNames.has(fromOpenAIName(schema.function.name)))
         : activeSchemas;
+    // Leave room for the model's completion and tokenizer/template overhead.
+    const inputBudget = Math.min(unreportedInputBudget, retryInputBudget, contextWindow > 0 ? Math.floor(contextWindow * 0.85) : Infinity);
+    const estimateInput = (messages: AgentMessage[], schemas: OpenAIToolSchema[], tokens: number) => {
+      if (contextRetries === 0 && messages === history && schemas.length === availableSchemas.length && usageAnchor) {
+        const anchored = estimateAnchoredContext(messages, requestIdentity(schemas), usageAnchor, tokens);
+        if (anchored.source === "provider-anchor") return anchored.tokens;
+      }
+      return Math.ceil(tokens * (observed?.scale ?? 1));
+    };
+    const request = fitRequestContext(history, availableSchemas, inputBudget, estimateInput);
+    const { messages: requestHistory, schemas: roundToolSchemas } = request;
+    if (!request.fits) {
+      onEvent?.({ type: "error", message: "The request exceeds this model's available context even after reducing history and tools. Shorten the current message or use a model with a larger context window." });
+      return { content: fullContent, executedToolCalls, segments, rounds: round + 1, aborted: false, hitMaxRounds: false, persisted };
+    }
+    const roundIdentity = requestIdentity(roundToolSchemas);
     const reqBody: Record<string, unknown> = isOllama
       ? {
           model: llm.openaiModel,
-          messages: serializeMessagesForOllama(history),
+          messages: serializeMessagesForOllama(requestHistory),
           stream: true,
-          options: { num_ctx: llm.numCtx ?? contextWindow },
+          options: { num_ctx: effectiveContextWindow(llm.numCtx ?? contextWindow, contextWindow || undefined) },
         }
       : {
           model: llm.openaiModel,
-          messages: serializeMessages(history, /deepseek/i.test(llm.openaiModel)),
+          messages: serializeMessages(requestHistory, /deepseek/i.test(llm.openaiModel)),
           stream: true,
           stream_options: { include_usage: true },
         };
@@ -3709,7 +3720,7 @@ export async function runAgentLoop(
     // Snapshot context_usage for inclusion in round metrics
     let roundContextUsage: RoundMetrics["contextUsage"] | undefined;
     if (contextWindow > 0) {
-      const snap = computeContextUsage(history, roundToolSchemas, contextWindow);
+      const snap = computeContextUsage(requestHistory, roundToolSchemas, contextWindow);
       roundContextUsage = snap;
     }
 
@@ -3772,43 +3783,27 @@ export async function runAgentLoop(
         const errText = await response.text();
         log.error(`LLM error ${response.status}: ${errText}`);
 
-        // ── Context overflow recovery (pi-style: compact + retry once) ──
-        // When the provider rejects the request because the context is too long,
-        // aggressively compact the history and retry this round. Only attempt
-        // recovery once — if the compacted context is still too large, surface
-        // the error to the user rather than looping forever.
-        if (
-          isContextOverflowError(response.status, errText) &&
-          !overflowRecoveryAttempted &&
-          llm.contextWindow > 0
-        ) {
-          overflowRecoveryAttempted = true;
-          log.warn(
-            `Context overflow detected (status ${response.status}) — compacting history and retrying once for session ${sessionId}`,
-          );
-          onEvent?.({
-            type: "steering",
-            message: "Context too large for the model — compacting conversation history and retrying...",
-          });
-
-          // Force aggressive pruning: lower the threshold to trigger even if
-          // the estimator thinks we're under 60% (the estimator is imprecise
-          // and the provider clearly disagrees).
-          // Force a Codex-style summarization: lower the trigger to fire even
-          // if the estimator thinks we're under budget (the estimator is
-          // imprecise and the provider clearly disagrees). Both passes summarize
-          // — nothing is truncated into a stub.
-          const emergencyUsage = computeContextUsage(history, activeSchemas, llm.contextWindow);
-          if (emergencyUsage.ratio >= 0.30) {
-            await pruneHistory(history, llm.contextWindow, activeSchemas, {
-              summaryGenerator: (removed) => generateLLMConversationSummary(removed, summaryLlm, abort.signal),
-            });
-            await compactActiveTurnHistory(history, activeSchemas, llm.contextWindow, {
-              summaryGenerator: (removed) => generateLLMConversationSummary(removed, summaryLlm, abort.signal),
-            });
+        const rejection = contextRejection(response.status, errText);
+        if (rejection?.window) {
+          rememberModelContext(contextKey, rejection.window, rejection.input, roundContextUsage?.total);
+        }
+        if (rejection && contextRetries < 3) {
+          const estimate = computeContextUsage(requestHistory, roundToolSchemas, contextWindow).total;
+          const tighter = rejection.window
+            ? Math.floor(rejection.window * 0.85)
+            : Math.floor(estimateInput(requestHistory, roundToolSchemas, estimate) * 0.8);
+          retryInputBudget = Math.min(tighter, Math.floor(retryInputBudget * 0.8));
+          // Force a smaller payload even when the previous estimate and the
+          // reported window disagree or the endpoint omitted the input count.
+          const retryEstimate = estimate * (observedModelContext(contextKey)?.scale ?? 1);
+          retryInputBudget = Math.min(retryInputBudget, Math.floor(retryEstimate * 0.9));
+          if (!rejection.window) unreportedInputBudget = Math.min(unreportedInputBudget, retryInputBudget);
+          contextRetries++;
+          if (contextRetries === 1) {
+            onEvent?.({ type: "steering", message: "The model rejected the context size. Retrying with a smaller request…" });
           }
-
-          // Continue this round again (decrement round counter so we don't consume a round)
+          forceFinalAnswer = answerOnlyRound || forceFinalAnswer;
+          quarantinedToolNames = roundQuarantinedToolNames;
           round--;
           continue;
         }
@@ -3852,6 +3847,8 @@ export async function runAgentLoop(
       }
 
       rateLimitRetries = 0;
+      contextRetries = 0;
+      retryInputBudget = Infinity;
       const reader = response.body?.getReader();
       if (!reader) {
         onEvent?.({ type: "error", message: "No response body from LLM" });
@@ -3896,10 +3893,10 @@ export async function runAgentLoop(
       }
       if (roundContextUsage) {
         metrics.contextUsage = roundContextUsage;
-        metrics.contextAccounting = estimateAnchoredContext(history, identity, usageAnchor, roundContextUsage.total);
+        metrics.contextAccounting = estimateAnchoredContext(requestHistory, roundIdentity, usageAnchor, roundContextUsage.total);
       }
       if (parsed.usage) {
-        usageAnchor = captureUsageAnchor(history, identity, parsed.usage.prompt_tokens, parsed.usage.completion_tokens);
+        usageAnchor = captureUsageAnchor(requestHistory, roundIdentity, parsed.usage.prompt_tokens, parsed.usage.completion_tokens);
         saveContextState(contextScope, { anchor: usageAnchor, lastAttempt: lastCompactAttempt });
       }
 

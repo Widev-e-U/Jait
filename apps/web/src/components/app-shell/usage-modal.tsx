@@ -9,6 +9,7 @@ import { RefreshCw } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { getAuthToken } from '@/lib/auth-token'
 import { getApiUrl } from '@/lib/gateway-url'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import { providerIcon } from '@/components/icons/provider-icons'
 import { describeResetCredits, describeUsageReset, quotaLabel, type UsageResetCredits } from '@/lib/usage-resets'
@@ -52,6 +53,8 @@ interface UsageProfile {
   providerLabel: string
   profileLabel: string
   locationLabel: string
+  nodeId?: string
+  nodeName?: string
   /** Signed-in account behind the profile (e.g. the Ollama Cloud email). */
   accountLabel?: string | null
   /** Subscription plan reported by the provider (e.g. Codex "plus"). */
@@ -97,7 +100,7 @@ function UsageBar({ quota }: { quota: UsageQuotaSnapshot }) {
       {percent != null && (
         <div className="h-2 overflow-hidden rounded-full bg-muted">
           <div
-            className={`h-full rounded-full transition-all ${
+            className={`h-full rounded-full transition-[width,background-color] ${
               quota.status === 'rejected' || percent >= 90 ? 'bg-red-500' : percent >= 75 ? 'bg-amber-500' : 'bg-emerald-500'
             }`}
             style={{ width: `${percent}%` }}
@@ -219,7 +222,7 @@ function ProfileUsage({ profile, retry, loading }: { profile: UsageProfile; retr
         <div>
           <h3 className="font-medium">{profile.profileLabel}</h3>
           <p className="text-sm text-muted-foreground">
-            {profile.providerLabel} · {profile.locationLabel}
+            {profile.providerLabel} · {profile.locationLabel === 'Remote profile' ? (profile.nodeName ?? profile.locationLabel) : profile.locationLabel}
           </p>
           {profile.accountLabel && (
             <p className="truncate text-xs text-muted-foreground">{profile.accountLabel}</p>
@@ -252,7 +255,7 @@ function ProfileUsage({ profile, retry, loading }: { profile: UsageProfile; retr
         </div>
         {plan && (
           <span className="rounded-full bg-muted px-2.5 py-1 text-xs capitalize text-muted-foreground">
-            {plan}
+            {plan === 'prolite' && profile.providerType === 'codex' ? 'Pro Lite' : plan}
           </span>
         )}
       </div>
@@ -378,7 +381,8 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
   const [loading, setLoading] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedDeviceId, setSelectedDeviceId] = useState('gateway')
+  const [selectedProfiles, setSelectedProfiles] = useState<Record<string, string>>({})
 
   const load = useCallback(async (force = true, quiet = false) => {
     if (!getAuthToken()) return
@@ -425,7 +429,17 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
   }, [open, token, load])
 
   const profiles = summary?.profiles ?? []
-  const selected = profiles.find((profile) => profile.id === selectedId) ?? profiles[0] ?? null
+  const devices = new Map<string, { name: string; profiles: UsageProfile[] }>()
+  devices.set('gateway', { name: 'Gateway', profiles: [] })
+  for (const profile of profiles) {
+    const remote = profile.locationLabel === 'Remote profile'
+    const nodeId = profile.nodeId ?? (remote ? 'remote' : 'gateway')
+    const device = devices.get(nodeId) ?? { name: profile.nodeName ?? (remote ? 'Remote' : nodeId), profiles: [] }
+    device.profiles.push(profile)
+    devices.set(nodeId, device)
+  }
+  if (!devices.get('gateway')?.profiles.length) devices.delete('gateway')
+  const deviceId = devices.has(selectedDeviceId) ? selectedDeviceId : devices.keys().next().value
   const busy = loading || refreshing
 
   return (
@@ -436,7 +450,7 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
             <div>
               <DialogTitle>Provider usage</DialogTitle>
               <DialogDescription>
-                Subscription limits from each connected profile.
+                Subscription limits by device and provider profile.
               </DialogDescription>
             </div>
             <button
@@ -462,62 +476,77 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
           </div>
         ) : profiles.length === 0 ? (
           <p className="flex flex-1 items-center justify-center py-10 text-center text-sm text-muted-foreground">
-            No Codex or Claude profiles and no Ollama Jait backend are configured.
+            No provider profiles are configured.
           </p>
         ) : (
-          <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-1 pb-1">
-            {error && (
-              <p role="status" className="rounded-md bg-destructive/10 px-2 py-1 text-xs text-destructive">
-                {error}
-              </p>
-            )}
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {profiles.map((profile) => {
-                const Icon = providerIcon(profile.providerType)
-                const active = profile.id === selectedId
-                const bestPercent = Math.max(
-                  -1,
-                  ...profile.quotas
-                    .map((quota) => quota.utilization)
-                    .filter((value): value is number => value != null),
-                )
-                // A workspace can be blocked while its windows are below 100%
-                // (e.g. exhausted credits), so the stored status is authoritative.
-                const exhausted = profile.quotas.some((quota) => quota.status === 'rejected')
-                return (
-                  <button
-                    type="button"
-                    key={profile.id}
-                    onClick={() => setSelectedId(profile.id)}
-                    className={`flex items-center gap-2 rounded-lg border p-2.5 text-left transition-colors ${
-                      active ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
-                    }`}
-                  >
-                    <span aria-hidden="true"><Icon size={17} className="shrink-0" /></span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">{profile.providerLabel}</span>
-                      <span className="block truncate text-xs text-muted-foreground">{profile.profileLabel}</span>
-                    </span>
-                    {exhausted ? (
-                      <span className="shrink-0 rounded-full bg-red-500/10 px-1.5 py-0.5 text-xs font-medium text-red-600 dark:text-red-400">
-                        Full
-                      </span>
-                    ) : bestPercent >= 0 && (
-                      <span className="text-xs tabular-nums text-muted-foreground">
-                        {Math.round(bestPercent * 100)}%
-                      </span>
-                    )}
-                  </button>
-                )
-              })}
+          <Tabs value={deviceId} onValueChange={setSelectedDeviceId} className="flex min-h-0 flex-1 flex-col gap-4">
+            <div className="shrink-0 overflow-x-auto p-0.5">
+              <TabsList aria-label="Devices" className="w-max justify-start">
+                {[...devices].map(([id, device]) => (
+                  <TabsTrigger key={id} value={id}>{device.name}</TabsTrigger>
+                ))}
+              </TabsList>
             </div>
+            {[...devices].map(([id, device]) => {
+              const selected = device.profiles.find((profile) => profile.id === selectedProfiles[id]) ?? device.profiles[0]!
+              return (
+                <TabsContent key={id} value={id} className="-mx-1 mt-0 min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-1 pb-1 data-[state=active]:flex">
+                  {error && (
+                    <p role="status" className="rounded-md bg-destructive/10 px-2 py-1 text-xs text-destructive">
+                      {error}
+                    </p>
+                  )}
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    {device.profiles.map((profile) => {
+                      const Icon = providerIcon(profile.providerType)
+                      const active = profile.id === selected.id
+                      const bestPercent = Math.max(
+                        -1,
+                        ...profile.quotas
+                          .map((quota) => quota.utilization)
+                          .filter((value): value is number => value != null),
+                      )
+                      // A workspace can be blocked while its windows are below 100%
+                      // (e.g. exhausted credits), so the stored status is authoritative.
+                      const exhausted = profile.quotas.some((quota) => quota.status === 'rejected')
+                      return (
+                        <button
+                          type="button"
+                          key={profile.id}
+                          aria-pressed={active}
+                          onClick={() => setSelectedProfiles(previous => ({ ...previous, [id]: profile.id }))}
+                          className={`flex items-center gap-2 rounded-lg border p-2.5 text-left transition-colors ${
+                            active ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
+                          }`}
+                        >
+                          <span aria-hidden="true"><Icon size={17} className="shrink-0" /></span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium">{profile.providerLabel}</span>
+                            <span className="block truncate text-xs text-muted-foreground">{profile.profileLabel}</span>
+                          </span>
+                          {exhausted ? (
+                            <span className="shrink-0 rounded-full bg-red-500/10 px-1.5 py-0.5 text-xs font-medium text-red-600 dark:text-red-400">
+                              Full
+                            </span>
+                          ) : bestPercent >= 0 && (
+                            <span className="text-xs tabular-nums text-muted-foreground">
+                              {Math.round(bestPercent * 100)}%
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
 
-            {selected && <ProfileUsage key={selected.id} profile={selected} retry={load} loading={busy} />}
+                  <ProfileUsage key={selected.id} profile={selected} retry={load} loading={busy} />
 
-            <p className="text-[11px] text-muted-foreground">
-              {refreshing ? 'Refreshing live limits…' : <>Last checked {formatDateTime(summary?.generatedAt ?? null)}</>}
-            </p>
-          </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    {refreshing ? 'Refreshing live limits…' : <>Last checked {formatDateTime(summary?.generatedAt ?? null)}</>}
+                  </p>
+                </TabsContent>
+              )
+            })}
+          </Tabs>
         )}
       </DialogContent>
     </Dialog>

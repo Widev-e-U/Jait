@@ -6,6 +6,7 @@ import type { GitStepResult } from './git-api'
 import { getAuthToken } from './auth-token'
 import { getApiUrl } from '@/lib/gateway-url'
 import type { UserMessageSegment } from '@/lib/user-message-segments'
+import type { JaitTodoWorkAction } from '@jait/shared'
 import type { PersonaAgentDraft } from '@/lib/persona-agents'
 import type { PlanRunDecision } from '@/lib/plan-run-model'
 import type {
@@ -63,6 +64,8 @@ export interface GithubIntakeDecision { id: string; event: string; action: strin
 export interface GithubIntakeState { mode: 'observe'; rules: GithubIntakeRule[]; decisions: GithubIntakeDecision[] }
 
 const API_URL = getApiUrl()
+
+export class TodoWorkConflictError extends Error {}
 
 /** The gateway answers failed run requests with { error }. Fall back to the status when it does not. */
 async function planRunErrorMessage(res: Response, fallback: string): Promise<string> {
@@ -1066,12 +1069,43 @@ export class AgentsApi {
   }
 
   async listJaitTodos(repoId: string): Promise<JaitTodo[]> {
+    return (await this.listJaitTodoBoard(repoId)).todos
+  }
+
+  async listJaitTodoBoard(repoId: string): Promise<{ todos: JaitTodo[]; workActionsAvailable?: boolean }> {
     const res = await fetch(`${API_URL}/api/repos/${repoId}/todos`, {
       headers: this.getHeaders(),
     })
     if (!res.ok) throw new Error(`Failed to list todos: ${res.statusText}`)
-    const data = await res.json() as { todos: JaitTodo[] }
-    return data.todos
+    return res.json() as Promise<{ todos: JaitTodo[]; workActionsAvailable?: boolean }>
+  }
+
+  async transitionJaitTodoWork(todoId: string, revision: number, action: JaitTodoWorkAction): Promise<JaitTodo> {
+    const res = await fetch(`${API_URL}/api/jait-todos/${encodeURIComponent(todoId)}/work`, {
+      method: 'POST',
+      headers: this.getHeaders(true),
+      body: JSON.stringify({ ...action, revision }),
+    })
+    if (!res.ok) {
+      const message = await planRunErrorMessage(res, 'Failed to update Todo work')
+      if (res.status === 409) throw new TodoWorkConflictError(message)
+      throw new Error(message)
+    }
+    return ((await res.json()) as { todo: JaitTodo }).todo
+  }
+
+  async startJaitTodoWork(todoId: string, revision: number, providerId: ProviderId, model?: string): Promise<JaitTodo> {
+    const res = await fetch(`${API_URL}/api/jait-todos/${encodeURIComponent(todoId)}/start`, {
+      method: 'POST',
+      headers: this.getHeaders(true),
+      body: JSON.stringify({ revision, providerId, model }),
+    })
+    if (!res.ok) {
+      const message = await planRunErrorMessage(res, 'Failed to start Todo execution')
+      if (res.status === 409) throw new TodoWorkConflictError(message)
+      throw new Error(message)
+    }
+    return ((await res.json()) as { todo: JaitTodo }).todo
   }
 
   async createJaitTodo(repoId: string, params: CreateJaitTodoRequest): Promise<JaitTodo> {

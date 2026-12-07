@@ -110,3 +110,39 @@ bunx vitest run --config vitest.config.ts packages/gateway/src/evaluation/agent-
 ```
 
 These tests mock the gateway/model boundary and validate stream decoding, reports, concurrency, cancellation and judging. They make no paid calls. PowerShell is a presentation wrapper around the same runner.
+
+## Offline replay in the Rust gateway
+
+Replay captured Jait chat event streams with `jait-eval-replay`. It runs a batch
+of fixture streams through the gateway's event parser without accounts, network
+requests, model calls, tools, or workspace writes. This covers transport
+regressions such as a lost completion event and a turn that needs approval.
+
+```sh
+cargo run --manifest-path packages/gateway-rust/Cargo.toml --bin jait-eval-replay -- evaluations/replay.json
+```
+
+A version 1 batch has `runs`. Each run provides `chunks`, an ordered array of
+SSE text chunks, and `expected`, one of `completed`, `provider_error`,
+`requires_input`, `tool_limit`, `event_limit`, `malformed`, or `interrupted`.
+`maxToolCalls` is optional and defaults to 50. The replay evaluates each run
+independently, emits results in input order, and exits with status 1 when any
+outcome differs. Invalid batches and I/O errors exit with status 2. Run IDs
+are stable by position within a batch. Rerunning after interruption needs no
+cleanup or previous output.
+
+Pass `--trajectory-jsonl` before the batch path to emit a versioned JSONL record
+per run, including the ordered event categories. Exported categories and
+outcomes are fixed values. Raw fixture chunks, content, arguments, model or
+tool names, and error messages are absent from both output formats.
+
+## Export a Rust gateway chat trajectory
+
+`GET /api/sessions/{sessionId}/trajectory?projectId={projectId}` downloads a
+structural JSONL snapshot for an authenticated owner of a chat in the selected
+project. The export uses persisted records and reports message roles, worker
+creation and terminal states, and coarse tool and activity types. It includes a
+stable pseudonymous run ID, chronological sequence numbers, and a truncation flag
+when the snapshot exceeds 5,000 events. Exported records omit identifiers, paths,
+timestamps, messages, arguments, reasoning, and activity payloads. Treat the
+remaining activity patterns and pseudonymous run ID as project data when sharing.

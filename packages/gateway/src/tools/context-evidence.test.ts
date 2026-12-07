@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ContextEvidence } from "./context-evidence.js";
+import { ContextEvidence, createContextReadTool } from "./context-evidence.js";
 import { boundModelData } from "./model-result.js";
 
 describe("recoverable tool evidence", () => {
@@ -13,6 +13,18 @@ describe("recoverable tool evidence", () => {
     expect(bounded.preview).toContain("started");
     expect(bounded.preview).toContain("ERROR at completion");
     expect(JSON.stringify(input)).toBe(before);
+  });
+  it("advertises the accepted page size and explains how to recover from an oversized request", () => {
+    const store = new ContextEvidence();
+    const scope = { sessionId: "s", userId: "owner" };
+    const reference = store.save(scope, "x".repeat(8_001))!;
+    const page = store.read(scope, reference, 0, 8_000);
+    expect(page).toMatchObject({ ok: true, data: { nextOffset: 8_000 } });
+    expect(store.read(scope, reference, 8_000)).toMatchObject({ ok: true, data: { content: "x" } });
+    const description = createContextReadTool().parameters.properties.limit?.description;
+    expect(description).toContain("from 2 to 8000");
+    expect(description).toContain("nextOffset");
+    expect(store.read(scope, reference, 0, 8_001)).toMatchObject({ ok: false, message: `Invalid limit. ${description}` });
   });
   it("finds literal tail evidence, paginates matches and preserves owner/session/expiry checks", () => {
     let now = 1000;

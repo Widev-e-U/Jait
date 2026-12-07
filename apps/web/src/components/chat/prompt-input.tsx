@@ -5,7 +5,6 @@ import { mergeAttachmentsIntoSegments } from '@/lib/message-segment-builders'
 import { createPastedTextAttachment, isLongPaste } from '@/lib/pasted-text-attachment'
 import { useState, useRef, useEffect, useCallback, useMemo, useImperativeHandle, forwardRef, type ReactNode } from 'react'
 import { ArrowUp, CornerDownLeft, ListPlus, Mic, MicOff, Square, Loader2, Paperclip, Copy, Check, GitFork, GitBranch, ChevronUp, Keyboard, Smile } from 'lucide-react'
-import { getIconForFile, getIconForFolder, DEFAULT_FILE, DEFAULT_FOLDER } from 'vscode-icons-js'
 import { Button } from '@/components/ui/button'
 import { TooltipProvider, TooltipHint } from '@/components/ui/tooltip'
 import { DelegatedTooltip } from '@/components/ui/delegated-tooltip'
@@ -29,7 +28,7 @@ import { ProviderRuntimeSelector } from '@/components/chat/provider-runtime-sele
 import type { ProviderId, RuntimeMode } from '@/lib/agents-api'
 import type { RepositoryRuntimeInfo } from '@/lib/automation-repositories'
 import type { SessionInfo, ChatAttachment } from '@/hooks/useChat'
-import { FileIcon, FolderIcon } from '@/components/icons/file-icons'
+import { FileIcon, FolderIcon, fileIconUrl, folderIconUrl } from '@/components/icons/file-icons'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import type { SessionReasoningEffort } from '@/lib/session-chat-selection'
 import { cn } from '@/lib/utils'
@@ -59,7 +58,6 @@ import { COMPOSER_BULLET, bulletsToMarkdown, resolveListLineBreak, shouldAutoBul
 import { getRootCaretOffsetAfterChipRemoval, shouldRemovePreviousChipOnBackspace } from './prompt-input-selection'
 import type { ResponseStyle } from '@jait/shared'
 
-const ICON_CDN = 'https://cdn.jsdelivr.net/gh/vscode-icons/vscode-icons@12.9.0/icons/'
 
 /** Stable empty array so the default prop doesn't create a new reference each render. */
 const EMPTY_FILES: ReferencedFile[] = []
@@ -90,6 +88,7 @@ type PromptChipReference =
 interface PromptInputProps {
   /** Personal messaging keeps the editor, shortcuts and attachments without AI/project controls. */
   variant?: 'assistant' | 'messenger'
+  messengerService?: string
   /** Optional direct file transport, e.g. encrypted Matrix uploads (never the AI attachment path). */
   onFilesSelected?: (files: File[]) => void
   maxPastedImageBytes?: number
@@ -233,7 +232,7 @@ function createInlineAttachmentNode(attachment: UserFileAttachment, onRemove: (r
   chip.className = 'mx-0.5 inline-flex max-w-full items-center gap-1 rounded border border-border bg-muted/45 px-1 py-0.5 align-middle select-none text-sm'
 
   const icon = document.createElement('img')
-  icon.src = `${ICON_CDN}${getVsIconName(attachment.name)}`
+  icon.src = fileIconUrl(attachment.name)
   icon.alt = ''
   icon.draggable = false
   icon.className = 'h-[1em] w-[1em] shrink-0'
@@ -311,17 +310,21 @@ function createChipNode(file: PromptChipReference | ({ type: 'image' } & UserIma
   // Icon (file or folder)
   const icon = document.createElement('span')
   icon.className = 'inline-flex items-center shrink-0'
-  if ('type' in file && file.type === 'project') {
-    icon.innerHTML = `<img src="${ICON_CDN}${DEFAULT_FOLDER}" alt="" class="h-3.5 w-3.5" draggable="false" />`
-  } else if ('type' in file && file.type === 'terminal') {
+  if ('type' in file && file.type === 'terminal') {
     icon.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5 text-muted-foreground"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg>'
   } else if ('type' in file && file.type === 'chat') {
     icon.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5 text-muted-foreground"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22z"/></svg>'
   } else if ('type' in file && file.type === 'skill') {
     icon.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5 text-muted-foreground"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>'
   } else {
-    const iconName = file.kind === 'dir' ? getVsFolderIconName(file.name) : getVsIconName(file.name)
-    icon.innerHTML = `<img src="${ICON_CDN}${iconName}" alt="" class="h-3.5 w-3.5" draggable="false" />`
+    const image = document.createElement('img')
+    image.src = 'type' in file && file.type === 'project'
+      ? folderIconUrl('')
+      : 'kind' in file && file.kind === 'dir' ? folderIconUrl(file.name) : fileIconUrl(file.name)
+    image.alt = ''
+    image.className = 'h-3.5 w-3.5'
+    image.draggable = false
+    icon.appendChild(image)
   }
   chip.appendChild(icon)
 
@@ -352,16 +355,6 @@ function createChipNode(file: PromptChipReference | ({ type: 'image' } & UserIma
   chip.appendChild(btn)
 
   return chip
-}
-
-/** Simple extension→icon filename (reuses the CDN approach from file-icons.tsx). */
-function getVsIconName(filename: string): string {
-  return getIconForFile(filename) ?? DEFAULT_FILE
-}
-
-/** Folder name→icon filename. */
-function getVsFolderIconName(foldername: string): string {
-  return getIconForFolder(foldername) ?? DEFAULT_FOLDER
 }
 
 /** Extract plain text from the editable div, ignoring chip nodes. */
@@ -863,6 +856,8 @@ export type PromptInputContextProps = Pick<PromptInputProps,
 export interface PromptInputHandle {
   /** Clear the confirmed submission, including its local attachment draft. */
   reset: () => void
+  /** Replace the draft text while retaining inline attachments. */
+  replaceDraftText: (text: string) => void
   /** Insert a file chip into the input (used by project Send button). */
   insertChip: (file: ReferencedFile) => void
   /** Insert text and/or structured references into the composer. */
@@ -1038,6 +1033,7 @@ function ComposerSendSplitButton({
 
 export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(function PromptInput({
   variant = 'assistant',
+  messengerService,
   onFilesSelected,
   maxPastedImageBytes,
   value,
@@ -1351,9 +1347,26 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     moveCursorToEnd(el)
   }, [handleRemoveChip, syncComposerSegments])
 
+  const applyDraft = useCallback((el: HTMLElement, text: string, nextSegments?: UserMessageSegment[]) => {
+    isSyncing.current = true
+    // Attachments are editor content, so a rebuild keeps any the segments do not already place.
+    const restoredSegments = mergeAttachmentsIntoSegments(nextSegments?.length ? nextSegments : [{ type: 'text', text }], attachmentsRef.current)
+    savedSelectionRef.current = null
+    buildEditableContent(el, restoredSegments, text, handleRemoveChip)
+    draftSegmentsRef.current = syncComposerSegments(el)
+    setIsEmpty(isTextEmpty(text) && !hasChipRefs(el))
+    isSyncing.current = false
+  }, [handleRemoveChip, syncComposerSegments])
+
   /** Expose imperative methods for parent components. */
   useImperativeHandle(ref, () => ({
     reset: resetComposer,
+    replaceDraftText: text => {
+      const el = editableRef.current
+      if (!el) return
+      applyDraft(el, text)
+      onChangeRef.current(getTextFromEditable(el))
+    },
     insertChip: (file: ReferencedFile) => {
       const el = editableRef.current
       if (!el) return
@@ -1386,6 +1399,8 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       setIsEmpty(false)
     },
     getSegments: () => {
+      // An editor change has already collected the segments before notifying its parent.
+      if (isSyncing.current) return draftSegmentsRef.current
       const el = editableRef.current
       return el ? getComposerSegments(el) : normalizeUserMessageSegments(segments)
     },
@@ -1409,7 +1424,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       isSyncing.current = false
       setIsEmpty(false)
     },
-  }), [handleRemoveChip, segments, syncComposerSegments, resetComposer])
+  }), [handleRemoveChip, segments, syncComposerSegments, resetComposer, applyDraft])
 
   // Debounced search when mention query changes
   useEffect(() => {
@@ -1511,16 +1526,9 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       return
     }
 
-    isSyncing.current = true
-    // Attachments are editor content, so a rebuild keeps any the segments do not already place.
-    const restoredSegments = mergeAttachmentsIntoSegments(segments?.length ? segments : [{ type: 'text', text: value }], attachmentsRef.current)
-    savedSelectionRef.current = null
-    buildEditableContent(el, restoredSegments, value, handleRemoveChip)
-    draftSegmentsRef.current = syncComposerSegments(el)
-    setIsEmpty(isTextEmpty(value) && !hasChipRefs(editableRef.current))
-    isSyncing.current = false
+    applyDraft(el, value, segments)
     lastAppliedDraftSignatureRef.current = getPromptDraftSignature(value, segments)
-  }, [value, segments, handleRemoveChip, syncKey, draftStateKey, syncComposerSegments])
+  }, [value, segments, syncKey, draftStateKey, applyDraft])
 
   // Close menu on outside click
   useEffect(() => {
@@ -2551,7 +2559,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         sideOffset={8}
         className="z-[80] w-[min(22rem,calc(100vw-1.5rem))] rounded-xl p-2 shadow-xl"
       >
-        <EmojiPickerPanel className="h-[18rem]" actionLabel="Insert" onSelect={insertEmoji} />
+        <EmojiPickerPanel className="h-[18rem]" actionLabel="Insert" service={messengerService} onSelect={insertEmoji} />
       </PopoverContent>
     </Popover>
   )
@@ -2726,7 +2734,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
               // global `button[aria-label] { min-width: 2.5rem }` mobile rule would
               // blow this tiny inline icon up to 40px wide, so override min-width
               // to 0 to kill the dead space on either side of the icon.
-              className="pointer-events-auto inline-flex shrink-0 items-center justify-center rounded p-0 !min-w-0 text-muted-foreground/40 opacity-0 transition-all hover:text-foreground hover:bg-muted/60 focus-visible:opacity-100 focus-visible:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100 max-md:text-muted-foreground/70"
+              className="pointer-events-auto inline-flex shrink-0 items-center justify-center rounded p-0 !min-w-0 text-muted-foreground/40 opacity-0 transition-[color,background-color,opacity] hover:text-foreground hover:bg-muted/60 focus-visible:opacity-100 focus-visible:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100 max-md:text-muted-foreground/70"
               onClick={async (e) => {
                 e.preventDefault()
                 try {
@@ -3024,6 +3032,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
             className="h-[min(19rem,38dvh)]"
             actionLabel="Insert"
             autoFocusSearch={false}
+            service={messengerService}
             onSelect={insertEmoji}
           />
         </div>

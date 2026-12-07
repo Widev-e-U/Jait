@@ -87,7 +87,7 @@ import { JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE, getModeInstructions, getRespo
 import { formatSkillsForPrompt, type Skill, type SkillRegistry } from "../skills/index.js";
 import type { ArchitectureDiagramService } from "../services/architecture-diagrams.js";
 
-import type { ChatPersona } from "@jait/shared";
+import type { ChatPersona, SessionPromptIndexEntry } from "@jait/shared";
 type PersonaChatSnapshot = ChatPersona;
 
 function readPersonaSnapshot(json: string | null | undefined): PersonaChatSnapshot | undefined {
@@ -2201,12 +2201,15 @@ function parseMessageLimit(raw: unknown): number {
   return Math.min(Math.floor(parsed), MAX_UI_MESSAGE_LIMIT);
 }
 
-function windowMessages<T>(messages: T[], limit: number, before?: number): {
+function windowMessages<T>(messages: T[], limit: number, before?: number, from?: number): {
   messages: T[];
   total: number;
   hasMore: boolean;
 } {
   const total = messages.length;
+  if (from !== undefined) {
+    return { messages: messages.slice(from, from + limit), total, hasMore: from > 0 && total > 0 };
+  }
   if (typeof before === "number" && before >= 0 && before < total) {
     // Load `limit` messages ending at index `before` (exclusive)
     const end = before;
@@ -2328,6 +2331,7 @@ export function persistedMessageWindow(
   limit: number,
   before?: number,
   excludeMessageId?: string,
+  from?: number,
 ): { messages: UIMsg[]; total: number; hasMore: boolean } {
   const whereClause = visiblePersistedRows(sessionId, excludeMessageId);
   const totalRow = db
@@ -2336,10 +2340,10 @@ export function persistedMessageWindow(
     .where(whereClause)
     .get();
   const total = Number(totalRow?.count ?? 0);
-  const end = typeof before === "number" && Number.isFinite(before) && before >= 0 && before < total
+  const end = from !== undefined ? Math.min(from + limit, total) : typeof before === "number" && Number.isFinite(before) && before >= 0 && before < total
     ? Math.floor(before)
     : total;
-  const start = Math.max(end - limit, 0);
+  const start = from !== undefined ? Math.min(from, total) : Math.max(end - limit, 0);
   const count = end - start;
   const fromTailOffset = total - end;
   const scanFromTail = fromTailOffset < start;
@@ -2383,6 +2387,33 @@ export function persistedMessageWindow(
     total,
     hasMore: start > 0,
   };
+}
+
+const PROMPT_PREVIEW_LIMIT = 320;
+
+function persistedPromptIndex(db: JaitDB, sessionId: string): SessionPromptIndexEntry[] {
+  const indexed = db.select({
+    rowId: messagesTable.id,
+    role: messagesTable.role,
+    index: sql<number>`row_number() over (order by ${messagesTable.createdAt}, ${messagesTable.id}) - 1`.as("transcript_index"),
+  }).from(messagesTable).where(visiblePersistedRows(sessionId, activeAssistantCheckpointIds.get(sessionId))).as("indexed_messages");
+
+  // Rank all visible rows, then read bounded text only for the user rows.
+  return db.select({
+    rowId: indexed.rowId,
+    index: indexed.index,
+    preview: sql<string>`substr(${messagesTable.content}, 1, ${PROMPT_PREVIEW_LIMIT + 1})`,
+  }).from(indexed)
+    .innerJoin(messagesTable, eq(indexed.rowId, messagesTable.id))
+    .where(eq(indexed.role, "user"))
+    .orderBy(({ index }) => index)
+    .all()
+    .map(({ rowId, index, preview }) => ({
+      id: `${sessionId}-${index}`,
+      index,
+      preview,
+      ...(rowId.startsWith("user-") ? { clientMessageId: rowId } : {}),
+    }));
 }
 
 function persistedStreamingMessageWindow(
@@ -4295,9 +4326,6 @@ export function registerChatRoutes(
         // silent, billable run on OLLAMA_MODEL / OPENAI_MODEL.
         strictModel: Boolean(jaitCoordinatorModel || persistedModel),
       });
-      if (!(jaitCoordinatorModel || userApiKeys["OPENAI_MODEL"]?.trim())) {
-        llmRuntime = { ...llmRuntime, contextWindow: config.contextWindow };
-      }
     } catch (error) {
       if (error instanceof JaitConfigError) {
         return reply.status(400).send({
@@ -6560,7 +6588,17 @@ export function registerChatRoutes(
       }
     }
     const isOwner = !sessionService || sessionService.getById(sessionId)?.userId === authUser.id;
-    const query = request.query as { limit?: number | string; before?: number | string };
+    const query = request.query as { limit?: number | string; before?: number | string; start?: string; view?: string };
+    if (query.view === "prompt-index") {
+      if (db) return { prompts: persistedPromptIndex(db, sessionId) };
+      hydrateSession(sessionId);
+      const history = buildVisibleHistoryMessages(sessionId, sessionHistory.get(sessionId) ?? []);
+      return { prompts: history.flatMap((message, index) => message.role === "user"
+        ? [{ id: message.id, index, preview: message.content.slice(0, PROMPT_PREVIEW_LIMIT + 1) }]
+        : []) };
+    }
+    const parsedStart = query.start === undefined ? undefined : Number(query.start);
+    const start = parsedStart !== undefined && Number.isSafeInteger(parsedStart) && parsedStart >= 0 ? parsedStart : undefined;
     const limit = parseMessageLimit(query?.limit);
     const before = typeof query?.before === "number"
       ? query.before
@@ -6570,14 +6608,16 @@ export function registerChatRoutes(
     const streaming = activeStreams.has(sessionId);
     const normalizedBefore = Number.isFinite(before) ? before : undefined;
     const windowed = db
-      ? streaming
+      ? start !== undefined
+        ? persistedMessageWindow(db, sessionId, limit, undefined, activeAssistantCheckpointIds.get(sessionId), start)
+        : streaming
         ? persistedStreamingMessageWindow(db, sessionId, limit, normalizedBefore)
         : persistedMessageWindow(db, sessionId, limit, normalizedBefore)
       : (() => {
           hydrateSession(sessionId);
           const history = sessionHistory.get(sessionId) ?? [];
-          const visible = buildVisibleHistoryMessages(sessionId, history, { includePendingAssistantToolCalls: streaming });
-          return windowMessages(visible, limit, normalizedBefore);
+          const visible = buildVisibleHistoryMessages(sessionId, history, { includePendingAssistantToolCalls: streaming && start === undefined });
+          return windowMessages(visible, limit, normalizedBefore, start);
         })();
     // `seq` is the durable per-session event-log position (log_id), NOT the
     // per-turn `seq` counter (which resets each turn). The client subscribes to
@@ -6592,6 +6632,7 @@ export function registerChatRoutes(
       total: windowed.total,
       hasMore: windowed.hasMore,
       limit,
+      ...(start === undefined ? {} : { start: Math.min(start, windowed.total), end: Math.min(start + limit, windowed.total) }),
       // Sharing exposes the conversational text, not tool arguments/results,
       // reasoning, system notices or context and memory metadata.
       messages: isOwner ? windowed.messages : windowed.messages
@@ -7020,6 +7061,7 @@ export function registerChatRoutes(
   });
 
   // ══ GET /api/sessions/:sessionId/trajectory — trajectory history + live ══
+  // The history query returns a finite JSON replay. Otherwise this is an
   // SSE stream that first replays the session's persisted stream-event log
   // (old data), then forwards live events as the agent streams. Clients dedup
   // by `log_id` (replay events carry `replay: true`). Unlike the resume stream
@@ -7036,6 +7078,20 @@ export function registerChatRoutes(
         return reply.status(404).send({ error: "NOT_FOUND", details: "Session not found" });
       }
     }
+    const { history, after } = request.query as { history?: string; after?: string };
+    const cursor = Number(after);
+    let lastLogId = Number.isSafeInteger(cursor) && cursor > 0 ? cursor : 0;
+    const replayEvents = () => loadSessionEvents(sessionId, lastLogId)
+      .filter((ev) => ev.log_id > lastLogId)
+      .map((ev): TrajectoryStreamEvent => {
+        let payload: unknown;
+        try { payload = JSON.parse(ev.payload); } catch { payload = {}; }
+        return { type: "trajectory_event", log_id: ev.log_id, ts: ev.created_at, replay: true, payload };
+      });
+    if (history === "1") {
+      return reply.header("Cache-Control", "no-store").send(replayEvents());
+    }
+
     const reqOrigin = request.headers.origin ?? "*";
     writeSseHead(reply, {
       "Access-Control-Allow-Origin": String(reqOrigin),
@@ -7069,19 +7125,8 @@ export function registerChatRoutes(
     // block below is synchronous, so no event can be logged between the two:
     // every event already in the log was replayed, and every event emitted from
     // here on has log_id > lastLogId and is forwarded exactly once.
-    const history = loadSessionEvents(sessionId);
-    let lastLogId = 0;
-    for (const ev of history) {
-      lastLogId = ev.log_id;
-      let payloadObj: unknown;
-      try { payloadObj = JSON.parse(ev.payload); } catch { payloadObj = {}; }
-      const envelope: TrajectoryStreamEvent = {
-        type: "trajectory_event",
-        log_id: ev.log_id,
-        ts: ev.created_at,
-        replay: true,
-        payload: payloadObj,
-      };
+    for (const envelope of replayEvents()) {
+      lastLogId = envelope.log_id;
       writeSseChunk(reply, `data: ${JSON.stringify(envelope)}\n\n`);
     }
 

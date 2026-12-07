@@ -233,7 +233,10 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
                 json!({"error": "REMOTE_NODE_UNAVAILABLE", "details": "Remote node execution is not available"}),
             );
         };
-        if session_id.is_empty() || session_id.len() > 256 || session_id.chars().any(char::is_control) {
+        if session_id.is_empty()
+            || session_id.len() > 256
+            || session_id.chars().any(char::is_control)
+        {
             return auth::response(
                 503,
                 json!({"error": "REMOTE_NODE_UNAVAILABLE", "details": "Remote node execution is not available"}),
@@ -330,12 +333,14 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
         Ok(disabled_tools) => disabled_tools.into_iter().collect(),
         Err(_) => return auth::internal_error(),
     };
-    let (_, mut executor) = match chat_tools::project_tools_with_policy(
+    let (_, mut executor) = match chat_tools::project_tools_with_terminals(
         &user.id,
         &session_id,
         state.consent.clone(),
         None,
         disabled_tools,
+        None,
+        session.project_id.as_ref().map(|_| state.auth.worker()),
     ) {
         Ok(pair) => pair,
         Err(_) => return auth::internal_error(),

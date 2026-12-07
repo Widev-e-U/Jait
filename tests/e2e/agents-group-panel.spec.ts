@@ -40,16 +40,16 @@ for (const width of [1280, 390]) {
       else if (pathname.includes('skills')) json = []
       await route.fulfill({ json })
     })
-    await page.goto('/team-chat.html?panelFixture=1')
-    await page.getByRole('button', { name: 'Team Chats', exact: true }).click()
+    await page.route('**/chat?panelFixture=1**', async route => {
+      const fixtureUrl = new URL('/team-chat.html', route.request().url()).href
+      await route.fulfill({ response: await route.fetch({ url: fixtureUrl }) })
+    })
+    await page.goto('/chat?panelFixture=1')
     const panel = page.getByRole('region', { name: 'Team chats', exact: true })
     const list = page.getByRole('navigation', { name: 'Team chat list' })
     await expect(list.getByRole('button')).toHaveCount(2)
     await expect(page.getByTestId('chat-composer')).toHaveCount(0)
     const openRoom = async (name: string) => {
-      if (width < 640 && await page.getByRole('button', { name: 'Back to team chats', exact: true }).count()) {
-        await page.getByRole('button', { name: 'Back to team chats', exact: true }).click()
-      }
       await list.getByRole('button').filter({ hasText: name }).click()
       await expect(panel.getByText(name + ' history', { exact: true })).toBeVisible()
     }

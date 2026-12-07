@@ -3,13 +3,12 @@ import { getApiUrl } from '@/lib/gateway-url'
 import type { TrajectoryStreamEvent } from '@jait/shared'
 import type { SSEDebugEvent } from './sse-debug-panel'
 
-const API_URL = getApiUrl()
-
 /** Quiet period after the last replayed event before the history counts as loaded. */
 const REPLAY_SETTLE_MS = 150
+const HISTORY_TIMEOUT_MS = 5_000
 
 function authHeaders(token?: string | null): Record<string, string> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  const headers: Record<string, string> = {}
   if (token) headers['Authorization'] = `Bearer ${token}`
   return headers
 }
@@ -26,11 +25,9 @@ export interface SessionTrajectoryState {
 }
 
 /**
- * Subscribes to the gateway's per-session trajectory SSE stream:
- * a replay of the persisted stream-event log (old data) followed by live
- * events, so an opened trajectory panel shows the whole session history and
- * keeps streaming new turns. Events are deduped by `log_id`, so reconnects
- * (and the replay-after-reconnect) never double-render a step.
+ * Loads the saved session log and follows its live stream. The stream resumes
+ * from the last seen log ID, and older gateways can replay the full history
+ * over SSE. Deduplication keeps replayed events from appearing twice.
  */
 export function useSessionTrajectory(sessionId: string | null, token: string | null): SessionTrajectoryState {
   const [events, setEvents] = useState<SSEDebugEvent[]>([])
@@ -41,7 +38,6 @@ export function useSessionTrajectory(sessionId: string | null, token: string | n
 
   const clear = useCallback(() => {
     eventsRef.current = []
-    maxLogIdRef.current = 0
     setEvents([])
   }, [])
 
@@ -53,10 +49,12 @@ export function useSessionTrajectory(sessionId: string | null, token: string | n
     maxLogIdRef.current = 0
     setEvents([])
     setLoaded(false)
-    if (!sessionId || !token) {
-      setConnected(false)
-      return
-    }
+    setConnected(false)
+    if (!sessionId) return
+
+    const url = `${getApiUrl()}/api/sessions/${encodeURIComponent(sessionId)}/trajectory`
+    const headers = authHeaders(token)
+    const historyController = new AbortController()
 
     let cancelled = false
     let controller: AbortController | null = null
@@ -78,8 +76,9 @@ export function useSessionTrajectory(sessionId: string | null, token: string | n
     }
 
     const appendEvent = (ev: TrajectoryStreamEvent) => {
+      if (ev?.type !== 'trajectory_event') return false
       const logId = Number(ev.log_id)
-      if (!Number.isFinite(logId) || logId <= maxLogIdRef.current) return
+      if (!Number.isFinite(logId) || logId <= maxLogIdRef.current) return false
       maxLogIdRef.current = logId
       const payload = ev.payload ?? {}
       const raw = JSON.stringify(payload)
@@ -90,6 +89,11 @@ export function useSessionTrajectory(sessionId: string | null, token: string | n
         raw,
       }
       pending.push(wrapped)
+      return true
+    }
+
+    const onStreamEvent = (ev: TrajectoryStreamEvent) => {
+      if (!appendEvent(ev)) return
       if (ev.replay) {
         // Replayed history arrives as a burst: collect it and publish once the
         // burst settles, instead of re-rendering (and visibly spawning) per event.
@@ -115,13 +119,17 @@ export function useSessionTrajectory(sessionId: string | null, token: string | n
     const connect = () => {
       if (cancelled) return
       controller = new AbortController()
-      fetch(`${API_URL}/api/sessions/${encodeURIComponent(sessionId)}/trajectory`, {
-        headers: authHeaders(token),
+      fetch(`${url}?after=${maxLogIdRef.current}`, {
+        headers,
+        credentials: 'include',
         signal: controller.signal,
       })
-        .then((res) => {
+        .then(async (res) => {
           if (cancelled) return
-          if (!res.ok) throw new Error(`trajectory stream ${res.status}`)
+          if (!res.ok || !res.headers.get('content-type')?.startsWith('text/event-stream')) {
+            await res.body?.cancel()
+            throw new Error(`trajectory stream ${res.status}`)
+          }
           attempts = 0
           setConnected(true)
           // An empty log sends no replay events — don't hold the panel hidden.
@@ -137,15 +145,14 @@ export function useSessionTrajectory(sessionId: string | null, token: string | n
               const lines = buffer.split('\n')
               buffer = lines.pop() || ''
               for (const line of lines) {
-                if (!line.startsWith('data: ')) continue
+                if (cancelled || !line.startsWith('data:')) continue
                 let data: TrajectoryStreamEvent
                 try {
-                  data = JSON.parse(line.slice(6)) as TrajectoryStreamEvent
+                  data = JSON.parse(line.slice(5)) as TrajectoryStreamEvent
                 } catch {
                   continue
                 }
-                if (data.type !== 'trajectory_event') continue
-                appendEvent(data)
+                onStreamEvent(data)
               }
               return pump()
             })
@@ -166,9 +173,33 @@ export function useSessionTrajectory(sessionId: string | null, token: string | n
         })
     }
 
-    connect()
+    // Fetch the saved history independently of the long-lived response. A
+    // buffered or unavailable live stream should never hide saved activity.
+    void (async () => {
+      try {
+        const response = await fetch(`${url}?history=1`, {
+          headers,
+          credentials: 'include',
+          signal: AbortSignal.any([historyController.signal, AbortSignal.timeout(HISTORY_TIMEOUT_MS)]),
+        })
+        if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json')) {
+          // Older gateways ignore the query and open an SSE stream instead.
+          await response.body?.cancel()
+          return
+        }
+        const history = await response.json() as TrajectoryStreamEvent[]
+        if (cancelled || !Array.isArray(history)) return
+        for (const event of history) appendEvent(event)
+        flush()
+      } catch {
+        // If the history request fails, the stream can still replay the log.
+      } finally {
+        connect()
+      }
+    })()
     return () => {
       cancelled = true
+      historyController.abort()
       if (flushTimer) clearTimeout(flushTimer)
       if (retryTimer) clearTimeout(retryTimer)
       controller?.abort()

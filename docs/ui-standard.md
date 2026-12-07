@@ -1,0 +1,67 @@
+# Jait UI standard
+
+Use this standard when building or reviewing Jait’s web UI, including the shared UI in desktop and mobile wrappers. Jait is a workspace for talking to agents, seeing what they do, and taking control when needed. Make the current work, its state, and the next available action easy to find. Keep navigation compact so conversations, forms, and results have room to breathe.
+
+## Use the existing system
+
+- Define shared visual scales in [Tailwind](../apps/web/tailwind.config.js) and theme colors and surfaces in [index.css](../apps/web/src/index.css). Start with a [shared UI primitive](../apps/web/src/components/ui) for buttons, inputs, selects, tooltips, menus, and dialogs. Read a neighboring surface before introducing a new pattern.
+- Match by role across screens. A provider mark, page title, timestamp, and primary action each get a consistent treatment wherever they appear. Each may use a different treatment from the other roles.
+- Apply the defaults to new and touched UI. When a shared primitive produces the same defect on several screens, fix it there and verify representative callers. Add a token when a recurring role needs one and the existing scale cannot express it. Document where to use it here. Give deliberate exceptions a reason, such as a graph label or a branded mark.
+
+## Icons and targets
+
+The icon drawing and its interactive target have separate sizes.
+
+| Role | Glyph size | Use |
+| --- | --- | --- |
+| Inline indicator | 12 px · `size-icon-xs` | Chevron, sort indicator, or small adornment next to text |
+| Compact indicator | 14 px · `size-icon-sm` | Status glyph in a dense row or a small contextual affordance |
+| Standard control or identity | 16 px · `size-icon-md` | Toolbar and row actions, navigation icons, provider marks |
+| Standalone emphasis | 20 or 24 px · `size-5` or `size-6` | A focal point such as an empty state or prominent standalone control |
+
+- Use the same 16 px provider mark in the chat list, composer, and provider picker at desktop and mobile widths. Preserve the mark’s aspect ratio and use the exact account label where identity matters, for example `Codex: Work`. The chat-row tooltip can add model and effort.
+- Use Lucide for UI actions. Align icons to their labels optically, use consistent stroke weight in the same control family, and use `currentColor` where the glyph follows the control state. Preserve provider and product artwork. Hide decorative icons from assistive technology and name the action on the control itself.
+- Use a 44 × 44 px target for standalone controls on touch or other coarse pointers, including icon-only navigation, dismiss, and overflow actions. Compact desktop controls normally use a 32 or 36 px target. Keep the WCAG 2.2 AA target-size floor of 24 × 24 CSS px or satisfy a documented criterion exception. Keep hit regions from overlapping. [WCAG 2.2 target size](https://www.w3.org/TR/WCAG22/#target-size-minimum)
+
+## Typography
+
+| Role | Default | Treatment |
+| --- | --- | --- |
+| Page title | 20 px in a workspace pane, 24 px on a full page | `workspace-title` or `page-title`, one page title |
+| Section or detail title | 16 px | `section-title` |
+| UI body, forms, and standard controls | 14 px | `text-sm`, regular body, medium controls |
+| Transcript prose and multiline input | 16 px | `text-base`, regular, approximately 1.5–1.6 line height for prose |
+| Compact label and metadata | 12 px | `text-compact-label` for chat titles and dense chrome, `text-xs` for supporting metadata outside it |
+
+- Use the app font for UI and reserve monospace for code, commands, paths, and machine identifiers. Use tabular numerals where counts or timers change in place. Keep 10–11 px text for incidental, redundant data in legacy dense views when migrating them. Put readable labels and actionable information at 12 px or larger.
+- Chat titles and the desktop composer’s provider label share `text-compact-label`. Use weight and color for unread state and hierarchy. Preserve the mobile composer’s 14 px control labels. Use 16 px for editable text on mobile to avoid Safari’s focus zoom.
+- Let labels wrap where space allows. For essential names that must truncate, provide the full text through a detail view or keyboard-accessible tooltip. Use the [shared tooltip](../apps/web/src/components/ui/tooltip.tsx) for supplemental text. Size long-form prose to roughly 60–80 characters per line where the pane permits it.
+
+## Layout and components
+
+- Use a shared edge for a page’s title, toolbar, and content. Group with spacing, then add dividers at real boundaries. Use 4–8 px within a control, 8–12 px between items in a group, 16 px for a compact pane inset, and 24 px for section gaps and roomy page insets. Prefer existing Tailwind steps.
+- Use one prominent action per task region. Keep its placement stable while loading, filtering, or resizing. Use clear text for primary, destructive, and unfamiliar actions. Use `Button` variants for hierarchy and preserve visible emphasis when the control becomes compact.
+- Treat list and detail as one workspace. Align row identity, metadata, state, and actions across siblings. Preserve selection and scroll when transferring between panes. On narrow screens, show one pane at a time when two no longer fit, with a named way back. Calendar grids, diffs, graphs, and terminals may keep spatial layouts or local scroll when their content requires it.
+- Keep labels and actions usable through long content, a soft keyboard, and safe-area insets. Scroll the content of a tall dialog and keep actions reachable. Use `min-w-0` for shrinkable columns and check behavior in a narrow pane on a wide screen too.
+
+## Color, state, and feedback
+
+- Use semantic surface and foreground pairs from the theme, including `background`/`foreground`, `muted`/`muted-foreground`, and `popover`/`popover-foreground`. Use `primary` for important actions and `destructive` for destructive intent. Keep brand colors and visualization palettes scoped to those roles. Reuse border and radius defaults. Use elevation for floating surfaces.
+- Check the actual colors after opacity and backgrounds are composited in both themes. Aim for WCAG 2.2 AA, including 4.5:1 for normal text and 3:1 for large text and the visual information needed to identify controls and their states. Pair status colors with a label or recognizable glyph and an accessible name. [WCAG 2.2 text contrast](https://www.w3.org/TR/WCAG22/#contrast-minimum) · [Non-text contrast](https://www.w3.org/TR/WCAG22/#non-text-contrast)
+- Keep selected, unread, keyboard-focused, pending, disabled, failed, and successful states distinguishable wherever they apply. Expose active state programmatically and reserve `aria-live` or status announcements for meaningful changes. For streaming output, announce progress or completion at sensible boundaries.
+- A loading state says what is pending and preserves the surrounding layout. An empty state explains what is missing and offers an available next action. An error states what failed and how to recover, close to the affected item. Preserve user input when retry is available. For chat and tools, disclose the scope of approvals and keep running, waiting for approval, waiting for an answer, and failed distinguishable.
+
+## Interaction, motion, and copy
+
+- Prefer native buttons, links, and inputs. Give controls names, preserve visible focus, and make the full task usable by keyboard. Dialogs trap focus while open and return it to the trigger or a meaningful successor. Offer an alternative for drag-only tasks and keep key actions available on touch without hover.
+- Use `--motion-feedback` (120 ms) for small feedback and tooltip fades, `--motion-overlay` (180 ms) for simple overlays and opening disclosures, and `--motion-exit` (140 ms) for dismissals. Use `--motion-ease-out` for these effects. Prefer the shared dialog, popover, menu, and tooltip primitives so the timing stays consistent. Menus and selects open immediately and fade on dismissal. Tabs, typing, and frequent list actions respond immediately.
+- Transition only the properties that need feedback. Prefer opacity or a small transform. Keep sustained motion for activity that is still in progress and pair it with text or a recognizable static state. With reduced motion, CSS effects settle immediately and `scrollBehavior()` makes programmatic scrolling instant. JavaScript and canvas animations also need to respect the preference.
+- Use sentence case and action-led labels such as “New job”, “Retry connection”, and “Save API settings”. Use the same term for the same thing. Saved agents and teams live under **Agents**, active execution work lives under **Threads**, and a configured **provider account** is distinct from its model. Keep the account’s display name where users need to choose or verify it.
+
+## Check before merging a UI change
+
+- Compare the changed component with at least one counterpart where it serves the same role. Inspect the rendered page at a desktop width and 390 px, and check 320 CSS px reflow where the region can appear full width. Check text resize to 200%, long values, and real pane widths for wrapping or clipping. [WCAG 2.2 reflow](https://www.w3.org/TR/WCAG22/#reflow)
+- Verify default, selected or focused, loading, empty, and error states that the change affects. Exercise keyboard and touch for changed controls, and check both themes if color or surfaces change. Check reduced motion when adding motion.
+- Attach a screenshot or brief recording for a visible change, and run the relevant browser checks in the [UI Playwright suite](../tests/e2e/playwright.ui.config.ts) or gateway-backed suite as appropriate. Record material exceptions with the reason and the verification performed.
+
+Adapted from Jakub Krehel’s design skills for interface review, accessibility, layout, writing, typography, color, UI polish, and motion. The Jait values follow our existing stack and density. [Upstream skills](https://github.com/jakubkrehel/skills)

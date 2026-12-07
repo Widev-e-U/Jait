@@ -52,3 +52,46 @@ for (const width of [390, 1280]) {
     await expect.poll(() => liveRequests).toBe(3)
   })
 }
+
+test('switches duplicate Codex profiles by device and shows the weekly-only plan', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  const generatedAt = new Date().toISOString()
+  const gateway = {
+    id: 'codex-gateway', providerType: 'codex', providerLabel: 'Codex', profileLabel: 'Privat',
+    nodeId: 'gateway', nodeName: 'Gateway', locationLabel: 'Gateway profile', planType: 'prolite', error: null,
+    quotas: [{ accountId: 'codex-gateway', providerType: 'codex', rateLimitType: 'seven_day',
+      utilization: 0, updatedAt: generatedAt, models: [], credits: null }],
+  }
+  await page.route('**/api/provider-usage/summary*', route => route.fulfill({ json: {
+    generatedAt,
+    profiles: [gateway, {
+      ...gateway, id: 'codex-windows', nodeId: 'windows', nodeName: 'Windows PC', locationLabel: 'Remote profile', planType: 'plus',
+      quotas: [{ ...gateway.quotas[0], accountId: 'codex-windows', rateLimitType: 'five_hour', utilization: 0.1 }],
+    }, {
+      ...gateway, id: 'claude-gateway', providerType: 'claude-code', providerLabel: 'Claude Code', profileLabel: 'Work',
+      planType: null, quotas: [],
+    }],
+  } }))
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => import('/src/e2e-fixtures/usage-prefetch.tsx'))
+  await page.getByRole('button', { name: 'Show usage' }).click()
+
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('tab', { name: 'Gateway' })).toHaveAttribute('aria-selected', 'true')
+  await expect(dialog.getByRole('button', { name: /Codex Privat/ })).toHaveCount(1)
+  await expect(dialog.getByText('Pro Lite', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('Weekly limit', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('0% used', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('5-hour limit', { exact: true })).toHaveCount(0)
+  await dialog.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/provider-usage-devices.png'), animations: 'disabled' })
+
+  await dialog.getByRole('button', { name: 'Claude Code Work' }).click()
+  await dialog.getByRole('tab', { name: 'Windows PC' }).click()
+  await expect(dialog.getByRole('button', { name: /Codex Privat/ })).toHaveCount(1)
+  await expect(dialog.getByRole('button', { name: 'Claude Code Work' })).toHaveCount(0)
+  await expect(dialog.getByText('Codex · Windows PC', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('10% used', { exact: true })).toBeVisible()
+  await dialog.getByRole('tab', { name: 'Gateway' }).click()
+  await expect(dialog.getByRole('button', { name: 'Claude Code Work' })).toHaveAttribute('aria-pressed', 'true')
+})

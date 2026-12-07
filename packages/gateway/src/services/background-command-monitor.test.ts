@@ -340,6 +340,24 @@ describe("BackgroundCommandMonitor execution inspection and cancellation", () =>
     expect(backgroundCommandMonitor.activeCount).toBe(0);
   });
 
+  it("keeps another session's completion when a busy session fills the history", () => {
+    const quietExecution = {
+      terminalId: "t", executionId: "quiet", status: "completed" as const,
+      output: "done", exitCode: 0, durationMs: 1,
+    };
+    backgroundCommandMonitor.recordCompletedExecution("quiet-session", quietExecution);
+    for (let index = 0; index < 100; index++) {
+      backgroundCommandMonitor.recordCompletedExecution("busy-session", {
+        ...quietExecution, executionId: `busy-${index}`,
+      });
+    }
+
+    expect(backgroundCommandMonitor.inspectExecution("quiet-session", "t", "quiet")).toEqual(quietExecution);
+    expect(backgroundCommandMonitor.inspectExecution("busy-session", "t", "quiet")).toBeNull();
+    expect(backgroundCommandMonitor.inspectExecution("busy-session", "t", "busy-0")).toBeNull();
+    expect(backgroundCommandMonitor.inspectExecution("busy-session", "t", "busy-99")?.status).toBe("completed");
+  });
+
   it("cancels a running execution and records a cancelled snapshot", () => {
     const surface = new FakeSurface();
     backgroundCommandMonitor.setCompletionHandler(() => {});

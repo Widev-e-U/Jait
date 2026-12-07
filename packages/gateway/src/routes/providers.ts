@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { UsageRefreshCache } from "../services/usage-refresh-cache.js";
+import { UsageRateLimitError, UsageRefreshCache } from "../services/usage-refresh-cache.js";
 import type { UsageSummaryPayload } from "../services/usage-summary.js";
 import { fetchOllamaSettingsUsage, fetchOpenCodeGoUsage, normalizeOllamaSession } from "../services/subscription-usage-fetchers.js";
 import { callJaitLlmCompletion } from "../services/jait-llm.js";
@@ -164,10 +164,31 @@ export function registerProviderRoutes(
   // Subscription usage by connected provider profile. Ollama is a Jait
   // backend profile because requests to it are routed through the Jait provider.
   const usageRefreshCache = new UsageRefreshCache<UsageSummaryPayload>();
-  async function readUsageSummary(userId: string, refresh: boolean): Promise<UsageSummaryPayload> {
+  const backendUsageCache = new UsageRefreshCache<{ account?: OllamaCloudAccount; error?: Error }>();
+  async function readUsageSummary(userId: string, refresh: boolean, force = false): Promise<UsageSummaryPayload> {
     const accounts = deps.providerAccountService?.list(userId) ?? [];
     const quotaErrors: Record<string, string> = refresh
-      ? await deps.providerAccountService?.refreshUsage(userId) ?? {}
+      ? await deps.providerAccountService?.refreshUsage(userId, {
+        force,
+        readRemoteUsage: async (account) => {
+          const node = ws?.getFsNodes().find(candidate => candidate.id === account.nodeId && !candidate.isGateway);
+          if (!node || !ws) throw new Error("Connect this device to refresh its usage.");
+          if (!node.providers?.includes(account.providerType)) {
+            throw new Error(`${account.providerType} is not available on this device.`);
+          }
+          try {
+            return await ws.proxyProviderOp(node.id, "read-usage", {
+              providerId: account.id,
+              providerType: account.providerType,
+            }, 25_000);
+          } catch (error) {
+            if (error instanceof Error && error.message.includes("unsupported provider-op: read-usage")) {
+              throw new Error("Update Jait Desktop on this device to refresh its usage.");
+            }
+            throw error;
+          }
+        },
+      }) ?? {}
       : {};
     const settings = deps.userService?.getSettings(userId);
     const apiKeys = settings?.apiKeys ?? {};
@@ -191,58 +212,51 @@ export function registerProviderRoutes(
     // line and plan badge even when no quota buckets are available.
     const ollamaAccounts = new Map<string, OllamaCloudAccount>();
 
+    const refreshBackend = async (id: string, configuration: unknown[], load: () => Promise<{ account?: OllamaCloudAccount; error?: Error }>) => {
+      const digest = createHash("sha256").update(JSON.stringify(configuration)).digest("hex");
+      try {
+        const result = await backendUsageCache.run(`${id}:${digest}`, load, {
+          force,
+          failed: (value) => Boolean(value.error),
+          retryAt: (value) => value.error instanceof UsageRateLimitError ? value.error.retryAt : undefined,
+        });
+        if (result.account) ollamaAccounts.set(id, result.account);
+        if (result.error) quotaErrors[id] = result.error.message;
+      } catch (error) {
+        quotaErrors[id] = error instanceof Error ? error.message : "Usage refresh failed";
+      }
+    };
+
     if (refresh) await Promise.all(ollamaBackends.map(async (backend) => {
-      const quotaAccountId = `jait-backend:${userId}:${backend.id}`;
+      const id = `jait-backend:${userId}:${backend.id}`;
       const cloud = isOllamaCloudUrl(backend.baseUrl);
       const backendApiKey = "apiKey" in backend ? backend.apiKey?.trim() : undefined;
-
-      // A Cloud backend can authenticate with its own key; a self-hosted daemon
-      // instead relies on the credentials it stored during `ollama signin`.
+      // A Cloud backend can use its own key. A daemon can use its device login.
       const usageApiKey = cloud ? explicitCloudApiKey || backendApiKey : explicitCloudApiKey;
-
-      const probe = await probeOllamaAccount({
-        baseUrl: backend.baseUrl,
-        apiKey: usageApiKey,
+      const sessionCookie = apiKeys["OLLAMA_SESSION_COOKIE"];
+      await refreshBackend(id, ["ollama", backend.baseUrl, usageApiKey, sessionCookie], async () => {
+        const probe = await probeOllamaAccount({ baseUrl: backend.baseUrl, apiKey: usageApiKey });
+        if (probe.rateLimitError) throw probe.rateLimitError;
+        const account = probe.account ?? undefined;
+        if (!deps.providerUsageService) return { account };
+        const failureHint = describeOllamaUsageGap({ baseUrl: backend.baseUrl, cloud, probe });
+        if (!sessionCookie && !usageApiKey && !account) return { error: new Error(failureHint) };
+        try {
+          const usage = usageApiKey
+            ? await fetchOllamaUsage(usageApiKey)
+            : account
+              ? await fetchSignedInOllamaUsage(backend.baseUrl, account)
+              : await fetchOllamaSettingsUsage(sessionCookie!);
+          deps.providerUsageService.recordOllamaUsage(id, usage, account?.plan ?? null, account?.email ?? account?.name ?? null);
+          return { account };
+        } catch (error) {
+          if (error instanceof OllamaUsageError && error.status === 401 && usageApiKey) {
+            return { account, error: new Error("Ollama rejected this API key. Re-enter a valid Ollama Cloud key for this backend.") };
+          }
+          if (error instanceof OllamaUsageError && error.status === 404) return { account, error: new Error(failureHint) };
+          return { account, error: error instanceof Error ? error : new Error("Ollama usage refresh failed") };
+        }
       });
-      if (probe.account) ollamaAccounts.set(quotaAccountId, probe.account);
-
-      if (!deps.providerUsageService) return;
-
-      const failureHint = describeOllamaUsageGap({
-        baseUrl: backend.baseUrl,
-        cloud,
-        probe,
-      });
-
-      if (!apiKeys["OLLAMA_SESSION_COOKIE"] && !usageApiKey && !probe.account) {
-        quotaErrors[quotaAccountId] = failureHint;
-        return;
-      }
-
-      try {
-        // Browser sessions expose dashboard quota. API/device authentication
-        // remains available for servers that publish quota through /api/usage.
-        const usage = usageApiKey
-          ? await fetchOllamaUsage(usageApiKey)
-          : probe.account
-          ? await fetchSignedInOllamaUsage(backend.baseUrl, probe.account)
-          : await fetchOllamaSettingsUsage(apiKeys["OLLAMA_SESSION_COOKIE"]!);
-        deps.providerUsageService.recordOllamaUsage(
-          quotaAccountId,
-          usage,
-          probe.account?.plan ?? null,
-          probe.account?.email ?? probe.account?.name ?? null,
-        );
-      } catch (error) {
-        quotaErrors[quotaAccountId] =
-          usageApiKey && error instanceof OllamaUsageError && error.status === 401
-            ? "Ollama rejected this API key. Re-enter a valid Ollama Cloud key for this backend."
-            : error instanceof OllamaUsageError && error.status === 404
-              ? failureHint
-              : error instanceof Error
-                ? error.message
-                : "Ollama usage refresh failed";
-      }
     }));
 
     const goBackends = instances.filter(instance => instance.type === "opencode-go");
@@ -253,8 +267,10 @@ export function registerProviderRoutes(
       const id = `jait-backend:${userId}:${backend.id}`;
       const key = backend.apiKey?.trim() || apiKeys["OPENCODE_GO_API_KEY"]?.trim();
       if (!key) { quotaErrors[id] = "Connect OpenCode Go in Settings to load subscription usage."; return; }
-      try { deps.providerUsageService?.recordOpenCodeGoUsage(id, await fetchOpenCodeGoUsage(key)); }
-      catch (error) { quotaErrors[id] = error instanceof Error ? error.message : "OpenCode Go usage refresh failed"; }
+      await refreshBackend(id, ["opencode-go", key], async () => {
+        deps.providerUsageService?.recordOpenCodeGoUsage(id, await fetchOpenCodeGoUsage(key));
+        return {};
+      });
     }));
     const ollamaQuotaAccountIds = ollamaBackends.map(
       (backend) => `jait-backend:${userId}:${backend.id}`,
@@ -265,8 +281,10 @@ export function registerProviderRoutes(
       ...goBackends.map(backend => `jait-backend:${userId}:${backend.id}`),
     ];
     const quotas = deps.providerUsageService?.listForUser(quotaAccountIds) ?? [];
+    const nodeNames = new Map(ws?.getNodeRegistry?.().nodes.map((node) => [node.id, node.name]));
     const summary = summarizeProviderUsage(accounts, quotas, {
       quotaErrors,
+      nodeNames,
       jaitBackendProfiles: [...goBackends.map(backend => ({ id: `jait-backend:${userId}:${backend.id}`, quotaAccountId: `jait-backend:${userId}:${backend.id}`, providerType: "opencode-go", providerLabel: "OpenCode Go", profileLabel: backend.name, planType: "Go" })), ...ollamaBackends.map((backend) => {
         const quotaAccountIdValue = `jait-backend:${userId}:${backend.id}`;
         const account = ollamaAccounts.get(quotaAccountIdValue);
@@ -332,13 +350,7 @@ export function registerProviderRoutes(
         .map(key => keys[key]),
     ])).digest("hex");
     const refreshed = await usageRefreshCache.run(`${authUser.id}:${fingerprint}`,
-      () => readUsageSummary(authUser.id, true), {
-        force: mode === "force",
-        failed: summary => summary.profiles.some(profile => Boolean(profile.error))
-          // A read that produced no quota window at all is a failed read for
-          // backoff purposes; otherwise every auto refresh retries immediately.
-          || (summary.profiles.length > 0 && summary.profiles.every(profile => profile.quotas.length === 0)),
-      });
+      () => readUsageSummary(authUser.id, true, mode === "force"), { force: mode === "force" });
     // Always rebuild from local observations: normal chats may have supplied
     // newer quotas since the last remote refresh. Preserve refresh diagnostics.
     const current = await readUsageSummary(authUser.id, false);
@@ -346,8 +358,9 @@ export function registerProviderRoutes(
       const cached = refreshed.profiles.find(item => item.id === profile.id);
       return {
         ...profile,
-        quotas: mergeQuotaObservations(profile.quotas, cached?.quotas ?? []),
-        planType: cached?.planType ?? profile.planType,
+        // Codex persists complete window sets. Merging would revive deleted windows.
+        quotas: profile.providerType === "codex" ? profile.quotas : mergeQuotaObservations(profile.quotas, cached?.quotas ?? []),
+        planType: profile.providerType === "codex" ? profile.planType : cached?.planType ?? profile.planType,
         // A live refresh is authoritative about failures: it knows whether the
         // provider rejected the call, whereas a cached row simply has no error.
         error: cached ? cached.error : profile.error,
@@ -571,7 +584,7 @@ export function registerProviderRoutes(
           return {
             id: account.id,
             providerType: account.providerType,
-            name: `${deps.providerAccountService?.getType(account.providerType)?.name ?? account.providerType} — ${account.label}`,
+            name: `${deps.providerAccountService?.getType(account.providerType)?.name ?? account.providerType}: ${account.label}`,
             installed: node.providers?.includes(account.providerType) ?? false,
             authenticated: status.authenticated,
             detail: status.detail,

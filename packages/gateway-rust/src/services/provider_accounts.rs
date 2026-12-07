@@ -439,7 +439,7 @@ impl ProviderAccountService {
         }
         Ok(Some(AccountLaunch {
             account: account.clone(),
-            name: format!("{} — {}", d.name, account.label),
+            name: format!("{}: {}", d.name, account.label),
             command: d.command,
             args: d.args,
             env,

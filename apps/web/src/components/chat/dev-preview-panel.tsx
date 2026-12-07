@@ -1,3 +1,4 @@
+import { scrollBehavior } from '@/lib/motion'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, AlertCircle, Camera, ExternalLink, Globe, Bot, MessageSquare, Play, RefreshCw, Square, TerminalSquare, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -410,13 +411,13 @@ export function DevPreviewPanel({
 
   // Auto-scroll logs and console
   useEffect(() => {
-    if (activeTab === 'logs') logsEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    if (activeTab === 'logs') logsEndRef.current?.scrollIntoView({ behavior: scrollBehavior() })
   }, [managedSession?.logs.length, activeTab])
   useEffect(() => {
-    if (activeTab === 'console') consoleEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    if (activeTab === 'console') consoleEndRef.current?.scrollIntoView({ behavior: scrollBehavior() })
   }, [consoleEvents.length, activeTab])
   useEffect(() => {
-    if (activeTab === 'network') networkEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    if (activeTab === 'network') networkEndRef.current?.scrollIntoView({ behavior: scrollBehavior() })
   }, [networkEvents.length, activeTab])
 
   const closePanel = useCallback(async () => {

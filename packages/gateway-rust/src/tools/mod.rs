@@ -25,6 +25,7 @@ pub mod model_result;
 pub mod decision;
 
 pub mod skill_discovery;
+pub(crate) mod project_skill_proposals;
 
 pub mod chat_modes;
 

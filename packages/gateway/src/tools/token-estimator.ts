@@ -36,7 +36,7 @@ const TOKENS_PER_MESSAGE = 4;
 /** Estimate token cost of a single chat message. */
 export function estimateMessageTokens(msg: {
   role: string;
-  content: string;
+  content: unknown;
   tool_calls?: unknown[];
   tool_call_id?: string;
   name?: string;
@@ -44,7 +44,16 @@ export function estimateMessageTokens(msg: {
   thinking?: string;
 }): number {
   let tokens = TOKENS_PER_MESSAGE;
-  tokens += estimateTokens(msg.content);
+  if (typeof msg.content === "string") {
+    tokens += estimateTokens(msg.content);
+  } else if (Array.isArray(msg.content)) {
+    for (const part of msg.content) {
+      if (part?.type === "text" && typeof part.text === "string") tokens += estimateTokens(part.text);
+      // Image tokenization depends on the provider. Estimate the visual input,
+      // rather than charging the transport's base64 bytes as text.
+      if (part?.type === "image_url") tokens += 1_024;
+    }
+  }
   if (msg.name) tokens += estimateTokens(msg.name);
   if (msg.tool_call_id) tokens += estimateTokens(msg.tool_call_id);
   if (msg.tool_calls) {
@@ -60,7 +69,7 @@ export function estimateMessageTokens(msg: {
 
 /** Estimate total token cost of a message array. */
 export function estimateHistoryTokens(
-  messages: Array<{ role: string; content: string; tool_calls?: unknown[]; tool_call_id?: string; name?: string; thinking?: string }>,
+  messages: Array<{ role: string; content: unknown; tool_calls?: unknown[]; tool_call_id?: string; name?: string; thinking?: string }>,
 ): number {
   let total = 3; // every request has ~3 priming tokens
   for (const msg of messages) {
@@ -101,7 +110,7 @@ export interface ContextUsage {
 
 /** Compute context usage breakdown from current state. */
 export function computeContextUsage(
-  messages: Array<{ role: string; content: string; tool_calls?: unknown[]; tool_call_id?: string; name?: string; thinking?: string }>,
+  messages: Array<{ role: string; content: unknown; tool_calls?: unknown[]; tool_call_id?: string; name?: string; thinking?: string }>,
   toolSchemas: unknown[],
   contextWindow: number,
 ): ContextUsage {

@@ -34,6 +34,46 @@ describe("ProviderAccountService", () => {
     expect(usage.listForUser([other.id])).toEqual([]);
     sqlite.close();
   });
+  it("stores remote quotas by account and backs off only the rate-limited profile", async () => {
+    const { db, sqlite } = await openDatabase(":memory:"); migrateDatabase(sqlite);
+    const root = mkdtempSync(join(tmpdir(), "jait-remote-usage-")); roots.push(root);
+    const clock = vi.spyOn(Date, "now");
+    const now = Date.now();
+    clock.mockReturnValue(now);
+    const usage = new ProviderUsageService(db);
+    const service = new ProviderAccountService(db, new ProviderRegistry(), [
+      { id: "claude-code", name: "Claude Code", description: "Test", command: process.execPath },
+      { id: "codex", name: "Codex", description: "Test", command: process.execPath },
+    ], root, usage);
+    try {
+      const windows = service.create("user-1", "codex", "Work", "windows");
+      const mac = service.create("user-1", "claude-code", "Personal", "mac");
+      const other = service.create("user-2", "codex", "Other", "windows");
+      const readRemoteUsage = vi.fn(async (account: { id: string }): Promise<unknown> => account.id === windows.id
+        ? { rateLimits: { planType: "prolite", primary: { usedPercent: 10, windowDurationMins: 10080, resetsAt: 2_000_000_000 } } }
+        : { status: 429, retryAfter: "3600" });
+      expect(await service.refreshUsage("user-1", { readRemoteUsage })).toEqual({ [mac.id]: expect.stringContaining("HTTP 429") });
+      expect(readRemoteUsage.mock.calls.map(([account]) => account.id).sort()).toEqual([windows.id, mac.id].sort());
+      expect(usage.listForUser([windows.id, mac.id, other.id])).toEqual([
+        expect.objectContaining({ accountId: windows.id, windowDurationMins: 10080, utilization: 0.1 }),
+      ]);
+      clock.mockReturnValue(now + 31_000);
+      await service.refreshUsage("user-1", { readRemoteUsage, force: true });
+      expect(readRemoteUsage.mock.calls.slice(2).map(([account]) => account.id)).toEqual([windows.id]);
+      clock.mockReturnValue(now + 3_600_000);
+      const readAfterBackoff = vi.fn(async (account: { id: string }) => account.id === mac.id
+        ? { status: 200, usage: { seven_day: { utilization: 25 } } }
+        : readRemoteUsage(account));
+      expect(await service.refreshUsage("user-1", { readRemoteUsage: readAfterBackoff })).toEqual({});
+      expect(usage.listForUser([mac.id])).toEqual([
+        expect.objectContaining({ accountId: mac.id, rateLimitType: "seven_day", utilization: 0.25 }),
+      ]);
+    } finally {
+      clock.mockRestore();
+      sqlite.close();
+    }
+  });
+
   it("creates isolated Codex adapters per user account", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
@@ -55,6 +95,10 @@ describe("ProviderAccountService", () => {
     expect(service.list("user-1").map((account) => account.label).sort()).toEqual(["Personal", "Work"]);
     expect(registry.getForUser(personal.id, "user-1")?.providerType).toBe("codex");
     expect(registry.getForUser(personal.id, "user-2")).toBeUndefined();
+
+    expect(registry.getForUser(personal.id, "user-1")?.info.name).toBe("Codex: Personal");
+    await service.rename(work.id, "user-1", "Studio");
+    expect(registry.getForUser(work.id, "user-1")?.info.name).toBe("Codex: Studio");
 
     const personalAdapter = registry.get(personal.id) as unknown as { config: { env?: Record<string, string> } };
     const workAdapter = registry.get(work.id) as unknown as { config: { env?: Record<string, string> } };

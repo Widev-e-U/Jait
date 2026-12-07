@@ -8,6 +8,7 @@ Jait is a local-first, general-purpose agent harness. It connects the user's cho
 | --- | --- |
 | Chat, sessions, threads, tools, consent, or terminal execution | [System Map](docs/map/AGENTS.md) |
 | Setup, builds, tests, coding conventions, or PRs | [Contributing](CONTRIBUTING.md) |
+| Web UI, visual design, or accessibility | [Jait UI standard](docs/ui-standard.md) |
 | Product direction | [Vision](docs/vision.md) and [security roadmap](docs/security-roadmap.md) |
 | Security assessment | [Security assessment guidelines](docs/security-roadmap.md#security-assessment-guidelines) |
 | Rust gateway | [Migration gates](docs/gateway-rust-migration.md), [session ownership](docs/gateway-rust-architecture.md#session-ownership-and-concurrency), and [coverage claim gate](docs/gateway-rust-replacement-board.md#coverage-claim-gate) |

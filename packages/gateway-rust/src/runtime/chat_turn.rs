@@ -9,6 +9,7 @@ use crate::{
     security::consent_executor::{
         ConsentAwareExecutor, ExecuteOptions, ToolExecutionContext, ToolResult,
     },
+    security::project_tool_batch,
 };
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
@@ -341,14 +342,33 @@ impl TurnCoordinator<'_> {
             {
                 return Err(TurnError::InvalidToolCalls);
             }
-            if parsed.tool_calls.len() > self.config.max_tool_calls - total_calls {
+            // Reserve every declared batch step before dispatching anything in this round.
+            let calls = parsed
+                .tool_calls
+                .into_iter()
+                .map(|call| {
+                    let tool = tools.get(&call.function.name).copied();
+                    let input = (call.function.arguments.len() <= MAX_TOOL_ARGUMENT_BYTES)
+                        .then(|| serde_json::from_str::<Value>(&call.function.arguments).ok())
+                        .flatten()
+                        .filter(Value::is_object);
+                    let steps = tool
+                        .filter(|tool| tool.name == project_tool_batch::NAME)
+                        .and(input.as_ref())
+                        .and_then(|input| project_tool_batch::Batch::parse(input).ok())
+                        .map_or(1, |batch| batch.steps.len());
+                    (call, tool, input, steps)
+                })
+                .collect::<Vec<_>>();
+            if calls.iter().map(|(_, _, _, steps)| steps).sum::<usize>()
+                > self.config.max_tool_calls - total_calls
+            {
                 return Err(TurnError::ToolCallLimit);
             }
-            let calls = parsed.tool_calls;
             let assistant = TurnEvent::Assistant {
                 content: parsed.content_text,
                 thinking: parsed.thinking_text,
-                tool_calls: calls.clone(),
+                tool_calls: calls.iter().map(|(call, _, _, _)| call.clone()).collect(),
             };
             let assistant_bytes = serde_json::to_vec(&json!({"version":1,"event":&assistant}))
                 .map_err(|_| TurnError::HistoryLimit)?
@@ -362,11 +382,10 @@ impl TurnCoordinator<'_> {
             let empty_encoded_string_bytes = serde_json::to_string(&empty_result_json)
                 .map_err(|_| TurnError::HistoryLimit)?
                 .len();
-            for call in &calls {
+            for (call, tool, _, _) in &calls {
                 let empty_event = TurnEvent::Tool {
                     tool_call_id: call.id.clone(),
-                    name: tools
-                        .get(&call.function.name)
+                    name: tool
                         .map(|tool| tool.name.clone())
                         .unwrap_or_else(|| call.function.name.clone()),
                     result: empty_result.clone(),
@@ -407,18 +426,10 @@ impl TurnCoordinator<'_> {
             self.persist(&mut history, assistant, deadline).await?;
             let mut stop = None;
             let mut cleanup_deadline = None;
-            for call in calls {
-                let tool = tools.get(&call.function.name);
+            for (call, tool, input, steps) in calls {
                 // Authenticated context is copied intact; only the action id is new.
                 let mut execution_context = context.clone();
                 execution_context.action_id = uuid::Uuid::new_v4().to_string();
-                let input = if call.function.arguments.len() <= MAX_TOOL_ARGUMENT_BYTES {
-                    serde_json::from_str::<Value>(&call.function.arguments)
-                        .ok()
-                        .filter(Value::is_object)
-                } else {
-                    None
-                };
                 let result = if stop.is_some() || context.cancellation.is_cancelled() {
                     if stop.is_none() {
                         cleanup_deadline = Some(Instant::now() + Duration::from_secs(5));
@@ -426,7 +437,7 @@ impl TurnCoordinator<'_> {
                     }
                     ToolResult::message(false, "Cancelled before execution")
                 } else if let (Some(tool), Some(input)) = (tool, input) {
-                    total_calls += 1;
+                    total_calls += steps;
                     let start = json!({"type":"tool_start","call_id":call.id,"tool":tool.name,"args":input});
                     if let Err(error) =
                         emit_tool_event(&sink, start, &context.cancellation, deadline).await

@@ -1,4 +1,4 @@
-import { Boxes, FolderOpen, Folders, GitBranch, Globe, Terminal as TerminalIcon } from 'lucide-react'
+import { Boxes, FolderOpen, Folders, GitBranch, Globe, MessagesSquare, Terminal as TerminalIcon } from 'lucide-react'
 import { useRef, type FocusEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 
 import { SessionSelector } from '@/components/chat/session-selector'
@@ -19,6 +19,7 @@ import {
 } from '@/lib/developer-sidebar'
 
 interface DeveloperSidebarsProps {
+  onOpenTeamChats: () => void
   changedFilesCount?: number
   account: SidebarAccount
   voiceControls?: VoiceSidebarControlProps
@@ -68,7 +69,7 @@ interface DeveloperSidebarsProps {
   onRemoveProject: (projectId: string) => void
   onSearch: (query: string) => void
   onSelectPersonalSession: (sessionId: string) => void
-  onSelectProject: (projectId: string) => void
+  onLoadProject: (projectId: string) => Promise<ProjectRecord | null>
   onNewChatInProject?: (projectId: string) => void
   onRenameSession?: (sessionId: string, name: string) => void | Promise<unknown>
   onSelectProjectSession: (projectId: string, sessionId: string) => void
@@ -83,6 +84,7 @@ interface DeveloperSidebarsProps {
 }
 
 export function DeveloperSidebars({
+  onOpenTeamChats,
   changedFilesCount = 0,
   account,
   voiceControls,
@@ -130,7 +132,7 @@ export function DeveloperSidebars({
   onRemoveProject,
   onSearch,
   onSelectPersonalSession,
-  onSelectProject,
+  onLoadProject,
   onNewChatInProject,
   onRenameSession,
   onSelectProjectSession,
@@ -178,6 +180,7 @@ export function DeveloperSidebars({
               { id: 'files', label: 'Files', icon: FolderOpen, active: showSidebar && sidebarView === 'files', onSelect: () => onSelectSidebarView('files') },
               { id: 'git', label: 'Source Control', icon: GitBranch, active: showSidebar && sidebarView === 'git', badge: changedFilesCount, onSelect: () => onSelectSidebarView('git') },
             ] : []),
+            { id: 'team-chats', label: 'Team Chats', icon: MessagesSquare, onSelect: onOpenTeamChats },
             { id: 'terminal', label: 'Terminal', icon: TerminalIcon, active: showTerminal, onSelect: onToggleTerminal },
             ...((activeProjectId || activeProject) ? [
               { id: 'preview', label: 'Preview', icon: Globe, active: previewOpen, disabled: authLoading || projectsLoading, onSelect: onTogglePreview },
@@ -210,7 +213,7 @@ export function DeveloperSidebars({
               searchLoading={searchLoading}
               searchResults={searchResults}
               onSearch={onSearch}
-              onSelectProject={onSelectProject}
+              onLoadProject={onLoadProject}
               onNewChatInProject={onNewChatInProject}
               onRenameSession={onRenameSession}
               onSelectProjectSession={onSelectProjectSession}

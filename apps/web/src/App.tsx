@@ -110,7 +110,9 @@ import { readWakeWordPreset, WAKE_WORD_PRESETS, type WakeWordPreset } from '@/li
 import { useVoiceRecording } from '@/hooks/useVoiceRecording'
 import { useVoiceSession } from '@/hooks/useVoiceSession'
 import { useGatewayReachable } from '@/hooks/useGatewayReachable'
-import { useViewRouting } from '@/hooks/useViewRouting'
+import { isLegacyTeamChatLocation, useViewRouting } from '@/hooks/useViewRouting'
+import { useUrlSearchState } from '@/hooks/useUrlSearchState'
+import { TeamChatsPanel } from '@/components/manager/team-chats-panel'
 import { appViewToPath, parseAppView, type AppView } from '@/lib/app-view'
 import { createDraftPrewarmTrigger } from '@/lib/chat-prewarm'
 import { getActiveVsCodeTheme, setActiveVsCodeTheme } from '@/lib/vscode-theme-store'
@@ -278,7 +280,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const [currentView, setCurrentView] = useState<AppView>(() => {
     if (startInChat) return 'chat'
     const path = window.location.pathname.replace(/^\/+/, '').split('/')[0]
-    return parseAppView(path) ?? 'chat'
+    return isLegacyTeamChatLocation(window.location) ? 'chat' : parseAppView(path) ?? 'chat'
   })
   const [themeMode, setThemeMode] = useState<ThemeMode>('system')
   const [showSidebar, setShowSidebar] = useState(() => localStorage.getItem('showSessionsSidebar') === 'true')
@@ -432,6 +434,17 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
   // ── Sync currentView ↔ URL path (+ jait:// deep links) ─────────
   useViewRouting(currentView, setCurrentView)
+  const [chatPanel, setChatPanel] = useUrlSearchState('chat', 'panel')
+  const [, setTeamRoom] = useUrlSearchState('chat', 'teamRoom')
+  const showTeamChats = currentView === 'chat' && chatPanel === 'team-chats'
+  const openTeamChats = () => {
+    setShowMobileToolbar(false)
+    setChatPanel('team-chats')
+  }
+  const closeTeamChats = () => {
+    setTeamRoom('')
+    setChatPanel('')
+  }
 
   useLaunchQueueAttachments(promptInputRef)
   const [fsWatcherVersion, setFsWatcherVersion] = useState(0)
@@ -4130,8 +4143,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
     const sid = activeSessionId
     const shouldAutoTitle = shouldAutoTitleSession(activeSessionRecord?.name)
-    const titleModel = chatProvider === 'jait' ? (cliModel ?? undefined) : undefined
-    if (sid && shouldAutoTitle) void generateSessionTitle(sid, displayContent, titleModel)
+    const titleSelection = { provider: chatProvider, model: cliModel ?? undefined }
+    if (sid && shouldAutoTitle) void generateSessionTitle(sid, displayContent, titleSelection)
 
     if (isLoading || messageQueue.length > 0) {
       enqueueMessage({
@@ -4161,7 +4174,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         const session = await createSession(undefined, undefined, { beforeActivate, runtimeMode: chatProviderRuntimeMode })
         if (session) {
           setDraftRuntimeMode(null)
-          if (shouldAutoTitle) void generateSessionTitle(session.id, displayContent, titleModel)
+          if (shouldAutoTitle) void generateSessionTitle(session.id, displayContent, titleSelection)
         }
         return session?.id ?? null
       },
@@ -4692,7 +4705,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }
   }, [automation.selectedRepo, automation.refresh, automation.setError])
 
-  const handleSuggestion = async (suggestion: string) => {
+  const sendChatReply = async (message: string, fromSuggestion = false) => {
     if (changingNewChatContextRef.current || draftSettingsStatus) return
     if (!token) {
       setShowLoginDialog(true)
@@ -4706,8 +4719,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }
     if (!sid) return
     const outboundMode: ChatMode = sendTarget === 'swarm' ? 'swarm' : chatMode
-    // Handle architecture generation suggestion
-    if (suggestion === 'Generate architecture diagram') {
+    if (fromSuggestion && message === 'Generate architecture diagram') {
       setArchitectureGenerating(true)
       setShowArchitecture(true)
       sendMessage('Analyze the project architecture and generate a mermaid diagram using the architecture.generate tool. Include all major modules, their relationships, data flow, and external dependencies.', {
@@ -4722,7 +4734,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       })
       return
     }
-    sendMessage(suggestion, {
+    sendMessage(message, {
       token,
       sessionId: sid,
       mode: outboundMode,
@@ -4733,6 +4745,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       onLoginRequired: () => setShowLoginDialog(true),
     })
   }
+
+  const handleSuggestion = (suggestion: string) => sendChatReply(suggestion, true)
 
   const handleEditPreviousMessage = useCallback(
     async (
@@ -5423,7 +5437,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
               </div>
             )}
             {/* Reserve header space before manager banners and toolbars, so their actions remain reachable. */}
-            {isMobile && (currentView === 'threads' || currentView === 'agents' || compactManagerToolbar) && (
+            {isMobile && (currentView === 'threads' || currentView === 'agents' || showTeamChats || compactManagerToolbar) && (
               <div className="h-14 shrink-0" aria-hidden="true" />
             )}
             {isMobile && <AppHeader
@@ -5674,10 +5688,29 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                 />
               </div>
             ) : (
-              <div data-browser-workspace className={`relative flex flex-1 min-h-0 overflow-hidden ${isMobile ? 'flex-col' : ''}`}>
+              <>
+              {showTeamChats && (
+                <div className="flex min-h-0 flex-1 overflow-hidden">
+                  {!isMobile && <AppNavigationSidebar
+                    account={sidebarAccount}
+                    voiceControls={sidebarVoiceControls}
+                    currentView="chat"
+                    onNavigate={(view) => {
+                      if (view === 'chat') closeTeamChats()
+                      else setCurrentView(view)
+                    }}
+                    onOpenSettings={() => setCurrentView('settings')}
+                  />}
+                  <TeamChatsPanel isMobile={isMobile} onClose={closeTeamChats}>
+                    <p className="p-4 text-sm text-muted-foreground">Select a team chat to open it.</p>
+                  </TeamChatsPanel>
+                </div>
+              )}
+              <div data-browser-workspace className={showTeamChats ? 'hidden' : `relative flex flex-1 min-h-0 overflow-hidden ${isMobile ? 'flex-col' : ''}`}>
                 <div className={isMobile ? 'contents' : chatCollapsed ? 'relative flex min-h-0 flex-1 min-w-0' : 'relative flex min-h-0 shrink-0'}>
                   {viewMode === 'developer' && (
                     <DeveloperSidebars
+                      onOpenTeamChats={openTeamChats}
                       openSessionIds={openChatSessionIds}
                       changedFilesCount={gitCounts.fileCount}
                       account={sidebarAccount}
@@ -5741,10 +5774,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         void handleRemoveProject(projectId)
                       }}
                       onSearch={searchChats}
+                      onLoadProject={loadProject}
                       onSelectPersonalSession={(sessionId) => {
                         void handleSelectPersonalSession(sessionId)
                       }}
-                      onSelectProject={handleSwitchProject}
                       onNewChatInProject={(projectId) => {
                         void handleNewChatInProject(projectId)
                       }}
@@ -5968,6 +6001,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         onHandleInputChange={handleChatInputChange}
                         onHandleMemoryFeedback={handleMemoryFeedback}
                         onHandleSuggestion={handleSuggestion}
+                        onSendOpenUIReply={sendChatReply}
                         onMemorySourceOpen={handleOpenMemorySource}
                         onMoveRepoToGateway={handleMoveRepoToGateway}
                         onOpenAddProject={() => {
@@ -6039,9 +6073,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                     </>
                   )}
               </div>
+              </>
             )}
 
-            {isMobile && currentView === 'chat' && (
+            {isMobile && currentView === 'chat' && !showTeamChats && (
               <MobileBottomNav
                 activeProjectId={activeProjectId}
                 changedFilesCount={gitCounts.fileCount}
@@ -6069,7 +6104,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                   }
                   setCurrentView(view)
                 }}
-                contextualItems={currentView === 'threads' ? threadSidebarItems : undefined}
+                contextualItems={currentView === 'threads' ? threadSidebarItems : currentView === 'chat' ? [
+                  { id: 'team-chats', label: 'Team Chats', icon: MessagesSquare, active: showTeamChats, onSelect: openTeamChats },
+                ] : undefined}
                 contextualPanel={repositoriesPanel}
                 sessionSelector={
                   <ErrorBoundary name="Project sidebar" variant="section" className="h-full" resetKeys={[activeProjectId, activeSessionId, projects.length, personalSessions.length]}>
@@ -6085,11 +6122,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       searchLoading={searchLoading}
                       searchResults={searchResults}
                       onSearch={searchChats}
-                      onSelectProject={(projectId) => {
-                        setCurrentView('chat')
-                        setShowMobileToolbar(false)
-                        void handleSwitchProject(projectId)
-                      }}
+                      onLoadProject={loadProject}
                       onNewChatInProject={(projectId) => {
                         setCurrentView('chat')
                         setShowMobileToolbar(false)

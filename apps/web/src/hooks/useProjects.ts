@@ -1307,13 +1307,13 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
     }
   }, [token])
 
-  const generateSessionTitle = useCallback(async (sessionId: string, prompt: string, model?: string) => {
+  const generateSessionTitle = useCallback(async (sessionId: string, prompt: string, selection: { provider: string; model?: string }) => {
     if (!token || !prompt.trim()) return null
     try {
       const response = await fetch(`${API_URL}/api/sessions/${sessionId}/generate-title`, {
         method: 'POST',
         headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, model }),
+        body: JSON.stringify({ prompt, ...selection }),
       })
       if (response.status === 401) {
         onLoginRequired?.()

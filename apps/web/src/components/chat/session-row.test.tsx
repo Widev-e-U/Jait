@@ -121,14 +121,14 @@ describe('SessionRow', () => {
       session: { id: 'chat-1', name: 'Deploy fix', viewedAt: null, lastActiveAt: '2026-08-01T00:00:00.000Z' },
     })
     expect(html).toContain('bg-secondary/70')
-    expect(html).toContain('truncate text-xs font-bold text-foreground')
+    expect(html).toContain('font-bold text-foreground">Deploy fix</div>')
   })
 
   it('shows bold text for inactive unviewed rows', () => {
     const html = renderRow({
       session: { id: 'chat-1', name: 'Deploy fix', viewedAt: null, lastActiveAt: '2026-08-01T00:00:00.000Z' },
     })
-    expect(html).toContain('truncate text-xs font-bold text-foreground')
+    expect(html).toContain('font-bold text-foreground">Deploy fix</div>')
   })
 
   it('uses the same provider glyph at the same size for read and unread chats', () => {
@@ -141,7 +141,7 @@ describe('SessionRow', () => {
       const unread = renderRow({ session })
       const read = renderRow({ session: { ...session, viewedAt: session.lastActiveAt } })
       const providerGlyph = (markup: string) =>
-        markup.match(/<span aria-hidden="true" class="pointer-events-none inline-flex">(<svg[\s\S]*?<\/svg>)/)?.[1]
+        markup.match(/<span aria-hidden="true" class="[^"]*">(<svg[\s\S]*?<\/svg>)/)?.[1]
 
       expect(providerGlyph(unread)).toBeDefined()
       expect(providerGlyph(unread)).toBe(providerGlyph(read))

@@ -5,6 +5,7 @@ import { UserQuestionResult } from './user-question-result'
 import { EmailToolView } from '@/components/email/email-tool-view'
 import { MermaidToolResult } from './mermaid-tool-result'
 import { ImageViewerContent } from './image-viewer'
+import { ChatImageConsent } from './chat-image-consent'
 import { memo, useCallback, useContext, createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type UIEvent } from 'react'
 import { Shield, ShieldAlert, Terminal, CheckCircle2, XCircle, Loader2, Clock, ChevronDown, ChevronRight, FileText, Globe, Monitor, Server, ExternalLink, Search, ListTodo, Network, Zap, BookOpen, Brain, Circle, HelpCircle } from 'lucide-react'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -18,7 +19,7 @@ import { SECURITY_TOOL_LABELS, getSecurityResultSummary, isSecurityToolName } fr
 import { BrowserActivityView } from '@/components/chat/browser-activity-view'
 import { EditDiffView } from '@/components/chat/edit-diff-view'
 import { FileIcon } from '@/components/icons/file-icons'
-import { resolveChatImageUrl } from '@/lib/chat-image-url'
+import { getChatImageSource, resolveChatImageUrl } from '@/lib/chat-image-url'
 import { useGatewayImage } from '@/hooks/useGatewayImage'
 import { humanizeToolName, getMcpToolLabel, getToolCallBodyKind, getToolFilePath, getToolFilePaths, getToolImageDataUri, getToolImagePath, isAgentToolName, isMcpToolName, normalizeToolArgs, normalizeToolName, summarizeToolArguments } from '@/lib/tool-call-body'
 import { getApiUrl } from '@/lib/gateway-url'
@@ -2335,6 +2336,7 @@ function CodexAgentStates({ data }: { data: Record<string, unknown> }) {
 }
 
 function SubAgentLiveActivity({ output, isRunning }: { output?: string; isRunning: boolean }) {
+  const { sessionId } = useContext(SubAgentAuthContext)
   const scrollRef = useAutoScroll<HTMLDivElement>(output)
   const latest = getLatestSubAgentActivity(output)
   // Live streaming only — once done, the rendered tool calls + final markdown
@@ -2351,7 +2353,7 @@ function SubAgentLiveActivity({ output, isRunning }: { output?: string; isRunnin
       </div>
       {output ? (
         <div ref={scrollRef} className="max-h-44 overflow-auto rounded-md border border-border/50 bg-muted/20 px-3 py-2 text-sm leading-relaxed">
-          <AssistantMarkdown content={output} isStreaming={isRunning} />
+          <AssistantMarkdown content={output} isStreaming={isRunning} sessionId={sessionId} />
           {isRunning && <span className="ml-0.5 inline-block h-3 w-1 animate-pulse bg-foreground/50 align-text-bottom" />}
         </div>
       ) : (
@@ -2530,6 +2532,7 @@ function SubAgentHistoryView({
   renderInlineSecretPrompt?: (call: ToolCallInfo) => ReactNode
   onApprovalResponse?: (requestId: string, approved: boolean) => Promise<void> | void
 }) {
+  const { sessionId } = useContext(SubAgentAuthContext)
   const data = usePersistedSubAgent(dataProp)
   const toolCalls = Array.isArray(data.toolCalls) ? data.toolCalls as SubAgentToolCall[] : []
   const content = typeof data.content === 'string' ? data.content.trim() : ''
@@ -2596,6 +2599,7 @@ function SubAgentHistoryView({
             <div className="px-3 py-1">
               <AssistantBody
                 segments={segments.slice(segments.length - history.visibleCount)}
+                sessionId={sessionId}
                 toolCalls={nestedCalls}
                 isStreaming={isRunning}
                 compact
@@ -2631,7 +2635,7 @@ function SubAgentHistoryView({
             {/* Final output — rendered as markdown, like a normal assistant reply */}
             {finalContent && (
               <div className="px-3 py-2.5">
-                <AssistantMarkdown content={finalContent} />
+                <AssistantMarkdown content={finalContent} sessionId={sessionId} />
               </div>
             )}
           </>
@@ -2692,11 +2696,10 @@ function BrowserScreenshotView({ path }: { path: string | null | undefined }) {
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
   const [expanded, setExpanded] = useState(false)
-  const trimmedPath = typeof path === 'string' ? path.trim() : ''
-  const source = trimmedPath
-    ? resolveChatImageUrl(trimmedPath, getApiUrl(), sessionId) ?? `${getApiUrl()}/api/browser/screenshot?path=${encodeURIComponent(trimmedPath)}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ''}`
-    : null
-  const { src, failed: fetchFailed } = useGatewayImage(source)
+  const [requested, setRequested] = useState(false)
+  const source = getChatImageSource(path ? resolveChatImageUrl(path, getApiUrl(), sessionId) : null)
+  const consentHost = requested ? undefined : source?.externalHost
+  const { src, failed: fetchFailed } = useGatewayImage(consentHost ? null : source?.src ?? null)
 
   useEffect(() => {
     setLoaded(false)
@@ -2706,14 +2709,16 @@ function BrowserScreenshotView({ path }: { path: string | null | undefined }) {
 
   return (
     <div className="space-y-2 rounded-md bg-muted/30 p-3 text-xs">
-      {trimmedPath && (
+      {path && (
         <div className="text-xs text-muted-foreground">Captured page</div>
       )}
+      {consentHost && <ChatImageConsent host={consentHost} onLoad={() => setRequested(true)} />}
       {src && (
         <button type="button" aria-label="Expand browser screenshot" onClick={() => loaded && setExpanded(true)} className="group relative block w-full overflow-hidden rounded-md bg-background/90 ring-1 ring-inset ring-border/35">
           <img
             src={src}
             alt="Browser screenshot"
+            referrerPolicy="no-referrer"
             className="max-h-80 w-full cursor-pointer object-contain transition-opacity group-hover:opacity-80"
             onLoad={() => { setLoaded(true); setFailed(false) }}
             onError={() => { setLoaded(false); setFailed(true) }}
@@ -2755,12 +2760,12 @@ function ImageView({ src, path, alt, caption }: { src?: string | null; path?: st
   const [brokenSrc, setBrokenSrc] = useState<string | null>(null)
   const trimmedSrc = typeof src === 'string' ? src.trim() : ''
   const trimmedPath = typeof path === 'string' ? path.trim() : ''
-  const pathSource = trimmedPath
-    ? resolveChatImageUrl(trimmedPath, getApiUrl(), sessionId) ?? `${getApiUrl()}/api/browser/screenshot?path=${encodeURIComponent(trimmedPath)}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ''}`
-    : null
+  const [requested, setRequested] = useState(false)
+  const pathSource = trimmedPath ? resolveChatImageUrl(trimmedPath, getApiUrl(), sessionId) : null
   const useInline = Boolean(trimmedSrc) && brokenSrc !== trimmedSrc
-  const source = useInline ? trimmedSrc : pathSource
-  const fetched = useGatewayImage(source)
+  const source = getChatImageSource(useInline ? trimmedSrc : pathSource)
+  const consentHost = requested ? undefined : source?.externalHost
+  const fetched = useGatewayImage(consentHost ? null : source?.src ?? null)
   const failed = Boolean(source) && fetched.failed
   const loading = Boolean(source) && !fetched.src && !failed
   useEffect(() => {
@@ -2772,11 +2777,13 @@ function ImageView({ src, path, alt, caption }: { src?: string | null; path?: st
       {caption && (
         <div className="text-xs text-muted-foreground">{caption}</div>
       )}
+      {consentHost && <ChatImageConsent host={consentHost} onLoad={() => setRequested(true)} />}
       {fetched.src ? (
         <div className="group relative overflow-hidden rounded-md bg-background/90 ring-1 ring-inset ring-border/35">
           <img
             src={fetched.src}
             alt={alt}
+            referrerPolicy="no-referrer"
             className="max-h-80 w-full cursor-pointer object-contain transition-opacity group-hover:opacity-80"
             onLoad={() => setLoaded(true)}
             onError={() => {
@@ -2792,7 +2799,7 @@ function ImageView({ src, path, alt, caption }: { src?: string | null; path?: st
           )}
         </div>
       ) : null}
-      {!loading && (!fetched.src || !loaded) ? (
+      {!consentHost && !loading && (!fetched.src || !loaded) ? (
         <div className="rounded bg-background p-2 text-muted-foreground">
           {failed
             ? `Image unavailable. The gateway could not load ${trimmedPath || 'this image'}.`
@@ -3621,17 +3628,24 @@ function FileSummaryButton({
 
 function ImagePathPreview({ path, onClose, onOpenInEditor }: { path: string; onClose: () => void; onOpenInEditor?: () => void }) {
   const { sessionId } = useContext(SubAgentAuthContext)
-  const source = resolveChatImageUrl(path, getApiUrl(), sessionId)
-  const { src, failed } = useGatewayImage(source)
+  const [requested, setRequested] = useState(false)
+  const source = getChatImageSource(resolveChatImageUrl(path, getApiUrl(), sessionId))
+  const consentHost = requested ? undefined : source?.externalHost
+  const { src, failed } = useGatewayImage(consentHost ? null : source?.src ?? null)
   const unservable = !source || failed
   useEffect(() => {
     // Not servable (e.g. outside the project): fall back to the editor tab.
     if (unservable) { if (onOpenInEditor) onOpenInEditor(); else onClose() }
   }, [unservable]) // eslint-disable-line react-hooks/exhaustive-deps
-  if (!src) return null
+  if (!src && !consentHost) return null
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <ImageViewerContent src={src} alt={getBaseName(path)} />
+      {consentHost ? (
+        <DialogContent>
+          <DialogTitle>Image preview</DialogTitle>
+          <ChatImageConsent host={consentHost} alt={getBaseName(path)} onLoad={() => setRequested(true)} />
+        </DialogContent>
+      ) : src && <ImageViewerContent src={src} alt={getBaseName(path)} />}
     </Dialog>
   )
 }
@@ -3940,7 +3954,7 @@ function TodoToolListView({
         <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
           <div
             className={cn(
-              'h-full rounded-full transition-all duration-300',
+              'h-full rounded-full transition-[width,background-color] duration-overlay',
               completedCount === items.length && items.length > 0 ? 'bg-green-500' : 'bg-orange-500',
             )}
             style={{ width: `${progress}%` }}
@@ -4123,7 +4137,7 @@ function ToolCallCardInner({
     ? getTodoToolListItems(normalizedArgs, resultData)
     : []
   const effectiveOpen = hasInlineSecretPrompt ? true : open
-  const { authToken } = useContext(SubAgentAuthContext)
+  const { sessionId, authToken } = useContext(SubAgentAuthContext)
   const terminalSurfaceState = useToolTerminalSurface({
     enabled: isPersistentTerminal && (effectiveOpen || isBackgroundCall || call.status === 'running' || call.status === 'pending'),
     terminalId: structuredTerminalId,
@@ -4455,16 +4469,16 @@ function ToolCallCardInner({
     </div>
   ) : bodyKind === 'browserActivity' ? (
     <BrowserActivityView tool={displayTool} args={normalizedArgs} data={resultData} status={call.status} output={displayOutput}>
-      {screenshotPath ? <BrowserScreenshotView key={screenshotPath} path={screenshotPath} /> : null}
+      {screenshotPath ? <BrowserScreenshotView key={`${sessionId ?? ''}:${screenshotPath}`} path={screenshotPath} /> : null}
     </BrowserActivityView>
   ) : bodyKind === 'browserSnapshot' && snapshotText ? (
     <BrowserSnapshotView snapshot={snapshotText} />
   ) : bodyKind === 'browserScreenshot' && screenshotPath ? (
-    <BrowserScreenshotView path={screenshotPath} />
+    <BrowserScreenshotView key={`${sessionId ?? ''}:${screenshotPath}`} path={screenshotPath} />
   ) : bodyKind === 'emailView' ? (
     <EmailToolView data={resultData} args={normalizedArgs} />
   ) : bodyKind === 'imageView' ? (
-    <ImageView src={imageDataUri} path={screenshotPath} alt="Image" caption={screenshotPath ? `Image: ${screenshotPath}` : undefined} />
+    <ImageView key={`${sessionId ?? ''}:${screenshotPath ?? ''}`} src={imageDataUri} path={screenshotPath} alt="Image" caption={screenshotPath ? `Image: ${screenshotPath}` : undefined} />
   ) : bodyKind === 'subagent' ? (
     childCalls && childCalls.length > 0 ? (
       <AgentSpecialistBlock
@@ -4809,6 +4823,7 @@ function AgentSpecialistBlock({
     : undefined
   // If the result only carries the lightweight stub, lazy-load the full
   // persisted body from the gateway so this card renders like a normal chat.
+  const { sessionId } = useContext(SubAgentAuthContext)
   const effectiveResult = usePersistedSubAgent(resultRecord ?? {})
   const normalizedArgs = normalizeToolArgs(displayTool, call.args, effectiveResult)
   const isRunning = call.status === 'running' || call.status === 'pending'
@@ -4881,6 +4896,7 @@ function AgentSpecialistBlock({
             as a normal assistant message (thinking block + tool cards + markdown). */}
         <AssistantBody
           segments={visibleBodySegments}
+          sessionId={sessionId}
           toolCalls={nestedCalls}
           isStreaming={isRunning}
           hasStreamingText={!!content}

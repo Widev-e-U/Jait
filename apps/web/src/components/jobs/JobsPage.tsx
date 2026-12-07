@@ -1,7 +1,7 @@
 import { useJaitDestination } from '@/hooks/useJaitDestination'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { Button } from '../ui/button'
 import { Badge } from '../ui/badge'
 import { JobsTable } from './JobsTable'
@@ -24,12 +24,28 @@ export function JobsPage() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
   const [isLoading, setIsLoading] = useState(true)
+  const [listError, setListError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   
   // Dialog states
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [editingJob, setEditingJob] = useState<ScheduledJob | null>(null)
   const [historyJob, setHistoryJob] = useState<ScheduledJob | null>(null)
+  const newJobButton = useRef<HTMLButtonElement>(null)
+  const returnFocus = useRef<HTMLElement | null>(null)
+
+  function rememberDialogFocus() {
+    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  }
+
+  function restoreDialogFocus(event: Event) {
+    const trigger = returnFocus.current
+    returnFocus.current = null
+    const target = trigger?.isConnected && trigger !== document.body ? trigger : newJobButton.current
+    if (!target) return
+    event.preventDefault()
+    target.focus()
+  }
 
   const linkedJobId = useJaitDestination('jobs.job')?.jobId
   const linkedRunId = useJaitDestination('jobs.run')?.runId
@@ -57,11 +73,14 @@ export function JobsPage() {
     setRunParam('')
   }
 
+  const listRequest = useRef(0)
   const loadJobs = useCallback(async (targetPage: number, targetSize: number) => {
+    const request = ++listRequest.current
     setIsLoading(true)
-    setError(null)
+    setListError(null)
     try {
       const paged = await api.listJobsPage(targetPage, targetSize, true)
+      if (request !== listRequest.current) return
       setJobs(paged.items)
       setTotalJobs(paged.total)
       setPage(paged.page)
@@ -79,11 +98,11 @@ export function JobsPage() {
           }
         })
       )
-      setRecentRuns(prev => ({ ...prev, ...runsMap }))
+      if (request === listRequest.current) setRecentRuns(prev => ({ ...prev, ...runsMap }))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load jobs')
+      if (request === listRequest.current) setListError(err instanceof Error ? err.message : 'Failed to load jobs')
     } finally {
-      setIsLoading(false)
+      if (request === listRequest.current) setIsLoading(false)
     }
   }, [])
 
@@ -152,24 +171,24 @@ export function JobsPage() {
       {/* Header */}
       <div className="mb-4 flex items-start justify-between gap-3 sm:mb-6 sm:items-center">
         <div className="min-w-0">
-          <h1 className="flex items-center gap-2 text-lg font-bold sm:text-2xl">
-            <Calendar className="h-5 w-5 shrink-0 sm:h-6 sm:w-6" />
+          <h1 className="page-title flex items-center gap-2">
+            <Calendar className="size-icon-md shrink-0" />
             Scheduled Jobs
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground sm:text-base">
+          <p className="mt-1 text-sm text-muted-foreground">
             Manage your automated tasks and agent schedules
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <TooltipHint content="Refresh">
-          <Button variant="outline" onClick={() => void loadJobs(page, pageSize)} disabled={isLoading} className="shrink-0 px-3 sm:px-4" aria-label="Refresh">
-            <RefreshCw className={`h-4 w-4 sm:mr-2 ${isLoading ? 'animate-spin' : ''}`} />
+          <Button variant="outline" onClick={() => void loadJobs(page, pageSize)} disabled={isLoading} className="min-w-11 shrink-0 px-3 sm:px-4" aria-label="Refresh">
+            <RefreshCw className={`size-icon-md ${isLoading ? 'animate-spin' : ''}`} />
             <span className="hidden sm:inline">Refresh</span>
           </Button>
           </TooltipHint>
           <TooltipHint content="New Job">
-          <Button onClick={() => setIsCreateOpen(true)} className="shrink-0 px-3 sm:px-4" aria-label="New Job">
-            <Plus className="h-4 w-4 sm:mr-2" />
+          <Button ref={newJobButton} onClick={() => setIsCreateOpen(true)} className="min-w-11 shrink-0 px-3 sm:px-4" aria-label="New Job">
+            <Plus className="size-icon-md" />
             <span className="hidden sm:inline">New Job</span>
           </Button>
           </TooltipHint>
@@ -177,7 +196,7 @@ export function JobsPage() {
       </div>
 
       {/* Stats */}
-      <div className="mb-6 flex flex-wrap items-center gap-1.5 text-xs sm:gap-2">
+      {(!listError || jobs.length > 0) && <div className="mb-6 flex flex-wrap items-center gap-1.5 text-xs sm:gap-2">
         <Badge variant="outline" className="px-2 py-0.5">
           {totalJobs} total
         </Badge>
@@ -190,12 +209,22 @@ export function JobsPage() {
         <Badge variant="secondary" className="px-2 py-0.5">
           {systemJobCount} system jobs
         </Badge>
-      </div>
+      </div>}
+
+      {listError && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+          <div role="alert" className="flex min-w-0 flex-1 items-start gap-2 break-words [overflow-wrap:anywhere]">
+            <AlertCircle aria-hidden="true" className="mt-0.5 size-icon-md shrink-0" />
+            <span>Couldn’t load jobs. {listError}</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => void loadJobs(page, pageSize)}>Retry</Button>
+        </div>
+      )}
 
       {/* Error */}
       {error && (
-        <div className="flex items-center gap-2 text-destructive text-sm bg-destructive/10 p-3 rounded-md mb-4">
-          <AlertCircle className="h-4 w-4" />
+        <div role="alert" className="mb-4 flex items-center gap-2 rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+          <AlertCircle className="size-icon-md" />
           {error}
           <Button 
             variant="ghost" 
@@ -209,21 +238,22 @@ export function JobsPage() {
       )}
 
       {/* Loading */}
-      {isLoading && jobs.length === 0 ? (
-        <div className="flex items-center justify-center py-24">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+      {listError && jobs.length === 0 ? null : isLoading && jobs.length === 0 ? (
+        <div role="status" className="flex items-center justify-center gap-2 py-24 text-sm text-muted-foreground">
+          <Loader2 aria-hidden="true" className="size-icon-md animate-spin" />
+          Loading jobs…
         </div>
       ) : jobs.length === 0 ? (
         /* Empty state */
         <div className="rounded-lg border-2 border-dashed px-4 py-16 text-center sm:py-24">
-          <Calendar className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
-          <h3 className="text-lg font-medium mb-2">No scheduled jobs yet</h3>
-          <p className="text-muted-foreground mb-4">
+          <Calendar className="size-6 mx-auto text-muted-foreground mb-4" />
+          <h2 className="section-title mb-2">No scheduled jobs yet</h2>
+          <p className="mb-4 text-sm text-muted-foreground">
             Create your first job to automate tasks or schedule agent prompts
           </p>
           <Button onClick={() => setIsCreateOpen(true)}>
-            <Plus className="h-4 w-4 mr-2" />
-            Create Your First Job
+            <Plus className="size-icon-md mr-2" />
+            Create your first job
           </Button>
         </div>
       ) : (
@@ -240,7 +270,7 @@ export function JobsPage() {
       )}
 
       {/* Pagination */}
-      <div className="mt-6 flex flex-col gap-3 border-t pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+      {totalJobs > 0 && <div className="mt-6 flex flex-col gap-3 border-t pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="text-sm text-muted-foreground">
           Showing {pageStart}–{pageEnd} of {totalJobs}
         </div>
@@ -267,12 +297,12 @@ export function JobsPage() {
               size="sm"
               disabled={page <= 1 || isLoading}
               onClick={() => setPage(prev => Math.max(1, prev - 1))}
-              className="w-full"
+              className="w-full sm:w-auto"
             >
-              <ChevronLeft className="h-4 w-4 mr-1" />
+              <ChevronLeft className="size-icon-md mr-1" />
               Prev
             </Button>
-            <span className="text-center text-sm text-muted-foreground tabular-nums">
+            <span className="whitespace-nowrap text-center text-sm tabular-nums text-muted-foreground">
               Page {page} / {totalPages}
             </span>
             <Button
@@ -280,18 +310,20 @@ export function JobsPage() {
               size="sm"
               disabled={page >= totalPages || isLoading}
               onClick={() => setPage(prev => Math.min(totalPages, prev + 1))}
-              className="w-full"
+              className="w-full sm:w-auto"
             >
               Next
-              <ChevronRight className="h-4 w-4 ml-1" />
+              <ChevronRight className="size-icon-md ml-1" />
             </Button>
           </div>
         </div>
-      </div>
+      </div>}
 
       {linkedJobId && linkedJob?.id === linkedJobId && !resolvedJob && <p role="status" className="p-4 text-sm text-muted-foreground">This scheduled job is unavailable.</p>}
       {/* Dialogs */}
       <CreateJobDialog
+        onOpenAutoFocus={rememberDialogFocus}
+        onCloseAutoFocus={restoreDialogFocus}
         isOpen={isCreateOpen || !!editingJob || (!!resolvedJob && !linkedRunId)}
         onClose={() => {
           setIsCreateOpen(false)
@@ -304,6 +336,8 @@ export function JobsPage() {
       />
 
       <JobHistoryDialog
+        onOpenAutoFocus={rememberDialogFocus}
+        onCloseAutoFocus={restoreDialogFocus}
         job={historyJob ?? (linkedRunId ? resolvedJob : null)}
         runId={historyJob ? undefined : linkedRunId}
         isOpen={!!historyJob || (!!resolvedJob && !!linkedRunId)}

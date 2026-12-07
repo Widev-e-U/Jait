@@ -25,6 +25,8 @@ import { TooltipHint } from '@/components/ui/tooltip'
 export interface OpenUIActionContextValue {
   /** Sends a visible user message into the active chat session. Never executes tools directly. */
   onSendReply?: (message: string) => void
+  /** Places the exact reply in the composer for the user to review and send. */
+  onDraftReply?: (message: string) => void
   onOpenPath?: OnOpenPath
   /** Disables interactive submissions (e.g. while the chat is busy or read-only). */
   disabled?: boolean
@@ -40,8 +42,8 @@ export function useOpenUIAction() {
 const FormFieldLabelsContext = createContext<Map<string, string> | null>(null)
 
 function registerFormFieldLabel(map: Map<string, string> | null, name: string | undefined, label: string | undefined) {
-  if (map && name && label) {
-    map.set(name, label)
+  if (map && name) {
+    map.set(name, label || name)
   }
 }
 
@@ -212,7 +214,7 @@ const Progress = defineComponent({
           className="h-2 w-full overflow-hidden rounded-full bg-muted"
         >
           <div
-            className="h-full rounded-full bg-primary transition-[width] duration-300"
+            className="h-full rounded-full bg-primary transition-[width] duration-overlay"
             style={{ width: `${pct}%` }}
           />
         </div>
@@ -328,7 +330,7 @@ const BarChart = defineComponent({
                 </div>
                 <div className="h-2.5 w-full overflow-hidden rounded-sm bg-muted">
                   <div
-                    className="h-full rounded-sm bg-primary/85 transition-[width] duration-300"
+                    className="h-full rounded-sm bg-primary/85 transition-[width] duration-overlay"
                     style={{ width: `${pct}%` }}
                   />
                 </div>
@@ -509,20 +511,18 @@ function ActionButtonView({
 }) {
   const isStreaming = useIsStreaming()
   const triggerAction = useTriggerAction()
-  const { onSendReply, disabled } = useOpenUIAction()
+  const { onSendReply, onDraftReply, disabled } = useOpenUIAction()
   const [sent, setSent] = useState(false)
 
-  const messageToSend = (props.prompt?.trim() || props.label || '').trim()
-  const canSend = Boolean(onSendReply) && !disabled && !isStreaming && !sent && messageToSend.length > 0
+  const label = props.label.trim()
+  const message = props.prompt?.trim() || label
+  const needsReview = message !== label
+  const canAct = Boolean(needsReview ? onDraftReply : onSendReply) && !disabled && !isStreaming && !sent && message.length > 0
   const variant = ACTION_BUTTON_VARIANTS.find((variant) => variant === props.variant) ?? 'outline'
 
-  const tooltipContent = !onSendReply
-    ? 'Interactive replies are unavailable in read-only view'
-    : sent
-      ? 'Reply sent to chat'
-      : props.prompt && props.prompt.trim() !== props.label.trim()
-        ? `Sends reply: "${props.prompt.trim()}"`
-        : undefined
+  const tooltipContent = needsReview
+    ? onDraftReply ? 'Review reply in the composer before sending' : 'Composer unavailable'
+    : sent ? 'Reply sent to chat' : !onSendReply ? 'Interactive replies are unavailable in read-only view' : undefined
 
   const button = (
     <Button
@@ -530,11 +530,15 @@ function ActionButtonView({
       size="sm"
       variant={variant}
       className={ACTION_BUTTON_CLASS}
-      disabled={!canSend}
+      disabled={!canAct}
       onClick={() => {
-        if (!canSend) return
+        if (!canAct) return
+        if (needsReview) {
+          onDraftReply?.(message)
+          return
+        }
         setSent(true)
-        void triggerAction(messageToSend)
+        void triggerAction(message)
       }}
     >
       {sent ? <Check aria-hidden="true" /> : <ArrowRight aria-hidden="true" />}
@@ -547,7 +551,7 @@ function ActionButtonView({
 
 const ActionButton = defineComponent({
   name: 'ActionButton',
-  description: 'A button that sends a visible follow-up reply to chat. Variant: default, secondary, outline, or destructive',
+  description: 'A button that sends its label as a visible chat reply. A differing prompt goes to the composer for review. Variant: default, secondary, outline, or destructive',
   props: z.object({
     label: z.string(),
     prompt: z.string().optional(),
@@ -805,7 +809,8 @@ function FormView({
   const triggerAction = useTriggerAction()
   const { onSendReply, disabled } = useOpenUIAction()
   const [submitted, setSubmitted] = useState(false)
-  const [fieldLabels] = useState(() => new Map<string, string>())
+  // The renderer can retain a form name's values across tabs. Collect only this form's fields.
+  const fieldLabels = new Map<string, string>()
 
   const canSubmit = Boolean(onSendReply) && !disabled && !isStreaming && !submitted
 
@@ -1037,7 +1042,7 @@ export function formatOpenUIActionMessage(event: {
       : (event.formName || 'Form')
     const labelMap = (event.params?.fieldLabels && typeof event.params.fieldLabels === 'object')
       ? (event.params.fieldLabels as Record<string, string>)
-      : {}
+      : undefined
     const rawFormEntries = event.formName && event.formState ? event.formState[event.formName] : undefined
     const formEntries = rawFormEntries && typeof rawFormEntries === 'object'
       ? (rawFormEntries as Record<string, unknown>)
@@ -1045,7 +1050,8 @@ export function formatOpenUIActionMessage(event: {
     const lines: string[] = [`Submitted "${title}":`]
     if (formEntries) {
       for (const [fieldKey, fieldEntry] of Object.entries(formEntries)) {
-        const label = labelMap[fieldKey] || fieldKey
+        if (labelMap && !Object.hasOwn(labelMap, fieldKey)) continue
+        const label = labelMap?.[fieldKey] || fieldKey
         const raw = fieldEntry && typeof fieldEntry === 'object' && 'value' in fieldEntry
           ? (fieldEntry as { value?: unknown }).value
           : fieldEntry

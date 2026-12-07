@@ -45,53 +45,38 @@ function createProject(overrides: Partial<ProjectRecord> = {}): ProjectRecord {
 }
 
 describe('SessionSelector', () => {
-  it('marks the project and each waiting project or personal chat', () => {
+  it('marks approval on the project and in personal chats', () => {
     const markup = renderToStaticMarkup(
       <SessionSelector projects={[createProject()]} activeProjectId={null}
         personalSessions={[{ ...createProject().sessions[0], id: 'personal', projectId: null }]}
         approvalSessionIds={new Set(['session-1', 'personal'])}
         streamingSessionIds={new Set(['session-1'])}
-        onSelectProject={() => {}} onCreateProject={() => {}}
+        onCreateProject={() => {}}
         onRemoveProject={() => {}} onChangeDirectory={() => {}} />
     )
     expect(markup).toContain('aria-label="Chat waiting for approval"')
-    expect(markup.match(/aria-label="Waiting for approval"/g)).toHaveLength(2)
+    expect(markup.match(/aria-label="Waiting for approval"/g)).toHaveLength(1)
+    expect(markup).toContain('aria-label="Running chats: 0"')
+    expect(markup).toContain('aria-label="Finished chats: 5"')
   })
 
-  it('shows five recent project chats and offers to reveal older ones', () => {
+  it('summarizes running, failed, and finished chats across the project', () => {
+    const project = createProject()
+    project.sessions[1].metadata = JSON.stringify({ chat: { lastError: 'The last reply failed' } })
     const markup = renderToStaticMarkup(
       <SessionSelector
-        projects={[createProject()]}
-        activeProjectId={null}
-        onSelectProject={() => {}}
-        onCreateProject={() => {}}
-        onRemoveProject={() => {}}
-        onChangeDirectory={() => {}}
-      />
-    )
-
-    expect(markup).toContain('Chat 1')
-    expect(markup).toContain('Chat 5')
-    expect(markup).not.toContain('Chat 6')
-    expect(markup).toContain('Show older')
-  })
-
-  it('keeps a streaming chat draggable as a reference from another project', () => {
-    const markup = renderToStaticMarkup(
-      <SessionSelector
-        projects={[createProject()]}
+        projects={[project]}
         activeProjectId={null}
         streamingSessionIds={new Set(['session-1'])}
-        onSelectProject={() => {}}
         onCreateProject={() => {}}
         onRemoveProject={() => {}}
         onChangeDirectory={() => {}}
       />,
     )
-    const chatPosition = markup.indexOf('Chat 1')
-    const rowPosition = markup.lastIndexOf('<div class="group flex items-center', chatPosition)
-    expect(rowPosition).toBeGreaterThan(-1)
-    expect(markup.slice(rowPosition, chatPosition)).toContain('draggable="true"')
+    expect(markup).toContain('aria-label="Running chats: 1"')
+    expect(markup).toContain('aria-label="Error chats: 1"')
+    expect(markup).toContain('aria-label="Finished chats: 4"')
+    expect(markup).not.toContain('data-dnd-key="session:')
   })
 
   it('renders projects and root chats in one combined list', () => {
@@ -110,7 +95,6 @@ describe('SessionSelector', () => {
           metadata: null,
         },]}
         activeProjectId={null}
-        onSelectProject={() => {}}
         onCreateProject={() => {}}
         onRemoveProject={() => {}}
         onChangeDirectory={() => {}}
@@ -144,7 +128,6 @@ describe('SessionSelector', () => {
           },
         ]}
         activeProjectId={null}
-        onSelectProject={() => {}}
         onCreateProject={() => {}}
         onRemoveProject={() => {}}
         onChangeDirectory={() => {}}
@@ -175,7 +158,6 @@ describe('SessionSelector', () => {
           },
         ]}
         activeProjectId={null}
-        onSelectProject={() => {}}
         onCreateProject={() => {}}
         onRemoveProject={() => {}}
         onChangeDirectory={() => {}}
@@ -192,7 +174,6 @@ describe('SessionSelector', () => {
       <SessionSelector
         projects={[createProject({ rootPathStatus: 'missing' })]}
         activeProjectId={null}
-        onSelectProject={() => {}}
         onCreateProject={() => {}}
         onRemoveProject={() => {}}
         onChangeDirectory={() => {}}
@@ -220,7 +201,6 @@ describe('SessionSelector', () => {
         projects={[]}
         personalSessions={personalSessions}
         activeProjectId={null}
-        onSelectProject={() => {}}
         onCreateProject={() => {}}
         onRemoveProject={() => {}}
         onChangeDirectory={() => {}}
@@ -249,7 +229,6 @@ describe('SessionSelector', () => {
           metadata: null,
         },]}
         activeProjectId={null}
-        onSelectProject={() => {}}
         onCreateProject={() => {}}
         onRemoveProject={() => {}}
         onChangeDirectory={() => {}}
@@ -262,7 +241,7 @@ describe('SessionSelector', () => {
     expect(markup).not.toContain('truncate text-sm font-medium')
   })
 
-  it('renders unread session and project names in bold', () => {
+  it('renders unread project names in bold', () => {
     const project = createProject()
     // Session 1 has new activity; session 2 was viewed after its last activity.
     project.sessions[0].lastActiveAt = '2026-07-06T00:00:01.000Z'
@@ -271,13 +250,12 @@ describe('SessionSelector', () => {
       <SessionSelector
         projects={[project]}
         activeProjectId={null}
-        onSelectProject={() => {}}
         onCreateProject={() => {}}
         onRemoveProject={() => {}}
         onChangeDirectory={() => {}}
       />
     )
-    expect(markup).toContain('truncate text-xs font-bold text-foreground')
+    expect(markup).toContain('truncate text-xs font-bold')
   })
 
   it('only marks the project unread after its running loop stops', () => {
@@ -289,16 +267,16 @@ describe('SessionSelector', () => {
       checkedIteration: 0, summary: '', nextMessage: '', evidence: [], updatedAt: '2026-07-06T00:00:01.000Z',
     } })
     const render = () => renderToStaticMarkup(
-      <SessionSelector projects={[project]} activeProjectId={null} onSelectProject={() => {}}
+      <SessionSelector projects={[project]} activeProjectId={null}
         onCreateProject={() => {}} onRemoveProject={() => {}} onChangeDirectory={() => {}} />,
     )
     project.sessions[0].metadata = metadata('running')
-    expect(render()).toContain('min-w-0 truncate text-xs font-normal">Jait</span>')
+    expect(render()).toContain('truncate text-xs font-medium" title="Jait">Jait</span>')
     project.sessions[0].metadata = metadata('waiting')
-    expect(render()).toContain('min-w-0 truncate text-xs font-bold text-foreground">Jait</span>')
+    expect(render()).toContain('truncate text-xs font-bold" title="Jait">Jait</span>')
   })
 
-  it('keeps a read active session at normal weight', () => {
+  it('keeps a read active project at normal weight', () => {
     const project = createProject()
     // Mark every session as read, including the active one.
     project.sessions.forEach((session) => { session.viewedAt = '2026-07-07T00:00:00.000Z' })
@@ -307,14 +285,13 @@ describe('SessionSelector', () => {
         projects={[project]}
         activeProjectId="project-1"
         activeSessionId="session-1"
-        onSelectProject={() => {}}
         onCreateProject={() => {}}
         onRemoveProject={() => {}}
         onChangeDirectory={() => {}}
       />
     )
     expect(markup).not.toContain('bg-blue-500')
-    expect(markup).toContain('truncate text-xs font-normal')
+    expect(markup).toContain('truncate text-xs font-medium')
   })
 
   it('keeps project actions visible on mobile alongside the editor state', () => {
@@ -324,7 +301,6 @@ describe('SessionSelector', () => {
         activeProjectId="project-1"
         showEditorModeStatus
         isMobile
-        onSelectProject={() => {}}
         onCreateProject={() => {}}
         onRemoveProject={() => {}}
         onChangeDirectory={() => {}}
@@ -346,7 +322,6 @@ describe('SessionSelector', () => {
         ]}
         activeProjectId="project-1"
         showEditorModeStatus
-        onSelectProject={() => {}}
         onCreateProject={() => {}}
         onRemoveProject={() => {}}
         onChangeDirectory={() => {}}
@@ -363,7 +338,6 @@ describe('SessionSelector', () => {
         projects={[createProject()]}
         activeProjectId="project-1"
         isMobile
-        onSelectProject={() => {}}
         onCreateProject={() => {}}
         onRemoveProject={() => {}}
         onChangeDirectory={() => {}}
@@ -391,7 +365,6 @@ describe('SessionSelector', () => {
       <SessionSelector
         projects={[createProject()]}
         activeProjectId="project-1"
-        onSelectProject={() => {}}
         onCreateProject={() => {}}
         onNewPersonalSession={() => {}}
         onRemoveProject={() => {}}
@@ -441,7 +414,6 @@ describe('SessionSelector', () => {
       <SessionSelector
         projects={projects}
         activeProjectId={null}
-        onSelectProject={() => {}}
         onCreateProject={() => {}}
         onCreateFolder={() => {}}
         onEditProject={() => {}}
@@ -502,13 +474,12 @@ describe('SessionSelector', () => {
     })
 
     it("keeps a nested project's chats reachable", () => {
-      // Filing a project into a folder must not cost it its chat list.
       const markup = renderTree([
         folder('private', 'Private'),
         { ...createProject(), parentId: 'private' }
       ])
-      expect(markup).toContain('Chat 1')
-      expect(markup).toContain('Show older')
+      expect(markup).toContain('aria-label="Open Jait"')
+      expect(markup).toContain('aria-label="Finished chats: 6"')
     })
 
     it('gives a folder holding a project a collapse control', () => {
@@ -529,31 +500,16 @@ describe('SessionSelector', () => {
 })
 
 
-it('highlights every open chat across projects and removes closed highlights', () => {
-  const project = createProject()
-  const other = createProject({ id: 'project-2', sessions: [{ ...project.sessions[0], id: 'other', projectId: 'project-2' }] })
-  const personal = { ...project.sessions[0], id: 'personal', projectId: null }
-  const render = (ids: string[]) => renderToStaticMarkup(<SessionSelector
-    projects={[project, other]} personalSessions={[personal]} activeProjectId="project-1" activeSessionId="session-1"
-    openSessionIds={new Set(ids)} onSelectProject={() => {}} onCreateProject={() => {}}
-    onRemoveProject={() => {}} onChangeDirectory={() => {}}
-  />)
-  expect(render(['session-1', 'session-2']).match(/bg-secondary\/70 cursor-default/g)).toHaveLength(2)
-  expect(render(['session-1', 'other']).match(/bg-secondary\/70 cursor-default/g)).toHaveLength(2)
-  expect(render(['session-1', 'personal']).match(/bg-secondary\/70 cursor-default/g)).toHaveLength(2)
-  expect(render(['session-1']).match(/bg-secondary\/70 cursor-default/g)).toHaveLength(1)
-})
-
 it('offers a separate new chat control when the latest chat is open', () => {
   const project = createProject()
   const projectRow = (markup: string) => markup.match(/class="group grid w-full grid-cols-\[auto,minmax\(0,1fr\),auto\][^"]*"/)?.[0] ?? ''
   const render = (onNewChatInProject?: (projectId: string) => void) => renderToStaticMarkup(<SessionSelector
     projects={[project]} activeProjectId="project-1" activeSessionId="session-1"
-    onSelectProject={() => {}} onNewChatInProject={onNewChatInProject} onCreateProject={() => {}}
+    onNewChatInProject={onNewChatInProject} onCreateProject={() => {}}
     onRemoveProject={() => {}} onChangeDirectory={() => {}}
   />)
-  expect(projectRow(render())).toContain('cursor-default')
-  expect(projectRow(render(() => {}))).toContain('cursor-default')
+  expect(projectRow(render())).toContain('cursor-pointer')
+  expect(render(() => {})).toContain('aria-label="Open Jait"')
   expect(render(() => {})).toContain('aria-label="New chat in Jait"')
 })
 

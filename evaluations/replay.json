@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "runs": [
+    {
+      "expected": "completed",
+      "chunks": [
+        "data: {\"type\":\"tool_",
+        "start\"}\n\ndata: {\"type\":\"tool_result\"}\n\ndata: {\"type\":\"done\"}\n\n"
+      ]
+    },
+    {
+      "expected": "requires_input",
+      "chunks": ["data: {\"type\":\"approval_required\"}\n\n"]
+    },
+    {
+      "expected": "interrupted",
+      "chunks": ["data: {\"type\":\"token\",\"content\":\"Partial response\"}\n\n"]
+    },
+    {
+      "expected": "tool_limit",
+      "maxToolCalls": 1,
+      "chunks": ["data: {\"type\":\"tool_start\"}\n\ndata: {\"type\":\"tool_start\"}\n\n"]
+    }
+  ]
+}

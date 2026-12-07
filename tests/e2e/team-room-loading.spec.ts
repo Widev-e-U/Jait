@@ -15,22 +15,24 @@ for (const mobile of [false, true]) {
     const details = new Promise<void>(resolve => { release = resolve })
     await page.route('**/api/persona-agents', route => route.fulfill({ json: { agents } }))
     await page.route('**/api/team-rooms', route => route.fulfill({ json: { rooms } }))
-    await page.route(/\/api\/team-rooms\/(first|second)$/, async route => {
+    await page.route(/\/api\/team-rooms\/(first|second)\?/, async route => {
       await details
-      const room = rooms.find(room => route.request().url().endsWith('/' + room.id))!
+      const room = rooms.find(room => new URL(route.request().url()).pathname.endsWith('/' + room.id))!
       // A confirmed empty snapshot must override the list's earlier membership.
       await route.fulfill({ json: { room, members: [], messages: [], deliveries: [] } })
     })
     try {
-      await page.goto('/team-chat.html?panelFixture=1')
-      await page.getByRole('button', { name: 'Team Chats', exact: true }).click()
+      await page.route('**/chat?panelFixture=1**', async route => {
+        const fixtureUrl = new URL('/team-chat.html', route.request().url()).href
+        await route.fulfill({ response: await route.fetch({ url: fixtureUrl }) })
+      })
+      await page.goto('/chat?panelFixture=1')
       const list = page.getByRole('navigation', { name: 'Team chat list' })
       const header = page.getByRole('region', { name: 'Team chats', exact: true }).locator('header').last()
       await list.getByRole('button').filter({ hasText: 'Implementation' }).click()
       await expect(header.getByRole('img', { name: 'Team: Developer, Reviewer', exact: true })).toBeVisible()
       await expect(header.getByRole('heading')).toHaveText('Implementation')
       await expect(header.locator('.team-avatar-empty')).toHaveCount(0)
-      if (mobile) await page.getByRole('button', { name: 'Back to team chats' }).click()
       await list.getByRole('button').filter({ has: page.getByText('Review', { exact: true }) }).click()
       await expect(header.getByRole('img', { name: 'Team: Reviewer', exact: true })).toBeVisible()
       await expect(header.getByRole('heading')).toHaveText('Review')
@@ -45,7 +47,7 @@ for (const mobile of [false, true]) {
 test('direct team room distinguishes loading membership from an empty team', async ({ page }) => {
   let release!: () => void
   const details = new Promise<void>(resolve => { release = resolve })
-  await page.route('**/api/team-rooms/fixture-room', async route => {
+  await page.route('**/api/team-rooms/fixture-room?**', async route => {
     await details
     await route.fulfill({ json: {
       room: { id: 'fixture-room', name: 'Direct room', rootAgentId: 'dev', goal: null },

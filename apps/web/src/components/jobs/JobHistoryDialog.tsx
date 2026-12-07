@@ -1,3 +1,4 @@
+import { Dialog, DialogContent, DialogTitle } from '../ui/dialog'
 import { jaitDestinationHref } from '@jait/shared'
 import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
 import { useState, useEffect, useRef, useCallback } from 'react'
@@ -11,11 +12,13 @@ interface JobHistoryDialogProps {
   runId?: string
   isOpen: boolean
   onClose: () => void
+  onOpenAutoFocus?: (event: Event) => void
+  onCloseAutoFocus?: (event: Event) => void
 }
 
 const api = new JobsApi()
 
-export function JobHistoryDialog({ job, runId, isOpen, onClose }: JobHistoryDialogProps) {
+export function JobHistoryDialog({ job, runId, isOpen, onClose, onOpenAutoFocus, onCloseAutoFocus }: JobHistoryDialogProps) {
   const [runs, setRuns] = useState<JobRun[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -43,18 +46,18 @@ export function JobHistoryDialog({ job, runId, isOpen, onClose }: JobHistoryDial
     return () => { request.current++ }
   }, [isOpen, loadRuns])
 
-  if (!isOpen || !job) return null
+  if (!job) return null
 
   const getStatusIcon = (status: JobRun['status']) => {
     switch (status) {
       case 'completed':
-        return <CheckCircle2 className="h-4 w-4 text-green-500" />
+        return <CheckCircle2 className="size-icon-md text-green-500" />
       case 'failed':
-        return <AlertCircle className="h-4 w-4 text-red-500" />
+        return <AlertCircle className="size-icon-md text-red-500" />
       case 'running':
-        return <Loader2 className="h-4 w-4 text-blue-500 animate-spin" />
+        return <Loader2 className="size-icon-md text-blue-500 animate-spin" />
       case 'pending':
-        return <Clock className="h-4 w-4 text-yellow-500" />
+        return <Clock className="size-icon-md text-yellow-500" />
       default:
         return null
     }
@@ -82,26 +85,28 @@ export function JobHistoryDialog({ job, runId, isOpen, onClose }: JobHistoryDial
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="job-history-dialog-title"
+    <Dialog open={isOpen} onOpenChange={open => { if (!open) onClose() }}>
+      <DialogContent
+        layout="sheet"
+        showCloseButton={false}
+        aria-describedby={undefined}
+        onOpenAutoFocus={onOpenAutoFocus}
+        onCloseAutoFocus={onCloseAutoFocus}
         data-testid="job-history-dialog"
-        className="flex h-[92dvh] w-full flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-xl sm:h-auto sm:max-h-[90vh] sm:max-w-3xl"
+        className="flex h-[92dvh] flex-col gap-0 overflow-hidden p-0 sm:h-auto sm:max-h-[90dvh] sm:max-w-3xl"
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b px-4 py-3 sm:p-4">
           <div className="min-w-0">
-            <h2 id="job-history-dialog-title" className="text-lg font-semibold sm:text-xl">{runId ? 'Job Run' : 'Job History'}</h2>
+            <DialogTitle>{runId ? 'Job Run' : 'Job History'}</DialogTitle>
             <p className="text-sm text-muted-foreground">{job.name}</p>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={loadRuns} disabled={isLoading}>
-              <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
+            <Button variant="outline" size="icon" onClick={loadRuns} disabled={isLoading} aria-label="Refresh history">
+              <RefreshCw className={`size-icon-md ${isLoading ? 'animate-spin' : ''}`} />
             </Button>
-            <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close history dialog">
-              <X className="h-5 w-5" />
+            <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close history dialog">
+              <X className="size-icon-md" />
             </Button>
           </div>
         </div>
@@ -110,7 +115,7 @@ export function JobHistoryDialog({ job, runId, isOpen, onClose }: JobHistoryDial
         <div className="flex-1 overflow-y-auto p-4">
           {error && (
             <div className="flex items-center gap-2 text-destructive text-sm bg-destructive/10 p-3 rounded-md mb-4">
-              <AlertCircle className="h-4 w-4" />
+              <AlertCircle className="size-icon-md" />
               {error}
             </div>
           )}
@@ -182,7 +187,7 @@ export function JobHistoryDialog({ job, runId, isOpen, onClose }: JobHistoryDial
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   )
 }

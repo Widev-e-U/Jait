@@ -32,33 +32,44 @@ function quota(overrides: Partial<ProviderUsageSnapshot>): ProviderUsageSnapshot
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-async function setup(reads: ProviderUsageSnapshot[][]) {
+async function setup(reads: ProviderUsageSnapshot[][], providerType = "codex", nodeId = "gateway") {
   const config = loadConfig();
   const token = await signAuthToken({ id: "user-1", username: "test" }, config.jwtSecret);
   let readIndex = 0;
   // Every readUsageSummary() call performs exactly one DB read; a forced read
   // happens first, then the local read used to rebuild the response.
   const listForUser = vi.fn(() => reads[Math.min(readIndex++, reads.length - 1)] ?? []);
-  const refreshUsage = vi.fn(async () => ({}));
+  const proxyProviderOp = vi.fn(async () => ({ rateLimits: {} }));
+  const refreshUsage = vi.fn(async (_userId: string, options: {
+    readRemoteUsage: (record: typeof account) => Promise<unknown>;
+  }) => {
+    if (nodeId !== "gateway") await options.readRemoteUsage({ ...account, providerType, nodeId });
+    return {};
+  });
   const app = Fastify({ logger: false });
   registerProviderRoutes(app, config, {
     providerRegistry: new ProviderRegistry(),
-    providerAccountService: { list: () => [account], refreshUsage } as never,
+    providerAccountService: { list: () => [{ ...account, providerType, nodeId }], refreshUsage } as never,
     providerUsageService: { listForUser, recordUsage: vi.fn() } as never,
     userService: { getSettings: () => ({ apiKeys: {} }) } as never,
+    ws: {
+      getFsNodes: () => [{ id: "windows", providers: ["codex"] }],
+      getNodeRegistry: () => ({ nodes: [{ id: "windows", name: "Windows PC" }] }),
+      proxyProviderOp,
+    } as never,
   });
   const request = (refresh: string) => app.inject({
     method: "GET",
     url: `/api/provider-usage/summary?refresh=${refresh}`,
     headers: { authorization: `Bearer ${token}` },
   });
-  return { app, request, refreshUsage, listForUser };
+  return { app, request, refreshUsage, proxyProviderOp };
 }
 
 describe("subscription usage summary refresh", () => {
   it("keeps the live quota read when a background row was not persisted", async () => {
-    const live = quota({ status: "rejected", utilization: 1 });
-    const { app, request } = await setup([[live], []]);
+    const live = quota({ providerType: "claude-code", status: "rejected", utilization: 1 });
+    const { app, request } = await setup([[live], []], "claude-code");
     try {
       const response = await request("force");
       expect(response.statusCode).toBe(200);
@@ -80,12 +91,38 @@ describe("subscription usage summary refresh", () => {
     } finally { await app.close(); }
   });
 
-  it("runs the provider read for every manual refresh instead of serving the cache", async () => {
+  it("does not reintroduce a removed Codex quota from the refresh cache", async () => {
+    const old = quota({ planType: "plus" });
+    const current = quota({ rateLimitType: "seven_day", planType: "prolite", utilization: 0 });
+    const { app, request, refreshUsage } = await setup([[old], [old], [current]]);
+    try {
+      await request("force");
+      const response = await request("1");
+      expect(refreshUsage).toHaveBeenCalledTimes(1);
+      expect(response.json().profiles[0]).toMatchObject({ planType: "prolite", quotas: [current] });
+    } finally { await app.close(); }
+  });
+
+  it("shares the manual cooldown across requests", async () => {
     const { app, request, refreshUsage } = await setup([[quota({})]]);
     try {
       await request("force");
       await request("force");
-      expect(refreshUsage).toHaveBeenCalledTimes(2);
+      expect(refreshUsage).toHaveBeenCalledTimes(1);
     } finally { await app.close(); }
   });
+  it("routes an authenticated refresh to the profile's owning node", async () => {
+    const { app, request, proxyProviderOp } = await setup([[quota({})]], "codex", "windows");
+    try {
+      await request("0");
+      expect(proxyProviderOp).not.toHaveBeenCalled();
+      const response = await request("force");
+      expect(response.statusCode).toBe(200);
+      expect(proxyProviderOp).toHaveBeenCalledExactlyOnceWith("windows", "read-usage", {
+        providerId: account.id, providerType: "codex",
+      }, 25_000);
+      expect(response.json().profiles[0]).toMatchObject({ nodeId: "windows", nodeName: "Windows PC" });
+    } finally { await app.close(); }
+  });
+
 });

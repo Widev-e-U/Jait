@@ -87,6 +87,23 @@ export interface GeneratePlanTasksRequest {
 export type JaitTodoStatus = "open" | "in_progress" | "done";
 export type JaitTodoPriority = "low" | "normal" | "high";
 
+export interface JaitTodoWork {
+  assigneeId: string;
+  attemptId: string | null;
+  leaseExpiresAt: string | null;
+  threadId: string | null;
+  reviewState: "pending" | "changes_requested" | "approved" | null;
+  revision: number;
+}
+
+export type JaitTodoWorkAction =
+  | { action: "assign"; agentId: string }
+  | { action: "claim" }
+  | { action: "renew"; attemptId: string }
+  | { action: "handoff"; attemptId: string; agentId: string }
+  | { action: "request_review"; attemptId: string; threadId: string }
+  | { action: "review"; approve: boolean };
+
 export interface JaitTodo {
   id: string;
   repoId: string;
@@ -102,6 +119,7 @@ export interface JaitTodo {
   sourceThreadTitle: string | null;
   createdAt: string;
   updatedAt: string;
+  work?: JaitTodoWork;
 }
 
 export type RepoProposal = JaitTodo;

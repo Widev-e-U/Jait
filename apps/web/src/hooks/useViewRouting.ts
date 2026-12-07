@@ -1,6 +1,19 @@
 import { useEffect, useRef } from 'react'
 import { type AppView, appViewToPath, parseAppView } from '@/lib/app-view'
 
+export function isLegacyTeamChatLocation(location: Pick<Location, 'pathname' | 'search'>): boolean {
+  const params = new URLSearchParams(location.search)
+  return location.pathname === '/agents' && (params.get('panel') === 'team-chats' || params.has('teamRoom'))
+}
+
+function redirectLegacyTeamChat() {
+  if (!isLegacyTeamChatLocation(window.location)) return
+  const url = new URL(window.location.href)
+  url.pathname = appViewToPath('chat')
+  url.searchParams.set('panel', 'team-chats')
+  window.history.replaceState(window.history.state, '', url)
+}
+
 /**
  * Keeps the active {@link AppView} in sync with the browser URL:
  * pushes history on view changes, handles back/forward, and resolves the
@@ -12,6 +25,7 @@ export function useViewRouting(currentView: AppView, setCurrentView: (view: AppV
   useEffect(() => {
     const target = appViewToPath(currentView)
     if (isInitialViewRef.current) {
+      redirectLegacyTeamChat()
       // On mount, replace the URL to match the resolved view (e.g. '/' → '/chat')
       if (window.location.pathname !== target) {
         window.history.replaceState(null, '', target + window.location.search)
@@ -27,6 +41,7 @@ export function useViewRouting(currentView: AppView, setCurrentView: (view: AppV
   // Handle browser back/forward
   useEffect(() => {
     const onPopState = () => {
+      redirectLegacyTeamChat()
       const path = window.location.pathname.replace(/^\/+/, '').split('/')[0]
       setCurrentView(parseAppView(path) ?? 'chat')
     }

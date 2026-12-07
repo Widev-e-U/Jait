@@ -66,29 +66,25 @@ test('goal milestones follow the active step while collapsed and expanded', asyn
   await page.goto('/src/e2e-fixtures/chat-loop.html')
   const viewport = page.getByRole('region', { name: 'Goal milestones' })
   const current = viewport.locator('[aria-current="step"]')
-  const scrollPosition = () => viewport.evaluate(el => el.scrollLeft)
+  const horizontalOverflow = () => viewport.evaluate(el => el.scrollWidth - el.clientWidth)
   const activeStepIsInView = () => current.evaluate(el => {
     const item = el.getBoundingClientRect()
     const viewport = el.closest('[aria-label="Goal milestones"]')!.getBoundingClientRect()
     return item.left >= viewport.left - 1 && item.right <= viewport.right + 1
   })
   await expect(current).toContainText('Fix the inventory check')
-  await expect.poll(scrollPosition).toBeGreaterThan(0)
+  await expect.poll(horizontalOverflow).toBe(0)
   await expect.poll(activeStepIsInView).toBe(true)
   await page.getByRole('button', { name: 'Expand goal card' }).click()
-  await viewport.evaluate(el => { el.scrollLeft = 0 })
   await page.getByRole('button', { name: 'Pause goal loop' }).click()
   await expect(page.getByRole('button', { name: 'Resume goal loop' })).toBeVisible()
-  expect(await scrollPosition()).toBe(0)
+  expect(await horizontalOverflow()).toBe(0)
 
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.getByRole('button', { name: 'Collapse goal card' }).click()
   await page.getByRole('button', { name: 'Advance milestone' }).click()
   await expect(current).toContainText('Run the regression suite')
   await expect.poll(activeStepIsInView).toBe(true)
-  await viewport.hover()
-  await page.mouse.wheel(-1000, 0)
-  await expect.poll(scrollPosition).toBe(0)
   await page.getByRole('button', { name: 'Expand goal card' }).click()
   await expect.poll(activeStepIsInView).toBe(true)
   await page.getByRole('button', { name: 'Resume goal loop' }).click()
@@ -136,7 +132,7 @@ for (const width of [390, 1280]) {
 }
 
 
-test('mobile goal keeps arrow-connected milestones compact while browsing details', async ({ page }) => {
+test('mobile goal keeps horizontal milestones compact while browsing details', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 850 })
   await page.goto('/src/e2e-fixtures/chat-loop.html')
 
@@ -147,7 +143,6 @@ test('mobile goal keeps arrow-connected milestones compact while browsing detail
   await expect(trigger).toBeVisible()
   const milestones = card.getByRole('region', { name: 'Goal milestones' })
   await expect(milestones.getByRole('listitem')).toHaveCount(4)
-  await expect(milestones.locator('svg.lucide-arrow-right')).toHaveCount(3)
   await expect(milestones.locator('[aria-current="step"]')).toContainText('Fix the inventory check')
   await expect(card.getByRole('button', { name: 'Pause goal loop' })).toHaveCount(0)
   await expect(goal).toBeHidden()
@@ -272,59 +267,57 @@ for (const width of [390, 1280]) {
 }
 
 for (const width of [390, 900, 1440]) {
-  test(`floating goal keeps transcript and previous message in place at ${width}px`, async ({ page }) => {
+  test(`milestones stay clear of the transcript at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 850 })
     await page.route('**/api/**', route => route.fulfill({ json: { providers: [], models: [], skills: [], agents: [], projects: [], sessions: [] } }))
     await page.goto('/src/e2e-fixtures/queue-edit-workspace.html?goal=1')
-    const scroll = page.locator('[data-conversation-scroll]')
-    await expect(scroll).toHaveCSS('visibility', 'visible')
-    await scroll.evaluate(el => { el.scrollTop = el.scrollHeight })
-    await expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(1)
-    await scroll.hover()
-    await page.mouse.wheel(0, -300)
+    const scroll = page.locator('[data-conversation-viewport]')
+    await expect(scroll).toBeVisible({ timeout: 15_000 })
     const overlay = page.getByTestId('chat-goal-overlay')
-    const frame = page.getByTestId('loop-goal-card')
-    await expect(overlay).toBeVisible()
-    await expect(overlay).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-    const transcriptTop = (await scroll.boundingBox())!.y
-    const previous = page.getByRole('button', { name: 'Jump to and edit previous user message' })
-    await expect(previous).toBeVisible()
-    const previousTop = (await previous.boundingBox())!.y
-    expect(previousTop - transcriptTop).toBeLessThanOrEqual(width < 768 ? 57 : 41)
-    if (width >= 768) {
-      expect((await frame.boundingBox())!.width).toBeLessThanOrEqual(width / 2)
-      const expandedWidth = (await frame.boundingBox())!.width
-      await page.getByRole('button', { name: 'Collapse goal card' }).click()
-      await expect.poll(async () => (await frame.boundingBox())!.width).toBeLessThan(expandedWidth)
-      if (width === 1440) {
-        const cardBounds = (await frame.boundingBox())!
-        const composerBounds = (await page.getByTestId('chat-composer').boundingBox())!
-        expect(cardBounds.x + cardBounds.width).toBeLessThanOrEqual(composerBounds.x)
+    const card = page.getByTestId('loop-goal-card')
+    const milestones = card.getByRole('listitem')
+    await expect(milestones).toHaveCount(4)
+    const steps = card.getByRole('region', { name: 'Goal milestones' }).getByRole('button')
+    const arrows = milestones.locator(':scope > svg')
+    await expect(arrows).toHaveCount(3)
+    await expect(arrows.first()).toHaveClass(width < 768 ? /lucide-arrow-right/ : /lucide-arrow-down/)
+    const first = (await steps.first().boundingBox())!
+    let previous = first
+    for (let index = 1; index < 4; index++) {
+      const step = (await steps.nth(index).boundingBox())!
+      const arrow = (await arrows.nth(index - 1).boundingBox())!
+      if (width < 768) {
+        expect(step.y).toBe(first.y)
+        expect(step.height).toBe(first.height)
+        expect(arrow.x).toBeGreaterThanOrEqual(previous.x + previous.width)
+        expect(arrow.x + arrow.width).toBeLessThanOrEqual(step.x)
+      } else {
+        expect(step.x).toBe(first.x)
+        expect(step.width).toBe(first.width)
+        expect(arrow.y).toBeGreaterThanOrEqual(previous.y + previous.height)
+        expect(arrow.y + arrow.height).toBeLessThanOrEqual(step.y)
       }
+      previous = step
     }
-    if (width < 768) {
-      const header = page.getByTestId('fixture-mobile-header')
-      expect((await frame.boundingBox())!.y).toBeGreaterThanOrEqual((await header.boundingBox())!.y + (await header.boundingBox())!.height)
-      const compactWidth = (await frame.boundingBox())!.width
-      expect(compactWidth).toBeLessThan(width - 48)
-      // Space beside a short strip passes pointer input through to the transcript.
-      const clearPoint = await overlay.evaluate(el => {
-        const rect = el.getBoundingClientRect()
-        return document.elementFromPoint(rect.right - 5, rect.top + 5)?.closest('[data-testid="chat-goal-overlay"]') == null
-      })
-      expect(clearPoint).toBe(true)
-      await page.getByRole('button', { name: 'Expand goal card' }).click()
-      await expect(page.getByText('Lorem ipsum dolor sit amet', { exact: false })).toBeVisible()
-      await expect.poll(async () => (await frame.boundingBox())!.width).toBeGreaterThan(width / 2)
-      expect((await scroll.boundingBox())!.y).toBe(transcriptTop)
-      expect((await previous.boundingBox())!.y).toBe(previousTop)
-      await page.getByRole('button', { name: 'Collapse goal card' }).click()
+    const bounds = (await card.boundingBox())!
+    const transcriptTop = (await scroll.boundingBox())!.y
+    if (width === 1440) {
+      const composer = (await page.getByTestId('chat-composer').boundingBox())!
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(composer.x)
+    } else {
+      expect(bounds.width).toBe(width - 16)
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(transcriptTop)
     }
-    await page.screenshot({ path: path.resolve(__dirname, `../../.jait/shots/goal-overlay-${width}.png`) })
+    if (width === 390) {
+      const header = (await page.getByTestId('fixture-mobile-header').boundingBox())!
+      expect(bounds.y).toBeGreaterThanOrEqual(header.y + header.height)
+    }
+    await page.screenshot({ path: path.resolve(__dirname, `../../.jait/shots/goal-overlay-${width}.png`), animations: 'disabled' })
     await page.getByRole('button', { name: 'Toggle goal overlay' }).click()
     await expect(overlay).toHaveCount(0)
-    // Showing a goal must not reserve an opaque strip above the transcript.
-    expect((await scroll.boundingBox())!.y).toBe(transcriptTop)
+    const transcriptTopWithoutGoal = (await scroll.boundingBox())!.y
+    if (width === 1440) expect(transcriptTopWithoutGoal).toBe(transcriptTop)
+    else expect(transcriptTopWithoutGoal).toBeLessThan(transcriptTop)
   })
 }
 
@@ -341,16 +334,23 @@ for (const width of [390, 1440]) {
     await page.getByRole('button', { name: 'Toggle goal overlay' }).evaluate(el => el.remove())
     const card = page.getByTestId('loop-goal-card')
     const milestones = card.getByRole('region', { name: 'Goal milestones' })
-    const compactHeight = await milestones.evaluate(el => el.clientHeight)
+    const listSize = () => milestones.evaluate(el => ({
+      width: el.clientWidth, height: el.clientHeight, scrollWidth: el.scrollWidth, scrollHeight: el.scrollHeight,
+    }))
+    const compactSize = await listSize()
+    if (width < 768) {
+      expect(compactSize.scrollWidth).toBeGreaterThan(compactSize.width)
+      expect(compactSize.scrollHeight).toBe(compactSize.height)
+    } else {
+      expect(compactSize.scrollHeight).toBeGreaterThan(compactSize.height)
+    }
     if (width < 768) await page.getByRole('button', { name: 'Expand goal card' }).click()
-    expect(await milestones.evaluate(el => ({ height: el.clientHeight, scrollHeight: el.scrollHeight })))
-      .toEqual({ height: compactHeight, scrollHeight: compactHeight })
+    expect(await listSize()).toEqual(compactSize)
     const criteria = card.locator('details')
     await criteria.locator('summary').click()
     await expect(criteria).toHaveAttribute('open', '')
     await expect.poll(() => card.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
-    await card.hover()
-    await page.mouse.wheel(0, 10000)
+    await card.evaluate(el => { el.scrollTop = el.scrollHeight })
     await expect.poll(() => card.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2)
     await expect(criteria.getByText('Criterion 20:', { exact: false })).toBeInViewport()
     const pause = card.getByRole('button', { name: 'Pause goal loop' })

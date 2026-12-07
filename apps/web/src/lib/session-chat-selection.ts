@@ -25,10 +25,6 @@ export function normalizeSessionReasoningEffort(value: unknown): SessionReasonin
   return /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(normalized) ? normalized : undefined
 }
 
-function providerLabel(provider: string): string {
-  return formatProviderLabel(provider)
-}
-
 function modelLabel(model: string): string {
   const withoutOrg = model.includes('/') ? model.split('/').pop()! : model
   const [baseName, version] = withoutOrg.split(':')
@@ -41,12 +37,12 @@ function modelLabel(model: string): string {
     : formatted
 }
 
-export function formatSessionChatSelectionLabel(selection: SessionChatSelection): string {
+export function formatSessionChatSelectionLabel(selection: SessionChatSelection, providerName?: string): string {
   const effortLabel = selection.reasoningEffort
     ? `${selection.reasoningEffort.charAt(0).toUpperCase()}${selection.reasoningEffort.slice(1)} effort`
     : null
   return [
-    providerLabel(selection.provider),
+    providerName || formatProviderLabel(selection.provider),
     selection.model ? modelLabel(selection.model) : null,
     effortLabel,
   ].filter(Boolean).join(' · ')

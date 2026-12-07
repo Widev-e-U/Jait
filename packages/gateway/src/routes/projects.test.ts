@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../config.js";
 import { createServer } from "../server.js";
+import type { CliProviderAdapter, ProviderEvent } from "../providers/contracts.js";
+import { ProviderRegistry } from "../providers/registry.js";
 import { openDatabase, migrateDatabase } from "../db/index.js";
 import { SessionService } from "../services/sessions.js";
 import { ProjectService } from "../services/projects.js";
@@ -45,6 +47,7 @@ describe("project routes", () => {
   let app: Awaited<ReturnType<typeof createServer>>;
   let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
   let userService: UserService;
+  let providerRegistry: ProviderRegistry;
   const tempRoots: string[] = [];
 
   function makeGitProjectRoot() {
@@ -65,7 +68,9 @@ describe("project routes", () => {
     userService = new UserService(opened.db);
     const audit = new AuditWriter(opened.db);
 
+    providerRegistry = new ProviderRegistry();
     app = await createServer(testConfig, {
+      providerRegistry,
       db: opened.db,
       sqlite: opened.sqlite,
       sessionService,
@@ -247,6 +252,63 @@ describe("project routes", () => {
       // while the test runs (messenger sync), so a global call count is racy.
       const completionCalls = fetchSpy.mock.calls.filter((call) => String(call[0]).includes("/chat/completions"));
       expect(completionCalls.length).toBe(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it.each([true, false])("routes chat titles through the selected account (owned: %s)", async (owned) => {
+    const user = userService.createUser("cli-title-user", "password123");
+    const headers = await authHeaders(user.id, user.username, testConfig.jwtSecret);
+    const providerId = "codex-title-account";
+    const providerSessionId = "title-only-session";
+    const startSession = vi.fn<CliProviderAdapter["startSession"]>(async (options) => ({
+      id: providerSessionId,
+      providerId,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+    }));
+    const stopSession = vi.fn(async () => {});
+    let listener: ((event: ProviderEvent) => void) | undefined;
+    providerRegistry.register({
+      id: providerId,
+      ownerUserId: owned ? user.id : "another-user",
+      startSession,
+      stopSession,
+      onEvent: (callback: (event: ProviderEvent) => void) => {
+        listener = callback;
+        return () => { listener = undefined; };
+      },
+      sendTurn: async (sessionId: string) => {
+        listener?.({ type: "message", sessionId, role: "assistant", content: "Diagnose Desktop gray screens" });
+        listener?.({ type: "turn.completed", sessionId });
+      },
+    } as CliProviderAdapter);
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    try {
+      const created = await app.inject({ method: "POST", url: "/api/sessions", headers, payload: {} });
+      const prompt = "my windows node shows a gray window randomly";
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/sessions/${created.json().id}/generate-title`,
+        headers,
+        payload: { provider: providerId, model: "selected-model", prompt },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({
+        generated: owned,
+        session: { name: owned ? "Diagnose Desktop gray screens" : prompt },
+      });
+      expect(fetchSpy.mock.calls.some(([url]) => String(url).includes("/chat/completions"))).toBe(false);
+      if (owned) {
+        expect(startSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+          mode: "supervised", model: "selected-model", mcpServers: [],
+        }));
+        expect(stopSession).toHaveBeenCalledExactlyOnceWith(providerSessionId);
+      } else {
+        expect(startSession).not.toHaveBeenCalled();
+      }
     } finally {
       fetchSpy.mockRestore();
     }

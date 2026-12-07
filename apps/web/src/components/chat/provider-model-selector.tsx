@@ -1164,7 +1164,7 @@ export function ProviderModelSelector({
       disabled={disabled}
       onClick={isMobile ? () => handleOpenChange(true) : undefined}
       className={cn(
-        'inline-flex h-10 max-w-full items-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium text-muted-foreground sm:h-8 sm:px-1.5 sm:text-xs',
+        'inline-flex h-10 max-w-full items-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium text-muted-foreground sm:h-8 sm:px-1.5 sm:text-compact-label',
         'hover:text-foreground hover:bg-muted/60 transition-colors',
         'focus-visible:outline-none focus-visible:border-ring/60 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/50',
         'disabled:pointer-events-none disabled:opacity-50',
@@ -1173,8 +1173,8 @@ export function ProviderModelSelector({
       aria-label={triggerLabel ?? `Provider ${currentProvider.label}, model ${displayModelLabel}${reasoningLabel && !separateEffortControl ? `, reasoning ${reasoningLabel}` : ''}`}
     >
       {currentProvider.iconUrl
-        ? <RemoteProviderLogo url={currentProvider.iconUrl} className="h-4 w-4" />
-        : <CurrentIcon className="h-4 w-4 shrink-0" />}
+        ? <RemoteProviderLogo url={currentProvider.iconUrl} className="size-icon-md" />
+        : <CurrentIcon className="size-icon-md shrink-0" />}
       {!compact && (
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="max-w-32 truncate text-foreground/90">{currentProvider.label}</span>
@@ -1184,12 +1184,12 @@ export function ProviderModelSelector({
       )}
       {!compact && reasoningLabel && !separateEffortControl && (
         <span className="inline-flex max-w-28 shrink-0 items-center gap-1 rounded-sm bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-blue-500">
-          <Brain className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <Brain className="size-icon-xs shrink-0" aria-hidden="true" />
           <span className="truncate">{reasoningLabel}</span>
         </span>
       )}
-      {loadingModels && <Loader2 className="h-3 w-3 shrink-0 animate-spin opacity-70" />}
-      <ChevronDown className="h-3 w-3 shrink-0 opacity-60" />
+      {loadingModels && <Loader2 className="size-icon-xs shrink-0 animate-spin opacity-70" />}
+      <ChevronDown className="size-icon-xs shrink-0 opacity-60" />
     </button>
     </TooltipHint>
   )
@@ -1285,8 +1285,8 @@ export function ProviderModelSelector({
                   )}
                 >
                   {entry.iconUrl
-                    ? <RemoteProviderLogo url={entry.iconUrl} className="mt-0.5 h-4 w-4" />
-                    : <Icon className="mt-0.5 h-4 w-4 shrink-0" />}
+                    ? <RemoteProviderLogo url={entry.iconUrl} className="mt-0.5 size-icon-md" />
+                    : <Icon className="mt-0.5 size-icon-md shrink-0" />}
                   <div className="min-w-0 flex-1">
                     <div className={cn('flex min-w-0 items-center gap-1.5 font-medium', isMobile ? 'flex-wrap text-xs' : 'text-sm')}>
                       <span className="min-w-0 max-w-full truncate">{entry.label}</span>
@@ -1557,7 +1557,7 @@ export function ProviderModelSelector({
         aria-busy="true"
         aria-label="Loading provider"
         className={cn(
-          'inline-flex h-10 max-w-full items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium text-muted-foreground sm:h-8 sm:px-1.5 sm:text-xs',
+          'inline-flex h-10 max-w-full items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium text-muted-foreground sm:h-8 sm:px-1.5 sm:text-compact-label',
           'disabled:pointer-events-none disabled:opacity-70',
           className,
         )}

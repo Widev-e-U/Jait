@@ -1,3 +1,4 @@
+import { UsageRateLimitError } from "./usage-refresh-cache.js";
 import { createPrivateKey, createPublicKey, sign, type KeyObject } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -82,6 +83,7 @@ async function signedRequest(key: KeyObject, method: string, path: string): Prom
     method, redirect: "error", signal: AbortSignal.timeout(10_000),
     headers: { Authorization: signOllamaRequest(key, method, path, timestamp), Accept: "application/json" },
   });
+  if (response.status === 429) throw new UsageRateLimitError("Ollama", response.headers.get("Retry-After"));
   if (!response.ok) throw new OllamaUsageError(`Ollama device authentication request failed (${response.status})`, response.status);
   return response.json();
 }

@@ -1,3 +1,4 @@
+import { scrollBehavior } from '@/lib/motion'
 import { MessageText } from '@/components/ui/message-text'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useIsMobile } from '@/hooks/useIsMobile'
@@ -448,7 +449,7 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
           type="button"
           data-reply-quote
           aria-label={'Jump to replied message from ' + message.replyTo.sender}
-          onClick={() => document.querySelector('[data-message-id="' + CSS.escape(message.replyTo!.id) + '"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' })}
+          onClick={() => document.querySelector('[data-message-id="' + CSS.escape(message.replyTo!.id) + '"]')?.scrollIntoView({ block: 'center', behavior: scrollBehavior() })}
           className="mb-1 block w-full min-w-0 rounded-md border-l-2 border-primary bg-background/50 px-2 py-1 text-left"
         >
           <span className="block truncate text-[11px] font-semibold leading-4 text-primary">{message.replyTo.sender}</span>

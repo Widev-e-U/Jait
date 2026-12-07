@@ -646,15 +646,21 @@ export function TrajectoryPanel({ onClose, sessionId, token }: TrajectoryPanelPr
             </span>
             </TooltipHint>
           )}
-          <span className="rounded-full border border-border/60 bg-background px-2 py-1 text-2xs text-muted-foreground">
-            {turnCount} turn{turnCount === 1 ? '' : 's'}
-          </span>
-          <span className="rounded-full border border-border/60 bg-background px-2 py-1 text-2xs text-muted-foreground">
-            {toolCount} tool{toolCount === 1 ? '' : 's'}
-          </span>
-          <span className="rounded-full border border-border/60 bg-background px-2 py-1 text-2xs text-muted-foreground">
-            {steps.length} steps
-          </span>
+          {ready ? (
+            <>
+              <span className="rounded-full border border-border/60 bg-background px-2 py-1 text-2xs text-muted-foreground">
+                {turnCount} turn{turnCount === 1 ? '' : 's'}
+              </span>
+              <span className="rounded-full border border-border/60 bg-background px-2 py-1 text-2xs text-muted-foreground">
+                {toolCount} tool{toolCount === 1 ? '' : 's'}
+              </span>
+              <span className="rounded-full border border-border/60 bg-background px-2 py-1 text-2xs text-muted-foreground">
+                {steps.length} steps
+              </span>
+            </>
+          ) : (
+            <span role="status" className="px-2 py-1 text-2xs text-muted-foreground">Loading trajectory…</span>
+          )}
           {errorCount > 0 && (
             <span className="rounded-full border border-red-500/20 bg-red-500/10 px-2 py-1 text-2xs text-red-600 dark:text-red-400">
               {errorCount} issue{errorCount === 1 ? '' : 's'}
@@ -718,7 +724,7 @@ export function TrajectoryPanel({ onClose, sessionId, token }: TrajectoryPanelPr
                   <button
                     type="button"
                     className={cn(
-                      'group min-w-0 flex-1 rounded-xl border border-border/60 bg-card/80 p-3 text-left shadow-sm transition-all hover:border-border hover:bg-card hover:shadow-md',
+                      'group min-w-0 flex-1 rounded-xl border border-border/60 bg-card/80 p-3 text-left shadow-sm transition-[background-color,border-color,box-shadow] hover:border-border hover:bg-card hover:shadow-md',
                       isSelected && 'border-primary/30 bg-primary/[0.025] ring-1 ring-primary/15',
                     )}
                     aria-selected={isSelected}

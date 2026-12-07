@@ -1,19 +1,12 @@
 import { useEffect, useState } from 'react'
 import { apiFetch } from '@/lib/api-fetch'
-import { getApiUrl } from '@/lib/gateway-url'
+import { isGatewayScreenshotUrl } from '@/lib/chat-image-url'
 
 /** Fetch protected screenshots with the same credentials as other API calls.
  * External images stay direct URLs so gateway credentials never reach them.
  */
 export function useGatewayImage(source: string | null) {
-  let protectedImage = false
-  if (source) {
-    try {
-      const gateway = new URL(getApiUrl(), window.location.href)
-      const url = new URL(source, window.location.href)
-      protectedImage = url.origin === gateway.origin && url.pathname === '/api/browser/screenshot'
-    } catch { /* Not a gateway URL. */ }
-  }
+  const protectedImage = source !== null && isGatewayScreenshotUrl(source)
   const [image, setImage] = useState<{ source: string; src: string | null; failed: boolean } | null>(null)
 
   useEffect(() => {

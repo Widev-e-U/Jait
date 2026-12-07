@@ -9,10 +9,11 @@ interface ReasoningProps {
   content: string
   isStreaming: boolean
   duration?: number
+  sessionId?: string | null
   onOpenPath?: OnOpenPath
 }
 
-export function Reasoning({ content, isStreaming, duration, onOpenPath }: ReasoningProps) {
+export function Reasoning({ content, isStreaming, duration, onOpenPath, sessionId }: ReasoningProps) {
   const [open, setOpen] = useState(() => isStreaming && Boolean(content))
   const wasStreaming = useRef(false)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -93,7 +94,7 @@ export function Reasoning({ content, isStreaming, duration, onOpenPath }: Reason
               : 'border-border/60 bg-muted/30 text-muted-foreground',
           )}
         >
-          <AssistantMarkdown content={content} isStreaming={isStreaming} onOpenPath={onOpenPath} />
+          <AssistantMarkdown sessionId={sessionId} content={content} isStreaming={isStreaming} onOpenPath={onOpenPath} />
         </div>
       </CollapsibleContent>
     </Collapsible>

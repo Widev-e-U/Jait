@@ -11,7 +11,12 @@ import { uuidv7 } from "../db/uuidv7.js";
 import { AcpProvider, type AcpProviderConfig, type AcpMcpToolNameResolver } from "../providers/acp-provider.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { ClaudeRateLimitInfo, ProviderUsageService } from "./provider-usage.js";
-import { consumeCodexRateLimitResetCredit, fetchAntigravityUsage, fetchClaudeUsage, fetchCodexRateLimits, type CodexResetCreditOutcome } from "./provider-quota-fetchers.js";
+import {
+  claudeUsageRequestError, consumeCodexRateLimitResetCredit, fetchAntigravityUsage, fetchClaudeUsage,
+  fetchCodexRateLimits, isCodexRateLimitsResponse, normalizeCodexRateLimits, parseClaudeUsage,
+  type CodexResetCreditOutcome,
+} from "./provider-quota-fetchers.js";
+import { UsageRefreshCache } from "./usage-refresh-cache.js";
 
 export interface ProviderAccountRecord {
   id: string;
@@ -35,6 +40,7 @@ export interface ProviderAccountType {
 }
 
 export class ProviderAccountService {
+  private readonly usageRefreshCache = new UsageRefreshCache<void>();
   private definitions: Map<string, AcpProviderConfig>;
 
   constructor(
@@ -103,55 +109,55 @@ export class ProviderAccountService {
     return outcome;
   }
 
-  /** Refresh exact subscription quota for providers with a side-effect-free API. */
-  async refreshUsage(userId: string): Promise<Record<string, string>> {
-    if (!this.usageService) return {};
+  /** Refresh quota on the device that owns each account. */
+  async refreshUsage(userId: string, options: {
+    force?: boolean;
+    readRemoteUsage?: (account: ProviderAccountRecord) => Promise<unknown>;
+  } = {}): Promise<Record<string, string>> {
+    const usage = this.usageService;
+    if (!usage) return {};
     const errors: Record<string, string> = {};
-    const codexAccounts = this.list(userId).filter((account) => account.providerType === "codex");
-    await Promise.all(codexAccounts.map(async (account) => {
-      // Remote nodes record their own snapshots. Treating this as a refresh
-      // failure made every auto-refresh cycle "failed", so the gateway backed
-      // off up to 30 minutes and the modal kept showing stale percentages.
-      if (account.nodeId !== "gateway") return;
+    await Promise.all(this.list(userId).map(async (account) => {
+      const { id, providerType, nodeId } = account;
+      const remote = nodeId !== "gateway";
+      if (providerType !== "codex" && providerType !== "claude-code"
+        && (remote || (providerType !== "opencode" && providerType !== "antigravity-acp"))) return;
       try {
-        const response = await fetchCodexRateLimits(this.accountHome(account.id));
-        this.usageService?.recordCodexRateLimits(account.id, response);
+        await this.usageRefreshCache.run(id, async () => {
+          let response: unknown;
+          if (remote) {
+            if (!options.readRemoteUsage) throw new Error("This device is unavailable for usage refresh.");
+            response = await options.readRemoteUsage(account);
+          }
+          if (providerType === "codex") {
+            const limits = remote ? response : await fetchCodexRateLimits(this.accountHome(id));
+            if (!isCodexRateLimitsResponse(limits)) throw new Error("Codex returned an unexpected usage response.");
+            usage.recordCodexRateLimits(id, normalizeCodexRateLimits(limits));
+          } else if (providerType === "claude-code") {
+            if (remote && (!response || typeof response !== "object" || !("status" in response)
+              || typeof response.status !== "number")) throw new Error("Claude returned an unexpected usage response.");
+            const result = response as { status: number; retryAfter?: unknown; usage?: unknown } | undefined;
+            if (result && result.status !== 200) {
+              throw claudeUsageRequestError(result.status, typeof result.retryAfter === "string" ? result.retryAfter : null);
+            }
+            const windows = result ? parseClaudeUsage(result.usage) : await fetchClaudeUsage(join(this.accountHome(id), ".claude"));
+            for (const window of windows) {
+              usage.recordClaudeRateLimit(id, providerType, {
+                status: window.utilization >= 1 ? "rejected" : "allowed",
+                rateLimitType: window.type,
+                utilization: window.utilization,
+                ...(window.resetsAt != null ? { resetsAt: window.resetsAt } : {}),
+              });
+            }
+          } else if (providerType === "opencode") {
+            const key = readOpenCodeGoCredential({ HOME: this.accountHome(id) });
+            if (key) usage.recordOpenCodeGoUsage(id, await fetchOpenCodeGoUsage(key));
+          } else {
+            usage.recordAntigravityUsage(id, await fetchAntigravityUsage(this.accountHome(id)));
+          }
+        }, { force: options.force });
       } catch (error) {
-        errors[account.id] = error instanceof Error ? error.message : "Codex usage refresh failed";
-      }
-    }));
-    await Promise.all(this.list(userId).filter(account => account.providerType === "claude-code").map(async account => {
-      // Remote nodes record their own snapshots from live rate-limit events.
-      if (account.nodeId !== "gateway") return;
-      try {
-        for (const window of await fetchClaudeUsage(join(this.accountHome(account.id), ".claude"))) {
-          this.usageService?.recordClaudeRateLimit(account.id, account.providerType, {
-            status: window.utilization >= 1 ? "rejected" : "allowed",
-            rateLimitType: window.type,
-            utilization: window.utilization,
-            ...(window.resetsAt != null ? { resetsAt: window.resetsAt } : {}),
-          });
-        }
-      } catch (error) {
-        errors[account.id] = error instanceof Error ? error.message : "Claude usage refresh failed";
-      }
-    }));
-    await Promise.all(this.list(userId).filter(account => account.providerType === "opencode").map(async account => {
-      if (account.nodeId !== "gateway") return;
-      try {
-        const key = readOpenCodeGoCredential({ HOME: this.accountHome(account.id) });
-        if (key) this.usageService?.recordOpenCodeGoUsage(account.id, await fetchOpenCodeGoUsage(key));
-      } catch (error) {
-        errors[account.id] = error instanceof Error ? error.message : "OpenCode Go usage refresh failed";
-      }
-    }));
-    await Promise.all(this.list(userId).filter(account => account.providerType === "antigravity-acp").map(async account => {
-      if (account.nodeId !== "gateway") return;
-      try {
-        const response = await fetchAntigravityUsage(this.accountHome(account.id));
-        this.usageService?.recordAntigravityUsage(account.id, response);
-      } catch (error) {
-        errors[account.id] = error instanceof Error ? error.message : "Antigravity usage refresh failed";
+        errors[id] = error instanceof Error ? error.message : `${providerType} usage refresh failed`;
       }
     }));
     return errors;
@@ -208,7 +214,7 @@ export class ProviderAccountService {
     const updated = { ...account, label: normalizedLabel, updatedAt };
     const provider = this.registry.getForUser(id, userId);
     const definition = this.definitions.get(account.providerType);
-    if (provider && definition) provider.info.name = `${definition.name} — ${normalizedLabel}`;
+    if (provider && definition) provider.info.name = `${definition.name}: ${normalizedLabel}`;
     return updated;
   }
 
@@ -247,7 +253,7 @@ export class ProviderAccountService {
         providerType: account.providerType,
         ownerUserId: account.userId,
         executionNodeId: account.nodeId,
-        name: `${definition.name} — ${account.label}`,
+        name: `${definition.name}: ${account.label}`,
         auth: false,
       }, this.resolveMcpToolName);
       this.trackUsage(provider, account);
@@ -278,7 +284,7 @@ export class ProviderAccountService {
       id: account.id,
       providerType: account.providerType,
       ownerUserId: account.userId,
-      name: `${definition.name} — ${account.label}`,
+      name: `${definition.name}: ${account.label}`,
       env,
     }, this.resolveMcpToolName);
     this.trackUsage(provider, account);

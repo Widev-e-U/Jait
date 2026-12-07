@@ -390,7 +390,7 @@
         "extensionsQ": "Filter extensions; use tab=extensions.",
         "skillsQ": "Filter installed skills; use tab=skills&skillsTab=installed.",
         "marketplaceQ": "Search ClawHub; use tab=skills&skillsTab=marketplace.",
-        "skillsTab": "Skills subtab: installed or marketplace."
+        "skillsTab": "Skills subtab: installed, marketplace, or proposals."
       },
       "title": "Settings",
       "path": "/settings",

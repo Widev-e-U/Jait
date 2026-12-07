@@ -18,6 +18,13 @@ describe("summarizeProviderUsage", () => {
       models: [],
       activityCost: null,
     };
+    const weeklyQuota = {
+      ...codexQuota,
+      rateLimitType: "seven_day",
+      planType: "prolite",
+      windowDurationMins: 10_080,
+      updatedAt: "2026-09-09T12:15:00.000Z",
+    };
     const ollamaQuota = {
       ...codexQuota,
       accountId: "jait-backend:ollama",
@@ -38,7 +45,7 @@ describe("summarizeProviderUsage", () => {
           id: "claude-1",
           providerType: "claude-code",
           label: "Work",
-          nodeId: "desktop",
+          nodeId: "laptop",
         },
         {
           id: "antigravity-1",
@@ -47,8 +54,9 @@ describe("summarizeProviderUsage", () => {
           nodeId: "gateway",
         },
       ],
-      [codexQuota, ollamaQuota],
+      [codexQuota, weeklyQuota, ollamaQuota],
       {
+        nodeNames: new Map([["laptop", "Windows PC"]]),
         quotaErrors: { "claude-1": "No live snapshot" },
         jaitBackendProfiles: [{
           id: "jait-backend:ollama",
@@ -66,13 +74,18 @@ describe("summarizeProviderUsage", () => {
         providerLabel: "Codex",
         profileLabel: "Personal",
         locationLabel: "Gateway profile",
-        quotas: [codexQuota],
+        nodeId: "gateway",
+        nodeName: "Gateway",
+        planType: "prolite",
+        quotas: [weeklyQuota],
       }),
       expect.objectContaining({
         id: "claude-1",
         providerLabel: "Claude Code",
         profileLabel: "Work",
         locationLabel: "Remote profile",
+        nodeId: "laptop",
+        nodeName: "Windows PC",
         quotas: [],
         error: "No live snapshot",
       }),
@@ -88,6 +101,7 @@ describe("summarizeProviderUsage", () => {
         providerLabel: "Ollama",
         profileLabel: "Local Ollama",
         locationLabel: "Jait backend",
+        nodeId: "gateway",
         quotas: [ollamaQuota],
       }),
     ]);

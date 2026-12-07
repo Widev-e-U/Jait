@@ -75,7 +75,7 @@ describe('ManagerMode', () => {
     }
   })
 
-  it('keeps the sidebar on Agents', () => {
+  it('renders the Agents content without Team Chats', () => {
     const markup = renderWithAuth(
       <ManagerMode currentPage="agents" onPageChange={() => {}} isMobile={false} account={account}>
         <div>Agents page</div>
@@ -85,6 +85,6 @@ describe('ManagerMode', () => {
     expect(markup).toContain('aria-label="Workspace sidebar"')
     expect(markup).toContain('>Agents</span>')
     expect(markup).toContain('Agents page')
-    expect(markup).toContain('aria-label="Team Chats"')
+    expect(markup).not.toContain('aria-label="Team chats panel"')
   })
 })

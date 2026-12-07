@@ -80,6 +80,76 @@ test('Messenger opens at the bottom and animates only live messages', async ({ p
   expect(await animations()).not.toContain('Reduced motion message')
 })
 
+test('Messenger keeps held-key edits local and restores drafts', async ({ page }) => {
+  const roomId = '!room:test'
+  const rooms = [{ id: roomId, name: 'Bob' }, { id: '!other:test', name: 'Riley' }].map(room => ({
+    ...room, membership: 'join', unread: 0, service: 'WhatsApp', network: '', timestamp: Date.now(), preview: '',
+  }))
+  const sends: string[] = []
+  await page.route('**/api/messenger**', route => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/command')) {
+      const command = route.request().postDataJSON()
+      if (command.action === 'send') {
+        sends.push(command.text)
+        return route.fulfill({ status: 502, json: { error: 'Test send failed' } })
+      }
+      return route.fulfill({ json: { ok: true } })
+    }
+    return route.fulfill({ json: { snapshot: {
+      status: 'ready', error: null, notifications: false, assistantAccess: false,
+      session: { homeserver: 'https://matrix.test', userId: '@alice:test', deviceId: 'A' },
+      rooms, selectedRoomId: url.searchParams.get('roomId'), messages: [], typing: [],
+    } } })
+  })
+  await page.goto('/src/e2e-fixtures/messenger-gateway.html?roomId=%21room%3Atest')
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  await expect(composer).toBeEditable()
+  await composer.fill('Draft message')
+  await composer.press('End')
+  await composer.evaluate(editor => {
+    const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent')!
+    let reads = 0
+    Object.defineProperty(Node.prototype, 'textContent', {
+      ...descriptor,
+      get(this: Node) {
+        if (this.parentNode === editor && this.nodeType === Node.TEXT_NODE) reads++
+        return descriptor.get!.call(this)
+      },
+    })
+    editor.addEventListener('keyup', () => {
+      Object.defineProperty(Node.prototype, 'textContent', descriptor)
+      editor.setAttribute('data-test-text-reads', String(reads))
+    }, { once: true })
+  })
+
+  const repeats = 30
+  for (let index = 0; index < repeats; index++) await page.keyboard.down('a')
+  await page.keyboard.up('a')
+  const draft = `Draft message${'a'.repeat(repeats)}`
+  await expect(composer).toHaveText(draft)
+  // Each key needs at most one read for plain text and one for the ordered segments.
+  const reads = Number(await composer.getAttribute('data-test-text-reads'))
+  expect(reads).toBeGreaterThan(0)
+  expect(reads).toBeLessThanOrEqual(repeats * 2)
+  await expect(composer).toBeFocused()
+  expect(sends).toEqual([])
+  if (test.info().project.name === 'chromium') {
+    await page.screenshot({ path: resolve(shotsDir, 'messenger-composer-key-repeat.png') })
+  }
+
+  const back = page.getByRole('button', { name: 'Back to conversations' })
+  if (await back.isVisible()) await back.click()
+  await page.getByRole('group', { name: 'Conversation Riley' }).getByRole('button', { name: 'Riley WhatsApp' }).click()
+  await expect(composer).toBeEmpty()
+  if (await back.isVisible()) await back.click()
+  await page.getByRole('group', { name: 'Conversation Bob' }).getByRole('button', { name: 'Bob WhatsApp' }).click()
+  await expect(composer).toHaveText(draft)
+  await page.getByRole('button', { name: 'Send message', exact: true }).click()
+  await expect.poll(() => sends).toEqual([draft])
+  await expect(composer).toHaveText(draft)
+})
+
 test('Messenger groups consecutive messages and keeps their actions accessible', async ({ page, hasTouch }) => {
   const roomId = '!room:test'
   const timestamp = new Date(2026, 10, 27, 10, 30).getTime()
@@ -157,4 +227,69 @@ test('Messenger groups consecutive messages and keeps their actions accessible',
   await page.keyboard.press('Enter')
   await expect(page.getByRole('menuitem', { name: 'Forward' })).toBeVisible()
   await page.keyboard.press('Escape')
+})
+
+test('Messenger composer switches emoji artwork with the conversation service', async ({ page }) => {
+  const rooms = [
+    { id: '!teams:test', name: 'Design', service: 'Teams' },
+    { id: '!whatsapp:test', name: 'Weekend', service: 'WhatsApp' },
+    { id: '!discord:test', name: 'Game night', service: 'Discord' },
+    { id: '!telegram:test', name: 'Travel', service: 'Telegram' },
+  ].map(room => ({ ...room, membership: 'join', unread: 0, network: '', timestamp: Date.now(), preview: '' }))
+  await page.route('**/api/messenger**', route => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/command')) return route.fulfill({ json: { ok: true } })
+    return route.fulfill({ json: { snapshot: {
+      status: 'ready', error: null, notifications: false, assistantAccess: false,
+      session: { homeserver: 'https://matrix.test', userId: '@alice:test', deviceId: 'A' },
+      rooms, selectedRoomId: url.searchParams.get('roomId'), messages: [], typing: [],
+    } } })
+  })
+  const openPicker = page.getByRole('button', { name: 'Emoji', exact: true })
+  const quickThumb = page.getByRole('button', { name: 'Insert 👍', exact: true })
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  await page.goto('/src/e2e-fixtures/messenger-gateway.html?roomId=%21teams%3Atest')
+  await openPicker.click()
+  await expect(quickThumb.locator('span')).toHaveCSS('font-family', /Jait Fluent Emoji/)
+  const search = page.getByRole('textbox', { name: 'Search emoji' })
+  await search.fill('grinning face')
+  const grinning = page.getByRole('button', { name: 'grinsendes Gesicht', exact: true })
+  await expect(grinning.locator('span')).toHaveCSS('font-family', /Jait Fluent Emoji/)
+  if (await page.evaluate(() => CSS.supports('font-tech(color-COLRv1)'))) {
+    const loaded = await page.evaluate(async () => (await document.fonts.load('20px "Jait Fluent Emoji"', '😀')).length)
+    expect(loaded).toBeGreaterThan(0)
+  }
+  await search.clear()
+  if (test.info().project.name === 'chromium') {
+    await page.screenshot({ path: resolve(shotsDir, 'messenger-teams-emoji-picker.png') })
+  }
+  await quickThumb.click()
+  await expect(composer).toHaveText('👍')
+
+  const back = page.getByRole('button', { name: 'Back to conversations' })
+  const services = [
+    { name: 'Weekend', service: 'WhatsApp', family: 'Local WhatsApp Emoji' },
+    { name: 'Game night', service: 'Discord', family: 'Jait Twemoji' },
+    { name: 'Travel', service: 'Telegram', family: 'Apple Color Emoji.*Jait Twemoji' },
+  ]
+  for (const { name, service, family } of services) {
+    if (await back.isVisible()) await back.click()
+    await page.getByRole('group', { name: `Conversation ${name}` })
+      .getByRole('button', { name: `${name} ${service}` }).click()
+    await openPicker.click()
+    await expect(quickThumb.locator('span')).toHaveCSS('font-family', new RegExp(family))
+    await search.fill('grinning face')
+    await expect(grinning.locator('span')).toHaveCSS('font-family', new RegExp(family))
+    if (service === 'Discord' && await page.evaluate(() => CSS.supports('font-tech(color-COLRv1)'))) {
+      const loaded = await page.evaluate(async () => (await document.fonts.load('20px "Jait Twemoji"', '😀')).length)
+      expect(loaded).toBeGreaterThan(0)
+    }
+    await search.clear()
+    if (service !== 'WhatsApp' && test.info().project.name === 'chromium') {
+      await expect(grinning).toBeVisible()
+      await page.screenshot({ path: resolve(shotsDir, `messenger-${service.toLowerCase()}-emoji-picker.png`) })
+    }
+    await quickThumb.click()
+    await expect(composer).toHaveText('👍')
+  }
 })

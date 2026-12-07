@@ -9,6 +9,8 @@ export interface UsageProfile {
   providerLabel: string;
   profileLabel: string;
   locationLabel: string;
+  nodeId: string;
+  nodeName: string;
   /** Signed-in account behind the profile (e.g. an Ollama Cloud email), when known. */
   accountLabel?: string | null;
   /** Subscription plan reported by the provider, when known. */
@@ -42,11 +44,21 @@ export function summarizeProviderUsage(
       planType?: string | null;
     }>;
     quotaErrors?: Record<string, string>;
+    nodeNames?: ReadonlyMap<string, string>;
   } = {},
 ): UsageSummaryPayload {
   const quotaErrors = options.quotaErrors ?? {};
   const profiles: UsageProfile[] = accounts.map((account) => {
-    const accountQuotas = quotas.filter((quota) => quota.accountId === account.id);
+    let accountQuotas = quotas.filter((quota) => quota.accountId === account.id);
+    // Older databases may still contain windows from multiple Codex plans.
+    // Use the newest reported plan until a successful live read replaces the set.
+    const planType = account.providerType === "codex"
+      ? accountQuotas.reduce<ProviderUsageSnapshot | undefined>((latest, quota) =>
+        quota.planType && (!latest || quota.updatedAt > latest.updatedAt) ? quota : latest, undefined)?.planType ?? null
+      : accountQuotas.find((quota) => quota.planType)?.planType ?? null;
+    if (account.providerType === "codex" && planType) {
+      accountQuotas = accountQuotas.filter((quota) => !quota.planType || quota.planType === planType);
+    }
     return {
       id: account.id,
       providerType: account.providerType,
@@ -61,9 +73,9 @@ export function summarizeProviderUsage(
               : account.providerType,
       profileLabel: account.label,
       locationLabel: account.nodeId === "gateway" ? "Gateway profile" : "Remote profile",
-      // The plan (e.g. Codex "plus") is only known from the rate-limit payload,
-      // so surface it on the profile for the modal's badge.
-      planType: accountQuotas.find((quota) => quota.planType)?.planType ?? null,
+      nodeId: account.nodeId,
+      nodeName: account.nodeId === "gateway" ? "Gateway" : options.nodeNames?.get(account.nodeId) ?? account.nodeId,
+      planType,
       quotas: accountQuotas,
       error: quotaErrors[account.id] ?? null,
     };
@@ -76,6 +88,8 @@ export function summarizeProviderUsage(
       providerLabel: backend.providerLabel,
       profileLabel: backend.profileLabel,
       locationLabel: "Jait backend",
+      nodeId: "gateway",
+      nodeName: "Gateway",
       accountLabel: backend.accountLabel ?? null,
       planType: backend.planType ?? null,
       quotas: quotas.filter((quota) => quota.accountId === backend.quotaAccountId),

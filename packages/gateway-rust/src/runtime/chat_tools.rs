@@ -18,6 +18,7 @@ use crate::{
         consent_manager::ConsentManager,
         contracts::Risk,
         path_guard::PathGuard,
+        project_tool_batch,
         tool_permissions::{ConsentLevel, ToolPermission},
     },
     tools::{
@@ -27,6 +28,7 @@ use crate::{
             FileTool, create_file_list_tool, create_file_patch_tool, create_file_read_tool,
             create_file_write_tool, metadata,
         },
+        project_skill_proposals,
         registry::{ExecutePort, RegistryContext, RegistryResult, ToolRegistry},
         registry_authority::RegistryAuthority,
         registry_owner::{RegistryOwner, consent_delegate},
@@ -290,7 +292,15 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
     let patch = metadata("patch")
         .ok_or("file.patch definition missing")?
         .clone();
-    Ok(vec![read, write, terminal, list, patch])
+    Ok(vec![
+        read,
+        write,
+        terminal,
+        list,
+        patch,
+        project_tool_batch::definition(),
+        project_skill_proposals::definition(),
+    ])
 }
 
 /// Recheck session and project authority after consent, immediately before dispatch.
@@ -374,6 +384,7 @@ pub fn project_tools_with_policy(
         questions,
         disabled_tools,
         None,
+        None,
     )
 }
 
@@ -385,6 +396,7 @@ pub(crate) fn project_tools_with_terminals(
     questions: Option<crate::services::input_requests::UserQuestionService>,
     disabled_tools: HashSet<String>,
     terminals: Option<super::chat_terminal::ChatTerminals>,
+    proposal_db: Option<crate::db::worker::DatabaseWorker>,
 ) -> Result<(Vec<TurnTool>, Arc<ConsentAwareExecutor>), String> {
     let read_definition = metadata("read")
         .ok_or("file.read definition missing")?
@@ -409,6 +421,7 @@ pub(crate) fn project_tools_with_terminals(
         turn_tool(&terminal_definition, "terminal.run"),
         turn_tool(&list_definition, "file.list"),
         turn_tool(&patch_definition, "file.patch"),
+        turn_tool(&project_tool_batch::definition(), project_tool_batch::NAME),
     ];
     let question_context = crate::tools::user_ask::AskContext {
         session_id: session_id.to_owned(),
@@ -417,6 +430,12 @@ pub(crate) fn project_tools_with_terminals(
     };
     if questions.is_some() {
         turn_tools.push(turn_tool(crate::tools::user_ask::metadata(), "user.ask"));
+    }
+    let proposal_definition = proposal_db
+        .as_ref()
+        .map(|_| project_skill_proposals::definition());
+    if let Some(definition) = &proposal_definition {
+        turn_tools.push(turn_tool(definition, project_skill_proposals::NAME));
     }
     turn_tools
         .retain(|tool| !crate::tools::tool_names::is_tool_disabled(&tool.name, &disabled_tools));
@@ -471,6 +490,30 @@ pub(crate) fn project_tools_with_terminals(
                         })
                     }),
                 );
+                if let (Some(db), Some(definition)) = (proposal_db, proposal_definition) {
+                    registry.register(
+                        definition,
+                        Rc::new(move |_definition, input, ctx| {
+                            let db = db.clone();
+                            let execution = ctx.capabilities.execution();
+                            let owner = execution.user_id.clone();
+                            let session = execution.session_id.clone();
+                            let input = input.value();
+                            Box::pin(async move {
+                                let result =
+                                    project_skill_proposals::execute(db, owner, session, input)
+                                        .await;
+                                Ok(RegistryResult {
+                                    ok: json!(result["ok"].as_bool().unwrap_or(false)),
+                                    message: Utf16Text::from(
+                                        result["message"].as_str().unwrap_or_default().to_owned(),
+                                    ),
+                                    data: result.get("data").cloned(),
+                                })
+                            })
+                        }),
+                    );
+                }
                 if let Some(questions) = questions {
                     registry.register(
                         crate::tools::user_ask::metadata().clone(),
@@ -530,6 +573,18 @@ pub(crate) fn project_tools_with_terminals(
             user_id: user_id.into(),
             session_id: session_id.into(),
             permissions: HashMap::from([
+                permission(
+                    project_tool_batch::NAME,
+                    ConsentLevel::None,
+                    Risk::Medium,
+                    "Execute a declared batch with each step checked independently",
+                ),
+                permission(
+                    project_skill_proposals::NAME,
+                    ConsentLevel::None,
+                    Risk::Low,
+                    "Read an existing project skill or stage a change for owner review",
+                ),
                 permission(
                     "user.ask",
                     ConsentLevel::None,
@@ -793,6 +848,62 @@ mod path_policy_tests {
             "/srv/other/x",
         ] {
             assert!(relative(&root, refused).is_err(), "{refused}");
+        }
+    }
+
+    #[tokio::test]
+    async fn file_batch_stops_after_denial_or_cancellation() {
+        use std::time::Duration;
+
+        for cancel in [false, true] {
+            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../.jait/artifacts/chat-file-policy-tests")
+                .join(uuid::Uuid::new_v4().to_string());
+            std::fs::create_dir_all(&root).unwrap();
+            let consent = ConsentManager::default();
+            let (_, executor) = project_tools("owner", "session", consent.clone()).unwrap();
+            let context = execution_context(root.clone());
+            let cancellation = context.cancellation.clone();
+            let task =
+                tokio::spawn(async move {
+                    executor.execute(
+                    project_tool_batch::NAME,
+                    &json!({"steps":[
+                        {"tool":"file.write","input":{"path":"first.md","content":"first"}},
+                        {"tool":"file.write","input":{"path":"second.md","content":"second"}}
+                    ]}),
+                    &context,
+                    ExecuteOptions::default(),
+                ).await.unwrap()
+                });
+            let request = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if let Some(request) = consent.list_pending(Some("session")).first() {
+                        break request.snapshot();
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(request.tool_name, "file.write");
+            if cancel {
+                cancellation.cancel();
+            } else {
+                assert!(consent.reject(&request.id, None, None).unwrap());
+            }
+            let result = tokio::time::timeout(Duration::from_secs(5), task)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!result.ok);
+            let data = result.data.unwrap();
+            assert_eq!(data["totalSteps"], 2);
+            assert_eq!(data["results"].as_array().unwrap().len(), 1);
+            assert!(!root.join("first.md").exists());
+            assert!(!root.join("second.md").exists());
+            assert_eq!(consent.pending_count(), 0);
+            std::fs::remove_dir_all(&root).unwrap();
         }
     }
 

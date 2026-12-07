@@ -208,7 +208,7 @@ test('provider icons open settings while provider chips filter conversations', a
   await settings.getByRole('button', { name: /WhatsApp:/ }).click()
   await expect(page.getByRole('group', { name: 'Conversation Alice' })).toBeVisible()
   await expect(page.getByRole('group', { name: 'Conversation Bob' })).toBeVisible()
-  await expect(page.getByText('My status', { exact: true })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'My status', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await filters.getByRole('button', { name: 'Teams', exact: true }).click()
   await expect(page.getByRole('group', { name: 'Conversation Alice' })).toHaveCount(0)

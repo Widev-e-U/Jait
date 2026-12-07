@@ -1664,7 +1664,7 @@ const providerAccountsCard = (
         <div className="mx-auto w-full max-w-5xl px-4 pt-4 pb-2 sm:px-6 sm:pt-6">
           <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
             <div>
-              <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+              <h1 className="page-title">Settings</h1>
               <p className="mt-1 text-sm text-muted-foreground">
                 Signed in as <span className="font-medium text-foreground">{username}</span>
               </p>

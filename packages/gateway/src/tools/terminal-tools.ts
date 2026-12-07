@@ -1790,22 +1790,14 @@ export function createTerminalRunTool(
           };
         }
 
+        const ok = !result.timedOut && result.exitCode === 0 && !result.interactionRequired;
         // Preserve foreground results in the same session-scoped history as yielded commands.
         backgroundCommandMonitor.recordCompletedExecution(context.sessionId, {
           terminalId, executionId: context.actionId,
-          status: result.timedOut ? "timed_out" : result.exitCode === 0 && !result.interactionRequired ? "completed" : "failed",
+          status: result.timedOut ? "timed_out" : ok ? "completed" : "failed",
           exitCode: result.exitCode, output: result.output.slice(-16_000), durationMs: Date.now() - startedAt,
         });
 
-        // 3. Build response
-        // Mark as failed if exit code != 0 or timed out.
-        // Also detect likely-failed commands that exit 0 but have short output
-        // dominated by failure indicators (e.g. "failed to connect to X").
-        const exitOk = !result.timedOut && result.exitCode === 0;
-        const outputLooksLikeFail = exitOk
-          && result.output.length < 500
-          && /^[^\n]*\b(fail(ed)?|error:|fatal:|cannot|connection refused)\b/im.test(result.output);
-        const ok = exitOk && !outputLooksLikeFail;
         let pagerDetected = result.timedOut && detectPagerPrompt(result.output);
         if (!pagerDetected && result.pagerEscaped) pagerDetected = true;
         const needsInteraction = Boolean(result.interactionRequired)

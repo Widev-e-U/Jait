@@ -1,6 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowRight, Check, ChevronDown, Infinity as InfinityIcon, Pause, Play } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowRight, Check, ChevronDown, Infinity as InfinityIcon, Pause, Play } from 'lucide-react'
 import type { ChatLoop } from '@jait/shared'
+import { getChatTranscriptColumnLeft } from './floating-indicator-layout'
 import { Button } from '@/components/ui/button'
 import { getApiUrl } from '@/lib/gateway-url'
 
@@ -17,7 +18,7 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false }: {
   const contentId = useId()
   const milestoneDetailId = `${contentId}-milestone`
   const storageKey = `jait.chat.goal-collapsed.${sessionId}`
-  // Mobile starts with the milestone strip. Desktop restores its saved state.
+  // Mobile starts with the milestone details collapsed. Desktop restores its saved state.
   const [collapsed, setCollapsed] = useState(() => {
     if (mobile) return true
     try { return localStorage.getItem(storageKey) === 'true' }
@@ -59,7 +60,9 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false }: {
   const cardRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const milestoneViewportRef = useRef<HTMLDivElement>(null)
+  const milestoneDetailRef = useRef<HTMLDivElement>(null)
   const milestones = loop.milestones ?? loop.criteria
+  const MilestoneArrow = mobile ? ArrowRight : ArrowDown
   const completedMilestones = completed ? milestones.length : loop.completedMilestones ?? 0
   const focusedMilestone = Math.min(completedMilestones, milestones.length - 1)
   const [selection, setSelection] = useState<{ loopId: string; completedMilestones: number; index: number }>()
@@ -67,7 +70,6 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false }: {
     && selection.index < milestones.length ? selection.index : focusedMilestone
   const selectMilestone = (index: number) => {
     setSelection({ loopId: loop.id, completedMilestones, index })
-    if (cardRef.current) cardRef.current.scrollTop = 0
     if (collapsed) toggleCollapsed()
   }
   const [height, setHeight] = useState<number>()
@@ -86,45 +88,66 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false }: {
   useIsomorphicLayoutEffect(() => {
     const viewport = milestoneViewportRef.current
     const selected = viewport?.querySelector<HTMLElement>('[data-scroll-target]')
-    if (viewport && selected) viewport.scrollLeft = selected.offsetLeft + (selected.offsetWidth - viewport.clientWidth) / 2
-  }, [collapsed, loop.id, completedMilestones, selectedIndex])
+    if (!viewport || !selected) return
+    if (mobile) {
+      const viewportBounds = viewport.getBoundingClientRect()
+      const selectedBounds = selected.getBoundingClientRect()
+      if (selectedBounds.left < viewportBounds.left) viewport.scrollLeft += selectedBounds.left - viewportBounds.left
+      else if (selectedBounds.right > viewportBounds.right) viewport.scrollLeft += selectedBounds.right - viewportBounds.right
+      return
+    }
+    const top = selected.offsetTop
+    const bottom = top + selected.offsetHeight
+    if (top < viewport.scrollTop) viewport.scrollTop = top
+    else if (bottom > viewport.scrollTop + viewport.clientHeight) viewport.scrollTop = bottom - viewport.clientHeight
+  }, [loop.id, completedMilestones, selectedIndex, mobile])
 
-  // Keep the strip and toggle in reach when the expanded details scroll.
+  useIsomorphicLayoutEffect(() => {
+    const card = cardRef.current
+    const detail = milestoneDetailRef.current
+    if (!card || !detail || collapsed || selection?.index !== selectedIndex || selection.completedMilestones !== completedMilestones) return
+    const cardBounds = card.getBoundingClientRect()
+    const detailBounds = detail.getBoundingClientRect()
+    if (detailBounds.top < cardBounds.top) card.scrollTop += detailBounds.top - cardBounds.top - 8
+    else if (detailBounds.bottom > cardBounds.bottom) card.scrollTop += detailBounds.bottom - cardBounds.bottom + 8
+  }, [collapsed, selection, selectedIndex, completedMilestones])
+
   return (
     <div ref={cardRef} role="region" aria-label="Chat loop goal" data-testid="loop-goal-card"
-      className={`pointer-events-auto relative min-h-0 w-full ${collapsed && milestones.length === 1 ? 'max-w-56' : 'max-w-[30rem]'} overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border bg-card/95 text-xs shadow-sm backdrop-blur-sm ${GOAL_TRANSITION} transition-[height]`}
+      className={`pointer-events-auto relative min-h-0 w-full overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border bg-card/95 text-xs shadow-sm backdrop-blur-sm ${GOAL_TRANSITION} transition-[height]`}
       style={{ height }}>
       <div ref={contentRef}>
-        <div className="sticky top-0 z-10 bg-card/95 p-2 backdrop-blur-sm">
-          <div className="flex items-center gap-2">
-            <div ref={milestoneViewportRef} role="region" aria-label="Goal milestones" tabIndex={0}
-              className="relative min-w-0 flex-1 overflow-x-auto overflow-y-hidden overscroll-x-contain rounded-md focus-visible:outline-2 focus-visible:outline-ring">
-              <ol role="list" className="flex w-max min-w-full">
-                {milestones.map((milestone, index) => {
-                  const done = index < completedMilestones
-                  const current = index === completedMilestones
-                  const selected = index === selectedIndex
-                  return <li key={index} aria-current={current ? 'step' : undefined} className="flex shrink-0 items-center">
-                    {index > 0 && <ArrowRight aria-hidden="true" className="mx-1.5 size-3.5 shrink-0 text-muted-foreground" />}
-                    <button type="button" data-scroll-target={selected ? '' : undefined} onClick={() => selectMilestone(index)}
-                      aria-controls={milestoneDetailId} aria-pressed={!collapsed && selected}
-                      className={`flex h-11 w-36 items-center gap-1.5 rounded-md border px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${selected ? 'border-primary/50 bg-primary/10 text-foreground' : done ? 'border-border bg-muted/35 text-foreground' : 'border-border text-muted-foreground'} ${current ? 'font-medium' : ''}`}>
-                      <span aria-hidden="true" className={`flex size-[1.125rem] shrink-0 items-center justify-center rounded-full text-[0.625rem] font-semibold ${current ? 'bg-primary text-primary-foreground' : done ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' : 'bg-muted'}`}>
-                        {done ? <Check className="size-3" /> : index + 1}
-                      </span>
-                      <span className="line-clamp-2 min-w-0 leading-tight [overflow-wrap:anywhere]">
-                        {milestone}{done && <span className="sr-only"> (completed)</span>}
-                      </span>
-                    </button>
-                  </li>
-                })}
-              </ol>
-            </div>
+        <div className="p-2">
+          <div className="flex items-center justify-between gap-2 pl-1">
+            <span className="font-medium">Milestones</span>
             <button type="button" onClick={toggleCollapsed} aria-expanded={!collapsed} aria-controls={contentId} aria-label={collapsed ? 'Expand goal card' : 'Collapse goal card'}
               className="flex min-h-8 shrink-0 items-center gap-1 rounded-md px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              <span aria-hidden="true" className="tabular-nums">{completedMilestones}/{milestones.length}</span>
+              <span aria-live="polite" className="tabular-nums">{completedMilestones}/{milestones.length}</span>
               <ChevronDown aria-hidden="true" className={`size-3.5 transition-transform motion-reduce:transition-none ${collapsed ? '' : 'rotate-180'}`} />
             </button>
+          </div>
+          <div ref={milestoneViewportRef} role="region" aria-label="Goal milestones" tabIndex={0}
+            className={`relative mt-1 overscroll-contain rounded-md focus-visible:outline-2 focus-visible:outline-ring ${mobile ? 'overflow-x-auto overflow-y-hidden' : 'max-h-44 overflow-x-hidden overflow-y-auto'}`}>
+            <ol role="list" className={`flex ${mobile ? 'w-max min-w-full' : 'flex-col'}`}>
+              {milestones.map((milestone, index) => {
+                const done = index < completedMilestones
+                const current = index === completedMilestones
+                const selected = index === selectedIndex
+                return <li key={index} aria-current={current ? 'step' : undefined} className={mobile ? 'flex grow' : undefined}>
+                  {index > 0 && <MilestoneArrow aria-hidden="true" className={`size-3 text-muted-foreground ${mobile ? 'shrink-0 self-center rtl:rotate-180' : 'ml-3'}`} />}
+                  <button type="button" data-scroll-target={selected ? '' : undefined} onClick={() => selectMilestone(index)}
+                    aria-controls={milestoneDetailId} aria-pressed={!collapsed && selected}
+                    className={`flex min-h-8 items-center rounded-md border py-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${mobile ? 'w-[4.75rem] grow flex-col gap-1 px-0.5 text-center' : 'w-full gap-1.5 px-2 text-left'} ${selected ? 'border-primary/50 bg-primary/10 text-foreground' : done ? 'border-border bg-muted/35 text-foreground' : 'border-border text-muted-foreground'} ${current ? 'font-medium' : ''}`}>
+                    <span aria-hidden="true" className={`flex size-[1.125rem] shrink-0 items-center justify-center rounded-full text-[0.625rem] font-semibold ${current ? 'bg-primary text-primary-foreground' : done ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' : 'bg-muted'}`}>
+                      {done ? <Check className="size-3" /> : index + 1}
+                    </span>
+                    <span className={`min-w-0 leading-tight [overflow-wrap:anywhere] ${mobile ? 'line-clamp-3' : ''}`}>
+                      {milestone}{done && <span className="sr-only"> (completed)</span>}
+                    </span>
+                  </button>
+                </li>
+              })}
+            </ol>
           </div>
           <div className={collapsed && (running || completed) ? 'sr-only' : 'mt-1.5 flex items-center gap-2 px-1 text-muted-foreground'}>
             <span className={`flex shrink-0 items-center gap-1 capitalize ${failed ? 'text-destructive' : ''}`} role="status">
@@ -137,7 +160,7 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false }: {
         <div className="relative">
           <div id={contentId} hidden={collapsed && !closing} inert={collapsed} aria-hidden={collapsed || undefined}
             className={`px-3 pb-3 ${GOAL_TRANSITION} transition-opacity ${collapsed ? 'pointer-events-none absolute inset-x-0 top-0 opacity-0' : 'opacity-100'}`}>
-            {selectedIndex >= 0 && <div id={milestoneDetailId} aria-live="polite" className="mb-2 rounded-md bg-muted/50 px-2.5 py-2 leading-relaxed">
+            {selectedIndex >= 0 && <div ref={milestoneDetailRef} id={milestoneDetailId} aria-live="polite" className="mb-2 rounded-md bg-muted/50 px-2.5 py-2 leading-relaxed">
               <div className="text-muted-foreground">Milestone {selectedIndex + 1} of {milestones.length}</div>
               <p className="mt-0.5 [overflow-wrap:anywhere]">{milestones[selectedIndex]}</p>
             </div>}
@@ -164,6 +187,25 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false }: {
       </div>
     </div>
   )
+}
+
+export function ChatLoopGoalPlacement({ children, mobile, panelWidth, top, headerHeight, composerHeight }: {
+  children: ReactNode
+  mobile: boolean
+  panelWidth: number
+  top: number
+  headerHeight: number
+  composerHeight: number
+}) {
+  const gutterWidth = getChatTranscriptColumnLeft(panelWidth, mobile) - 16
+  const inGutter = !mobile && gutterWidth >= 136
+  return <div data-testid="chat-goal-overlay"
+    className={`pointer-events-none z-40 flex min-h-0 flex-col ${inGutter ? 'absolute left-2' : 'relative mx-2 mb-2 shrink-0'}`}
+    style={inGutter
+      ? { width: Math.min(gutterWidth, 240), top, maxHeight: `calc(100% - ${top + composerHeight + 8}px)` }
+      : { marginTop: top - headerHeight, maxHeight: '40%' }}>
+    {children}
+  </div>
 }
 
 export function ChatLoopGoal({ loop, sessionId, token, mobile = false }: { loop: ChatLoop; sessionId: string; token: string | null; mobile?: boolean }) {

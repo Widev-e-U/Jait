@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { UsageRateLimitError } from "./usage-refresh-cache.js";
 import { resolveLocalBinaryOnPath } from "../providers/acp-provider.js";
 
 export interface CodexRateLimitWindow {
@@ -121,6 +122,7 @@ export interface OllamaCloudAccount {
 }
 
 export interface OllamaAccountProbe {
+  rateLimitError?: UsageRateLimitError;
   /** Whether the Ollama server answered the `/api/me` request at all (false = offline/timeout). */
   reachable: boolean;
   /** The signed-in Ollama Cloud account, or null when the server has no usable credentials. */
@@ -261,6 +263,11 @@ export function fetchCodexRateLimits(accountHome: string, options: { command?: s
         return;
       }
       if (message.id === 1) {
+        if (message.error) {
+          finish(new Error(message.error.message || "Codex usage initialization failed"));
+          return;
+        }
+        child.stdin.write(`${JSON.stringify({ method: "initialized", params: {} })}\n`);
         child.stdin.write(`${JSON.stringify({ id: 2, method: "account/rateLimits/read", params: {} })}\n`);
       } else if (message.id === 2) {
         if (message.error) finish(new Error(message.error.message || "Codex usage request failed"));
@@ -396,6 +403,7 @@ export async function fetchOllamaUsageFrom(
       headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
       signal: controller.signal,
     });
+    if (response.status === 429) throw new UsageRateLimitError("Ollama", response.headers.get("Retry-After"));
     if (!response.ok) {
       throw new OllamaUsageError(`Ollama usage request failed (${response.status})`, response.status);
     }
@@ -434,6 +442,9 @@ export async function probeOllamaAccount(
       headers: options.apiKey ? { Authorization: `Bearer ${options.apiKey}` } : undefined,
       signal: controller.signal,
     });
+    if (response.status === 429) {
+      return { reachable: true, account: null, rateLimitError: new UsageRateLimitError("Ollama", response.headers.get("Retry-After")) };
+    }
     if (!response.ok) return { reachable: true, account: null };
     const body = (await response.json()) as unknown;
     if (!body || typeof body !== "object") return { reachable: true, account: null };
@@ -516,10 +527,19 @@ export async function fetchClaudeUsage(claudeConfigDir: string): Promise<ClaudeU
     headers: { Authorization: `Bearer ${token}`, "anthropic-beta": "oauth-2025-04-20", Accept: "application/json" },
     redirect: "error", signal: AbortSignal.timeout(10_000),
   });
-  if (!response.ok) throw new Error(response.status === 401 || response.status === 403
+  if (!response.ok) throw claudeUsageRequestError(response.status, response.headers.get("Retry-After"));
+  return parseClaudeUsage(await response.json());
+}
+
+export function claudeUsageRequestError(status: number, retryAfter: string | null): Error {
+  if (status === 429) return new UsageRateLimitError("Claude", retryAfter);
+  return new Error(status === 401 || status === 403
     ? "Claude rejected this account's session. Start a Claude chat to re-authenticate."
-    : `Claude usage request failed (${response.status}).`);
-  const body = await response.json() as Record<string, { utilization?: unknown; resets_at?: unknown } | null>;
+    : `Claude usage request failed (${status}).`);
+}
+
+export function parseClaudeUsage(value: unknown): ClaudeUsageWindow[] {
+  const body = value as Record<string, { utilization?: unknown; resets_at?: unknown } | null> | null;
   const windows: ClaudeUsageWindow[] = [];
   for (const type of CLAUDE_USAGE_WINDOWS) {
     const window = body?.[type];
