@@ -23,7 +23,6 @@ test('inventory does not turn path references into tested parity claims', () => 
   assert.ok([...inventory.http, ...inventory.ws, ...inventory.services].every((entry) => Array.isArray(entry.binaryTests)));
   const remaining = inventory.http.filter((route) => route.status !== 'native-tested');
   assert.deepEqual(remaining.map(({ method, path, status }) => `${status} ${method} ${path}`).sort(), [
-    'missing ANY /api/dev-proxy',
     'missing ANY /api/projects/{}/skill-proposals',
     'native-untested POST /api/chat/cancel',
     'native-untested POST /api/jait-todos/{}/start',
@@ -48,7 +47,7 @@ test('inventory does not turn path references into tested parity claims', () => 
   for (const candidate of clientOnly) {
     assert.ok(inventory.http.some((route) => route.clientOnly && route.path === candidate.path), `client-only row for ${candidate.path}`);
   }
-  for (const path of ['/api/dev-file', '/api/meeting-recordings', '/api/security/findings']) {
+  for (const path of ['/api/dev-file', '/api/dev-proxy', '/api/meeting-recordings', '/api/security/findings']) {
     assert.ok(inventory.clientCandidates.find((candidate) => candidate.path === path)?.reviewedPrefix, path);
     assert.ok(!inventory.http.some((route) => route.path === path), path);
   }

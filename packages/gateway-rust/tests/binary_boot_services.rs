@@ -408,6 +408,78 @@ async fn boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary()
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn ws_persona_profile_changes_are_owner_scoped_through_the_binary() {
+    let dir = scratch_dir("ws-persona-profile");
+    let state_dir = dir.join(".jait");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let gw = Gateway::spawn_in(dir, state_dir, &[]).await;
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let (owner, foreign) = register_owner_and_foreign(&http, &gw.base).await;
+    let mut owner_ws = ws_connect(&gw.base, &owner).await;
+    let mut foreign_ws = ws_connect(&gw.base, &foreign).await;
+    for stream in [&mut owner_ws, &mut foreign_ws] {
+        assert_eq!(ws_recv_json(stream).await["payload"]["authenticated"], true);
+    }
+
+    let url = format!("{}/api/persona-agents/helper", gw.base);
+    let profile = json!({
+        "name": "Helper", "persona": "Help the owner", "avatar": "Nova", "providerId": "codex",
+        "requiresApproval": false, "paused": false, "repositoryIds": [], "skillIds": [],
+        "allowedTools": [], "schedule": { "kind": "adaptive", "rules": "" },
+        "notificationChannels": [], "notificationEvents": []
+    });
+    let put = |token| http.put(&url).bearer_auth(token).json(&profile).send();
+    let delete = |token| http.delete(&url).bearer_auth(token).send();
+    assert_eq!(put(owner.as_str()).await.unwrap().status(), 200);
+    assert_profile_changed(&mut owner_ws).await;
+
+    for denied in [put(foreign.as_str()).await, delete(foreign.as_str()).await] {
+        let denied = denied.unwrap();
+        assert_eq!(denied.status(), 404);
+        assert_eq!(
+            denied.json::<Value>().await.unwrap(),
+            json!({"error": "Agent profile not found"})
+        );
+    }
+    assert_no_profile_change(&mut owner_ws).await;
+    assert_eq!(delete(owner.as_str()).await.unwrap().status(), 200);
+    assert_profile_changed(&mut owner_ws).await;
+    assert_eq!(delete(owner.as_str()).await.unwrap().status(), 404);
+    assert_no_profile_change(&mut owner_ws).await;
+    assert_no_profile_change(&mut foreign_ws).await;
+}
+
+async fn assert_no_profile_change(stream: &mut WsStream) {
+    // Drain frames through an acknowledgement of a command sent after the mutations.
+    ws_send(stream, json!({"type": "subscribe"})).await;
+    loop {
+        let frame = ws_recv_json(stream).await;
+        assert_ne!(
+            frame["type"], "agent.profile.changed",
+            "unexpected profile event: {frame}"
+        );
+        if frame["type"] == "session.created" && frame["payload"]["subscribed"] == true {
+            break;
+        }
+    }
+}
+
+async fn assert_profile_changed(stream: &mut WsStream) {
+    let frame = ws_wait_type(stream, "agent.profile.changed").await;
+    assert_eq!(frame["sessionId"], "");
+    assert_eq!(frame["payload"], json!({}));
+    let timestamp = frame["timestamp"].as_str().unwrap();
+    let time = chrono::DateTime::parse_from_rfc3339(timestamp).unwrap();
+    assert_eq!(
+        timestamp,
+        time.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn ws_session_closed_message_delta_and_tool_call_stream_through_the_binary() {
     // Mock OpenAI server: first request emits a `file_list` tool call, second emits a text delta.
     let turn_counter = Arc::new(AtomicUsize::new(0));

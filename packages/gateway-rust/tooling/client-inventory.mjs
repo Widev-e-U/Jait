@@ -24,7 +24,7 @@ const CLIENT_PATH_PREFIX_USES = new Map([
     "pathname.startsWith('/api/dev-proxy/')",
     "pathname.startsWith('/api/dev-file/')",
   ]],
-  ['apps/web/src/lib/chat-image-url.ts', ["value.startsWith('/api/dev-proxy/')"]],
+  ['apps/web/src/lib/chat-image-url.ts', ["trimmed.startsWith('/api/dev-proxy/')"]],
   ['packages/api-client/src/meeting-recordings.ts', ["fetchRequest('/api/meeting-recordings' + path,"]],
   ['packages/api-client/src/client.ts', ['this.assessmentRequest("/api/security/findings/" + encodeURIComponent(id) +']],
 ]);

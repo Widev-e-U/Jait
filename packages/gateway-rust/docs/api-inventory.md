@@ -6,21 +6,21 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 
 ```json
 {
-  "httpTotal": 477,
+  "httpTotal": 476,
   "native-tested": 472,
   "native-untested": 3,
-  "missing": 2,
-  "nativeRouteReferencePct": 99.6,
-  "nativeTested": 655,
-  "nativeTestedDenominator": 672,
-  "nativeTestedPct": 97.47,
-  "wsTotal": 159,
+  "missing": 1,
+  "nativeRouteReferencePct": 99.8,
+  "nativeTested": 656,
+  "nativeTestedDenominator": 669,
+  "nativeTestedPct": 98.06,
+  "wsTotal": 157,
   "wsUpgrades": 6,
   "wsInbound": 46,
-  "wsOutboundCandidates": 107,
-  "wsWithoutDirectionalRustReference": 16,
+  "wsOutboundCandidates": 105,
+  "wsWithoutDirectionalRustReference": 14,
   "clientPathCandidates": 277,
-  "clientOnlyRoutes": 5,
+  "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 23,
   "clientRequestCalls": 418,
   "clientNonLiteralRequestCalls": 97,
@@ -30,12 +30,12 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "httpRustStatus": {
     "native-tested": 472,
     "native-untested": 3,
-    "missing": 2
+    "missing": 1
   },
   "wsRustStatus": {
-    "native-tested": 149,
-    "native-untested": 2,
-    "missing": 8
+    "native-tested": 150,
+    "native-untested": 1,
+    "missing": 6
   },
   "serviceRustStatus": {
     "native-tested": 34,
@@ -522,7 +522,6 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | PUT | `/api/repos/:id/strategy` | native-tested | native-tested | `tests/binary_repos.rs::repository_crud_and_strategy_are_owned_through_the_binary` | routes/repositories.ts |
 | PUT | `/api/sessions/:sessionId/loop/checks` | native-tested | native-tested | `tests/binary_session_routes.rs::session_loop_checks_plan_and_retry_tool_work_through_the_binary` | routes/chat.ts |
 | POST | `/api/chat/cancel` | native-untested | native-untested |  |  |
-| ANY | `/api/dev-proxy` | missing | missing |  |  |
 | POST | `/api/jait-todos/{}/start` | native-untested | native-untested |  |  |
 | POST | `/api/jait-todos/{}/work` | native-untested | native-untested |  |  |
 | ANY | `/api/projects/{}/skill-proposals` | missing | missing |  |  |
@@ -651,7 +650,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/consent/policy` — GET /api/consent/:id, GET /api/consent/policy — apps/web/src/components/consent/action-card.tsx
 - `/api/dev-file` — reviewed URL prefix — apps/web/src/lib/version-watchdog.ts
 - `/api/dev-file/{}` — GET /api/dev-file/:encodedPath — apps/web/src/components/chat/dev-preview-panel.tsx
-- `/api/dev-proxy` — client-only row (see HTTP table) — apps/web/src/lib/chat-image-url.ts, apps/web/src/lib/version-watchdog.ts
+- `/api/dev-proxy` — reviewed URL prefix — apps/web/src/lib/chat-image-url.ts, apps/web/src/lib/version-watchdog.ts
 - `/api/dev-proxy/{}` — ALL /api/dev-proxy/:port — apps/web/src/components/chat/dev-preview-panel.tsx
 - `/api/email/accounts` — GET /api/email/accounts, POST /api/email/accounts — apps/web/src/lib/email-api.ts
 - `/api/email/accounts/{}` — DELETE /api/email/accounts/:id, PATCH /api/email/accounts/:id — apps/web/src/lib/email-api.ts
@@ -1029,7 +1028,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - client-to-server-candidate: `ui.state` — native-tested — `tests/binary_ws_messages.rs::browser_state_persists_and_only_syncs_other_bound_sockets`
 - client-to-server-candidate: `wake_idle` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_wake_idle_prompts_once_when_silent`
 - server-to-client-candidate: `agent.halted` — native-tested — `tests/binary_misc_routes.rs::agent_control_halt_and_resume_are_owner_scoped`
-- server-to-client-candidate: `agent.profile.changed` — missing — no binary test
+- server-to-client-candidate: `agent.profile.changed` — native-tested — `tests/binary_boot_services.rs::ws_persona_profile_changes_are_owner_scoped_through_the_binary`
 - server-to-client-candidate: `attention.cleared` — native-tested — `tests/binary_thread_turns.rs::attention_follows_consent_and_questions_per_client_app_through_the_binary`
 - server-to-client-candidate: `attention.raised` — native-tested — `tests/binary_thread_turns.rs::attention_follows_consent_and_questions_per_client_app_through_the_binary`
 - server-to-client-candidate: `audio` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`
@@ -1055,7 +1054,6 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `fs.node-registered` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - server-to-client-candidate: `fs.op-request` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
 - server-to-client-candidate: `fs.roots-request` — native-tested — `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped`
-- server-to-client-candidate: `gateway.connected` — missing — no binary test — clientOnly
 - server-to-client-candidate: `message.complete` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
 - server-to-client-candidate: `message.delta` — native-tested — `tests/binary_boot_services.rs::ws_session_closed_message_delta_and_tool_call_stream_through_the_binary` — clientOnly
 - server-to-client-candidate: `message.started` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
@@ -1112,7 +1110,6 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `surface.disconnected` — native-tested — `tests/binary_ws_messages.rs::surface_lifecycle_events_reach_only_the_owner_through_the_binary`
 - server-to-client-candidate: `surface.registry` — native-tested — `tests/binary_ws_messages.rs::surface_registry_snapshot_lists_only_owned_live_surfaces`
 - server-to-client-candidate: `surface.updated` — native-tested — `tests/binary_ws_messages.rs::surface_lifecycle_events_reach_only_the_owner_through_the_binary`
-- server-to-client-candidate: `terminal` — native-untested — no binary test — clientOnly
 - server-to-client-candidate: `terminal.execution` — native-tested — `tests/binary_thread_turns.rs::chat_terminal_run_uses_a_session_terminal_and_announces_executions_through_the_binary`
 - server-to-client-candidate: `terminal.op-request` — native-tested — `tests/binary_ws_remote_ops.rs::ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary`
 - server-to-client-candidate: `terminal.output` — native-tested — `tests/binary_ws_messages.rs::terminal_controls_are_owner_scoped_through_the_binary`, `tests/binary_ws_messages.rs::terminal_subscribe_replays_buffered_output_in_stream_order`
@@ -1135,3 +1132,17 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `user-question.pending-snapshot` — native-tested — `tests/binary_thread_turns.rs::user_question_frames_are_owner_scoped_through_the_binary`
 - server-to-client-candidate: `user-question.requested` — native-tested — `tests/binary_thread_turns.rs::user_question_frames_are_owner_scoped_through_the_binary`
 - server-to-client-candidate: `user-question.resolved` — native-tested — `tests/binary_thread_turns.rs::user_question_frames_are_owner_scoped_through_the_binary`
+
+### Reviewed client literals outside the WebSocket protocol
+
+- `dir` — file-browser tree entry type (useUICommands)
+- `directory` — file-browser tree entry type (useUICommands)
+- `done` — end-of-stream event of the chat HTTP stream (api-client)
+- `token` — token event of the chat HTTP stream (api-client)
+- `keydown` — DOM KeyboardEvent type (terminal-view)
+- `gateway.connected` — local EventTarget notification from setGatewayConnection after socket authentication (gateway-events.ts and useUICommands.ts)
+- `terminal` — nested surface kind on a surface update, not its WebSocket frame type (useUICommands.ts)
+- `provider.event-from-child` — desktop IPC relay from a child process (useUICommands)
+- `terminal.output-from-child` — desktop IPC relay from a child process (useUICommands)
+- `terminal.exit-from-child` — desktop IPC relay from a child process (useUICommands)
+- `tool.background-complete-from-child` — desktop IPC relay from a child process (useUICommands)

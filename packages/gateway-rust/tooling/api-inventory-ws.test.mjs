@@ -171,6 +171,20 @@ test('client literals with no gateway entry become client-only candidates; DOM, 
   assert.deepEqual(entries.find((entry) => entry.type === 'widget.ping').clientFiles, ['hooks/socket.ts']);
 });
 
+test('connection notifications and terminal surface kinds do not imply WebSocket frames', () => {
+  const repo = join(here, '..', '..', '..');
+  const gatewayEvents = 'apps/web/src/lib/gateway-events.ts';
+  const commands = 'apps/web/src/hooks/useUICommands.ts';
+  const clientFiles = [gatewayEvents, commands].map((path) => ({
+    path, text: readFileSync(join(repo, path), 'utf8'),
+  }));
+  const { consumed } = clientWsLiterals(clientFiles);
+  assert.ok(consumed.get('gateway.connected')?.has(gatewayEvents));
+  assert.ok(consumed.get('terminal')?.has(commands));
+  const entries = clientOnlyWsEntries(clientFiles, new Set(), new Set());
+  assert.ok(!entries.some(({ type }) => type === 'gateway.connected' || type === 'terminal'));
+});
+
 test('a client literal the gateway already has in its direction is not a client-only candidate', () => {
   const files = [{
     path: 'socket.ts',

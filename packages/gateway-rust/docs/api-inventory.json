@@ -1,20 +1,20 @@
 {
   "summary": {
-    "httpTotal": 477,
+    "httpTotal": 476,
     "native-tested": 472,
     "native-untested": 3,
-    "missing": 2,
-    "nativeRouteReferencePct": 99.6,
-    "nativeTested": 655,
-    "nativeTestedDenominator": 672,
-    "nativeTestedPct": 97.47,
-    "wsTotal": 159,
+    "missing": 1,
+    "nativeRouteReferencePct": 99.8,
+    "nativeTested": 656,
+    "nativeTestedDenominator": 669,
+    "nativeTestedPct": 98.06,
+    "wsTotal": 157,
     "wsUpgrades": 6,
     "wsInbound": 46,
-    "wsOutboundCandidates": 107,
-    "wsWithoutDirectionalRustReference": 16,
+    "wsOutboundCandidates": 105,
+    "wsWithoutDirectionalRustReference": 14,
     "clientPathCandidates": 277,
-    "clientOnlyRoutes": 5,
+    "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 23,
     "clientRequestCalls": 418,
     "clientNonLiteralRequestCalls": 97,
@@ -24,12 +24,12 @@
     "httpRustStatus": {
       "native-tested": 472,
       "native-untested": 3,
-      "missing": 2
+      "missing": 1
     },
     "wsRustStatus": {
-      "native-tested": 149,
-      "native-untested": 2,
-      "missing": 8
+      "native-tested": 150,
+      "native-untested": 1,
+      "missing": 6
     },
     "serviceRustStatus": {
       "native-tested": 34,
@@ -8361,20 +8361,6 @@
       "rustStatus": "native-untested"
     },
     {
-      "method": "ANY",
-      "path": "/api/dev-proxy",
-      "clientOnly": true,
-      "nodeFiles": [],
-      "clientFiles": [
-        "apps/web/src/lib/chat-image-url.ts",
-        "apps/web/src/lib/version-watchdog.ts"
-      ],
-      "status": "missing",
-      "testPathReference": true,
-      "binaryTests": [],
-      "rustStatus": "missing"
-    },
-    {
       "method": "POST",
       "path": "/api/jait-todos/{}/start",
       "clientOnly": true,
@@ -9047,10 +9033,15 @@
     {
       "type": "agent.profile.changed",
       "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "rustReference": true,
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "ws_persona_profile_changes_are_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "type": "attention.cleared",
@@ -9391,18 +9382,6 @@
         }
       ],
       "rustStatus": "native-tested"
-    },
-    {
-      "type": "gateway.connected",
-      "direction": "server-to-client-candidate",
-      "rustReference": false,
-      "clientOnly": true,
-      "clientFiles": [
-        "apps/web/src/lib/gateway-events.ts"
-      ],
-      "status": "missing",
-      "binaryTests": [],
-      "rustStatus": "missing"
     },
     {
       "type": "message.complete",
@@ -10137,18 +10116,6 @@
         }
       ],
       "rustStatus": "native-tested"
-    },
-    {
-      "type": "terminal",
-      "direction": "server-to-client-candidate",
-      "rustReference": true,
-      "clientOnly": true,
-      "clientFiles": [
-        "apps/web/src/hooks/useUICommands.ts"
-      ],
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
     },
     {
       "type": "terminal.execution",
@@ -11953,7 +11920,8 @@
         "apps/web/src/lib/version-watchdog.ts"
       ],
       "serverPathReference": false,
-      "serverRoutes": []
+      "serverRoutes": [],
+      "reviewedPrefix": true
     },
     {
       "path": "/api/dev-proxy/{}",

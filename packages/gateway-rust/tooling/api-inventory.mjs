@@ -173,6 +173,8 @@ const WS_NON_FRAME_LITERALS = new Map([
   ['done', 'end-of-stream event of the chat HTTP stream (api-client)'],
   ['token', 'token event of the chat HTTP stream (api-client)'],
   ['keydown', 'DOM KeyboardEvent type (terminal-view)'],
+  ['gateway.connected', 'local EventTarget notification from setGatewayConnection after socket authentication (gateway-events.ts and useUICommands.ts)'],
+  ['terminal', 'nested surface kind on a surface update, not its WebSocket frame type (useUICommands.ts)'],
   ['provider.event-from-child', 'desktop IPC relay from a child process (useUICommands)'],
   ['terminal.output-from-child', 'desktop IPC relay from a child process (useUICommands)'],
   ['terminal.exit-from-child', 'desktop IPC relay from a child process (useUICommands)'],
@@ -713,6 +715,10 @@ if (write || check) {
     'Client-to-server candidates come from the string arms of the Node hub switch on msg.type and of the voice-assistant socket. Server-to-client candidates come from the literal `type` values of object literals in every Node gateway source (read as an AST), literal types passed to broadcast helpers, the voice-assistant frames and the screen-share relays, which forward the type they receive. clientOnly candidates come from client handlers, serialized frames and the API client event union when the Node scan has no entry in that direction. Forwarded web events are read from their reviewed downstream switches. These are source candidates and can include events declared by the client that the server never emits. A Rust reference is only a lexical match: a client-to-server reference is a handler arm in the Rust hub, and a server-to-client reference is the quoted type name anywhere in the Rust sources, so an unrelated quoted word (for example the voice-assistant frame "status") can match. It does not establish mounting, behavior, coverage, or parity.',
     '',
     ...wsEntries.filter((w) => w.direction !== 'upgrade').map((w) => `- ${w.direction}: \`${w.type}\` — ${w.rustStatus} — ${w.binaryTests.map((t) => `\`${t.file}::${t.name}\``).join(', ') || 'no binary test'}${w.clientOnly ? ' — clientOnly' : ''}`),
+    '',
+    '### Reviewed client literals outside the WebSocket protocol',
+    '',
+    ...[...WS_NON_FRAME_LITERALS].map(([type, reason]) => `- \`${type}\` — ${reason}`),
     '',
   ].join('\n');
   if (write) mkdirSync(out, { recursive: true });

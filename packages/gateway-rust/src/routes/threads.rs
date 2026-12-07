@@ -643,7 +643,12 @@ async fn save_persona_agent(
     .await;
 
     match saved {
-        Ok(Some(agent)) => json_response(200, agent),
+        Ok(Some(agent)) => {
+            if let Some(lifecycle) = &state.lifecycle {
+                lifecycle(&user.id, "agent.profile.changed", json!({}));
+            }
+            json_response(200, agent)
+        }
         Ok(None) => error_response(404, "Agent profile not found"),
         Err(response) => *response,
     }
@@ -664,14 +669,20 @@ async fn delete_persona_agent(
         conn.execute(
             "DELETE FROM persona_agents WHERE id = ?1 AND user_id = ?2",
             params![id, user_id],
-        )?;
-        Ok(())
+        )
+        .map(|changed| changed != 0)
     })
     .await;
-    if let Err(response) = deleted {
-        return *response;
+    match deleted {
+        Ok(true) => {
+            if let Some(lifecycle) = &state.lifecycle {
+                lifecycle(&user.id, "agent.profile.changed", json!({}));
+            }
+            json_response(200, json!({ "ok": true }))
+        }
+        Ok(false) => error_response(404, "Agent profile not found"),
+        Err(response) => *response,
     }
-    json_response(200, json!({ "ok": true }))
 }
 
 // ---------------------------------------------------------------------------

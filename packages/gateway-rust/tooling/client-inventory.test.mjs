@@ -33,6 +33,18 @@ test('a reviewed prefix does not hide a separate request to the same path', () =
   assert.deepEqual(clientEndpointCandidates(file, prefix + "\nfetch('/api/dev-file')"), ['/api/dev-file']);
 });
 
+test('dev proxy URL guards do not imply a route without a port', () => {
+  for (const [file, receiver] of [
+    ['apps/web/src/lib/version-watchdog.ts', 'pathname'],
+    ['apps/web/src/lib/chat-image-url.ts', 'trimmed'],
+  ]) {
+    const guard = `${receiver}.startsWith('/api/dev-proxy/')`;
+    assert.deepEqual(clientPathCandidates(guard), ['/api/dev-proxy']);
+    assert.deepEqual(clientEndpointCandidates(file, guard), []);
+    assert.deepEqual(clientEndpointCandidates(file, guard + "\nfetch('/api/dev-proxy')"), ['/api/dev-proxy']);
+  }
+});
+
 test('client route shapes drop glued suffixes and prose punctuation before matching routes', () => {
   assert.equal(clientRouteShape('/api/providers{}'), '/api/providers');
   assert.equal(clientRouteShape('/api/agents/{}/github-app{}'), '/api/agents/{}/github-app');
