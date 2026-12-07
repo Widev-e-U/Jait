@@ -10,10 +10,11 @@
 //! An event committed during the gap is therefore delivered exactly once.
 use super::auth;
 use super::chat::{ChatRoutes, owned_session};
+use super::sessions::Query;
 use crate::runtime::chat_events::{Frame, Message, provider_tool_frame};
 use axum::{
     body::Body,
-    extract::{Path, State},
+    extract::{Path, Request, State},
     http::{HeaderMap, header},
     response::{IntoResponse, Response},
 };
@@ -298,7 +299,8 @@ pub async fn stream(
     Path(session_id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    serve(state, session_id, headers, false).await
+    let resume = parse_last_event_id(&headers);
+    serve(state, session_id, &headers, false, resume).await
 }
 
 /// Project only conversational events; unrecognized or malformed frames are never forwarded.
@@ -466,22 +468,30 @@ pub async fn shared_stream(
         .into_response()
 }
 
-/// Full persisted event log followed by live events, wrapped in trajectory envelopes.
+/// Persisted events after the browser's cursor, followed by live events in trajectory envelopes.
 pub async fn trajectory(
     State(state): State<ChatRoutes>,
     Path(session_id): Path<String>,
-    headers: HeaderMap,
+    request: Request,
 ) -> Response {
-    serve(state, session_id, headers, true).await
+    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+    let query = Query::parse(request.uri().query().unwrap_or_default());
+    let after = query
+        .get("after")
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .filter(|value| (1.0..=MAX_SAFE_INTEGER).contains(value) && value.fract() == 0.0)
+        .map_or(0, |value| value as i64);
+    serve(state, session_id, request.headers(), true, Some(after)).await
 }
 
 async fn serve(
     state: ChatRoutes,
     session_id: String,
-    headers: HeaderMap,
+    headers: &HeaderMap,
     trajectory: bool,
+    resume: Option<i64>,
 ) -> Response {
-    let user = match auth::require_user(&state.auth, &headers).await {
+    let user = match auth::require_user(&state.auth, headers).await {
         Ok(user) => user,
         Err(error) => return *error,
     };
@@ -493,12 +503,6 @@ async fn serve(
     let (receiver, failure) = match state.events.subscribe(&session_id, &user.id) {
         Ok(result) => result,
         Err(_) => return auth::response(503, json!({"error":"STREAM_CAPACITY_UNAVAILABLE"})),
-    };
-    // The trajectory view always replays the whole log; the event stream resumes from the cursor.
-    let resume = if trajectory {
-        Some(0)
-    } else {
-        parse_last_event_id(&headers)
     };
     let limits = state.limits.clone();
     let session_key = session_id.clone();

@@ -6687,7 +6687,7 @@ async fn session_approve_steer_and_trajectory_routes_enforce_ownership() {
     assert_eq!(status, 404);
     let db = rusqlite::Connection::open(dir.join("gateway.sqlite")).unwrap();
     db.execute(
-        "INSERT INTO session_events(session_id, log_id, type, payload, created_at) VALUES(?1, 1, 'rust.chat.stream', '{\"type\":\"token\",\"text\":\"hi\"}', 1700000000000)",
+        "INSERT INTO session_events(session_id, log_id, type, payload, created_at) VALUES(?1, 1, 'rust.chat.stream', '{\"type\":\"token\",\"text\":\"hi\"}', 1700000000000), (?1, 2, 'rust.chat.stream', '{\"type\":\"token\",\"text\":\"again\"}', 1700000000001)",
         [&session],
     )
     .unwrap();
@@ -6724,6 +6724,23 @@ async fn session_approve_steer_and_trajectory_routes_enforce_ownership() {
     assert!(text.contains("\"replay\":true"), "{text}");
     assert!(text.contains("\"log_id\":1"), "{text}");
     drop(live);
+
+    let mut resumed = client
+        .get(format!("{trajectory}?after=1"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resumed.status(), 200);
+    let chunk = tokio::time::timeout(Duration::from_secs(5), resumed.chunk())
+        .await
+        .expect("resumed chunk")
+        .unwrap()
+        .expect("chunk");
+    let text = String::from_utf8_lossy(&chunk);
+    assert!(text.contains("\"log_id\":2"), "{text}");
+    assert!(!text.contains("\"log_id\":1"), "{text}");
+    drop(resumed);
     let _ = stop.send(());
     let _ = task.await;
     let _ = std::fs::remove_dir_all(dir);
