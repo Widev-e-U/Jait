@@ -225,7 +225,14 @@ fn append_display_text(
         (thinking, "thinking")
     };
     target.push_str(text);
-    segments.push(json!({"type":segment_type,"content":text}));
+    if let Some(segment) = segments.last_mut()
+        && segment["type"] == segment_type
+        && let Some(Value::String(previous)) = segment.get_mut("content")
+    {
+        previous.push_str(text);
+    } else {
+        segments.push(json!({"type":segment_type,"content":text}));
+    }
     Ok(())
 }
 

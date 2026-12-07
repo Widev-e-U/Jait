@@ -3138,6 +3138,11 @@ while IFS= read -r line; do
             printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
             continue ;;
         esac
+        case "$line" in
+          *'inspect fixture in web chat'*)
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Review"}}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"ing. "}}}}' ;;
+        esac
         prompt_id=$id
         printf '%s\n' '{"jsonrpc":"2.0","id":"permission","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{"toolCallId":"inspect-1","title":"Inspect fixture","rawInput":{"fixture":"sample"}},"options":[{"optionId":"yes","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}'
         continue
@@ -3153,7 +3158,8 @@ while IFS= read -r line; do
       case "$line" in
         *'plain turn'*) ;;
         *'hello agent'*)
-          printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Checking. "}}}}' ;;
+          printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Check"}}}}'
+          printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ing. "}}}}' ;;
       esac
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call","toolCallId":"inspect-1","kind":"other","title":"Inspect fixture","status":"in_progress","rawInput":{"fixture":"sample"}}}}\n'
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"tool_call_update","toolCallId":"inspect-1","content":[{"type":"content","content":{"type":"text","text":"Inspecting fixture"}}]}}}'
@@ -3854,7 +3860,7 @@ async fn web_acp_chat_correlates_streamed_approval_with_owner_consent() {
         base,
         &owner,
         &session,
-        "inspect fixture",
+        "inspect fixture in web chat",
         "user-acpapprove01",
         json!({}),
     );
@@ -3874,8 +3880,11 @@ async fn web_acp_chat_correlates_streamed_approval_with_owner_consent() {
         );
         assert_eq!(pending["toolCalls"][0]["approvalState"], "pending");
         assert_eq!(
-            pending["segments"][0]["callIds"],
-            json!([format!("approval-{action_id}")])
+            pending["segments"],
+            json!([
+                {"type":"thinking","content":"Reviewing. "},
+                {"type":"toolGroup","callIds":[format!("approval-{action_id}")]}
+            ])
         );
         let route = format!("/api/sessions/{session}/approve");
         let (status, body) = post_json(
