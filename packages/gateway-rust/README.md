@@ -29,10 +29,16 @@ Home Assistant groups). Others appear only in catalog or chat-mode metadata JSON
 anywhere in Rust: the browser workflow, observe, eval, extract, network and task tools; the email draft, folder, rule and
 attachment tools; the chat-attachment tools; `settings.get`/`settings.update`; and `homeassistant.assist`.
 
-**Browser automation.** Nothing drives a real browser. `surfaces/browser.rs` defines `BrowserDriver`, which only a
-test double implements. `surfaces/playwright_bridge.rs` ports the bridge's line protocol, but nothing calls it.
-ferridriver, the library the user chose, is not a dependency yet. The browser HTTP and WS routes (live view, DevTools
-relay, screenshots) are mounted and tested.
+**Browser automation.** `BrowserDriver` has a test implementation. The composed gateway has preview and
+screenshot routes, and its live-view and DevTools relay test uses mock WebSocket backends. Those tests cover the
+gateway-facing contracts. Production browser sessions still need an adapter through `BrowserSurfaceFactory` and
+`BrowserSurfaceOptions::with_driver_factory` in `surfaces/browser.rs`.
+
+Ferridriver 0.7.0 exposes navigation, locators, screenshots, and request interception. The gateway must supervise
+browser lifetime and enforce the authorized project and network boundaries independently of driver calls. The staged
+`BrowserEffectRuntime` defines cancellation, timeout, and output limits and expects the browser supervisor to
+terminate and reap effects. A binary test with Chromium must exercise those boundaries before browser automation
+counts as covered. [Ferridriver 0.7.0 crate documentation](https://docs.rs/crate/ferridriver/0.7.0).
 
 **Web UI against the binary alone** (no Node gateway, `apps/web/dist`, mock model; snapshot `2c1b7cdb` plus the e2e
 fixture fix): `tests/e2e/jobs.spec.ts` 17 passed, 1 skipped (mobile-only). `core-basics`, `manager-pages` and

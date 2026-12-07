@@ -1,10 +1,15 @@
 # Native file and image tools
 
-Reference: `packages/gateway/src/tools/file-tools.ts`. Native `tools/file_tools.rs`
-implements all six factories, complete metadata and reachable wrapper behavior.
-The explicit `resolve`/filesystem port must use a scoped filesystem resolver and
-retain caller authorization; this work grants no additional filesystem engine
-credit and activates nothing in the production registry.
+Reference `packages/gateway/src/tools/file-tools.ts`. The historical differential
+checks below cover the six factories then present in `tools/file_tools.rs`. The
+production registry now mounts `file.read`, `file.write`, `file.patch`, `file.list`
+and `file.stat` through the scoped filesystem port. The composed binary has
+separate [tool policy tests](../../../packages/gateway-rust/tests/binary_tool_policy.rs).
+
+`image.view` still needs production wiring. The current TypeScript factory also
+returns a non-enumerable `modelImage` for files up to 10 MiB and reports when a
+larger image exceeds that limit. The historical tests cover the separate 8,000-byte
+inline threshold. Provider delivery and the 10 MiB boundary need new parity evidence.
 
 `nativefiletools.ts` bundles the actual TypeScript factory module, replacing only
 its `get-fs` dependency with explicit host operations. Actual list formatting is
