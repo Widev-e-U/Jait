@@ -2172,6 +2172,14 @@ impl WsHub {
         ));
     }
 
+    pub(crate) fn broadcast_messenger_bridge_status_changed(&self) {
+        self.broadcast_gateway_event(envelope(
+            "messenger.bridge-status.changed",
+            Some(""),
+            json!({}),
+        ));
+    }
+
     fn broadcast_gateway_event(&self, event: Value) -> usize {
         self.fan_out_scoped(event, |client| {
             client.node.is_none().then_some(DeliveryScope::Unscoped {
@@ -4148,10 +4156,7 @@ async fn handle_message(
             if let Some(messenger) = hub.config.messenger.clone() {
                 let user_id = {
                     let inner = hub.inner.lock().expect("hub state");
-                    inner
-                        .clients
-                        .get(client_id)
-                        .and_then(|c| c.user_id.clone())
+                    inner.clients.get(client_id).and_then(|c| c.user_id.clone())
                 };
                 if let Some(user_id) = user_id {
                     if payload.get("enabled") == Some(&Value::Bool(true)) {
@@ -4176,8 +4181,8 @@ async fn handle_message(
                                     let Some(h) = hub_send.upgrade() else {
                                         return Err("hub stopped".into());
                                     };
-                                    let value = serde_json::to_value(request)
-                                        .map_err(|e| e.to_string())?;
+                                    let value =
+                                        serde_json::to_value(request).map_err(|e| e.to_string())?;
                                     if h.send_to_client(
                                         &cid_send,
                                         envelope("messenger.request", Some(""), value),
@@ -4199,10 +4204,7 @@ async fn handle_message(
             if let Some(messenger) = hub.config.messenger.clone() {
                 let user_id = {
                     let inner = hub.inner.lock().expect("hub state");
-                    inner
-                        .clients
-                        .get(client_id)
-                        .and_then(|c| c.user_id.clone())
+                    inner.clients.get(client_id).and_then(|c| c.user_id.clone())
                 };
                 if let (Some(user_id), Some(request_id), Some(result)) = (
                     user_id,

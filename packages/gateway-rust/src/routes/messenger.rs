@@ -28,7 +28,10 @@ use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
     time::{Duration, Instant},
 };
-use tokio::task::JoinHandle;
+use tokio::{
+    sync::{Mutex as AsyncMutex, Notify},
+    task::JoinHandle,
+};
 
 const MAX_MEDIA_BYTES: usize = 20 * 1024 * 1024;
 const BRIDGE_CACHE_TTL: Duration = Duration::from_secs(45);
@@ -194,6 +197,8 @@ pub struct NativeMessengerService {
     sessions: Mutex<HashMap<String, PersistedSession>>,
     reauth: Mutex<HashMap<String, TeamsReauthEntry>>,
     bridge_cache: Mutex<Option<BridgeCache>>,
+    bridge_probe: AsyncMutex<()>,
+    refresh_bridge_status: Notify,
     bridge: Arc<MessengerBridge>,
     ws_hub: Weak<Mutex<Option<Arc<WsHub>>>>,
     http: reqwest::Client,
@@ -217,6 +222,8 @@ impl NativeMessengerService {
             sessions: Mutex::new(HashMap::new()),
             reauth: Mutex::new(HashMap::new()),
             bridge_cache: Mutex::new(None),
+            bridge_probe: AsyncMutex::new(()),
+            refresh_bridge_status: Notify::new(),
             bridge,
             ws_hub,
             http,
@@ -605,11 +612,64 @@ impl NativeMessengerService {
         Ok(bytes)
     }
 
+    /// Refresh the status for connected clients and after a Teams reauthentication applies.
+    pub async fn run_bridge_status_probe(self: Arc<Self>, stop: ProcessCancellation) {
+        let period = std::env::var("JAIT_MESSENGER_BRIDGE_STATUS_INTERVAL_MS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|&ms| ms >= 50)
+            .map(Duration::from_millis)
+            .unwrap_or(Duration::from_secs(60));
+        let configured =
+            std::env::var("JAIT_TEAMS_STATUS_CMD").is_ok_and(|cmd| !cmd.trim().is_empty());
+        let start = tokio::time::Instant::now() + period;
+        let mut ticks = tokio::time::interval_at(start, period);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut last_status = None;
+        loop {
+            let force = tokio::select! {
+                biased;
+                _ = stop.wait_cancelled() => break,
+                _ = self.refresh_bridge_status.notified() => true,
+                _ = ticks.tick(), if configured => {
+                    if !self.ws_hub().is_some_and(|hub| !hub.live_surfaces(None).is_empty()) {
+                        continue;
+                    }
+                    false
+                }
+            };
+            let status = tokio::select! {
+                biased;
+                _ = stop.wait_cancelled() => break,
+                status = self.probe_bridge_statuses(force) => status,
+            };
+            let fingerprint: Vec<_> = status
+                .into_iter()
+                .map(|mut bridge| {
+                    if let Some(fields) = bridge.as_object_mut() {
+                        fields.remove("checkedAt");
+                    }
+                    bridge
+                })
+                .collect();
+            if last_status.as_ref() == Some(&fingerprint) {
+                continue;
+            }
+            last_status = Some(fingerprint);
+            if let Some(hub) = self.ws_hub() {
+                hub.broadcast_messenger_bridge_status_changed();
+            }
+        }
+    }
+
     async fn probe_bridge_statuses(&self, force: bool) -> Vec<Value> {
-        if !force {
+        let requested_at = Instant::now();
+        let _probe = self.bridge_probe.lock().await;
+        {
             let guard = self.bridge_cache.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(cached) = guard.as_ref()
-                && cached.fetched_at.elapsed() < BRIDGE_CACHE_TTL
+                && (cached.fetched_at >= requested_at
+                    || (!force && cached.fetched_at.elapsed() < BRIDGE_CACHE_TTL))
             {
                 return cached.bridges.clone();
             }
@@ -622,6 +682,7 @@ impl NativeMessengerService {
                     tokio::process::Command::new("/bin/sh")
                         .args(["-c", cmd.trim()])
                         .stdin(std::process::Stdio::null())
+                        .kill_on_drop(true)
                         .output(),
                 )
                 .await;
@@ -1355,6 +1416,7 @@ async fn start_teams_reauth(
                 entry.state.message = "Microsoft Teams sign-in applied.".into();
                 entry.state.live_view_url = None;
                 svc.notify_owner(&uid, TEAMS_REAUTH_CHANGED);
+                svc.refresh_bridge_status.notify_one();
                 break;
             }
         }

@@ -595,6 +595,7 @@ const composedServices = new Map([
   ['sandboxMaintenance', 'runtime/application.rs'],
   ['mcpConfiguredConnections', 'runtime/application.rs'],
   // Application::serve restores and syncs Matrix sessions and refreshes presence; Teams reauth polls per user.
+  ['messengerBridgeStatusProbe', 'runtime/application.rs'],
   ['messengerConnection', 'runtime/application.rs'],
   ['messengerPresence', 'runtime/application.rs'],
   ['teamsReauthFlowPoll', 'routes/messenger.rs'],

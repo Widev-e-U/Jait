@@ -2360,6 +2360,11 @@ impl Application {
             let stop = scheduler_stop.clone();
             tokio::spawn(async move { svc.run_presence_loop(stop).await })
         };
+        let messenger_bridge_probe_task = {
+            let svc = self.messenger.clone();
+            let stop = scheduler_stop.clone();
+            tokio::spawn(async move { svc.run_bridge_status_probe(stop).await })
+        };
         let shutdown_messenger = self.messenger.clone();
         let shutdown_messenger_bridge = self.messenger_bridge.clone();
         let shutdown_channels = self.channels.clone();
@@ -2381,6 +2386,7 @@ impl Application {
             shutdown_messenger_bridge.stop();
             let _ = messenger_conn_task.await;
             let _ = messenger_presence_task.await;
+            let _ = messenger_bridge_probe_task.await;
             if let Some(updates) = &shutdown_provider_updates {
                 updates.stop();
             }

@@ -11,14 +11,14 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "native-untested": 3,
   "missing": 1,
   "nativeRouteReferencePct": 99.8,
-  "nativeTested": 662,
+  "nativeTested": 664,
   "nativeTestedDenominator": 669,
-  "nativeTestedPct": 98.95,
+  "nativeTestedPct": 99.25,
   "wsTotal": 157,
   "wsUpgrades": 6,
   "wsInbound": 46,
   "wsOutboundCandidates": 105,
-  "wsWithoutDirectionalRustReference": 9,
+  "wsWithoutDirectionalRustReference": 8,
   "clientPathCandidates": 277,
   "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 23,
@@ -26,21 +26,21 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "clientNonLiteralRequestCalls": 97,
   "clientReviewedRequestSites": 81,
   "backgroundServices": 36,
-  "backgroundServicesMissing": 2,
+  "backgroundServicesMissing": 1,
   "httpRustStatus": {
     "native-tested": 472,
     "native-untested": 3,
     "missing": 1
   },
   "wsRustStatus": {
-    "native-tested": 156,
+    "native-tested": 157,
     "native-untested": 0,
-    "missing": 1
+    "missing": 0
   },
   "serviceRustStatus": {
-    "native-tested": 34,
+    "native-tested": 35,
     "native-untested": 0,
-    "missing": 2
+    "missing": 1
   }
 }
 ```
@@ -551,7 +551,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `previewBrowserUrlRefresh` (service) — missing; Rust keyword hint absent; Node: index.ts:352 setInterval
 - `terminalReaper` (service) — native-tested; Rust keyword hint present; Node: index.ts:1699 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `browserReaper` (service) — native-tested; Rust keyword hint present; Node: index.ts:1764 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
-- `messengerBridgeStatusProbe` (service) — missing; Rust keyword hint absent; Node: server.ts:311 setInterval
+- `messengerBridgeStatusProbe` (service) — native-tested; Rust keyword hint absent; Node: server.ts:311 setInterval; Rust: runtime/application.rs; tests: tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary
 - `cliSessionIdleReaper` (service) — native-tested; Rust keyword hint present; Node: providers/session-idle.ts:33 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `browserDevtoolsGrantCleanup` (service) — native-tested; Rust keyword hint present; Node: routes/browser-devtools.ts:36 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `threadRecoverySweep` (service) — native-tested; Rust keyword hint present; Node: routes/threads.ts:298 setInterval; Rust: runtime/application.rs; tests: tests/binary_thread_routes.rs::gateway_restart_claims_and_runs_the_saved_local_thread
@@ -1057,7 +1057,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `message.complete` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
 - server-to-client-candidate: `message.delta` — native-tested — `tests/binary_boot_services.rs::ws_session_closed_message_delta_and_tool_call_stream_through_the_binary` — clientOnly
 - server-to-client-candidate: `message.started` — native-tested — `tests/binary_thread_turns.rs::busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binary`
-- server-to-client-candidate: `messenger.bridge-status.changed` — missing — no binary test
+- server-to-client-candidate: `messenger.bridge-status.changed` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary`
 - server-to-client-candidate: `messenger.changed` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary`
 - server-to-client-candidate: `messenger.request` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary`
 - server-to-client-candidate: `messenger.teams-reauth.changed` — native-tested — `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary`

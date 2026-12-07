@@ -713,13 +713,20 @@ async fn messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_bin
     let fixture = scratch_dir("batch4-teams-fixture");
     let signal_file = fixture.join("teams-reauth-done");
     let removed_file = fixture.join("removed-account.txt");
+    let status_file = fixture.join("bridge-status.json");
+    let probe_log = fixture.join("bridge-probes");
+    std::fs::write(&status_file, r#"{"state":"connected","accounts":[{"id":"acct-1","name":"alice@example.com","state":"connected"}]}"#).unwrap();
 
     let gateway = Gateway::spawn(
         "batch4-messenger-bridge",
         &[
             (
                 "JAIT_TEAMS_STATUS_CMD",
-                r#"printf '{"platform":"teams","label":"Microsoft Teams","state":"connected","accounts":[{"id":"acct-1","name":"alice@example.com","state":"connected"}]}'"#.into(),
+                format!(
+                    "printf x >> '{}' && cat '{}'",
+                    probe_log.display(),
+                    status_file.display()
+                ),
             ),
             (
                 "JAIT_TEAMS_REMOVE_ACCOUNT_CMD",
@@ -728,6 +735,7 @@ async fn messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_bin
                     removed_file.display()
                 ),
             ),
+            ("JAIT_MESSENGER_BRIDGE_STATUS_INTERVAL_MS", "80".into()),
             ("JAIT_TEAMS_REAUTH_POLL_INTERVAL_MS", "40".into()),
             (
                 "JAIT_TEAMS_REAUTH_SIGNAL_FILE",
@@ -738,10 +746,17 @@ async fn messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_bin
     .await;
     let client = reqwest::Client::new();
     let (owner, other) = register_two_users(&client, &gateway.base).await;
+    tokio::time::sleep(Duration::from_millis(220)).await;
+    assert!(
+        !probe_log.exists(),
+        "idle gateways must not probe without any client"
+    );
     let mut ws = open_messenger_socket(gateway.port, &owner).await;
     let mut other_ws = open_messenger_socket(gateway.port, &other).await;
     let reauth_url = format!("{}/api/messenger/bridge-reauth/teams", gateway.base);
     let reauth_event = "messenger.teams-reauth.changed";
+    let bridge_event = "messenger.bridge-status.changed";
+    assert_messenger_event(&mut ws, bridge_event).await;
 
     // GET & POST /api/messenger/bridge-status
     let bs_get: Value = client
@@ -885,6 +900,13 @@ async fn messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_bin
     .unwrap_or(false);
     assert!(polled, "teamsReauthFlowPoll must tick in the background");
 
+    let _ = tokio::time::timeout(
+        Duration::from_millis(200),
+        next_messenger_event(&mut other_ws, bridge_event),
+    )
+    .await;
+    let probes_before = std::fs::metadata(&probe_log).unwrap().len();
+    std::fs::write(&status_file, r#"{"state":"expired"}"#).unwrap();
     std::fs::write(&signal_file, "ok").unwrap();
     let done = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -913,6 +935,9 @@ async fn messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_bin
         "teamsReauthFlowPoll must complete when signal appears"
     );
     assert_messenger_event(&mut ws, reauth_event).await;
+    assert_messenger_event(&mut ws, bridge_event).await;
+    assert_messenger_event(&mut other_ws, bridge_event).await;
+    assert!(std::fs::metadata(&probe_log).unwrap().len() > probes_before);
 
     let cancelled: Value = client
         .delete(format!(
@@ -938,6 +963,36 @@ async fn messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_bin
         .await
         .is_err(),
         "another signed-in user must not receive the owner's Teams events"
+    );
+
+    std::fs::remove_file(&signal_file).unwrap();
+    client
+        .post(&reauth_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_messenger_event(&mut ws, reauth_event).await;
+    let probes_before = std::fs::metadata(&probe_log).unwrap().len();
+    std::fs::write(&signal_file, "ok").unwrap();
+    assert_messenger_event(&mut ws, reauth_event).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while std::fs::metadata(&probe_log).unwrap().len() == probes_before {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("completion must force a fresh bridge probe");
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(200),
+            next_messenger_event(&mut ws, bridge_event)
+        )
+        .await
+        .is_err(),
+        "an otherwise unchanged status with a new checkedAt must not trigger a refresh"
     );
 
     // WS Messenger RPC bridge: messenger.register -> messenger.request -> messenger.result

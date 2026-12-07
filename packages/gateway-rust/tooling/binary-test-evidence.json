@@ -5317,6 +5317,16 @@
     },
     {
       "direction": "server-to-client-candidate",
+      "type": "messenger.bridge-status.changed",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
+        }
+      ]
+    },
+    {
+      "direction": "server-to-client-candidate",
       "type": "messenger.teams-reauth.changed",
       "tests": [
         {
@@ -6919,6 +6929,15 @@
         {
           "file": "tests/binary_providers_routes.rs",
           "name": "provider_update_checks_background_service_populates_and_refreshes_provider_updates"
+        }
+      ]
+    },
+    {
+      "name": "messengerBridgeStatusProbe",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary"
         }
       ]
     },
