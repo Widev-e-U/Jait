@@ -1177,6 +1177,8 @@ impl Application {
                 }
             })
         };
+        let consent_routes = settings_chat
+            .then(|| super::consent_mount::composed_consent_routes(&auth, consent.clone()));
         let chat = factory
             .map(|factory| {
                 ChatRoutes::new(
@@ -1188,6 +1190,9 @@ impl Application {
                 .map(|mut chat| {
                     chat.project_activity = Some(project_activity.clone());
                     chat.consent = Some(consent.clone());
+                    chat.consent_claim = consent_routes
+                        .as_ref()
+                        .and_then(|routes| routes.claim.clone());
                     chat.completion = Some(super::chat_completion::completion_sink(
                         auth.worker(),
                         ws_hub.clone(),
@@ -1837,8 +1842,7 @@ impl Application {
             );
         }
         let mut consent_decisions: Option<Arc<dyn crate::ws::WsConsentControl>> = None;
-        if settings_chat {
-            let routes = super::consent_mount::composed_consent_routes(&auth, consent.clone());
+        if let Some(routes) = consent_routes {
             consent_decisions = Some(Arc::new(routes.clone()));
             router = router.merge(routes.router());
         }

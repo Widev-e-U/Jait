@@ -3877,12 +3877,31 @@ async fn web_acp_chat_correlates_streamed_approval_with_owner_consent() {
             pending["segments"][0]["callIds"],
             json!([format!("approval-{action_id}")])
         );
+        let route = format!("/api/sessions/{session}/approve");
         let (status, body) = post_json(
             &client,
             base,
             &owner,
-            &format!("/api/consent/{consent_id}/approve"),
-            json!({}),
+            &route,
+            json!({"requestId": consent_id, "approved": true}),
+        )
+        .await;
+        assert_eq!(status, 409, "{body}");
+        let (status, body) = post_json(
+            &client,
+            base,
+            &owner,
+            &route,
+            json!({"requestId": action_id, "approved": "true"}),
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        let (status, body) = post_json(
+            &client,
+            base,
+            &owner,
+            &route,
+            json!({"requestId": action_id, "approved": true}),
         )
         .await;
         assert_eq!(status, 200, "{body}");
