@@ -11,13 +11,14 @@ const prompt: OptimisticUserMessageLike = { id: 'local-prompt', role: 'user', co
 const answer: OptimisticUserMessageLike = { id: 'local-answer', role: 'assistant', content: 'Long streamed answer' }
 function Harness() {
   const params = new URLSearchParams(location.search)
-  const [messages, setMessages] = useState(history)
+  const initialHistory = params.has('firstSend') ? [] : history
+  const [messages, setMessages] = useState(initialHistory)
   const [answerHeight, setAnswerHeight] = useState(80)
   const [isStreaming, setIsStreaming] = useState(false)
   const latestUser = [...messages].reverse().find(message => message.role === 'user')
   const renderKey = (message: OptimisticUserMessageLike) => (message.renderId ?? message.id)
   return <>
-    <button onClick={() => { setMessages([...history, prompt, answer]); setIsStreaming(true) }}>Start reply</button>
+    <button onClick={() => { setMessages([...initialHistory, prompt, answer]); setIsStreaming(true) }}>Start reply</button>
     <button onClick={() => setAnswerHeight(1200)}>Grow reply</button>
     <button onClick={() => {
       setIsStreaming(false)

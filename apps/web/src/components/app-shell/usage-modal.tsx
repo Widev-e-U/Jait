@@ -1,3 +1,4 @@
+import { subscribeGatewayEvents } from '@/lib/gateway-events'
 /**
  * Live provider subscription usage, grouped by configured provider profile.
  */
@@ -394,31 +395,28 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
     }
   }, [])
 
-  // Prepare usage before opening the modal. Hidden and idle clients do no work.
-  // Multiple mounted headers share the store's promise and freshness timestamp.
+  // Warm the shared cache on user activity and after a chat turn changes usage.
   useEffect(() => {
     if (!token) return
-    let lastActiveAt = Date.now()
     const refresh = () => {
-      if (document.visibilityState === 'visible' && navigator.onLine
-        && Date.now() - lastActiveAt < 10 * 60_000) void load(false, true)
+      if (document.visibilityState === 'visible' && navigator.onLine) void load(false, true)
     }
-    const active = () => { lastActiveAt = Date.now(); refresh() }
-    const visible = () => { if (document.visibilityState === 'visible') active() }
     refresh()
-    const interval = window.setInterval(refresh, 60_000)
-    document.addEventListener('visibilitychange', visible)
-    window.addEventListener('online', active)
-    window.addEventListener('pointerdown', active, { passive: true })
-    window.addEventListener('keydown', active)
-    window.addEventListener('wheel', active, { passive: true })
+    const unsubscribe = subscribeGatewayEvents(['session.streaming'], ({ payload }) => {
+      if ((payload as { streaming?: boolean } | undefined)?.streaming === false) refresh()
+    })
+    document.addEventListener('visibilitychange', refresh)
+    window.addEventListener('online', refresh)
+    window.addEventListener('pointerdown', refresh, { passive: true })
+    window.addEventListener('keydown', refresh)
+    window.addEventListener('wheel', refresh, { passive: true })
     return () => {
-      window.clearInterval(interval)
-      document.removeEventListener('visibilitychange', visible)
-      window.removeEventListener('online', active)
-      window.removeEventListener('pointerdown', active)
-      window.removeEventListener('keydown', active)
-      window.removeEventListener('wheel', active)
+      unsubscribe()
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('online', refresh)
+      window.removeEventListener('pointerdown', refresh)
+      window.removeEventListener('keydown', refresh)
+      window.removeEventListener('wheel', refresh)
     }
   }, [token, load])
 

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { clearGatewayConnection, publishGatewayEvent, setGatewayConnection } from '@/lib/gateway-events'
 import { useScreenShare } from './useScreenShare'
 
 const hooks = vi.hoisted(() => ({ effects: [] as Array<() => unknown>, setters: [] as Array<ReturnType<typeof vi.fn>> }))
@@ -17,7 +18,18 @@ vi.mock('@/lib/gateway-url', () => ({ getApiUrl: () => '', getWsUrl: () => 'ws:/
 vi.mock('@/lib/device-id', () => ({ generateDeviceId: () => 'web-device', detectPlatform: () => 'web' }))
 vi.mock('sonner', () => ({ toast: toastMock }))
 
+let gatewaySocket: WebSocket | undefined
+
+function openGatewaySocket() {
+  const socket = { readyState: WebSocket.OPEN, send: vi.fn() }
+  gatewaySocket = socket as unknown as WebSocket
+  setGatewayConnection(gatewaySocket, 'token')
+  return socket
+}
+
 afterEach(() => {
+  if (gatewaySocket) clearGatewayConnection(gatewaySocket)
+  gatewaySocket = undefined
   hooks.effects = []
   hooks.setters = []
   toastMock.mockClear()
@@ -30,24 +42,17 @@ describe('screen share signaling', () => {
     let resolveApproval!: (value: unknown) => void
     const approval = new Promise(resolve => { resolveApproval = resolve })
     const capture = vi.fn(() => new Promise(() => {}))
-    const sockets: Array<{ onmessage?: (event: { data: string }) => void; close: ReturnType<typeof vi.fn> }> = []
-    class Socket {
-      onmessage?: (event: { data: string }) => void
-      close = vi.fn()
-      constructor() { sockets.push(this) }
-    }
     vi.stubGlobal('window', {})
     vi.stubGlobal('navigator', { userAgent: 'Chrome', platform: 'Linux', mediaDevices: { getDisplayMedia: capture } })
-    vi.stubGlobal('WebSocket', Socket)
     vi.stubGlobal('fetch', vi.fn((url: string) => url.endsWith('/approve')
       ? approval
       : Promise.resolve({ ok: true, json: async () => ({ devices: [], activeSession: null }) })))
     useScreenShare({ token: 'token' })
     const cleanups = hooks.effects.map(effect => effect())
-    sockets[0]!.onmessage?.({ data: JSON.stringify({ type: 'screen-share:start-request', payload: {
+    publishGatewayEvent('screen-share:start-request', {
       sessionId: 'share-one', hostDeviceId: 'web-device', viewerDeviceIds: ['viewer'],
       initiatedBy: 'agent', requireConsent: true,
-    } }) })
+    })
     const options = toastMock.mock.calls[0]![1] as { action: { onClick: () => void } }
     options.action.onClick()
     expect(capture).not.toHaveBeenCalled()
@@ -63,20 +68,17 @@ describe('screen share signaling', () => {
   })
 
   it('requires an explicit host decision for an agent request even if it claims no consent is needed', () => {
-    const sockets: Array<{ onmessage?: (event: { data: string }) => void; close: ReturnType<typeof vi.fn> }> = []
-    class Socket { onmessage?: (event: { data: string }) => void; close = vi.fn(); constructor() { sockets.push(this) } }
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ devices: [], activeSession: null }) })
     vi.stubGlobal('window', {})
     vi.stubGlobal('localStorage', { getItem: () => JSON.stringify(['*']) })
     vi.stubGlobal('navigator', { userAgent: 'Chrome', platform: 'Linux' })
-    vi.stubGlobal('WebSocket', Socket)
     vi.stubGlobal('fetch', fetchMock)
     useScreenShare({ token: 'token' })
     const cleanups = hooks.effects.map(effect => effect())
-    sockets[0]!.onmessage?.({ data: JSON.stringify({ type: 'screen-share:start-request', payload: {
+    publishGatewayEvent('screen-share:start-request', {
       sessionId: 'share', hostDeviceId: 'web-device', viewerDeviceIds: ['viewer'],
       initiatedBy: 'agent', requireConsent: false,
-    } }) })
+    })
     expect(toastMock).toHaveBeenCalledWith('An agent wants to view this screen', expect.any(Object))
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/approve'))).toBe(false)
     cleanups.forEach(cleanup => { if (typeof cleanup === 'function') cleanup() })
@@ -195,25 +197,18 @@ describe('screen share signaling', () => {
   it('keeps the current connection when another share stops', async () => {
     const peers: Array<{ close: ReturnType<typeof vi.fn> }> = []
     class Peer { close = vi.fn(); constructor() { peers.push(this) } }
-    const sockets: Array<{ onmessage?: (event: { data: string }) => void; close: ReturnType<typeof vi.fn> }> = []
-    class Socket {
-      onmessage?: (event: { data: string }) => void
-      close = vi.fn()
-      constructor() { sockets.push(this) }
-    }
     vi.stubGlobal('window', {})
     vi.stubGlobal('navigator', { userAgent: 'Chrome', platform: 'Linux' })
     vi.stubGlobal('RTCPeerConnection', Peer)
-    vi.stubGlobal('WebSocket', Socket)
     vi.stubGlobal('fetch', vi.fn(async (url: string) => ({ ok: true, json: async () =>
       url.endsWith('/join') ? { session: { id: 'current' } } : { devices: [], activeSession: null },
     })))
     const share = useScreenShare({ token: 'token' })
     const cleanups = hooks.effects.map(effect => effect())
     await share.requestRemoteShare('host', 'current')
-    sockets[0]!.onmessage?.({ data: JSON.stringify({ type: 'screen-share:state-update', payload: {
+    publishGatewayEvent('screen-share:state-update', {
       id: 'other', status: 'idle', hostDeviceId: 'host', viewers: [{ deviceId: 'web-device' }],
-    } }) })
+    })
     expect(peers[0]!.close).not.toHaveBeenCalled()
     cleanups.forEach(cleanup => { if (typeof cleanup === 'function') cleanup() })
   })
@@ -222,21 +217,18 @@ describe('screen share signaling', () => {
     let finishCapture!: (stream: unknown) => void
     const trackStop = vi.fn()
     const peers = vi.fn()
-    const sockets: Array<{ onmessage?: (event: { data: string }) => void; close: ReturnType<typeof vi.fn> }> = []
-    class Socket { onmessage?: (event: { data: string }) => void; close = vi.fn(); constructor() { sockets.push(this) } }
     vi.stubGlobal('window', {})
     vi.stubGlobal('navigator', { userAgent: 'Chrome', platform: 'Linux', mediaDevices: {
       getDisplayMedia: () => new Promise(resolve => { finishCapture = resolve }),
     } })
     vi.stubGlobal('RTCPeerConnection', peers)
-    vi.stubGlobal('WebSocket', Socket)
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ devices: [], activeSession: null }) }))
     const share = useScreenShare({ token: 'token' })
     const cleanups = hooks.effects.map(effect => effect())
     const starting = share.startHosting('share-one')
-    sockets[0]!.onmessage?.({ data: JSON.stringify({ type: 'screen-share:state-update', payload: {
+    publishGatewayEvent('screen-share:state-update', {
       id: 'share-one', status: 'idle', hostDeviceId: 'web-device', viewers: [],
-    } }) })
+    })
     finishCapture({ getVideoTracks: () => [{ label: 'Screen' }], getTracks: () => [{ stop: trackStop }] })
     await starting
     expect(trackStop).toHaveBeenCalledOnce()
@@ -249,14 +241,11 @@ describe('screen share signaling', () => {
     const trackStop = vi.fn()
     const peers: Array<{ close: ReturnType<typeof vi.fn> }> = []
     class Peer { close = vi.fn(); constructor() { peers.push(this) } }
-    const sockets: Array<{ onmessage?: (event: { data: string }) => void; close: ReturnType<typeof vi.fn> }> = []
-    class Socket { onmessage?: (event: { data: string }) => void; close = vi.fn(); constructor() { sockets.push(this) } }
     vi.stubGlobal('window', {})
     vi.stubGlobal('navigator', { userAgent: 'Chrome', platform: 'Linux', mediaDevices: {
       getDisplayMedia: () => new Promise(resolve => { finishCapture = resolve }),
     } })
     vi.stubGlobal('RTCPeerConnection', Peer)
-    vi.stubGlobal('WebSocket', Socket)
     vi.stubGlobal('fetch', vi.fn(async (url: string) => ({ ok: true, json: async () =>
       url.endsWith('/join') ? { session: { id: 'new' } } : { devices: [], activeSession: null },
     })))
@@ -264,9 +253,9 @@ describe('screen share signaling', () => {
     const cleanups = hooks.effects.map(effect => effect())
     const starting = share.startHosting('old')
     await share.requestRemoteShare('host', 'new')
-    sockets[0]!.onmessage?.({ data: JSON.stringify({ type: 'screen-share:state-update', payload: {
+    publishGatewayEvent('screen-share:state-update', {
       id: 'old', status: 'idle', hostDeviceId: 'web-device', viewers: [],
-    } }) })
+    })
     finishCapture({ getVideoTracks: () => [{ label: 'Screen' }], getTracks: () => [{ stop: trackStop }] })
     await starting
     expect(trackStop).toHaveBeenCalledOnce()
@@ -277,24 +266,21 @@ describe('screen share signaling', () => {
   it('does not capture after a pending approval was stopped', async () => {
     let finishApproval!: (response: unknown) => void
     const capture = vi.fn()
-    const sockets: Array<{ onmessage?: (event: { data: string }) => void; close: ReturnType<typeof vi.fn> }> = []
-    class Socket { onmessage?: (event: { data: string }) => void; close = vi.fn(); constructor() { sockets.push(this) } }
     vi.stubGlobal('window', {})
     vi.stubGlobal('navigator', { userAgent: 'Chrome', platform: 'Linux', mediaDevices: { getDisplayMedia: capture } })
-    vi.stubGlobal('WebSocket', Socket)
     vi.stubGlobal('fetch', vi.fn((url: string) => url.endsWith('/approve')
       ? new Promise(resolve => { finishApproval = resolve })
       : Promise.resolve({ ok: true, json: async () => ({ devices: [], activeSession: null }) })))
     useScreenShare({ token: 'token' })
     const cleanups = hooks.effects.map(effect => effect())
-    sockets[0]!.onmessage?.({ data: JSON.stringify({ type: 'screen-share:start-request', payload: {
+    publishGatewayEvent('screen-share:start-request', {
       sessionId: 'share-one', hostDeviceId: 'web-device', viewerDeviceIds: ['viewer'], initiatedBy: 'agent', requireConsent: true,
-    } }) })
+    })
     const options = toastMock.mock.calls[0]![1] as { action: { onClick: () => void } }
     options.action.onClick()
-    sockets[0]!.onmessage?.({ data: JSON.stringify({ type: 'screen-share:state-update', payload: {
+    publishGatewayEvent('screen-share:state-update', {
       id: 'share-one', status: 'idle', hostDeviceId: 'web-device', viewers: [],
-    } }) })
+    })
     finishApproval({ ok: true, json: async () => ({ session: { id: 'share-one', status: 'sharing', pendingApproval: false } }) })
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(capture).not.toHaveBeenCalled()
@@ -329,21 +315,11 @@ describe('screen share signaling', () => {
       createOffer = vi.fn(async () => ({ type: 'offer', sdp: `offer-${peers.indexOf(this)}` }))
       constructor() { peers.push(this) }
     }
-    const sockets: Array<Socket> = []
-    class Socket {
-      static OPEN = 1
-      readyState = 1
-      onmessage?: (event: { data: string }) => void
-      send = vi.fn()
-      close = vi.fn()
-      constructor() { sockets.push(this) }
-    }
     const track = { label: 'Screen', stop: vi.fn(), addEventListener: vi.fn() }
     const stream = { getTracks: () => [track], getVideoTracks: () => [track] }
     const capture = vi.fn().mockResolvedValue(stream)
     vi.stubGlobal('window', {})
     vi.stubGlobal('navigator', { userAgent: 'Chrome', platform: 'Linux', mediaDevices: { getDisplayMedia: capture } })
-    vi.stubGlobal('WebSocket', Socket)
     vi.stubGlobal('RTCPeerConnection', Peer)
     vi.stubGlobal('RTCSessionDescription', class { constructor(public value: unknown) {} })
     vi.stubGlobal('fetch', vi.fn(async (url: string) => ({ ok: true, json: async () => url.endsWith('/approve')
@@ -351,8 +327,8 @@ describe('screen share signaling', () => {
       : { devices: [], activeSession: null } })))
     useScreenShare({ token: 'token' })
     const cleanups = hooks.effects.map(effect => effect())
-    const socket = sockets[0]!
-    const deliver = (type: string, payload: unknown) => socket.onmessage?.({ data: JSON.stringify({ type, payload }) })
+    const socket = openGatewaySocket()
+    const deliver = publishGatewayEvent
     deliver('screen-share:start-request', { sessionId: 'share', hostDeviceId: 'web-device', viewerDeviceIds: ['a'], initiatedBy: 'agent', requireConsent: true })
     const options = toastMock.mock.calls[0]![1] as { action: { onClick: () => void } }
     options.action.onClick()
@@ -403,20 +379,10 @@ describe('screen share signaling', () => {
       createAnswer = vi.fn().mockResolvedValue({ type: 'answer', sdp: 'answer' })
       constructor() { peers.push(this) }
     }
-    const sockets: Socket[] = []
-    class Socket {
-      static OPEN = 1
-      readyState = 1
-      onmessage?: (event: { data: string }) => void
-      send = vi.fn()
-      close = vi.fn()
-      constructor() { sockets.push(this) }
-    }
     vi.stubGlobal('window', {})
     vi.stubGlobal('navigator', { userAgent: 'Chrome', platform: 'Linux' })
     vi.stubGlobal('RTCPeerConnection', Peer)
     vi.stubGlobal('RTCSessionDescription', class { constructor(public value: unknown) {} })
-    vi.stubGlobal('WebSocket', Socket)
     vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => ({
       ok: true, json: async () => url.endsWith('/join')
         ? { session: { id: JSON.parse(String(options?.body)).sessionId } }
@@ -424,43 +390,36 @@ describe('screen share signaling', () => {
     })))
     const share = useScreenShare({ token: 'token' })
     const cleanups = hooks.effects.map(effect => effect())
-    const socket = sockets[0]!
+    const socket = openGatewaySocket()
     await share.requestRemoteShare('host-one', 'share-one')
-    socket.onmessage?.({ data: JSON.stringify({ type: 'screen-share:offer', payload: {
+    publishGatewayEvent('screen-share:offer', {
       sessionId: 'share-one', hostDeviceId: 'host-one', sdp: 'old-offer',
-    } }) })
+    })
     await share.requestRemoteShare('host-two', 'share-two')
     finishOldDescription()
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(peers[0]!.createAnswer).not.toHaveBeenCalled()
     expect(socket.send).not.toHaveBeenCalled()
-    socket.onmessage?.({ data: JSON.stringify({ type: 'screen-share:offer', payload: {
+    publishGatewayEvent('screen-share:offer', {
       sessionId: 'share-two', hostDeviceId: 'host-two', sdp: 'new-offer',
-    } }) })
+    })
     await vi.waitFor(() => expect(socket.send).toHaveBeenCalledOnce())
     expect(JSON.parse(socket.send.mock.calls[0]![0] as string).payload.sessionId).toBe('share-two')
     cleanups.forEach(cleanup => { if (typeof cleanup === 'function') cleanup() })
   })
 
-  it('registers a web viewer and opens its signaling socket after authentication', async () => {
+  it('registers a web viewer without opening a second socket', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ devices: [], activeSession: null }) })
-    const sockets: Array<{ onopen?: () => void; send: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }> = []
-    class Socket {
-      onopen?: () => void
-      send = vi.fn()
-      close = vi.fn()
-      constructor(public url: string) { sockets.push(this) }
-    }
+    const socket = vi.fn()
     vi.stubGlobal('window', {})
     vi.stubGlobal('navigator', { userAgent: 'Chrome', platform: 'Linux' })
     vi.stubGlobal('fetch', fetchMock)
-    vi.stubGlobal('WebSocket', Socket)
+    vi.stubGlobal('WebSocket', socket)
 
-    useScreenShare({ token: 'token' })
+    const share = useScreenShare({ token: 'token' })
     const cleanups = hooks.effects.map(effect => effect())
-    expect(sockets).toHaveLength(1)
-    sockets[0]!.onopen?.()
-    expect(sockets[0]!.send).toHaveBeenCalledWith(JSON.stringify({ type: 'subscribe', deviceId: 'web-device' }))
+    expect(share.signalingDeviceId).toBe('web-device')
+    expect(socket).not.toHaveBeenCalled()
     expect(fetchMock).toHaveBeenCalledWith('/api/screen-share/devices/register', expect.objectContaining({
       body: expect.stringContaining('"platform":"web"'),
     }))

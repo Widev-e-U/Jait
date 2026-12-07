@@ -1,3 +1,4 @@
+import { projectLanguageForPath as inferLanguage } from './project-language'
 import { useGitChangeCounts, refreshGitChangeCounts } from '@/lib/git-service'
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef, forwardRef, useImperativeHandle, memo, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import Editor, { loader } from '@monaco-editor/react'
@@ -21,8 +22,9 @@ import { ReadOnlyDiffView } from '@/components/diff/read-only-diff-view'
 import { BrowserViewLayout } from '@/components/remote/browser-view-layout'
 import { NoVncSessionView } from '@/components/remote/no-vnc-session-view'
 import { ReviewableEditor } from './reviewable-editor'
-import { ProjectImageViewer, isProjectImage } from './project-image-viewer'
-import { ProjectMarkdownView, ProjectPdfViewer, isProjectBinaryPreview, isProjectMarkdown, isProjectPdf } from './project-file-preview'
+import { ProjectImageViewer } from './project-image-viewer'
+import { ProjectMarkdownView, ProjectPdfViewer } from './project-file-preview'
+import { isProjectBinaryPreview, isProjectImage, isProjectMarkdown, isProjectPdf } from './project-file-types'
 import { cn } from '@/lib/utils'
 import { saveDetachedProjectTab, type DetachedProjectTabPayload } from '@/lib/detached-project-tab'
 import { applyActiveMonacoTheme } from '@/lib/vscode-theme-store'
@@ -218,24 +220,6 @@ const SKIP_DIRS = new Set([
   '.venv', 'venv', 'env', '.idea', '.vscode', '.DS_Store',
   'coverage', '.turbo', '.parcel-cache', 'target',
 ])
-
-function inferLanguage(path: string) {
-  const ext = path.split('.').pop()?.toLowerCase()
-  if (!ext) return 'plaintext'
-  const map: Record<string, string> = {
-    ts: 'typescript', tsx: 'typescript', js: 'javascript', jsx: 'javascript',
-    json: 'json', md: 'markdown', css: 'css', scss: 'scss', less: 'less',
-    html: 'html', py: 'python', yml: 'yaml', yaml: 'yaml', rs: 'rust',
-    go: 'go', java: 'java', c: 'c', cpp: 'cpp', h: 'c', hpp: 'cpp',
-    sh: 'shell', bash: 'shell', zsh: 'shell', sql: 'sql', xml: 'xml',
-    toml: 'toml', ini: 'ini', dockerfile: 'dockerfile', graphql: 'graphql',
-  }
-  return map[ext] ?? 'plaintext'
-}
-
-export function projectLanguageForPath(path: string) {
-  return inferLanguage(path)
-}
 
 type GitAutoFetchMode = false | true | 'all'
 

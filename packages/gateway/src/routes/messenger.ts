@@ -89,9 +89,11 @@ export function registerMessengerRoutes(
   bridge?: MessengerBridge,
   teamsReauth?: TeamsReauthService,
   onIncoming?: IncomingMessengerHandler,
+  onChange?: (owner: string) => void,
 ) {
   const messenger = new MessengerService(config.jwtSecret);
   messenger.onIncoming(onIncoming);
+  messenger.onChange(onChange);
   const auth = (request: FastifyRequest, reply: FastifyReply) =>
     requireAuth(request, reply, config.jwtSecret);
   bridge?.setGatewayHandler((owner, cmd, signal) =>

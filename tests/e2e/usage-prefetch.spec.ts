@@ -45,12 +45,10 @@ for (const width of [390, 1280]) {
     await page.getByRole('button', { name: 'Show usage' }).click()
     await expect(page.getByText('51% used', { exact: true })).toBeVisible()
     expect(liveRequests).toBe(2)
-    // One scheduled refresh while active, then no work after ten idle minutes.
+    // A visible idle tab does not periodically refresh. User activity can refresh stale usage.
     await page.clock.runFor(11 * 60_000)
-    await expect.poll(() => liveRequests).toBe(3)
-    await page.clock.runFor(10 * 60_000)
-    expect(liveRequests).toBe(3)
+    expect(liveRequests).toBe(2)
     await page.locator('body').dispatchEvent('pointerdown', { bubbles: true })
-    await expect.poll(() => liveRequests).toBe(4)
+    await expect.poll(() => liveRequests).toBe(3)
   })
 }

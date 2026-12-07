@@ -1,7 +1,7 @@
 import { GithubIntakeService } from "./services/github-intake.js";
 import { registerMessengerRoutes } from './routes/messenger.js';
 import { TeamsReauthService } from './services/bridge-reauth.js';
-import { bridgeStatuses } from './services/bridge-status.js';
+import { bridgeStatuses, hasBridgeStatusProbe } from './services/bridge-status.js';
 import { notificationAgentContext, notificationTitleWithAgent } from "@jait/shared";
 import { TeamChatService } from "./services/team-chat.js";
 import { registerTeamChatRoutes } from "./routes/team-chat.js";
@@ -288,8 +288,37 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
     });
   }
 
+  const socket = deps.ws;
+  let bridgeFingerprint: string | undefined;
+  let bridgeProbeRunning = false;
+  const checkBridgeStatus = async (force = false) => {
+    if (bridgeProbeRunning) return;
+    bridgeProbeRunning = true;
+    try {
+      const bridges = await bridgeStatuses(force);
+      const fingerprint = JSON.stringify(bridges.map(({ checkedAt: _checkedAt, ...status }) => status));
+      if (fingerprint === bridgeFingerprint) return;
+      bridgeFingerprint = fingerprint;
+      socket?.broadcastAll({
+        type: 'messenger.bridge-status.changed', sessionId: '', timestamp: new Date().toISOString(), payload: {},
+      });
+    } finally {
+      bridgeProbeRunning = false;
+    }
+  };
+  if (socket && hasBridgeStatusProbe()) {
+    const timer = setInterval(() => {
+      if (socket.liveSurfaces(null).size > 0) void checkBridgeStatus().catch(error => app.log.warn({ error }, 'Messenger bridge check failed'));
+    }, 60_000);
+    timer.unref?.();
+    app.addHook('onClose', async () => { clearInterval(timer); });
+  }
   const teamsReauth = deps.surfaceRegistry
-    ? new TeamsReauthService(deps.surfaceRegistry, () => { void bridgeStatuses(true); })
+    ? new TeamsReauthService(deps.surfaceRegistry, () => { void checkBridgeStatus(true).catch(error => app.log.warn({ error }, 'Messenger bridge check failed')); }, owner => {
+      socket?.broadcastToUser(owner, {
+        type: 'messenger.teams-reauth.changed', sessionId: '', timestamp: new Date().toISOString(), payload: {},
+      });
+    })
     : undefined;
   registerMessengerRoutes(app, config, deps.ws?.messenger, teamsReauth, (owner, message) => {
     // Connected desktop/web clients are alerted over the socket, phones via push.
@@ -317,6 +346,10 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
     });
     void deps.mobilePush?.sendMessengerMessage(owner, message).catch((error) => {
       app.log.warn({ error }, 'Messenger push failed');
+    });
+  }, owner => {
+    deps.ws?.broadcastToUser(owner, {
+      type: 'messenger.changed', sessionId: '', timestamp: new Date().toISOString(), payload: {},
     });
   });
   registerHealthRoutes(app, config, {
@@ -375,6 +408,9 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
       db: deps.db,
       lease: orchestrationLeasePath ? new FileOrchestrationLease(orchestrationLeasePath) : undefined,
       onOwnership: (event) => app.log.warn({ ...event }, "plan orchestration ownership changed"),
+      onRunChanged: socket ? (userId, runId, planId) => socket.broadcastToUser(userId, {
+        type: 'plan.run.changed', sessionId: '', timestamp: new Date().toISOString(), payload: { runId, planId },
+      }) : undefined,
       executor: new SubAgentTaskExecutor(routeWorkers({ jait: workflowWorker ?? unboundSubAgentRunner, acp: acpWorker })),
       verifier: deps.repoService
         ? createWorkflowVerifier({
@@ -822,7 +858,14 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
 
   // External messaging channel routes (WhatsApp, etc.)
   if (deps.channelManager) {
-    registerChannelRoutes(app, config, deps.channelManager);
+    const channels = deps.channelManager;
+    if (socket) {
+      channels.onStatusChanged(id => socket.broadcastAll({
+        type: 'channel.status.changed', sessionId: '', timestamp: new Date().toISOString(), payload: { id },
+      }));
+      app.addHook('onClose', async () => { channels.onStatusChanged(undefined); });
+    }
+    registerChannelRoutes(app, config, channels);
   }
 
   // MCP SSE server for external CLI agents

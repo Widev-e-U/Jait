@@ -1847,4 +1847,10 @@ export const migrations: Migration[] = [
         WHERE role <> 'tool' AND NOT (role = 'system' AND coalesce(segments, '') = '"inline-terminal-receipt"')`);
     },
   },
+  {
+    id: 87, name: "default_chat_runtime_mode",
+    run(db) {
+      db.exec("ALTER TABLE user_settings ADD COLUMN default_chat_runtime_mode TEXT NOT NULL DEFAULT 'supervised'");
+    },
+  },
 ];

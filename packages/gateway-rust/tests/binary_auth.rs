@@ -175,12 +175,24 @@ async fn binary_authentication_and_invitation_enforce_ownership() {
     let response = client
         .patch(url("/api/auth/settings"))
         .bearer_auth(token)
-        .json(&json!({"theme":"dark"}))
+        .json(&json!({"theme":"dark", "default_chat_runtime_mode":"full-access"}))
         .send()
         .await
         .unwrap();
     assert_eq!(response.status(), 200);
-    assert_eq!(response.json::<Value>().await.unwrap()["theme"], "dark");
+    let updated = response.json::<Value>().await.unwrap();
+    assert_eq!(updated["theme"], "dark");
+    assert_eq!(updated["default_chat_runtime_mode"], "full-access");
+    let persisted = client
+        .get(url("/api/auth/settings"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(persisted["default_chat_runtime_mode"], "full-access");
     let response = client
         .get(url("/api/auth/settings"))
         .bearer_auth(&other)
@@ -188,7 +200,9 @@ async fn binary_authentication_and_invitation_enforce_ownership() {
         .await
         .unwrap();
     assert_eq!(response.status(), 200);
-    assert_ne!(response.json::<Value>().await.unwrap()["theme"], "dark");
+    let other_settings = response.json::<Value>().await.unwrap();
+    assert_ne!(other_settings["theme"], "dark");
+    assert_eq!(other_settings["default_chat_runtime_mode"], "supervised");
     // Exercise the remaining auth subroutes through the same composed executable.
     let env_url = url("/api/auth/settings/env-status");
     assert_eq!(client.get(&env_url).send().await.unwrap().status(), 401);

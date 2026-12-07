@@ -98,3 +98,32 @@ test('completion and rollback consume pending text even before a paint', async (
   await paint(page)
   expect(await page.getByTestId('assistant-content').textContent()).toBe('partial kept')
 })
+
+test('a tool-heavy replay continues the partial reply and hands off to live events', async ({ page }) => {
+  await page.goto('/chat-stream-latency-repro.html')
+  await expect(page.getByTestId('assistant-content')).toHaveText('partial')
+  await page.evaluate(() => {
+    const controller = (Reflect.get(window, '__resumeStreamControllers') as ReadableStreamDefaultController<Uint8Array>[]).at(-1)!
+    const encoder = new TextEncoder()
+    let id = 0
+    const frame = (event: Record<string, unknown>, replay = true) =>
+      `id: ${++id}\ndata: ${JSON.stringify({ ...event, replay })}\n\n`
+    let replay = frame({ type: 'token', content: ' replayed' })
+    for (let i = 0; i < 80; i += 1) {
+      const callId = `read-${i}`
+      for (let update = 0; update < 7; update += 1) {
+        replay += frame({ type: 'tool_start', call_id: callId, tool: 'file.read', args: { path: `src/replay-fixture/${i}.ts` } })
+      }
+      replay += frame({ type: 'tool_result', call_id: callId, ok: true, message: 'Read complete' })
+    }
+    controller.enqueue(encoder.encode(replay))
+    controller.enqueue(encoder.encode(frame({ type: 'token', content: ' live result' }, false) + frame({ type: 'done' }, false)))
+  })
+  await expect(page.getByTestId('rendered-assistant')).toContainText('live result')
+  await expect(page.getByTestId('assistant-content')).toHaveText('partial replayed live result')
+  await expect(page.getByTestId('loading')).toHaveText('false')
+  await expect(page.getByTestId('message-count')).toHaveText('2')
+  const state = JSON.parse((await page.getByTestId('assistant-state').textContent())!)
+  expect(state.toolCalls).toHaveLength(80)
+  expect(state.toolCalls.map((call: { status: string }) => call.status)).toEqual(Array(80).fill('success'))
+})

@@ -4,21 +4,14 @@ import { latestUserTurnId } from '@/lib/conversation-turn'
 import { readChatLoop } from '@jait/shared'
 import { ChatLoopGoal } from '@/components/chat/loop-goal-card'
 import { AlertTriangle, FolderOpen, RotateCcw, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 
-import {
-  Conversation,
-  Message,
-  PromptInput,
-  Suggestions,
-  TodoList,
-  MessageQueue,
-  FilesChanged,
-  getChatTranscriptColumnLeft,
-  shouldShowFloatingLeftIndicator,
-} from '@/components/chat'
+import { PromptInput } from '@/components/chat/prompt-input'
+import { Suggestions } from '@/components/chat/suggestions'
+import { TodoList } from '@/components/chat/todo-list'
+import { FilesChanged } from '@/components/chat/files-changed'
+import { getChatTranscriptColumnLeft, shouldShowFloatingLeftIndicator } from '@/components/chat/floating-indicator-layout'
 import { ContextIndicator } from '@/components/chat/context-indicator'
-import { OpenUIActionContext } from '@/components/chat/openui-block'
 import {
   getChatColumnClassName,
   getChatComposerBoundaryClassName,
@@ -38,7 +31,6 @@ import {
 import { GitDiffIndicator } from '@/components/chat/git-diff-indicator'
 import { PlanReview } from '@/components/chat/plan-review'
 import { ConsentQueue, useConsentQueue } from '@/components/consent'
-import { GatewayToolApprovalContext, matchGatewayToolApprovals } from '@/components/chat/tool-call-card'
 import { TrajectoryPanel } from '@/components/debug/trajectory-panel'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { Button } from '@/components/ui/button'
@@ -48,6 +40,11 @@ import type { DefaultStreamingAction } from '@/lib/prompt-submit-routing'
 import { haveRenderInputsChanged } from '@/lib/message-element-cache'
 import type { SessionReasoningEffort } from '@/lib/session-chat-selection'
 import { getProjectRepositoryId } from '@/lib/project-repositories'
+
+const loadTranscript = () => import('./developer-chat-transcript')
+const DeveloperChatTranscript = lazy(() => loadTranscript().then(({ DeveloperChatTranscript }) => ({ default: DeveloperChatTranscript })))
+const Message = lazy(() => loadTranscript().then(({ Message }) => ({ default: Message })))
+const MessageQueue = lazy(() => loadTranscript().then(({ MessageQueue }) => ({ default: MessageQueue })))
 
 // Below this chat-panel width the floating context-window indicator (top-right)
 // sits on top of transcript text, so it is hidden entirely (display: none)
@@ -86,6 +83,8 @@ interface DeveloperChatWorkspaceProps {
   contextUsage: ContextUsage | null
   defaultStreamingAction: DefaultStreamingAction
   developerChatPanelStyle: CSSProperties
+  developerChatProviderLoading?: boolean
+  openingLayoutPending?: boolean
   developerChatSubmitLoading: boolean
   developerChatUiState: { showTodoList: boolean }
   developerComposerControlRow: ReactNode
@@ -139,6 +138,8 @@ interface DeveloperChatWorkspaceProps {
   onCliModelChange: (model: string | null) => void
   onReasoningEffortChange: (reasoningEffort: SessionReasoningEffort | null) => void
   waitingForRuntimeMode?: boolean
+  draftSettingsStatus?: 'loading' | 'error' | null
+  onRetryDraftSettings?: () => void
   onContinueChat: (options: { token: string | null; sessionId: string | null }) => Promise<unknown> | void
   onDequeueMessage: (id: string) => void
   onEditPreviousMessage: (...args: any[]) => void
@@ -210,6 +211,8 @@ export function DeveloperChatWorkspace({
   reasoningEffort,
   contextUsage,
   developerChatPanelStyle,
+  developerChatProviderLoading = false,
+  openingLayoutPending,
   developerChatSubmitLoading,
   developerChatUiState,
   developerComposerControlRow,
@@ -266,6 +269,8 @@ export function DeveloperChatWorkspace({
   onReasoningEffortChange,
   onContinueChat,
   waitingForRuntimeMode = false,
+  draftSettingsStatus,
+  onRetryDraftSettings,
   onDequeueMessage,
   onEditPreviousMessage,
   onExecutePlan,
@@ -307,14 +312,7 @@ export function DeveloperChatWorkspace({
 }: DeveloperChatWorkspaceProps) {
   const consent = useConsentQueue(activeSessionId, !!activeSessionId && !readOnly)
   const [reviewRequest, setReviewRequest] = useState<{ id: string }>()
-  const gatewayApproval = useMemo(() => {
-    const pending = readOnly || !activeSessionId ? [] : consent.queue.filter((request) => request.sessionId === activeSessionId)
-    if (!pending.length) return null
-    return {
-      requestsByCallId: matchGatewayToolApprovals(messages.flatMap((message) => message.toolCalls ?? []), pending),
-      review: (id: string) => setReviewRequest({ id }),
-    }
-  }, [activeSessionId, consent.queue, messages, readOnly])
+  const handleReviewRequest = useCallback((id: string) => setReviewRequest({ id }), [])
   const [isContinuing, setIsContinuing] = useState(false)
   const continuationPendingRef = useRef(false)
   const handleErrorRetry = useCallback(async () => {
@@ -569,69 +567,83 @@ export function DeveloperChatWorkspace({
             <p className="text-base text-muted-foreground mt-1">Just Another Intelligent Tool</p>
           </div>
           {newChatContext}
-          {!newChatContext && !projectsLoading && projects.length === 0 ? (
-            <div className="text-center space-y-3">
-              <p className="text-sm text-muted-foreground">Add a project folder to start chatting with your code.</p>
-              <Button variant="default" size="lg" onClick={onOpenAddProject}>
-                <FolderOpen className="h-4 w-4 mr-2" />
-                Add Project
-              </Button>
+          {draftSettingsStatus ? (
+            <div className="flex min-h-24 flex-col items-center justify-center gap-2 text-sm text-muted-foreground" role="status">
+              {draftSettingsStatus === 'loading' ? 'Loading chat access mode…' : (
+                <>
+                  <p>Could not load the default chat access mode.</p>
+                  <Button variant="outline" size="sm" onClick={onRetryDraftSettings}>Retry</Button>
+                </>
+              )}
             </div>
           ) : (
-            <Suggestions suggestions={activeProjectId ? projectSuggestions : suggestions} onSelect={onHandleSuggestion} />
+            <>
+              {!newChatContext && !projectsLoading && projects.length === 0 ? (
+                <div className="text-center space-y-3">
+                  <p className="text-sm text-muted-foreground">Add a project folder to start chatting with your code.</p>
+                  <Button variant="default" size="lg" onClick={onOpenAddProject}>
+                    <FolderOpen className="h-4 w-4 mr-2" />
+                    Add Project
+                  </Button>
+                </div>
+              ) : (
+                <Suggestions suggestions={activeProjectId ? projectSuggestions : suggestions} onSelect={onHandleSuggestion} />
+              )}
+              <div className="space-y-1.5">
+                {developerChatUiState.showTodoList && (
+                  <TodoList items={todoList} onClear={onClearTodoList} merged />
+                )}
+                {inlinePrompts}
+                {controlRowAboveComposer && developerComposerControlRow}
+                <ErrorBoundary name="Chat composer" variant="section" resetKeys={[activeSessionId, inputVersion, sendTarget]}>
+                  <PromptInput
+                    {...composerContext}
+                    onVoiceInput={onVoiceInput}
+                    voiceRecording={voiceRecording}
+                    voiceLevels={voiceLevels}
+                    voiceTranscribing={voiceTranscribing}
+                    onVoiceStop={onStopRecording}
+                    onVoiceSend={onVoiceSend}
+                    ref={promptInputRef}
+                    draftStateKey={getChatComposerDraftKey(activeSessionId)}
+                    value={inputValueRef.current}
+                    syncKey={inputVersion}
+                    segments={inputSegments}
+                    onChange={onHandleInputChange}
+                    onSubmit={onSubmit}
+                    onStop={onCancelRequest}
+                    defaultStreamingAction={defaultStreamingAction}
+                    onQueue={onQueue}
+                    onSteer={onSteer}
+                    onAskInParallel={onAskInParallel}
+                    isLoading={isLoading}
+                    submitLoading={developerChatSubmitLoading}
+                    providerLoading={developerChatProviderLoading}
+                    placeholder={developerPlaceholder}
+                    mode={chatMode}
+                    onModeChange={onChatModeChange}
+                    responseStyle={chatResponseStyle}
+                    onResponseStyleChange={onResponseStyleChange}
+                    sendTarget={sendTarget}
+                    onSendTargetChange={onSendTargetChange}
+                    showSendTargetSelector={false}
+                    provider={chatProvider}
+                    onProviderChange={onProviderChange}
+                    providerRuntimeMode={chatProviderRuntimeMode}
+                    onProviderRuntimeModeChange={onProviderRuntimeModeChange}
+                    cliModel={cliModel}
+                    onCliModelChange={onCliModelChange}
+                    reasoningEffort={reasoningEffort}
+                    onReasoningEffortChange={onReasoningEffortChange}
+                    repoRuntime={sendTarget === 'thread' ? threadTargetRepoRuntime : null}
+                    onMoveToGateway={sendTarget === 'thread' ? onMoveRepoToGateway : undefined}
+                    sessionInfo={sessionInfo}
+                  />
+                </ErrorBoundary>
+                {!controlRowAboveComposer && developerComposerControlRow}
+              </div>
+            </>
           )}
-          <div className="space-y-1.5">
-            {developerChatUiState.showTodoList && (
-              <TodoList items={todoList} onClear={onClearTodoList} merged />
-            )}
-            {inlinePrompts}
-            {controlRowAboveComposer && developerComposerControlRow}
-            <ErrorBoundary name="Chat composer" variant="section" resetKeys={[activeSessionId, inputVersion, sendTarget]}>
-              <PromptInput
-                {...composerContext}
-                onVoiceInput={onVoiceInput}
-                voiceRecording={voiceRecording}
-                voiceLevels={voiceLevels}
-                voiceTranscribing={voiceTranscribing}
-                onVoiceStop={onStopRecording}
-                onVoiceSend={onVoiceSend}
-                ref={promptInputRef}
-                draftStateKey={getChatComposerDraftKey(activeSessionId)}
-                value={inputValueRef.current}
-                syncKey={inputVersion}
-                segments={inputSegments}
-                onChange={onHandleInputChange}
-                onSubmit={onSubmit}
-                onStop={onCancelRequest}
-                defaultStreamingAction={defaultStreamingAction}
-                onQueue={onQueue}
-                onSteer={onSteer}
-                onAskInParallel={onAskInParallel}
-                isLoading={isLoading}
-                submitLoading={developerChatSubmitLoading}
-                placeholder={developerPlaceholder}
-                mode={chatMode}
-                onModeChange={onChatModeChange}
-                responseStyle={chatResponseStyle}
-                onResponseStyleChange={onResponseStyleChange}
-                sendTarget={sendTarget}
-                onSendTargetChange={onSendTargetChange}
-                showSendTargetSelector={false}
-                provider={chatProvider}
-                onProviderChange={onProviderChange}
-                providerRuntimeMode={chatProviderRuntimeMode}
-                onProviderRuntimeModeChange={onProviderRuntimeModeChange}
-                cliModel={cliModel}
-                onCliModelChange={onCliModelChange}
-                reasoningEffort={reasoningEffort}
-                onReasoningEffortChange={onReasoningEffortChange}
-                repoRuntime={sendTarget === 'thread' ? threadTargetRepoRuntime : null}
-                onMoveToGateway={sendTarget === 'thread' ? onMoveRepoToGateway : undefined}
-                sessionInfo={sessionInfo}
-              />
-            </ErrorBoundary>
-            {!controlRowAboveComposer && developerComposerControlRow}
-          </div>
         </div>
       </div>
     )
@@ -782,7 +794,6 @@ export function DeveloperChatWorkspace({
   const goalTop = activityHeaderHeight + (isMobile ? 56 : gitDiffIndicatorVisible ? 48 : 8)
 
   return (
-    <GatewayToolApprovalContext.Provider value={gatewayApproval}>
     <div
       ref={setChatPanelElement}
       data-browser-chat-scope
@@ -834,9 +845,13 @@ export function DeveloperChatWorkspace({
             </ErrorBoundary>
           ) : (
             <ErrorBoundary name="Chat transcript" variant="section" className={getChatTranscriptBoundaryClassName()} resetKeys={[activeSessionId, messages.length, messageQueue.length, showDesktopProject]}>
-              <OpenUIActionContext.Provider value={openUIActionContext}>
-                <Conversation
+              <Suspense fallback={<div role="status" className="p-4 text-sm text-muted-foreground">Loading chat…</div>}>
+                <DeveloperChatTranscript
                   key={transcriptKey}
+                  approvalRequests={consent.queue}
+                  onReviewRequest={handleReviewRequest}
+                  openUIActions={openUIActionContext}
+                  readOnly={readOnly}
                   sessionId={activeSessionId}
                   authToken={token}
                   onLatestContentViewed={onLatestContentViewed}
@@ -844,6 +859,7 @@ export function DeveloperChatWorkspace({
                   compact={showDesktopProject}
                   mobile={isMobile}
                   loading={isLoadingHistory}
+                  openingLayoutPending={!readOnly && openingLayoutPending}
                   isStreaming={isLoading}
                   loadingLabel="Loading chat"
                   messageContents={messageContents}
@@ -872,13 +888,13 @@ export function DeveloperChatWorkspace({
                       iconOnly={isMobile}
                     />
                   )}
-                </Conversation>
-              </OpenUIActionContext.Provider>
+                </DeveloperChatTranscript>
+              </Suspense>
             </ErrorBoundary>
           )}
 
           {readOnly && <p className="border-t px-4 py-3 text-center text-sm text-muted-foreground" role="status">Shared chat · Read-only. Only the owner can send messages or run tools.</p>}
-          {showNormalComposer && !readOnly && (
+          {showNormalComposer && !readOnly && !draftSettingsStatus && (
             <div ref={setComposerDockElement} data-chat-composer-dock className={getChatComposerBoundaryClassName(isMobile)}>
             <div className={getChatColumnClassName('space-y-1.5')}>
               {error && error !== 'login_required' && error !== 'limit_reached' && !isLoading && (
@@ -965,6 +981,7 @@ export function DeveloperChatWorkspace({
                   onSteer={onSteer}
                   isLoading={isLoading}
                   submitLoading={developerChatSubmitLoading}
+                  providerLoading={developerChatProviderLoading}
                   disabled={limitReached}
                   placeholder={developerPlaceholder}
                   mode={chatMode}
@@ -996,6 +1013,5 @@ export function DeveloperChatWorkspace({
         </>
       )}
     </div>
-    </GatewayToolApprovalContext.Provider>
   )
 }

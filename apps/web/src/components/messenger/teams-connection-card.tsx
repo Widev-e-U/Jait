@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { subscribeGatewayEvents } from '@/lib/gateway-events'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Loader2, LogIn, Plus, RefreshCw, ShieldQuestion, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -24,8 +25,6 @@ interface ReauthState {
   liveViewUrl: string | null
 }
 
-const POLL_MS = 60_000
-const REAUTH_POLL_MS = 2_000
 const REAUTH_URL = '/api/messenger/bridge-reauth/teams'
 
 function timeOf(value?: string): string {
@@ -82,6 +81,7 @@ export function TeamsConnectionCard({ className }: { className?: string }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [reauth, setReauth] = useState<ReauthState | null>(null)
+  const reauthRevision = useRef(0)
   const [reauthOpen, setReauthOpen] = useState(false)
   const [selectedTenant, setSelectedTenant] = useState<{ accountId: string; tenantId: string; name: string } | null>(null)
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
@@ -109,11 +109,11 @@ export function TeamsConnectionCard({ className }: { className?: string }) {
 
   useEffect(() => {
     void load(false)
-    const timer = window.setInterval(() => void load(false), POLL_MS)
-    return () => window.clearInterval(timer)
+    return subscribeGatewayEvents(['messenger.bridge-status.changed', 'gateway.connected'], () => void load(false))
   }, [load])
 
   const callReauth = useCallback(async (method: 'GET' | 'POST' | 'DELETE', request?: ReauthRequest) => {
+    const revision = ++reauthRevision.current
     try {
       const response = await fetch(REAUTH_URL, {
         method,
@@ -122,8 +122,10 @@ export function TeamsConnectionCard({ className }: { className?: string }) {
         ...(method === 'POST' && request ? { body: JSON.stringify(request) } : {}),
       })
       if (!response.ok) throw new Error(`Re-authentication request failed (${response.status})`)
-      setReauth((await response.json()) as ReauthState)
+      const next = (await response.json()) as ReauthState
+      if (revision === reauthRevision.current) setReauth(next)
     } catch (failure) {
+      if (revision !== reauthRevision.current) return
       setReauth({
         phase: 'error',
         message: failure instanceof Error ? failure.message : 'Re-authentication request failed',
@@ -169,8 +171,7 @@ export function TeamsConnectionCard({ className }: { className?: string }) {
   const reauthPhase = reauth?.phase
   useEffect(() => {
     if (!reauthOpen || !reauthPhase || !['starting', 'waiting_login', 'applying'].includes(reauthPhase)) return
-    const timer = window.setInterval(() => void callReauth('GET'), REAUTH_POLL_MS)
-    return () => window.clearInterval(timer)
+    return subscribeGatewayEvents(['messenger.teams-reauth.changed', 'gateway.connected'], () => void callReauth('GET'))
   }, [reauthOpen, reauthPhase, callReauth])
 
   useEffect(() => {

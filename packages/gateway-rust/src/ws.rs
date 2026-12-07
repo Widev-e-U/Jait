@@ -2667,30 +2667,17 @@ impl WsHub {
         true
     }
 
-    /// Record the device a subscribed client named, for addressed screen-share signaling.
-    fn set_device(&self, client_id: &str, device_id: Option<String>) {
-        if let Some(client) = self
-            .inner
-            .lock()
-            .expect("hub state")
-            .clients
-            .get_mut(client_id)
-            .filter(|client| Self::credential_current(client))
-        {
-            client.device_id = device_id;
-        }
-    }
-
     pub fn bind_session(&self, client_id: &str, session_id: &str) -> bool {
         self.bind_checked(client_id, session_id, 0, true)
     }
-    async fn bind_session_with_authority(&self, client_id: &str, session_id: &str) -> bool {
-        let Some(authority) = &self.config.session_authority else {
-            return self.bind_session(client_id, session_id);
-        };
-        if session_id.is_empty() {
-            return false;
-        }
+
+    /// Apply both halves of a shared socket subscription after checking chat access.
+    async fn bind_browser_subscription(
+        &self,
+        client_id: &str,
+        session_id: Option<&str>,
+        device_id: Option<&str>,
+    ) -> bool {
         let (user_id, generation, sender) = {
             let inner = self.inner.lock().expect("hub state");
             let Some(client) = inner.clients.get(client_id) else {
@@ -2705,13 +2692,20 @@ impl WsHub {
             };
             (user.clone(), client.generation, client.outbound.clone())
         };
-        let scope = DeliveryScope::Session {
-            user_id: user_id.clone(),
-            session_id: session_id.into(),
-            generation,
-        };
-        if !self.authorized(&scope) || !authority.session_owned(&user_id, session_id).await {
-            return false;
+        if let Some(session_id) = session_id {
+            let scope = DeliveryScope::Session {
+                user_id: user_id.clone(),
+                session_id: session_id.into(),
+                generation,
+            };
+            if !self.authorized(&scope)
+                || match &self.config.session_authority {
+                    Some(authority) => !authority.session_owned(&user_id, session_id).await,
+                    None => false,
+                }
+            {
+                return false;
+            }
         }
         let mut inner = self.inner.lock().expect("hub state");
         let Some(client) = inner.clients.get_mut(client_id) else {
@@ -2725,7 +2719,8 @@ impl WsHub {
             return false;
         }
         client.generation = client.generation.wrapping_add(1);
-        client.session_id = Some(session_id.into());
+        client.session_id = session_id.map(str::to_owned);
+        client.device_id = device_id.map(str::to_owned);
         true
     }
     pub fn subscribe(&self, client_id: &str, key: &str) -> bool {
@@ -4058,9 +4053,10 @@ async fn handle_message(
                 Some("terminal.op-response" | "tool.op-response" | "provider.op-response")
             )
         {
-            if let (Some(op_kind), Some(payload)) =
-                (kind.and_then(RemoteOpKind::from_response), parsed.get("payload"))
-            {
+            if let (Some(op_kind), Some(payload)) = (
+                kind.and_then(RemoteOpKind::from_response),
+                parsed.get("payload"),
+            ) {
                 hub.receive_remote_op_response(client_id, op_kind, payload)
                     .await;
             }
@@ -4102,19 +4098,14 @@ async fn handle_message(
             handle_paired_node_registration(hub, client_id, false, parsed["payload"].clone()).await;
         }
         "subscribe" => {
-            let permitted = match session.as_deref() {
-                Some(id) => hub.bind_session_with_authority(client_id, id).await,
-                None => true,
-            };
-            if permitted {
-                hub.set_device(
-                    client_id,
-                    parsed
-                        .get("deviceId")
-                        .and_then(Value::as_str)
-                        .filter(|id| !id.is_empty())
-                        .map(str::to_owned),
-                );
+            let device_id = parsed
+                .get("deviceId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty());
+            if hub
+                .bind_browser_subscription(client_id, session.as_deref(), device_id)
+                .await
+            {
                 let _ = hub.send_to_client(
                     client_id,
                     envelope(
@@ -4865,8 +4856,29 @@ async fn handle_node_message(
 ) {
     let bound = hub.session_binding(client_id);
     let session = Some(bound.as_deref().unwrap_or(""));
+    let request_id = if matches!(kind, "nodes.update-permissions" | "nodes.forget") {
+        payload.get("requestId").and_then(Value::as_str)
+    } else {
+        None
+    };
     let fail = |code: &str, message: &str| {
-        let _ = hub.send_to_client(client_id, error_envelope(session, code, message));
+        let mut reply = error_envelope(session, code, message);
+        if let Some(id) = request_id {
+            reply["payload"]["requestId"] = json!(id);
+        }
+        let _ = hub.send_to_client(client_id, reply);
+    };
+    let acknowledge_save = || {
+        if let Some(id) = request_id {
+            let _ = hub.send_to_client(
+                client_id,
+                envelope(
+                    "nodes.permissions.saved",
+                    session,
+                    json!({ "requestId": id }),
+                ),
+            );
+        }
     };
     let user = {
         let inner = hub.inner.lock().expect("hub state");
@@ -5028,6 +5040,7 @@ async fn handle_node_message(
                 return;
             }
             broadcast_node_permissions(hub, snapshot().await);
+            acknowledge_save();
         }
         _ => {
             let Some(id) = node_id(payload) else {
@@ -5043,7 +5056,10 @@ async fn handle_node_message(
                     fail("NODE_ONLINE", "Disconnect this node before forgetting it");
                 }
                 Ok(Ok(NodeForget::NotFound)) => fail("NOT_FOUND", "Node not found"),
-                Ok(Ok(NodeForget::Forgotten)) => broadcast_node_permissions(hub, snapshot().await),
+                Ok(Ok(NodeForget::Forgotten)) => {
+                    broadcast_node_permissions(hub, snapshot().await);
+                    acknowledge_save();
+                }
                 _ => fail("NODES_UNAVAILABLE", "Node registry unavailable"),
             }
         }
@@ -5750,7 +5766,10 @@ mod tests {
             expires_at: u64::MAX,
         };
         hub.authenticate_client("client", identity());
-        assert!(hub.bind_session_with_authority("client", "s").await);
+        assert!(
+            hub.bind_browser_subscription("client", Some("s"), None)
+                .await
+        );
         hub.broadcast_to_session("s", "test", json!({}));
         let event = rx.try_recv().unwrap();
         assert!(
@@ -5782,7 +5801,7 @@ mod tests {
                 .await
         });
         started_rx.await.unwrap();
-        let binding = hub.bind_session_with_authority("client", "s");
+        let binding = hub.bind_browser_subscription("client", Some("s"), None);
         tokio::pin!(binding);
         assert!(
             std::future::poll_fn(|cx| std::task::Poll::Ready(

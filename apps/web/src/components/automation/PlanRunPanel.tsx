@@ -1,3 +1,4 @@
+import { subscribeGatewayRefresh } from '@/lib/gateway-events'
 /**
  * Plan runs for one plan: start a run, follow its tasks, workers, attempts and
  * pending approvals, cancel it, and resume it. Resuming needs a retry or fail
@@ -312,19 +313,18 @@ export function PlanRunPanel({ planId }: { planId: string }) {
     }
   }, [planId])
 
-  useEffect(() => {
-    void loadRuns()
-  }, [loadRuns])
+  useEffect(() => subscribeGatewayRefresh([], loadRuns), [loadRuns])
 
   const selectedId = selected?.id
   const selectedStatus = selected?.status
   useEffect(() => {
-    if (!selectedId || selectedStatus !== 'running') return
-    const timer = setInterval(() => {
-      void agentsApi.getPlanRun(selectedId).then(setSelected).catch(() => undefined)
-    }, 4000)
-    return () => clearInterval(timer)
-  }, [selectedId, selectedStatus])
+    if (!selectedId) return
+    let cancelled = false
+    const unsubscribe = subscribeGatewayRefresh(['plan.run.changed'], () => agentsApi.getPlanRun(selectedId).then(run => {
+      if (!cancelled) setSelected(run)
+    }), ({ payload }) => (payload as { runId?: string } | undefined)?.runId === selectedId)
+    return () => { cancelled = true; unsubscribe() }
+  }, [selectedId])
 
   const [integration, setIntegration] = useState<OrchestrationIntegrationView | null>(null)
   const hasReviewBranch = Boolean(selected?.integrationBranch)

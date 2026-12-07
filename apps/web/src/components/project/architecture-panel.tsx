@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
-import mermaid from 'mermaid'
 import { Loader2, RefreshCw, Download, Copy, Check, ZoomIn, ZoomOut, Maximize2, Bot } from 'lucide-react'
 import { TooltipHint } from '@/components/ui/tooltip'
 
@@ -26,7 +25,6 @@ export interface ArchitecturePanelProps {
 /*  Mermaid initialization                                             */
 /* ------------------------------------------------------------------ */
 
-let mermaidInitialized = false
 const MIN_ZOOM = 0.1
 const MAX_ZOOM = 20
 
@@ -48,7 +46,7 @@ function zoomAroundPoint(
   }
 }
 
-function initMermaid(theme: 'dark' | 'light') {
+function initMermaid(mermaid: typeof import('mermaid')['default'], theme: 'dark' | 'light') {
   mermaid.initialize({
     startOnLoad: false,
     theme: theme === 'dark' ? 'dark' : 'default',
@@ -71,7 +69,6 @@ function initMermaid(theme: 'dark' | 'light') {
       edgeLabelBackground: '#1e293b',
     } : {},
   })
-  mermaidInitialized = true
 }
 
 /* ------------------------------------------------------------------ */
@@ -102,7 +99,9 @@ export function ArchitecturePanel({
     const id = ++renderIdRef.current
 
     try {
-      if (!mermaidInitialized) initMermaid(theme)
+      const { default: mermaid } = await import('mermaid')
+      if (id !== renderIdRef.current) return
+      initMermaid(mermaid, theme)
 
       // Validate first
       const valid = await mermaid.parse(source)
@@ -141,20 +140,10 @@ export function ArchitecturePanel({
     }
   }, [onRenderResult, theme])
 
-  // Re-init mermaid when theme changes
   useEffect(() => {
-    initMermaid(theme)
-    mermaidInitialized = true
-    if (diagram) {
-      void renderDiagram(diagram)
-    }
-  }, [theme, diagram, renderDiagram])
-
-  // Render diagram when it changes
-  useEffect(() => {
-    if (diagram) {
-      void renderDiagram(diagram)
-    }
+    if (!diagram) return
+    void renderDiagram(diagram)
+    return () => { renderIdRef.current++ }
   }, [diagram, renderDiagram])
 
   const handleCopy = useCallback(() => {

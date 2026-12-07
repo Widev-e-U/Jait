@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { X } from 'lucide-react'
-import { TerminalView } from './terminal-view'
+import { TerminalView } from './lazy-terminal-view'
 import { useConfiguredTheme } from '@/hooks/use-configured-theme'
 
 export interface DetachedTerminalPayload {

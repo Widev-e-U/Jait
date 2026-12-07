@@ -12,7 +12,7 @@ async function authHeader(jwtSecret: string, userId: string) {
 }
 
 describe("auth settings routes", () => {
-  it("persists project picker location in user settings", async () => {
+  it("persists project picker location and the default chat runtime mode", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
 
@@ -24,11 +24,15 @@ describe("auth settings routes", () => {
     registerAuthRoutes(app, config, users);
 
     const headers = await authHeader(config.jwtSecret, user.id);
+    const defaults = await app.inject({ method: "GET", url: "/api/auth/settings", headers });
+    expect(defaults.json().default_chat_runtime_mode).toBe("supervised");
+
     const patchResponse = await app.inject({
       method: "PATCH",
       url: "/api/auth/settings",
       headers,
       payload: {
+        default_chat_runtime_mode: "full-access",
         project_picker_path: "/tmp/project",
         project_picker_node_id: "gateway",
       },
@@ -36,9 +40,18 @@ describe("auth settings routes", () => {
 
     expect(patchResponse.statusCode).toBe(200);
     expect(patchResponse.json()).toMatchObject({
+      default_chat_runtime_mode: "full-access",
       project_picker_path: "/tmp/project",
       project_picker_node_id: "gateway",
     });
+
+    const invalid = await app.inject({
+      method: "PATCH",
+      url: "/api/auth/settings",
+      headers,
+      payload: { default_chat_runtime_mode: "unknown" },
+    });
+    expect(invalid.json().default_chat_runtime_mode).toBe("full-access");
 
     const getResponse = await app.inject({
       method: "GET",
@@ -48,6 +61,7 @@ describe("auth settings routes", () => {
 
     expect(getResponse.statusCode).toBe(200);
     expect(getResponse.json()).toMatchObject({
+      default_chat_runtime_mode: "full-access",
       project_picker_path: "/tmp/project",
       project_picker_node_id: "gateway",
     });

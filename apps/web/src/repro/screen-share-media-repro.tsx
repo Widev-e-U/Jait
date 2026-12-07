@@ -1,3 +1,4 @@
+import { useUICommands } from '@/hooks/useUICommands'
 import { createRoot } from 'react-dom/client'
 import { Toaster } from 'sonner'
 import { useScreenShare } from '@/hooks/useScreenShare'
@@ -18,6 +19,7 @@ Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', {
 
 function MediaFixture() {
   const share = useScreenShare({ token: 'fixture-token' })
+  useUICommands({ listeners: {}, token: 'fixture-token', screenShareDeviceId: share.signalingDeviceId })
   Reflect.set(window, 'disconnectFixtureShare', share.disconnect)
   return <>
     <Toaster />

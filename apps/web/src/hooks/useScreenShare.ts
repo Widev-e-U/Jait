@@ -25,14 +25,14 @@ import type {
   ScreenShareSessionState,
 } from '@jait/shared'
 
-import { getApiUrl, getWsUrl } from '@/lib/gateway-url'
+import { sendGatewayCommand, subscribeGatewayEvents } from '@/lib/gateway-events'
+import { getApiUrl } from '@/lib/gateway-url'
 import { generateDeviceId, detectPlatform } from '@/lib/device-id'
 import { desktopScreenShareControlAvailable } from '@/lib/desktop-computer-capabilities'
 import { hostedScreenShareCapture } from '@/lib/hosted-screen-share-capture'
 import { ScreenShareIceBuffer } from '@/lib/screen-share-ice'
 
 const API_URL = getApiUrl()
-const WS_URL = getWsUrl()
 
 // ── Auto-approve helpers ──────────────────────────────────────────────
 
@@ -143,7 +143,6 @@ export function useScreenShare(options: UseScreenShareOptions = {}) {
   const hostViewerIdsRef = useRef(new Set<string>())
   const localStreamRef = useRef<MediaStream | null>(null)
   const remoteStreamRef = useRef<MediaStream | null>(null)
-  const wsRef = useRef<WebSocket | null>(null)
   const deviceIdRef = useRef<string>(generateDeviceId())
   const iceBufferRef = useRef(new ScreenShareIceBuffer())
   const peerSessionIdRef = useRef<string | null>(null)
@@ -284,13 +283,13 @@ export function useScreenShare(options: UseScreenShareOptions = {}) {
     stream.getTracks().forEach(track => pc.addTrack(track, stream))
     pc.onicecandidate = event => {
       if (hostPeersRef.current.get(viewerId) !== pc || peerSessionIdRef.current !== sessionId) return
-      if (event.candidate && wsRef.current?.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({
+      if (event.candidate) {
+        sendGatewayCommand(token, {
           type: 'screen-share:ice-candidate',
           payload: { sessionId, fromDeviceId: deviceIdRef.current, toDeviceId: viewerId,
             candidate: event.candidate.candidate, sdpMid: event.candidate.sdpMid,
             sdpMLineIndex: event.candidate.sdpMLineIndex },
-        }))
+        })
       }
     }
     pc.oniceconnectionstatechange = () => {
@@ -305,11 +304,11 @@ export function useScreenShare(options: UseScreenShareOptions = {}) {
       const offer = await pc.createOffer()
       await pc.setLocalDescription(offer)
       if (hostPeersRef.current.get(viewerId) !== pc || peerSessionIdRef.current !== sessionId) return
-      if (wsRef.current?.readyState !== WebSocket.OPEN) throw new Error('Signaling is disconnected')
-      wsRef.current.send(JSON.stringify({
+      const sent = sendGatewayCommand(token, {
         type: 'screen-share:offer',
         payload: { sessionId, hostDeviceId: deviceIdRef.current, toDeviceId: viewerId, sdp: offer.sdp },
-      }))
+      })
+      if (!sent) throw new Error('Signaling is disconnected')
     })().catch(error => {
       if (hostPeersRef.current.get(viewerId) !== pc) return
       hostPeersRef.current.delete(viewerId)
@@ -317,7 +316,7 @@ export function useScreenShare(options: UseScreenShareOptions = {}) {
       console.error('[screen-share] Host peer setup failed:', error)
       setState(prev => ({ ...prev, error: 'Could not connect a viewer.' }))
     })
-  }, [])
+  }, [token])
 
   const answerOffer = useCallback((pc: RTCPeerConnection, offer: { sessionId: string; sdp: string }) => {
     const generation = ++offerGenerationRef.current
@@ -331,15 +330,15 @@ export function useScreenShare(options: UseScreenShareOptions = {}) {
       const answer = await pc.createAnswer()
       if (!current()) return
       await pc.setLocalDescription(answer)
-      if (!current() || wsRef.current?.readyState !== WebSocket.OPEN) return
-      wsRef.current.send(JSON.stringify({
+      if (!current()) return
+      sendGatewayCommand(token, {
         type: 'screen-share:answer',
         payload: { sessionId: offer.sessionId, viewerDeviceId: deviceIdRef.current, sdp: answer.sdp },
-      }))
+      })
     })().catch(err => {
       if (current()) console.error('[screen-share] Offer handling failed:', err)
     })
-  }, [])
+  }, [token])
 
   const setupPeerConnection = useCallback((sessionId: string) => {
     console.log(`[screen-share] setting up viewer for session=${sessionId.slice(0, 8)}`)
@@ -363,8 +362,8 @@ export function useScreenShare(options: UseScreenShareOptions = {}) {
 
     pc.onicecandidate = (event) => {
       if (pcRef.current !== pc || peerSessionIdRef.current !== sessionId) return
-      if (event.candidate && wsRef.current?.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({
+      if (event.candidate) {
+        sendGatewayCommand(token, {
           type: 'screen-share:ice-candidate',
           payload: {
             sessionId,
@@ -373,7 +372,7 @@ export function useScreenShare(options: UseScreenShareOptions = {}) {
             sdpMid: event.candidate.sdpMid,
             sdpMLineIndex: event.candidate.sdpMLineIndex,
           },
-        }))
+        })
       }
     }
 
@@ -392,7 +391,7 @@ export function useScreenShare(options: UseScreenShareOptions = {}) {
       console.log('[screen-share] Processing queued offer')
       answerOffer(pc, offer)
     }
-  }, [answerOffer])
+  }, [answerOffer, token])
 
   // ── Start sharing THIS device's screen (HOST side) ────────────────
   // Called automatically when receiving a start-request, or manually
@@ -715,34 +714,14 @@ export function useScreenShare(options: UseScreenShareOptions = {}) {
     try { return await window.jaitDesktop.getDesktopSources() } catch { return [] }
   }, [])
 
-  // ── WebSocket signaling (with auto-reconnect) ──────────────────────
+  // The app socket subscribes with signalingDeviceId on every connection and chat switch.
   useEffect(() => {
-    // Don't open a WebSocket until the user is authenticated.
-    // Without this guard the hook reconnects every 2 s during the auth gate,
-    // causing state churn and drag-lag on Windows/Desktop.
     if (!token) return
-
-    let mounted = true
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null
-
-    const connect = () => {
-      if (!mounted) return
-      const wsUrl = `${WS_URL}${token ? `?token=${token}` : ''}`
-      const ws = new WebSocket(wsUrl)
-      wsRef.current = ws
-
-      ws.onopen = () => {
-        console.log('[screen-share] WS connected')
-        ws.send(JSON.stringify({ type: 'subscribe', deviceId: deviceIdRef.current }))
-      }
-
-      ws.onmessage = (event) => {
+    const unsubscribe = subscribeGatewayEvents(
+      ['screen-share:state-update', 'screen-share:start-request', 'screen-share:offer',
+        'screen-share:control-handoff', 'screen-share:answer', 'screen-share:ice-candidate'],
+      msg => {
         try {
-          const msg = JSON.parse(event.data) as { type: string; payload: unknown }
-          if (msg.type.startsWith('screen-share:')) {
-            console.log(`[screen-share] WS recv: ${msg.type}`, JSON.stringify(msg.payload).slice(0, 300))
-          }
-
           switch (msg.type) {
             case 'screen-share:state-update': {
               const session = msg.payload as ScreenShareSessionState
@@ -1017,29 +996,13 @@ export function useScreenShare(options: UseScreenShareOptions = {}) {
             }
           }
         } catch {
-          // Ignore non-screen-share messages
+          // Ignore malformed signals.
         }
-      }
-
-      ws.onclose = () => {
-        if (detectPlatform() === 'desktop') void window.jaitDesktop?.toolOp?.('computer.revoke', {}, {}).catch(() => {})
-        wsRef.current = null
-        // Auto-reconnect after 30s (no rush when idle)
-        if (mounted) {
-          reconnectTimer = setTimeout(connect, 30_000)
-        }
-      }
-
-      ws.onerror = () => {
-        // onclose fires after onerror, so reconnection is handled there
-      }
-    }
-
-    connect()
+      },
+    )
 
     return () => {
-      mounted = false
-      if (reconnectTimer) clearTimeout(reconnectTimer)
+      unsubscribe()
       const sessionId = captureSessionIdRef.current ?? hostRequestSessionIdRef.current
         ?? (localStreamRef.current ? peerSessionIdRef.current : null)
       const viewerSessionId = pcRef.current ? peerSessionIdRef.current : null
@@ -1060,8 +1023,6 @@ export function useScreenShare(options: UseScreenShareOptions = {}) {
       pcRef.current = null
       peerSessionIdRef.current = null
       iceBufferRef.current.clear()
-      wsRef.current?.close()
-      wsRef.current = null
       if (sessionId) {
         void fetch(`${API_URL}/api/screen-share/stop`, {
           method: 'POST', headers: headers(), body: JSON.stringify({ sessionId }),
@@ -1090,6 +1051,7 @@ export function useScreenShare(options: UseScreenShareOptions = {}) {
 
   return {
     ...state,
+    signalingDeviceId: deviceIdRef.current,
     requestRemoteShare,
     startHosting,
     disconnect,
@@ -1106,7 +1068,7 @@ export function useScreenShare(options: UseScreenShareOptions = {}) {
 
 /**
  * Value returned by the screen-share hook. One instance must own the device
- * identity and signaling socket for a browser, so panels consume this type
+ * identity and signaling subscriptions for a browser, so panels consume this type
  * through `ScreenShareProvider` instead of calling the hook again.
  */
 export type ScreenShareHandle = ReturnType<typeof useScreenShare>

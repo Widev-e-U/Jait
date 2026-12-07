@@ -1,3 +1,5 @@
+import { useUICommands } from '@/hooks/useUICommands'
+import { subscribeGatewayRefresh } from '@/lib/gateway-events'
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -31,10 +33,11 @@ export function ChatScreenShareView(props: ChatScreenShareViewProps) {
 /**
  * Fallback for trees without a ScreenShareProvider (stories, isolated tests).
  * The app always provides the shared handle, so production never opens a
- * second signaling socket.
+ * second gateway socket.
  */
 function StandaloneChatScreenShareView({ chatId, authToken }: ChatScreenShareViewProps) {
   const share = useScreenShare({ token: authToken ?? undefined })
+  useUICommands({ listeners: {}, token: authToken, screenShareDeviceId: share.signalingDeviceId })
   return <ChatScreenSharePanel chatId={chatId} authToken={authToken} share={share} />
 }
 
@@ -59,24 +62,26 @@ function ChatScreenSharePanel({
   }, [authToken])
 
   // ── Load the session this chat owns ──────────────────────────────
-  const loadChatSession = useCallback(async () => {
-    try {
-      const res = await fetch(`${API_URL}/api/screen-share/chat/${chatId}`, { headers })
-      if (res.status === 404) { setChatSession(null); setLoaded(true); return }
-      if (!res.ok) return
-      const data = await res.json() as { session?: ScreenShareSessionState | null }
-      setChatSession(data.session ?? null)
-      setLoaded(true)
-    } catch (err) {
-      console.error('[chat-screen-share] Failed to load session:', err)
-    }
-  }, [chatId, headers])
-
   useEffect(() => {
-    void loadChatSession()
-    const interval = setInterval(() => { void loadChatSession() }, 5000)
-    return () => clearInterval(interval)
-  }, [loadChatSession])
+    const controller = new AbortController()
+    const loadChatSession = async () => {
+      try {
+        const res = await fetch(`${API_URL}/api/screen-share/chat/${chatId}`, { headers, signal: controller.signal })
+        if (controller.signal.aborted) return
+        if (res.status === 404) { setChatSession(null); setLoaded(true); return }
+        if (!res.ok) return
+        const data = await res.json() as { session?: ScreenShareSessionState | null }
+        if (controller.signal.aborted) return
+        setChatSession(data.session ?? null)
+        setLoaded(true)
+      } catch (err) {
+        if (!controller.signal.aborted) console.error('[chat-screen-share] Failed to load session:', err)
+      }
+    }
+    const unsubscribe = subscribeGatewayRefresh(['screen-share:state-update'], loadChatSession, ({ payload }) =>
+      (payload as ScreenShareSessionState | undefined)?.chatId === chatId)
+    return () => { controller.abort(); unsubscribe() }
+  }, [chatId, headers])
 
   // The chat lookup determines which session is current; websocket state may
   // still refer to a previous share while a new one is being joined.

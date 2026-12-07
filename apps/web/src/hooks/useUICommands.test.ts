@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { createElement, isValidElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
+import { sendGatewayCommand, subscribeGatewayEvents } from '@/lib/gateway-events'
 
 import { resolveFsNodePlatform, shouldApplySessionScopedWsEvent, shouldReconnectUiSocketAfterWake, useUICommands } from '@/hooks/useUICommands'
 
@@ -25,10 +26,19 @@ describe('WebSocket reconnect state ordering', () => {
   it('flushes pending UI state before subscribing for the authoritative snapshot', () => {
     const source = readFileSync(new URL('./useUICommands.ts', import.meta.url), 'utf8')
     const onOpenStart = source.indexOf('ws.onopen = () => {')
-    const onOpenEnd = source.indexOf('ws.onmessage = handleMessage', onOpenStart)
+    const onOpenEnd = source.indexOf('let registration:', onOpenStart)
     const onOpen = source.slice(onOpenStart, onOpenEnd)
 
     expect(onOpen.indexOf('flushQueue(ws)')).toBeLessThan(onOpen.indexOf('subscribeToSession(ws, sid)'))
+  })
+
+  it('clears the gateway session binding when leaving a session for a draft chat', () => {
+    const source = readFileSync(new URL('./useUICommands.ts', import.meta.url), 'utf8')
+    const effectStart = source.indexOf('// Re-subscribe when sessionId changes')
+    const effectEnd = source.indexOf('}, [sessionId, subscribeToSession])', effectStart)
+    const effectBody = source.slice(effectStart, effectEnd)
+
+    expect(effectBody).toContain('subscribeToSession(ws, sessionId ?? null)')
   })
 })
 
@@ -104,6 +114,60 @@ it('renders completion identity through the gateway hook despite includeToast:fa
   } finally {
     for (const cleanup of cleanups.reverse()) cleanup()
     effects.length = 0
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['active-chat', undefined])('shares an authenticated socket and restores its binding after reconnect (%s)', sessionId => {
+  const sockets: Socket[] = []
+  class Socket {
+    static OPEN = 1
+    readyState = 1
+    onopen?: () => void
+    onclose?: () => void
+    send = vi.fn()
+    close = vi.fn()
+    constructor() { sockets.push(this) }
+  }
+  vi.useFakeTimers()
+  vi.stubGlobal('WebSocket', Socket)
+  vi.stubGlobal('window', new EventTarget())
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: true }))
+  vi.stubGlobal('navigator', { userAgent: 'Chrome' })
+  const cleanups: (() => void)[] = []
+  const refresh = vi.fn(() => sendGatewayCommand('owner-token', { type: 'nodes.list' }))
+  const unsubscribe = subscribeGatewayEvents(['gateway.connected'], refresh)
+  function Harness() {
+    useUICommands({ listeners: {}, token: 'owner-token', sessionId, screenShareDeviceId: 'screen-device' })
+    return null
+  }
+  try {
+    renderToStaticMarkup(createElement(Harness))
+    for (const effect of effects.splice(0)) {
+      const cleanup = effect()
+      if (cleanup) cleanups.push(cleanup)
+    }
+    expect(sockets).toHaveLength(1)
+    const binding = JSON.stringify({ type: 'subscribe', sessionId, deviceId: 'screen-device' })
+    const first = sockets[0]!
+    first.onopen?.()
+    expect(first.send).toHaveBeenCalledWith(binding)
+    expect(first.send).toHaveBeenLastCalledWith(JSON.stringify({ type: 'nodes.list' }))
+    expect(refresh).toHaveReturnedWith(true)
+    expect(sendGatewayCommand('different-token', { type: 'nodes.forget' })).toBe(false)
+    first.onclose?.()
+    expect(sendGatewayCommand('owner-token', { type: 'nodes.forget' })).toBe(false)
+    vi.advanceTimersByTime(1000)
+    expect(sockets).toHaveLength(2)
+    sockets[1]!.onopen?.()
+    expect(sockets[1]!.send).toHaveBeenCalledWith(binding)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(sockets[1]!.send).not.toHaveBeenCalledWith(JSON.stringify({ type: 'nodes.forget' }))
+  } finally {
+    unsubscribe()
+    for (const cleanup of cleanups.reverse()) cleanup()
+    effects.length = 0
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   }
 })

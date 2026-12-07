@@ -81,6 +81,58 @@ test('an idle chat stays at the latest message when the composer takes more spac
   }
 })
 
+for (const viewport of [{ name: 'mobile', width: 390, height: 844 }, { name: 'desktop', width: 1280, height: 800 }]) {
+  test(`a late-growing latest reply keeps one bottom gap on ${viewport.name}`, async ({ page }) => {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height })
+    if (process.env.JAIT_CPU_THROTTLE) {
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.JAIT_CPU_THROTTLE) })
+    }
+    await page.goto(`${fixture}?idle`)
+    const scroll = page.locator('[data-conversation-scroll]')
+    await expect(scroll).toHaveCSS('visibility', 'visible')
+    const result = await scroll.evaluate(async el => {
+      const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      const latestContent = () => [...el.querySelectorAll<HTMLElement>('[data-index]')].at(-1)!.firstElementChild as HTMLElement
+      // Gap between the reply's own content and the bottom of the transcript viewport.
+      const gap = () => el.getBoundingClientRect().bottom - latestContent().getBoundingClientRect().bottom
+      for (let frame = 0; frame < 10; frame++) await nextFrame()
+      const before = gap()
+      const frames: number[] = []
+      // A tool card or reasoning block finishing after the reply is shown: the
+      // DOM grows before the virtualizer folds the new height into its total.
+      for (const growth of [230, 540, -360]) {
+        const content = latestContent()
+        content.style.height = `${content.offsetHeight + growth}px`
+        for (let frame = 0; frame < 12; frame++) {
+          await nextFrame()
+          frames.push(gap())
+        }
+      }
+      // Streaming growth: the row keeps growing while the previous growth's
+      // bottom settle is still chasing the end.
+      for (let step = 0; step < 16; step++) {
+        const content = latestContent()
+        content.style.height = `${content.offsetHeight + 37}px`
+        await nextFrame()
+        frames.push(gap())
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+        frames.push(gap())
+      }
+      for (let frame = 0; frame < 12; frame++) {
+        await nextFrame()
+        frames.push(gap())
+      }
+      return { before, frames }
+    })
+    const expectedGap = viewport.name === 'desktop' ? 12 : 4
+    expect(result.before).toBeCloseTo(expectedGap, 0)
+    for (const [index, gap] of result.frames.entries()) {
+      expect(gap, `bottom gap at sample ${index + 1}`).toBeCloseTo(result.before, 0)
+    }
+  })
+}
+
 test('idle chat stays pinned when row heights change without changing total height', async ({ page }) => {
   await page.goto(`${fixture}?idle`)
   const scroll = page.locator('[data-conversation-scroll]')

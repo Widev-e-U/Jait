@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState, memo, useDeferredValue, type ComponentProps } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { codeToHtml } from 'shiki/bundle/web'
 import {
   CodeBlock,
   CodeBlockActions,
@@ -121,8 +120,11 @@ export async function highlightCodeHtml(
     return codeHighlightCache.get(cacheKey) ?? null
   }
 
+  const shiki = await import('shiki/bundle/web').catch(() => null)
+  if (!shiki) return null
+
   const render = async (lang: string) => {
-    const html = await codeToHtml(code, { lang: lang as any, theme })
+    const html = await shiki.codeToHtml(code, { lang: lang as any, theme })
     return html.match(CODE_HTML_MATCHER)?.[1] ?? null
   }
 

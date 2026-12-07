@@ -1,5 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { invalidateTerminalSnapshot, loadTerminalSnapshot } from './terminal-snapshot'
+import type { TerminalInfo } from '@/components/terminal/terminal-view'
+import {
+  invalidateTerminalSnapshot,
+  loadTerminalSnapshot,
+  removeTerminalFromSnapshot,
+  updateTerminalExecutionSnapshot,
+  upsertTerminalSnapshot,
+} from './terminal-snapshot'
+
+const terminal: TerminalInfo = { id: 'terminal', type: 'terminal', state: 'running', sessionId: 'session', projectRoot: null, metadata: {} }
+const running = {
+  command: 'status', actionId: 'action', startedAt: '2026-07-01T10:00:00Z', completedAt: null,
+  outputOffset: 10, outputEndOffset: null, isBackground: true, watched: true,
+}
+const completed = { ...running, completedAt: '2026-07-01T10:00:01Z', outputEndOffset: 20, watched: false }
 
 beforeEach(() => invalidateTerminalSnapshot())
 afterEach(() => vi.unstubAllGlobals())
@@ -16,6 +30,44 @@ describe('shared terminal snapshots', () => {
     invalidateTerminalSnapshot()
     await loadTerminalSnapshot('account-a')
     expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  it('updates tool executions and terminal lifecycle without refetching the list', async () => {
+    const fetcher = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ terminals: [] }) })
+    vi.stubGlobal('fetch', fetcher)
+    const token = 'account-a'
+    await loadTerminalSnapshot(token)
+    upsertTerminalSnapshot(token, terminal)
+    updateTerminalExecutionSnapshot(token, { terminalId: terminal.id, execution: running })
+    upsertTerminalSnapshot(token, terminal)
+    expect(await loadTerminalSnapshot(token)).toEqual([
+      { ...terminal, metadata: { toolExecution: running } },
+    ])
+
+    updateTerminalExecutionSnapshot(token, { terminalId: terminal.id, execution: completed })
+    updateTerminalExecutionSnapshot(token, { terminalId: terminal.id, execution: completed })
+    expect(await loadTerminalSnapshot(token)).toEqual([
+      { ...terminal, metadata: { toolExecution: null, toolExecutions: [completed] } },
+    ])
+
+    removeTerminalFromSnapshot(token, terminal.id)
+    expect(await loadTerminalSnapshot(token)).toEqual([])
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps socket changes that arrive while loading a fresh baseline', async () => {
+    let finish!: (value: { ok: boolean; json: () => Promise<{ terminals: TerminalInfo[] }> }) => void
+    const fetcher = vi.fn().mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    vi.stubGlobal('fetch', fetcher)
+    const pending = loadTerminalSnapshot('account-a')
+    const otherTerminal = { ...terminal, id: 'other' }
+    removeTerminalFromSnapshot('account-a', otherTerminal.id)
+    upsertTerminalSnapshot('account-a', terminal)
+    updateTerminalExecutionSnapshot('account-a', { terminalId: terminal.id, execution: running })
+    upsertTerminalSnapshot('account-b', otherTerminal)
+    finish({ ok: true, json: async () => ({ terminals: [otherTerminal] }) })
+    expect(await pending).toEqual([{ ...terminal, metadata: { toolExecution: running } }])
+    expect(fetcher).toHaveBeenCalledTimes(1)
   })
 
   it('keeps auth scopes separate', async () => {

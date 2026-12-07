@@ -1,16 +1,17 @@
 import { installGatewayFetchAuth } from '@/lib/api-fetch'
+import { lazy, Suspense } from 'react'
 import ReactDOM from 'react-dom/client'
-import { NotificationToaster } from '@/components/ui/notification-toaster'
-import { ConfirmDialogProvider } from '@/components/ui/confirm-dialog'
-import { HotkeysProvider } from '@/components/hotkeys'
 import { ErrorBoundary } from '@/components/error-boundary'
-import { MeetingRecordingWindow } from '@/components/meetings/MeetingRecordingWindow'
 import { AuthProvider } from '@/hooks/useAuth'
 import { installVersionWatchdog } from '@/lib/version-watchdog'
-import App from './App'
-import { MessengerProvider } from '@/components/messenger/messenger-provider'
 import { detectPlatform, initDeviceId } from '@/lib/device-id'
+import { BrowserStartup, StartupLoading } from './browser-startup'
 import './index.css'
+
+const AppRoot = lazy(() => import('./app-root'))
+const MeetingRecordingWindow = lazy(async () => ({
+  default: (await import('@/components/meetings/MeetingRecordingWindow')).MeetingRecordingWindow,
+}))
 
 // Note: this app intentionally does NOT wrap the tree in <React.StrictMode>.
 // StrictMode double-invokes effects on every mount (mount -> cleanup -> mount),
@@ -23,24 +24,29 @@ import './index.css'
 // provides no additional safety here. Re-enable StrictMode (wrap this render
 // tree) if you want dev-only strict warnings back; production is unaffected.
 function renderApp() {
+  const query = new URLSearchParams(window.location.search)
+  const useWorkspace = detectPlatform() !== 'web'
+    || !!query.get('detachedProjectTab') || !!query.get('detachedTerminal')
+
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <ErrorBoundary>
       <AuthProvider>
-        <MessengerProvider>
-        <ConfirmDialogProvider>
-          <HotkeysProvider>
-            <App />
-            <NotificationToaster />
-          </HotkeysProvider>
-        </ConfirmDialogProvider>
-        </MessengerProvider>
+        <Suspense fallback={<StartupLoading />}>
+          {useWorkspace ? <AppRoot /> : <BrowserStartup Workspace={AppRoot} />}
+        </Suspense>
       </AuthProvider>
     </ErrorBoundary>,
   )
 }
 
 if (window.jaitMeetingWindow) {
-  ReactDOM.createRoot(document.getElementById('root')!).render(<MeetingRecordingWindow {...window.jaitMeetingWindow} />)
+  ReactDOM.createRoot(document.getElementById('root')!).render(
+    <ErrorBoundary>
+      <Suspense fallback={<StartupLoading />}>
+        <MeetingRecordingWindow {...window.jaitMeetingWindow} />
+      </Suspense>
+    </ErrorBoundary>,
+  )
 } else {
   installGatewayFetchAuth()
   // Auto-reload when a new bundle is deployed.

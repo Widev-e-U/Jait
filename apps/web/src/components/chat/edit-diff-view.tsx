@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { FileIcon } from '@/components/icons/file-icons'
 import { ReadOnlyDiffView } from '@/components/diff/read-only-diff-view'
-import { projectLanguageForPath } from '@/components/project/project-panel'
+import { projectLanguageForPath } from '@/components/project/project-language'
 import { cn } from '@/lib/utils'
 import { useIsMobile } from '@/hooks/useIsMobile'
 

@@ -1,3 +1,4 @@
+import { subscribeGatewayRefresh } from '@/lib/gateway-events'
 import { jaitDestinationHref } from '@jait/shared'
 import { useJaitDestination } from '@/hooks/useJaitDestination'
 import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
@@ -186,13 +187,13 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
     setChatActivities([])
     setChatStatus(null)
     setChatLoading(true)
-    const refresh = () => {
-      void agentsApi.getActivities(activeChatThreadId).then((items) => { if (!cancelled) setChatActivities(items) }).catch(() => {}).finally(() => { if (!cancelled) setChatLoading(false) })
-      void agentsApi.getThread(activeChatThreadId).then((thread) => { if (!cancelled) setChatStatus(thread.status) }).catch(() => {})
-    }
-    refresh()
-    const timer = window.setInterval(refresh, 3000)
-    return () => { cancelled = true; window.clearInterval(timer) }
+    const load = () => Promise.allSettled([
+      agentsApi.getActivities(activeChatThreadId).then((items) => { if (!cancelled) setChatActivities(items) }).finally(() => { if (!cancelled) setChatLoading(false) }),
+      agentsApi.getThread(activeChatThreadId).then((thread) => { if (!cancelled) setChatStatus(thread.status) }),
+    ])
+    const unsubscribe = subscribeGatewayRefresh(['thread.activity', 'thread.status'], load, ({ payload }) =>
+      (payload as { threadId?: string } | undefined)?.threadId === activeChatThreadId)
+    return () => { cancelled = true; unsubscribe() }
   }, [activeChatThreadId, tab])
 
   useEffect(() => {
@@ -207,16 +208,19 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
   useEffect(() => {
     if (!token || loading || creating) return
     let active = true
-    const timer = window.setInterval(() => {
+    const unsubscribe = subscribeGatewayRefresh([
+      'agent.profile.changed', 'agent.halted', 'thread.created', 'thread.status', 'thread.deleted',
+      'session.streaming', 'consent.required', 'consent.resolved',
+    ], async () => {
       if (providerSavePending.current) return
       const revision = providerSaveRevision.current
-      void agentsApi.listPersonaAgents().then(saved => {
+      await agentsApi.listPersonaAgents().then(saved => {
         if (active && revision === providerSaveRevision.current && !providerSavePending.current) setAgents(saved.map(agent => ({ ...agent, avatar: normalizePersonaAvatar(agent.avatar), tasks: agent.tasks ?? [] })))
       }).catch(() => {
         if (active && revision === providerSaveRevision.current && !providerSavePending.current) setAgents(existing => existing.map(agent => ({ ...agent, activeTasks: null, liveState: null })))
       })
-    }, 3000)
-    return () => { active = false; window.clearInterval(timer) }
+    })
+    return () => { active = false; unsubscribe() }
   }, [token, loading, creating?.id])
 
   const saveProvider = (id: string, provider: string, model: string | null): Promise<void> => {

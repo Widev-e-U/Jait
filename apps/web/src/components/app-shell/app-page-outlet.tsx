@@ -1,13 +1,5 @@
 import { lazy, Suspense } from 'react'
 import { ErrorBoundary } from '@/components/error-boundary'
-import { EmailPage } from '@/components/email'
-import { CalendarPage } from '@/components/calendar'
-import { JobsPage } from '@/components/jobs'
-import { MemoryPage } from '@/components/reminders'
-import { NetworkPanel } from '@/components/network'
-import { SettingsPage } from '@/components/settings/SettingsPage'
-import { TodoPage } from '@/components/todo'
-import { PullRequestsPage } from '@/components/pull-requests'
 import type { ActivityEvent } from '@jait/ui-shared'
 import type { ChatStreamingAction, JaitBackend, SttProvider } from '@/hooks/useAuth'
 import type { AppView } from '@/lib/app-view'
@@ -16,6 +8,14 @@ import type { AutomationRepository } from '@/lib/automation-repositories'
 import type { WakeWordPreset } from '@/lib/wake-word'
 
 const MessengerPage = lazy(() => import('@/components/messenger/messenger-page'))
+const EmailPage = lazy(() => import('@/components/email/EmailPage').then(({ EmailPage }) => ({ default: EmailPage })))
+const CalendarPage = lazy(() => import('@/components/calendar/CalendarPage').then(({ CalendarPage }) => ({ default: CalendarPage })))
+const JobsPage = lazy(() => import('@/components/jobs/JobsPage').then(({ JobsPage }) => ({ default: JobsPage })))
+const MemoryPage = lazy(() => import('@/components/reminders/RemindersPage').then(({ MemoryPage }) => ({ default: MemoryPage })))
+const NetworkPanel = lazy(() => import('@/components/network/network-panel').then(({ NetworkPanel }) => ({ default: NetworkPanel })))
+const SettingsPage = lazy(() => import('@/components/settings/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })))
+const TodoPage = lazy(() => import('@/components/todo/TodoPage').then(({ TodoPage }) => ({ default: TodoPage })))
+const PullRequestsPage = lazy(() => import('@/components/pull-requests/PullRequestsPage').then(({ PullRequestsPage }) => ({ default: PullRequestsPage })))
 
 interface AppPageOutletProps {
   activeSessionId: string | null
@@ -51,11 +51,13 @@ interface AppPageOutletProps {
   onClearArchive: () => Promise<number>
   onClearArchivedProjects: () => Promise<number>
   onFetchArchivedProjects: () => Promise<any>
+  defaultChatRuntimeMode: RuntimeMode
   chatStreamingAction: ChatStreamingAction
   onJaitBackendChange: (next: JaitBackend) => Promise<void>
   onRestoreProject: (projectId: string) => Promise<boolean>
   onSaveApiKeys: (apiKeys: Record<string, string>) => Promise<void>
   onSttProviderChange: (next: SttProvider) => Promise<void>
+  onDefaultChatRuntimeModeChange: (next: RuntimeMode) => Promise<void>
   onChatStreamingActionChange: (next: ChatStreamingAction) => Promise<void>
   onVoiceInput: () => void
   onVoiceStop: () => void
@@ -75,7 +77,9 @@ function PageFrame({
 }) {
   return (
     <div className={`flex-1 overflow-y-auto ${isMobile ? (mobileOffset === 'margin' ? 'mt-12' : 'pt-12') : ''}`}>
-      {children}
+      <Suspense fallback={<div role="status" className="p-6 text-sm text-muted-foreground">Loading page…</div>}>
+        {children}
+      </Suspense>
     </div>
   )
 }
@@ -93,6 +97,7 @@ export function AppPageOutlet({
   nodeSettingsTargetId,
   repositories,
   jaitBackend,
+  defaultChatRuntimeMode,
   chatStreamingAction,
   sttProvider,
   wakeWordEnabled,
@@ -119,6 +124,7 @@ export function AppPageOutlet({
   onRestoreProject,
   onSaveApiKeys,
   onSttProviderChange,
+  onDefaultChatRuntimeModeChange,
   onChatStreamingActionChange,
   onVoiceInput,
   onVoiceStop,
@@ -236,6 +242,8 @@ export function AppPageOutlet({
           wakeWordError={wakeWordError}
           onToggleWakeWord={onToggleWakeWord}
           onSttProviderChange={onSttProviderChange}
+          defaultChatRuntimeMode={defaultChatRuntimeMode}
+          onDefaultChatRuntimeModeChange={onDefaultChatRuntimeModeChange}
           chatStreamingAction={chatStreamingAction}
           onChatStreamingActionChange={onChatStreamingActionChange}
           jaitBackend={jaitBackend}

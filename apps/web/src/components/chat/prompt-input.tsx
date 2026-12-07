@@ -4,7 +4,7 @@ import { EmojiPickerPanel } from '../messenger/messenger-emoji-picker'
 import { mergeAttachmentsIntoSegments } from '@/lib/message-segment-builders'
 import { createPastedTextAttachment, isLongPaste } from '@/lib/pasted-text-attachment'
 import { useState, useRef, useEffect, useCallback, useMemo, useImperativeHandle, forwardRef, type ReactNode } from 'react'
-import { CornerDownLeft, ListPlus, Mic, MicOff, Square, Loader2, Paperclip, Copy, Check, GitFork, GitBranch, ChevronUp, Keyboard, Smile } from 'lucide-react'
+import { ArrowUp, CornerDownLeft, ListPlus, Mic, MicOff, Square, Loader2, Paperclip, Copy, Check, GitFork, GitBranch, ChevronUp, Keyboard, Smile } from 'lucide-react'
 import { getIconForFile, getIconForFolder, DEFAULT_FILE, DEFAULT_FOLDER } from 'vscode-icons-js'
 import { Button } from '@/components/ui/button'
 import { TooltipProvider, TooltipHint } from '@/components/ui/tooltip'
@@ -113,6 +113,8 @@ interface PromptInputProps {
   isLoading?: boolean
   /** Locks just the submit button and shows a spinner while chat state is still becoming ready. */
   submitLoading?: boolean
+  /** Locks the provider/model selector and shows a spinner while the chat's saved provider is loading. */
+  providerLoading?: boolean
   disabled?: boolean
   controlsDisabled?: boolean
   /** Threads use their repository execution device rather than personal session settings. */
@@ -1050,6 +1052,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   onThreadSubmit,
   isLoading,
   submitLoading,
+  providerLoading,
   disabled,
   controlsDisabled,
   allowPersonalChatNode = true,
@@ -1178,7 +1181,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const showProviderModelSelector = variant === 'assistant' && Boolean(provider && onProviderChange && onCliModelChange)
   const showResponseStyleSelector = variant === 'assistant' && Boolean(responseStyle && onResponseStyleChange)
   const showProviderRuntimeSelector = variant === 'assistant' && Boolean(provider && providerRuntimeMode && onProviderRuntimeModeChange)
-  const showModeSelector = variant === 'assistant' && Boolean(mode && onModeChange && sendTarget !== 'thread' && sendTarget !== 'swarm' && (!provider || provider === 'jait'))
+  const showModeSelector = variant === 'assistant' && !providerLoading && Boolean(mode && onModeChange && sendTarget !== 'thread' && sendTarget !== 'swarm' && (!provider || provider === 'jait'))
   const shouldShowSendTargetSelector = variant === 'assistant' && showSendTargetSelector && Boolean(sendTarget && onSendTargetChange)
   const projectDisplayName = projectName?.trim() || projectPath?.trim() || null
   const hasFooterControls = shouldShowSendTargetSelector || showProviderModelSelector || showResponseStyleSelector || showProviderRuntimeSelector || showModeSelector || Boolean(footerLeadingContent)
@@ -2581,7 +2584,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         aria-label={voiceRecording ? 'Stop recording and send' : 'Transcribing dictation'}
         onClick={handleVoiceSend}
       >
-        {voiceTranscribing ? <Loader2 className="h-4 w-4 animate-spin" /> : <CornerDownLeft className="h-4 w-4" aria-hidden="true" />}
+        {voiceTranscribing ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" aria-hidden="true" />}
       </Button>
     </TooltipHint>
   ) : isLoading && sendTarget !== 'thread' ? (
@@ -2617,7 +2620,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       >
         {submitLoading
           ? <Loader2 className="h-4 w-4 animate-spin" />
-          : submitLabel ?? <CornerDownLeft className="h-4 w-4" aria-hidden="true" />}
+          : submitLabel ?? <ArrowUp className="h-4 w-4" aria-hidden="true" />}
       </Button>
     </TooltipHint>
   ) : (
@@ -2947,7 +2950,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                         />
                       )}
                       {showProviderModelSelector && personalChat && (
-                        <ChatNodeSelector nodeId={personalNode.nodeId} onChange={personalNode.selectNode} disabled={selectorsDisabled || isLoading} compact={compactFooterControls} error={personalNode.error} onRetry={personalNode.retry} />
+                        <ChatNodeSelector nodeId={personalNode.nodeId} onChange={personalNode.selectNode} disabled={selectorsDisabled || isLoading || providerLoading} compact={compactFooterControls} error={personalNode.error} onRetry={personalNode.retry} />
                       )}
                       {showProviderModelSelector && (
                         <ProviderModelSelector
@@ -2956,6 +2959,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                           onProviderChange={onProviderChange!}
                           onModelChange={onCliModelChange!}
                           disabled={selectorsDisabled}
+                          loading={providerLoading}
                           compact={compactFooterControls}
                           repoRuntime={repoRuntime}
                           onMoveToGateway={onMoveToGateway}
@@ -2973,7 +2977,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                           provider={provider!}
                           value={providerRuntimeMode!}
                           onChange={onProviderRuntimeModeChange!}
-                          disabled={selectorsDisabled}
+                          disabled={selectorsDisabled || providerLoading}
                           compact={compactFooterControls}
                         />
                       )}

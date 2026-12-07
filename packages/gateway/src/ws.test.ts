@@ -1346,21 +1346,24 @@ describe("WsControlPlane", () => {
         payload: { id: "forget-node", name: "Forget Node", platform: "android", role: "remote" },
       }));
       await new Promise((r) => setTimeout(r, 50));
-      admin.ws.send(JSON.stringify({ type: "nodes.forget", payload: { nodeId: "forget-node" } }));
+      admin.ws.send(JSON.stringify({ type: "nodes.forget", payload: { nodeId: "forget-node", requestId: "forget-online" } }));
       let onlineError: any;
       for (;;) {
         onlineError = await admin.collector.next();
         if (onlineError.type === "error") break;
       }
-      expect(onlineError.payload.code).toBe("NODE_ONLINE");
+      expect(onlineError.payload).toMatchObject({ code: "NODE_ONLINE", requestId: "forget-online" });
 
       nodeClient.ws.close();
       await new Promise((r) => setTimeout(r, 50));
-      admin.ws.send(JSON.stringify({ type: "nodes.forget", payload: { nodeId: "forget-node" } }));
+      admin.ws.send(JSON.stringify({ type: "nodes.forget", payload: { nodeId: "forget-node", requestId: "forget-offline" } }));
       for (;;) {
         const snapshot = await nextNodesPermissions(admin);
         if (!snapshot.payload.nodes.some((node: any) => node.id === "forget-node")) break;
       }
+      let saved;
+      do { saved = await admin.collector.next(); } while (saved.type !== "nodes.permissions.saved");
+      expect(saved.payload).toEqual({ requestId: "forget-offline" });
       admin.ws.close();
     });
 
@@ -1510,6 +1513,28 @@ describe("WsControlPlane", () => {
       expect(registry.payload.surfaces).toHaveLength(1);
       expect(registry.payload.surfaces[0]?.id).toBe("surface-1");
       client.ws.close();
+    });
+
+    it("scopes terminal lifecycle events to terminal access even outside a chat subscription", async () => {
+      plane.canAccessSession = () => false;
+      plane.canAccessTerminal = (id, userId) => id === "terminal-1" && userId === "terminal-owner";
+      const owner = openWs(port, { token: await createToken("terminal-owner") });
+      const other = openWs(port, { token: await createToken("another-user") });
+      await Promise.all([waitForOpen(owner.ws), waitForOpen(other.ws)]);
+      await Promise.all([owner.collector.next(), other.collector.next()]);
+
+      const surface = { id: "terminal-1", type: "terminal" };
+      const event = { sessionId: "", timestamp: new Date().toISOString(), payload: { surface } };
+      plane.broadcastAll({ ...event, type: "surface.updated" }, surface.id);
+      plane.broadcastTerminalExecution("worker-session", "terminal-owner", { terminalId: surface.id, execution: null });
+      plane.broadcastAll({ ...event, type: "surface.disconnected" }, surface.id);
+
+      expect((await owner.collector.next()).type).toBe("surface.updated");
+      expect((await owner.collector.next()).type).toBe("terminal.execution");
+      expect((await owner.collector.next()).type).toBe("surface.disconnected");
+      expect(await other.collector.maybeNext(100)).toBeNull();
+      owner.ws.close();
+      other.ws.close();
     });
 
     it("returns pending approval IDs only for accessible sessions and clears on reconnect", async () => {

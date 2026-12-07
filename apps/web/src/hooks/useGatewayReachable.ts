@@ -4,6 +4,8 @@ import { getApiUrl } from '@/lib/gateway-url'
 export interface UseGatewayReachableResult {
   /** `null` until the first probe resolves, then `true`/`false`. */
   gatewayReachable: boolean | null
+  /** Whether the gateway has accounts, when reported by the health endpoint. */
+  serverHasUsers: boolean | null
   /** Reset and re-probe the gateway (used by the "unavailable" retry button). */
   retry: () => void
 }
@@ -11,11 +13,14 @@ export interface UseGatewayReachableResult {
 /** Probes the gateway `/health` endpoint once on mount and exposes a manual retry. */
 export function useGatewayReachable(): UseGatewayReachableResult {
   const [gatewayReachable, setGatewayReachable] = useState<boolean | null>(null)
+  const [serverHasUsers, setServerHasUsers] = useState<boolean | null>(null)
   const gatewayCheckRef = useRef(false)
 
   const checkGatewayReachable = useCallback(async () => {
     try {
       const res = await fetch(`${getApiUrl()}/health`, { signal: AbortSignal.timeout(5000) })
+      const health = res.ok ? await res.json().catch(() => null) as { hasUsers?: boolean } | null : null
+      setServerHasUsers(typeof health?.hasUsers === 'boolean' ? health.hasUsers : null)
       setGatewayReachable(res.ok)
     } catch {
       setGatewayReachable(false)
@@ -34,5 +39,5 @@ export function useGatewayReachable(): UseGatewayReachableResult {
     void checkGatewayReachable()
   }, [checkGatewayReachable])
 
-  return { gatewayReachable, retry }
+  return { gatewayReachable, serverHasUsers, retry }
 }

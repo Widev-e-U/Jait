@@ -82,12 +82,14 @@ for (const width of [390, 1280]) {
     }
     await expect(page.getByText('Preparing terminal…')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Chat node' })).toBeVisible()
-    await expect.poll(() => sockets.length).toBeGreaterThan(0)
+    // The live terminal owns a dedicated socket. Approvals use the general gateway socket.
+    const gatewaySockets = () => sockets.filter(socket => new URL(socket.url()).searchParams.has('surface'))
+    await expect.poll(() => gatewaySockets().length).toBe(1)
     await expect.poll(() => staleFetches.length).toBeGreaterThan(0)
     if (process.env.APPROVAL_GIF_FRAMES) await page.evaluate(() => document.documentElement.classList.add('dark'))
     await capture('prepare')
     pending = true
-    for (const socket of sockets) socket.send(JSON.stringify({ type: 'consent.required', payload: request }))
+    gatewaySockets()[0]!.send(JSON.stringify({ type: 'consent.required', payload: request }))
     const approval = page.getByRole('region', { name: 'Tool approval' })
     await expect(approval.getByText('pwd', { exact: true })).toBeVisible()
     await expect(page.getByText('Waiting for approval', { exact: true })).toBeVisible()

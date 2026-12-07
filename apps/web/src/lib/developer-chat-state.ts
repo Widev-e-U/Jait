@@ -18,6 +18,20 @@ export interface DeveloperChatSubmitLoadingInput {
   loadingChatView: boolean
 }
 
+export interface DeveloperChatProviderLoadingInput {
+  viewMode: string
+  currentView: string
+  requiresAuthGate: boolean
+  authLoading: boolean
+  projectsLoading: boolean
+  activeSessionId: string | null | undefined
+  token: string | null | undefined
+  wsFullStateHydrated: boolean
+  loadingChatProvider: boolean
+  loadingCliModels: boolean
+  loadingChatReasoningEffort: boolean
+}
+
 export interface DeveloperChatUiState {
   disableSendTargetSelector: boolean
   showTodoList: boolean
@@ -58,4 +72,18 @@ export function getDeveloperChatSubmitLoading(input: DeveloperChatSubmitLoadingI
   // have safe defaults, and a slow or stalled one of those must never leave the
   // send button stuck as a disabled spinner after a response has fully streamed.
   return input.isLoadingHistory
+}
+
+export function getDeveloperChatProviderLoading(input: DeveloperChatProviderLoadingInput): boolean {
+  if (input.viewMode !== 'developer' || input.currentView !== 'chat' || input.requiresAuthGate) {
+    return false
+  }
+
+  if (input.authLoading || input.projectsLoading) return true
+  if (!input.activeSessionId || !input.token) return false
+
+  return !input.wsFullStateHydrated
+    || input.loadingChatProvider
+    || input.loadingCliModels
+    || input.loadingChatReasoningEffort
 }

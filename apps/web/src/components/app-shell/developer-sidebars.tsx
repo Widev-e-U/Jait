@@ -1,7 +1,7 @@
 import { Boxes, FolderOpen, Folders, GitBranch, Globe, Terminal as TerminalIcon } from 'lucide-react'
 import { useRef, type FocusEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 
-import { SessionSelector } from '@/components/chat'
+import { SessionSelector } from '@/components/chat/session-selector'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { AppNavigationSidebar } from '@/components/app-shell/app-navigation-sidebar'
 import type { ModeSidebarItem, SidebarAccount } from '@/components/app-shell/mode-sidebar'

@@ -413,6 +413,11 @@ export function notificationRecipients(config: ChannelConfig): string[] {
 export class ChannelManager {
   private readonly deps: ChannelManagerDeps;
   private readonly channels = new Map<string, ManagedChannel>();
+  private statusChanged?: (id: string) => void;
+
+  onStatusChanged(listener: ((id: string) => void) | undefined): void {
+    this.statusChanged = listener;
+  }
   /** Per-conversation message history (keyed by `${channelId}:${conversationId}`). */
   private readonly histories = new Map<string, AgentMessage[]>();
   /** Per-conversation serialization so messages are answered in order. */
@@ -535,6 +540,7 @@ export class ChannelManager {
       onStatus: (status, detail) => {
         managed.status = status;
         managed.detail = detail ?? {};
+        this.statusChanged?.(id);
         this.log(`${id}: status=${status}${detail?.error ? ` error=${detail.error}` : ""}`);
       },
       onPaired: (pairing) => { this.recordPairing(id, pairing); },
@@ -595,6 +601,7 @@ export class ChannelManager {
     if (existing.some((s) => normalizeSenderId(s) === normalized)) return;
     this.setConfig(id, { allowedSenders: [...existing, senderId] });
     this.log(`${id}: paired ${pairing.senderName ?? senderId}`);
+    this.statusChanged?.(id);
   }
 
   /** Stop a connector and persist enabled=false. */
@@ -605,6 +612,7 @@ export class ChannelManager {
     await managed.connector.stop();
     managed.status = "stopped";
     managed.detail = {};
+    this.statusChanged?.(id);
   }
 
   /** Start every connector whose persisted config has enabled=true. */

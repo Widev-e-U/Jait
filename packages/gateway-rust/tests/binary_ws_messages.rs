@@ -1878,7 +1878,7 @@ async fn node_grants_over_ws_are_owner_scoped_through_the_binary() {
     owner_ws
         .send(json!({
             "type": "nodes.update-permissions",
-            "payload": {"nodeId": "gateway", "grants": {"filesystem": true, "terminal": 0}},
+            "payload": {"nodeId": "gateway", "grants": {"filesystem": true, "terminal": 0}, "requestId": "grant"},
         }))
         .await;
     let broadcast = owner_ws
@@ -1893,6 +1893,11 @@ async fn node_grants_over_ws_are_owner_scoped_through_the_binary() {
         false,
         "{broadcast}"
     );
+    let saved = owner_ws
+        .until("nodes.permissions.saved", WAIT)
+        .await
+        .expect("the requesting socket receives a correlated acknowledgement");
+    assert_eq!(saved["payload"]["requestId"], "grant");
     owner_ws
         .send(json!({"type": "nodes.get", "payload": {"nodeId": "gateway"}}))
         .await;
@@ -1915,13 +1920,14 @@ async fn node_grants_over_ws_are_owner_scoped_through_the_binary() {
     owner_ws
         .send(json!({
             "type": "nodes.update-permissions",
-            "payload": {"nodeId": "gateway", "grants": {"telepathy": true}},
+            "payload": {"nodeId": "gateway", "grants": {"telepathy": true}, "requestId": "unknown-capability"},
         }))
         .await;
     let invalid = owner_ws
         .until("error", WAIT)
         .await
         .expect("an unknown capability is refused");
+    assert_eq!(invalid["payload"]["requestId"], "unknown-capability");
     assert_eq!(invalid["payload"]["code"], "BAD_REQUEST", "{invalid}");
     assert_eq!(
         invalid["payload"]["message"], "Unknown capability: telepathy",
@@ -2819,7 +2825,13 @@ async fn screen_share_lifecycle_and_signaling_reach_only_share_members_through_t
     );
 
     let mut host = device_socket(base, &owner, "gateway").await;
-    let mut viewer = device_socket(base, &owner, "phone").await;
+    let mut viewer = WsClient::connect(base, &owner).await;
+    viewer
+        .send(json!({"type": "subscribe", "sessionId": chat, "deviceId": "phone"}))
+        .await;
+    let bound = viewer.until("session.created", WAIT).await.unwrap();
+    assert_eq!(bound["sessionId"], chat);
+    assert!(viewer.until("ui.full-state", WAIT).await.is_some());
     let mut bystander = device_socket(base, &owner, "tablet").await;
     // Another account announcing the viewer's device id still cannot reach the owner's chat.
     let mut intruder = device_socket(base, &other, "phone").await;
@@ -2926,6 +2938,15 @@ async fn screen_share_lifecycle_and_signaling_reach_only_share_members_through_t
         .await
         .expect("the viewer receives the host's offer");
     assert_eq!(relayed["payload"], offer, "{relayed}");
+    // Leaving the chat keeps the device available for ongoing signaling.
+    viewer
+        .send(json!({"type": "subscribe", "deviceId": "phone"}))
+        .await;
+    let unbound = viewer.until("session.created", WAIT).await.unwrap();
+    assert_eq!(unbound["sessionId"], "");
+    viewer.send(json!({"type": "nodes.list"})).await;
+    let permissions = viewer.until("nodes.permissions", WAIT).await.unwrap();
+    assert_eq!(permissions["sessionId"], "", "old chat binding survived");
     let answer = json!({"sessionId": id, "viewerDeviceId": "phone", "sdp": "v=0 answer"});
     viewer
         .send(json!({"type": "screen-share:answer", "payload": answer}))
@@ -2935,6 +2956,15 @@ async fn screen_share_lifecycle_and_signaling_reach_only_share_members_through_t
         .await
         .expect("the host receives the viewer's answer");
     assert_eq!(relayed["payload"], answer, "{relayed}");
+    // Reconnecting restores signaling on the same socket as the chat subscription.
+    drop(viewer);
+    let mut viewer = WsClient::connect(base, &owner).await;
+    viewer
+        .send(json!({"type": "subscribe", "sessionId": chat, "deviceId": "phone"}))
+        .await;
+    let bound = viewer.until("session.created", WAIT).await.unwrap();
+    assert_eq!(bound["sessionId"], chat);
+    assert!(viewer.until("ui.full-state", WAIT).await.is_some());
     // A forged sender is dropped; the genuine candidate follows it.
     viewer
         .send(json!({"type": "screen-share:ice-candidate", "payload": {"sessionId": id, "fromDeviceId": "gateway", "candidate": "forged"}}))

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isProjectBinaryPreview, isProjectMarkdown, isProjectPdf } from './project-file-preview'
+import { isProjectBinaryPreview, isProjectMarkdown, isProjectPdf } from './project-file-types'
 
 describe('project file preview kinds', () => {
   it('sends images and PDFs through the binary preview read', () => {

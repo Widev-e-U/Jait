@@ -1,3 +1,4 @@
+import { subscribeGatewayRefresh } from '@/lib/gateway-events'
 import { jaitDestinationHref } from '@jait/shared'
 import { useJaitDestination } from '@/hooks/useJaitDestination'
 import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
@@ -149,7 +150,6 @@ function ChannelCard({ token, channel, onChanged, focused }: { token: string | n
   const [tokenSet, setTokenSet] = useState(Boolean(channel.config.tokenSet))
   const [tokenInput, setTokenInput] = useState('')
   const [setup, setSetup] = useState<SetupGuide | null>(null)
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const secondsLeft = useSecondsLeft(expiresAt)
 
@@ -157,17 +157,12 @@ function ChannelCard({ token, channel, onChanged, focused }: { token: string | n
   const needsToken = channel.id === 'telegram'
   const canRepair = channel.id === 'telegram'
 
-  const stopPolling = useCallback(() => {
-    if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null }
-  }, [])
-
-  // Poll status/QR while linking.
   useEffect(() => {
-    if (status !== 'qr' && status !== 'connecting') { stopPolling(); return }
-    if (pollRef.current) return
-    pollRef.current = setInterval(async () => {
+    if (status !== 'qr' && status !== 'connecting') return
+    const controller = new AbortController()
+    const loadStatus = async () => {
       try {
-        const res = await fetch(`${API_URL}/api/channels/${channel.id}/status`, { headers: authHeaders(token) })
+        const res = await fetch(`${API_URL}/api/channels/${channel.id}/status`, { headers: authHeaders(token), signal: controller.signal })
         if (!res.ok) return
         const data = await res.json() as {
           status: ChannelStatus
@@ -177,6 +172,7 @@ function ChannelCard({ token, channel, onChanged, focused }: { token: string | n
           error?: string
           config?: ChannelConfig
         }
+        if (controller.signal.aborted) return
         setStatus(data.status)
         setQr(data.qr)
         setLink(data.link ?? null)
@@ -186,16 +182,14 @@ function ChannelCard({ token, channel, onChanged, focused }: { token: string | n
           // Pairing writes the linked account into the allowlist server-side —
           // pull it in so the field doesn't overwrite it on the next save.
           if (data.config?.allowedSenders) setAllowed(data.config.allowedSenders.join(', '))
-          stopPolling()
           onChanged()
         }
-        if (data.status === 'error') stopPolling()
-      } catch { /* keep polling */ }
-    }, 2000)
-    return stopPolling
-  }, [status, channel.id, token, stopPolling, onChanged])
-
-  useEffect(() => () => stopPolling(), [stopPolling])
+      } catch { /* Wait for another status change or reconnect. */ }
+    }
+    const unsubscribe = subscribeGatewayRefresh(['channel.status.changed'], loadStatus, ({ payload }) =>
+      (payload as { id?: string } | undefined)?.id === channel.id)
+    return () => { controller.abort(); unsubscribe() }
+  }, [status, channel.id, token, onChanged])
 
   // /model and /notifications also change these server-side, so mirror whatever
   // the last list refresh brought back instead of keeping a stale local copy.
@@ -288,11 +282,11 @@ function ChannelCard({ token, channel, onChanged, focused }: { token: string | n
     try {
       const res = await fetch(`${API_URL}/api/channels/${channel.id}/stop`, { method: 'POST', headers: authHeaders(token) })
       if (!res.ok) throw new Error(`Failed to stop (HTTP ${res.status})`)
-      setStatus('stopped'); setQr(null); setLink(null); setExpiresAt(null); stopPolling()
+      setStatus('stopped'); setQr(null); setLink(null); setExpiresAt(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to stop')
     } finally { setBusy(false) }
-  }, [channel.id, token, stopPolling])
+  }, [channel.id, token])
 
   const saveConfig = useCallback(async () => {
     setBusy(true); setError(null)

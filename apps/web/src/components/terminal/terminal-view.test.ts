@@ -3,8 +3,6 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildTerminalSubscribeMessage,
-  clampTerminalRows,
-  countTerminalContentRows,
   findToolTerminal,
   findToolTerminalExecution,
   getTerminalContextMenuPosition,
@@ -21,6 +19,7 @@ import {
   TerminalTabs,
   type TerminalInfo,
 } from './terminal-view'
+import { clampTerminalRows, countTerminalContentRows } from './terminal-emulator'
 
 describe('terminalTouchDeltaToRows', () => {
   it('moves the viewport with the finger in the expected mobile direction', () => {

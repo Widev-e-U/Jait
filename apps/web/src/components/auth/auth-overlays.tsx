@@ -11,6 +11,16 @@ interface AuthOverlaysProps {
   authFormProps: Omit<AuthFormProps, 'variant'>
 }
 
+export function AuthGate(props: Omit<AuthFormProps, 'variant'>) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[hsl(220,17%,10%)]">
+      <div className="w-full max-w-md border bg-background p-6 shadow-sm rounded-lg">
+        <AuthForm {...props} variant="gate" />
+      </div>
+    </div>
+  )
+}
+
 export function AuthOverlays({
   requiresAuthGate,
   isDesktop,
@@ -27,13 +37,7 @@ export function AuthOverlays({
         />
       )}
 
-      {requiresAuthGate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[hsl(220,17%,10%)]">
-          <div className="w-full max-w-md border bg-background p-6 shadow-sm rounded-lg">
-            <AuthForm {...authFormProps} variant="gate" />
-          </div>
-        </div>
-      )}
+      {requiresAuthGate && <AuthGate {...authFormProps} />}
 
       <Dialog
         open={showLoginDialog && !requiresAuthGate}

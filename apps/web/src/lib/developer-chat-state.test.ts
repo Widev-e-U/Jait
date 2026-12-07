@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  getDeveloperChatProviderLoading,
   getDeveloperChatSubmitLoading,
   getDeveloperChatUiState,
   shouldShowDeveloperChatHistoryLoading,
@@ -98,6 +99,57 @@ describe('getDeveloperChatSubmitLoading', () => {
       ...readyInput,
       viewMode: 'manager',
       isLoadingHistory: true,
+    })).toBe(false)
+  })
+})
+
+describe('getDeveloperChatProviderLoading', () => {
+  const readyInput = {
+    viewMode: 'developer',
+    currentView: 'chat',
+    requiresAuthGate: false,
+    authLoading: false,
+    projectsLoading: false,
+    activeSessionId: 'session-1',
+    token: 'token-1',
+    wsFullStateHydrated: true,
+    loadingChatProvider: false,
+    loadingCliModels: false,
+    loadingChatReasoningEffort: false,
+  }
+
+  it('stays loading until full session state and saved provider preferences arrive', () => {
+    expect(getDeveloperChatProviderLoading({ ...readyInput, wsFullStateHydrated: false })).toBe(true)
+    expect(getDeveloperChatProviderLoading({ ...readyInput, loadingChatProvider: true })).toBe(true)
+    expect(getDeveloperChatProviderLoading({ ...readyInput, loadingCliModels: true })).toBe(true)
+    expect(getDeveloperChatProviderLoading({ ...readyInput, loadingChatReasoningEffort: true })).toBe(true)
+    expect(getDeveloperChatProviderLoading(readyInput)).toBe(false)
+  })
+
+  it('stays loading while auth or initial projects are still loading', () => {
+    expect(getDeveloperChatProviderLoading({ ...readyInput, activeSessionId: null, authLoading: true })).toBe(true)
+    expect(getDeveloperChatProviderLoading({ ...readyInput, activeSessionId: null, projectsLoading: true })).toBe(true)
+  })
+
+  it('allows immediate selection for a draft chat once auth and projects are ready', () => {
+    expect(getDeveloperChatProviderLoading({
+      ...readyInput,
+      activeSessionId: null,
+      wsFullStateHydrated: false,
+      loadingChatProvider: true,
+    })).toBe(false)
+  })
+
+  it('returns false outside the developer chat view', () => {
+    expect(getDeveloperChatProviderLoading({
+      ...readyInput,
+      viewMode: 'manager',
+      wsFullStateHydrated: false,
+    })).toBe(false)
+    expect(getDeveloperChatProviderLoading({
+      ...readyInput,
+      requiresAuthGate: true,
+      authLoading: true,
     })).toBe(false)
   })
 })

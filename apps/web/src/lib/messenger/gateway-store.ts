@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { messengerAttachmentNotificationText, messengerNotificationPreview } from '@jait/shared';
 import type { MessengerStoreApi, MessengerLogin } from './store';
+import { subscribeGatewayEvents } from '@/lib/gateway-events';
 import { getApiUrl } from '@/lib/gateway-url';
 import { getAuthToken } from '@/lib/auth-token';
 import { getNotifications } from '@/lib/notification-center';
@@ -19,9 +20,6 @@ function notificationSenderName(value?: string): string | undefined {
 
 /** Id prefix for messages that only exist locally until the gateway confirms. */
 const LOCAL_ECHO_PREFIX = '~local:';
-
-/** How many of the newest chats are kept warm in the message cache. */
-const PREFETCH_ROOMS = 8;
 
 /** Notification center id of a room's newest message; each new message replaces it. */
 function roomNotificationId(roomId: string): string {
@@ -59,11 +57,11 @@ export class GatewayMessengerStore implements MessengerStoreApi {
   };
   private remoteListeners = new Set<() => void>();
   private stopped = false;
-  private pollTimer?: ReturnType<typeof setTimeout>;
+  private unsubscribe?: () => void;
+  private refreshPending = false;
+  private refreshing = false;
+  private pageActive = false;
   private roomCache = new Map<string, MessengerMessage[]>();
-  /** Room activity timestamp each cached room was fetched at. */
-  private cachedAt = new Map<string, number>();
-  private prefetching = false;
   private requestGeneration = 0;
   private visible: string | null = null;
   private started = false;
@@ -75,7 +73,7 @@ export class GatewayMessengerStore implements MessengerStoreApi {
   /**
    * Messages shown before the gateway confirms them. The gateway snapshot only
    * contains confirmed timeline events, so without this overlay an outgoing
-   * message stays invisible for a full round trip (send + sync + poll).
+   * message stays invisible for a full round trip (send and sync).
    */
   private optimistic = new Map<
     string,
@@ -218,7 +216,6 @@ export class GatewayMessengerStore implements MessengerStoreApi {
     for (const [id, entry] of this.optimistic)
       if (entry.roomId === roomId) this.optimistic.delete(id);
     this.roomCache.delete(roomId);
-    this.cachedAt.delete(roomId);
   }
   private async request(path: string, method = 'GET', body?: unknown) {
     const token = getAuthToken();
@@ -239,9 +236,11 @@ export class GatewayMessengerStore implements MessengerStoreApi {
       );
     return response.json();
   }
-  private async refreshRemote() {
+  private async refreshRemote(includeSelectedRoom = this.pageActive) {
+    if (this.stopped) return;
     const generation = ++this.requestGeneration;
-    const roomId = this.remoteSnapshot.selectedRoomId;
+    const selectedRoomId = this.remoteSnapshot.selectedRoomId;
+    const roomId = includeSelectedRoom ? selectedRoomId : null;
     const result = await this.request(
       roomId ? '?roomId=' + encodeURIComponent(roomId) : '',
     );
@@ -345,77 +344,62 @@ export class GatewayMessengerStore implements MessengerStoreApi {
         }).catch(() => {});
       }
     }
-    if (this.activeSearch)
+    if (includeSelectedRoom && this.pageActive && this.activeSearch)
       void this.refreshSearch(this.activeSearch).catch(() => {});
     if (snapshot.status === 'ready' && key) {
       this.notificationRooms = new Map(snapshot.rooms.map(room => [room.id, room]));
     }
     this.notificationKey = key;
-    if (roomId) {
-      this.roomCache.set(roomId, snapshot.messages);
-      const room = snapshot.rooms.find((entry) => entry.id === roomId);
-      if (room) this.cachedAt.set(roomId, room.timestamp);
-    }
-    void this.prefetchRecent(snapshot).catch(() => {});
+    if (roomId) this.roomCache.set(roomId, snapshot.messages);
     this.publish({
       ...snapshot,
       messages: roomId
         ? this.withOptimistic(roomId, snapshot.messages)
-        : snapshot.messages,
-      selectedRoomId: roomId,
+        : selectedRoomId && sameAccount ? this.remoteSnapshot.messages : snapshot.messages,
+      selectedRoomId,
       notifications,
       loaded: true,
     }, { skipUnchanged: true });
   }
-  /**
-   * Warm the message cache for the newest chats so opening one renders
-   * instantly. Fetches at most one room per poll and only when its latest
-   * activity changed since it was cached, so idle accounts cost nothing.
-   */
-  private async prefetchRecent(snapshot: MessengerSnapshot) {
-    if (this.prefetching || snapshot.status !== 'ready') return;
-    const next = snapshot.rooms
-      .filter(
-        (room) =>
-          !room.hidden &&
-          room.id !== snapshot.selectedRoomId &&
-          this.cachedAt.get(room.id) !== room.timestamp,
-      )
-      .sort((a, b) => b.timestamp - a.timestamp)
-      .slice(0, PREFETCH_ROOMS)[0];
-    if (!next) return;
-    this.prefetching = true;
+  setPageActive(active: boolean) {
+    this.pageActive = active;
+  }
+  private async refreshOnChange() {
+    this.refreshPending = true;
+    if (this.refreshing) return;
+    this.refreshing = true;
     try {
-      const result = await this.request(
-        '?roomId=' + encodeURIComponent(next.id),
-      );
-      // Selecting the room meanwhile means refreshRemote owns its cache.
-      if (this.stopped || this.remoteSnapshot.selectedRoomId === next.id) return;
-      this.roomCache.set(next.id, result.snapshot.messages);
-      this.cachedAt.set(next.id, next.timestamp);
+      while (this.refreshPending && !this.stopped) {
+        this.refreshPending = false;
+        try {
+          const pageVisible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+          await this.refreshRemote(this.pageActive && pageVisible);
+        } catch {
+          if (!this.stopped && !this.remoteSnapshot.loaded) {
+            this.publish({ status: 'reconnecting', error: 'Gateway connection interrupted.' });
+          }
+        }
+      }
     } finally {
-      this.prefetching = false;
+      this.refreshing = false;
     }
   }
   async resume() {
     if (this.started) return;
     this.started = true;
+    this.stopped = false;
+    this.unsubscribe = subscribeGatewayEvents(['messenger.changed', 'gateway.connected', 'gateway.disconnected'], ({ type }) => {
+      if (type !== 'gateway.disconnected') {
+        void this.refreshOnChange();
+      } else if (this.remoteSnapshot.session) {
+        this.publish({ status: 'reconnecting', error: 'Gateway connection interrupted.' });
+      }
+    });
     if (typeof window !== 'undefined') window.addEventListener('storage', this.onStorage);
     // Chrome only shows the permission prompt from a user gesture.
     if (typeof window !== 'undefined' && Capacitor.getPlatform() !== 'android' && 'Notification' in window && !window.jaitDesktop?.notify && Notification.permission === 'default')
       window.addEventListener('pointerdown', () => { void Notification.requestPermission().catch(() => {}); }, { once: true });
-    const poll = async () => {
-      try {
-        await this.refreshRemote();
-      } catch {
-        this.publish({
-          status: 'reconnecting',
-          error: 'Gateway connection interrupted. Retrying.',
-        });
-      }
-      if (!this.stopped) this.pollTimer = setTimeout(() => void poll(), 2000);
-    };
-    await poll();
+    await this.refreshOnChange();
   }
   async connect(input: MessengerLogin) {
     this.publish({ status: 'connecting', error: null });
@@ -444,7 +428,7 @@ export class GatewayMessengerStore implements MessengerStoreApi {
       typing: [],
       messages: id ? this.withOptimistic(id, this.roomCache.get(id) ?? []) : [],
     });
-    void this.refreshRemote().catch(() => {});
+    void this.refreshRemote(true).catch(() => {});
   }
   async send(roomId: string, text: string, replyTo?: NonNullable<MessengerMessage['replyTo']>) {
     const body = text.trim();
@@ -641,7 +625,6 @@ export class GatewayMessengerStore implements MessengerStoreApi {
     await this.request('', 'DELETE');
     clearBlobCache();
     this.roomCache.clear();
-    this.cachedAt.clear();
     this.optimistic.clear();
     await this.refreshRemote();
   }
@@ -649,7 +632,9 @@ export class GatewayMessengerStore implements MessengerStoreApi {
     if (typeof window !== 'undefined') window.removeEventListener('storage', this.onStorage);
     this.stopped = true;
     ++this.requestGeneration;
-    clearTimeout(this.pollTimer);
+    this.unsubscribe?.();
+    this.started = false;
+    this.refreshPending = false;
     this.roomCache.clear();
     this.optimistic.clear();
     this.remoteListeners.clear();

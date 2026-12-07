@@ -1,7 +1,11 @@
+import { createElement } from 'react'
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { AuthProvider } from '@/hooks/useAuth'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import {
   PROVIDER_SELECTOR_POPOVER_STYLE,
+  ProviderModelSelector,
   RemoteProviderLogo,
   providerBrandIconOrNull,
   providerIconFor,
@@ -92,5 +96,34 @@ describe('provider selector icons', () => {
     expect(html).toContain('mask-image')
     expect(html).toContain('bg-current')
     expect(html).toContain(remote)
+  })
+})
+
+describe('provider selector loading state', () => {
+  it('replaces the provider trigger with a disabled spinner while the chat provider loads', () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        AuthProvider,
+        null,
+        createElement(
+          TooltipProvider,
+          null,
+          createElement(ProviderModelSelector, {
+            provider: 'jait',
+            model: 'gpt-5',
+            onProviderChange: () => {},
+            onModelChange: () => {},
+            loading: true,
+          }),
+        ),
+      ),
+    )
+
+    expect(html).toContain('aria-label="Loading provider"')
+    expect(html).toContain('aria-busy="true"')
+    expect(html).toContain('disabled=""')
+    expect(html).toContain('animate-spin')
+    expect(html).not.toContain('aria-label="Provider ')
+    expect(html).not.toContain('>Jait<')
   })
 })

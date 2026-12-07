@@ -1,3 +1,4 @@
+import { subscribeGatewayRefresh } from '@/lib/gateway-events'
 import { decodeLegacyJaitMcpToolName, parseJaitMcpToolReference, readJaitMcpToolWrapper } from '@jait/shared'
 import { coalesceQuestionCalls } from './user-question-calls'
 import { UserQuestionResult } from './user-question-result'
@@ -31,7 +32,8 @@ import { NESTED_SCROLL_STYLE, useStickToBottom, type StickToBottomScroll } from 
 import { useToolCardToggleAnchor } from '@/components/chat/tool-card-anchor'
 import { normalizeMessageSegments } from '@/lib/stream-segments'
 import type { MessageSegment } from '@/hooks/useChat'
-import { TerminalView, findToolTerminal, findToolTerminalExecution, getToolTerminalExecution, isTerminalBackgroundWaiting, type TerminalInfo, type ToolTerminalExecutionMetadata } from '@/components/terminal/terminal-view'
+import { TerminalView } from '@/components/terminal/lazy-terminal-view'
+import { findToolTerminal, findToolTerminalExecution, getToolTerminalExecution, isTerminalBackgroundWaiting, type TerminalInfo, type ToolTerminalExecutionMetadata } from '@/components/terminal/terminal-view'
 import { findLiveToolTerminal, getLiveToolTerminals, subscribeLiveToolTerminals, type LiveToolTerminalExecution } from '@/lib/tool-terminal-live'
 import { getTerminalSnapshotVersion, subscribeTerminalSnapshot, loadTerminalSnapshot } from '@/lib/terminal-snapshot'
 
@@ -3739,22 +3741,16 @@ function ThreadListItemActivity({ threadId, isActive }: { threadId: string; isAc
     setActivities(null)
     if (!threadId) return
 
-    const fetchActivities = () => {
+    const fetchActivities = () =>
       agentsApi.getActivities(threadId, 50).then((acts) => {
         if (!cancelled) setActivities(acts)
       }).catch(() => {
         if (!cancelled) setActivities((prev) => prev ?? [])
       })
-    }
 
-    fetchActivities()
-    if (!isActive) return () => { cancelled = true }
-
-    // Poll while the swarm agent's thread is still running, mirroring the
-    // live-updating activity view a sub-agent tool call gets for free from
-    // its streamed output.
-    const interval = setInterval(fetchActivities, 1500)
-    return () => { cancelled = true; clearInterval(interval) }
+    const unsubscribe = subscribeGatewayRefresh(['thread.activity', 'thread.status'], fetchActivities, ({ payload }) =>
+      isActive && (payload as { threadId?: string } | undefined)?.threadId === threadId)
+    return () => { cancelled = true; unsubscribe() }
   }, [threadId, isActive])
 
   const timeline = useMemo(() => activities ? buildThreadActivityTimeline(activities) : [], [activities])

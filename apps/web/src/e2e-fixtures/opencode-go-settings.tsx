@@ -12,6 +12,7 @@ function Fixture() {
   const [backend, setBackend] = useState<JaitBackend>('openai')
   return <><SettingsPage focusNodeId={null} username="tester" token="e2e-test-token" apiKeys={keys}
     onSaveApiKeys={async next => { setKeys(next) }} sttProvider="whisper" onSttProviderChange={async () => {}}
+    defaultChatRuntimeMode="supervised" onDefaultChatRuntimeModeChange={async () => {}}
     chatStreamingAction="steer" onChatStreamingActionChange={async () => {}} jaitBackend={backend} onJaitBackendChange={async value => { setBackend(value) }}
     onClearArchive={async () => 0} onClearArchivedProjects={async () => 0} onFetchArchivedProjects={async () => []} onRestoreProject={async () => true}
     updateInfo={null} updateChecking={false} onCheckUpdate={() => {}} onApplyUpdate={() => {}} updateApplying={false}

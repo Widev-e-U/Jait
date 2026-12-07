@@ -22,8 +22,15 @@ import {
 import { desktopOperationError } from '@/lib/desktop-operation-error'
 import { desktopComputerControlAvailable, desktopScreenShareControlAvailable } from '@/lib/desktop-computer-capabilities'
 import { hostedScreenShareCapture } from '@/lib/hosted-screen-share-capture'
-import { applyTerminalExecutionEvent } from '@/lib/tool-terminal-live'
-import { invalidateTerminalSnapshot } from '@/lib/terminal-snapshot'
+import { applyTerminalExecutionEvent, removeLiveToolTerminal } from '@/lib/tool-terminal-live'
+import type { TerminalInfo } from '@/components/terminal/terminal-view'
+import {
+  invalidateTerminalSnapshot,
+  removeTerminalFromSnapshot,
+  updateTerminalExecutionSnapshot,
+  upsertTerminalSnapshot,
+} from '@/lib/terminal-snapshot'
+import { clearGatewayConnection, publishGatewayEvent, setGatewayConnection } from '@/lib/gateway-events'
 import { ChatNotificationSync } from '@/lib/chat-notification-sync'
 
 import { Filesystem, Directory } from '@capacitor/filesystem'
@@ -207,6 +214,7 @@ export type UICommandsConnectionStateHandler = (state: { connected: boolean; rec
 interface UseUICommandsOptions {
   /** Listeners for UI commands pushed by the gateway (server → client). */
   listeners: Listeners
+  screenShareDeviceId?: string
   /** Active session ID — used to subscribe to session-scoped broadcasts. */
   sessionId?: string | null
   /** Token for WS authentication. */
@@ -261,6 +269,7 @@ interface UseUICommandsOptions {
 export function useUICommands(opts: UseUICommandsOptions) {
   const {
     listeners,
+    screenShareDeviceId,
     sessionId,
     token,
     onStateSync,
@@ -327,8 +336,8 @@ export function useUICommands(opts: UseUICommandsOptions) {
   const hasConnectedRef = useRef(false)
   const tokenRef = useRef(token)
   tokenRef.current = token
-  const sessionIdRef = useRef(sessionId)
-  sessionIdRef.current = sessionId
+  const sessionIdRef = useRef(sessionId ?? null)
+  sessionIdRef.current = sessionId ?? null
 
   // Queue for messages that couldn't be sent because WS was not open
   const outgoingQueueRef = useRef<string[]>([])
@@ -343,10 +352,10 @@ export function useUICommands(opts: UseUICommandsOptions) {
 
   // Subscribe (or re-subscribe) the WS to a session
   const subscribeToSession = useCallback((ws: WebSocket, sid: string | null) => {
-    if (!sid || ws.readyState !== WebSocket.OPEN) return
-    ws.send(JSON.stringify({ type: 'subscribe', sessionId: sid }))
+    if (ws.readyState !== WebSocket.OPEN) return
+    ws.send(JSON.stringify({ type: 'subscribe', sessionId: sid ?? undefined, deviceId: screenShareDeviceId }))
     currentSessionRef.current = sid
-  }, [])
+  }, [screenShareDeviceId])
 
   // ── Cross-platform notification handler ──────────────────────────
 
@@ -365,6 +374,7 @@ export function useUICommands(opts: UseUICommandsOptions) {
   const handleMessage = useCallback((event: MessageEvent, onDeviceRegistration: (result: DeviceRegistrationResult) => void) => {
     try {
       const msg = JSON.parse(event.data) as { type: string; sessionId?: unknown; payload: unknown }
+      publishGatewayEvent(msg.type, msg.payload, msg.sessionId)
 
       if (msg.type === 'node.registration') {
         onDeviceRegistration(msg.payload as DeviceRegistrationResult)
@@ -432,15 +442,26 @@ export function useUICommands(opts: UseUICommandsOptions) {
       } else if (msg.type === 'session.streaming-snapshot') {
         const payload = msg.payload as SessionStreamingSnapshotData
         onSessionStreamingSnapshotRef.current?.(payload.sessionIds)
+      } else if (msg.type === 'surface.updated' || msg.type === 'surface.disconnected') {
+        const { surface } = (msg.payload ?? {}) as { surface?: TerminalInfo }
+        if (surface?.type === 'terminal' && surface.id) {
+          if (msg.type === 'surface.updated') {
+            upsertTerminalSnapshot(tokenRef.current, surface)
+          } else {
+            removeLiveToolTerminal(surface.id)
+            removeTerminalFromSnapshot(tokenRef.current, surface.id)
+          }
+        }
       } else if (msg.type === 'terminal.execution') {
         // A terminal tool call claimed (or released) a terminal. Recorded
         // globally rather than routed through a listener: the running tool card
         // reads it straight out of the store to attach its live terminal, and it
         // may belong to a sub-agent session this socket is not subscribed to.
-        applyTerminalExecutionEvent(
-          typeof msg.sessionId === 'string' ? msg.sessionId : '',
-          msg.payload as TerminalExecutionPayload,
-        )
+        const payload = msg.payload as TerminalExecutionPayload | undefined
+        if (payload?.terminalId) {
+          applyTerminalExecutionEvent(typeof msg.sessionId === 'string' ? msg.sessionId : '', payload)
+          updateTerminalExecutionSnapshot(tokenRef.current, payload)
+        }
       } else if (msg.type === 'fs.changes') {
         // Native filesystem change events from the project watcher
         const payload = msg.payload as FsChangesPayload
@@ -814,7 +835,6 @@ export function useUICommands(opts: UseUICommandsOptions) {
 
     mountedRef.current = true
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null
-    let pausedForHiddenDocument = false
 
     const clearReconnectTimer = () => {
       if (reconnectTimer) {
@@ -828,36 +848,33 @@ export function useUICommands(opts: UseUICommandsOptions) {
       if (!ws) return
       ws.onclose = null
       if (detectPlatform() === 'desktop') void window.jaitDesktop?.toolOp?.('computer.revoke', {}, {}).catch(() => {})
-      ws.close()
       wsRef.current = null
+      clearGatewayConnection(ws)
+      publishGatewayEvent('gateway.disconnected')
+      ws.close()
       registerDeviceRef.current = null
       currentSessionRef.current = null
     }
 
-    // Desktop desktops act as always-on nodes and must keep their gateway
-    // WebSocket alive even when the window is hidden to the tray. Only
-    // browsers/capacitor pause (and later reconnect) on visibility.
+    // Background tabs still receive attention events and screen-share signaling.
     const isAlwaysOnNode = detectPlatform() === 'desktop'
-
     const connect = () => {
-      if (!mountedRef.current) return
-      // Always-on (Desktop) nodes stay connected in the background; only
-      // browsers/capacitor skip connecting while the tab/window is hidden.
-      if (!isAlwaysOnNode && typeof document !== 'undefined' && document.hidden) return
+      if (!mountedRef.current || wsRef.current) return
       // Declare the surface so the gateway's attention fan-out can decide who
       // owns the OS notification — an Desktop window and a browser tab on the
       // same machine are two clients but one human.
+      const socketToken = token
       const ws = new WebSocket(
-        `${getWsUrl()}?token=${tokenRef.current ?? 'dev'}&surface=${clientSurface()}`,
+        `${getWsUrl()}?token=${encodeURIComponent(socketToken)}&surface=${clientSurface()}`,
       )
       wsRef.current = ws
 
       ws.onopen = () => {
+        if (wsRef.current !== ws || tokenRef.current !== socketToken) return
         invalidateTerminalSnapshot()
         ws.send(JSON.stringify({ type: 'resource.subscribe', payload: { resource: 'root:/chat-notifications' } }))
         const reconnected = hasConnectedRef.current
         hasConnectedRef.current = true
-        onConnectionStateChangeRef.current?.({ connected: true, reconnected })
         ws.send(JSON.stringify({
           type: 'resource.subscribe',
           payload: { resource: 'root:/nodes' },
@@ -897,7 +914,9 @@ export function useUICommands(opts: UseUICommandsOptions) {
         flushQueue(ws)
         // Subscribe to current session only after pending state is authoritative.
         const sid = sessionIdRef.current
-        if (sid) subscribeToSession(ws, sid)
+        if (sid || screenShareDeviceId) subscribeToSession(ws, sid)
+        setGatewayConnection(ws, socketToken)
+        onConnectionStateChangeRef.current?.({ connected: true, reconnected })
         if (canActAsFsNode()) {
           registerDeviceRef.current = () => {
             const name = deviceNameRef.current
@@ -974,7 +993,12 @@ export function useUICommands(opts: UseUICommandsOptions) {
         }
       }
 
-      ws.onmessage = (event) => handleMessage(event, (result) => {
+      ws.onmessage = (event) => {
+        if (wsRef.current !== ws || tokenRef.current !== socketToken) return
+        handleMessage(event, handleDeviceRegistration)
+      }
+
+      const handleDeviceRegistration = (result: DeviceRegistrationResult) => {
         if (!registration || wsRef.current !== ws || result?.id !== registration.id
           || result.name !== registration.name || result.name !== deviceNameRef.current) return
         registration = undefined
@@ -993,17 +1017,20 @@ export function useUICommands(opts: UseUICommandsOptions) {
             }
           })
         }
-      })
+      }
 
       ws.onclose = () => {
+        if (wsRef.current !== ws) return
         // A remote controller must re-authorize after the node link drops.
         if (detectPlatform() === 'desktop') void window.jaitDesktop?.toolOp?.('computer.revoke', {}, {}).catch(() => {})
         wsRef.current = null
         registerDeviceRef.current = null
         currentSessionRef.current = null
+        clearGatewayConnection(ws)
+        publishGatewayEvent('gateway.disconnected')
         onConnectionStateChangeRef.current?.({ connected: false, reconnected: false })
         // Auto-reconnect after 1s
-        if (mountedRef.current && !pausedForHiddenDocument) {
+        if (mountedRef.current) {
           reconnectTimer = setTimeout(connect, 1000)
         }
       }
@@ -1029,15 +1056,12 @@ export function useUICommands(opts: UseUICommandsOptions) {
         force,
       })) return
       lastWakeReconnectAt = now
-      pausedForHiddenDocument = false
       clearReconnectTimer()
       closeSocket()
       connect()
     }
     const handleWake = () => reconnectAfterWake()
 
-    // Desktop always-on nodes keep their connection live while hidden to the
-    // tray; browsers/capacitor pause and reconnect on visibility changes.
     const handleVisibilityChange = () => {
       const hidden = typeof document !== 'undefined' && document.hidden
       if (isAlwaysOnNode) {
@@ -1046,12 +1070,7 @@ export function useUICommands(opts: UseUICommandsOptions) {
         if (!hidden && !wsRef.current && mountedRef.current) connect()
         return
       }
-      pausedForHiddenDocument = hidden
-      if (hidden) {
-        clearReconnectTimer()
-        closeSocket()
-        return
-      }
+      if (hidden) return
       // Force a fresh connection on resume. Mobile browsers often suspend the
       // socket in the background without firing `close` (or the close races
       // with resume), so wsRef.current can still be set here even though we
@@ -1132,14 +1151,13 @@ export function useUICommands(opts: UseUICommandsOptions) {
       }
       closeSocket()
     }
-  // Only reconnect the WS when the auth token changes
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token])
+  }, [token, subscribeToSession])
 
   // Re-subscribe when sessionId changes (no WS reconnection needed)
   useEffect(() => {
     const ws = wsRef.current
-    if (ws && ws.readyState === WebSocket.OPEN && sessionId !== currentSessionRef.current) {
+    if (ws && (sessionId ?? null) !== currentSessionRef.current) {
       subscribeToSession(ws, sessionId ?? null)
     }
     // Also update the ref so reconnects use the latest sessionId

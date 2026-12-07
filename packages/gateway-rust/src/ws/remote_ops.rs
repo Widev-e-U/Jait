@@ -385,7 +385,8 @@ impl WsHub {
             return;
         };
         if let Some(obj) = payload.as_object_mut() {
-            obj.entry("nodeId".to_owned()).or_insert_with(|| json!(node_id));
+            obj.entry("nodeId".to_owned())
+                .or_insert_with(|| json!(node_id));
         }
         let frame = envelope(event_type, session_id, payload);
         let targets: Vec<(String, u64)> = inner
@@ -397,8 +398,7 @@ impl WsHub {
                     && client.user_id.as_deref() == Some(owner_id.as_str())
                     && match session_id.filter(|s| !s.is_empty()) {
                         Some(sid) => {
-                            client.session_id.is_none()
-                                || client.session_id.as_deref() == Some(sid)
+                            client.session_id.is_none() || client.session_id.as_deref() == Some(sid)
                         }
                         None => true,
                     }
@@ -484,11 +484,7 @@ impl WsHub {
         );
     }
 
-    pub(super) fn receive_remote_tool_background_complete(
-        &self,
-        client_id: &str,
-        payload: &Value,
-    ) {
+    pub(super) fn receive_remote_tool_background_complete(&self, client_id: &str, payload: &Value) {
         let Some(background_id) = payload["backgroundId"].as_str().filter(|id| !id.is_empty())
         else {
             return;
@@ -540,8 +536,7 @@ impl WsHub {
                     && client.user_id.as_deref() == Some(user_id)
                     && match session_id.filter(|s| !s.is_empty()) {
                         Some(sid) => {
-                            client.session_id.is_none()
-                                || client.session_id.as_deref() == Some(sid)
+                            client.session_id.is_none() || client.session_id.as_deref() == Some(sid)
                         }
                         None => true,
                     }

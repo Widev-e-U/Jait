@@ -330,6 +330,20 @@
 }
 
 @layer components {
+  @media (pointer: fine) {
+    @supports selector(::-webkit-scrollbar) {
+      .settings-tab-strip {
+        /* Let the themed WebKit scrollbar styles take precedence here. */
+        scrollbar-color: auto;
+        scrollbar-width: auto;
+      }
+
+      .settings-tab-strip::-webkit-scrollbar-button {
+        display: none;
+      }
+    }
+  }
+
   .ui-meta {
     @apply text-xs leading-4 text-muted-foreground;
   }

@@ -101,6 +101,12 @@ export const BLOCKING_SESSION_WAIT_KINDS: readonly SessionWaitKind[] = [
 // WebSocket event types
 export type WsEventType =
   | "messenger.request"
+  | "messenger.changed"
+  | "messenger.bridge-status.changed"
+  | "messenger.teams-reauth.changed"
+  | "channel.status.changed"
+  | "agent.profile.changed"
+  | "provider.auth.changed"
   | "session.created"
   | "session.closed"
   | "node.registration"
@@ -112,6 +118,7 @@ export type WsEventType =
   | "nodes.update-permissions"
   | "nodes.forget"
   | "nodes.permissions"
+  | "nodes.permissions.saved"
   | "message.delta"
   | "message.started"
   | "message.complete"
@@ -170,6 +177,7 @@ export type WsEventType =
   | "repo.created"
   | "repo.updated"
   | "repo.deleted"
+  | "plan.run.changed"
   | "plan.created"
   | "plan.updated"
   | "plan.deleted"
@@ -274,6 +282,8 @@ export interface TerminalExecutionPayload {
     watched: boolean | null;
   } | null;
 }
+
+export const TERMINAL_EXECUTION_HISTORY_LIMIT = 50;
 
 export interface FileHighlightData {
   path: string;

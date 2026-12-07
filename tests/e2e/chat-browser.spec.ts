@@ -68,6 +68,10 @@ test('chat browser supports takeover, sign-in interaction, sharing, reload and e
   await expect(frame).toHaveCount(1)
   await expect(page.getByRole('region', { name: 'Chat browser', exact: true })).toHaveAttribute('data-browser-minimized', 'true')
   expired = true
+  await page.evaluate(async () => {
+    const { publishGatewayEvent } = await import('/src/lib/gateway-events.ts')
+    publishGatewayEvent('preview.session', { session: { sessionId: 'chat-fixture', status: 'stopped' } })
+  })
   await page.getByRole('button', { name: 'Expand browser', exact: true }).click()
   await expect(page.getByText('No live browser is available for this chat.')).toBeVisible()
   await expect(frame).toHaveCount(0)

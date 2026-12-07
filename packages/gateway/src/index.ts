@@ -346,6 +346,15 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       payload: { session },
     });
   });
+  let readingPreviewUrls = false;
+  const previewUrlTimer = setInterval(() => {
+    if (readingPreviewUrls) return;
+    readingPreviewUrls = true;
+    void previewService.refreshBrowserUrls(sessionId => ws.hasSessionSubscriber(sessionId))
+      .catch(error => console.error("Preview browser URL check failed:", error))
+      .finally(() => { readingPreviewUrls = false; });
+  }, 3000);
+  previewUrlTimer.unref?.();
   ws.getSurfaceSnapshot = (userId): SurfaceRegistrySnapshot => ({
     serverTime: new Date().toISOString(),
     surfaces: surfaceRegistry.listSnapshots().filter((surface) => new ControlAccess(sessionService, surfaceRegistry).surface(surface.id, userId ?? null)),
@@ -359,7 +368,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       sessionId: surface.sessionId ?? "",
       timestamp: new Date().toISOString(),
       payload: { surface: surface.snapshot() },
-    });
+    }, surface.type === "terminal" ? id : undefined);
     if (surface.type === "terminal" && "write" in surface) {
       const terminal = surface as import("./surfaces/terminal.js").TerminalSurface;
       terminal.onOutput = (data) =>
@@ -442,7 +451,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       sessionId: surface.sessionId ?? "",
       timestamp: new Date().toISOString(),
       payload: { surfaceId: id, surface: surface.snapshot(), reason: context?.reason ?? null },
-    });
+    }, surface.type === "terminal" ? id : undefined);
     if (surface.type === "filesystem" || surface.type === "remote-filesystem") {
       // Stop the file watcher if it was watching this surface
       if (watcherSurfaceId === id) {
@@ -1753,6 +1762,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       await jaitProvider.dispose();
       await pluginManager.disposeAll();
       await channelManager.dispose();
+      clearInterval(previewUrlTimer);
       await previewService.stopAll();
       await surfaceRegistry.stopAll("shutdown");
       clearInterval(browserReaperInterval);

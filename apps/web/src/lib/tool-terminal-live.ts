@@ -1,5 +1,4 @@
 import type { TerminalExecutionPayload } from '@jait/shared'
-import { invalidateTerminalSnapshot } from './terminal-snapshot'
 
 /**
  * Live registry of "which terminal is this tool call running in".
@@ -59,6 +58,11 @@ export function getLiveToolTerminals(): LiveToolTerminalExecution[] {
   return entries
 }
 
+export function removeLiveToolTerminal(terminalId: string): void {
+  const kept = entries.filter(entry => entry.terminalId !== terminalId)
+  if (kept.length !== entries.length) emit(kept)
+}
+
 /** Test seam — reset module state between cases. */
 export function resetLiveToolTerminals(): void {
   emit([])
@@ -71,7 +75,6 @@ export function applyTerminalExecutionEvent(
 ): void {
   const terminalId = payload?.terminalId
   if (!terminalId) return
-  invalidateTerminalSnapshot()
 
   const kept = entries.filter((entry) => entry.terminalId !== terminalId && !isExpired(entry, now))
   const execution = payload.execution

@@ -1,3 +1,4 @@
+import { subscribeGatewayEvents, subscribeGatewayRefresh } from '@/lib/gateway-events'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Bot, GripHorizontal, Hand, Loader2, Maximize2, PictureInPicture2, RotateCcw, Square } from 'lucide-react'
@@ -8,6 +9,17 @@ import { readBrowserCollapsed, readBrowserLastUrl, rememberBrowserCollapsed, rem
 import { constrainBrowserWindow, resizeBrowserWindow, type BrowserWindowBox } from '@/lib/browser-window'
 import { getApiUrl } from '@/lib/gateway-url'
 import { TooltipHint } from '@/components/ui/tooltip'
+
+interface BrowserPreview {
+  sessionId?: string
+  status?: string
+  origin?: string
+  target?: string
+  url?: string
+  browserId?: string
+  sharedWithAgent?: boolean
+  metrics?: { url?: string } | null
+}
 
 interface BrowserState { sessionId: string; browserId?: string; url: string | null; sharedWithAgent: boolean; verified: boolean; currentUrl?: string | null }
 
@@ -164,14 +176,36 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
     if (!id) return
     let cancelled = false
     const controller = new AbortController()
-    let timer: ReturnType<typeof setTimeout>
+    let pushedRevision = 0
+    let lastPushedSession: BrowserPreview | undefined
+    const apply = (session?: BrowserPreview) => {
+      if (cancelled) return
+      if (session?.status === 'ready' && !initialLayoutResolved.current) {
+        initialLayoutResolved.current = true
+        // Persisted tool evidence may describe an old controller. On chat entry,
+        // use live control state unless the user chose a size for this chat.
+        setMaximized(false)
+        setExpandedState(autoOpen && !(readBrowserCollapsed(id) ?? (session.sharedWithAgent !== true)))
+      }
+      if (session?.status === 'ready') {
+        const page = session.metrics?.url ?? session.target
+        if (typeof page === 'string') { rememberBrowserLastUrl(id, page); setLastUrl(page) }
+      }
+      setState(session?.status === 'ready' ? {
+        sessionId: id, browserId: session.browserId, url: liveViewUrl(session.url), sharedWithAgent: session.sharedWithAgent === true, verified: true, currentUrl: session.metrics?.url ?? session.target,
+      } : null)
+    }
     let recoveryAttempted = false
     const load = async () => {
+      const revision = pushedRevision
       try {
         const response = await apiFetch(`${getApiUrl()}/api/preview/session/${encodeURIComponent(id)}`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined, signal: controller.signal })
-        if (!response.ok) { if (!cancelled) setState(null); return }
-        let { session } = await response.json()
-        if (!cancelled && !recoveryAttempted && session?.status === 'stopped' && session?.origin === 'agent' && session?.target) {
+        if (!response.ok) { if (!cancelled && revision === pushedRevision) apply(); return }
+        let { session } = await response.json() as { session?: BrowserPreview }
+        if (cancelled) return
+        if (revision !== pushedRevision) session = lastPushedSession
+        const recoveryRevision = pushedRevision
+        if (!recoveryAttempted && session?.status === 'stopped' && session?.origin === 'agent' && session?.target) {
           recoveryAttempted = true
           const recovered = await apiFetch(`${getApiUrl()}/api/preview/restart`, {
             method: 'POST', headers: { ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}), 'Content-Type': 'application/json' },
@@ -179,34 +213,26 @@ export function ChatBrowserView({ data, sessionId, authToken, autoOpen }: {
           })
           if (recovered.ok) ({ session } = await recovered.json())
         }
-        if (!cancelled && session?.status === 'ready' && !initialLayoutResolved.current) {
-          initialLayoutResolved.current = true
-          // Persisted tool evidence may describe an old controller. On chat entry,
-          // use live control state unless the user chose a size for this chat.
-          setMaximized(false)
-          setExpandedState(autoOpen && !(readBrowserCollapsed(id) ?? (session.sharedWithAgent !== true)))
-        }
-        if (!cancelled && session?.status === 'ready') {
-          const page = session.metrics?.url ?? session.target
-          if (typeof page === 'string') { rememberBrowserLastUrl(id, page); setLastUrl(page) }
-        }
-        if (!cancelled) setState(session?.status === 'ready' ? {
-          sessionId: id, browserId: session.browserId, url: liveViewUrl(session.url), sharedWithAgent: session.sharedWithAgent === true, verified: true, currentUrl: session.metrics?.url ?? session.target,
-        } : null)
+        if (recoveryRevision === pushedRevision) apply(session)
       } catch { /* Leave the last live view available during a temporary disconnect. */ }
-      finally { if (!cancelled) { clearTimeout(timer); timer = setTimeout(load, 3000) } }
     }
     const handoff = (event: Event) => {
       const detail = (event as CustomEvent<{ sessionId: string; pending: boolean }>).detail
       if (detail?.sessionId !== id) return
       if (detail.pending) setExpanded(true)
-      clearTimeout(timer)
       void load()
     }
     window.addEventListener('jait-browser-handoff', handoff)
-    void load()
+    const stopReading = subscribeGatewayRefresh([], load)
+    const stopUpdates = subscribeGatewayEvents(['preview.session'], ({ payload }) => {
+      const session = (payload as { session?: BrowserPreview } | undefined)?.session
+      if (session?.sessionId !== id) return
+      pushedRevision++
+      lastPushedSession = session
+      apply(session)
+    })
     return () => {
-      cancelled = true; clearTimeout(timer); controller.abort()
+      cancelled = true; controller.abort(); stopReading(); stopUpdates()
       window.removeEventListener('jait-browser-handoff', handoff)
     }
   }, [id, authToken, autoOpen, setExpanded])

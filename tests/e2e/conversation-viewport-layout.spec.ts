@@ -45,3 +45,27 @@ for (const browser of [false, true]) {
     expect(Math.min(...heights)).toBeGreaterThan(350)
   })
 }
+
+for (const firstSend of [false, true]) {
+  test(`${firstSend ? 'first prompt' : 'follow-up prompt'} aligns at the top as soon as it is sent`, async ({ page }) => {
+    const fixture = path.resolve(__dirname, 'fixtures/conversation-stream-completion.html')
+    await page.goto(`/@fs${fixture}?${firstSend ? 'firstSend' : ''}`)
+    const scroll = page.locator('[data-conversation-scroll]')
+    await expect(scroll).toBeVisible()
+    const firstVisibleOffset = await page.evaluate(() => new Promise<number>(resolve => {
+      const button = document.querySelector('button')!
+      const viewport = document.querySelector('[data-conversation-scroll]')!
+      const sample = () => {
+        const prompt = viewport.querySelector('[data-conv-key$="local-prompt"]')
+        if (prompt && getComputedStyle(viewport).visibility === 'visible') {
+          resolve(prompt.getBoundingClientRect().top - viewport.getBoundingClientRect().top)
+        } else {
+          requestAnimationFrame(sample)
+        }
+      }
+      button.click()
+      requestAnimationFrame(sample)
+    }))
+    expect(Math.abs(firstVisibleOffset)).toBeLessThan(2)
+  })
+}

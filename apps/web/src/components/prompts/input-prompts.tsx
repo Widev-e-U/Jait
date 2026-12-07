@@ -1,3 +1,4 @@
+import { subscribeGatewayEvents, subscribeGatewayRefresh } from '@/lib/gateway-events'
 import { MessageLink } from '@/components/ui/message-link'
 import { chatNotificationLink } from '@jait/shared'
 import { useState, useEffect, useCallback, useRef, useId, type KeyboardEvent, type ReactNode } from 'react'
@@ -13,7 +14,7 @@ import { cn } from '@/lib/utils'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { getApiUrl, getWsUrl } from '@/lib/gateway-url'
+import { getApiUrl } from '@/lib/gateway-url'
 import { generateDeviceId } from '@/lib/device-id'
 import { triggerSystemNotification } from '@/lib/system-notifications'
 import {
@@ -24,7 +25,40 @@ import {
 } from '@/lib/secret-input'
 import { TooltipHint } from '@/components/ui/tooltip'
 const API_URL = getApiUrl()
-const WS_URL = getWsUrl()
+
+/** Restore pending requests on mount/reconnect without overwriting newer live events. */
+function subscribePendingRequests<T>(
+  path: string,
+  headers: HeadersInit,
+  events: readonly string[],
+  applySnapshot: (requests: T[]) => void,
+  onEvent: Parameters<typeof subscribeGatewayEvents>[1],
+) {
+  const controller = new AbortController()
+  let revision = 0
+  const unsubscribe = subscribeGatewayEvents(events, event => {
+    revision++
+    onEvent(event)
+  })
+  const stopRefresh = subscribeGatewayRefresh([], async () => {
+    while (!controller.signal.aborted) {
+      const current = revision
+      const res = await fetch(`${API_URL}${path}`, {
+        headers, credentials: 'include', signal: controller.signal,
+      })
+      if (!res.ok) return
+      const { requests } = await res.json() as { requests: T[] }
+      if (current !== revision) continue
+      if (!controller.signal.aborted && Array.isArray(requests)) applySnapshot(requests)
+      return
+    }
+  })
+  return () => {
+    controller.abort()
+    stopRefresh()
+    unsubscribe()
+  }
+}
 
 /** Shared shell for decisions and private inputs beside the composer. */
 export function InputPromptCard({ title, kind, children, testId, urgent = false, collapsible = false, centeredCollapse = false }: {
@@ -125,30 +159,13 @@ export function useSecretInputPrompt({
     return headers
   }, [token])
 
-  const refresh = useCallback(async () => {
-    if (!token) return
-    try {
-      const res = await fetch(`${API_URL}/api/secrets/requests`, {
-        headers: authHeaders(),
-        credentials: 'include',
-      })
-      if (!res.ok) return
-      const data = await res.json() as { requests: SecretInputRequest[] }
-      setRequests(data.requests)
-    } catch {
-      // gateway down or reconnecting
-    }
-  }, [authHeaders, token])
-
   useEffect(() => {
     if (!token) return
-    void refresh()
-    const ws = new WebSocket(`${WS_URL}?token=${encodeURIComponent(token)}`)
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data) as { type: string; sessionId?: string; payload?: unknown }
+    return subscribePendingRequests<SecretInputRequest>(
+      '/api/secrets/requests', authHeaders(), ['secret.requested', 'secret.resolved'], setRequests, msg => {
         if (msg.type === 'secret.requested') {
-          const request = msg.payload as SecretInputRequest
+          const request = msg.payload as SecretInputRequest | undefined
+          if (!request?.id) return
           setRequests((prev) => [request, ...prev.filter((item) => item.id !== request.id)])
           if (request.sessionId !== sessionId) {
             void triggerSystemNotification({
@@ -162,17 +179,14 @@ export function useSecretInputPrompt({
           }
         }
         if (msg.type === 'secret.resolved') {
-          const resolved = msg.payload as { id?: string }
-          if (resolved.id) {
+          const resolved = msg.payload as { id?: string } | undefined
+          if (resolved?.id) {
             setRequests((prev) => prev.filter((item) => item.id !== resolved.id))
           }
         }
-      } catch {
-        // ignore malformed events
-      }
-    }
-    return () => ws.close()
-  }, [refresh, sessionId, token])
+      },
+    )
+  }, [authHeaders, sessionId, token])
 
   useEffect(() => {
     setValue('')
@@ -606,38 +620,29 @@ export function useUserQuestionPrompt({
   }, [submitRequestAnswers])
 
   const dismissNativeQuestion = useCallback((requestId: string) => {
+    if (nativeQuestionStatesRef.current.get(requestId) === 'presenting') {
+      nativeQuestionStatesRef.current.set(requestId, 'resolved')
+    }
     const agentOverlay = (window.Capacitor as {
       Plugins?: { AgentOverlay?: { dismiss: (options: { requestId: string }) => Promise<unknown> } }
     } | undefined)?.Plugins?.AgentOverlay
     if (agentOverlay) void agentOverlay.dismiss({ requestId })
   }, [])
 
-  const refresh = useCallback(async () => {
-    if (!token) return
-    try {
-      const res = await fetch(`${API_URL}/api/user-questions/requests`, {
-        headers: authHeaders(),
-        credentials: 'include',
-      })
-      if (!res.ok) return
-      const data = await res.json() as { requests: UserQuestionRequest[] }
-      // Keep all pending requests so Android can present them natively and other
-      // clients can notify for background chats. Inline rendering is scoped below.
-      setRequests(data.requests)
-    } catch {
-      // gateway down or reconnecting
-    }
-  }, [authHeaders, sessionId, token])
-
   useEffect(() => {
     if (!token) return
-    void refresh()
-    const ws = new WebSocket(`${WS_URL}?token=${encodeURIComponent(token)}`)
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data) as { type: string; payload?: unknown }
+    return subscribePendingRequests<UserQuestionRequest>(
+      '/api/user-questions/requests', authHeaders(), ['user-question.requested', 'user-question.resolved'],
+      pending => {
+        for (const [id, status] of nativeQuestionStatesRef.current) {
+          if (status === 'presenting' && !pending.some(request => request.id === id)) dismissNativeQuestion(id)
+        }
+        setRequests(pending)
+      },
+      msg => {
         if (msg.type === 'user-question.requested') {
-          const request = msg.payload as UserQuestionRequest
+          const request = msg.payload as UserQuestionRequest | undefined
+          if (!request?.id) return
           setRequests((prev) => [request, ...prev.filter((item) => item.id !== request.id)])
           const appIsBackgrounded = document.visibilityState !== 'visible' || !document.hasFocus()
           if (shouldNotifyForUserQuestion({
@@ -656,21 +661,15 @@ export function useUserQuestionPrompt({
           }
         }
         if (msg.type === 'user-question.resolved') {
-          const resolved = msg.payload as { id?: string }
-          if (resolved.id) {
-            if (nativeQuestionStatesRef.current.get(resolved.id) === 'presenting') {
-              nativeQuestionStatesRef.current.set(resolved.id, 'resolved')
-            }
+          const resolved = msg.payload as { id?: string } | undefined
+          if (resolved?.id) {
             dismissNativeQuestion(resolved.id)
             setRequests((prev) => prev.filter((item) => item.id !== resolved.id))
           }
         }
-      } catch {
-        // ignore malformed events
-      }
-    }
-    return () => ws.close()
-  }, [dismissNativeQuestion, refresh, sessionId, token])
+      },
+    )
+  }, [authHeaders, dismissNativeQuestion, sessionId, token])
 
   useEffect(() => {
     if (!nativeRequest) return

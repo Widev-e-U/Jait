@@ -25,6 +25,8 @@ interface ConversationProps {
   compact?: boolean
   mobile?: boolean
   loading?: boolean
+  /** Saved chat state can resize the composer before the opening layout is stable. */
+  openingLayoutPending?: boolean
   /** Release the new-prompt scroll reserve when the live reply finishes. */
   isStreaming?: boolean
   onLatestContentViewed?: () => void
@@ -49,6 +51,7 @@ interface ConversationProps {
     /** Set to 'system-notice' for background notices, which share role 'user'. */
     kind?: 'system-notice'
     error?: unknown
+    optimistic?: boolean
   }>
   /** Whether there are older messages available to load. */
   hasMore?: boolean
@@ -96,6 +99,10 @@ const BOTTOM_SETTLE_STABLE_FRAMES = 3
 // Before the first paint, leave time for newly mounted rows to finish sizing
 // after the virtualizer fills and measures the visible part of the list.
 const INITIAL_LAYOUT_QUIET_MS = 100
+const INITIAL_LAYOUT_SETTLE_MS = 1500
+// Saved controls can change the composer height. Give session hydration its
+// own deadline so a slow snapshot does not spend the row measurement budget.
+const SAVED_LAYOUT_WAIT_MS = 5000
 /** Ignore the message the viewport is already parked on when jumping upward. */
 const PREVIOUS_MESSAGE_EPSILON_PX = 8
 /** Breathing room between the floating scroll controls and the message rail. */
@@ -149,11 +156,11 @@ export function positionConversationAtBottom(
  * scroll, i.e. runs the whole transcript past the user on every chat open.
  *
  * A chat opened by *sending* its first message also arrives at an empty
- * transcript, and there the top-align is the point — hence the item count:
- * a single message is a new turn, a loaded conversation is not.
+ * transcript. The optimistic prompt can arrive alongside a reply placeholder,
+ * so the row count alone cannot identify a history load.
  */
-export function isInitialTranscriptFill(awaitingInitialTranscript: boolean, itemCount: number): boolean {
-  return awaitingInitialTranscript && itemCount > 1
+export function isInitialTranscriptFill(awaitingInitialTranscript: boolean, itemCount: number, optimisticPrompt = false): boolean {
+  return awaitingInitialTranscript && itemCount > 1 && !optimisticPrompt
 }
 
 export function computeNewTurnTailPadding({
@@ -490,7 +497,7 @@ export function TerminalReceiptGroup({ receipts }: { receipts: string[] }) {
   )
 }
 
-export function Conversation({ variant = 'assistant', sessionId, authToken, children, className, mobile = false, loading, isStreaming, loadingLabel = 'Loading conversation', messageContents, messageEstimateInputs, hasMore, onLoadMore, onEditPreviousUserMessage, scrollToMessageId, showMinimap = false, elevatedMessageId, onLatestContentViewed }: ConversationProps) {
+export function Conversation({ variant = 'assistant', sessionId, authToken, children, className, mobile = false, loading, openingLayoutPending = false, isStreaming, loadingLabel = 'Loading conversation', messageContents, messageEstimateInputs, hasMore, onLoadMore, onEditPreviousUserMessage, scrollToMessageId, showMinimap = false, elevatedMessageId, onLatestContentViewed }: ConversationProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   // The scroll container mounts once there is history to position.
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
@@ -562,6 +569,8 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
   const [pendingEditJumpIndex, setPendingEditJumpIndex] = useState<number | null>(null)
   const [stickToBottom, setStickToBottom] = useState(true)
   const [initialScrollReady, setInitialScrollReady] = useState(false)
+  const openingLayoutPendingRef = useRef(openingLayoutPending)
+  openingLayoutPendingRef.current = openingLayoutPending
   // A visible chat counts as read even while the user is reading older messages.
   // Loading transcripts, hidden panels, and background tabs wait until visible.
   useEffect(() => {
@@ -613,9 +622,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
       : scrollToMessageId ?? null,
   )
   // Mounted before the transcript existed, so the first batch of messages is a
-  // history load rather than a turn the user just sent. A chat opened by
-  // sending its first message lands here too, which is why the check that
-  // consumes this also requires more than one message.
+  // candidate for initial history positioning.
   const awaitingInitialTranscriptRef = useRef(childItems.length === 0)
   const pendingTopAlignIdRef = useRef<string | null>(null)
   const heldNewTurnSpaceRef = useRef(false)
@@ -1154,7 +1161,8 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
     // remaining distance to the bottom instead, and only stop once it has stayed
     // closed for a few consecutive frames.
     let lastLayoutChange = performance.now()
-    let deadline = lastLayoutChange + BOTTOM_SETTLE_MS
+    let deadline = lastLayoutChange + (onSettled ? INITIAL_LAYOUT_SETTLE_MS : BOTTOM_SETTLE_MS)
+    const savedLayoutDeadline = lastLayoutChange + SAVED_LAYOUT_WAIT_MS
     let lastTarget = el.scrollHeight
     let lastViewportHeight = el.clientHeight
     let stableFrames = 0
@@ -1177,7 +1185,9 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
       // viewport. Keep it covered until the prepend lands or its request
       // rearm timer expires, then give the resulting rows time to settle.
       if (waitingForBackfill) deadline = now + BOTTOM_SETTLE_MS
-      if (remaining > BOTTOM_SETTLE_EPSILON_PX || targetMoved || waitingForBackfill) {
+      const waitingForSavedLayout = onSettled != null && openingLayoutPendingRef.current && now < savedLayoutDeadline
+      if (waitingForSavedLayout) deadline = Math.max(deadline, now + BOTTOM_SETTLE_MS)
+      if (remaining > BOTTOM_SETTLE_EPSILON_PX || targetMoved || waitingForBackfill || waitingForSavedLayout) {
         stableFrames = 0
         lastLayoutChange = now
         // Re-target a smooth scroll only when the destination moves so the
@@ -1191,7 +1201,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
         stableFrames += 1
       }
       const waitingForInitialLayout = onSettled != null && now - lastLayoutChange < INITIAL_LAYOUT_QUIET_MS
-      if ((stableFrames < BOTTOM_SETTLE_STABLE_FRAMES || waitingForInitialLayout) && now < deadline) {
+      if (waitingForSavedLayout || ((stableFrames < BOTTOM_SETTLE_STABLE_FRAMES || waitingForInitialLayout) && now < deadline)) {
         frameRef.current = requestAnimationFrame(step)
         return
       }
@@ -1321,12 +1331,17 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
     if (target == null || target === prevScrollTargetRef.current) return
     // Do not consume a target before its row has arrived (optimistic sends can
     // update the target before the transcript), or while the scroll view is absent.
-    if (!scrollRef.current || findConversationItemIndex(childItems, target) < 0) return
+    const targetIndex = findConversationItemIndex(childItems, target)
+    if (!scrollRef.current || targetIndex < 0) return
     prevScrollTargetRef.current = target
 
     // A chat that just finished loading opens at the bottom (the
     // initial-position effect below) instead of animating there.
-    const initialFill = isInitialTranscriptFill(awaitingInitialTranscriptRef.current, childItems.length)
+    const initialFill = isInitialTranscriptFill(
+      awaitingInitialTranscriptRef.current,
+      childItems.length,
+      messageEstimateInputs?.[targetIndex]?.optimistic,
+    )
     awaitingInitialTranscriptRef.current = false
     if (initialFill) return
 
@@ -1347,7 +1362,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
     }
     pendingTopAlignIdRef.current = target
     setTopAnchoredMessageId(target)
-  }, [scrollToMessageId, childItems.length, loading])
+  }, [scrollToMessageId, childItems, messageEstimateInputs])
 
   // Top alignment reserves a viewport while the reply grows. A short reply
   // can finish without consuming it, so completion must end that ownership
@@ -1587,7 +1602,10 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
                 </div>
               </div>
             )}
-            <div ref={innerRef} className={cn(getChatTranscriptColumnClassName('pb-6 sm:py-6', variant === 'messenger' ? 'flex min-h-full flex-col pt-6' : 'pt-12'))}>
+            <div ref={innerRef} className={getChatTranscriptColumnClassName(
+              'flex min-h-full flex-col',
+              variant === 'messenger' ? 'pt-6' : 'pt-12 sm:pt-6',
+            )}>
               {hasMore && (
                 <div className="flex justify-center py-3">
                   <button
@@ -1606,7 +1624,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
               )}
               <div
                 ref={sizerRef}
-                className={variant === 'messenger' ? 'mt-auto shrink-0' : undefined}
+                className="mt-auto shrink-0"
                 style={{
                   height: committedSize + newTurnTailPadding,
                   width: '100%',
@@ -1621,6 +1639,14 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
                     // older messages are prepended, the key does not.
                     data-conv-key={String(virtualItem.key)}
                     ref={virtualizer.measureElement}
+                    // The gap under the transcript lives inside the last row so
+                    // it is measured with it. As container padding it only counted
+                    // while the sizer was current: a row that grew ahead of its
+                    // measurement overflowed past it, so pinning to the bottom
+                    // alternated between flush and padded — a 4–12px jiggle.
+                    className={virtualItem.index === childItems.length - 1
+                      ? (variant === 'messenger' ? 'pb-6' : 'pb-1 sm:pb-3')
+                      : undefined}
                     style={{
                       position: 'absolute',
                       top: 0,

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
+import { useUICommands } from '@/hooks/useUICommands'
 import { AuthProvider } from '@/hooks/useAuth'
 import { DeveloperChatWorkspace } from '@/components/app-shell/developer-chat-workspace'
 import type { PromptInputHandle } from '@/components/chat/prompt-input'
@@ -17,6 +18,7 @@ function Harness() {
   const messageRailMode = new URLSearchParams(window.location.search).has('message-rail')
   const longConversation = new URLSearchParams(window.location.search).has('long')
   const approvalMode = new URLSearchParams(window.location.search).has('approval')
+  useUICommands({ listeners: {}, token: approvalMode ? 'fixture-token' : null, sessionId: 'sample-chat' })
   const [approvalCall, setApprovalCall] = useState<ToolCallInfo>(() => ({
     callId: 'provider-tool-pwd',
     tool: 'mcp__jait_core__jait_terminal',

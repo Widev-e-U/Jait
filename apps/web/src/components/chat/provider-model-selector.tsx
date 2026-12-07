@@ -1,3 +1,4 @@
+import { subscribeGatewayRefresh } from '@/lib/gateway-events'
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react'
 import { Check, AlertTriangle, Server, Loader2, Monitor, Search, LogIn, Copy, ExternalLink, X, Network, Brain, Star, ChevronDown, Download, Zap, Gauge, Sparkles, Rocket } from 'lucide-react'
 import { toast } from 'sonner'
@@ -101,6 +102,8 @@ interface ProviderModelSelectorProps {
   onProviderChange: (provider: ProviderId) => void
   onModelChange: (model: string | null) => void
   disabled?: boolean
+  /** True while the chat's persisted provider is still hydrating; locks the selector and shows a spinner. */
+  loading?: boolean
   className?: string
   compact?: boolean
   triggerLabel?: string
@@ -339,6 +342,7 @@ export function ProviderModelSelector({
   onProviderChange,
   onModelChange,
   disabled,
+  loading = false,
   className,
   compact = false,
   triggerLabel,
@@ -364,9 +368,11 @@ export function ProviderModelSelector({
     providers: allProviders,
     remoteProviders,
     loaded: providersLoaded,
+    loading: providersLoading,
     error: providersError,
     refresh: refreshProviders,
   } = useProviders()
+  const isProviderLoading = Boolean(loading || (!providersLoaded && providersLoading))
   const [modelReloadVersion, setModelReloadVersion] = useState(0)
   const [providerActionBusy, setProviderActionBusy] = useState<{ provider: ProviderId; action: 'refresh' | 'logout' | 'update' } | null>(null)
   const providerActionRef = useRef(false)
@@ -404,13 +410,17 @@ export function ProviderModelSelector({
   const codeInputRef = useRef<HTMLInputElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
+  useEffect(() => {
+    if (isProviderLoading) setOpen(false)
+  }, [isProviderLoading])
+
   // Re-probe when the selector is opened so auth changes made outside the app
   // (a Claude Code / Codex CLI login, a device coming online) show up the
   // moment the user looks at the list. The store throttles forced probes.
   useEffect(() => {
-    if (!open) return
+    if (!open || isProviderLoading) return
     refreshProviders({ fresh: true })
-  }, [open, refreshProviders])
+  }, [open, isProviderLoading, refreshProviders])
 
   const copyCode = async (providerId: ProviderId, code: string) => {
     const copied = await copyTextToClipboard(code)
@@ -489,9 +499,6 @@ export function ProviderModelSelector({
 
     let stopped = false
     let closeTimer: ReturnType<typeof window.setTimeout> | null = null
-    const interval = window.setInterval(() => {
-      void checkAuthStatus()
-    }, 2000)
 
     async function checkAuthStatus() {
       if (stopped || !loginDialog) return
@@ -500,7 +507,6 @@ export function ProviderModelSelector({
         if (stopped || authStatus.authenticated !== true) return
 
         stopped = true
-        window.clearInterval(interval)
         refreshProviders({ fresh: true, force: true })
         setLoginDialog((prev) => prev && prev.providerId === loginDialog.providerId
           ? { ...prev, waitingForCompletion: false, message: `${loginDialog.label} is logged in.` }
@@ -509,15 +515,16 @@ export function ProviderModelSelector({
           setLoginDialog((prev) => prev && prev.providerId === loginDialog.providerId ? null : prev)
         }, 900)
       } catch {
-        // Keep the login dialog open; the next poll may succeed once the CLI writes credentials.
+        // Keep the login dialog open; retry on the next gateway event.
       }
     }
 
-    void checkAuthStatus()
+    const unsubscribe = subscribeGatewayRefresh(['provider.auth.changed'], checkAuthStatus, ({ payload }) =>
+      (payload as { providerId?: string } | undefined)?.providerId === loginDialog.providerId)
 
     return () => {
+      unsubscribe()
       stopped = true
-      window.clearInterval(interval)
       if (closeTimer) window.clearTimeout(closeTimer)
     }
   }, [loginDialog?.providerId, loginDialog?.tone, loginDialog?.label, refreshProviders])
@@ -601,7 +608,7 @@ export function ProviderModelSelector({
   const activeModelScopeKey = `${provider}:${activeProviderNodeId ?? ''}`
 
   useEffect(() => {
-    if (!providerScopeResolved) return
+    if (!providerScopeResolved || isProviderLoading) return
     setModels([])
     setLoadedModelScopeKey(null)
     setModelError(null)
@@ -630,10 +637,10 @@ export function ProviderModelSelector({
     return () => {
       cancelled = true
     }
-  }, [activeModelScopeKey, provider, activeProviderNodeId, activeProviderAuthenticated, providerScopeResolved, modelReloadVersion])
+  }, [activeModelScopeKey, provider, activeProviderNodeId, activeProviderAuthenticated, providerScopeResolved, isProviderLoading, modelReloadVersion])
 
   useEffect(() => {
-    if (!reconcileSelection) return
+    if (!reconcileSelection || isProviderLoading) return
     const nextModel = resolveProviderModelReconciliation({
       provider,
       activeScopeKey: activeModelScopeKey,
@@ -643,7 +650,7 @@ export function ProviderModelSelector({
       models,
     })
     if (nextModel !== undefined && nextModel !== model) onModelChange(nextModel)
-  }, [activeModelScopeKey, loadedModelScopeKey, provider, loadingModels, model, models, onModelChange, reconcileSelection])
+  }, [activeModelScopeKey, loadedModelScopeKey, provider, loadingModels, model, models, onModelChange, reconcileSelection, isProviderLoading])
 
   // Drop a selection the current scope cannot run — e.g. the project moved to a
   // device that does not host the selected provider. Only done once the
@@ -659,7 +666,7 @@ export function ProviderModelSelector({
   // actually switching anything.
   const unavailableSinceRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!providersLoaded) return
+    if (!providersLoaded || isProviderLoading) return
     if (repoRuntime?.loading) return
     if (!reconcileSelection) return
     const entry = providerEntries.find((item) => item.value === provider)
@@ -680,7 +687,7 @@ export function ProviderModelSelector({
     if (nextProvider !== provider) {
       onProviderChange(nextProvider)
     }
-  }, [onProviderChange, provider, providerEntries, providersLoaded, refreshProviders, repoRuntime?.loading, scopeNodeId, reconcileSelection])
+  }, [onProviderChange, provider, providerEntries, providersLoaded, isProviderLoading, refreshProviders, repoRuntime?.loading, scopeNodeId, reconcileSelection])
 
   const currentProvider = providerEntries.find((item) => item.value === provider) ?? providerEntries[0]!
   const CurrentIcon = currentProvider.icon
@@ -1067,6 +1074,7 @@ export function ProviderModelSelector({
   }, [currentProvider.auth?.authenticated, currentProvider.label, modelError])
 
   const handleProviderSelect = (nextProvider: ProviderId) => {
+    if (disabled || isProviderLoading) return
     onProviderChange(nextProvider)
   }
 
@@ -1130,9 +1138,10 @@ export function ProviderModelSelector({
   }
 
   const handleOpenChange = useCallback((nextOpen: boolean) => {
+    if (nextOpen && (disabled || isProviderLoading)) return
     if (nextOpen && isMobile) blurActiveElement()
     setOpen(nextOpen)
-  }, [isMobile])
+  }, [disabled, isMobile, isProviderLoading])
 
   // Favorites are a purely local affordance ([providerId, modelId] pairs in
   // localStorage) and never affect the persisted model/backend settings.
@@ -1540,9 +1549,29 @@ export function ProviderModelSelector({
     </Select>
   )
 
+  const loadingTriggerButton = (
+    <TooltipHint side={tooltipSide} content="Loading provider…">
+      <button
+        type="button"
+        disabled
+        aria-busy="true"
+        aria-label="Loading provider"
+        className={cn(
+          'inline-flex h-10 max-w-full items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium text-muted-foreground sm:h-8 sm:px-1.5 sm:text-xs',
+          'disabled:pointer-events-none disabled:opacity-70',
+          className,
+        )}
+      >
+        <Loader2 aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin" />
+      </button>
+    </TooltipHint>
+  )
+
   return (
     <>
-      {isMobile ? (
+      {isProviderLoading ? (
+        loadingTriggerButton
+      ) : isMobile ? (
         <>
           {triggerWithProviderActions(triggerButton)}
           {effortControl}

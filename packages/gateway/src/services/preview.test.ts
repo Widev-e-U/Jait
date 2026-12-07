@@ -6,6 +6,25 @@ import { describe, expect, it, vi } from "vitest";
 import { PreviewService } from "./preview.js";
 
 describe("PreviewService", () => {
+  it("publishes a preview URL change only while its chat is subscribed", async () => {
+    const browser = {
+      id: "browser-1", sessionId: "owner", type: "browser", state: "running",
+      getLiveViewInfo: () => null,
+      getMetrics: vi.fn().mockResolvedValue({ url: "https://example.test/next" }),
+    };
+    const service = new PreviewService({ getSurface: () => browser } as any);
+    service.attachAgentBrowser("owner", browser as any);
+    const changed = vi.fn();
+    service.onSessionChanged(changed);
+
+    await service.refreshBrowserUrls(() => false);
+    expect(browser.getMetrics).not.toHaveBeenCalled();
+    await service.refreshBrowserUrls(id => id === "owner");
+    expect(changed).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "owner", metrics: { url: "https://example.test/next" } }));
+    await service.refreshBrowserUrls(() => true);
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
   it("notifies capture listeners when control is taken or the preview stops", async () => {
     const browser = { id: "browser-1", sessionId: "owner", type: "browser", state: "running", getLiveViewInfo: () => null };
     const service = new PreviewService({ getSurface: () => browser, stopSurface: async () => {} } as any);

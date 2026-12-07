@@ -1,3 +1,4 @@
+import { affectsThreadRuntime, subscribeGatewayRefresh, THREAD_RUNTIME_EVENTS } from '@/lib/gateway-events'
 import { useEffect, useMemo, useState } from 'react'
 import type { AgentRuntime } from '@jait/shared'
 import { agentsApi } from '@/lib/agents-api'
@@ -8,8 +9,6 @@ import {
   type TeamActivityMember,
   type TeamActivityThread,
 } from '@/lib/team-activity'
-
-const RUNTIME_POLL_MS = 4_000
 
 type RuntimeReading = { version: string; runtime: AgentRuntime | null }
 
@@ -28,21 +27,17 @@ export function useTeamActivity(
     const targets = JSON.parse(runtimeKey) as Array<[string, string]>
     if (!targets.length) return
     let cancelled = false
-    let timer: ReturnType<typeof setTimeout>
-    const poll = async () => {
+    const load = async () => {
       const updates = await Promise.all(targets.map(async ([id, version]) => {
         const runtime = await agentsApi.getAgentRuntime('threads', id).catch(() => null)
         return [id, { version, runtime }] as const
       }))
       if (cancelled) return
       setReadings(new Map(updates))
-      timer = setTimeout(() => { void poll() }, RUNTIME_POLL_MS)
     }
-    void poll()
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
+    const unsubscribe = subscribeGatewayRefresh(THREAD_RUNTIME_EVENTS, load, event =>
+      targets.some(([id]) => affectsThreadRuntime(event, id)))
+    return () => { cancelled = true; unsubscribe() }
   }, [runtimeKey])
 
   return useMemo(() => {

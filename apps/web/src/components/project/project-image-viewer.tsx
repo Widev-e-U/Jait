@@ -2,10 +2,6 @@ import { useState } from 'react'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 
-export function isProjectImage(path: string) {
-  return /\.(png|jpe?g|gif|webp|bmp|svg|avif|ico)$/i.test(path)
-}
-
 export function ProjectImageViewer({ src, path }: { src: string; path: string }) {
   const [zoom, setZoom] = useState(1)
   const [fit, setFit] = useState(true)

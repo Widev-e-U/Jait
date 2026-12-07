@@ -24,6 +24,7 @@ setInterval(() => {
 }, 100)
 
 const share: ScreenShareHandle = {
+  signalingDeviceId: 'fixture-viewer',
   session, devices: [], localDeviceId: 'fixture-viewer', isHost: false, isViewer: true,
   isActive: true, loading: false, error: null, connectedDeviceId: 'fixture-host',
   pendingShareRequest: null, chatId: 'fixture-chat', controlOwner: 'user', requestReason: null,

@@ -419,6 +419,7 @@ pub static USER_SETTINGS: Table = Table {
         Column::text("apiKeys", "api_keys").doc("'light' | 'dark' | 'system'"),
         Column::text("disabledTools", "disabled_tools").doc("JSON object"),
         Column::text("sttProvider", "stt_provider").not_null().default_text("whisper").doc("JSON string[] of disabled tool names"),
+        Column::text("defaultChatRuntimeMode", "default_chat_runtime_mode").not_null().default_text("supervised"),
         Column::text("chatStreamingAction", "chat_streaming_action").not_null().default_text("queue").doc("'whisper' | 'wyoming' | 'gpt' | 'elevenlabs'"),
         Column::text("chatProvider", "chat_provider").not_null().default_text("jait").doc("'steer' | 'queue' | 'thread'"),
         Column::text("jaitBackend", "jait_backend").not_null().default_text("openai"),

@@ -54,6 +54,8 @@ function Fixture() {
             onWakeWordPresetChange={setWakeWordPreset}
             wakeWordSupported
             onToggleWakeWord={() => setWakeWord(enabled => !enabled)}
+            defaultChatRuntimeMode="supervised"
+            onDefaultChatRuntimeModeChange={async () => {}}
             chatStreamingAction="steer"
             onChatStreamingActionChange={async () => {}}
             jaitBackend={backend}

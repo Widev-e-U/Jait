@@ -159,6 +159,7 @@ export interface OrchestrationServiceOptions {
   leaseRetryMs?: number;
   /** Reports ownership changes, for logs. */
   onOwnership?: (event: OwnershipEvent) => void;
+  onRunChanged?: (userId: string, runId: string, planId: string | null) => void;
   /**
    * Resolves a saved agent of the owner for `worker: { kind: "agent" }`. Returns an
    * error string when the agent is missing, paused or unusable. Without it, plans
@@ -471,7 +472,10 @@ export class OrchestrationService {
   constructor(private readonly options: OrchestrationServiceOptions) {
     this.lease = options.lease;
     this.owns = options.lease === undefined;
-    this.store = new OrchestrationStore(options.db);
+    this.store = new OrchestrationStore(options.db, options.onRunChanged ? runId => {
+      const run = this.store.getRun(runId);
+      if (run) options.onRunChanged?.(run.userId, run.id, run.planId);
+    } : undefined);
     this.workspaces = options.workspaces ?? new WorkflowWorkspaces();
     this.verifier = options.verifier ?? refusingVerificationRunner;
     this.isHalted = options.isHalted ?? (() => false);

@@ -1,3 +1,4 @@
+import { subscribeGatewayRefresh } from '@/lib/gateway-events'
 import { VoiceSettings } from './VoiceSettings'
 import type { WakeWordPreset } from '@/lib/wake-word'
 import { MeetingRecordingSettings } from '@/components/meetings/MeetingRecordingSettings'
@@ -33,6 +34,7 @@ import { useProviders } from '@/hooks/useProviders'
 import type { ActivityEvent } from '@jait/ui-shared'
 import type { ChatStreamingAction, SttProvider } from '@/hooks/useAuth'
 import type { JaitBackend } from '@/hooks/useAuth'
+import type { RuntimeMode } from '@jait/shared'
 import { getApiUrl } from '@/lib/gateway-url'
 import { cn } from '@/lib/utils'
 import { highlightSearchMatchHtml } from './settings-search-highlight'
@@ -72,7 +74,7 @@ interface ApiFieldGroup {
  * user a generous window (GitHub device codes expire after ~15 minutes) before
  * stopping the completion poll so the login card can never spin forever.
  */
-const PROVIDER_LOGIN_POLL_TIMEOUT_MS = 10 * 60 * 1000
+const PROVIDER_LOGIN_TIMEOUT_MS = 10 * 60 * 1000
 
 /**
  * A login popup is opened synchronously (browsers only allow that inside the
@@ -471,6 +473,8 @@ interface SettingsPageProps {
   wakeWordError?: string | null
   onToggleWakeWord?: () => void
   onSttProviderChange: (next: SttProvider) => Promise<void>
+  defaultChatRuntimeMode: RuntimeMode
+  onDefaultChatRuntimeModeChange: (next: RuntimeMode) => Promise<void>
   chatStreamingAction: ChatStreamingAction
   onChatStreamingActionChange: (next: ChatStreamingAction) => Promise<void>
   jaitBackend: JaitBackend
@@ -506,6 +510,8 @@ export function SettingsPage({
   wakeWordError,
   onToggleWakeWord,
   onSttProviderChange,
+  defaultChatRuntimeMode,
+  onDefaultChatRuntimeModeChange,
   chatStreamingAction,
   onChatStreamingActionChange,
   jaitBackend,
@@ -528,6 +534,18 @@ export function SettingsPage({
 }: SettingsPageProps) {
   const [draft, setDraft] = useState<Record<string, string>>(apiKeys)
   const [saving, setSaving] = useState(false)
+  const [savingDefaultChatRuntimeMode, setSavingDefaultChatRuntimeMode] = useState(false)
+
+  const saveDefaultChatRuntimeMode = async (mode: RuntimeMode) => {
+    setSavingDefaultChatRuntimeMode(true)
+    try {
+      await onDefaultChatRuntimeModeChange(mode)
+    } catch {
+      toast.error('Could not save the default access mode. Please try again.')
+    } finally {
+      setSavingDefaultChatRuntimeMode(false)
+    }
+  }
   const [maxRoundsDraft, setMaxRoundsDraft] = useState<string>(apiKeys['JAIT_MAX_ROUNDS'] ?? '')
   const [savingMaxRounds, setSavingMaxRounds] = useState(false)
   const [backendInstancesDraft, setBackendInstancesDraft] = useState<BackendInstanceDraft[]>(
@@ -590,6 +608,16 @@ export function SettingsPage({
     return () => window.removeEventListener('popstate', restore)
   }, [])
   const settingsRootRef = useRef<HTMLDivElement | null>(null)
+  const tabsListRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const list = tabsListRef.current
+    const selected = list?.querySelector('[aria-selected="true"]')
+    if (!list || !selected || list.clientWidth === 0) return
+    const viewport = list.getBoundingClientRect()
+    const tab = selected.getBoundingClientRect()
+    if (tab.left < viewport.left) list.scrollLeft += tab.left - viewport.left
+    if (tab.right > viewport.right) list.scrollLeft += tab.right - viewport.right
+  }, [activeTab])
   useEffect(() => {
     try { window.localStorage.setItem('jait.settings.activeTab', activeTab) } catch { /* storage may be disabled */ }
     let scroller = settingsRootRef.current?.parentElement
@@ -1013,16 +1041,12 @@ export function SettingsPage({
     if (!pendingLoginProviderId || !pendingLoginProviderLabel) return
 
     let stopped = false
-    const interval = window.setInterval(() => {
-      void checkAuthStatus()
-    }, 2000)
 
     // Safety net so an abandoned device/browser flow cannot leave the card
-    // spinning forever: after the window elapses, stop polling and invite a retry.
+    // spinning forever: after the window elapses, report the timeout and invite a retry.
     const timeout = window.setTimeout(() => {
       if (stopped) return
       stopped = true
-      window.clearInterval(interval)
       setProviderLoginInstructions((previous) => (
         previous && previous.providerId === pendingLoginProviderId
           ? {
@@ -1032,14 +1056,13 @@ export function SettingsPage({
             }
           : previous
       ))
-    }, PROVIDER_LOGIN_POLL_TIMEOUT_MS)
+    }, PROVIDER_LOGIN_TIMEOUT_MS)
 
     async function checkAuthStatus() {
       try {
         const authStatus = await agentsApi.getProviderAuthStatus(pendingLoginProviderId!)
         if (stopped || authStatus.authenticated !== true) return
         stopped = true
-        window.clearInterval(interval)
         window.clearTimeout(timeout)
         setProviderLoginInstructions(null)
         setStatus(`${pendingLoginProviderLabel} is logged in.`)
@@ -1047,10 +1070,11 @@ export function SettingsPage({
       } catch {}
     }
 
-    void checkAuthStatus()
+    const unsubscribe = subscribeGatewayRefresh(['provider.auth.changed'], checkAuthStatus, ({ payload }) =>
+      (payload as { providerId?: string } | undefined)?.providerId === pendingLoginProviderId)
     return () => {
+      unsubscribe()
       stopped = true
-      window.clearInterval(interval)
       window.clearTimeout(timeout)
     }
   }, [loadProviderAccounts, pendingLoginProviderId, pendingLoginProviderLabel])
@@ -1346,6 +1370,7 @@ export function SettingsPage({
   const showAndroidPermissionsSection = hasAndroidPermissions() && matchesSearch(
     'android permissions microphone notifications calendar display over other apps full-screen alarms reminders install updates',
   )
+  const showChatAccessSection = matchesSearch('default chat access mode full access supervised approvals runtime new chat')
   const showChatBehaviorSection = matchesSearch(
     'chat streaming behavior default action steer queue thread interrupt while agent running busy message submit enter',
   )
@@ -1356,7 +1381,7 @@ export function SettingsPage({
   const tabHasMatch = (tab: SettingsTab): boolean => {
     switch (tab) {
       case 'general':
-        return showAndroidPermissionsSection || showUpdateSection || showWatchSection || showThemeSection || showDesktopSection || showGatewaySection || showArchiveSection || showProjectArchiveSection || showChatBehaviorSection
+        return showAndroidPermissionsSection || showUpdateSection || showWatchSection || showThemeSection || showDesktopSection || showGatewaySection || showArchiveSection || showProjectArchiveSection || showChatAccessSection || showChatBehaviorSection
       case 'voice':
         return showVoiceSection || showMeetingSection
       case 'api':
@@ -1662,19 +1687,11 @@ const providerAccountsCard = (
           className="sticky top-0 z-20 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
         >
           <div className="mx-auto w-full max-w-5xl px-4 py-2 sm:px-6 sm:py-3">
-            <div className="sm:hidden">
-              <Select value={activeTab} onValueChange={(value) => setActiveTab(value as SettingsTab)}>
-                <SelectTrigger aria-label="Settings page" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {(Object.entries(SETTINGS_TAB_LABELS) as [SettingsTab, string][]).map(([value, label]) => (
-                    <SelectItem key={value} value={value}>{label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <TabsList className="hidden h-auto w-full flex-nowrap justify-start gap-1 overflow-x-auto scrollbar-none rounded-xl bg-muted/70 p-1 sm:flex">
+            <TabsList
+              ref={tabsListRef}
+              aria-label="Settings tabs"
+              className="settings-tab-strip flex h-auto w-full flex-nowrap justify-start gap-1 overflow-x-auto rounded-xl bg-muted/70 p-1 [@media(pointer:coarse)]:scrollbar-none"
+            >
               <TabsTrigger value="general" className="shrink-0">General</TabsTrigger>
               <TabsTrigger value="voice" className="shrink-0">Voice</TabsTrigger>
               <TabsTrigger value="api" className="shrink-0">API</TabsTrigger>
@@ -1694,13 +1711,6 @@ const providerAccountsCard = (
 
         <div className="mx-auto w-full max-w-5xl flex-1 px-4 pt-2 pb-4 sm:px-6 sm:pt-2 sm:pb-6">
         <TabsContent value="general" className="space-y-6">
-          <AccountInvitations token={token} />
-          {showAndroidPermissionsSection && (
-            <Card className="space-y-3 p-5">
-              <h2 className="text-base font-medium">{highlight('Android permissions')}</h2>
-              <AndroidPermissionsDialog />
-            </Card>
-          )}
           {showUpdateSection && (
             <Card className="space-y-4 p-5">
               <div>
@@ -1837,6 +1847,14 @@ const providerAccountsCard = (
                   The latest release has no signed Wear OS APK.
                 </p>
               )}
+            </Card>
+          )}
+
+          <AccountInvitations token={token} />
+          {showAndroidPermissionsSection && (
+            <Card className="space-y-3 p-5">
+              <h2 className="text-base font-medium">{highlight('Android permissions')}</h2>
+              <AndroidPermissionsDialog />
             </Card>
           )}
 
@@ -2060,7 +2078,33 @@ const providerAccountsCard = (
             </Card>
           )}
 
-          {!showThemeSection && !showUpdateSection && !showDesktopSection && !showGatewaySection && !showArchiveSection && !showProjectArchiveSection && !showChatBehaviorSection && emptyState}
+          {showChatAccessSection && (
+            <Card className="space-y-3 p-5">
+              <div>
+                <Label htmlFor="default-chat-runtime-mode" className="text-base font-medium">
+                  {highlight('Default chat access mode')}
+                </Label>
+                <p id="default-chat-runtime-description" className="mt-1 text-sm text-muted-foreground">
+                  Sets the access mode for new chats on this account. You can change it in the composer.
+                </p>
+              </div>
+              <Select
+                value={defaultChatRuntimeMode}
+                onValueChange={(value) => { void saveDefaultChatRuntimeMode(value as RuntimeMode) }}
+                disabled={!token || savingDefaultChatRuntimeMode}
+              >
+                <SelectTrigger id="default-chat-runtime-mode" aria-describedby="default-chat-runtime-description" className="w-full max-w-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="supervised">Supervised</SelectItem>
+                  <SelectItem value="full-access">Full access</SelectItem>
+                </SelectContent>
+              </Select>
+            </Card>
+          )}
+
+          {!showThemeSection && !showUpdateSection && !showDesktopSection && !showGatewaySection && !showArchiveSection && !showProjectArchiveSection && !showChatAccessSection && !showChatBehaviorSection && emptyState}
         </TabsContent>
 
         <TabsContent value="voice" className="space-y-5">

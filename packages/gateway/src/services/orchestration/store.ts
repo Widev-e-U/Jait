@@ -77,7 +77,7 @@ function refreshRun(tx: Transaction, runId: string, now: string): void {
 }
 
 export class OrchestrationStore {
-  constructor(private readonly db: JaitDB) {}
+  constructor(private readonly db: JaitDB, private readonly onChange?: (runId: string) => void) {}
 
   insertRun(run: NewRun, tasks: readonly NewTask[]): void {
     this.db.transaction((tx) => {
@@ -114,6 +114,7 @@ export class OrchestrationStore {
         }).run();
       }
     });
+    this.onChange?.(run.id);
   }
 
   getRun(runId: string): RunRow | undefined {
@@ -174,7 +175,7 @@ export class OrchestrationStore {
 
   /** ready -> running, creating the attempt row. Returns null if another writer got there first. */
   claimTask(input: { runId: string; taskId: string; attemptId: string; now: string }): { attemptNo: number } | null {
-    return this.db.transaction((tx) => {
+    const claimed = this.db.transaction((tx) => {
       const task = tx.select().from(orchestrationTaskRuns).where(taskKey(input.runId, input.taskId)).get();
       if (!task || task.state !== "ready") return null;
       const attemptNo = task.attemptCount + 1;
@@ -208,10 +209,12 @@ export class OrchestrationStore {
       refreshRun(tx, input.runId, input.now);
       return { attemptNo };
     });
+    if (claimed) this.onChange?.(input.runId);
+    return claimed;
   }
 
   recordAgentRef(input: { runId: string; taskId: string; attemptId: string }, agentRef: string): boolean {
-    return this.db.transaction((tx) => {
+    const updated = this.db.transaction((tx) => {
       const updated = tx.update(orchestrationTaskRuns)
         .set({ agentRef })
         .where(and(
@@ -225,11 +228,13 @@ export class OrchestrationStore {
         .where(eq(orchestrationAttempts.id, input.attemptId)).run();
       return true;
     });
+    if (updated) this.onChange?.(input.runId);
+    return updated;
   }
 
   /** Records the isolated workspace an attempt works in. Fenced like recordAgentRef. */
   recordWorkspace(input: { runId: string; taskId: string; attemptId: string }, worktreeRef: string): boolean {
-    return this.db.transaction((tx) => {
+    const updated = this.db.transaction((tx) => {
       const updated = tx.update(orchestrationTaskRuns)
         .set({ worktreeRef })
         .where(and(
@@ -243,11 +248,13 @@ export class OrchestrationStore {
         .where(eq(orchestrationAttempts.id, input.attemptId)).run();
       return true;
     });
+    if (updated) this.onChange?.(input.runId);
+    return updated;
   }
 
   /** running -> verifying for the current attempt only. A valid report never passes a task by itself. */
   markVerifying(input: { runId: string; taskId: string; attemptId: string; result: AgentTaskReport; now: string }): boolean {
-    return this.db.transaction((tx) => {
+    const updated = this.db.transaction((tx) => {
       const moved = tx
         .update(orchestrationTaskRuns)
         .set({ state: "verifying", result: JSON.stringify(input.result), updatedAt: input.now })
@@ -265,6 +272,8 @@ export class OrchestrationStore {
       refreshRun(tx, input.runId, input.now);
       return true;
     });
+    if (updated) this.onChange?.(input.runId);
+    return updated;
   }
 
   /** Ends the current attempt. Fenced: only the attempt holding the task can finish it. */
@@ -281,7 +290,7 @@ export class OrchestrationStore {
     now: string;
   }): boolean {
     assertTaskTransition(input.from, input.to);
-    return this.db.transaction((tx) => {
+    const updated = this.db.transaction((tx) => {
       const attempt = tx.select().from(orchestrationAttempts).where(eq(orchestrationAttempts.id, input.attemptId)).get();
       const previous = parseOutcome(attempt?.outcome);
       const patch: Partial<typeof orchestrationTaskRuns.$inferInsert> = {
@@ -316,6 +325,8 @@ export class OrchestrationStore {
       refreshRun(tx, input.runId, input.now);
       return true;
     });
+    if (updated) this.onChange?.(input.runId);
+    return updated;
   }
 
   /** Non-attempt transitions (dependency propagation, operator decisions). Guarded by the expected states. */
@@ -328,7 +339,7 @@ export class OrchestrationStore {
     now: string;
   }): boolean {
     for (const from of input.from) assertTaskTransition(from, input.to);
-    return this.db.transaction((tx) => {
+    const updated = this.db.transaction((tx) => {
       const patch: Partial<typeof orchestrationTaskRuns.$inferInsert> = { state: input.to, updatedAt: input.now };
       if (input.error !== undefined) patch.lastError = input.error;
       const moved = tx
@@ -340,11 +351,13 @@ export class OrchestrationStore {
       refreshRun(tx, input.runId, input.now);
       return true;
     });
+    if (updated) this.onChange?.(input.runId);
+    return updated;
   }
 
   /** Cancels every unfinished task. Passed and failed tasks keep their results. */
   cancelRun(input: { runId: string; reason: string; now: string }): { cancelled: boolean; activeAttemptIds: string[] } {
-    return this.db.transaction((tx) => {
+    const result = this.db.transaction((tx) => {
       const run = tx.select().from(orchestrationRuns).where(eq(orchestrationRuns.id, input.runId)).get();
       if (!run || !UNFINISHED_RUN_STATES.includes(run.status)) return { cancelled: false, activeAttemptIds: [] };
       const tasks = tx.select().from(orchestrationTaskRuns).where(eq(orchestrationTaskRuns.runId, input.runId)).all();
@@ -371,32 +384,39 @@ export class OrchestrationStore {
         .run();
       return { cancelled: true, activeAttemptIds };
     });
+    if (result.cancelled) this.onChange?.(input.runId);
+    return result;
   }
 
   setPaused(runId: string, paused: boolean, now: string): void {
-    this.db.update(orchestrationRuns).set({ paused, updatedAt: now }).where(eq(orchestrationRuns.id, runId)).run();
+    const result = this.db.update(orchestrationRuns).set({ paused, updatedAt: now }).where(eq(orchestrationRuns.id, runId)).run();
+    if (result.changes) this.onChange?.(runId);
   }
 
   /** Halts pause the owner's unfinished runs, so nothing restarts until an operator resumes them. */
   pauseRunsForUser(userId: string, now: string): number {
-    return this.db
+    const runs = this.db
       .update(orchestrationRuns)
       .set({ paused: true, updatedAt: now })
       .where(and(eq(orchestrationRuns.userId, userId), inArray(orchestrationRuns.status, UNFINISHED_RUN_STATES)))
-      .run().changes;
+      .returning({ id: orchestrationRuns.id }).all();
+    for (const run of runs) this.onChange?.(run.id);
+    return runs.length;
   }
 
   pauseNonFinalRuns(now: string): number {
-    return this.db
+    const runs = this.db
       .update(orchestrationRuns)
       .set({ paused: true, updatedAt: now })
       .where(inArray(orchestrationRuns.status, UNFINISHED_RUN_STATES))
-      .run().changes;
+      .returning({ id: orchestrationRuns.id }).all();
+    for (const run of runs) this.onChange?.(run.id);
+    return runs.length;
   }
 
   /** Startup recovery: attempts left running have unknown outcomes and become interrupted, never retried here. */
   recoverActiveAttempts(input: { reason: string; now: string }): RecoveredAttempt[] {
-    return this.db.transaction((tx) => {
+    const attempts = this.db.transaction((tx) => {
       const active = tx.select().from(orchestrationTaskRuns).where(inArray(orchestrationTaskRuns.state, ACTIVE_STATES)).all();
       const recovered: RecoveredAttempt[] = [];
       for (const task of active) {
@@ -417,9 +437,12 @@ export class OrchestrationStore {
       }
       return recovered;
     });
+    for (const runId of new Set(attempts.map(attempt => attempt.runId))) this.onChange?.(runId);
+    return attempts;
   }
 
   setRunError(runId: string, error: string, now: string): void {
-    this.db.update(orchestrationRuns).set({ error, updatedAt: now }).where(eq(orchestrationRuns.id, runId)).run();
+    const result = this.db.update(orchestrationRuns).set({ error, updatedAt: now }).where(eq(orchestrationRuns.id, runId)).run();
+    if (result.changes) this.onChange?.(runId);
   }
 }

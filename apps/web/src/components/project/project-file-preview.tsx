@@ -2,21 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { AssistantMarkdown, type OnOpenPath } from '@/components/chat/assistant-markdown'
-import { isProjectImage } from './project-image-viewer'
 import './project-pdf-text-layer.css'
-
-export function isProjectPdf(path: string) {
-  return /\.pdf$/i.test(path)
-}
-
-export function isProjectMarkdown(path: string) {
-  return /\.(md|markdown|mdx)$/i.test(path)
-}
-
-/** Files the gateway hands out as a data URL instead of UTF-8 text. */
-export function isProjectBinaryPreview(path: string) {
-  return isProjectImage(path) || isProjectPdf(path)
-}
 
 function dataUrlToBytes(dataUrl: string): Uint8Array {
   const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1)

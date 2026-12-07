@@ -44,6 +44,7 @@ export class TeamsReauthService {
   constructor(
     private readonly registry: SurfaceRegistry,
     private readonly onApplied: () => void = () => {},
+    private readonly onChange: (userId: string) => void = () => {},
   ) {}
 
   get(userId: string): TeamsReauthState {
@@ -77,6 +78,7 @@ export class TeamsReauthService {
       tenant,
     };
     this.runs.set(userId, run);
+    this.onChange(userId);
 
     try {
       const surface = (await this.registry.startSurface('browser', browserId, {
@@ -108,6 +110,7 @@ export class TeamsReauthService {
           : 'Melde dich im geöffneten Teams-Fenster an. Das Token wird danach automatisch übernommen.',
         liveViewUrl: `/noVNC/vnc_lite.html?path=api/live-view/${live.websockifyPort}/websockify`,
       };
+      this.onChange(userId);
       run.timer = setInterval(() => void this.poll(userId), POLL_MS);
     } catch (error) {
       await this.fail(userId, error instanceof Error ? error.message : 'Browser-Start fehlgeschlagen.');
@@ -125,7 +128,10 @@ export class TeamsReauthService {
     const run = this.runs.get(userId);
     const state: TeamsReauthState = { phase: 'error', message, liveViewUrl: null, startedAt: run?.state.startedAt ?? null };
     if (run) await this.finish(userId, run, state);
-    else this.runs.set(userId, { state, browserId: '', nextSeq: 0, polling: false, deadline: 0 });
+    else {
+      this.runs.set(userId, { state, browserId: '', nextSeq: 0, polling: false, deadline: 0 });
+      this.onChange(userId);
+    }
     return state;
   }
 
@@ -133,6 +139,7 @@ export class TeamsReauthService {
     if (run.timer) clearInterval(run.timer);
     run.timer = undefined;
     run.state = state;
+    this.onChange(userId);
     await this.registry.stopSurface(run.browserId, 'teams-reauth-finished').catch(() => {});
     if (state.phase === 'idle') this.runs.delete(userId);
   }
@@ -189,6 +196,7 @@ export class TeamsReauthService {
       if (!token) return;
 
       run.state = { ...run.state, phase: 'applying', message: 'Token erkannt – wird in die Bridge übernommen…' };
+      this.onChange(userId);
       if (run.timer) clearInterval(run.timer);
       run.timer = undefined;
       await this.apply(userId, run, token);

@@ -416,8 +416,22 @@ export class WsControlPlane {
     client: ConnectedClient,
     msg: { type: string; token?: string; sessionId?: string; deviceId?: string; payload?: unknown },
   ) {
+    const isNodeMutation = msg.type === "nodes.update-permissions" || msg.type === "nodes.forget";
+    const requestId = isNodeMutation ? (msg.payload as { requestId?: unknown } | undefined)?.requestId : undefined;
+    const nodeRequestId = typeof requestId === "string" ? requestId : undefined;
+    const sendNodeError = (code: string, message: string) => this.send(client.ws, {
+      type: "error", sessionId: client.sessionId ?? "", timestamp: new Date().toISOString(),
+      payload: { code, message, requestId: nodeRequestId },
+    });
+    const nodeSaved = () => {
+      this.broadcastNodePermissions();
+      if (nodeRequestId) this.send(client.ws, {
+        type: "nodes.permissions.saved", sessionId: client.sessionId ?? "", timestamp: new Date().toISOString(),
+        payload: { requestId: nodeRequestId },
+      });
+    };
     if (msg.type !== "authenticate" && !this.hasAuthority(client)) {
-      this.denyControl(client, "UNAUTHORIZED");
+      this.denyControl(client, "UNAUTHORIZED", nodeRequestId);
       return;
     }
     if (["terminal.subscribe", "terminal.input", "terminal.resize"].includes(msg.type)) {
@@ -448,9 +462,9 @@ export class WsControlPlane {
         this.denyControl(client, "NODE_FORBIDDEN"); return;
       }
     }
-    if (["nodes.update-permissions", "nodes.forget"].includes(msg.type)) {
+    if (isNodeMutation) {
       const id = ((msg.payload ?? msg) as { nodeId?: string }).nodeId;
-      if (!id || !this.canAccessNode?.(id, client.userId)) { this.denyControl(client, "NODE_FORBIDDEN"); return; }
+      if (!id || !this.canAccessNode?.(id, client.userId)) { this.denyControl(client, "NODE_FORBIDDEN", nodeRequestId); return; }
     }
     switch (msg.type) {
       case "authenticate": {
@@ -779,12 +793,7 @@ export class WsControlPlane {
       }
       case "nodes.update-permissions": {
         if (!client.authenticated) {
-          this.send(client.ws, {
-            type: "error",
-            sessionId: client.sessionId ?? "",
-            timestamp: new Date().toISOString(),
-            payload: { message: "Must authenticate", code: "UNAUTHORIZED" },
-          });
+          sendNodeError("UNAUTHORIZED", "Must authenticate");
           return;
         }
         const p = (msg.payload ?? msg) as {
@@ -793,68 +802,38 @@ export class WsControlPlane {
         };
         const { nodeId, grants } = p;
         if (!nodeId || !grants || typeof grants !== "object") {
-          this.send(client.ws, {
-            type: "error",
-            sessionId: client.sessionId ?? "",
-            timestamp: new Date().toISOString(),
-            payload: { message: "nodes.update-permissions requires nodeId and grants", code: "BAD_REQUEST" },
-          });
+          sendNodeError("BAD_REQUEST", "nodes.update-permissions requires nodeId and grants");
           return;
         }
         // Reject unknown capabilities to avoid silently persisting typos.
         const invalid = Object.keys(grants).find((k) => !isNodeCapability(k));
         if (invalid) {
-          this.send(client.ws, {
-            type: "error",
-            sessionId: client.sessionId ?? "",
-            timestamp: new Date().toISOString(),
-            payload: { message: `Unknown capability: ${invalid}`, code: "BAD_REQUEST" },
-          });
+          sendNodeError("BAD_REQUEST", `Unknown capability: ${invalid}`);
           return;
         }
         this.nodePermissions.updatePermissions(nodeId, grants);
-        this.broadcastNodePermissions();
+        nodeSaved();
         break;
       }
       case "nodes.forget": {
         if (!client.authenticated) {
-          this.send(client.ws, {
-            type: "error",
-            sessionId: client.sessionId ?? "",
-            timestamp: new Date().toISOString(),
-            payload: { message: "Must authenticate", code: "UNAUTHORIZED" },
-          });
+          sendNodeError("UNAUTHORIZED", "Must authenticate");
           return;
         }
         const nodeId = (msg.payload as { nodeId?: string } | undefined)?.nodeId;
         if (!nodeId || typeof nodeId !== "string") {
-          this.send(client.ws, {
-            type: "error",
-            sessionId: client.sessionId ?? "",
-            timestamp: new Date().toISOString(),
-            payload: { message: "nodes.forget requires nodeId", code: "BAD_REQUEST" },
-          });
+          sendNodeError("BAD_REQUEST", "nodes.forget requires nodeId");
           return;
         }
         if (this.nodeStates.getNode(nodeId)) {
-          this.send(client.ws, {
-            type: "error",
-            sessionId: client.sessionId ?? "",
-            timestamp: new Date().toISOString(),
-            payload: { message: "Disconnect this node before forgetting it", code: "NODE_ONLINE" },
-          });
+          sendNodeError("NODE_ONLINE", "Disconnect this node before forgetting it");
           return;
         }
         if (!this.nodePermissions.forgetNode(nodeId)) {
-          this.send(client.ws, {
-            type: "error",
-            sessionId: client.sessionId ?? "",
-            timestamp: new Date().toISOString(),
-            payload: { message: "Node not found", code: "NOT_FOUND" },
-          });
+          sendNodeError("NOT_FOUND", "Node not found");
           return;
         }
-        this.broadcastNodePermissions();
+        nodeSaved();
         break;
       }
       case "terminal.subscribe": {
@@ -1374,11 +1353,13 @@ export class WsControlPlane {
     }
   }
 
-  /** Broadcast to all connected clients */
-  broadcastAll(event: WsEvent) {
+  /** Broadcast to all connected clients with access to the event's scope. */
+  broadcastAll(event: WsEvent, terminalId?: string) {
     for (const client of this.clients.values()) {
       if (this.hasAuthority(client) && !client.pairedNodeId && client.ws.readyState === 1
-          && (!event.sessionId || !this.canAccessSession || this.canAccessSession(event.sessionId, client.userId))) {
+          && (terminalId
+            ? this.canAccessTerminal?.(terminalId, client.userId)
+            : !event.sessionId || !this.canAccessSession || this.canAccessSession(event.sessionId, client.userId))) {
         this.send(client.ws, event);
       }
     }
@@ -1396,6 +1377,12 @@ export class WsControlPlane {
         this.send(client.ws, event);
       }
     }
+  }
+
+  hasSessionSubscriber(sessionId: string): boolean {
+    return [...this.clients.values()].some(client => client.sessionId === sessionId &&
+      client.ws.readyState === 1 && this.hasAuthority(client) && !client.pairedNodeId &&
+      (!this.canAccessSession || this.canAccessSession(sessionId, client.userId)));
   }
 
   /** Surfaces with at least one live client. `userId === null` means any user. */
@@ -1486,8 +1473,9 @@ export class WsControlPlane {
       payload,
     };
     for (const client of this.clients.values()) {
-      if (!this.hasAuthority(client) || client.ws.readyState !== 1) continue;
+      if (!this.hasAuthority(client) || client.pairedNodeId || client.ws.readyState !== 1) continue;
       if (client.sessionId !== sessionId && !(userId && client.userId === userId)) continue;
+      if (this.canAccessTerminal && !this.canAccessTerminal(payload.terminalId, client.userId)) continue;
       this.send(client.ws, event);
     }
   }
@@ -1555,9 +1543,9 @@ export class WsControlPlane {
       && (!client.nodeCredential || Boolean(this.nodeCredentials.resolve(client.nodeCredential))));
   }
 
-  private denyControl(client: ConnectedClient, code: string): void {
+  private denyControl(client: ConnectedClient, code: string, requestId?: string): void {
     this.send(client.ws, { type: "error", sessionId: client.sessionId ?? "",
-      timestamp: new Date().toISOString(), payload: { code, message: "Authentication or access required" } });
+      timestamp: new Date().toISOString(), payload: { code, message: "Authentication or access required", requestId } });
   }
 
   /** Callback for terminal input from WS clients */

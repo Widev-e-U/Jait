@@ -45,7 +45,7 @@ for (const width of [320, 393, 1280]) {
     const statuses = page.getByTestId('user-message-send-status')
     await expect(statuses).toHaveCount(3)
     await expect(statuses.first().locator('.lucide-clock')).toHaveCount(1)
-    await expect(statuses.first()).toContainText('Pending delivery')
+    await expect(statuses.first()).toHaveAccessibleName('Pending delivery')
     for (let index = 0; index < 3; index++) {
       const bubble = page.getByTestId(`message-${index}`).locator('[data-message-from="user"]').last()
       await page.getByTestId(`message-${index}`).locator('[data-message-from="user"]').first().hover({ position: { x: 1, y: 1 } })
@@ -75,29 +75,31 @@ for (const width of [320, 393, 1280]) {
           inside: status.x >= rect.x && status.right <= rect.right && status.bottom <= rect.bottom,
           rightGap: rect.right - status.right,
           bottomGap: rect.bottom - status.bottom,
-          clearText: paintedChecks.top >= text.bottom,
-          clearActions: mobile ? paintedChecks.right <= paintedDots.left : status.top >= actions.bottom,
+          clearText: mobile ? actions.left >= text.right : paintedChecks.top >= text.bottom,
+          clearActions: mobile ? paintedChecks.right <= paintedDots.left : status.bottom <= actions.top,
+          menuRightGap: rect.right - actions.right,
+          menuBottomGap: rect.bottom - actions.bottom,
           visualGap: paintedDots.left - paintedChecks.right,
-          menuEdgeGap: rect.right - paintedDots.right,
-          menuBottomEdgeGap: rect.bottom - paintedDots.bottom,
-          menuRight: rect.right - actions.right,
-          menuBottom: rect.bottom - actions.bottom,
+          statusInsideMenu: status.left >= actions.left && status.right <= actions.right
+            && status.top >= actions.top && status.bottom <= actions.bottom,
           menuWidth: actions.width,
           centerOffset: Math.abs((dots.top + dots.bottom - status.top - status.bottom) / 2),
         }
       }, width < 768)
-      expect(layout.inside).toBe(true)
-      expect(layout.rightGap).toBeLessThanOrEqual(width < 768 ? 25 : 10)
-      expect(layout.bottomGap).toBeLessThanOrEqual(width < 768 ? 3 : 2)
       expect(layout.clearText).toBe(true)
       expect(layout.clearActions).toBe(true)
       if (width < 768) {
-        expect(layout.visualGap).toBeCloseTo(layout.menuEdgeGap, 0)
-        expect(layout.menuBottomEdgeGap).toBeCloseTo(layout.menuEdgeGap, 1)
-        expect(layout.menuRight).toBeCloseTo(-2, 0)
-        expect(layout.menuBottom).toBeCloseTo(2.67, 1)
+        expect(layout.inside).toBe(true)
+        expect(Math.abs(layout.menuRightGap)).toBeLessThanOrEqual(2)
+        expect(layout.menuBottomGap).toBeCloseTo(2.67, 1)
+        expect(layout.statusInsideMenu).toBe(true)
+        expect(layout.visualGap).toBeGreaterThan(0)
         expect(layout.menuWidth).toBeCloseTo(29.33, 1)
         expect(layout.centerOffset).toBeLessThan(0.5)
+      } else {
+        expect(layout.inside).toBe(true)
+        expect(layout.rightGap).toBeLessThanOrEqual(10)
+        expect(layout.bottomGap).toBeLessThanOrEqual(2)
       }
     }
     expect(await geometry(page)).toEqual(baseline)
@@ -114,7 +116,7 @@ for (const width of [320, 393, 1280]) {
     await page.getByRole('button', { name: 'Confirm sent', exact: true }).click()
     await expect(statuses.first()).toHaveAttribute('data-send-state', 'sent')
     await expect(statuses.first().locator('.lucide-check')).toHaveCount(1)
-    await expect(statuses.first()).toContainText('Accepted by Jait')
+    await expect(statuses.first()).toHaveAccessibleName('Accepted by Jait')
     if (width < 768) await openMenuFromStatus(page)
     expect(await geometry(page)).toEqual(baseline)
     if (width < 768) expect(await mobileMenuGeometry(page)).toEqual(menus)

@@ -83,10 +83,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         await capture(`${theme}-${path.slice(1) || 'chat'}`)
       }
       for (const section of settings) {
-        if (viewport.width < 640) {
-          await page.getByRole('combobox', { name: 'Settings page', exact: true }).click()
-          await page.getByRole('option', { name: section === 'Nodes' ? 'Nodes & Permissions' : section, exact: true }).click()
-        } else await page.getByRole('tab', { name: section, exact: true }).click()
+        await page.getByRole('tab', { name: section, exact: true }).click()
         await capture(`${theme}-settings-${section.replace(/[^a-z]/gi,'-')}`)
       }
     }
@@ -178,8 +175,7 @@ test('mobile shortcut labels have a full row above their controls', async ({ pag
     localStorage.setItem('jait-gateway-url', api)
   }, { token, api })
   await page.goto('/settings')
-  await page.getByRole('combobox', { name: 'Settings page' }).click()
-  await page.getByRole('option', { name: 'Shortcuts', exact: true }).click()
+  await page.getByRole('tab', { name: 'Shortcuts', exact: true }).click()
   const row = page.locator('li').filter({ has: page.getByRole('button', { name: 'Unbind Open settings', exact: true }) })
   const sizes = await row.evaluate(el => ({ row: el.clientWidth, label: el.firstElementChild!.getBoundingClientRect().width }))
   console.log(JSON.stringify(sizes))

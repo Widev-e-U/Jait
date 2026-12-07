@@ -1,8 +1,10 @@
 import { useCallback, type RefObject } from 'react'
 import { toast } from 'sonner'
 
-import { projectLanguageForPath, type ProjectFile, type ProjectPanelHandle } from '@/components/project'
-import { isProjectBinaryPreview } from '@/components/project/project-file-preview'
+import type { ProjectFile, ProjectPanelHandle } from '@/components/project'
+import { loadProjectPanel } from '@/components/project/lazy-project-panel'
+import { projectLanguageForPath } from '@/components/project/project-language'
+import { isProjectBinaryPreview } from '@/components/project/project-file-types'
 import { getApiUrl } from '@/lib/gateway-url'
 import { gitApi } from '@/lib/git-api'
 import { openHtmlPresentation } from '@/lib/html-presentation'
@@ -95,7 +97,10 @@ export function useProjectFileActions({
         }
         showProjectEditorPanel()
         if (projectRef.current) return true
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+        await loadProjectPanel()
+        for (let attempt = 0; attempt < 20 && !projectRef.current; attempt++) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 50))
+        }
         return projectRef.current != null
       }
 
@@ -243,17 +248,20 @@ export function useProjectFileActions({
         setShowProject(true)
       }
       showProjectEditorPanel()
+      if (!projectRef.current) await loadProjectPanel()
       // Agents often name files relative to a sub-package (`lib/a.ts` for
       // `apps/web/src/lib/a.ts`); if the root-relative guess is not a file,
       // take the project file whose path ends with what was written.
       const relative = isAbsoluteProjectPath(rawPath) ? null : rawPath.replace(/\\/g, '/').replace(/^\.\//, '')
+      let checkSuffix = Boolean(relative)
       for (let attempt = 0; attempt < 20; attempt++) {
         const panel = projectRef.current
         if (panel && await panel.openFileByPath(filePath)) {
           showProjectEditorPanel()
           return
         }
-        if (panel && relative && attempt === 2) {
+        if (panel && relative && checkSuffix && attempt >= 2) {
+          checkSuffix = false
           const hit = await findProjectFileBySuffix(relative, targetProjectRoot)
           if (hit && await panel.openFileByPath(hit)) {
             showProjectEditorPanel()

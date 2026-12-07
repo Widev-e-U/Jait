@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { ShieldCheck, ShieldX, Clock, Terminal, FileText, Info } from 'lucide-react'
-import { getApiUrl, getWsUrl } from '@/lib/gateway-url'
+import { getApiUrl } from '@/lib/gateway-url'
+import { subscribeGatewayEvents } from '@/lib/gateway-events'
 import { getAuthToken } from '@/lib/auth-token'
 
 const GATEWAY = getApiUrl()
-const WS_URL = getWsUrl()
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -132,76 +132,24 @@ export function useConsentQueue(sessionId?: string | null, enabled = true) {
     return () => { refreshId.current += 1 }
   }, [refresh])
 
-  // Listen for WS events (authenticated so consent.required reaches the UI in real time)
   useEffect(() => {
     if (!enabled) return
-    let disposed = false
-    let ws: WebSocket | null = null
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null
-
-    const handleMessage = (event: MessageEvent) => {
-      if (disposed) return
-      try {
-        const msg = JSON.parse(event.data) as { type: string; payload: unknown }
-
-        if (msg.type === 'consent.required') {
-          const request = msg.payload as ConsentRequestInfo & { originSessionId?: string }
-          const currentSessionId = sessionIdRef.current
-          // Plan-run worker approvals also appear in the chat that started the run.
-          if (!currentSessionId || request.sessionId === currentSessionId || request.originSessionId === currentSessionId) {
-            updateQueue((prev) => prev.some((item) => item.id === request.id) ? prev : [...prev, request])
-          }
-        }
-
-        if (msg.type === 'consent.resolved') {
-          const decision = msg.payload as ConsentDecisionInfo
-          updateQueue((prev) => prev.filter((r) => r.id !== decision.requestId))
-        }
-      } catch {
-        // ignore parse errors
-      }
-    }
-
-    const connect = () => {
-      if (disposed) return
-      const token = getAuthToken()
-      const socket = new WebSocket(token ? `${WS_URL}?token=${encodeURIComponent(token)}` : WS_URL)
-      ws = socket
-
-      socket.onmessage = handleMessage
-
-      socket.onopen = () => {
-        if (disposed) return
+    return subscribeGatewayEvents(['gateway.connected', 'consent.required', 'consent.resolved'], ({ type, payload }) => {
+      if (type === 'gateway.connected') {
         void refreshRef.current()
-      }
-
-      socket.onclose = () => {
-        ws = null
-        if (disposed) return
-        reconnectTimer = setTimeout(connect, 1000)
-      }
-
-      socket.onerror = () => {
-        // onclose will fire after onerror and trigger reconnect
-      }
-    }
-
-    connect()
-
-    return () => {
-      disposed = true
-      if (reconnectTimer) clearTimeout(reconnectTimer)
-      if (ws) {
-        ws.onmessage = null
-        ws.onerror = null
-        ws.onclose = null
-        try {
-          ws.close()
-        } catch {
-          // ignore close races during React dev remounts
+      } else if (type === 'consent.required') {
+        const request = payload as (ConsentRequestInfo & { originSessionId?: string }) | undefined
+        if (!request?.id) return
+        const currentSessionId = sessionIdRef.current
+        // Plan-run worker approvals also appear in the chat that started the run.
+        if (!currentSessionId || request.sessionId === currentSessionId || request.originSessionId === currentSessionId) {
+          updateQueue((prev) => prev.some((item) => item.id === request.id) ? prev : [...prev, request])
         }
+      } else {
+        const decision = payload as ConsentDecisionInfo | undefined
+        if (decision?.requestId) updateQueue((prev) => prev.filter((r) => r.id !== decision.requestId))
       }
-    }
+    })
   }, [enabled, updateQueue])
 
   const approve = useCallback(async (requestId: string) => {

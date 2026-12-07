@@ -45,7 +45,10 @@ for (const viewport of viewports) {
     expect(Math.abs(assistant!.x - column!.x)).toBeLessThanOrEqual(1)
     expect(Math.abs(userBubble!.x + userBubble!.width - column!.x - column!.width)).toBeLessThanOrEqual(1)
     expect(Math.abs(assistant!.x + assistant!.width - column!.x - column!.width)).toBeLessThanOrEqual(1)
-    expect(Math.abs(assistantContent!.x + assistantContent!.width - column!.x - column!.width)).toBeLessThanOrEqual(1)
+    const assistantEnd = viewport.name === 'mobile'
+      ? (await page.locator(MESSAGE_SELECTOR).first().getByRole('button', { name: 'Message actions' }).boundingBox())!
+      : assistantContent!
+    expect(Math.abs(assistantEnd.x + assistantEnd.width - column!.x - column!.width)).toBeLessThanOrEqual(1)
 
     await page.screenshot({
       path: path.resolve(__dirname, `../../.jait/shots/chat-column-alignment-${viewport.name}.png`),
@@ -162,15 +165,51 @@ test('streamed wide Markdown stays within the mobile chat column', async ({ page
 })
 
 
-test('reloaded assistant message actions stay visible inside the mobile viewport', async ({ page }) => {
-  await page.setViewportSize({ width: 393, height: 851 })
-  await page.goto('/src/e2e-fixtures/index.html?reloaded', { waitUntil: 'domcontentloaded' })
-  await page.evaluate(() => import('/src/e2e-fixtures/chat-column-alignment.tsx'))
-  const actions = page.getByRole('button', { name: 'Message actions' }).first()
-  await expect(actions).toBeVisible()
-  const bounds = (await actions.boundingBox())!
-  expect(bounds.x).toBeGreaterThanOrEqual(0)
-  expect(bounds.x + bounds.width).toBeLessThanOrEqual(393)
-  await actions.click()
-  await expect(page.getByRole('menuitem', { name: 'Copy message' })).toBeVisible()
-})
+for (const { width, reloaded } of [{ width: 320, reloaded: true }, { width: 393, reloaded: false }]) {
+  test(`mobile message menus stay clear of wrapping text at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 620 })
+    await page.goto(`/src/e2e-fixtures/index.html?longMessages${reloaded ? '&reloaded' : ''}`, { waitUntil: 'domcontentloaded' })
+    await page.evaluate(() => import('/src/e2e-fixtures/chat-column-alignment.tsx'))
+    for (const role of ['assistant', 'user'] as const) {
+      const message = page.locator(`[data-message-from="${role}"]`).first()
+      const content = message.locator(`[data-message-from="${role}"]`)
+      const actions = message.getByRole('button', { name: 'Message actions' })
+      await expect(content).toBeVisible()
+      await expect(actions).toBeVisible()
+      const bubble = (await content.boundingBox())!
+      const menu = (await actions.boundingBox())!
+      const lines = await content.evaluate(element => {
+        const range = document.createRange()
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+        const rects = []
+        while (walker.nextNode()) {
+          range.selectNodeContents(walker.currentNode)
+          rects.push(...Array.from(range.getClientRects(), ({ left, right, top }) => ({ left, right, top })))
+        }
+        return rects
+      })
+      expect(new Set(lines.map(line => line.top)).size).toBeGreaterThan(1)
+      for (const line of lines) {
+        expect(line.left).toBeGreaterThanOrEqual(bubble.x - 1)
+        expect(line.right).toBeLessThanOrEqual(bubble.x + bubble.width + 1)
+        expect(line.right).toBeLessThanOrEqual(menu.x)
+      }
+      expect(menu.x).toBeGreaterThanOrEqual(0)
+      expect(menu.x + menu.width).toBeLessThanOrEqual(width)
+      expect(menu.y).toBeGreaterThan(bubble.y)
+      if (role === 'assistant') expect(bubble.x + bubble.width).toBeLessThanOrEqual(menu.x)
+      else {
+        expect(menu.x + menu.width).toBeCloseTo(bubble.x + bubble.width, 0)
+        expect(bubble.y + bubble.height - menu.y - menu.height).toBeCloseTo(2.67, 1)
+      }
+      await actions.click()
+      const copyItem = page.getByRole('menuitem', { name: 'Copy message' })
+      await expect(copyItem).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(copyItem).toBeHidden()
+    }
+    if (width === 393) {
+      await page.screenshot({ animations: 'disabled', path: path.resolve(__dirname, '../../.jait/shots/mobile-chat-message-menu-corner.png') })
+    }
+  })
+}

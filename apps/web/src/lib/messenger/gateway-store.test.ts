@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { publishGatewayEvent } from '@/lib/gateway-events'
 import { clearNotifications, getNotifications, recordNotification } from '@/lib/notification-center'
 import type { MessengerMessage, MessengerSnapshot } from './model'
 
@@ -48,7 +49,7 @@ function json(body: unknown, status = 200) {
 
 type Send = { url: string; body: Record<string, unknown> | undefined }
 
-/** Serves the gateway API from an in-memory timeline so sends land in the next poll. */
+/** Serves the gateway API from an in-memory timeline so sends land in the next snapshot. */
 function installGateway(initial: MessengerMessage[]) {
   const timeline = [...initial]
   const sends: Send[] = []
@@ -71,9 +72,13 @@ function installGateway(initial: MessengerMessage[]) {
   }
 }
 
+const openStores = new Set<InstanceType<typeof GatewayMessengerStore>>()
+
 async function openStore(initial: MessengerMessage[]) {
   const gateway = installGateway(initial)
   const store = new GatewayMessengerStore('owner')
+  openStores.add(store)
+  store.setPageActive(true)
   await store.resume()
   store.selectRoom(ROOM_ID)
   await vi.waitFor(() => expect(store.getSnapshot().messages.map(entry => entry.id)).toEqual(initial.map(entry => entry.id)))
@@ -81,7 +86,11 @@ async function openStore(initial: MessengerMessage[]) {
 }
 
 beforeEach(() => { vi.unstubAllGlobals() })
-afterEach(() => { vi.unstubAllGlobals() })
+afterEach(() => {
+  for (const store of openStores) store.dispose()
+  openStores.clear()
+  vi.unstubAllGlobals()
+})
 
 it('shows an outgoing message as pending before the gateway answers', async () => {
   const { gateway, store } = await openStore([message()])
@@ -103,7 +112,7 @@ it('shows an outgoing message as pending before the gateway answers', async () =
   expect(confirmed.at(-1)).toMatchObject({ pending: false, body: 'hello there' })
 })
 
-it('reconciles the local echo with the polled event instead of duplicating it', async () => {
+it('reconciles the local echo with the confirmed event instead of duplicating it', async () => {
   const { gateway, store } = await openStore([message()])
 
   await store.send(ROOM_ID, 'hello there')
@@ -191,15 +200,37 @@ describe('gateway Messenger refresh and notifications', () => {
   async function start(owner = 'owner') {
     const store = new GatewayMessengerStore(owner)
     stores.push(store)
+    store.setPageActive(true)
     await store.resume()
     return store
   }
 
-  async function poll() {
-    await vi.advanceTimersByTimeAsync(2_000)
+  async function notifyChanged() {
+    publishGatewayEvent('messenger.changed')
+    await vi.advanceTimersByTimeAsync(0)
   }
 
-  it('keeps the same snapshot on idle polls and publishes nested message changes', async () => {
+  it('keeps Messenger idle off-page and refreshes only the summary on a gateway event', async () => {
+    const store = await start()
+    store.selectRoom(ROOM_ID)
+    await vi.advanceTimersByTimeAsync(0)
+    store.setPageActive(false)
+    const fetches = vi.mocked(fetch)
+    fetches.mockClear()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(fetches).not.toHaveBeenCalled()
+
+    remote = { ...remote, rooms: [{ ...remote.rooms[0]!, unread: 2 }] }
+    await notifyChanged()
+    expect(store.getSnapshot().rooms[0]?.unread).toBe(2)
+    expect(fetches.mock.calls.map(([url]) => url)).toEqual(['http://gateway.test:8000/api/messenger'])
+
+    publishGatewayEvent('gateway.connected')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetches).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the same snapshot on unchanged updates and publishes nested message changes', async () => {
     const reaction = { key: '👍', count: 1, own: false, senders: ['Alex'] }
     remote = snapshot([message({ reactions: [reaction] })])
     const store = await start()
@@ -207,12 +238,12 @@ describe('gateway Messenger refresh and notifications', () => {
     store.subscribe(listener)
     const initial = store.getSnapshot()
 
-    await poll()
+    await notifyChanged()
     expect(store.getSnapshot()).toBe(initial)
     expect(listener).not.toHaveBeenCalled()
 
     remote = snapshot([message({ reactions: [{ ...reaction, senders: ['Morgan'] }] })])
-    await poll()
+    await notifyChanged()
     expect(store.getSnapshot().messages[0]?.reactions?.[0]?.senders).toEqual(['Morgan'])
     expect(listener).toHaveBeenCalledTimes(1)
   })
@@ -231,11 +262,11 @@ describe('gateway Messenger refresh and notifications', () => {
     expect(listener).toHaveBeenCalledTimes(1)
     expect(store.searchLoadedMessages('earlier')).toEqual(results)
 
-    await poll()
+    await notifyChanged()
     expect(listener).toHaveBeenCalledTimes(1)
 
     results = []
-    await poll()
+    await notifyChanged()
     expect(store.searchLoadedMessages('earlier')).toEqual([])
     expect(listener).toHaveBeenCalledTimes(2)
   })
@@ -297,7 +328,7 @@ describe('gateway Messenger refresh and notifications', () => {
         { ...remote.rooms[0]!, id: '!new:test', name: 'New conversation', timestamp: 2_000, unread: 1 },
       ],
     }
-    await poll()
+    await notifyChanged()
     expect(triggerSystemNotification).toHaveBeenCalledTimes(1)
     expect(triggerSystemNotification).toHaveBeenCalledWith(expect.objectContaining({
       title: 'New conversation',
@@ -307,7 +338,7 @@ describe('gateway Messenger refresh and notifications', () => {
 
     store.setVisibleRoom(ROOM_ID)
     remote = { ...remote, rooms: remote.rooms.map(room => room.id === ROOM_ID ? { ...room, timestamp: 3_000, unread: 1 } : room) }
-    await poll()
+    await notifyChanged()
     expect(triggerSystemNotification).toHaveBeenCalledTimes(1)
   })
 
@@ -318,7 +349,7 @@ describe('gateway Messenger refresh and notifications', () => {
       .mockRejectedValueOnce(new Error('unavailable'))
     remote = { ...remote, rooms: [{ ...remote.rooms[0]!, timestamp: 2_000, unread: 1,
       latestEventId: '$one', latestSenderAvatarUrl: 'mxc://matrix.test/alice' }] }
-    await poll()
+    await notifyChanged()
     expect(avatar).toHaveBeenCalledWith('mxc://matrix.test/alice')
     expect(triggerSystemNotification).not.toHaveBeenCalled()
     resolveAvatar(new Blob([new Uint8Array([0xff, 0xd8, 0xff, 1])]))
@@ -329,7 +360,7 @@ describe('gateway Messenger refresh and notifications', () => {
 
     remote = { ...remote, rooms: [{ ...remote.rooms[0]!, timestamp: 3_000, unread: 2,
       latestEventId: '$two', latestSenderAvatarUrl: 'mxc://matrix.test/missing' }] }
-    await poll()
+    await notifyChanged()
     expect(triggerSystemNotification).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'matrix-message:$two' }))
     expect(vi.mocked(triggerSystemNotification).mock.calls.at(-1)?.[0].iconUrl).toBeUndefined()
   })
@@ -346,24 +377,24 @@ describe('gateway Messenger refresh and notifications', () => {
     const store = await start()
     recordNotification({ id: 'matrix-room:' + ROOM_ID, title: 'Alice', body: 'Hello', level: 'info' })
     store.setVisibleRoom(ROOM_ID)
-    await poll()
+    await notifyChanged()
     expect(revokeSystemNotification).not.toHaveBeenCalled()
     expect(getNotifications().map(item => item.id)).toEqual(['matrix-room:' + ROOM_ID])
 
     vi.stubGlobal('document', { visibilityState: 'visible', hasFocus: () => true })
-    await poll()
+    await notifyChanged()
     expect(revokeSystemNotification).toHaveBeenCalledWith('matrix-room:' + ROOM_ID)
   })
 
   it('uses event IDs for deduplication and a room ID for replacement', async () => {
     await start()
     remote = { ...remote, rooms: [{ ...remote.rooms[0]!, timestamp: 2_000, unread: 1, latestEventId: '$one' }] }
-    await poll()
+    await notifyChanged()
     expect(triggerSystemNotification).toHaveBeenLastCalledWith(expect.objectContaining({
       id: 'matrix-message:$one', replaceId: 'matrix-room:' + ROOM_ID,
     }))
     remote = { ...remote, rooms: [{ ...remote.rooms[0]!, timestamp: 3_000, unread: 2, latestEventId: '$two' }] }
-    await poll()
+    await notifyChanged()
     expect(triggerSystemNotification).toHaveBeenLastCalledWith(expect.objectContaining({
       id: 'matrix-message:$two', replaceId: 'matrix-room:' + ROOM_ID,
     }))
@@ -383,7 +414,7 @@ describe('gateway Messenger refresh and notifications', () => {
       ...remote.rooms[0]!, timestamp: 2_000, unread: 1, latestEventId: '$photo', latestSender: 'Bob', latestSenderId: '@bob:test',
       preview: 'beach.jpg', latestAttachment: { name: 'beach.jpg', image: true },
     }] }
-    await poll()
+    await notifyChanged()
     expect(triggerSystemNotification).toHaveBeenLastCalledWith(expect.objectContaining({
       body: 'Bob: Photo', groupSender: 'Bob', groupSenderId: '@bob:test', imageAvailable: true, roomId: ROOM_ID, eventId: '$photo',
       browserImageUrl: 'data:image/jpeg;base64,/9j/AQ==',
@@ -396,7 +427,7 @@ describe('gateway Messenger refresh and notifications', () => {
       ...remote.rooms[0]!, timestamp: 3_000, unread: 2, latestEventId: '$file',
       preview: 'Please review', latestAttachment: { name: 'report.pdf', image: false },
     }] }
-    await poll()
+    await notifyChanged()
     expect(triggerSystemNotification).toHaveBeenLastCalledWith(expect.objectContaining({
       body: 'Bob: report.pdf · Please review', imageAvailable: false, eventId: '$file',
     }))
@@ -416,12 +447,12 @@ describe('gateway Messenger refresh and notifications', () => {
       ...remote.rooms[0]!, timestamp: 2_000, unread: 1, latestEventId: '$photo',
       preview: 'beach.jpg', latestAttachment: { name: 'beach.jpg', image: true },
     }] }
-    await poll()
+    await notifyChanged()
     remote = { ...remote, rooms: [{
       ...remote.rooms[0]!, timestamp: 3_000, unread: 2, latestEventId: '$new',
       preview: 'See you soon', latestAttachment: undefined,
     }] }
-    await poll()
+    await notifyChanged()
     resolvePhoto(new Response(new Uint8Array([0xff, 0xd8, 0xff]), { headers: { 'Content-Type': 'image/jpeg' } }))
     await vi.advanceTimersByTimeAsync(0)
 
@@ -432,20 +463,20 @@ describe('gateway Messenger refresh and notifications', () => {
   it('includes group senders and uses direct sender names in notifications', async () => {
     await start()
     remote = { ...remote, rooms: [{ ...remote.rooms[0]!, timestamp: 2_000, unread: 1, name: 'Team-Chat', preview: 'Hello', latestSender: 'Bob' }] }
-    await poll()
+    await notifyChanged()
     expect(triggerSystemNotification).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Team-Chat', body: 'Bob: Hello' }))
     remote = { ...remote, rooms: [{ ...remote.rooms[0]!, timestamp: 3_000, unread: 2, name: 'Teams bridge', latestSender: 'Alice', peer: { userId: '@alice:test', name: 'Alice', presence: 'unknown' } }] }
-    await poll()
+    await notifyChanged()
     expect(triggerSystemNotification).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Alice', body: 'Hello' }))
   })
 
   it('uses the conversation name when a bridge supplies a GUID as the sender', async () => {
     await start()
     remote = { ...remote, rooms: [{ ...remote.rooms[0]!, timestamp: 2_000, unread: 1, name: 'Nehyba Thomas', preview: 'Hello', latestSender: '12345678-1234-1234-1234-123456789abc', peer: { userId: '@peer:test', name: '12345678-1234-1234-1234-123456789abc', presence: 'unknown' } }] }
-    await poll()
+    await notifyChanged()
     expect(triggerSystemNotification).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Nehyba Thomas', body: 'Hello' }))
     remote = { ...remote, rooms: [{ ...remote.rooms[0]!, timestamp: 3_000, unread: 2, peer: undefined }] }
-    await poll()
+    await notifyChanged()
     expect(triggerSystemNotification).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Nehyba Thomas', body: 'Hello' }))
   })
 
@@ -462,7 +493,7 @@ describe('gateway Messenger refresh and notifications', () => {
         latestReaction: { emoji: '😍', messageBody: 'Carbonara', latestEventId: '$msg1' },
       }],
     }
-    await poll()
+    await notifyChanged()
     await vi.advanceTimersByTimeAsync(0)
     expect(triggerSystemNotification).toHaveBeenLastCalledWith(expect.objectContaining({
       id: 'matrix-reaction:' + ROOM_ID + ':1',
@@ -478,9 +509,9 @@ describe('gateway Messenger refresh and notifications', () => {
     const store = await start()
     await store.enableNotifications(true)
     remote = { ...remote, status: 'reconnecting' }
-    await poll()
+    await notifyChanged()
     remote = { ...remote, status: 'ready', rooms: remote.rooms.map(room => ({ ...room, timestamp: 2_000, unread: 1 })) }
-    await poll()
+    await notifyChanged()
     expect(triggerSystemNotification).toHaveBeenCalledTimes(1)
   })
 })

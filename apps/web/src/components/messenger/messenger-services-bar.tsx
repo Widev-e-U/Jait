@@ -1,3 +1,4 @@
+import { subscribeGatewayEvents } from '@/lib/gateway-events'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, Search, Settings2, X } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -126,8 +127,8 @@ function useServiceStates() {
       })
       .catch(() => {})
     load()
-    const timer = window.setInterval(load, 60_000)
-    return () => { live = false; window.clearInterval(timer) }
+    const unsubscribe = subscribeGatewayEvents(['messenger.bridge-status.changed', 'gateway.connected'], load)
+    return () => { live = false; unsubscribe() }
   }, [])
   const names = [...new Set(['Teams', ...snapshot.rooms.filter(room => room.membership === 'join').map(room => room.service)])]
   const synced = snapshot.status === 'ready' || snapshot.status === 'syncing'

@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  openSessionEventSubscription,
-  type SessionEventSubscription,
-} from '@/lib/session-event-subscription'
+import { openSessionEventSubscription } from '@/lib/session-event-subscription'
 
 type FakeReply = {
   ok: boolean
@@ -153,6 +150,64 @@ describe('session event subscription health', () => {
     expect(subscription.getHealth()).toMatchObject({ state: 'open', attempts: 0 })
 
     subscription.close()
+  })
+
+  it('lets browser tasks run while consuming a buffered replay and retains event order', async () => {
+    const connection = makeConnection()
+    const frames = Array.from({ length: 1_000 }, (_, i) =>
+      `id: ${i + 1}\ndata: ${JSON.stringify({ type: 'tool_start', call_id: `call-${Math.floor(i / 7)}`, seq: i + 1, replay: true })}\n\n`,
+    )
+    const received: unknown[] = []
+    const firstTask = Promise.withResolvers<string | null>()
+    const finished = Promise.withResolvers<void>()
+    const subscription = openSessionEventSubscription({
+      url: '/api/sessions/s1/events',
+      fetchImpl: (async () => connection.reply) as unknown as typeof fetch,
+      onEvent: event => {
+        received.push(event.seq)
+        if (event.seq === 1) setTimeout(() => firstTask.resolve(subscription.getLastEventId()), 0)
+        if (event.seq === frames.length + 1) finished.resolve()
+      },
+    })
+    try {
+      connection.push(frames.join(''))
+      connection.push(`id: 1001\ndata: {"type":"token","seq":1001}\n\n`)
+      const cursorDuringReplay = Number(await firstTask.promise)
+      expect(cursorDuringReplay).toBeGreaterThan(0)
+      expect(cursorDuringReplay).toBeLessThan(frames.length)
+      await finished.promise
+      expect(received).toEqual(Array.from({ length: frames.length + 1 }, (_, i) => i + 1))
+      expect(subscription.getLastEventId()).toBe('1001')
+    } finally {
+      subscription.close()
+    }
+  })
+
+  it('stops delivering buffered events when the subscription closes during a replay', async () => {
+    const connection = makeConnection()
+    const frames = Array.from({ length: 1_000 }, (_, i) =>
+      `id: ${i + 1}\ndata: {"type":"token","content":"buffered content","replay":true}\n\n`,
+    )
+    let received = 0
+    const closed = Promise.withResolvers<number>()
+    const subscription = openSessionEventSubscription({
+      url: '/api/sessions/s1/events',
+      fetchImpl: (async () => connection.reply) as unknown as typeof fetch,
+      onEvent: () => {
+        received += 1
+        if (received === 1) setTimeout(() => {
+          subscription.close()
+          closed.resolve(received)
+        }, 0)
+      },
+    })
+    connection.push(frames.join(''))
+    const receivedAtClose = await closed.promise
+    expect(receivedAtClose).toBeLessThan(frames.length)
+    // Let the reader's queued continuation run after close.
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(received).toBe(receivedAtClose)
+    expect(subscription.getLastEventId()).toBe(String(receivedAtClose))
   })
 
   it('an abrupt stream error also schedules a retry', async () => {

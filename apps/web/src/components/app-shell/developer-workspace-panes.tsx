@@ -1,8 +1,8 @@
 import { ExternalLink, Loader2, Maximize2, Minimize2, X } from 'lucide-react'
-import type { RefObject } from 'react'
+import { Suspense, type RefObject } from 'react'
 
 import { ErrorBoundary } from '@/components/error-boundary'
-import { ProjectPanel } from '@/components/project'
+import { ProjectPanel } from '@/components/project/lazy-project-panel'
 import { TerminalTabs, TerminalView } from '@/components/terminal'
 import type { ProviderId } from '@/lib/agents-api'
 import type { ActiveProjectState } from '@/lib/active-project'
@@ -174,57 +174,59 @@ export function DeveloperWorkspacePanes({
       className="flex-1 min-h-0"
       resetKeys={[activeProject?.projectRoot, showProjectTree, showProjectEditor, mobileTreeTab]}
     >
-      <ProjectPanel
-        key={activeProjectId ?? `${activeProject?.nodeId ?? 'gateway'}:${activeProject?.projectRoot ?? 'project'}`}
-        ref={projectRef}
-        autoOpenRemotePath={activeProject?.opening ? null : activeProject?.projectRoot ?? null}
-        surfaceId={activeProject?.surfaceId || null}
-        projectNodeId={activeProject?.nodeId ?? null}
-        files={projectFiles as any}
-        activeFileId={activeProjectFileId}
-        onActiveFileChange={onActiveProjectFileChange}
-        onFileDrop={onFileDrop}
-        onReferenceFile={onReferenceFile}
-        onReferenceSelection={onReferenceFileSelection}
-        onReferencePreviewElement={onReferencePreviewElement}
-        onAvailableFilesChange={onAvailableFilesChange}
-        showTree={showProjectTree}
-        showEditor={showProjectEditor}
-        onToggleTree={onToggleProjectTree}
-        onToggleEditor={onToggleProjectEditor}
-        treeTab={mobileTreeTab}
-        onTreeTabChange={onSetMobileTreeTab}
-        changedPaths={changedPaths}
-        fsWatcherVersion={fsWatcherVersion}
-        fsWatcherPayload={fsWatcherPayload as any}
-        sourceControlRefreshSignal={sourceControlRefreshSignal}
-        isMobile={mobile || undefined}
-        savedTabsState={projectTabsState as any}
-        stateReady={projectStateReady}
-        previewRequest={projectPreviewRequest as any}
-        onTabsStateChange={onTabsStateChange}
-        onPreviewOpenChange={onPreviewOpenChange}
-        previewSessionId={activeSessionId}
-        previewToken={token}
-        previewProjectRoot={previewProjectRoot}
-        previewInitialTarget={devPreviewTarget}
-        architectureDiagram={architectureDiagram}
-        architectureGenerating={architectureGenerating}
-        architectureRequest={architectureRequest as any}
-        onArchitectureOpenChange={onArchitectureOpenChange}
-        onArchitectureRenderResult={onArchitectureRenderResult as any}
-        onGenerateArchitecture={onGenerateArchitecture}
-        onApplyDiff={onApplyDiff as any}
-        provider={chatProvider}
-        cliModel={cliModel}
-        onMaxCollapsedChange={mobile ? undefined : onSetChatCollapsed}
-        restoreRef={mobile ? undefined : projectRestoreRef}
-        savedPanelSize={mobile ? undefined : savedPanelSize}
-        savedTreeSize={mobile ? undefined : savedTreeSize}
-        sidebarWidth={mobile ? undefined : sidebarWidth}
-        onSidebarWidthChange={mobile ? undefined : onSidebarWidthChange}
-        onLayoutSizeChange={mobile ? undefined : onLayoutSizeChange}
-      />
+      <Suspense fallback={<div role="status" className="p-3 text-sm text-muted-foreground">Loading project panel…</div>}>
+        <ProjectPanel
+          key={activeProjectId ?? `${activeProject?.nodeId ?? 'gateway'}:${activeProject?.projectRoot ?? 'project'}`}
+          ref={projectRef}
+          autoOpenRemotePath={activeProject?.opening ? null : activeProject?.projectRoot ?? null}
+          surfaceId={activeProject?.surfaceId || null}
+          projectNodeId={activeProject?.nodeId ?? null}
+          files={projectFiles as any}
+          activeFileId={activeProjectFileId}
+          onActiveFileChange={onActiveProjectFileChange}
+          onFileDrop={onFileDrop}
+          onReferenceFile={onReferenceFile}
+          onReferenceSelection={onReferenceFileSelection}
+          onReferencePreviewElement={onReferencePreviewElement}
+          onAvailableFilesChange={onAvailableFilesChange}
+          showTree={showProjectTree}
+          showEditor={showProjectEditor}
+          onToggleTree={onToggleProjectTree}
+          onToggleEditor={onToggleProjectEditor}
+          treeTab={mobileTreeTab}
+          onTreeTabChange={onSetMobileTreeTab}
+          changedPaths={changedPaths}
+          fsWatcherVersion={fsWatcherVersion}
+          fsWatcherPayload={fsWatcherPayload as any}
+          sourceControlRefreshSignal={sourceControlRefreshSignal}
+          isMobile={mobile || undefined}
+          savedTabsState={projectTabsState as any}
+          stateReady={projectStateReady}
+          previewRequest={projectPreviewRequest as any}
+          onTabsStateChange={onTabsStateChange}
+          onPreviewOpenChange={onPreviewOpenChange}
+          previewSessionId={activeSessionId}
+          previewToken={token}
+          previewProjectRoot={previewProjectRoot}
+          previewInitialTarget={devPreviewTarget}
+          architectureDiagram={architectureDiagram}
+          architectureGenerating={architectureGenerating}
+          architectureRequest={architectureRequest as any}
+          onArchitectureOpenChange={onArchitectureOpenChange}
+          onArchitectureRenderResult={onArchitectureRenderResult as any}
+          onGenerateArchitecture={onGenerateArchitecture}
+          onApplyDiff={onApplyDiff as any}
+          provider={chatProvider}
+          cliModel={cliModel}
+          onMaxCollapsedChange={mobile ? undefined : onSetChatCollapsed}
+          restoreRef={mobile ? undefined : projectRestoreRef}
+          savedPanelSize={mobile ? undefined : savedPanelSize}
+          savedTreeSize={mobile ? undefined : savedTreeSize}
+          sidebarWidth={mobile ? undefined : sidebarWidth}
+          onSidebarWidthChange={mobile ? undefined : onSidebarWidthChange}
+          onLayoutSizeChange={mobile ? undefined : onLayoutSizeChange}
+        />
+      </Suspense>
     </ErrorBoundary>
     </div>
   )

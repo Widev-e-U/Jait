@@ -5,7 +5,7 @@ import { REASONING_EFFORT_VALUES } from "../services/users.js";
 // Root entrypoint, not the "/types" subpath: that one resolves to dist/ at
 // runtime and only the root is aliased for Vitest, so a value import here
 // (isJaitBackend) would fail to resolve under test.
-import { isJaitBackend, type JaitBackend } from "@jait/shared";
+import { isJaitBackend, type JaitBackend, type RuntimeMode } from "@jait/shared";
 import type { ToolRegistry } from "../tools/registry.js";
 import { requireAuth, resolveAuth, signAuthToken } from "../security/http-auth.js";
 
@@ -166,6 +166,7 @@ export function registerAuthRoutes(
       api_keys: settings.apiKeys,
       disabled_tools: settings.disabledTools,
       stt_provider: settings.sttProvider,
+      default_chat_runtime_mode: settings.defaultChatRuntimeMode,
       chat_streaming_action: settings.chatStreamingAction,
       chat_provider: settings.chatProvider,
       jait_backend: settings.jaitBackend,
@@ -188,6 +189,7 @@ export function registerAuthRoutes(
       apiKeys?: Record<string, string>;
       disabledTools?: string[];
       sttProvider?: SttProvider;
+      defaultChatRuntimeMode?: RuntimeMode;
       chatStreamingAction?: ChatStreamingAction;
       chatProvider?: ChatProvider;
       jaitBackend?: JaitBackend;
@@ -218,6 +220,10 @@ export function registerAuthRoutes(
 
     if (typeof body.stt_provider === "string" && STT_PROVIDER_VALUES.has(body.stt_provider as SttProvider)) {
       patch.sttProvider = body.stt_provider as SttProvider;
+    }
+
+    if (body.default_chat_runtime_mode === "full-access" || body.default_chat_runtime_mode === "supervised") {
+      patch.defaultChatRuntimeMode = body.default_chat_runtime_mode;
     }
 
     if (typeof body.chat_streaming_action === "string" && CHAT_STREAMING_ACTION_VALUES.has(body.chat_streaming_action)) {
@@ -267,6 +273,7 @@ export function registerAuthRoutes(
       api_keys: updated.apiKeys,
       disabled_tools: updated.disabledTools,
       stt_provider: updated.sttProvider,
+      default_chat_runtime_mode: updated.defaultChatRuntimeMode,
       chat_streaming_action: updated.chatStreamingAction,
       chat_provider: updated.chatProvider,
       jait_backend: updated.jaitBackend,

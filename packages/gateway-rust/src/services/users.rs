@@ -22,6 +22,7 @@ pub struct UserSettings {
     pub api_keys: BTreeMap<String, String>,
     pub disabled_tools: Vec<String>,
     pub stt_provider: String,
+    pub default_chat_runtime_mode: String,
     pub chat_streaming_action: String,
     pub chat_provider: String,
     pub jait_backend: String,
@@ -55,6 +56,7 @@ pub struct UserSettingsPatch {
     pub api_keys: Option<BTreeMap<String, String>>,
     pub disabled_tools: Option<Vec<String>>,
     pub stt_provider: Option<String>,
+    pub default_chat_runtime_mode: Option<String>,
     pub chat_streaming_action: Option<String>,
     pub chat_provider: Option<String>,
     pub jait_backend: Option<String>,
@@ -283,12 +285,14 @@ impl<'a> UserService<'a> {
         )? > 0)
     }
     pub fn get_settings(&self, user_id: &str) -> rusqlite::Result<UserSettings> {
-        let row=self.db.query_row("SELECT theme,api_keys,disabled_tools,stt_provider,chat_streaming_action,chat_provider,jait_backend,recent_models,selected_model,reasoning_effort,project_picker_path,project_picker_node_id,updated_at,navigation_order FROM user_settings WHERE user_id=?",[user_id],|r|{
+        let row=self.db.query_row("SELECT theme,api_keys,disabled_tools,stt_provider,chat_streaming_action,chat_provider,jait_backend,recent_models,selected_model,reasoning_effort,project_picker_path,project_picker_node_id,updated_at,navigation_order,default_chat_runtime_mode FROM user_settings WHERE user_id=?",[user_id],|r|{
             let stt:String=r.get(3)?;
             let action:String=r.get(4)?;
+            let runtime_mode:String=r.get(14)?;
             let reasoning:Option<String>=r.get(9)?;
             Ok(UserSettings{user_id:user_id.into(),theme:fallback(r.get(0)?,"system"),api_keys:api_keys(r.get(1)?),
                 disabled_tools:strings(r.get(2)?),stt_provider:if ["gpt","elevenlabs","wyoming"].contains(&stt.as_str()){stt}else{"whisper".into()},
+                default_chat_runtime_mode:if runtime_mode == "full-access" {runtime_mode} else {"supervised".into()},
                 chat_streaming_action:if ["steer","queue","thread"].contains(&action.as_str()){action}else{"steer".into()},
                 chat_provider:fallback(r.get(5)?,"jait"),jait_backend:fallback(r.get(6)?,"openai"),recent_models:strings(r.get(7)?),
                 selected_model:r.get(8)?,reasoning_effort:reasoning.filter(|s|["minimal","low","medium","high"].contains(&s.as_str())),
@@ -317,6 +321,7 @@ impl<'a> UserService<'a> {
             api_keys,
             disabled_tools,
             stt_provider,
+            default_chat_runtime_mode,
             chat_streaming_action,
             chat_provider,
             jait_backend,
@@ -335,8 +340,8 @@ impl<'a> UserService<'a> {
             .navigation_order
             .or(s.navigation_order.take())
             .unwrap_or_default();
-        self.db.execute("UPDATE user_settings SET theme=?,api_keys=?,disabled_tools=?,stt_provider=?,chat_streaming_action=?,chat_provider=?,jait_backend=?,recent_models=?,selected_model=?,reasoning_effort=?,project_picker_path=?,project_picker_node_id=?,navigation_order=?,updated_at=? WHERE user_id=?",
-            params![s.theme,serde_json::to_string(&s.api_keys).expect("JSON string map"),serde_json::to_string(&s.disabled_tools).expect("JSON strings"),s.stt_provider,s.chat_streaming_action,s.chat_provider,s.jait_backend,serde_json::to_string(&s.recent_models).expect("JSON strings"),s.selected_model,s.reasoning_effort,s.project_picker_path,s.project_picker_node_id,serde_json::to_string(&navigation_order).expect("JSON strings"),self.now()?,user_id])?;
+        self.db.execute("UPDATE user_settings SET theme=?,api_keys=?,disabled_tools=?,stt_provider=?,default_chat_runtime_mode=?,chat_streaming_action=?,chat_provider=?,jait_backend=?,recent_models=?,selected_model=?,reasoning_effort=?,project_picker_path=?,project_picker_node_id=?,navigation_order=?,updated_at=? WHERE user_id=?",
+            params![s.theme,serde_json::to_string(&s.api_keys).expect("JSON string map"),serde_json::to_string(&s.disabled_tools).expect("JSON strings"),s.stt_provider,s.default_chat_runtime_mode,s.chat_streaming_action,s.chat_provider,s.jait_backend,serde_json::to_string(&s.recent_models).expect("JSON strings"),s.selected_model,s.reasoning_effort,s.project_picker_path,s.project_picker_node_id,serde_json::to_string(&navigation_order).expect("JSON strings"),self.now()?,user_id])?;
         self.get_settings(user_id)
     }
     pub fn get_last_selection(

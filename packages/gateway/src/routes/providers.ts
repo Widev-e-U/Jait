@@ -672,6 +672,45 @@ export function registerProviderRoutes(
     return provider.getAuthStatus();
   });
 
+  const loginChecks = new Map<string, AbortController>();
+  const loginKey = (userId: string, providerId: string) => JSON.stringify([userId, providerId]);
+  app.addHook("onClose", async () => {
+    for (const check of loginChecks.values()) check.abort();
+    loginChecks.clear();
+  });
+
+  function watchProviderLogin(userId: string, id: string) {
+    if (!ws) return;
+    const key = loginKey(userId, id);
+    loginChecks.get(key)?.abort();
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10 * 60_000)]);
+    loginChecks.set(key, controller);
+    let timer: ReturnType<typeof setTimeout>;
+    signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      if (loginChecks.get(key) === controller) loginChecks.delete(key);
+    }, { once: true });
+    const check = async () => {
+      const provider = resolveProvider(id, userId);
+      if (!provider?.getAuthStatus) { controller.abort(); return; }
+      let authenticated = false;
+      try { authenticated = (await provider.getAuthStatus()).authenticated === true; } catch { /* Retry during the login window. */ }
+      if (signal.aborted) return;
+      if (authenticated) {
+        snapshotCache.invalidate();
+        ws.broadcastToUser(userId, {
+          type: "provider.auth.changed", sessionId: "", timestamp: new Date().toISOString(), payload: { providerId: id },
+        });
+        controller.abort();
+        return;
+      }
+      timer = setTimeout(() => void check(), 2000);
+      timer.unref?.();
+    };
+    void check();
+  }
+
   /** Start provider login */
   app.post("/api/providers/:id/auth/login", async (request, reply) => {
     const authUser = await requireAuth(request, reply, config.jwtSecret);
@@ -693,6 +732,7 @@ export function registerProviderRoutes(
     if (!result.ok) {
       return reply.status(500).send(result);
     }
+    watchProviderLogin(authUser.id, id);
     return result;
   });
 
@@ -728,6 +768,7 @@ export function registerProviderRoutes(
     if (!provider.logout) {
       return reply.status(501).send({ error: `Provider ${id} does not support logout` });
     }
+    loginChecks.get(loginKey(authUser.id, id))?.abort();
     const result = await provider.logout();
     snapshotCache.invalidate();
     if (!result.ok && result.status === "unsupported") {

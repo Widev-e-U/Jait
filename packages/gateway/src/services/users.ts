@@ -1,6 +1,6 @@
 import { and, eq, sql, asc, gt, or, isNull } from "drizzle-orm";
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import type { JaitBackend } from "@jait/shared/types";
+import type { JaitBackend, RuntimeMode } from "@jait/shared/types";
 import type { JaitDB } from "../db/connection.js";
 import { accountInvitations, messages, sessions, userSettings, users } from "../db/schema.js";
 import { uuidv7 } from "../db/uuidv7.js";
@@ -39,6 +39,7 @@ export interface UserSettingsRecord {
   apiKeys: Record<string, string>;
   disabledTools: string[];
   sttProvider: SttProvider;
+  defaultChatRuntimeMode: RuntimeMode;
   chatStreamingAction: ChatStreamingAction;
   chatProvider: ChatProvider;
   jaitBackend: JaitBackend;
@@ -217,6 +218,7 @@ export class UserService {
         theme: "system",
         apiKeys: {},
         disabledTools: [],
+        defaultChatRuntimeMode: "supervised",
         sttProvider: "whisper",
         chatStreamingAction: "steer",
         chatProvider: "jait",
@@ -235,6 +237,7 @@ export class UserService {
       apiKeys: parseApiKeys(row.apiKeys),
       disabledTools: parseStringArray((row as any).disabledTools ?? null),
       sttProvider: normalizeSttProvider(typeof (row as any).sttProvider === "string" ? (row as any).sttProvider : null),
+      defaultChatRuntimeMode: row.defaultChatRuntimeMode === "full-access" ? "full-access" : "supervised",
       chatStreamingAction: CHAT_STREAMING_ACTION_VALUES.has((row as any).chatStreamingAction)
         ? (row as any).chatStreamingAction
         : "steer",
@@ -257,6 +260,7 @@ export class UserService {
       apiKeys?: Record<string, string>;
       disabledTools?: string[];
       sttProvider?: SttProvider;
+      defaultChatRuntimeMode?: RuntimeMode;
       chatStreamingAction?: ChatStreamingAction;
       chatProvider?: ChatProvider;
       jaitBackend?: JaitBackend;
@@ -298,6 +302,7 @@ export class UserService {
         apiKeys: JSON.stringify(apiKeys),
         disabledTools: JSON.stringify(disabledTools),
         sttProvider,
+        defaultChatRuntimeMode: patch.defaultChatRuntimeMode ?? existing.defaultChatRuntimeMode,
         chatStreamingAction,
         chatProvider,
         jaitBackend,

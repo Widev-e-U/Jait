@@ -22,6 +22,9 @@
 
 const RECONNECT_BASE_DELAY_MS = 500
 const RECONNECT_MAX_DELAY_MS = 30_000
+const STREAM_PARSE_CHUNK_BYTES = 16 * 1024
+const STREAM_PARSE_SLICE_BYTES = 64 * 1024
+const STREAM_PARSE_SLICE_MS = 8
 export const SESSION_EVENT_RECONNECT_MAX_ATTEMPTS = 20
 
 /** Server errors worth retrying; a 4xx that isn't one of these is terminal. */
@@ -231,6 +234,7 @@ export function openSessionEventSubscription(
 
       const decoder = new TextDecoder()
       const feed = createSseFrameParser((frame) => {
+        if (closed || ac.signal.aborted) return
         // Only advance the resume position for frames the server identified.
         // Heartbeats carry no `id:`, so they never move it.
         if (frame.id !== null) lastEventId = frame.id
@@ -251,21 +255,33 @@ export function openSessionEventSubscription(
         onEvent(event)
       })
 
-      while (true) {
+      let sliceBytes = 0
+      let sliceWorkMs = 0
+      while (!closed && !ac.signal.aborted) {
         const { done, value } = await reader.read()
-        if (done) break
-        if (closed || ac.signal.aborted) {
-          void reader.cancel()
-          return
-        }
+        if (done || closed || ac.signal.aborted) break
         // Every byte counts as liveness, including keepalive/heartbeat frames —
         // a parked-but-healthy hidden tab sees these every ~15s.
         lastActivityAt = now()
-        feed(decoder.decode(value, { stream: true }))
-        if (closed) {
-          void reader.cancel()
-          return
+        for (let offset = 0; offset < value.length; offset += STREAM_PARSE_CHUNK_BYTES) {
+          // Buffered reads can resolve in a chain of microtasks, and one read
+          // can contain many events. Give input and paint a turn during replay.
+          if (sliceBytes >= STREAM_PARSE_SLICE_BYTES || sliceWorkMs >= STREAM_PARSE_SLICE_MS) {
+            await new Promise<void>(resolve => setTimeout(resolve, 0))
+            sliceBytes = 0
+            sliceWorkMs = 0
+          }
+          if (closed || ac.signal.aborted) break
+          const chunk = value.subarray(offset, offset + STREAM_PARSE_CHUNK_BYTES)
+          const startedAt = performance.now()
+          feed(decoder.decode(chunk, { stream: true }))
+          sliceBytes += chunk.length
+          sliceWorkMs += performance.now() - startedAt
         }
+      }
+      if (closed || ac.signal.aborted) {
+        await reader.cancel()
+        return
       }
       // `/events` never ends on its own, so a clean end-of-body is a dropped
       // connection (proxy idle timeout, server restart). Reconnect and replay.

@@ -599,6 +599,26 @@ export class PreviewService {
     return this.toPublicSession(session);
   }
 
+  async refreshBrowserUrls(hasSubscriber: (sessionId: string) => boolean): Promise<void> {
+    await Promise.all([...this.sessions.values()].map(async session => {
+      const { sessionId } = session;
+      if (!session.browserId || session.status !== "ready" || session.terminating || !hasSubscriber(sessionId)) return;
+      const surface = this.surfaceRegistry.getSurface(session.browserId);
+      if (!surface || surface.state !== "running") {
+        this.get(sessionId);
+        this.notifyChanged(session);
+        return;
+      }
+      if (surface.type !== "browser") return;
+      const metrics = await (surface as BrowserSurface).getMetrics(AbortSignal.timeout(2500)).catch(() => null);
+      if (!metrics || this.sessions.get(sessionId) !== session || session.status !== "ready" || session.terminating) return;
+      if (metrics.url === session.metrics?.url) return;
+      session.metrics = metrics;
+      session.updatedAt = nowIso();
+      this.notifyChanged(session);
+    }));
+  }
+
   async refreshSessionCapture(sessionId: string): Promise<PreviewSession | null> {
     const session = this.sessions.get(sessionId);
     if (!session) return null;

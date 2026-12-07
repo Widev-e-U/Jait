@@ -969,6 +969,12 @@ export function registerThreadRoutes(
 
   });
 
+  function broadcastProfileChange(userId: string) {
+    ws?.broadcastToUser(userId, {
+      type: "agent.profile.changed", sessionId: "", timestamp: new Date().toISOString(), payload: {},
+    });
+  }
+
   app.put("/api/persona-agents/:id", async (request, reply) => {
     const authUser = await requireAuth(request, reply, config.jwtSecret);
     if (!authUser) return;
@@ -980,7 +986,9 @@ export function registerThreadRoutes(
       return reply.status(400).send({ error: "Invalid agent profile" });
     }
     try {
-      return threadService.savePersonaAgent(authUser.id, parsed.data);
+      const agent = threadService.savePersonaAgent(authUser.id, parsed.data);
+      broadcastProfileChange(authUser.id);
+      return agent;
     } catch (error) {
       if (error instanceof Error && error.message === "Invalid reporting line") {
         return reply.status(400).send({ error: error.message });
@@ -995,6 +1003,7 @@ export function registerThreadRoutes(
     const { id } = request.params as { id: string };
     if (!threadService.getPersonaAgent(id, authUser.id)) return reply.status(404).send({ error: "Agent profile not found" });
     threadService.deletePersonaAgent(id, authUser.id);
+    broadcastProfileChange(authUser.id);
     return { ok: true };
   });
 

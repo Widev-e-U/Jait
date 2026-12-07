@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 
+import { AuthProvider } from '@/hooks/useAuth'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { PromptInput } from './prompt-input'
 
 const baseProps = {
@@ -126,6 +128,33 @@ describe('PromptInput footer selectors', () => {
     // The provider/model selector needs an auth context, so it stays out of
     // this SSR test — the runtime selector alone proves the row renders.
     expect(markup).not.toContain('aria-label="Provider ')
+  })
+
+  it('replaces the provider selector with a disabled spinner while the chat provider is loading', () => {
+    const markup = renderToStaticMarkup(
+      <AuthProvider>
+        <TooltipProvider>
+          <PromptInput
+            {...baseProps}
+            mode="agent"
+            onModeChange={() => {}}
+            provider="jait"
+            providerLoading
+            onProviderChange={() => {}}
+            cliModel="gpt-5"
+            onCliModelChange={() => {}}
+            providerRuntimeMode="full-access"
+            onProviderRuntimeModeChange={() => {}}
+          />
+        </TooltipProvider>
+      </AuthProvider>,
+    )
+
+    expect(markup).toContain('aria-label="Loading provider"')
+    expect(markup).toContain('aria-busy="true"')
+    expect(markup).toContain('animate-spin')
+    expect(markup).not.toContain('aria-label="Provider ')
+    expect(markup).not.toContain('aria-label="Mode:')
   })
 })
 describe('PromptInput messenger composer row', () => {

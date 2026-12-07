@@ -210,6 +210,10 @@ async function getBridgeStatus(definition: BridgeDefinition, force: boolean): Pr
   return promise;
 }
 
+export function hasBridgeStatusProbe(): boolean {
+  return BRIDGES.some(definition => !!process.env[definition.commandEnv]?.trim());
+}
+
 export async function bridgeStatuses(force = false): Promise<BridgeStatus[]> {
   return Promise.all(BRIDGES.map((definition) => getBridgeStatus(definition, force)));
 }

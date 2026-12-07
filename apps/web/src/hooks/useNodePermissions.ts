@@ -4,9 +4,9 @@ import {
   type NodeCapability,
   type NodeWithPermissions,
 } from "@jait/shared";
-import { getWsUrl } from "@/lib/gateway-url";
+import { sendGatewayCommand, subscribeGatewayEvents } from "@/lib/gateway-events";
 
-const WS_URL = getWsUrl();
+let nextRequestId = 0;
 
 export interface NodePermissionsSnapshot {
   nodes: NodeWithPermissions[];
@@ -25,119 +25,94 @@ export interface NodePermissionsApi {
   saveError: string | null;
   /** Send a fresh `nodes.list` request to the gateway. */
   refresh: () => void;
-  /** Send `nodes.update-permissions` for a node. Resolved once the gateway broadcasts the new snapshot. */
+  /** Send `nodes.update-permissions` for a node. Resolved by the gateway after applying the change. */
   updatePermissions: (nodeId: string, grants: Partial<Record<NodeCapability, boolean>>) => void;
   /** Forget a disconnected node and its stored permission grants. */
   forgetNode: (nodeId: string) => void;
 }
 
-/**
- * Self-contained gateway WS client for node permission management. It opens its
- * own WebSocket (authenticated with the app token), requests `nodes.list`, and
- * consumes the `nodes.permissions` snapshots the gateway broadcasts on every
- * change. This keeps the settings tab decoupled from the chat automation WS.
- */
 export function useNodePermissions(token: string | null): NodePermissionsApi {
   const [nodes, setNodes] = useState<NodeWithPermissions[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
+  const pendingSave = useRef<{ id: string; timeout: ReturnType<typeof setTimeout> } | null>(null);
 
   const requestList = useCallback(() => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "nodes.list" }));
-    }
+    sendGatewayCommand(token, { type: "nodes.list" });
+  }, [token]);
+
+  const clearSave = useCallback(() => {
+    if (pendingSave.current) clearTimeout(pendingSave.current.timeout);
+    pendingSave.current = null;
   }, []);
 
   useEffect(() => {
     if (!token) return;
-
-    let mounted = true;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const connect = () => {
-      if (!mounted) return;
-      const ws = new WebSocket(`${WS_URL}?token=${token}`);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        if (wsRef.current === ws) requestList();
-      };
-
-      ws.onmessage = (event) => {
-        let msg: { type?: string; payload?: unknown };
-        try {
-          msg = JSON.parse(event.data) as { type?: string; payload?: unknown };
-        } catch {
-          return;
-        }
-        if (msg.type === "nodes.permissions") {
-          const snapshot = (msg.payload ?? {}) as NodePermissionsSnapshot;
-          if (!mounted) return;
-          setNodes(snapshot.nodes ?? []);
-          setLoading(false);
-          setSaving(false);
-          setError(null);
-        } else if (msg.type === "error") {
-          const payload = (msg.payload ?? {}) as { message?: string; code?: string };
-          const message = payload.message ?? "Gateway returned an error.";
-          if (mounted) {
-            setSaveError(message);
-            setSaving(false);
-          }
-        }
-      };
-
-      ws.onerror = () => {
-        if (!mounted) return;
+    setNodes([]);
+    setLoading(true);
+    setError(null);
+    setSaving(false);
+    setSaveError(null);
+    const unsubscribe = subscribeGatewayEvents([
+      "gateway.connected", "gateway.disconnected", "nodes.permissions", "nodes.permissions.saved", "error",
+    ], ({ type, payload }) => {
+      if (type === "gateway.connected") {
+        requestList();
+      } else if (type === "gateway.disconnected") {
         setError("Failed to reach the gateway for node permissions.");
-      };
-
-      ws.onclose = () => {
-        if (!mounted) return;
-        wsRef.current = null;
-        // Keep trying while mounted (e.g. the gateway restarted).
-        reconnectTimer = setTimeout(connect, 2500);
-      };
-    };
-
-    connect();
-
-    return () => {
-      mounted = false;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      wsRef.current?.close();
-      wsRef.current = null;
-    };
-  }, [token, requestList]);
-
-  const updatePermissions = useCallback(
-    (nodeId: string, grants: Partial<Record<NodeCapability, boolean>>) => {
-      const ws = wsRef.current;
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
-        setSaveError("Gateway connection is not open yet. Try again in a moment.");
-        return;
+        if (pendingSave.current) {
+          clearSave();
+          setSaving(false);
+          setSaveError("The connection closed before the gateway confirmed the change.");
+        }
+      } else if (type === "nodes.permissions") {
+        const snapshot = payload as NodePermissionsSnapshot | undefined;
+        if (!Array.isArray(snapshot?.nodes)) return;
+        setNodes(snapshot.nodes);
+        setLoading(false);
+        setError(null);
+      } else {
+        const reply = payload as { requestId?: string; message?: string } | undefined;
+        if (!pendingSave.current || reply?.requestId !== pendingSave.current.id) return;
+        clearSave();
+        setSaving(false);
+        setSaveError(type === "error" ? reply.message ?? "Gateway returned an error." : null);
       }
-      setSaveError(null);
-      setSaving(true);
-      ws.send(JSON.stringify({ type: "nodes.update-permissions", payload: { nodeId, grants } }));
-    },
-    [],
-  );
+    });
+    requestList();
+    return () => { unsubscribe(); clearSave(); };
+  }, [clearSave, requestList, token]);
 
-  const forgetNode = useCallback((nodeId: string) => {
-    const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) {
+  const save = useCallback((type: "nodes.update-permissions" | "nodes.forget", payload: {
+    nodeId: string;
+    grants?: Partial<Record<NodeCapability, boolean>>;
+  }) => {
+    if (pendingSave.current) return;
+    const id = `node-permissions-${++nextRequestId}`;
+    if (!sendGatewayCommand(token, { type, payload: { ...payload, requestId: id } })) {
       setSaveError("Gateway connection is not open yet. Try again in a moment.");
       return;
     }
     setSaveError(null);
     setSaving(true);
-    ws.send(JSON.stringify({ type: "nodes.forget", payload: { nodeId } }));
-  }, []);
+    const timeout = setTimeout(() => {
+      pendingSave.current = null;
+      setSaving(false);
+      setSaveError("The gateway did not confirm the change. Check the current permissions before retrying.");
+      requestList();
+    }, 10_000);
+    pendingSave.current = { id, timeout };
+  }, [requestList, token]);
+
+  const updatePermissions = useCallback((nodeId: string, grants: Partial<Record<NodeCapability, boolean>>) => {
+    save("nodes.update-permissions", { nodeId, grants });
+  }, [save]);
+
+  const forgetNode = useCallback((nodeId: string) => {
+    save("nodes.forget", { nodeId });
+  }, [save]);
 
   return {
     nodes,

@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "source_sha256": "1ab44ef4505094f3cf241d4464e30a337a7a9dc385a11416640a673659f9d446",
+  "source_sha256": "f367fd56b2ecf98702815339800df0e0766d8360d3847b481c18fb1b59a4ffb8",
   "repair_source_sha256": "f5f227422e0d9e23f05afcced86f15581b6fc8611b021d007540b3f0b5563ea5",
   "repairs": {
     "agent_threads": {
@@ -236,7 +236,7 @@
       "operations": [
         {
           "kind": "sql",
-          "sql": "\n        CREATE TABLE IF NOT EXISTS agent_threads (\n          id TEXT PRIMARY KEY,\n          user_id TEXT,\n          session_id TEXT,\n          title TEXT NOT NULL,\n          provider_id TEXT NOT NULL,\n          model TEXT,\n          runtime_mode TEXT NOT NULL DEFAULT 'full-access',\n          kind TEXT NOT NULL DEFAULT 'delivery',\n          working_directory TEXT,\n          branch TEXT,\n          status TEXT NOT NULL DEFAULT 'idle',\n          provider_session_id TEXT,\n          error TEXT,\n          created_at TEXT NOT NULL,\n          updated_at TEXT NOT NULL,\n          completed_at TEXT\n        )\n      ",
+          "sql": "\n        CREATE TABLE IF NOT EXISTS agent_threads (\n          id TEXT PRIMARY KEY,\n          user_id TEXT,\n          session_id TEXT,\n          title TEXT NOT NULL,\n          provider_id TEXT NOT NULL,\n          model TEXT,\n          runtime_mode TEXT NOT NULL DEFAULT 'supervised',\n          kind TEXT NOT NULL DEFAULT 'delivery',\n          working_directory TEXT,\n          branch TEXT,\n          status TEXT NOT NULL DEFAULT 'idle',\n          provider_session_id TEXT,\n          error TEXT,\n          created_at TEXT NOT NULL,\n          updated_at TEXT NOT NULL,\n          completed_at TEXT\n        )\n      ",
           "ignore_errors": false
         },
         {
@@ -1789,6 +1789,38 @@
         {
           "kind": "sql",
           "sql": "ALTER TABLE meeting_recordings ADD COLUMN auto_save INTEGER NOT NULL DEFAULT 0",
+          "ignore_errors": false
+        }
+      ]
+    },
+    {
+      "id": 86,
+      "name": "messages_session_pagination_indexes",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "DROP INDEX IF EXISTS idx_messages_session",
+          "ignore_errors": false
+        },
+        {
+          "kind": "sql",
+          "sql": "CREATE INDEX idx_messages_session ON messages(session_id, created_at, id)",
+          "ignore_errors": false
+        },
+        {
+          "kind": "sql",
+          "sql": "CREATE INDEX IF NOT EXISTS idx_messages_session_visible\n        ON messages(session_id, created_at, id)\n        WHERE role <> 'tool' AND NOT (role = 'system' AND coalesce(segments, '') = '\"inline-terminal-receipt\"')",
+          "ignore_errors": false
+        }
+      ]
+    },
+    {
+      "id": 87,
+      "name": "default_chat_runtime_mode",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "ALTER TABLE user_settings ADD COLUMN default_chat_runtime_mode TEXT NOT NULL DEFAULT 'supervised'",
           "ignore_errors": false
         }
       ]

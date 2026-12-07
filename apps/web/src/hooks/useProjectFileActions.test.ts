@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('react', () => ({ useCallback: (callback: unknown) => callback }))
-vi.mock('@/components/project', () => ({ projectLanguageForPath: () => 'plaintext' }))
-vi.mock('@/components/project/project-file-preview', () => ({ isProjectBinaryPreview: () => false }))
+vi.mock('@/components/project/lazy-project-panel', () => ({ loadProjectPanel: vi.fn() }))
+vi.mock('@/components/project/project-language', () => ({ projectLanguageForPath: () => 'plaintext' }))
+vi.mock('@/components/project/project-file-types', () => ({ isProjectBinaryPreview: () => false }))
 vi.mock('@/lib/gateway-url', () => ({ getApiUrl: () => '' }))
 vi.mock('@/lib/git-api', () => ({ gitApi: {} }))
 vi.mock('@/lib/html-presentation', () => ({ openHtmlPresentation: vi.fn() }))

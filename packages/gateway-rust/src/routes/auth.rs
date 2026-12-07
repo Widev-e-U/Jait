@@ -249,6 +249,7 @@ fn token_response(user: AuthUser, secret: &str) -> Result<Response, Error> {
 }
 fn settings_response(s: UserSettings) -> Value {
     json!({"theme":s.theme,"api_keys":s.api_keys,"disabled_tools":s.disabled_tools,"stt_provider":s.stt_provider,
+        "default_chat_runtime_mode":s.default_chat_runtime_mode,
         "chat_streaming_action":s.chat_streaming_action,"chat_provider":s.chat_provider,"jait_backend":s.jait_backend,
         "recent_models":s.recent_models,"selected_model":s.selected_model,"reasoning_effort":s.reasoning_effort,
         "project_picker_path":s.project_picker_path,"project_picker_node_id":s.project_picker_node_id,
@@ -320,6 +321,11 @@ fn settings_patch(body: &Value) -> UserSettingsPatch {
             body,
             "stt_provider",
             &["wyoming", "whisper", "gpt", "elevenlabs"],
+        ),
+        default_chat_runtime_mode: enum_patch(
+            body,
+            "default_chat_runtime_mode",
+            &["supervised", "full-access"],
         ),
         chat_streaming_action: enum_patch(
             body,

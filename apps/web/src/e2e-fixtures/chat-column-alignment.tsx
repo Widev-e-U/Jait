@@ -29,7 +29,14 @@ function Harness() {
   const reloadedFixture = new URLSearchParams(window.location.search).has('reloaded')
   const overflowFixture = new URLSearchParams(window.location.search).has('overflow')
   const longHistory = new URLSearchParams(window.location.search).has('long')
-  const messages = [...(longHistory ? LONG_HISTORY : [{ role: 'assistant', content: MESSAGE_TEXT } as const]), LAST_PROMPT]
+  const longMessages = new URLSearchParams(window.location.search).has('longMessages')
+  const assistantText = longMessages
+    ? 'I checked the mobile layout at two widths. The reply wraps inside its own column, and the menu stays beside it even with a long word like antidisestablishmentarianism.'
+    : MESSAGE_TEXT
+  const prompt = longMessages
+    ? { ...LAST_PROMPT, content: 'Could you check how the action menu behaves when my message wraps across several lines on a narrow phone?' }
+    : LAST_PROMPT
+  const messages = [...(longHistory ? LONG_HISTORY : [{ role: 'assistant', content: assistantText } as const]), prompt]
   return <TooltipProvider><ConfirmDialogProvider>
     <div data-testid="fixture-shell" className="flex h-screen w-full flex-col">
       {overflowFixture && <button onClick={() => setWideContent(true)}>Stream wide content</button>}
@@ -46,10 +53,10 @@ function Harness() {
                 role="assistant"
                 isStreaming={overflowFixture}
                 onOpenPath={() => {}}
-                content={reloadedFixture ? '' : wideContent ? wideMarkdown : MESSAGE_TEXT}
-                segments={reloadedFixture ? [{ type: 'text', content: MESSAGE_TEXT }] : overflowFixture ? [{ type: 'text', content: wideContent ? wideMarkdown : MESSAGE_TEXT }] : undefined}
+                content={reloadedFixture ? '' : wideContent ? wideMarkdown : assistantText}
+                segments={reloadedFixture ? [{ type: 'text', content: assistantText }] : overflowFixture ? [{ type: 'text', content: wideContent ? wideMarkdown : MESSAGE_TEXT }] : undefined}
               />}
-          <Message {...LAST_PROMPT} />
+          <Message {...prompt} />
         </Conversation>
       </div>
       <div data-testid="fixture-composer-boundary" className={getChatComposerBoundaryClassName(window.innerWidth < 768)}>

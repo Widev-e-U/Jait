@@ -390,6 +390,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
   )
 
   useEffect(() => {
+    store.setPageActive?.(true)
     const selectFromUrl = () => {
       const params = new URLSearchParams(window.location.search)
       if (params.get('action') === 'mark-read') return
@@ -406,7 +407,10 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
     initialHistoryPrepared.current = true
     selectFromUrl()
     window.addEventListener('popstate', selectFromUrl)
-    return () => window.removeEventListener('popstate', selectFromUrl)
+    return () => {
+      store.setPageActive?.(false)
+      window.removeEventListener('popstate', selectFromUrl)
+    }
   }, [store])
 
   useEffect(() => {

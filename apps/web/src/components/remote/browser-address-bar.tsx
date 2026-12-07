@@ -1,3 +1,4 @@
+import { subscribeGatewayEvents, subscribeGatewayRefresh } from '@/lib/gateway-events'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, RefreshCw, Wrench, MoreVertical, Settings2 } from 'lucide-react'
 import { apiFetch } from '@/lib/api-fetch'
@@ -55,9 +56,15 @@ export function BrowserAddressBar({ sessionId, authToken, currentUrl, sharedWith
 
   useEffect(() => {
     let cancelled = false
-    let timer: ReturnType<typeof setTimeout>
     const controller = new AbortController()
+    let pushedRevision = 0
+    const applyUrl = (url: unknown) => {
+      if (cancelled || typeof url !== 'string') return
+      latestUrl.current = url
+      if (!editing.current) setValue(url)
+    }
     const load = async () => {
+      const revision = pushedRevision
       try {
         const response = await apiFetch(`${getApiUrl()}/api/preview/session/${encodeURIComponent(sessionId)}`, {
           headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
@@ -65,17 +72,18 @@ export function BrowserAddressBar({ sessionId, authToken, currentUrl, sharedWith
         })
         if (response.ok) {
           const { session } = await response.json()
-          const url = session?.metrics?.url
-          if (!cancelled && typeof url === 'string') {
-            latestUrl.current = url
-            if (!editing.current) setValue(url)
-          }
+          if (revision === pushedRevision) applyUrl(session?.metrics?.url)
         }
       } catch { /* Keep the last URL during a temporary disconnect. */ }
-      finally { if (!cancelled) timer = setTimeout(load, 3000) }
     }
-    void load()
-    return () => { cancelled = true; clearTimeout(timer); controller.abort() }
+    const stopReading = subscribeGatewayRefresh([], load)
+    const stopUpdates = subscribeGatewayEvents(['preview.session'], ({ payload }) => {
+      const session = (payload as { session?: { sessionId?: string; metrics?: { url?: string } } } | undefined)?.session
+      if (!session || session.sessionId !== sessionId) return
+      pushedRevision++
+      applyUrl(session.metrics?.url)
+    })
+    return () => { cancelled = true; controller.abort(); stopReading(); stopUpdates() }
   }, [sessionId, authToken])
 
   useEffect(() => {

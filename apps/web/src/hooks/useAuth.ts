@@ -1,7 +1,7 @@
 import { createContext, createElement, useMemo, useState, useEffect, useCallback, useContext, type ReactNode } from 'react'
 import { clearAuthToken, getAuthToken, setAuthToken, initAuthToken, clearAuthCookie } from '@/lib/auth-token'
 import { getApiUrl } from '@/lib/gateway-url'
-import type { JaitBackend } from '@jait/shared'
+import type { JaitBackend, RuntimeMode } from '@jait/shared'
 
 const API_URL = getApiUrl()
 
@@ -23,6 +23,7 @@ interface UserSettings {
   theme: ThemeMode
   api_keys: Record<string, string>
   stt_provider: SttProvider
+  default_chat_runtime_mode: RuntimeMode
   chat_streaming_action: ChatStreamingAction
   chat_provider: ChatProvider
   jait_backend: JaitBackend
@@ -51,6 +52,7 @@ const EMPTY_SETTINGS: UserSettings = {
   theme: 'system',
   api_keys: {},
   stt_provider: 'whisper',
+  default_chat_runtime_mode: 'supervised',
   chat_streaming_action: 'steer',
   chat_provider: 'jait',
   jait_backend: 'openai',
@@ -62,9 +64,12 @@ const EMPTY_SETTINGS: UserSettings = {
   updated_at: new Date(0).toISOString(),
 }
 
-async function fetchSettings(token: string): Promise<UserSettings | null> {
+async function fetchSettings(token: string, signal?: AbortSignal): Promise<UserSettings | null> {
   try {
+    const timeout = AbortSignal.timeout(10_000)
     const response = await fetch(`${API_URL}/api/auth/settings`, {
+      cache: 'no-store',
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       headers: {
         Authorization: `Bearer ${token}`,
       },
@@ -103,7 +108,7 @@ function useAuthState() {
       setState({
         user,
         token,
-        settings: settings ?? EMPTY_SETTINGS,
+        settings,
         isLoading: false,
       })
     } catch {
@@ -130,17 +135,14 @@ function useAuthState() {
     setState({
       user: payload.user,
       token: payload.access_token,
-      settings: EMPTY_SETTINGS,
-      isLoading: false,
+      settings: null,
+      isLoading: true,
     })
 
     const settings = await fetchSettings(payload.access_token)
-    if (settings) {
-      setState((prev) => {
-        if (prev.token !== payload.access_token) return prev
-        return { ...prev, settings }
-      })
-    }
+    setState((prev) => prev.token === payload.access_token
+      ? { ...prev, settings: prev.settings ?? settings, isLoading: false }
+      : prev)
   }, [])
 
   const login = useCallback(async (username: string, password: string) => {
@@ -181,11 +183,11 @@ function useAuthState() {
     setState({ user: null, token: null, settings: null, isLoading: false })
   }, [])
 
-  const refreshSettings = useCallback(async () => {
+  const refreshSettings = useCallback(async (signal?: AbortSignal) => {
     if (!state.token) return null
-    const settings = await fetchSettings(state.token)
-    if (settings) {
-      setState((prev) => ({ ...prev, settings }))
+    const settings = await fetchSettings(state.token, signal)
+    if (settings && !signal?.aborted) {
+      setState((prev) => prev.token === state.token ? { ...prev, settings } : prev)
       return settings
     }
     return null
@@ -195,6 +197,7 @@ function useAuthState() {
     theme?: ThemeMode
     api_keys?: Record<string, string>
     stt_provider?: SttProvider
+    default_chat_runtime_mode?: RuntimeMode
     chat_streaming_action?: ChatStreamingAction
     chat_provider?: ChatProvider
     jait_backend?: JaitBackend
@@ -219,7 +222,7 @@ function useAuthState() {
       throw new Error(error.detail ?? 'Failed to update settings')
     }
     const settings = await response.json() as UserSettings
-    setState((prev) => ({ ...prev, settings }))
+    setState((prev) => prev.token === state.token ? { ...prev, settings } : prev)
     return settings
   }, [state.token])
 
@@ -265,6 +268,7 @@ function useAuthState() {
     user: state.user,
     token: state.token,
     settings: state.settings ?? EMPTY_SETTINGS,
+    settingsLoaded: state.settings !== null,
     isLoading: state.isLoading,
     isAuthenticated: !!state.user,
     login,

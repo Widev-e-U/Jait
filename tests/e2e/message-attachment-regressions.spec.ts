@@ -97,6 +97,7 @@ for (const width of [390, 1280]) {
     const bubbleBox = (await bubble.boundingBox())!
     const controlsBox = (await controls.boundingBox())!
     if (width < 768) {
+      expect(controlsBox.x + controlsBox.width).toBeLessThanOrEqual(bubbleBox.x)
       expect(controlsBox.y).toBeGreaterThanOrEqual(bubbleBox.y)
       expect(controlsBox.y + controlsBox.height).toBeLessThanOrEqual(bubbleBox.y + bubbleBox.height)
     } else {

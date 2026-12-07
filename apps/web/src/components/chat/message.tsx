@@ -158,6 +158,7 @@ interface MessageProps {
     sendTarget?: SendTarget
     onSendTargetChange?: (target: SendTarget) => void
     provider?: ProviderId
+    providerLoading?: boolean
     onProviderChange?: (provider: ProviderId) => void
     responseStyle?: ResponseStyle
     onResponseStyleChange?: (style: ResponseStyle) => void
@@ -697,7 +698,7 @@ function MessageInner({
   // Keep delivery updates out of the bubble layout.
   const showSendStatus = isUser && !!sendState
   const compactMobileActions = isMobile && isUser && !messenger
-  const mobileStatusRow = compactMobileActions && canCopyMessage && messageActionItems.length > 0
+  const hasCompactMobileActions = compactMobileActions && canCopyMessage && messageActionItems.length > 0
   const sendStatus = showSendStatus && shownSendState ? (
     <DeliveryIndicator
       state={shownSendState}
@@ -740,7 +741,7 @@ function MessageInner({
                   <MoreVertical className={cn('absolute right-0 h-4 w-4', compactMobileActions ? 'bottom-0' : 'bottom-[4.67px]')} />
                   {/* Keep the painted gaps while sharing the menu's full touch target. */}
                   {compactMobileActions && sendStatus && (
-                    <span className="absolute bottom-0 right-[13.33px]">{sendStatus}</span>
+                    <span className="absolute bottom-0 right-[13.33px] flex">{sendStatus}</span>
                   )}
                 </button>
               ) : (
@@ -801,7 +802,7 @@ function MessageInner({
               disabled={item.disabled}
               aria-label={item.label}
               tooltip={item.label}
-              className="h-5 w-5 rounded-md p-0 [&_svg]:h-3 [&_svg]:w-3"
+              className={cn('h-5 w-5 rounded-md p-0 [&_svg]:h-3 [&_svg]:w-3', showSendStatus && 'sm:h-5 sm:w-5')}
             >
               {item.icon}
             </MessageAction>
@@ -839,9 +840,12 @@ function MessageInner({
     </TooltipHint>
   ) : null
 
+  const inlineAssistantActions = isMobile && Boolean(assistantActions) && !memoryButton
+    && !segments?.some((segment) => segment.type !== 'text')
+  const assistantActionsLayout = inlineAssistantActions && 'grid grid-cols-[minmax(0,1fr)_auto] items-end'
   const showAssistantToolbar = Boolean(memoryButton || (isMobile && assistantActions))
   const assistantFooter = showAssistantToolbar ? (
-    <div className="not-prose mt-1 min-w-0">
+    <div className={cn('not-prose min-w-0', !inlineAssistantActions && 'mt-1')}>
       <MessageToolbar className="mt-0 gap-2">
         {memoryButton}
         {assistantActions}
@@ -895,7 +899,7 @@ function MessageInner({
   return (
     <ChatOpenPathContext.Provider value={onOpenPath ?? null}>
     <div className="w-full">
-    <AIMessage from={role} className={cn(compact ? 'py-2' : 'py-4')}>
+    <AIMessage from={role} className={cn(compact ? 'py-2' : 'py-4', isMobile && !isUser && !messenger && 'pb-1')}>
       <div className={cn(
         'min-w-0 space-y-2',
         isUser ? 'max-w-[85%]' : 'w-full max-w-full',
@@ -919,7 +923,10 @@ function MessageInner({
 
         {!isUser && segments && segments.length > 0 ? (
           <SubAgentAuthProvider sessionId={sessionId} authToken={authToken}>
-            <div className="relative min-w-0 max-w-full select-text break-words [overflow-wrap:anywhere]">
+            <div className={cn(
+              'relative min-w-0 max-w-full select-text break-words [overflow-wrap:anywhere]',
+              assistantActionsLayout,
+            )}>
               <AssistantBody
                 segments={segments}
                 toolCalls={toolCalls}
@@ -1017,6 +1024,7 @@ function MessageInner({
                           sendTarget={editComposer?.sendTarget}
                           onSendTargetChange={editComposer?.onSendTargetChange}
                           provider={editComposer?.provider}
+                          providerLoading={editComposer?.providerLoading}
                           onProviderChange={editComposer?.onProviderChange}
                           responseStyle={editComposer?.responseStyle}
                           onResponseStyleChange={editComposer?.onResponseStyleChange}
@@ -1071,6 +1079,7 @@ function MessageInner({
                       data-message-from={role}
                       className={cn(
                         'min-w-0 rounded-lg bg-muted p-4 break-words [overflow-wrap:anywhere]',
+                        hasCompactMobileActions && 'pr-9',
                         canEdit && !isEditing && 'cursor-text transition-colors hover:bg-muted/80',
                         'leading-relaxed [font-size:0.9rem]',
                         steered && 'border border-dashed border-primary/40 bg-primary/5',
@@ -1141,8 +1150,8 @@ function MessageInner({
                         {messenger?.attachment}
                       </div>
                       {/* Use the existing padding so delivery updates never resize the bubble. */}
-                      {showSendStatus && !mobileStatusRow && (
-                        <div className="absolute bottom-0 right-2 max-w-[calc(100%-1rem)]">{sendStatus}</div>
+                      {showSendStatus && !hasCompactMobileActions && (
+                        <div className="absolute bottom-0 right-2 flex max-w-[calc(100%-1rem)]">{sendStatus}</div>
                       )}
                     </AIMessageContent>
                     </TooltipHint>
@@ -1152,7 +1161,10 @@ function MessageInner({
                   </div>
                 )
               ) : (
-                <div className="relative min-w-0 max-w-full break-words [overflow-wrap:anywhere]">
+                <div className={cn(
+                  'relative min-w-0 max-w-full break-words [overflow-wrap:anywhere]',
+                  assistantActionsLayout,
+                )}>
                   <AIMessageContent
                     data-message-from="assistant"
                     className="min-w-0 max-w-full break-words [overflow-wrap:anywhere]"

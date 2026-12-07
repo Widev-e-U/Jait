@@ -43,6 +43,10 @@ test('Messenger opens at the bottom and animates only live messages', async ({ p
   await page.goto('/src/e2e-fixtures/messenger-gateway.html?roomId=%21room%3Atest')
   const log = page.getByRole('log', { name: 'Messages' })
   const animations = () => page.locator('html').getAttribute('data-message-animations')
+  const notifyChanged = () => page.evaluate(async () => {
+    const { publishGatewayEvent } = await import('/src/lib/gateway-events.ts')
+    publishGatewayEvent('messenger.changed')
+  })
   await expect(log.getByText('Existing message')).toBeVisible()
   const historyBottom = await log.evaluate(element => {
     const row = element.querySelector('[data-message-id]')!
@@ -53,11 +57,13 @@ test('Messenger opens at the bottom and animates only live messages', async ({ p
 
   const logHeight = await log.evaluate(element => element.clientHeight)
   typing = ['Bob']
+  await notifyChanged()
   await expect(page.getByRole('status').filter({ hasText: 'Bob is typing' })).toBeVisible()
   expect(await log.evaluate(element => element.clientHeight)).toBe(logHeight)
   typing = []
 
   messages.push(message('$incoming', 'Live incoming message', Date.now()))
+  await notifyChanged()
   await expect(log.getByText('Live incoming message')).toBeVisible()
   await expect.poll(animations).toContain('Live incoming message')
 
@@ -69,6 +75,7 @@ test('Messenger opens at the bottom and animates only live messages', async ({ p
 
   await page.emulateMedia({ reducedMotion: 'reduce' })
   messages.push(message('$reduced', 'Reduced motion message', Date.now()))
+  await notifyChanged()
   await expect(log.getByText('Reduced motion message')).toBeVisible()
   expect(await animations()).not.toContain('Reduced motion message')
 })

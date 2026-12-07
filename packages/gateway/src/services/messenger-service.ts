@@ -296,6 +296,7 @@ class Connection {
   private unreadMemo = new Map<string, { signature: string; unread: number }>();
   private history: MessengerHistory | null = null;
   private retryTimer?: ReturnType<typeof setTimeout>;
+  private typingTimer?: ReturnType<typeof setTimeout>;
   private work: Promise<unknown> = Promise.resolve();
   private generation = 0;
   /** The first sync after a start replays history; only later syncs carry genuinely new messages. */
@@ -310,6 +311,7 @@ class Connection {
       write: (name: string, value: string) => void;
     },
     private incoming: () => IncomingMessengerHandler | undefined = () => undefined,
+    private changed: () => void = () => {},
   ) {}
   /** Latest own read receipt or own message; unlike `readPosition` it never assumes a fresh room is read. */
   private ownActivityAt(room: Room): number {
@@ -564,6 +566,8 @@ class Connection {
           ? { lastActiveAgo }
           : {}),
       });
+      const next = this.presence.get(peer.userId);
+      if (cached?.presence !== next?.presence || cached?.lastActiveAgo !== next?.lastActiveAgo) this.changed();
     };
     void Promise.resolve()
       .then(() => client.getPresenceStatusFor(peer.userId))
@@ -801,12 +805,35 @@ class Connection {
       });
   }
   private clearTyping() {
+    clearTimeout(this.typingTimer);
     for (const room of this.rooms.values()) room.typing = undefined;
   }
+  private scheduleTypingExpiry() {
+    clearTimeout(this.typingTimer);
+    let nextExpiry = Infinity;
+    let changed = false;
+    const now = Date.now();
+    for (const room of this.rooms.values()) {
+      if (!room.typing) continue;
+      if (room.typing.expires <= now) {
+        room.typing = undefined;
+        changed = true;
+      } else {
+        nextExpiry = Math.min(nextExpiry, room.typing.expires);
+      }
+    }
+    if (changed) this.changed();
+    if (Number.isFinite(nextExpiry)) {
+      this.typingTimer = setTimeout(() => this.scheduleTypingExpiry(), nextExpiry - now);
+      this.typingTimer.unref?.();
+    }
+  }
   private connectionInterrupted() {
+    if (this.status === 'reconnecting') return;
     this.clearTyping();
     this.status = 'reconnecting';
     this.error = 'Matrix connection interrupted. The gateway is retrying.';
+    this.changed();
   }
   async start(session: MessengerSession) {
     clearTimeout(this.retryTimer);
@@ -815,6 +842,7 @@ class Connection {
     this.session = session;
     this.status = 'connecting';
     this.error = null;
+    this.changed();
     this.presence.clear();
     this.presenceProbes.clear();
     this.direct.clear();
@@ -851,9 +879,12 @@ class Connection {
     };
     client.onSync = async (raw) => {
       if (this.client !== client || generation !== this.generation) return;
-      await this.sync(raw);
+      const changed = await this.sync(raw);
+      if (this.client !== client || generation !== this.generation) return;
+      const wasReady = this.status === 'ready';
       this.status = 'ready';
       this.error = null;
+      if (changed || !wasReady) this.changed();
     };
     try {
       const who = await client.getWhoAmI();
@@ -871,13 +902,17 @@ class Connection {
         void client.setPresenceStatus(this.ownPresence.state).catch(() => {});
         this.startPresenceTimer();
       }
-      this.status = 'syncing';
+      if (this.status === 'connecting') {
+        this.status = 'syncing';
+        this.changed();
+      }
     } catch {
       client.stop();
       if (generation === this.generation) {
         this.clearTyping();
         this.status = 'reconnecting';
         this.error = 'Matrix gateway connection interrupted. Retrying.';
+        this.changed();
         this.retryTimer = setTimeout(() => {
           if (generation === this.generation)
             void this.serialize(() => this.start(session)).catch(() => {});
@@ -919,6 +954,8 @@ class Connection {
     }
   }
   private async sync(raw: any) {
+    let changed = !!raw.presence?.events?.length;
+    let roomsChanged = false;
     this.trackPresence(raw.presence);
     for (const event of raw.account_data?.events ?? []) {
       if (event?.type !== 'm.direct' || !event.content || typeof event.content !== 'object')
@@ -932,10 +969,12 @@ class Connection {
           for (const roomId of rooms)
             if (typeof roomId === 'string') direct.set(roomId, userId);
       this.direct = direct;
+      changed = true;
     }
     for (const [membership, rooms] of Object.entries(raw.rooms ?? {})) {
       for (const [id, data] of Object.entries(rooms as Record<string, any>)) {
         if (membership === 'leave' && !this.rooms.has(id)) continue;
+        roomsChanged = true;
         const room = this.rooms.get(id) ?? {
           summary: {
             id,
@@ -1156,6 +1195,8 @@ class Connection {
       }
     }
     this.baselined = true;
+    if (roomsChanged && this.client?.active) this.scheduleTypingExpiry();
+    return changed || roomsChanged;
   }
   private joiningTeams = new Set<string>();
   private teamsJoinQueue: string[] = [];
@@ -1502,6 +1543,7 @@ class Connection {
     };
   }
   async stop() {
+    this.clearTyping();
     clearInterval(this.presenceTimer);
     clearTimeout(this.retryTimer);
     ++this.generation;
@@ -1519,6 +1561,10 @@ class Connection {
 export class MessengerService {
   private connections = new Map<string, Connection>();
   private incomingHandler?: IncomingMessengerHandler;
+  private changeHandler?: (owner: string) => void;
+  onChange(handler: ((owner: string) => void) | undefined) {
+    this.changeHandler = handler;
+  }
   /** Receives every new message from another person, so alerts do not depend on an open UI. */
   onIncoming(handler: IncomingMessengerHandler | undefined) {
     this.incomingHandler = handler;
@@ -1631,6 +1677,7 @@ export class MessengerService {
           write: (name, value) => this.writeHistory(owner, name, value),
         },
         () => this.incomingHandler,
+        () => this.changeHandler?.(owner),
       );
       this.connections.set(owner, c);
     }
@@ -1670,6 +1717,7 @@ export class MessengerService {
           c.status = 'error';
           c.error =
             'Could not restore the gateway Matrix session. Disconnect and sign in again.';
+          this.changeHandler?.(owner);
         }
       }
     });
@@ -1691,6 +1739,7 @@ export class MessengerService {
     return c.serialize(async () => {
       if (c.session) return; // Multiple clients must not mint independent Matrix devices.
       c.status = 'connecting';
+      this.changeHandler?.(owner);
       let token = input.accessToken;
       let client = new SafeMatrixClient(homeserver, token ?? '');
       let issued = false;
@@ -1748,6 +1797,7 @@ export class MessengerService {
         c.status = 'error';
         c.error =
           'Matrix sign-in failed. Check credentials and homeserver availability.';
+        this.changeHandler?.(owner);
         throw new Error(c.error);
       }
     });
@@ -1765,6 +1815,7 @@ export class MessengerService {
       c.ownPresence = { state: 'online', keep: false };
       c.status = 'disconnected';
       c.error = null;
+      this.changeHandler?.(owner);
       const file = join(c.directory, 'session');
       if (existsSync(file)) unlinkSync(file);
       if (client)
@@ -1796,7 +1847,10 @@ export class MessengerService {
   async restoreKeys(owner: string, key: string) {
     await this.resume(owner);
     const c = this.connection(owner);
-    return c.serialize(() => c.restoreKeys(key));
+    return c.serialize(async () => {
+      await c.restoreKeys(key);
+      this.changeHandler?.(owner);
+    });
   }
   async media(owner: string, url: string, file?: Record<string, any>) {
     await this.resume(owner);
@@ -1877,13 +1931,19 @@ export class MessengerService {
   async setOwnPresence(owner: string, state: 'online' | 'unavailable' | 'offline', keep: boolean) {
     await this.resume(owner);
     const c = this.connection(owner);
-    await c.serialize(() => c.setOwnPresence(state, keep));
+    await c.serialize(async () => {
+      await c.setOwnPresence(state, keep);
+      this.changeHandler?.(owner);
+    });
   }
   async command(owner: string, body: unknown) {
     await this.resume(owner);
-    return this.connection(owner).serialize(() =>
-      this.connection(owner).command(body),
-    );
+    const c = this.connection(owner);
+    return c.serialize(async () => {
+      const result = await c.command(body);
+      this.changeHandler?.(owner);
+      return result;
+    });
   }
   async assistant(
     owner: string,
@@ -1932,12 +1992,11 @@ export class MessengerService {
                 .slice(0, cmd.limit),
             },
           };
-        if (cmd.action === 'send' || cmd.action === 'open')
-          return {
-            ok: true,
-            message: 'Messenger action completed.',
-            data: await c.command(cmd),
-          };
+        if (cmd.action === 'send' || cmd.action === 'open') {
+          const data = await c.command(cmd);
+          this.changeHandler?.(owner);
+          return { ok: true, message: 'Messenger action completed.', data };
+        }
         if (cmd.action === 'attachment') {
           const room = snapshot.rooms.find((r) => r.id === cmd.roomId && r.membership === 'join');
           if (!room) return { ok: false, message: 'Joined room not found.' };

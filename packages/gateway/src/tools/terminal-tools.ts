@@ -21,7 +21,7 @@ import type { TerminalSurface } from "../surfaces/terminal.js";
 import { RemoteTerminalSurface } from "../surfaces/remote-terminal.js";
 import { SandboxManager, type SandboxMountMode } from "../security/sandbox-manager.js";
 import type { WsControlPlane } from "../ws.js";
-import type { TerminalExecutionPayload } from "@jait/shared";
+import { TERMINAL_EXECUTION_HISTORY_LIMIT, type TerminalExecutionPayload } from "@jait/shared";
 import type { SecretInputService } from "../services/secret-input.js";
 import { backgroundCommandMonitor, extractCompletionOutput } from "../services/background-command-monitor.js";
 import { backgroundWaitKey, sessionWaits, terminalWaitKey } from "../services/session-waits.js";
@@ -243,7 +243,6 @@ export interface ManagedTerminalExecution {
   watched: boolean | null;
 }
 
-const MAX_TERMINAL_EXECUTION_HISTORY = 50;
 const MAX_TERMINAL_HISTORY_ENTRIES = 100;
 const managedTerminalExecutions = new Map<string, ManagedTerminalExecution>();
 const managedTerminalExecutionHistory = new Map<string, ManagedTerminalExecution[]>();
@@ -347,7 +346,7 @@ function completeManagedTerminalExecution(
   if (!active.isBackground) return completed;
 
   const history = [...(managedTerminalExecutionHistory.get(terminalId) ?? []), completed]
-    .slice(-MAX_TERMINAL_EXECUTION_HISTORY);
+    .slice(-TERMINAL_EXECUTION_HISTORY_LIMIT);
   managedTerminalExecutionHistory.delete(terminalId);
   managedTerminalExecutionHistory.set(terminalId, history);
   while (managedTerminalExecutionHistory.size > MAX_TERMINAL_HISTORY_ENTRIES) {
@@ -817,9 +816,9 @@ async function ensureSessionTerminal(
         projectRoot: context.projectRoot,
         nodeId: remoteNodeId,
       });
+      await remoteSurface.waitForPrompt();
       registry.onSurfaceStarted?.(preferredId, remoteSurface);
       sessionTerminalMap.set(terminalKey, preferredId);
-      await remoteSurface.waitForPrompt();
       return { surface: remoteSurface, terminalId: preferredId, isNew: false };
     } catch (error) {
       registry.unregister(preferredId);
