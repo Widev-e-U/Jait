@@ -2541,6 +2541,10 @@ fn event_sink(
                 if flags.closed.load(Ordering::Acquire) || cancellation.is_cancelled() {
                     return Err("Chat stream cancelled".into());
                 }
+                // ACP decisions are manager-thread activity, outside the chat stream.
+                if event["type"] == "tool.approval-response" {
+                    return store.record_thread_approval_response(event).await;
+                }
                 let client_frame = provider_tool_frame(&event);
                 let data = format!("data: {}\n\n", client_frame.as_ref().unwrap_or(&event));
                 if data.len() > limits.event_bytes

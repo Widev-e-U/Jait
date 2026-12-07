@@ -261,9 +261,22 @@ impl TurnProvider for AcpModel {
                         owner.cancel();
                     }
                     Some((request_id, approved)) = waiting.next() => {
-                        let _ = owner
-                            .resolve_approval(self.session_id.clone(), request_id, approved)
-                            .await;
+                        let request_id: String = request_id;
+                        if let Ok(true) = owner
+                            .resolve_approval(self.session_id.clone(), request_id.clone(), approved)
+                            .await
+                        {
+                            tokio::select! {
+                                biased;
+                                _ = cancellation.wait_cancelled() => continue,
+                                result = sink(json!({
+                                    "type": "tool.approval-response",
+                                    "sessionId": self.session_id,
+                                    "requestId": request_id,
+                                    "approved": approved,
+                                })) => result.map_err(failure)?,
+                            }
+                        }
                     }
                     event = owned.recv() => {
                         let Some(event) = event else { break };

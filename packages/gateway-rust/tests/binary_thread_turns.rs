@@ -3145,6 +3145,10 @@ while IFS= read -r line; do
             continue ;;
         esac
         prompt_id=$id
+        case "$line" in
+          *'hold after permission'*) hold_prompt=yes ;;
+          *) hold_prompt=no ;;
+        esac
         printf '%s\n' '{"jsonrpc":"2.0","id":"permission","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{"toolCallId":"inspect-1","title":"Inspect fixture","rawInput":{"fixture":"sample"}},"options":[{"optionId":"yes","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}'
         continue
       fi
@@ -3170,7 +3174,9 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
     *'"id":"permission"'*'"optionId":"yes"'*)
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ACP approved."}}}}'
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$prompt_id" ;;
+      if [ "$hold_prompt" != yes ]; then
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$prompt_id"
+      fi ;;
   esac
 done
 "#;
@@ -3493,7 +3499,7 @@ async fn assert_acp_agents_exited(directory: &std::path::Path) {
 
 #[tokio::test]
 async fn acp_thread_saves_approval_before_consent_and_fences_stopped_requests() {
-    for approve in [true, false] {
+    for (approve, hold_prompt) in [(true, true), (true, false), (false, false)] {
         let gateway = Gateway::start_with(&[(
             "JAIT_ACP_PROVIDERS",
             fake_acp_providers("approval").to_string(),
@@ -3521,7 +3527,7 @@ async fn acp_thread_saves_approval_before_consent_and_fences_stopped_requests() 
             base,
             &owner,
             &format!("/api/threads/{id}/start"),
-            json!({"message":"inspect fixture"}),
+            json!({"message": if hold_prompt { "hold after permission" } else { "inspect fixture" }}),
         )
         .await;
         assert_eq!(status, 200, "{body}");
@@ -3585,6 +3591,11 @@ async fn acp_thread_saves_approval_before_consent_and_fences_stopped_requests() 
                 .await
                 .contains("ACP approved.")
         );
+        let runtime_url = format!("{base}/api/threads/{id}/runtime");
+        let (status, runtime) = send_json(client.get(&runtime_url).bearer_auth(&owner)).await;
+        assert_eq!(status, 200);
+        assert_eq!(runtime["state"], "waiting", "{runtime}");
+
         let consent_id = request["id"].as_str().unwrap();
         let approve_path = format!("/api/consent/{consent_id}/approve");
         let (status, body) = post_json(&client, base, &stranger, &approve_path, json!({})).await;
@@ -3597,6 +3608,56 @@ async fn acp_thread_saves_approval_before_consent_and_fences_stopped_requests() 
         if approve {
             let (status, body) = post_json(&client, base, &owner, &approve_path, json!({})).await;
             assert_eq!(status, 200, "{body}");
+            if hold_prompt {
+                let deadline = tokio::time::Instant::now() + WAIT;
+                loop {
+                    let (status, runtime) =
+                        send_json(client.get(&runtime_url).bearer_auth(&owner)).await;
+                    assert_eq!(status, 200);
+                    if runtime["state"] == "running" {
+                        break;
+                    }
+                    assert!(tokio::time::Instant::now() < deadline, "{runtime}");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                let response = ws.until("thread.activity", WAIT).await.unwrap();
+                assert_eq!(response["payload"]["threadId"], id);
+                let activity = &response["payload"]["activity"];
+                assert_eq!(activity["kind"], "tool.approval-response");
+                assert_eq!(activity["summary"], "Tool approved");
+                assert_eq!(
+                    activity["payload"],
+                    json!({"requestId":request["actionId"],"approved":true})
+                );
+                assert!(
+                    stranger_socket
+                        .until("thread.activity", Duration::from_millis(250))
+                        .await
+                        .is_none()
+                );
+                let (status, saved) = send_json(
+                    client
+                        .get(format!("{base}/api/threads/{id}/activities"))
+                        .bearer_auth(&owner),
+                )
+                .await;
+                assert_eq!(status, 200, "{saved}");
+                assert!(saved["activities"].as_array().unwrap().contains(activity));
+                let (status, body) = post_json(
+                    &client,
+                    base,
+                    &owner,
+                    &format!("/api/threads/{id}/stop"),
+                    json!({}),
+                )
+                .await;
+                assert_eq!(status, 200, "{body}");
+                wait_for_status(&client, base, &owner, id, "interrupted").await;
+                assert!(acp_requests(&gateway.directory).iter().any(|event| {
+                    event["id"] == "permission" && event["result"]["outcome"]["optionId"] == "yes"
+                }));
+                continue;
+            }
             wait_for_status(&client, base, &owner, id, "completed").await;
             assert!(
                 session_messages(&client, base, &owner, &session)

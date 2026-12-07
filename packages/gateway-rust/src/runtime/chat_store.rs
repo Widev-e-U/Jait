@@ -375,6 +375,51 @@ impl SqliteTurnStore {
         }).await.map_err(|_| "Stream capacity could not be admitted".into())
     }
 
+    pub(crate) async fn record_thread_approval_response(&self, event: Value) -> Result<(), String> {
+        let Some(thread) = self.thread_activity.clone() else {
+            return Ok(());
+        };
+        let owner = self.owner.clone();
+        let session = self.session.clone();
+        self.with_database(move |db| {
+            let tx = db.unchecked_transaction()?;
+            require_owner(&tx, &owner, &session)?;
+            thread.require_running(&tx, &owner, &session)?;
+            if event["sessionId"].as_str() != Some(&session) {
+                return Err("Provider decision does not match the thread session".into());
+            }
+            let request_id = event["requestId"]
+                .as_str()
+                .ok_or("Missing approval request ID")?;
+            let approved = event["approved"]
+                .as_bool()
+                .ok_or("Missing approval decision")?;
+            let summary = if approved {
+                "Tool approved"
+            } else {
+                "Tool denied"
+            };
+            let activity = append_committed_activity(
+                &tx,
+                &thread.id,
+                "tool.approval-response",
+                summary,
+                &json!({"requestId": request_id, "approved": approved}),
+            )?;
+            tx.commit()?;
+            if let Some(publish) = thread.events {
+                publish(
+                    &owner,
+                    "thread.activity",
+                    json!({"threadId": thread.id, "activity": activity}),
+                );
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| "Thread approval response could not be persisted".into())
+    }
+
     /// Append an ordinary client frame while retaining one terminal frame slot.
     pub(crate) async fn append_stream_event(&self, event: Value) -> Result<(), String> {
         self.append_stream_frame(event, false).await

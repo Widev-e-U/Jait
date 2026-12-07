@@ -2577,10 +2577,15 @@ projection checks that the session belongs to the thread owner before reading
 its queue. `persona_profile_runtime_aggregates_owned_threads_through_the_binary`
 covers association, state precedence and owner isolation. The composed
 `thread_turn_waits_for_consent_and_completes_through_the_binary` test checks a
-real consent wait and completion. An ACP permission decision can leave a
-continuing thread in `waiting` until a matching tool result arrives. The native
-ACP owner resolves the provider request but does not yet append the reference
-`tool.approval-response` activity.
+real consent wait and completion. The Rust ACP chat runner uses the owner-scoped
+`/api/consent` path, which the web approval queue uses in
+`apps/web/src/components/consent/action-card.tsx`. The TypeScript
+`/api/threads/:id/approve` route calls its provider adapter directly. After the
+Rust ACP owner delivers a decision, the runner persists the same
+`tool.approval-response` activity with the provider request ID. The composed
+`acp_thread_saves_approval_before_consent_and_fences_stopped_requests` test
+checks the transition back to `running` during the same prompt, owner-only
+activity delivery, and rejection of a late decision after stopping the thread.
 
 Persona-attributed direct chat remains an open parity gap. The TypeScript
 `getPersonaChatRuntime` counts active streams belonging to the caller and
