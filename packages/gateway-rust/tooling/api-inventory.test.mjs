@@ -21,11 +21,7 @@ test('inventory does not turn path references into tested parity claims', () => 
   assert.equal(summary.nativeTestedDenominator, inventory.http.length + inventory.ws.length + inventory.services.length);
   assert.equal(summary.nativeTestedPct, +(100 * summary.nativeTested / summary.nativeTestedDenominator).toFixed(2));
   assert.ok([...inventory.http, ...inventory.ws, ...inventory.services].every((entry) => Array.isArray(entry.binaryTests)));
-  const remaining = inventory.http.filter((route) => route.status !== 'native-tested');
-  assert.deepEqual(remaining.map(({ method, path, status }) => `${status} ${method} ${path}`).sort(), [
-    'native-untested POST /api/jait-todos/{}/start',
-    'native-untested POST /api/jait-todos/{}/work',
-  ]);
+  assert.deepEqual(inventory.http.filter((route) => route.status !== 'native-tested'), []);
   assert.equal(inventory.http.find((route) => route.method === 'POST' && route.path === '/api/jobs/:id/review')?.status, 'native-tested');
   const personaChat = inventory.http.find((route) => route.method === 'POST' && route.path === '/api/persona-agents/:id/chat');
   assert.equal(personaChat?.status, 'native-tested');

@@ -2,6 +2,26 @@
   "version": 1,
   "http": [
     {
+      "method": "POST",
+      "path": "/api/jait-todos/{}/work",
+      "tests": [
+        {
+          "file": "tests/binary_repo_proposals_routes.rs",
+          "name": "repository_todos_and_proposal_aliases_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/jait-todos/{}/start",
+      "tests": [
+        {
+          "file": "tests/binary_repo_proposals_routes.rs",
+          "name": "repository_todos_and_proposal_aliases_are_owner_scoped"
+        }
+      ]
+    },
+    {
       "method": "GET",
       "path": "/api/projects/{}/skill-proposals",
       "tests": [

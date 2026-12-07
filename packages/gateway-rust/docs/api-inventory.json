@@ -1,12 +1,11 @@
 {
   "summary": {
     "httpTotal": 476,
-    "native-tested": 474,
-    "native-untested": 2,
+    "native-tested": 476,
     "nativeRouteReferencePct": 100,
-    "nativeTested": 666,
+    "nativeTested": 668,
     "nativeTestedDenominator": 669,
-    "nativeTestedPct": 99.55,
+    "nativeTestedPct": 99.85,
     "wsTotal": 157,
     "wsUpgrades": 6,
     "wsInbound": 46,
@@ -21,8 +20,8 @@
     "backgroundServices": 36,
     "backgroundServicesMissing": 1,
     "httpRustStatus": {
-      "native-tested": 474,
-      "native-untested": 2,
+      "native-tested": 476,
+      "native-untested": 0,
       "missing": 0
     },
     "wsRustStatus": {
@@ -8396,11 +8395,16 @@
       "clientFiles": [
         "apps/web/src/lib/agents-api.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/chat.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_repo_proposals_routes.rs",
+          "name": "repository_todos_and_proposal_aliases_are_owner_scoped"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -8410,11 +8414,16 @@
       "clientFiles": [
         "apps/web/src/lib/agents-api.ts"
       ],
-      "status": "native-untested",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/repo_proposals.rs",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "binaryTests": [
+        {
+          "file": "tests/binary_repo_proposals_routes.rs",
+          "name": "repository_todos_and_proposal_aliases_are_owner_scoped"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",

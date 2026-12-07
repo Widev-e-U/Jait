@@ -16,8 +16,9 @@ then verifies that only the owner can apply the change.
 
 The web Todo page exposes assignment and start controls only when the repository
 Todo response advertises `workActionsAvailable`. TypeScript returns only `todos`.
-Rust advertises the capability and mounts the `/work` and `/start` paths. Those
-paths still need composed-binary verification.
+Rust advertises the capability and mounts the `/work` and `/start` paths. The
+binary test checks authentication, ownership, assignment, stale revisions,
+local worktree startup, and the persisted thread link returned on retry.
 
 ## Stored security workbench results — 2026-12-03
 
