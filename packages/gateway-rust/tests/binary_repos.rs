@@ -180,7 +180,7 @@ async fn repository_crud_and_strategy_are_owned_through_the_binary() {
         (M::POST, "/1/comments", 400),
         (M::POST, "/1/reviews", 400),
         (M::POST, "/1/merge", 502),
-        (M::POST, "/1/resolve-conflicts", 503),
+        (M::POST, "/1/resolve-conflicts", 502),
     ] {
         let path = format!("/api/repos/{id}/pull-requests{suffix}");
         for (token, expected) in [("", 401), (&other, 404), (&owner, owned_status)] {
@@ -528,15 +528,52 @@ esac
         .await
         .unwrap();
     assert_eq!(diff, json!({"patch":"stub patch", "truncated":false}));
-    // Conflict resolution has no native write backend yet and fails closed with 503.
-    let unresolved = client
+    // Conflict resolution is now native and requires its own write consent (read approval never grants it).
+    let resolve_req = client
         .post(format!("{endpoint}/7/resolve-conflicts"))
+        .bearer_auth(token)
+        .json(&json!({}));
+    let pending_resolve = tokio::spawn(async move { resolve_req.send().await.unwrap() });
+    let resolve_consent_id = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let queue = client
+                .get(format!("{}/api/consent/pending", gateway.base))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            if let Some(entry) = queue["requests"].as_array().unwrap().first() {
+                assert_ne!(entry["toolName"], "git.forge-pr-read");
+                break entry["id"].as_str().unwrap().to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("resolve-conflicts must wait for its own consent");
+    client
+        .post(format!(
+            "{}/api/consent/{resolve_consent_id}/reject",
+            gateway.base
+        ))
         .bearer_auth(token)
         .json(&json!({}))
         .send()
         .await
+        .unwrap()
+        .error_for_status()
         .unwrap();
-    assert_eq!(unresolved.status(), 503);
+    let unresolved = pending_resolve.await.unwrap();
+    assert!(
+        unresolved.status().as_u16() >= 400,
+        "rejected resolve-conflicts should fail: {}",
+        unresolved.status()
+    );
     // Pull-request writes require a separate consent decision (read approval never grants writes).
     let comment_req = client
         .post(format!("{endpoint}/7/comments"))

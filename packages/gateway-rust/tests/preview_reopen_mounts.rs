@@ -139,7 +139,10 @@ async fn reopen_is_auth_gated_validated_owner_scoped_and_fails_closed_without_ba
         post(Some(&other), good.clone()).await.unwrap().status(),
         404
     );
-    assert_eq!(post(Some(&token), good).await.unwrap().status(), 503);
+    // Native preview backend is mounted; reopening an unstarted/unreachable local preview
+    // fails validation with 400 (instead of the legacy fail-closed 503 stub).
+    let reopened = post(Some(&token), good).await.unwrap();
+    assert_eq!(reopened.status(), 400);
 
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), task)
