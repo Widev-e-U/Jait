@@ -1,22 +1,28 @@
 //! One explicit consent decision authorizes one local preview launch.
 use super::blocking::BlockingLane;
 use crate::{
-    db::identifiers::uuidv7,
+    db::{
+        identifiers::uuidv7,
+        worker::{DatabaseWorker, OperationError},
+    },
     execution::process_runner::ProcessRequest,
     integrations::skills::filesystem::Directory,
     routes::auth::AuthState,
     security::{
         consent_manager::{ConsentManager, ConsentRequestPolicy, DecisionVia, RequestConsent},
         contracts::Risk,
+        sandbox_manager::PreviewBrowserAuthority,
         tool_permissions::{ConsentLevel, PolicySource},
     },
     services::{
         preview_process::{ApprovedPreviewLaunch, LaunchAuthority, PreviewLaunch},
         preview_runner::ProjectSnapshot,
         projects::ProjectService,
-        sessions::SessionService,
+        sessions::{SessionRecord, SessionService},
     },
+    tools::core_io::HostError,
 };
+use futures_util::future::BoxFuture;
 use serde_json::json;
 use std::{
     collections::HashSet,
@@ -32,8 +38,70 @@ use std::{
 use url::Host;
 
 const PROMPT_TIMEOUT_MS: f64 = 25_000.0;
+const SESSION_LOOKUP_TIMEOUT: Duration = Duration::from_secs(1);
 const LIFETIME: Duration = Duration::from_secs(30 * 60);
 const MAX_COMMAND_BYTES: usize = 4096;
+
+/// Rechecks the local chat bound to a managed browser. The caller supplies the
+/// authenticated owner and chat from an admitted launch and retains responsibility
+/// for the preview generation, origin, local Docker host and launch consent.
+pub struct LocalPreviewSessionAuthority {
+    database: DatabaseWorker,
+    owner: String,
+    session_id: String,
+}
+
+impl LocalPreviewSessionAuthority {
+    pub fn new(database: DatabaseWorker, owner: String, session_id: String) -> Self {
+        Self {
+            database,
+            owner,
+            session_id,
+        }
+    }
+}
+
+impl PreviewBrowserAuthority for LocalPreviewSessionAuthority {
+    fn authorize_start(&self) -> BoxFuture<'_, Result<(), HostError>> {
+        let owner = self.owner.clone();
+        let session_id = self.session_id.clone();
+        Box::pin(async move {
+            let check = self
+                .database
+                .run(move |db| require_local_session(db, &owner, &session_id).map(|_| ()));
+            match tokio::time::timeout(SESSION_LOOKUP_TIMEOUT, check).await {
+                Ok(Ok(())) => Ok(()),
+                _ => Err(HostError::Error(
+                    "Preview chat is no longer authorized".into(),
+                )),
+            }
+        })
+    }
+}
+
+fn require_local_session(
+    db: &rusqlite::Connection,
+    owner: &str,
+    session_id: &str,
+) -> Result<SessionRecord, OperationError> {
+    if owner.trim().is_empty() || session_id.trim().is_empty() {
+        return Err(scope_denied().into());
+    }
+    let session = SessionService::new(db)
+        .get(session_id, Some(owner))?
+        .filter(|session| session.status.as_deref() == Some("active"))
+        .ok_or_else(scope_denied)?;
+    if let Some(metadata) = &session.metadata {
+        let metadata: serde_json::Value = serde_json::from_str(metadata)?;
+        if metadata
+            .pointer("/chat/nodeId")
+            .is_some_and(|node| !node.is_null() && node.as_str() != Some("gateway"))
+        {
+            return Err(scope_denied().into());
+        }
+    }
+    Ok(session)
+}
 
 /// Resolves only active, owned gateway projects. No working-directory fallback.
 #[derive(Clone)]
@@ -75,25 +143,10 @@ impl LocalPreviewScope {
         requested: Option<PathBuf>,
         operation: impl FnOnce(PathBuf, PathBuf) -> io::Result<T> + Send + 'static,
     ) -> io::Result<T> {
-        if owner.trim().is_empty() || session_id.trim().is_empty() {
-            return Err(scope_denied());
-        }
         let (project_root, session_path) = self
             .auth
             .with_database(move |db| {
-                let session = SessionService::new(db)
-                    .get(&session_id, Some(&owner))?
-                    .filter(|session| session.status.as_deref() == Some("active"))
-                    .ok_or_else(scope_denied)?;
-                if let Some(metadata) = &session.metadata {
-                    let metadata: serde_json::Value = serde_json::from_str(metadata)?;
-                    if metadata
-                        .pointer("/chat/nodeId")
-                        .is_some_and(|node| !node.is_null() && node.as_str() != Some("gateway"))
-                    {
-                        return Err(scope_denied().into());
-                    }
-                }
+                let session = require_local_session(db, &owner, &session_id)?;
                 let project_id = session.project_id.ok_or_else(scope_denied)?;
                 let project = ProjectService::new(db)
                     .get(&project_id, Some(&owner))?
@@ -603,6 +656,65 @@ mod tests {
         .unwrap();
         assert!(scope.resolve("owner".into(), session, None).await.is_err());
         auth.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn preview_browser_authority_reads_the_current_local_chat() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO users(id,username,password_hash,created_at,updated_at) VALUES
+                ('owner','owner','fixture','now','now'),('other','other','fixture','now','now');
+             INSERT INTO sessions(id,user_id,created_at,last_active_at,status)
+                VALUES ('chat','owner','now','now','active');",
+        )
+        .unwrap();
+        let database = DatabaseWorker::new(db, std::num::NonZeroU16::new(4).unwrap()).unwrap();
+        let authority =
+            LocalPreviewSessionAuthority::new(database.clone(), "owner".into(), "chat".into());
+        assert!(authority.authorize_start().await.is_ok());
+        for (owner, chat) in [("other", "chat"), ("", "chat"), ("owner", "missing")] {
+            let unauthorized =
+                LocalPreviewSessionAuthority::new(database.clone(), owner.into(), chat.into());
+            assert!(unauthorized.authorize_start().await.is_err());
+        }
+
+        for (metadata, authorized) in [
+            (r#"{"chat":{"nodeId":"paired-node"}}"#, false),
+            (r#"{"chat":{"nodeId":true}}"#, false),
+            ("invalid JSON", false),
+            (r#"{"chat":{"nodeId":null}}"#, true),
+            (r#"{"chat":{"nodeId":"gateway"}}"#, true),
+        ] {
+            database
+                .run(move |db| {
+                    db.execute(
+                        "UPDATE sessions SET metadata=?1 WHERE id='chat'",
+                        [metadata],
+                    )?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            assert_eq!(authority.authorize_start().await.is_ok(), authorized);
+        }
+
+        for change in [
+            "UPDATE sessions SET status='archived' WHERE id='chat'",
+            "UPDATE sessions SET status='active',user_id='other' WHERE id='chat'",
+            "DELETE FROM sessions WHERE id='chat'",
+        ] {
+            database
+                .run(move |db| {
+                    db.execute_batch(change)?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            assert!(authority.authorize_start().await.is_err());
+        }
+        database.shutdown().await.unwrap();
+        assert!(authority.authorize_start().await.is_err());
     }
 
     #[test]

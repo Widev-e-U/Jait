@@ -132,6 +132,15 @@ still requires a current ready preview generation and live chat authority.
 [Sampler and teardown](../packages/gateway-rust/src/security/sandbox_manager_preview.rs) ·
 [Lease fixture](../packages/gateway-rust/src/security/sandbox_manager_browser_tests.rs).
 
+The Rust browser lease can ask the shared database worker to recheck its bound
+owner and active local chat with a bounded lookup. The check shares the
+session and node rules used for local preview process launch. It rejects
+paired-node selection and denies reads after archival, reassignment, deletion,
+or database shutdown. The browser authority still needs to be bound to the
+managed generation and lease in the live gateway mount.
+[Local preview authority](../packages/gateway-rust/src/runtime/preview_authority.rs) ·
+[Reference route ownership](../packages/gateway/src/routes/preview.ts).
+
 Managed preview navigation in the reference checks the initial local or private
 host. Navigation in agent-owned previews uses the existing surface and its
 normal URL bar behavior. The reference container launcher enables network
