@@ -118,20 +118,27 @@ frozen candidate from the four passing composed tests and scoped strict Clippy
 
 The TypeScript browser surface collects console messages, page errors, request
 failures and HTTP responses. The project panel reads those events from
-`browserEvents` on the preview session. The Rust managed lease captures HTTP
-responses and request failures from the attached page and retains the most
-recent 200 events. Session reads, inspection, and the owner WebSocket use the
-same retained events. Console messages and page errors remain open.
+`browserEvents` on the preview session. The Rust managed lease captures all
+four event types from the attached page and retains the most recent 200 events.
+Session reads, inspection, and the owner WebSocket use the same retained events.
+The console pauses on a burst and emits a notice when capture resumes.
 
 The Rust preview has a single approved origin and rejects cross-origin
 navigation. Its event capture follows that boundary and omits request metadata
 for other origins, credential-bearing URLs, and other Chromium attachments.
-The current lease and secret-safe checks apply before retention and publication.
+Console and page errors require a live default execution context with the
+approved origin. Capture begins after `Runtime.enable` replies so startup replay
+cannot expose console history. Text and context counts are bounded. The current
+lease and secret-safe checks apply before retention and publication.
 The HTTP-only preview has no Chromium attachment and returns an empty event
 list. The composed managed preview fixture covers owner delivery, a foreign
 attachment, a foreign origin, and secret-safe suppression
 (`01a25670-fae8-79bd-b778-207e6193b385`). A focused check of the collector
 covers redirects, buffer eviction and revocation (`01a25672-2f09-7575-8d67-1136d6a78a5a`).
+The three composed preview tests verify the subsequent console and page-error
+capture (`01a25678-0d5c-7333-80bc-15f278a6ac26`). A focused check also covers
+startup replay, execution context destruction, and console flood pause and
+resume (`01a25678-a0a5-787a-9a14-9249c0738c58`).
 [TypeScript event producer](../packages/gateway/src/surfaces/playwright-node-bridge.cjs#L410) ·
 [TypeScript preview session](../packages/gateway/src/services/preview.ts#L623) ·
 [Project panel event filters](../apps/web/src/components/project/project-panel.tsx#L1630).

@@ -137,7 +137,7 @@ elif command == 'start':
             assert attached and session == 'preview-session' and params == {'enabled': True}
             lifecycle = True
             result = {}
-        elif method == 'Network.enable':
+        elif method in ('Network.enable', 'Runtime.enable'):
             assert attached and session == 'preview-session'
             result = {}
         elif method == 'Page.navigate':
@@ -168,6 +168,30 @@ elif command == 'start':
                 network('responseReceived', 'cross', response={'url': foreign_url, 'status': 499})
                 network('requestWillBeSent', 'foreign', 'other-session', request={'url': current_url, 'method': 'GET'})
                 network('responseReceived', 'foreign', 'other-session', response={'url': current_url, 'status': 499})
+                def runtime(method, **params):
+                    send_cdp({'method': 'Runtime.' + method, 'sessionId': session, 'params': params})
+
+                origin = target.scheme + '://' + target.netloc
+                runtime('executionContextCreated', context={
+                    'id': 42, 'origin': origin, 'auxData': {'isDefault': True},
+                })
+                runtime('consoleAPICalled', executionContextId=42, type='warning', args=[
+                    {'type': 'string', 'value': 'preview warning'}, {'type': 'number', 'value': 42},
+                ])
+                runtime('exceptionThrown', exceptionDetails={
+                    'executionContextId': 42, 'text': 'Uncaught',
+                    'exception': {'description': 'TypeError: fixture failed\n    at main (script.js:1)'},
+                })
+                runtime('executionContextDestroyed', executionContextId=42)
+                runtime('consoleAPICalled', executionContextId=42, type='error', args=[{'value': 'closed'}])
+                runtime('executionContextCreated', context={
+                    'id': 43, 'origin': 'https://fixture.invalid', 'auxData': {'isDefault': True},
+                })
+                runtime('consoleAPICalled', executionContextId=43, type='error', args=[{'value': 'foreign'}])
+                runtime('executionContextCreated', context={
+                    'id': 44, 'origin': origin, 'auxData': {'isDefault': False},
+                })
+                runtime('consoleAPICalled', executionContextId=44, type='error', args=[{'value': 'isolated'}])
                 result = {'frameId': 'main-frame', 'loaderId': 'startup-loader'}
                 event = {'method': 'Page.lifecycleEvent', 'sessionId': session, 'params': {
                     'frameId': 'main-frame', 'loaderId': 'startup-loader', 'name': 'DOMContentLoaded',

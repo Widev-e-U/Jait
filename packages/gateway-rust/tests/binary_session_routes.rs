@@ -1082,7 +1082,7 @@ server.listen(port, "127.0.0.1", () => {
     let mut viewer_socket = None;
     if managed {
         let events = started["session"]["browserEvents"].as_array().unwrap();
-        assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(events.len(), 4, "{events:?}");
         assert_eq!(events[0]["id"], 1);
         assert_eq!(events[0]["type"], "response");
         assert_eq!(events[0]["level"], "info");
@@ -1102,6 +1102,14 @@ server.listen(port, "127.0.0.1", () => {
             events[1]["url"],
             format!("http://127.0.0.1:{free_port}/missing")
         );
+        assert_eq!(events[2]["id"], 3);
+        assert_eq!(events[2]["type"], "console");
+        assert_eq!(events[2]["level"], "warning");
+        assert_eq!(events[2]["text"], "preview warning 42");
+        assert_eq!(events[3]["id"], 4);
+        assert_eq!(events[3]["type"], "pageerror");
+        assert_eq!(events[3]["level"], "error");
+        assert_eq!(events[3]["text"], "fixture failed");
         let metrics = &started["session"]["metrics"];
         assert_eq!(metrics["url"], startup_url);
         assert_eq!(metrics["title"], "Startup page");

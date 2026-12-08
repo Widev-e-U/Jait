@@ -30,7 +30,7 @@ use tokio::{
     io::{self, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream},
     process::{Child, ChildStdin, ChildStdout, Command},
     sync::{Semaphore, oneshot, watch},
-    time::timeout,
+    time::{Instant, timeout},
 };
 
 const MAX_BUFFER: usize = 256 * 1024;
@@ -394,6 +394,8 @@ struct CdpPageAttachment {
 
 const MAX_BROWSER_EVENTS: usize = 200;
 const MAX_TRACKED_REQUESTS: usize = 200;
+const MAX_CAPTURE_CONTEXTS: usize = 200;
+const MAX_RUNTIME_EVENT_TEXT: usize = 2048;
 
 struct PreviewEventCapture {
     origin: url::Origin,
@@ -401,6 +403,9 @@ struct PreviewEventCapture {
     requests: VecDeque<(String, PreviewRequest)>,
     events: VecDeque<Value>,
     next_id: u64,
+    contexts: HashSet<u64>,
+    runtime_ready: bool,
+    console: ConsoleCaptureGuard,
 }
 
 struct PreviewRequest {
@@ -408,10 +413,84 @@ struct PreviewRequest {
     url: String,
 }
 
+struct ConsoleCaptureGuard {
+    arrivals: VecDeque<Instant>,
+    paused_until: Option<Instant>,
+    window: Duration,
+    threshold: usize,
+    cooldown: Duration,
+}
+
+impl Default for ConsoleCaptureGuard {
+    fn default() -> Self {
+        let setting = |name, fallback| {
+            std::env::var(name)
+                .ok()
+                .and_then(|value| value.trim().parse::<u64>().ok())
+                .filter(|value| *value > 0)
+                .unwrap_or(fallback)
+        };
+        Self {
+            arrivals: VecDeque::new(),
+            paused_until: None,
+            window: Duration::from_millis(setting("BROWSER_CONSOLE_FLOOD_WINDOW_MS", 2000)),
+            threshold: setting("BROWSER_CONSOLE_FLOOD_THRESHOLD", 60).min(4096) as usize,
+            cooldown: Duration::from_millis(setting("BROWSER_CONSOLE_FLOOD_COOLDOWN_MS", 30_000)),
+        }
+    }
+}
+
+impl ConsoleCaptureGuard {
+    fn record(&mut self, now: Instant) -> (bool, Option<Value>) {
+        if let Some(until) = self.paused_until {
+            if now < until {
+                return (false, None);
+            }
+            self.paused_until = None;
+            return (
+                true,
+                Some(json!({"type": "console", "level": "info",
+                "text": "Console capture resumed after flood pause."})),
+            );
+        }
+        while self
+            .arrivals
+            .front()
+            .is_some_and(|then| now.duration_since(*then) > self.window)
+        {
+            self.arrivals.pop_front();
+        }
+        self.arrivals.push_back(now);
+        if self.arrivals.len() < self.threshold {
+            return (true, None);
+        }
+        self.arrivals.clear();
+        self.paused_until = now.checked_add(self.cooldown);
+        let window = self.window.as_secs_f64().round();
+        let cooldown = self.cooldown.as_secs_f64().round();
+        let text = format!(
+            "Console capture paused for {cooldown}s — the page emitted {} console messages in the last {window}s (flood detected). New console messages are skipped until the cooldown expires.",
+            self.threshold
+        );
+        (
+            false,
+            Some(json!({"type": "console", "level": "warn", "text": text})),
+        )
+    }
+}
+
 impl PreviewEventCapture {
+    fn detached(&mut self) {
+        self.requests.clear();
+        self.contexts.clear();
+        self.runtime_ready = false;
+    }
+
     fn clear(&mut self) {
         self.requests.clear();
         self.events.clear();
+        self.console.arrivals.clear();
+        self.console.paused_until = None;
     }
 
     async fn observe(&mut self, message: &Value) {
@@ -419,6 +498,10 @@ impl PreviewEventCapture {
             return;
         };
         let params = &message["params"];
+        if method.starts_with("Runtime.") {
+            self.observe_runtime(method, params).await;
+            return;
+        }
         let Some(id) = params["requestId"].as_str().filter(|id| id.len() <= 128) else {
             return;
         };
@@ -481,13 +564,127 @@ impl PreviewEventCapture {
         }
     }
 
+    async fn observe_runtime(&mut self, method: &str, params: &Value) {
+        match method {
+            "Runtime.executionContextCreated" => {
+                let context = &params["context"];
+                if let Some(id) = context["id"].as_u64().filter(|id| *id != 0) {
+                    self.contexts.remove(&id);
+                    if self.contexts.len() < MAX_CAPTURE_CONTEXTS
+                        && context["auxData"]["isDefault"] == true
+                        && context["origin"]
+                            .as_str()
+                            .is_some_and(|origin| self.admits_url(origin))
+                    {
+                        self.contexts.insert(id);
+                    }
+                }
+            }
+            "Runtime.executionContextDestroyed" => {
+                if let Some(id) = params["executionContextId"].as_u64() {
+                    self.contexts.remove(&id);
+                }
+            }
+            "Runtime.executionContextsCleared" => self.contexts.clear(),
+            "Runtime.consoleAPICalled" | "Runtime.exceptionThrown" if self.runtime_ready => {
+                let details = if method == "Runtime.exceptionThrown" {
+                    &params["exceptionDetails"]
+                } else {
+                    params
+                };
+                if !details["executionContextId"]
+                    .as_u64()
+                    .is_some_and(|id| self.contexts.contains(&id))
+                {
+                    return;
+                }
+                if method == "Runtime.consoleAPICalled"
+                    && self
+                        .console
+                        .paused_until
+                        .is_some_and(|until| Instant::now() < until)
+                {
+                    return;
+                }
+                if self.authority.authorize_capture().await.is_err() {
+                    self.clear();
+                    return;
+                }
+                if method == "Runtime.consoleAPICalled" {
+                    self.console_event(details);
+                } else {
+                    let description = details["exception"]["description"].as_str();
+                    let text = if let Some(description) = description {
+                        let without_stack = description
+                            .split_once("\n    at")
+                            .map_or(description, |(message, _)| message);
+                        without_stack
+                            .split_once(": ")
+                            .map_or(without_stack, |(_, message)| message)
+                    } else {
+                        details["exception"]["value"]
+                            .as_str()
+                            .or_else(|| details["text"].as_str())
+                            .unwrap_or("Uncaught exception")
+                    };
+                    self.push(json!({"type": "pageerror", "level": "error", "text": text.chars().take(MAX_RUNTIME_EVENT_TEXT).collect::<String>()}));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn console_event(&mut self, details: &Value) {
+        let (emit, notice) = self.console.record(Instant::now());
+        if let Some(notice) = notice {
+            self.push(notice);
+        }
+        if !emit {
+            return;
+        }
+        let mut text = String::new();
+        if let Some(args) = details["args"].as_array() {
+            for (index, arg) in args.iter().enumerate() {
+                if index > 0 {
+                    text.push(' ');
+                }
+                let value = arg.get("value");
+                let json_value;
+                let part = if let Some(value) = value {
+                    json_value = value.to_string();
+                    value.as_str().unwrap_or(&json_value)
+                } else {
+                    arg["unserializableValue"]
+                        .as_str()
+                        .or_else(|| arg["description"].as_str())
+                        .or_else(|| arg["type"].as_str())
+                        .unwrap_or("undefined")
+                };
+                text.extend(
+                    part.chars()
+                        .take(MAX_RUNTIME_EVENT_TEXT.saturating_sub(text.len())),
+                );
+                if text.len() >= MAX_RUNTIME_EVENT_TEXT {
+                    break;
+                }
+            }
+        }
+        let level = details["type"]
+            .as_str()
+            .filter(|value| value.len() <= 32)
+            .unwrap_or("log");
+        self.push(json!({"type": "console", "level": level, "text": text}));
+    }
+
+    fn admits_url(&self, raw: &str) -> bool {
+        url::Url::parse(raw).is_ok_and(|url| {
+            url.origin() == self.origin && url.username().is_empty() && url.password().is_none()
+        })
+    }
+
     fn request(&self, value: &Value) -> Option<PreviewRequest> {
         let url = value["url"].as_str().filter(|url| url.len() <= 2048)?;
-        let parsed = url::Url::parse(url).ok()?;
-        if parsed.origin() != self.origin
-            || !parsed.username().is_empty()
-            || parsed.password().is_some()
-        {
+        if !self.admits_url(url) {
             return None;
         }
         let method = value["method"]
@@ -597,6 +794,19 @@ impl PreviewCdpPipe {
         if self.io.as_ref().is_some_and(|io| io.capture.is_some()) {
             self.request(json!({"method": "Network.enable", "sessionId": session}))
                 .await?;
+            // Runtime.enable can replay previous console messages. Accept the active
+            // context descriptions during setup and start recording at the reply.
+            self.request(json!({"method": "Runtime.enable", "sessionId": session}))
+                .await?;
+            if let Some(io) = self.io.as_mut()
+                && io
+                    .page
+                    .as_ref()
+                    .is_some_and(|page| page.session_id == session)
+                && let Some(capture) = &mut io.capture
+            {
+                capture.runtime_ready = true;
+            }
         }
         self.io
             .as_ref()
@@ -612,7 +822,7 @@ impl PreviewCdpPipe {
             .ok_or_else(|| cdp_error("pipe is closed"))?;
         if let Some(page) = io.page.take() {
             if let Some(capture) = &mut io.capture {
-                capture.requests.clear();
+                capture.detached();
             }
             self.request(json!({
                 "method": "Target.detachFromTarget", "params": {"sessionId": page.session_id}
@@ -1095,7 +1305,7 @@ impl PreviewCdpIo {
                 {
                     self.page = None;
                     if let Some(capture) = &mut self.capture {
-                        capture.requests.clear();
+                        capture.detached();
                     }
                 } else if is_cdp_event(&message)
                     && self.capture.is_some()
@@ -1103,9 +1313,9 @@ impl PreviewCdpIo {
                         .page
                         .as_ref()
                         .is_some_and(|page| message["sessionId"] == page.session_id)
-                    && message["method"]
-                        .as_str()
-                        .is_some_and(|method| method.starts_with("Network."))
+                    && message["method"].as_str().is_some_and(|method| {
+                        method.starts_with("Network.") || method.starts_with("Runtime.")
+                    })
                 {
                     self.pending_event = Some(message);
                     continue;
@@ -1402,6 +1612,9 @@ impl PreviewPipeControl for PreviewCdpPipe {
                 requests: VecDeque::new(),
                 events: VecDeque::new(),
                 next_id: 0,
+                contexts: HashSet::new(),
+                runtime_ready: false,
+                console: ConsoleCaptureGuard::default(),
             });
         }
     }
