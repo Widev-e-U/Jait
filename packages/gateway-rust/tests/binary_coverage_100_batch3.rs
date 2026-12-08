@@ -900,6 +900,7 @@ async fn live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the
         .await
         .unwrap();
     assert_eq!(reopened["session"]["remoteBrowser"]["novncPort"], rfb_port);
+    assert_eq!(reopened["session"]["sharedWithAgent"], false);
 
     // GET /api/live-view/:port/focus
     assert_eq!(
@@ -1057,10 +1058,13 @@ async fn live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the
             .status(),
         404
     );
-    let grant: Value = client
-        .post(format!("{}/api/preview/devtools", gateway.base))
-        .bearer_auth(&owner)
-        .json(&json!({ "sessionId": session_id }))
+    let request_grant = || {
+        client
+            .post(format!("{}/api/preview/devtools", gateway.base))
+            .bearer_auth(&owner)
+            .json(&json!({ "sessionId": session_id }))
+    };
+    let grant: Value = request_grant()
         .send()
         .await
         .unwrap()
@@ -1069,9 +1073,26 @@ async fn live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the
         .json()
         .await
         .unwrap();
-    let grant_id = grant["id"].as_str().unwrap().to_owned();
     let devtools_url = grant["url"].as_str().unwrap().to_owned();
     let socket_url = grant["socketUrl"].as_str().unwrap().to_owned();
+
+    let share = |token: &str, shared: bool| {
+        client
+            .post(format!("{}/api/preview/share", gateway.base))
+            .bearer_auth(token)
+            .json(&json!({ "sessionId": session_id, "sharedWithAgent": shared }))
+    };
+    assert_eq!(share(&other, true).send().await.unwrap().status(), 404);
+    let unchanged: Value = share(&owner, false)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(unchanged["session"], reopened["session"]);
 
     // GET /preview/:previewToken/devtools/:grantId/*
     let asset_res = client
@@ -1115,7 +1136,74 @@ async fn live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the
     let reply_json: Value = serde_json::from_str(&reply_text).unwrap();
     assert_eq!(reply_json["id"], 7);
     assert_eq!(reply_json["result"]["echoMethod"], "Runtime.evaluate");
-    let _ = cdp_ws.close(None).await;
+    let shared: Value = share(&owner, true)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(shared["session"]["sharedWithAgent"], true);
+    assert_eq!(
+        shared["session"]["browserId"],
+        reopened["session"]["browserId"]
+    );
+    assert_eq!(
+        shared["session"]["remoteBrowser"],
+        reopened["session"]["remoteBrowser"]
+    );
+    // An idle relay must close without waiting for another DevTools message.
+    let closed = tokio::time::timeout(Duration::from_secs(5), cdp_ws.next())
+        .await
+        .expect("control handoff must close the idle DevTools relay");
+    assert!(
+        matches!(
+        closed,
+        None | Some(Ok(Message::Close(_)))
+            | Some(Err(tokio_tungstenite::tungstenite::Error::Protocol(
+                tokio_tungstenite::tungstenite::error::ProtocolError::ResetWithoutClosingHandshake,
+            )))
+    ),
+        "unexpected frame after handoff: {closed:?}"
+    );
+    let denied = request_grant().send().await.unwrap();
+    assert_eq!(denied.status(), 409);
+    assert_eq!(
+        denied.json::<Value>().await.unwrap()["error"],
+        "Take control of a live browser to open Chrome DevTools."
+    );
+    let read_asset = || client.get(format!("{}{devtools_url}", gateway.base));
+    assert_eq!(read_asset().send().await.unwrap().status(), 403);
+
+    share(&owner, false)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(read_asset().send().await.unwrap().status(), 403);
+    let replacement: Value = request_grant()
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let grant_id = replacement["id"].as_str().unwrap();
+    let devtools_url = replacement["url"].as_str().unwrap();
+    assert_eq!(
+        client
+            .get(format!("{}{devtools_url}", gateway.base))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
 
     // DELETE /api/preview/devtools/:grantId (other -> 404, owner -> 204; subsequent access -> 403)
     assert_eq!(

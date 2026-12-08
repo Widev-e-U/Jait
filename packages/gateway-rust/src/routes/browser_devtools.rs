@@ -211,6 +211,14 @@ impl Grant {
     fn active(&self, now: u64) -> bool {
         self.expires_at > now && !self.endpoint.is_empty() && !self.target_id.is_empty()
     }
+
+    fn matches_control(&self, host: &dyn DevToolsHost) -> bool {
+        host.is_active(&DevToolsActiveQuery {
+            session_id: &self.session_id,
+            browser_id: &self.browser_id,
+            revision: &self.revision,
+        })
+    }
 }
 
 #[derive(Default)]
@@ -219,8 +227,9 @@ struct Grants {
 }
 
 impl Grants {
-    fn purge_inactive(&mut self, now: u64) {
-        self.entries.retain(|_, grant| grant.active(now));
+    fn purge_inactive(&mut self, now: u64, host: &dyn DevToolsHost) {
+        self.entries
+            .retain(|_, grant| grant.active(now) && grant.matches_control(host));
     }
 
     fn len(&self) -> usize {
@@ -454,7 +463,17 @@ impl BrowserDevToolsState {
         let id = uuid::Uuid::new_v4().simple().to_string();
         {
             let mut grants = self.grants();
-            grants.purge_inactive(now);
+            if !host.is_active(&DevToolsActiveQuery {
+                session_id,
+                browser_id: &connection.browser_id,
+                revision: &connection.revision,
+            }) {
+                return auth::response(
+                    409,
+                    json!({"error":"Take control of a live browser to open Chrome DevTools."}),
+                );
+            }
+            grants.purge_inactive(now, host.as_ref());
             if grants.len() >= MAX_GRANTS {
                 return auth::response(
                     429,
@@ -548,15 +567,7 @@ impl BrowserDevToolsState {
             return None;
         }
         let host = self.host.as_ref()?;
-        let query = DevToolsActiveQuery {
-            session_id: &grant.session_id,
-            browser_id: &grant.browser_id,
-            revision: &grant.revision,
-        };
-        if !host.is_active(&query) {
-            return None;
-        }
-        Some(grant)
+        grant.matches_control(host.as_ref()).then_some(grant)
     }
 
     pub async fn serve(&self, preview_token: &str, grant_id: &str, asset: &str) -> Response {
@@ -591,15 +602,7 @@ impl BrowserDevToolsState {
             }
             Ok(asset_response) => {
                 // The browser control claim can move while the asset is in flight.
-                let query = DevToolsActiveQuery {
-                    session_id: &grant.session_id,
-                    browser_id: &grant.browser_id,
-                    revision: &grant.revision,
-                };
-                let still_active = self
-                    .host
-                    .as_ref()
-                    .is_some_and(|host| host.is_active(&query));
+                let still_active = self.authorized(grant_id, preview_token).is_some();
                 if !still_active {
                     return auth::response(403, json!({"error":"Browser control changed."}));
                 }

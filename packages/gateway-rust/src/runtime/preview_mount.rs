@@ -197,6 +197,8 @@ mod unix_impl {
         project_root: Option<String>,
         browser_id: String,
         revision: u64,
+        control_revision: u64,
+        shared_with_agent: bool,
         history: Vec<String>,
         history_index: usize,
         title: String,
@@ -221,6 +223,10 @@ mod unix_impl {
 
         fn revision_str(&self) -> String {
             self.revision.to_string()
+        }
+
+        fn devtools_revision(&self) -> String {
+            format!("{}:{}", self.revision, self.control_revision)
         }
 
         fn browser_json(&self) -> Value {
@@ -269,7 +275,7 @@ mod unix_impl {
                 "browserId": self.browser_id,
                 "canGoBack": self.history_index > 0,
                 "canGoForward": self.history_index + 1 < self.history.len(),
-                "sharedWithAgent": true,
+                "sharedWithAgent": self.shared_with_agent,
                 "processId": Value::Null,
                 "containerId": Value::Null,
                 "logs": [],
@@ -293,7 +299,7 @@ mod unix_impl {
             let record = guard.get(session_id)?;
             Some(DevToolsConnection {
                 browser_id: record.browser_id.clone(),
-                revision: record.revision_str(),
+                revision: record.devtools_revision(),
                 target_id: record.cdp_target_id.clone()?,
                 endpoint: record.cdp_endpoint.clone()?,
             })
@@ -302,7 +308,9 @@ mod unix_impl {
         fn is_active(&self, query: &DevToolsActiveQuery<'_>) -> bool {
             let guard = self.browsers.lock().unwrap_or_else(|e| e.into_inner());
             guard.get(query.session_id).is_some_and(|record| {
-                record.browser_id == query.browser_id && record.revision_str() == query.revision
+                !record.shared_with_agent
+                    && record.browser_id == query.browser_id
+                    && record.devtools_revision() == query.revision
             })
         }
     }
@@ -1359,6 +1367,10 @@ mod unix_impl {
                     if let Some(port) = record.live_view_port {
                         self.live_view_ports.register(owner_id, port);
                     }
+                } else if let Some(browser) = current {
+                    // A page fetch can outlive a control change. Keep the current grant boundary.
+                    record.control_revision = browser.control_revision;
+                    record.shared_with_agent = browser.shared_with_agent;
                 }
                 map.insert(session_id.to_owned(), record.clone())
                     .and_then(|browser| browser.intervention)
@@ -1455,16 +1467,37 @@ mod unix_impl {
                 PreviewOperation::Share { shared_with_agent } => {
                     let owner_handle = self.owner(&call.owner_id).await?;
                     let mut guard = owner_handle.lock().await;
-                    if !guard.host.set_shared(&call.session_id, shared_with_agent) {
-                        return Ok(PreviewReply::Value(Value::Null));
+                    let updated_at = now_iso();
+                    let mut changed = guard
+                        .host
+                        .state(&call.session_id)
+                        .is_some_and(|state| state.shared_with_agent != shared_with_agent);
+                    if changed {
+                        guard.host.set_shared(&call.session_id, shared_with_agent);
+                        if let Some(meta) = guard.meta.get_mut(&call.session_id) {
+                            meta.last_start.shared_with_agent = shared_with_agent;
+                            meta.updated_at.clone_from(&updated_at);
+                        }
                     }
-                    if let Some(meta) = guard.meta.get_mut(&call.session_id) {
-                        meta.last_start.shared_with_agent = shared_with_agent;
-                        meta.updated_at = now_iso();
-                    }
-                    let browser = self.get_browser(&call.owner_id, &call.session_id);
+                    let browser = {
+                        let mut browsers = self.browsers.lock().unwrap_or_else(|e| e.into_inner());
+                        let browser = browsers
+                            .get_mut(&call.session_id)
+                            .filter(|browser| browser.owner_id == call.owner_id);
+                        browser.map(|browser| {
+                            if browser.shared_with_agent != shared_with_agent {
+                                browser.shared_with_agent = shared_with_agent;
+                                browser.control_revision += 1;
+                                browser.updated_at = updated_at;
+                                changed = true;
+                            }
+                            browser.clone()
+                        })
+                    };
                     let session = guard.session_json(&call.session_id, browser.as_ref());
-                    self.broadcast(&call.owner_id, &call.session_id, session.clone());
+                    if changed {
+                        self.broadcast(&call.owner_id, &call.session_id, session.clone());
+                    }
                     Ok(PreviewReply::Value(session))
                 }
                 PreviewOperation::Reopen { url, project_path } => {
@@ -1515,6 +1548,8 @@ mod unix_impl {
                         project_root: project_path,
                         browser_id,
                         revision: 1,
+                        control_revision: 0,
+                        shared_with_agent: false,
                         history: vec![validated],
                         history_index: 0,
                         title: snap.title,

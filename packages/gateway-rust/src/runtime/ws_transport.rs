@@ -313,7 +313,7 @@ async fn upgrade_live_view(
             match target {
                 LiveViewTarget::Loopback(port) => {
                     let upstream = format!("ws://127.0.0.1:{port}/websockify");
-                    relay_opaque_ws(io, upstream, 16 << 20, stop).await;
+                    relay_opaque_ws(io, upstream, 16 << 20, stop, None::<fn() -> bool>).await;
                 }
                 #[cfg(unix)]
                 LiveViewTarget::Managed(access) => relay_managed_rfb(io, access, stop).await,
@@ -424,7 +424,14 @@ async fn upgrade_devtools_socket(
         transport,
         request,
         &req_path,
-        move |io, _handshake, stop| relay_opaque_ws(io, upstream, 32 << 20, stop),
+        move |io, _handshake, stop| {
+            let active = move || {
+                devtools
+                    .authorized_upstream(&grant_id, &preview_token)
+                    .is_some()
+            };
+            relay_opaque_ws(io, upstream, 32 << 20, stop, Some(active))
+        },
     )
     .await
 }
@@ -434,57 +441,79 @@ async fn relay_opaque_ws(
     upstream_url: String,
     max_frame_bytes: usize,
     mut stop: watch::Receiver<bool>,
+    authority: Option<impl Fn() -> bool + Sync>,
 ) {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::{
         WebSocketStream, connect_async_with_config,
         tungstenite::protocol::{Role, WebSocketConfig},
     };
-    let mut cfg = WebSocketConfig::default();
-    cfg.max_message_size = Some(max_frame_bytes);
-    cfg.max_frame_size = Some(max_frame_bytes);
-    let mut client = WebSocketStream::from_raw_socket(client_io, Role::Server, Some(cfg)).await;
-    let connected = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        connect_async_with_config(&upstream_url, Some(cfg), false),
-    )
-    .await;
-    let Ok(Ok((mut upstream, _))) = connected else {
-        let _ = client.close(None).await;
+    let active = || authority.as_ref().is_none_or(|check| check());
+    if !active() {
         return;
-    };
-    loop {
-        tokio::select! {
-            _ = stop.changed() => {
-                let _ = client.close(None).await;
-                let _ = upstream.close(None).await;
-                break;
+    }
+    let keep_authority = async {
+        let mut tick = tokio::time::interval(std::time::Duration::from_millis(250));
+        loop {
+            tick.tick().await;
+            if !active() {
+                return;
             }
-            msg = client.next() => match msg {
-                Some(Ok(frame)) => {
-                    let is_close = frame.is_close();
-                    if upstream.send(frame).await.is_err() || is_close {
-                        break;
-                    }
-                }
-                _ => {
+        }
+    };
+    let forward = async {
+        let mut cfg = WebSocketConfig::default();
+        cfg.max_message_size = Some(max_frame_bytes);
+        cfg.max_frame_size = Some(max_frame_bytes);
+        let mut client = WebSocketStream::from_raw_socket(client_io, Role::Server, Some(cfg)).await;
+        let connected = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            connect_async_with_config(&upstream_url, Some(cfg), false),
+        )
+        .await;
+        let Ok(Ok((mut upstream, _))) = connected else {
+            let _ = client.close(None).await;
+            return;
+        };
+        loop {
+            tokio::select! {
+                _ = stop.changed() => {
+                    let _ = client.close(None).await;
                     let _ = upstream.close(None).await;
                     break;
                 }
-            },
-            msg = upstream.next() => match msg {
-                Some(Ok(frame)) => {
-                    let is_close = frame.is_close();
-                    if client.send(frame).await.is_err() || is_close {
+                msg = client.next() => match msg {
+                    Some(Ok(frame)) if active() => {
+                        let is_close = frame.is_close();
+                        if upstream.send(frame).await.is_err() || is_close {
+                            break;
+                        }
+                    }
+                    _ => {
+                        let _ = upstream.close(None).await;
+                        break;
+                    }
+                },
+                msg = upstream.next() => match msg {
+                    Some(Ok(frame)) if active() => {
+                        let is_close = frame.is_close();
+                        if client.send(frame).await.is_err() || is_close {
+                            break;
+                        }
+                    }
+                    _ => {
+                        let _ = client.close(None).await;
                         break;
                     }
                 }
-                _ => {
-                    let _ = client.close(None).await;
-                    break;
-                }
             }
         }
+    };
+    // Dropping the relay on revocation cancels an outstanding connect or send.
+    tokio::select! {
+        biased;
+        () = keep_authority, if authority.is_some() => {},
+        () = forward => {},
     }
 }
 
