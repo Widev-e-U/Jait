@@ -311,11 +311,13 @@ elif command == 'start':
             idle_event = {'method': 'Target.targetInfoChanged', 'params': {'fixture': 'x' * 16384}}
             for _ in range(128):
                 send_cdp(idle_event)
-            # Leave a partial frame for the next command's reader to finish.
-            wire = json.dumps(idle_event).encode() + b'\x00'
-            sys.stdout.buffer.write(wire[:30])
+            # Start an oversized event and leave its delimiter for the next
+            # command's reader. The following reply must still be recognized.
+            oversized = {'method': idle_event['method'], 'params': {'fixture': 'x' * 1048576}}
+            wire = json.dumps(oversized).encode() + b'\x00'
+            sys.stdout.buffer.write(wire[:-30])
             sys.stdout.buffer.flush()
-            idle_tail = wire[30:]
+            idle_tail = wire[-30:]
             Path.cwd().parent.joinpath('idle-browser-events-drained').touch()
         if event is not None:
             if method == 'Page.reload':

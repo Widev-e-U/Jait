@@ -128,6 +128,7 @@ impl LocalPreviewDockerHost {
             input: child.stdin.take().expect("piped preview Docker stdin"),
             output: BufReader::new(child.stdout.take().expect("piped preview Docker stdout")),
             frame: Vec::new(),
+            frame_state: CdpFrameState::Command,
             _lease: lease,
         };
         let workdir = self.workdir.clone();
@@ -375,7 +376,14 @@ struct PreviewCdpIo {
     output: BufReader<ChildStdout>,
     // A bounded event wait can end between chunks of a frame.
     frame: Vec<u8>,
+    frame_state: CdpFrameState,
     _lease: oneshot::Sender<()>,
+}
+
+enum CdpFrameState {
+    Command,
+    Idle,
+    DiscardingIdle,
 }
 
 impl PreviewCdpPipe {
@@ -837,6 +845,18 @@ impl PreviewCdpIo {
 
     async fn read_frame_bounded(&mut self, limit: usize) -> Result<Value, HostError> {
         loop {
+            if let Some(message) = self.read_wire_frame(limit, false).await? {
+                return Ok(message);
+            }
+        }
+    }
+
+    async fn read_wire_frame(
+        &mut self,
+        limit: usize,
+        idle: bool,
+    ) -> Result<Option<Value>, HostError> {
+        loop {
             let chunk = self
                 .output
                 .fill_buf()
@@ -847,15 +867,38 @@ impl PreviewCdpIo {
             }
             let end = chunk.iter().position(|byte| *byte == 0);
             let length = end.unwrap_or(chunk.len());
-            if self.frame.len().saturating_add(length) > limit {
-                return Err(cdp_error("frame exceeds the byte limit"));
+            if idle && self.frame.is_empty() && matches!(self.frame_state, CdpFrameState::Command) {
+                self.frame_state = CdpFrameState::Idle;
             }
-            self.frame.extend_from_slice(&chunk[..length]);
+            let frame_len = self.frame.len().saturating_add(length);
+            match self.frame_state {
+                CdpFrameState::Command if frame_len > limit => {
+                    return Err(cdp_error("frame exceeds the byte limit"));
+                }
+                CdpFrameState::Idle if frame_len > MAX_BUFFER => {
+                    // The frame began before a command was sent, so a valid reply
+                    // cannot be lost by draining it through the next delimiter.
+                    self.frame.clear();
+                    self.frame_state = CdpFrameState::DiscardingIdle;
+                }
+                CdpFrameState::DiscardingIdle => {}
+                _ => self.frame.extend_from_slice(&chunk[..length]),
+            }
             self.output.consume(length + usize::from(end.is_some()));
             if end.is_some() {
-                let message = serde_json::from_slice(&self.frame);
+                let state = std::mem::replace(&mut self.frame_state, CdpFrameState::Command);
+                if matches!(state, CdpFrameState::DiscardingIdle) {
+                    return Ok(None);
+                }
+                let message = serde_json::from_slice::<Value>(&self.frame);
                 self.frame.clear();
-                return message.map_err(|_| cdp_error("malformed frame"));
+                let message = message.map_err(|_| cdp_error("malformed frame"))?;
+                if matches!(state, CdpFrameState::Idle)
+                    && (message.get("id").is_some() || !message["method"].is_string())
+                {
+                    return Err(cdp_error("unexpected idle message"));
+                }
+                return Ok(Some(message));
             }
         }
     }
@@ -1139,11 +1182,7 @@ impl PreviewPipeControl for PreviewCdpPipe {
                 .io
                 .as_mut()
                 .ok_or_else(|| cdp_error("pipe is closed"))?;
-            let message = io.read_frame().await?;
-            if message.get("id").is_some() || !message["method"].is_string() {
-                return Err(cdp_error("unexpected idle message"));
-            }
-            Ok(())
+            io.read_wire_frame(MAX_BUFFER, true).await.map(|_| ())
         })
     }
 
