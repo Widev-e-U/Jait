@@ -183,6 +183,18 @@ grant. A missing or unapproved peer yields no relay destination.
 [Local origin relay and tests](../packages/gateway-rust/src/runtime/preview_origin_relay.rs) ·
 [Local launch policy](../packages/gateway-rust/src/runtime/preview_authority.rs).
 
+The isolated browser entrypoint runs as a nonroot user with only loopback
+networking and a read-only mount of the relay socket. It binds a loopback shim
+at the approved browser origin, starts Chromium with CDP on inherited pipes,
+and serves RFB on a private Unix socket. It disables both IPv4 and IPv6 RFB TCP
+listeners and restarts x11vnc on failure. A synthetic Docker run using the
+reference's `stagehand-v4` image exercised HTTP and HMR through the relay, IPv4
+and IPv6 listener scope, RFB reconnect and recovery, and exact-container cleanup
+before and after startup. Authenticated live-view and URL sampling still need to bind
+these transports to the owned Docker lease and current preview generation.
+[Isolated browser entrypoint](../packages/gateway-rust/src/security/sandbox_managed_preview.sh) ·
+[Reference browser image](../packages/gateway/src/security/sandbox-manager.ts).
+
 The Rust hub can check refresh admission for the preview owner and session. It
 requires a live, authenticated user socket bound to that session, excludes
 paired nodes, rejects deleted chats, and rechecks the same connection and
