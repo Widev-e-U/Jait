@@ -669,26 +669,16 @@ impl VoiceRoutes {
             Err(detail) => return transcription_failed(detail),
         };
         let text = match transcribe_remote(&SttRef(stt.as_ref()), request).await {
-            Ok(Some(text)) if !js_trim(&text).is_empty() => text,
+            Ok(Some(text)) if !text.is_empty() => text,
             Ok(_) => return transcription_failed(resolution.empty_text_detail().to_string()),
             Err(detail) => return transcription_failed(detail),
         };
 
         let now = (self.clock)();
-        let outcome = {
-            let mut voice = self.lock_voice();
-            voice.transcribe(&session, Some(&text), None, &now)
-        };
-        let mut payload = match outcome {
-            Ok(transcription) => {
-                serde_json::to_value(&transcription).unwrap_or_else(|_| json!({ "text": text }))
-            }
-            Err(_) => json!({ "text": text }),
-        };
-        if let Value::Object(map) = &mut payload {
-            map.insert("text".into(), Value::String(text));
-        }
-        auth::response(200, payload)
+        let _ = self
+            .lock_voice()
+            .transcribe(&session, Some(&text), None, &now);
+        auth::response(200, json!({ "text": text }))
     }
 
     fn resolve_stt(
@@ -1349,7 +1339,7 @@ mod tests {
             url.starts_with("http://127.0.0.1:8178"),
             "unexpected upstream url: {url}"
         );
-        assert_eq!(body["text"], "  hi from whisper  ");
+        assert_eq!(body, json!({ "text": "  hi from whisper  " }));
     }
 
     #[tokio::test]
