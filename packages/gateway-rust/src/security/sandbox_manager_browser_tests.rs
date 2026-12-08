@@ -827,18 +827,24 @@ async fn lifecycle_cleanup_does_not_admit_removals_after_duration_budget() {
 }
 
 impl PreviewBrowserAuthority for HostFixture {
-    fn authorize_start(&self) -> Result<()> {
-        BrowserStartupAuthority::authorize_launch(
-            self,
-            &Invocation {
-                argv: vec![],
-                container_name: String::new(),
-            },
-        )
+    fn authorize_start(&self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move {
+            BrowserStartupAuthority::authorize_launch(
+                self,
+                &Invocation {
+                    argv: vec![],
+                    container_name: String::new(),
+                },
+            )
+        })
     }
 
-    fn probe(&self, target: BrowserProbe, timeout_ms: u64) -> BoxFuture<'static, Result<bool>> {
-        BrowserStartupAuthority::probe(self, target, timeout_ms)
+    fn probe(
+        &self,
+        target: PreviewBrowserProbe,
+        timeout_ms: u64,
+    ) -> BoxFuture<'static, Result<bool>> {
+        BrowserStartupAuthority::probe(self, target.into(), timeout_ms)
     }
 }
 
@@ -847,7 +853,7 @@ const PREVIEW_SOCKET: &str = "/run/jait-test/docker.sock";
 
 fn preview_inspection(attempt: &str, host_ip: &str) -> Value {
     json!({"previewInspection": {
-        "id": PREVIEW_ID, "name": "/$name", "attempt": attempt,
+        "id": PREVIEW_ID, "name": "/$name", "attempt": attempt, "running": true,
         "ports": {
             "6080/tcp": [{"HostIp": host_ip, "HostPort": "16080"}],
             "5900/tcp": [{"HostIp": "127.0.0.1", "HostPort": "15900"}],
@@ -871,9 +877,8 @@ async fn preview_browser_lease_publishes_only_loopback_and_removes_by_id() {
     )
     .unwrap();
     let lease = launcher.start(host.clone()).await.unwrap();
-    assert_eq!(lease.novnc_port.get(), 16080);
-    assert_eq!(lease.vnc_port.get(), 15900);
-    assert_eq!(lease.cdp_port.get(), 19223);
+    assert_eq!(lease.novnc_port().get(), 16080);
+    assert_eq!(lease.vnc_port().get(), 15900);
     assert_eq!(
         host.probes
             .lock()
@@ -1059,4 +1064,73 @@ async fn preview_browser_lease_requires_authority_and_a_local_socket() {
             .is_err()
     );
     assert!(host.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn preview_browser_revocation_during_inspection_stops_readiness() {
+    let host = Arc::new(HostFixture::default());
+    host.delay_call.store(3, Ordering::SeqCst);
+    host.replies.lock().unwrap().extend([
+        json!({"output": PREVIEW_ID}),
+        json!({}),
+        preview_inspection("$attempt", "127.0.0.1"),
+        json!({}),
+    ]);
+    let waiter_host = host.clone();
+    let waiter = tokio::spawn(async move {
+        waiter_host
+            .manager()
+            .start_preview_browser(Path::new(PREVIEW_SOCKET), waiter_host)
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while host.calls.lock().unwrap().len() < 3 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    host.deny_launch.store(true, Ordering::SeqCst);
+    host.release.notify_one();
+    assert!(
+        matches!(waiter.await.unwrap(), Err(HostError::Error(detail)) if detail == "launch denied")
+    );
+    host.drain().await;
+    assert!(host.probes.lock().unwrap().is_empty());
+    assert_eq!(host.calls.lock().unwrap()[3][0][3], "rm");
+}
+
+#[tokio::test]
+async fn preview_browser_discovery_checks_ownership_and_the_live_engine_binding() {
+    let host = Arc::new(HostFixture::default());
+    let mut stopped = preview_inspection("$attempt", "127.0.0.1");
+    stopped["previewInspection"]["running"] = json!(false);
+    host.replies.lock().unwrap().extend([
+        json!({"output": PREVIEW_ID}),
+        json!({}),
+        preview_inspection("$attempt", "127.0.0.1"),
+        stopped,
+        json!({}),
+    ]);
+    let lease = host
+        .manager()
+        .start_preview_browser(Path::new(PREVIEW_SOCKET), host.clone())
+        .await
+        .unwrap();
+    host.deny_launch.store(true, Ordering::SeqCst);
+    assert!(
+        matches!(lease.discover_cdp_target().await, Err(HostError::Error(detail)) if detail == "launch denied")
+    );
+    assert_eq!(host.calls.lock().unwrap().len(), 3);
+    host.deny_launch.store(false, Ordering::SeqCst);
+    assert!(
+        matches!(lease.discover_cdp_target().await, Err(HostError::Error(detail)) if detail == "Preview browser lease no longer owns its endpoints")
+    );
+    {
+        let calls = host.calls.lock().unwrap();
+        let inspect = calls[3][0].as_array().unwrap();
+        assert_eq!(inspect[3], "inspect");
+        assert_eq!(inspect.last().unwrap(), PREVIEW_ID);
+    }
+    lease.stop().await.unwrap();
 }

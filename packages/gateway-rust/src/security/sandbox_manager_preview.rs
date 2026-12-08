@@ -1,6 +1,6 @@
 //! Local Docker lease for a session-owned visual preview. The runtime supplies
 //! session authorization and a host that supervises engine work through shutdown.
-use super::{BrowserProbe, ContainerRuntime, Result, SandboxKind, SandboxManager, error};
+use super::{ContainerRuntime, Result, SandboxKind, SandboxManager, error};
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use std::{
@@ -12,16 +12,27 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+#[path = "sandbox_manager_preview_cdp.rs"]
+mod cdp;
+pub use cdp::{PreviewBrowserProbe, PreviewCdpTarget};
+
 const ATTEMPT_LABEL: &str = "dev.jait.preview-attempt";
 const PUBLISHED_PORTS: [u16; 3] = [6080, 5900, 9223];
-const INSPECT_FORMAT: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"attempt":{{json (index .Config.Labels "dev.jait.preview-attempt")}},"ports":{{json .NetworkSettings.Ports}}}"#;
+const INSPECT_FORMAT: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"attempt":{{json (index .Config.Labels "dev.jait.preview-attempt")}},"running":{{json .State.Running}},"ports":{{json .NetworkSettings.Ports}}}"#;
 
 /// The composed runtime must bind this capability to the authenticated session,
-/// a local Docker host and an admitted launch. Probes must disable proxying and
-/// redirects and let cancellation close the request.
+/// a local Docker host and an admitted launch. Each check must use current
+/// session ownership. The default probe uses direct, bounded loopback HTTP.
 pub trait PreviewBrowserAuthority: Send + Sync + 'static {
-    fn authorize_start(&self) -> Result<()>;
-    fn probe(&self, target: BrowserProbe, timeout_ms: u64) -> BoxFuture<'static, Result<bool>>;
+    fn authorize_start(&self) -> BoxFuture<'_, Result<()>>;
+
+    fn probe(
+        &self,
+        target: PreviewBrowserProbe,
+        timeout_ms: u64,
+    ) -> BoxFuture<'static, Result<bool>> {
+        Box::pin(target.ready(timeout_ms))
+    }
 }
 
 /// Gateway-owned Docker capability for preview leases. Run the fixed Docker
@@ -37,12 +48,46 @@ pub trait PreviewDockerHost: Send + Sync + 'static {
 /// endpoints. Automatic and explicit teardown address the full container ID.
 pub struct OwnedPreviewBrowser {
     container: PreviewContainer,
-    pub novnc_port: NonZeroU16,
-    pub vnc_port: NonZeroU16,
-    pub cdp_port: NonZeroU16,
+    authority: Arc<dyn PreviewBrowserAuthority>,
+    ports: PreviewPorts,
 }
 
 impl OwnedPreviewBrowser {
+    pub fn novnc_port(&self) -> NonZeroU16 {
+        self.ports.novnc
+    }
+
+    pub fn vnc_port(&self) -> NonZeroU16 {
+        self.ports.vnc
+    }
+
+    /// Select the single page of this live lease. Keep the lease and recheck
+    /// session authority when attaching or sampling after discovery.
+    pub async fn discover_cdp_target(&self) -> Result<PreviewCdpTarget> {
+        self.authority.authorize_start().await?;
+        self.verify_bindings().await?;
+        self.authority.authorize_start().await?;
+        let target = cdp::discover(self.ports.cdp).await?;
+        self.verify_bindings().await?;
+        self.authority.authorize_start().await?;
+        Ok(target)
+    }
+
+    async fn verify_bindings(&self) -> Result<()> {
+        let id = self
+            .container
+            .id
+            .as_deref()
+            .expect("leased preview container ID");
+        let inspected = self.container.docker.inspect(id).await?;
+        if inspected.is_some_and(|report| {
+            report.id == id && report.running && report.loopback_ports() == Some(self.ports)
+        }) {
+            return Ok(());
+        }
+        Err(error("Preview browser lease no longer owns its endpoints"))
+    }
+
     pub async fn stop(self) -> Result<()> {
         self.container.stop().await
     }
@@ -160,11 +205,19 @@ impl Drop for PreviewContainer {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PreviewPorts {
+    novnc: NonZeroU16,
+    vnc: NonZeroU16,
+    cdp: NonZeroU16,
+}
+
 #[derive(Deserialize)]
 struct ContainerInspect {
     id: String,
     name: String,
     attempt: Option<String>,
+    running: bool,
     ports: Option<HashMap<String, Option<Vec<PortBinding>>>>,
 }
 
@@ -183,7 +236,7 @@ impl ContainerInspect {
             && self.attempt.as_deref() == Some(attempt)
     }
 
-    fn loopback_ports(&self) -> Option<[NonZeroU16; 3]> {
+    fn loopback_ports(&self) -> Option<PreviewPorts> {
         let ports = self.ports.as_ref()?;
         if ports.values().filter(|binding| binding.is_some()).count() != PUBLISHED_PORTS.len() {
             return None;
@@ -196,7 +249,7 @@ impl ContainerInspect {
         };
         let [novnc, vnc, cdp] = PUBLISHED_PORTS.map(lookup);
         let (novnc, vnc, cdp) = (novnc?, vnc?, cdp?);
-        (novnc != vnc && novnc != cdp && vnc != cdp).then_some([novnc, vnc, cdp])
+        (novnc != vnc && novnc != cdp && vnc != cdp).then_some(PreviewPorts { novnc, vnc, cdp })
     }
 }
 
@@ -208,7 +261,7 @@ impl PreviewBrowserLauncher {
         &self,
         authority: Arc<dyn PreviewBrowserAuthority>,
     ) -> Result<OwnedPreviewBrowser> {
-        authority.authorize_start()?;
+        authority.authorize_start().await?;
         self.start_authorized(authority).await
     }
 
@@ -219,7 +272,7 @@ impl PreviewBrowserLauncher {
         let docker = self.clone();
         let (mut send, receive) = oneshot::channel();
         self.host.supervise_preview(Box::pin(async move {
-            let startup = start(docker, authority.as_ref(), &mut send).await;
+            let startup = start(docker, authority, &mut send).await;
             // A dropped receiver drops the lease even if startup just completed.
             let _ = send.send(startup);
             Ok(())
@@ -236,7 +289,7 @@ impl SandboxManager {
         socket: &Path,
         authority: Arc<dyn PreviewBrowserAuthority>,
     ) -> Result<OwnedPreviewBrowser> {
-        authority.authorize_start()?;
+        authority.authorize_start().await?;
         if !matches!(self.runtime, ContainerRuntime::Docker) {
             return Err(error("Preview browser requires a local Docker engine"));
         }
@@ -274,20 +327,14 @@ impl PreviewDockerHost for ManagedPreviewDockerHost {
 
 async fn start(
     docker: PreviewBrowserLauncher,
-    authority: &dyn PreviewBrowserAuthority,
+    authority: Arc<dyn PreviewBrowserAuthority>,
     send: &mut oneshot::Sender<Result<OwnedPreviewBrowser>>,
 ) -> Result<OwnedPreviewBrowser> {
-    let validate = |send: &oneshot::Sender<_>| {
-        if send.is_closed() {
-            return Err(error("Preview browser startup cancelled"));
-        }
-        authority.authorize_start()
-    };
-    validate(send)?;
+    authorize_start(authority.as_ref(), send).await?;
     let attempt = uuid::Uuid::new_v4().simple().to_string();
     let name = format!("jait-preview-browser-{attempt}");
     let container = create(docker.clone(), &name, &attempt).await?;
-    validate(send)?;
+    authorize_start(authority.as_ref(), send).await?;
     let id = container
         .id
         .as_deref()
@@ -295,40 +342,47 @@ async fn start(
     docker
         .run(["start", id].map(str::to_owned).into(), 30_000)
         .await?;
-    validate(send)?;
+    authorize_start(authority.as_ref(), send).await?;
     let inspected = docker
         .inspect(id)
         .await?
-        .filter(|report| report.id == id && report.matches_attempt(&name, &attempt))
-        .ok_or_else(|| error("Docker preview container did not match its launch attempt"))?;
-    let [novnc_port, vnc_port, cdp_port] = inspected
+        .filter(|report| {
+            report.id == id && report.running && report.matches_attempt(&name, &attempt)
+        })
+        .ok_or_else(|| {
+            error("Docker preview container did not match its running launch attempt")
+        })?;
+    let ports = inspected
         .loopback_ports()
         .ok_or_else(|| error("Docker preview endpoints were not bound to loopback"))?;
+    authorize_start(authority.as_ref(), send).await?;
     let readiness = async {
         let probe = |target, timeout| authority.probe(target, timeout);
-        SandboxManager::wait_browser_ready(
-            probe,
-            BrowserProbe::Http(format!("http://127.0.0.1:{novnc_port}/vnc_lite.html")),
-        )
-        .await?;
-        SandboxManager::wait_browser_ready(
-            probe,
-            BrowserProbe::Http(format!("http://127.0.0.1:{cdp_port}/json/version")),
-        )
-        .await
+        SandboxManager::wait_browser_ready(probe, PreviewBrowserProbe::novnc(ports.novnc)).await?;
+        SandboxManager::wait_browser_ready(probe, PreviewBrowserProbe::cdp(ports.cdp)).await
     };
     tokio::select! {
         biased;
         _ = send.closed() => return Err(error("Preview browser startup cancelled")),
         result = readiness => result?,
     }
-    validate(send)?;
+    authorize_start(authority.as_ref(), send).await?;
     Ok(OwnedPreviewBrowser {
         container,
-        novnc_port,
-        vnc_port,
-        cdp_port,
+        authority,
+        ports,
     })
+}
+
+async fn authorize_start(
+    authority: &dyn PreviewBrowserAuthority,
+    send: &mut oneshot::Sender<Result<OwnedPreviewBrowser>>,
+) -> Result<()> {
+    tokio::select! {
+        biased;
+        _ = send.closed() => Err(error("Preview browser startup cancelled")),
+        result = authority.authorize_start() => result,
+    }
 }
 
 async fn create(

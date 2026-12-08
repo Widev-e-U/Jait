@@ -98,6 +98,18 @@ remains pending.
 [Unix Docker adapter](../packages/gateway-rust/src/runtime/preview_docker.rs) ·
 [Engine fixture](../packages/gateway-rust/src/security/sandbox_manager_browser_tests.rs).
 
+The lease retains the session authority and checks it again before handing a
+new browser back to the caller. Readiness uses fixed paths on the verified
+loopback ports. CDP discovery checks the running container's identity and port
+bindings, then requests `/json/list` with a 2.5-second limit, a 64 KiB response
+cap and no redirects or proxy. A single page with a valid ID is required. The
+lease derives the socket URL from that ID and its CDP port, then rechecks the
+bindings and session authority before returning it. Fixtures exercise malformed
+and ambiguous replies, redirects, ownership loss and a stopped lease. Live
+browser attachment and URL refresh still require session composition.
+[Typed discovery](../packages/gateway-rust/src/security/sandbox_manager_preview_cdp.rs) ·
+[Lease authority](../packages/gateway-rust/src/security/sandbox_manager_preview.rs).
+
 The replacement must check current session ownership and derive the subscriber
 scope from an authenticated, bound user socket. Before applying each sample,
 verify that the browser and preview still match the generation sampled. Extend

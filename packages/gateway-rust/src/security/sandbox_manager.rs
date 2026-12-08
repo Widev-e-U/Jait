@@ -16,7 +16,8 @@ mod preview;
 #[cfg(unix)]
 pub(crate) use preview::docker_socket_endpoint;
 pub use preview::{
-    OwnedPreviewBrowser, PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewDockerHost,
+    OwnedPreviewBrowser, PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewBrowserProbe,
+    PreviewCdpTarget, PreviewDockerHost,
 };
 
 type Result<T> = std::result::Result<T, HostError>;
@@ -612,9 +613,9 @@ impl SandboxManager {
         }
         Ok(())
     }
-    async fn wait_browser_ready(
-        probe: impl Fn(BrowserProbe, u64) -> BoxFuture<'static, Result<bool>>,
-        target: BrowserProbe,
+    async fn wait_browser_ready<T: Clone + Into<BrowserProbe>>(
+        probe: impl Fn(T, u64) -> BoxFuture<'static, Result<bool>>,
+        target: T,
     ) -> Result<()> {
         use tokio::time::{Duration, Instant, sleep, timeout_at};
         let deadline = Instant::now() + Duration::from_millis(15_000);
@@ -633,7 +634,7 @@ impl SandboxManager {
             )
             .await;
         }
-        Err(error(match target {
+        Err(error(match target.into() {
             BrowserProbe::Http(url) => {
                 format!("HTTP endpoint {url} did not become ready within 15000ms")
             }
