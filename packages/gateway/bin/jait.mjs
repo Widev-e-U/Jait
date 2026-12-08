@@ -5,6 +5,7 @@
  *
  * Usage:
  *   jait                     Start the gateway with defaults
+ *   jait node [gateway-url]  Connect this computer as a headless node
  *   jait start               Start the gateway in the background
  *   jait stop                Stop the background gateway
  *   jait status              Check if the gateway is running
@@ -76,6 +77,7 @@ function printHelp() {
        jait <command> [options]
 
 Commands:
+  node [gateway-url] Connect this computer as a headless node
   start              Start the supervised daemon (Linux systemd)
   stop               Stop the background gateway
   status             Check if the gateway is running
@@ -940,6 +942,18 @@ function parseSubcommandFlags(startIdx) {
 }
 
 // Cross-platform top-level commands
+if (args[0] === "node") {
+  try {
+    const { connectNode } = await import("./node-connect.mjs");
+    await connectNode(args.slice(1));
+    process.exit(0);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`Node connection failed: ${message}`);
+    process.exit(1);
+  }
+}
+
 if (args[0] === "status") {
   parseSubcommandFlags(1);
   await cmdStatus(flags.port);

@@ -211,7 +211,7 @@ describe("gateway-run goal checks", () => {
     expect(evaluate).not.toHaveBeenCalled();
     expect(reviewed).toMatchObject({ nextMessage: "My own plan", continuation: { decision: "agent", iteration: 1 } });
     expect(chatLoopInstructions(reviewed)).toContain("You decide how to work");
-    expect(chatLoopInstructions(reviewed)).toContain("Keep milestones up to date throughout the loop");
+    expect(chatLoopInstructions(reviewed)).toContain("call loop.check with outcome=continue and the updated completedMilestones count before starting the next milestone");
     expect(chatLoopInstructions(reviewed)).toContain('Current milestone: "Passes"');
   });
 

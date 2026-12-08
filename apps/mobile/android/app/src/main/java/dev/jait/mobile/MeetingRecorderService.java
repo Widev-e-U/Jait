@@ -11,6 +11,8 @@ import android.content.SharedPreferences;
 import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.SystemClock;
+import android.widget.RemoteViews;
 import androidx.core.app.NotificationCompat;
 import java.io.File;
 import java.io.IOException;
@@ -85,10 +87,11 @@ public final class MeetingRecorderService extends Service {
                 });
                 recorder.prepare();
                 recorder.start();
+                long timerBase = SystemClock.elapsedRealtime();
                 long startedAt = System.currentTimeMillis();
                 activeId = id;
                 metadata.edit().putLong("startedAt", startedAt).putString("phase", "recording").commit();
-                manager.notify(NOTIFICATION_ID, recordingNotification(startedAt));
+                manager.notify(NOTIFICATION_ID, recordingNotification(timerBase));
             } catch (IOException | RuntimeException failure) {
                 metadata.edit().putString("id", id).putString("owner", owner).putString("phase", "failed").commit();
                 finish(false);
@@ -97,19 +100,37 @@ public final class MeetingRecorderService extends Service {
         }
     }
 
-    private Notification recordingNotification(long startedAt) {
-        boolean recording = startedAt > 0;
+    private Notification recordingNotification(long timerBase) {
         PendingIntent stop = PendingIntent.getService(this, NOTIFICATION_ID,
             new Intent(this, MeetingRecorderService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent open = PendingIntent.getActivity(this, NOTIFICATION_ID,
             new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        return new NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle(recording ? "Recording a meeting" : "Starting meeting recording")
-            .setContentText("Jait is using your microphone").setContentIntent(open)
-            .setOngoing(true).setOnlyAlertOnce(true)
-            .setWhen(startedAt).setShowWhen(recording).setUsesChronometer(recording)
-            .addAction(android.R.drawable.ic_media_pause, "Stop recording", stop).build();
+        NotificationCompat.Builder notification = new NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_jait_notification)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false);
+        if (timerBase == 0) {
+            return notification.setContentTitle(getString(R.string.meeting_recording_starting))
+                .addAction(R.drawable.ic_meeting_stop, getString(R.string.meeting_recording_stop), stop)
+                .build();
+        }
+
+        return notification.setContentTitle(getString(R.string.meeting_recording_status))
+            .setSubText(getString(R.string.meeting_recording_status))
+            .setStyle(new NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(recordingView(R.layout.meeting_recording_compact, timerBase, stop))
+            .setCustomBigContentView(recordingView(R.layout.meeting_recording_expanded, timerBase, stop))
+            .build();
+    }
+
+    private RemoteViews recordingView(int layout, long timerBase, PendingIntent stop) {
+        RemoteViews view = new RemoteViews(getPackageName(), layout);
+        // Android adds hours automatically and keeps counting while the device sleeps.
+        view.setChronometer(R.id.meeting_recording_timer, timerBase, null, true);
+        view.setOnClickPendingIntent(R.id.meeting_recording_stop, stop);
+        return view;
     }
 
     private void finish(boolean save) {

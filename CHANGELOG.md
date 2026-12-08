@@ -4,6 +4,83 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.1.994](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.994) — 2026-12-08
+
+- feat(android): show recording timer and stop in the notification shade — 743fdb9b
+
+Android meeting recordings now show elapsed time and a Stop button in the collapsed notification.
+
+## [v0.1.993](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.993) — 2026-12-07
+
+- Align loop test with current milestone instructions — 83b14f46
+- Add headless npm node pairing for Linux and Windows — b1c64ee5
+- Count chats waiting for the user, centre badge digits and strengthen the message rail — 24df0f42
+- Open the active project in the sidebar so the restored chat shows after reload — 94bad610
+- Overlay user message actions on the send status and show team avatars for sidebar team chats — 6fc328d1
+- Resume Rust session trajectory after the client cursor — 6e5f748b
+- Require an explicit boolean for pending ACP consent — d792d7f3
+- Route browser ACP decisions through composed Rust consent — 773766f1
+- Fix Rust gateway startup with composed trajectory routes — fc5bddfb
+- Integrate agent chats and pending gateway updates — f574153b
+- Fix missing model value passed to Todo work dialog — 99769d67
+- Standardize Jait UI and include current workspace updates — 62b50bab
+- test: await mobile settings before checking tab scrolling — d8f4c2f2
+- test: cover lazy terminal rendering and current chat startup — 722be208
+- fix: keep chat responsive during startup and stream replay — f7d604d8
+- feat(gateway-rust): compose messenger HTTP/WS/services, Teams webhook, and WhatsApp connector (100%) — b857ca62
+- feat(gateway-rust): compose preview browser, live-view, devtools WS relays, and maintenance execution (96.02%) — 0a2d4dbb
+- feat(gateway-rust): compose network SSH/deploy and multi-task plan DAG/resume (93.42%) — 3aee7ec7
+- test(gateway-rust): verify screen capture and record HTTP contracts — 4de5538b
+- feat(gateway-rust): compose native screen-share control — 3f3dbba0
+- feat(gateway-rust): compose plugin execution, stacked PRs, commit flow, and thread PRs (92.34%) — 9110439e
+- feat(gateway-rust): compose provider accounts, Codex reset credit, PR conflict resolution, and update apply (91.58%) — b899de98
+- fix(gateway-rust): distinguish URL prefixes from API endpoints — 112f3c3a
+- test(gateway-rust): update chat event sink fixtures — 6515cf76
+- feat(gateway-rust): compose provider update checks and skill tool installation — 9e609366
+- feat(gateway-rust): compose job, session change, and plan routes — 655a0dd8
+- feat(gateway-rust): compose boot services and owner-scoped session WS frames (88.74%) — 24b59a24
+- test(gateway-rust): record composed GitHub pull request write coverage and sync main route counts — b1fe7a0c
+- feat(gateway-rust): compose consent-scoped GitHub pull request writes — 37c9800d
+- feat: add Codex usage reset credits, destination links, provider isolation, and chat/UI fixes — ec3c8e7d
+- feat(gateway-rust): update provider CLIs on their owning device — dbc16eab
+- test(gateway-rust): align paired-node inventory assertions with composed evidence — 45254e26
+- feat(gateway-rust): reach 86.85% verified coverage (email IMAP/SMTP, channels auto-start, git worktrees, voice wake_idle, WS remote ops) — ffad0eaf
+- feat(gateway-rust): wire background email inbox refresh and verify through binary — 2d317125
+- feat(gateway-rust): native ACP provider login and logout — e90f9958
+- feat(gateway-rust): native ACP provider auth status — b0fb0b8d
+- fix(gateway-rust): pause halted plan runs and harden composed router tests — d870965f
+- fix(gateway-rust): honor cached email inbox reads — 7d2baa39
+- fix(gateway-rust): match provider-managed login and logout responses — 1d246a08
+- fix(gateway-rust): restore formatting and strict lint gates — 8544b391
+- feat(gateway-rust): report ACP agent-managed auth status — 237b3c81
+- fix(gateway-rust): restore Telegram setup QR and verify native polling — 0ca6b6c6
+- feat(gateway-rust): serve built-in provider auth status — f9cb04d6
+- test(gateway-rust): expect owner-scoped deletion on persisted workbench runs — 35831aa1
+- feat(gateway-rust): wire plan-run apply/cleanup, agent halt, session plans, and background sweeps — df189f4c
+- feat(gateway-rust): wire webhook triggers and native security workbench checks — 11509b39
+- feat(gateway-rust): mount local preview lifecycle and dev-proxy forwarding — 8c8cf63d
+- fix(gateway-rust): handle owner-scoped terminal secret prompts — 17b96737
+- feat(gateway-rust): emit owned project filesystem changes — 2bacd508
+- feat(gateway-rust): serve the Telegram setup guide — f6c3a841
+- feat(gateway-rust): schedule native database retention — 63276ee6
+- feat(gateway-rust): read owned GitHub pull requests without a checkout — a7f292f0
+- feat(gateway-rust): serve stored workbench results — b41773cb
+- feat(gateway-rust): compose local GitHub App settings — fcc378da
+- feat(gateway-rust): inspect plan-run integration branches — a2e54b35
+- test(gateway-rust): record recurring thread recovery evidence — 9a2a2d3b
+- feat(gateway-rust): compose plugin records and screen-share signaling — 5624b98b
+- feat(gateway-rust): generate repository strategy drafts — e816b340
+- test(gateway-rust): exercise recurring local thread recovery — f3f1f768
+- feat(gateway-rust): instantiate built-in plan templates — 3e0a0c45
+- feat(gateway-rust): verify Ollama Cloud credentials before saving — 05e6b854
+- fix(gateway-rust): exclude provider payloads from socket inventory — 86d0728e
+- chore(gateway-rust): refresh source inventory — da1cdc51
+- test(gateway-rust): record mail discovery and voice readiness evidence — ea84fa14
+- feat(gateway-rust): serve the built-in plan template catalog — cb8ac39d
+- fix(gateway-rust): preserve saved plan-run view metadata — 903a2a5e
+- test(gateway-rust): cover email OAuth callback and image policy — 1b4fce39
+- test(gateway-rust): record email settings and node credential evidence — a630586a
+
 ## [v0.1.992](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.992) — 2026-12-06
 
 - fix(ci): resolve PR #268 migration, contract, Rust, and Playwright smoke failures — 18e77bdf
