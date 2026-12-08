@@ -191,8 +191,8 @@ listeners and restarts x11vnc on failure. A synthetic Docker run using the
 reference's `stagehand-v4` image exercised HTTP and HMR through the relay, IPv4
 and IPv6 listener scope, RFB reconnect and recovery, and exact-container cleanup
 before and after startup. The browser lease now binds RFB access to the
-verified container and the current preview generation. Mounting authenticated
-live-view and connecting CDP URL sampling to the lease remain open.
+verified container and the current preview generation. The preview session
+runtime still needs to start and retain that lease and connect CDP URL sampling.
 [Isolated browser entrypoint](../packages/gateway-rust/src/security/sandbox_managed_preview.sh) ·
 [Reference browser image](../packages/gateway/src/security/sandbox-manager.ts).
 
@@ -213,8 +213,23 @@ after opening the stream, bounds connection count and greeting time, and reaps
 the Docker client on disconnect or lease closure. The isolated Chromium fixture
 exchanged the RFB greeting and security types, then observed EOF and exact-ID
 container removal after the owning chat was archived. The fixture used the
-cached `stagehand-v4` image. Mounting the RFB stream on the authenticated
-live-view routes still needs verification.
+cached `stagehand-v4` image.
+
+The existing live-view WebSocket routes resolve either an owner-registered
+loopback port or an owner-registered private RFB capability. Managed leases
+reserve a decimal handle outside the TCP port range. The web client treats the
+ID as part of the path, so the noVNC URL and the `live:<id>` token scope keep
+their existing shapes. A managed handle resolves only to the same lease and
+cannot resolve to the loopback proxy. Managed upgrades relay binary frames,
+reuse gateway origin and connection limits, and close when the browser lease
+or WebSocket transport shuts down. Focus and direct live-view grant requests
+use the same registry. Focused fixtures cover owner isolation, expiration,
+legacy port lookup, binary exchange and rejection of text frames. The composed
+managed launch, noVNC viewer grant and authenticated upgrade still need
+end-to-end verification.
+[Web client path validation](../apps/web/src/components/chat/chat-browser-view.tsx) ·
+[Live-view lookup](../packages/gateway-rust/src/routes/preview_proxy.rs) ·
+[WebSocket relay](../packages/gateway-rust/src/runtime/ws_transport.rs).
 
 The local Docker adapter implements the separate typed browser image build
 port for `recovery-v3`. It accepts only the embedded browser Dockerfile and

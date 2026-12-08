@@ -1,7 +1,10 @@
 //! WebSocket transport for the composed gateway and opt-in embedders.
 //! The caller must supply trusted hub dependencies and close/drain it before the
 //! shared database worker shuts down.
-use crate::ws::{HandshakeOutcome, HandshakeRequest, WsHub, negotiate_handshake};
+use crate::{
+    routes::preview_proxy::LiveViewTarget,
+    ws::{HandshakeOutcome, HandshakeRequest, WsHub, negotiate_handshake},
+};
 use axum::{
     Router,
     body::Body,
@@ -256,23 +259,7 @@ async fn upgrade_live_view_dev(
     let Some(user_id) = authenticate_ws_user(&auth, &headers, query).await else {
         return response(StatusCode::UNAUTHORIZED, "unauthorized");
     };
-    let port = port_param
-        .parse::<u32>()
-        .ok()
-        .filter(|p| (1..=65535).contains(p))
-        .map(|p| p as u16);
-    let Some(port) = port.filter(|&p| live_ports.allows(&user_id, p)) else {
-        return response(StatusCode::FORBIDDEN, "LIVE_VIEW_NOT_REGISTERED");
-    };
-    let req_path = request.uri().path().to_owned();
-    let upstream = format!("ws://127.0.0.1:{port}/websockify");
-    upgrade_with(
-        transport,
-        request,
-        &req_path,
-        move |io, _handshake, stop| relay_opaque_ws(io, upstream, 16 << 20, stop),
-    )
-    .await
+    upgrade_live_view(transport, live_ports, &user_id, port_param, request).await
 }
 
 async fn upgrade_live_view_token(
@@ -304,23 +291,109 @@ async fn upgrade_live_view_token(
         Ok(true) => {}
         _ => return response(StatusCode::UNAUTHORIZED, "preview_access_required"),
     }
-    let port = port_param
-        .parse::<u32>()
-        .ok()
-        .filter(|p| (1..=65535).contains(p))
-        .map(|p| p as u16);
-    let Some(port) = port.filter(|&p| live_ports.allows(&user_id, p)) else {
+    upgrade_live_view(transport, live_ports, &user_id, port_param, request).await
+}
+
+async fn upgrade_live_view(
+    transport: WsTransport,
+    live_ports: crate::routes::preview_proxy::PreviewPortRegistry,
+    user_id: &str,
+    port_param: String,
+    request: Request,
+) -> Response<Body> {
+    let Some(target) = live_ports.live_target(user_id, &port_param) else {
         return response(StatusCode::FORBIDDEN, "LIVE_VIEW_NOT_REGISTERED");
     };
     let req_path = request.uri().path().to_owned();
-    let upstream = format!("ws://127.0.0.1:{port}/websockify");
     upgrade_with(
         transport,
         request,
         &req_path,
-        move |io, _handshake, stop| relay_opaque_ws(io, upstream, 16 << 20, stop),
+        move |io, _, stop| async move {
+            match target {
+                LiveViewTarget::Loopback(port) => {
+                    let upstream = format!("ws://127.0.0.1:{port}/websockify");
+                    relay_opaque_ws(io, upstream, 16 << 20, stop).await;
+                }
+                #[cfg(unix)]
+                LiveViewTarget::Managed(access) => relay_managed_rfb(io, access, stop).await,
+            }
+        },
     )
     .await
+}
+
+#[cfg(unix)]
+async fn relay_managed_rfb(
+    client_io: TokioIo<hyper::upgrade::Upgraded>,
+    access: crate::security::sandbox_manager::PreviewRfbAccess,
+    mut stop: watch::Receiver<bool>,
+) {
+    if *stop.borrow_and_update() {
+        return;
+    }
+    use std::time::Duration;
+    use tokio_tungstenite::{
+        WebSocketStream,
+        tungstenite::protocol::{Role, WebSocketConfig},
+    };
+
+    let mut cfg = WebSocketConfig::default();
+    cfg.max_message_size = Some(16 << 20);
+    cfg.max_frame_size = cfg.max_message_size;
+    let mut client = WebSocketStream::from_raw_socket(client_io, Role::Server, Some(cfg)).await;
+    tokio::select! {
+        biased;
+        _ = stop.changed() => {},
+        _ = access.closed() => {},
+        () = async {
+            if let Ok(stream) = access.open().await {
+                pump_rfb(&mut client, stream).await;
+            }
+        } => {},
+    }
+    let _ = tokio::time::timeout(Duration::from_millis(250), client.close(None)).await;
+}
+
+#[cfg(unix)]
+async fn pump_rfb<S>(
+    client: &mut tokio_tungstenite::WebSocketStream<S>,
+    stream: tokio::io::DuplexStream,
+) where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let (mut output, mut input) = client.split();
+    let (mut read, mut write) = tokio::io::split(stream);
+    let to_browser = async {
+        while let Some(Ok(frame)) = input.next().await {
+            match frame {
+                Message::Binary(data) => write.write_all(&data).await?,
+                Message::Ping(_) | Message::Pong(_) => {}
+                _ => break,
+            }
+        }
+        std::io::Result::Ok(())
+    };
+    let to_client = async {
+        let mut buf = vec![0u8; 16 * 1024];
+        while let Ok(n) = read.read(&mut buf).await {
+            if n == 0
+                || output
+                    .send(Message::binary(buf[..n].to_vec()))
+                    .await
+                    .is_err()
+            {
+                break;
+            }
+        }
+    };
+    tokio::select! {
+        _ = to_browser => {},
+        () = to_client => {},
+    }
 }
 
 async fn upgrade_devtools_socket(
@@ -523,6 +596,42 @@ mod tests {
             .unwrap();
         server.abort();
         let _ = server.await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn private_rfb_relays_binary_both_ways_and_rejects_text() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
+        use tokio_tungstenite::{
+            WebSocketStream,
+            tungstenite::{Message, protocol::Role},
+        };
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            let (wire, peer) = duplex(1024);
+            let (stream, mut rfb) = duplex(1024);
+            let mut socket = WebSocketStream::from_raw_socket(wire, Role::Server, None).await;
+            let mut client = WebSocketStream::from_raw_socket(peer, Role::Client, None).await;
+            let relay = tokio::spawn(async move { pump_rfb(&mut socket, stream).await });
+
+            let greeting = b"RFB 003.008\n";
+            rfb.write_all(greeting).await.unwrap();
+            assert_eq!(
+                client.next().await.unwrap().unwrap(),
+                Message::binary(&greeting[..])
+            );
+            client.send(Message::binary(&greeting[..])).await.unwrap();
+            let mut received = [0; 12];
+            rfb.read_exact(&mut received).await.unwrap();
+            assert_eq!(&received, greeting);
+
+            client.send(Message::text("RFB 003.008")).await.unwrap();
+            relay.await.unwrap();
+            assert_eq!(rfb.read(&mut received).await.unwrap(), 0);
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

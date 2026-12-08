@@ -55,6 +55,14 @@ pub struct PreviewRfbAccess {
 }
 
 impl PreviewRfbAccess {
+    pub(crate) fn is_open(&self) -> bool {
+        self.lifetime.has_changed().is_ok()
+    }
+
+    pub(crate) async fn closed(&self) {
+        let _ = self.lifetime.clone().changed().await;
+    }
+
     pub async fn open(&self) -> Result<DuplexStream> {
         require_rfb_lease(&self.lifetime)?;
         self.authority.authorize_start().await?;

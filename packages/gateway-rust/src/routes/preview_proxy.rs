@@ -3,6 +3,8 @@
 //! A request is only forwarded to `127.0.0.1:{port}` when that port is registered to the caller in the
 //! host-owned `PreviewPortRegistry`; there is no ambient fallback, so an empty registry proxies nothing.
 use super::auth::{self, AuthState};
+#[cfg(unix)]
+use crate::security::sandbox_manager::PreviewRfbAccess;
 use crate::{
     security::preview_token::{sign_preview_token, verify_preview_token},
     services::users::UserService,
@@ -29,10 +31,42 @@ const SANDBOX: &str = "sandbox allow-scripts allow-forms allow-modals allow-popu
 /// Ports a running preview owns, keyed by the owning user. Hosts register a port when a preview
 /// starts and unregister it when it stops; the proxy never guesses.
 #[derive(Clone, Default)]
-pub struct PreviewPortRegistry(Arc<RwLock<HashMap<u16, HashSet<String>>>>);
+pub struct PreviewPortRegistry(Arc<PreviewPorts>);
+
+#[derive(Default)]
+struct PreviewPorts {
+    legacy: RwLock<HashMap<u16, HashSet<String>>>,
+    #[cfg(unix)]
+    managed: RwLock<HashMap<u128, (String, PreviewRfbAccess)>>,
+}
+
+pub(crate) enum LiveViewTarget {
+    Loopback(u16),
+    #[cfg(unix)]
+    Managed(PreviewRfbAccess),
+}
+
+#[cfg(unix)]
+pub(crate) struct ManagedLiveViewRegistration {
+    ports: Arc<PreviewPorts>,
+    pub(crate) handle: u128,
+}
+
+#[cfg(unix)]
+impl Drop for ManagedLiveViewRegistration {
+    fn drop(&mut self) {
+        self.ports
+            .managed
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.handle);
+    }
+}
+
 impl PreviewPortRegistry {
     pub fn register(&self, owner: &str, port: u16) {
         self.0
+            .legacy
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .entry(port)
@@ -40,7 +74,7 @@ impl PreviewPortRegistry {
             .insert(owner.to_owned());
     }
     pub fn unregister(&self, owner: &str, port: u16) {
-        let mut ports = self.0.write().unwrap_or_else(|e| e.into_inner());
+        let mut ports = self.0.legacy.write().unwrap_or_else(|e| e.into_inner());
         if let Some(owners) = ports.get_mut(&port) {
             owners.remove(owner);
             if owners.is_empty() {
@@ -50,10 +84,53 @@ impl PreviewPortRegistry {
     }
     pub fn allows(&self, owner: &str, port: u16) -> bool {
         self.0
+            .legacy
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .get(&port)
             .is_some_and(|owners| owners.contains(owner))
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn register_managed(
+        &self,
+        owner: String,
+        access: PreviewRfbAccess,
+    ) -> ManagedLiveViewRegistration {
+        let mut managed = self.0.managed.write().unwrap_or_else(|e| e.into_inner());
+        loop {
+            // A v4 UUID represented in decimal keeps the noVNC path grammar and
+            // is always outside the TCP port range due to its version bits.
+            let handle = uuid::Uuid::new_v4().as_u128();
+            if let std::collections::hash_map::Entry::Vacant(entry) = managed.entry(handle) {
+                entry.insert((owner, access));
+                return ManagedLiveViewRegistration {
+                    ports: self.0.clone(),
+                    handle,
+                };
+            }
+        }
+    }
+
+    pub(crate) fn live_target(&self, owner: &str, value: &str) -> Option<LiveViewTarget> {
+        if let Some(port) = parse_port(value) {
+            return self
+                .allows(owner, port)
+                .then_some(LiveViewTarget::Loopback(port));
+        }
+        #[cfg(unix)]
+        {
+            let handle: u128 = value.parse().ok()?;
+            if handle.to_string() != value {
+                return None;
+            }
+            let managed = self.0.managed.read().unwrap_or_else(|e| e.into_inner());
+            let (registered_owner, access) = managed.get(&handle)?;
+            (registered_owner == owner && access.is_open())
+                .then(|| LiveViewTarget::Managed(access.clone()))
+        }
+        #[cfg(not(unix))]
+        None
     }
 }
 
@@ -156,10 +233,8 @@ async fn focus(
             }
         }
     };
-    let mut response = match parse_port(&port_param) {
-        Some(port) if s.live_ports.allows(&user_id, port) => {
-            auth::response(200, json!({"editing": false}))
-        }
+    let mut response = match s.live_ports.live_target(&user_id, &port_param) {
+        Some(_) => auth::response(200, json!({"editing": false})),
         _ => auth::response(403, json!({"error":"LIVE_VIEW_NOT_REGISTERED"})),
     };
     response
@@ -486,10 +561,7 @@ async fn access(State(s): State<PreviewProxyRoutes>, headers: HeaderMap, body: B
             ),
         )
     } else if let Some(c) = live.captures(url.path()) {
-        let Some(port) = c.get(1).and_then(|m| parse_port(m.as_str())) else {
-            return auth::response(404, json!({"error":"Live view not found"}));
-        };
-        if !s.live_ports.allows(&user.id, port) {
+        if s.live_ports.live_target(&user.id, &c[1]).is_none() {
             return auth::response(404, json!({"error":"Live view not found"}));
         }
         (

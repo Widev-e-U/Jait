@@ -4,6 +4,7 @@ use super::{
 };
 use crate::{
     db::worker::DatabaseWorker,
+    routes::preview_proxy::{ManagedLiveViewRegistration, PreviewPortRegistry},
     security::sandbox_manager::{
         PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewRfbAccess,
     },
@@ -39,6 +40,8 @@ fn require_current(origin: &ReadyPreviewOrigin) -> Result<()> {
 }
 
 pub struct ManagedPreviewLease {
+    owner: String,
+    registration: Option<ManagedLiveViewRegistration>,
     rfb_access: PreviewRfbAccess,
     close: oneshot::Sender<()>,
     supervisor: JoinHandle<Result<()>>,
@@ -51,10 +54,11 @@ impl ManagedPreviewLease {
         database: DatabaseWorker,
         origin: ReadyPreviewOrigin,
     ) -> Result<Self> {
+        let owner = origin.owner().to_owned();
         let authority = Arc::new(OriginAuthority {
             session: LocalPreviewSessionAuthority::new(
                 database,
-                origin.owner().to_owned(),
+                owner.clone(),
                 origin.session_id().to_owned(),
             ),
             origin,
@@ -78,6 +82,8 @@ impl ManagedPreviewLease {
             browser.stop().await
         });
         Ok(Self {
+            owner,
+            registration: None,
             rfb_access,
             close,
             supervisor,
@@ -88,7 +94,18 @@ impl ManagedPreviewLease {
         self.rfb_access.clone()
     }
 
+    /// The client uses this decimal handle only in the gateway's live-view path.
+    pub fn register_live_view(&mut self, live_ports: &PreviewPortRegistry) -> String {
+        self.registration
+            .get_or_insert_with(|| {
+                live_ports.register_managed(self.owner.clone(), self.rfb_access.clone())
+            })
+            .handle
+            .to_string()
+    }
+
     pub async fn stop(self) -> Result<()> {
+        drop(self.registration);
         let _ = self.close.send(());
         self.supervisor.await.map_err(|_| {
             HostError::Error("Preview lease supervisor stopped during cleanup".into())
