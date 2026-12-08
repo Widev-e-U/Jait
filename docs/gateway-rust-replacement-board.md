@@ -90,8 +90,12 @@ frame and document loader. The gateway rechecks the owner, current generation,
 and secret-safe state before returning capture data. The bounded collector
 uses main-frame CSS selectors and omits form control values. Managed browser
 console and network events still lack live transport. The HTTP-only preview
-retains its legacy snapshot response, exercised by the Batch 3 binary test.
+returns the reference inspection envelope with nullable `page`, `snapshot`,
+`target`, and `screenshot` fields. It also retains the parsed `title`,
+`statusCode`, `selector`, `text`, `elements`, and `capturedAt` fields. The
+project panel reads the shared inspection envelope for both preview modes.
 [TypeScript inspection service](../packages/gateway/src/services/preview.ts#L673) ·
+[Project panel inspection reader](../apps/web/src/components/project/project-panel.tsx#L1756) ·
 [Web client secret-safe state](../apps/web/src/components/chat/dev-preview-panel.tsx#L408) ·
 [Composed managed preview test](../packages/gateway-rust/tests/binary_session_routes.rs) ·
 [Batch 3 fallback test](../packages/gateway-rust/tests/binary_coverage_100_batch3.rs).
@@ -106,6 +110,10 @@ dialogs, selector diagnosis, and omission of password values
 (`01a255f5-01e4-7694-9a80-a7f90d874923`). The 24 focused reference tests passed
 (`01a255f5-9ce1-7195-9e61-7a6c4cace501`), and the committed inventory is current
 (`01a255fd-2467-7002-bc0c-4ce7479e726e`).
+
+The HTTP-only fallback and its Batch 3 test committed in `e402576e` match the
+frozen candidate from the four passing composed tests and scoped strict Clippy
+(`01a255ff-ed9d-762d-b61e-fd7ce44f7bc9`).
 
 ## Preview browser URL refresh
 
