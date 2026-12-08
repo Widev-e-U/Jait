@@ -115,6 +115,23 @@ The HTTP-only fallback and its Batch 3 test committed in `e402576e` match the
 frozen candidate from the four passing composed tests and scoped strict Clippy
 (`01a255ff-ed9d-762d-b61e-fd7ce44f7bc9`).
 
+## Managed preview browser events
+
+The TypeScript browser surface collects console messages, page errors, request
+failures and HTTP responses. The project panel reads those events from
+`browserEvents` on the preview session. The standalone preview session still
+returns an empty event list.
+[TypeScript event producer](../packages/gateway/src/surfaces/playwright-node-bridge.cjs#L410) ·
+[TypeScript preview session](../packages/gateway/src/services/preview.ts#L623) ·
+[Project panel event filters](../apps/web/src/components/project/project-panel.tsx#L1630).
+
+The owned Chromium lease drains unsolicited pipe frames between requests and
+preserves partial frames when a command takes over. The composed fixture sends
+more traffic than the pipe can buffer before a socket subscribes. It completes
+a partial frame after the next command starts. The five files committed in
+`113cbf4b` match the frozen source used for the passing composed preview tests
+and scoped strict Clippy (`01a2560b-04c7-7174-8d18-296648492816`).
+
 ## Preview browser URL refresh
 
 `PreviewService.refreshBrowserUrls` samples the live browser for a ready preview
