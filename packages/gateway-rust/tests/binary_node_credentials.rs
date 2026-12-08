@@ -114,6 +114,42 @@ async fn authenticated_node_hello_bootstraps_a_revocable_credential() {
         node_ws_read(&mut issuer).await["payload"]["authenticated"],
         true
     );
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    assert_eq!(
+        db.execute(
+            "INSERT INTO provider_accounts (id, user_id, provider_type, node_id, label, created_at, updated_at)
+             SELECT username || '-codex', id, 'codex', 'bootstrap-node', 'Node account', 'now', 'now'
+             FROM users WHERE username IN ('owner', 'foreign')",
+            [],
+        )
+        .unwrap(),
+        2
+    );
+    let usage_profile = |token, username: &str| {
+        let request = client
+            .get(format!(
+                "{}/api/provider-usage/summary?refresh=0",
+                gateway.base
+            ))
+            .bearer_auth(token);
+        let account_id = format!("{username}-codex");
+        async move {
+            let summary = request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            let profiles = summary["profiles"].as_array().unwrap();
+            assert_eq!(profiles.len(), 1, "{summary}");
+            assert_eq!(profiles[0]["id"], account_id);
+            assert_eq!(profiles[0]["nodeId"], "bootstrap-node");
+            profiles[0].clone()
+        }
+    };
     let mut observer = node_ws_connect(&gateway.base, Some(owner_token)).await;
     assert_eq!(
         node_ws_read(&mut observer).await["payload"]["authenticated"],
@@ -196,6 +232,15 @@ async fn authenticated_node_hello_bootstraps_a_revocable_credential() {
     assert_eq!(registration["type"], "node.registration");
     assert_eq!(registration["payload"]["ok"], true);
 
+    assert_eq!(
+        usage_profile(owner_token, "owner").await["nodeName"],
+        "Bootstrap Node"
+    );
+    assert_eq!(
+        usage_profile(foreign_token, "foreign").await["nodeName"],
+        "bootstrap-node"
+    );
+
     let save_profile = |token, id| {
         client
             .put(format!("{}/api/persona-agents/{id}", gateway.base))
@@ -244,6 +289,10 @@ async fn authenticated_node_hello_bootstraps_a_revocable_credential() {
     for socket in [&mut issuer, &mut paired] {
         assert_eq!(node_ws_read_frame(socket).await.close_code(), Some(4001));
     }
+    assert_eq!(
+        usage_profile(owner_token, "owner").await["nodeName"],
+        "bootstrap-node"
+    );
     let rejected = save_profile(owner_token, "revoked-agent").await.unwrap();
     assert_eq!(rejected.status(), 400);
     assert_eq!(

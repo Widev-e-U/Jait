@@ -1,5 +1,20 @@
 # Gateway migration to Rust
 
+## Provider usage summary metadata — 2026-12-08
+
+`GET /api/provider-usage/summary` preserves the most recent refresh timestamp
+when serving refreshed results from the cache while reading current stored
+quotas. The [usage modal](../apps/web/src/components/app-shell/usage-modal.tsx)
+uses that timestamp for “Last checked” and groups profiles by their node ID.
+
+The [TypeScript route](../packages/gateway/src/routes/providers.ts) resolves
+names from the live node registry. Rust limits display-name resolution to live
+nodes owned by the account owner. It returns the saved node ID as the name for
+other or disconnected nodes, preserving the grouping key and label in the
+client. The [composed credential test](../packages/gateway-rust/tests/binary_node_credentials.rs)
+checks the owner label, the foreign account fallback, and the fallback after
+credential revocation.
+
 ## Client routes outside the TypeScript route table — 2026-12-07
 
 The terminal chat client calls `POST /api/chat/cancel` with `sessionId` in the

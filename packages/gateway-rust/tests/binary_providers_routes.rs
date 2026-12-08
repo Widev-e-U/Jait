@@ -445,6 +445,7 @@ async fn provider_routes_through_the_binary() {
             .unwrap()
             .clone()
     };
+    let mut refresh_timestamp = None;
     for (mode, expected_error) in [
         ("0", Value::Null),
         ("force", json!("Codex usage refresh failed")),
@@ -461,6 +462,17 @@ async fn provider_routes_through_the_binary() {
         assert_eq!(status, 200, "{body}");
         assert_eq!(profile(&body, "saved-account")["error"], expected_error);
         assert!(profile(&body, "remote-account")["error"].is_null());
+        if mode == "force" {
+            refresh_timestamp = body["generatedAt"].as_str().map(str::to_owned);
+            assert!(refresh_timestamp.is_some());
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        } else if let Some(refreshed_at) = &refresh_timestamp {
+            if mode == "1" {
+                assert_eq!(body["generatedAt"].as_str(), Some(refreshed_at.as_str()));
+            } else {
+                assert_ne!(body["generatedAt"].as_str(), Some(refreshed_at.as_str()));
+            }
+        }
     }
     let (status, body) = call(
         M::GET,

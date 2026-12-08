@@ -1519,6 +1519,7 @@ impl Application {
                         crate::providers::db_accounts::DbUsageStore::new(
                             &auth,
                             provider_directory.accounts(),
+                            nodes.clone(),
                         )
                         .map_err(ApplicationError::from)?,
                     )),

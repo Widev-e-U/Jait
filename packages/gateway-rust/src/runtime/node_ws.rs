@@ -27,7 +27,10 @@ use crate::{
 use futures_util::future::BoxFuture;
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::{Arc, Mutex},
+};
 use tokio::runtime::Handle;
 
 pub const GATEWAY_NODE_ID: &str = "gateway";
@@ -111,6 +114,34 @@ impl ComposedNodes {
                 Ok(visible)
             })
             .await
+    }
+
+    pub(crate) async fn owned_node_names(
+        &self,
+        owner: String,
+        node_ids: HashSet<String>,
+    ) -> Result<BTreeMap<String, String>, String> {
+        if node_ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let registry = self.registry.clone();
+        self.worker
+            .run(move |db| {
+                let nodes = registry
+                    .lock()
+                    .map_err(|_| "node registry lock poisoned")?
+                    .list_nodes();
+                let credentials = NodeCredentialsService::new(Some(db));
+                let mut names = BTreeMap::new();
+                for node in nodes.into_iter().filter(|node| node_ids.contains(&node.id)) {
+                    if credentials.owner(&node.id)?.as_deref() == Some(owner.as_str()) {
+                        names.insert(node.id, node.name);
+                    }
+                }
+                Ok(names)
+            })
+            .await
+            .map_err(|error| error.to_string())
     }
 
     pub(crate) fn live_nodes(&self) -> Result<Vec<NodeState>, String> {

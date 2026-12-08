@@ -30,7 +30,7 @@ use crate::{
         auth::AuthState,
         providers::{ProviderDirectory, RefreshMode, StoreError, UsageStore},
     },
-    runtime::blocking::BlockingLane,
+    runtime::{blocking::BlockingLane, node_ws::ComposedNodes},
     services::{
         provider_accounts::{
             ACCOUNT_LABEL_CONFLICT, AccountAdapterFactory, AccountDefinition, AccountHomeLease,
@@ -415,20 +415,32 @@ impl ProviderDirectory for DbProviderDirectory {
     }
 }
 
+#[derive(Clone, Default)]
+struct UsageRefreshResult {
+    errors: BTreeMap<String, String>,
+    generated_at: String,
+}
+
 /// Usage rows for the authenticated user's accounts.
 pub struct DbUsageStore {
     service: ProviderUsageService,
     accounts: ProviderAccountService,
     transport: UsageTransport,
-    refreshes: Arc<UsageRefreshCache<BTreeMap<String, String>>>,
+    nodes: Arc<ComposedNodes>,
+    refreshes: Arc<UsageRefreshCache<UsageRefreshResult>>,
 }
 
 impl DbUsageStore {
-    pub fn new(auth: &AuthState, accounts: ProviderAccountService) -> Result<Self, String> {
+    pub fn new(
+        auth: &AuthState,
+        accounts: ProviderAccountService,
+        nodes: Arc<ComposedNodes>,
+    ) -> Result<Self, String> {
         Ok(Self {
             service: ProviderUsageService::new(auth.worker(), None),
             accounts,
             transport: native_transport()?,
+            nodes,
             refreshes: Arc::new(UsageRefreshCache::default()),
         })
     }
@@ -447,6 +459,7 @@ impl UsageStore for DbUsageStore {
             (self.service.clone(), self.accounts.clone(), user.to_owned());
         let transport = self.transport.clone();
         let refreshes = self.refreshes.clone();
+        let nodes = self.nodes.clone();
         Box::pin(async move {
             let rows: Vec<Value> = accounts
                 .list(user.clone())
@@ -458,44 +471,68 @@ impl UsageStore for DbUsageStore {
                 .iter()
                 .filter_map(|row| row["id"].as_str().map(str::to_owned))
                 .collect();
-            let errors = if mode == RefreshMode::Cached || ids.is_empty() {
-                BTreeMap::new()
+            let refreshed = if mode == RefreshMode::Cached {
+                None
             } else {
                 let fingerprint =
                     Sha256::digest(serde_json::to_vec(&rows).map_err(|e| e.to_string())?);
                 let key = format!("{user}:{fingerprint:x}");
                 let (accounts, user, usage) = (accounts.clone(), user.clone(), usage.clone());
-                refreshes
-                    .run(
-                        &key,
-                        move || async move {
-                            let cancel = ProcessCancellation::default();
-                            let codex = CodexRateLimitOptions::default();
-                            // Currently only descriptor-relative OpenCode Go HTTP reads
-                            // perform I/O here. Bound the total time across accounts.
-                            tokio::time::timeout(
-                                Duration::from_secs(30),
-                                accounts.refresh_usage(user, &usage, &codex, &transport, &cancel),
-                            )
-                            .await
-                            .map_err(|_| "Provider usage refresh timed out")?
-                            .map_err(Into::into)
-                        },
-                        RefreshOptions {
-                            force: mode == RefreshMode::Force,
-                            ..RefreshOptions::default()
-                        },
-                    )
-                    .await
-                    .map_err(|error| error.as_str().to_owned())?
+                let ids_empty = ids.is_empty();
+                Some(
+                    refreshes
+                        .run(
+                            &key,
+                            move || async move {
+                                let errors = if ids_empty {
+                                    BTreeMap::new()
+                                } else {
+                                    let cancel = ProcessCancellation::default();
+                                    let codex = CodexRateLimitOptions::default();
+                                    // Currently only descriptor-relative OpenCode Go HTTP reads
+                                    // perform I/O here. Bound the total time across accounts.
+                                    tokio::time::timeout(
+                                        Duration::from_secs(30),
+                                        accounts.refresh_usage(
+                                            user, &usage, &codex, &transport, &cancel,
+                                        ),
+                                    )
+                                    .await
+                                    .map_err(|_| "Provider usage refresh timed out")??
+                                };
+                                Ok(UsageRefreshResult {
+                                    errors,
+                                    generated_at: chrono::Utc::now()
+                                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                                })
+                            },
+                            RefreshOptions {
+                                force: mode == RefreshMode::Force,
+                                ..RefreshOptions::default()
+                            },
+                        )
+                        .await
+                        .map_err(|error| error.as_str().to_owned())?,
+                )
             };
+            let node_ids = rows
+                .iter()
+                .filter_map(|row| row["nodeId"].as_str())
+                .filter(|node| *node != "gateway")
+                .map(str::to_owned)
+                .collect();
+            let node_names = nodes.owned_node_names(user.clone(), node_ids).await?;
             let quotas = usage.list_for_user(user, ids).await?;
-            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            let refreshed = refreshed.unwrap_or_else(|| UsageRefreshResult {
+                generated_at: chrono::Utc::now()
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                ..UsageRefreshResult::default()
+            });
             Ok(crate::services::usage_summary::summarize_provider_usage(
                 &rows,
                 &quotas,
-                &json!({"quotaErrors": errors}),
-                &now,
+                &json!({"quotaErrors": refreshed.errors, "nodeNames": node_names}),
+                &refreshed.generated_at,
             ))
         })
     }
