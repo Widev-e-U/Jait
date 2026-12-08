@@ -196,6 +196,19 @@ impl WsUserAuthority {
         }
     }
 
+    pub(crate) async fn read_user_notification(&self, user: String, id: String) -> bool {
+        let result = tokio::time::timeout(
+            self.timeout,
+            self.database.run(move |db| {
+                Ok(crate::services::notification_delivery::read(
+                    db, &user, &id,
+                )?)
+            }),
+        )
+        .await;
+        matches!(result, Ok(Ok(true)))
+    }
+
     /// Check current ownership through the same sessions table used by HTTP routes.
     pub async fn session_owned(&self, user_id: &str, session_id: &str) -> bool {
         self.check_session(user_id, session_id, |db, user, session| {

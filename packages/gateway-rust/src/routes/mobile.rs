@@ -12,11 +12,13 @@ use axum::{
     Router,
     extract::{Path, Request, State},
     http::HeaderMap,
-    response::Response,
+    response::{IntoResponse, Response},
     routing::{delete, get, post, put},
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
+
+type NotificationHub = Arc<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>;
 
 pub const INVALID_PAYLOAD: &str = "Invalid device registration payload";
 pub const DEVICE_NOT_FOUND: &str = "Device not found";
@@ -86,6 +88,7 @@ pub struct MobileRoutes {
     routines: Option<Arc<dyn RoutineStore>>,
     sessions: Option<Arc<dyn SessionList>>,
     native_sessions: bool,
+    notification_hub: Option<NotificationHub>,
     consent: Arc<dyn ConsentStore>,
     access: Arc<dyn ControlAccessView>,
 }
@@ -104,6 +107,7 @@ impl MobileRoutes {
             routines: None,
             sessions: None,
             native_sessions: false,
+            notification_hub: None,
             consent,
             access,
         }
@@ -124,12 +128,17 @@ impl MobileRoutes {
         self.native_sessions = true;
         self
     }
+    pub(crate) fn with_notification_hub(mut self, hub: NotificationHub) -> Self {
+        self.notification_hub = Some(hub);
+        self
+    }
     pub fn router(self) -> Router {
         Router::new()
             .route("/api/mobile/discovery", get(discovery))
             .route("/api/mobile/devices/register", post(register))
             .route("/api/mobile/devices/{deviceId}/heartbeat", post(heartbeat))
             .route("/api/mobile/devices", get(devices))
+            .route("/api/mobile/notifications/read", post(notification_read))
             .route("/api/mobile/push-devices", get(push_devices))
             .route(
                 "/api/mobile/push-devices/{deviceId}",
@@ -543,6 +552,65 @@ async fn push_device_delete(
         return error(404, PUSH_DEVICE_NOT_FOUND);
     }
     auth::response(200, json!({ "ok": true }))
+}
+
+async fn notification_read(State(state): State<MobileRoutes>, request: Request) -> Response {
+    let user = match auth::require_user(&state.auth, request.headers()).await {
+        Ok(user) => user,
+        Err(response) => return *response,
+    };
+    let body = match body_of(request).await {
+        Ok(body) => body,
+        Err(response) => return *response,
+    };
+    let Some(id) = body["id"]
+        .as_str()
+        .filter(|id| !id.is_empty() && id.encode_utf16().count() <= 512)
+    else {
+        return error(400, "Invalid notification identity");
+    };
+    let session = match body.get("sessionId") {
+        None => "",
+        Some(value) => match value.as_str() {
+            Some(session) if session.encode_utf16().count() <= 256 => session,
+            _ => return error(400, "Invalid notification identity"),
+        },
+    };
+    let hub = state
+        .notification_hub
+        .as_ref()
+        .and_then(|slot| slot.lock().ok().and_then(|hub| hub.clone()));
+    if !session.is_empty() {
+        if let Some(hub) = hub {
+            hub.clear_chat_notification(&user.id, session, id).await;
+        }
+    } else {
+        let owner = user.id.clone();
+        let delivery = id.to_owned();
+        match state
+            .auth
+            .worker()
+            .run(move |db| {
+                Ok(crate::services::notification_delivery::read(
+                    db, &owner, &delivery,
+                )?)
+            })
+            .await
+        {
+            Ok(true) => {
+                if let Some(hub) = hub {
+                    hub.publish_notification_cleared(
+                        &user.id,
+                        "",
+                        crate::services::notification_delivery::receipt(id),
+                    );
+                }
+            }
+            Ok(false) => {}
+            Err(_) => return error(503, "Notification storage unavailable"),
+        }
+    }
+    axum::http::StatusCode::NO_CONTENT.into_response()
 }
 
 async fn push_device_test(State(state): State<MobileRoutes>, request: Request) -> Response {

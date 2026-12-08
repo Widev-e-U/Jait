@@ -2179,6 +2179,40 @@ impl WsHub {
         self.broadcast_user_event(user_id, envelope(kind, None, payload))
     }
 
+    pub(crate) fn publish_notification_cleared(&self, user: &str, session: &str, state: Value) {
+        if session.is_empty() {
+            self.broadcast_user_event(
+                user,
+                envelope("notification.cleared", Some(""), state.clone()),
+            );
+        } else {
+            self.broadcast_to_user_session(user, session, "notification.cleared", state.clone());
+        }
+        if let Some(read) = &self.config.chat_notification_read {
+            read(user.to_owned(), state);
+        }
+    }
+
+    pub(crate) async fn clear_chat_notification(
+        &self,
+        user: &str,
+        session: &str,
+        id: &str,
+    ) -> bool {
+        use crate::ws_user_authority::ChatNotificationRead;
+        let Some(authority) = &self.config.session_authority else {
+            return false;
+        };
+        match authority.read_chat_notification(user, session, id).await {
+            ChatNotificationRead::Forbidden => false,
+            ChatNotificationRead::Unchanged => true,
+            ChatNotificationRead::Cleared(state) => {
+                self.publish_notification_cleared(user, session, state);
+                true
+            }
+        }
+    }
+
     pub(crate) fn broadcast_user_event(&self, user_id: &str, event: Value) -> usize {
         self.fan_out_scoped(event, |client| {
             client
@@ -3685,14 +3719,8 @@ async fn send_session_wait_snapshot(
     );
 }
 
-/// `notification.read`: clear the user's stored completion notification for one chat and
-/// tell every client of that user (`ws.ts` `notification.cleared`).
-async fn read_chat_notification(
-    hub: &WsHub,
-    client_id: &str,
-    session: Option<&str>,
-    payload: &Value,
-) {
+/// Clear the user's exact notification and notify their authorized clients.
+async fn read_notification(hub: &WsHub, client_id: &str, session: Option<&Value>, payload: &Value) {
     let deny = |code: &str| {
         let bound = hub.session_binding(client_id);
         let _ = hub.send_to_client(
@@ -3700,32 +3728,46 @@ async fn read_chat_notification(
             error_envelope(Some(bound.as_deref().unwrap_or("")), code, ACCESS_REQUIRED),
         );
     };
-    let utf16 = |value: &str| value.encode_utf16().count();
-    let session = session.filter(|id| utf16(id) <= 256);
-    let id = payload
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty() && utf16(id) <= 512);
-    let (Some(session), Some(id)) = (session, id) else {
+    let session = match session {
+        None => "",
+        Some(value) => match value.as_str() {
+            Some(session) if session.encode_utf16().count() <= 256 => session,
+            _ => {
+                deny("BAD_REQUEST");
+                return;
+            }
+        },
+    };
+    let Some(id) = payload["id"]
+        .as_str()
+        .filter(|id| !id.is_empty() && id.encode_utf16().count() <= 512)
+    else {
         deny("BAD_REQUEST");
         return;
     };
-    let (Some((user, _)), Some(authority)) = (
-        current_identity(hub, client_id),
-        hub.config.session_authority.clone(),
-    ) else {
+    let Some((user, _)) = current_identity(hub, client_id) else {
         deny("SESSION_FORBIDDEN");
         return;
     };
-    match authority.read_chat_notification(&user, session, id).await {
-        crate::ws_user_authority::ChatNotificationRead::Forbidden => deny("SESSION_FORBIDDEN"),
-        crate::ws_user_authority::ChatNotificationRead::Unchanged => {}
-        crate::ws_user_authority::ChatNotificationRead::Cleared(state) => {
-            hub.broadcast_to_user_session(&user, session, "notification.cleared", state.clone());
-            if let Some(read) = &hub.config.chat_notification_read {
-                read(user, state);
-            }
+    if !session.is_empty() {
+        if !hub.clear_chat_notification(&user, session, id).await {
+            deny("SESSION_FORBIDDEN");
         }
+        return;
+    }
+    let Some(authority) = &hub.config.session_authority else {
+        deny("SESSION_FORBIDDEN");
+        return;
+    };
+    if authority
+        .read_user_notification(user.clone(), id.to_owned())
+        .await
+    {
+        hub.publish_notification_cleared(
+            &user,
+            "",
+            crate::services::notification_delivery::receipt(id),
+        );
     }
 }
 
@@ -4303,7 +4345,7 @@ async fn handle_message(
         "screen-share:start-request" => request_share_start(hub, client_id, payload).await,
         "screen-share:stop-request" => request_share_stop(hub, client_id, payload).await,
         "notification.read" => {
-            read_chat_notification(hub, client_id, session.as_deref(), &payload).await;
+            read_notification(hub, client_id, parsed.get("sessionId"), &payload).await;
         }
         "resource.subscribe" => {
             let resource = payload

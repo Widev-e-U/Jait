@@ -973,8 +973,8 @@
   "summary": {
     "total": 401,
     "unreviewed": 401,
-    "rustSourceMatches": 362,
-    "withoutRustSourceMatch": 39,
+    "rustSourceMatches": 364,
+    "withoutRustSourceMatch": 37,
     "percentNativeTested": null,
     "rustOnlyRoutes": 75,
     "clientPathsWithoutNodeRoute": 10,
@@ -989,7 +989,10 @@
         "file": "packages/gateway/src/server.ts",
         "line": 928
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/runtime/application.rs",
+        "line": 1966
+      },
       "rustDispatchCandidate": null,
       "binaryTests": [],
       "inProcessTests": [],
@@ -4548,7 +4551,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
-        "line": 143
+        "line": 152
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4570,7 +4573,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
-        "line": 144
+        "line": 153
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4592,7 +4595,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
-        "line": 142
+        "line": 151
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4613,7 +4616,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
-        "line": 132
+        "line": 140
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4635,7 +4638,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
-        "line": 131
+        "line": 139
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4657,7 +4660,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
-        "line": 130
+        "line": 138
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4681,7 +4684,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
-        "line": 129
+        "line": 137
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4700,9 +4703,14 @@
         "file": "packages/gateway/src/routes/mobile.ts",
         "line": 78
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/mobile.rs",
+        "line": 141
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_mobile_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": [
         "android"
@@ -4718,7 +4726,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
-        "line": 141
+        "line": 150
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4737,7 +4745,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
-        "line": 133
+        "line": 142
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4756,7 +4764,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
-        "line": 134
+        "line": 143
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4775,7 +4783,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
-        "line": 138
+        "line": 147
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4794,7 +4802,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
-        "line": 139
+        "line": 148
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4813,7 +4821,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
-        "line": 140
+        "line": 149
       },
       "rustDispatchCandidate": null,
       "binaryTests": [

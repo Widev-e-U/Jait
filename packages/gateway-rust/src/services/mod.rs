@@ -45,6 +45,7 @@ pub mod chat_notifications;
 pub mod input_requests;
 pub mod steering;
 
+pub(crate) mod notification_delivery;
 pub mod notifications;
 pub mod usage_refresh_cache;
 pub mod usage_summary;

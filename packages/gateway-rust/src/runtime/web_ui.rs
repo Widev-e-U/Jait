@@ -47,6 +47,12 @@ pub fn service(root: &Path) -> Router {
     Router::new().fallback_service(handler)
 }
 
+pub(super) async fn gateway_info() -> axum::Json<serde_json::Value> {
+    axum::Json(
+        serde_json::json!({"name": "jait-gateway", "version": crate::VERSION, "status": "ok"}),
+    )
+}
+
 fn not_found() -> Response {
     (
         StatusCode::NOT_FOUND,

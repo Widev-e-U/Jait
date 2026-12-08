@@ -174,7 +174,7 @@ async fn composed_binary_serves_the_built_ui_and_keeps_api_paths_json() {
 }
 
 #[tokio::test]
-async fn composed_binary_serves_no_ui_without_a_web_dir() {
+async fn composed_binary_identifies_the_gateway_without_a_web_dir() {
     let scratch = Scratch::new();
     let gateway = Gateway::start(&scratch, None);
     let client = reqwest::Client::builder()
@@ -186,8 +186,19 @@ async fn composed_binary_serves_no_ui_without_a_web_dir() {
         .send()
         .await
         .unwrap();
-    assert_eq!(root.status(), 404);
-    assert!(!root.text().await.unwrap().contains(SHELL_MARKER));
+    assert_eq!(root.status(), 200);
+    assert_eq!(
+        root.json::<Value>().await.unwrap(),
+        serde_json::json!({
+            "name": "jait-gateway", "version": jait_gateway::VERSION, "status": "ok"
+        })
+    );
+    let missing = client
+        .get(format!("{}/projects/no-ui", gateway.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), 404);
 }
 
 #[test]

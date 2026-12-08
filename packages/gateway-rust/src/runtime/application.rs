@@ -1953,6 +1953,7 @@ impl Application {
         );
         router = router.merge(
             super::mobile_mount::composed_mobile_routes(&auth, consent.clone(), scheduler.clone())
+                .with_notification_hub(ws_hub.clone())
                 .router(),
         );
         if let Some(root) = config
@@ -1961,6 +1962,11 @@ impl Application {
             .filter(|r| r.join("index.html").is_file())
         {
             router = router.fallback_service(crate::runtime::web_ui::service(root));
+        } else {
+            router = router.route(
+                "/",
+                axum::routing::get(crate::runtime::web_ui::gateway_info),
+            );
         }
         match Gateway::bind_router(listener, router).await {
             Ok(gateway) => Ok(Self {

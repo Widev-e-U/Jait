@@ -134,6 +134,127 @@ async fn mobile_routes_through_the_binary() {
     };
     use reqwest::Method as M;
 
+    let receipt_path = "/api/mobile/notifications/read";
+    let exact = json!({"id":"attention:original"});
+    let response = client
+        .post(url(receipt_path))
+        .json(&exact)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 401);
+    for invalid in [
+        json!({"id":""}),
+        json!({"id":7}),
+        json!({"id":"x","sessionId":null}),
+        json!({"id":"😀".repeat(257)}),
+        json!({"id":"x","sessionId":"😀".repeat(129)}),
+    ] {
+        let (status, body) = call(M::POST, receipt_path.into(), owner.clone(), Some(invalid)).await;
+        assert_eq!(
+            (status, body),
+            (400, json!({"error":"Invalid notification identity"}))
+        );
+    }
+
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    let owner_id: String = db
+        .query_row("SELECT id FROM users WHERE username='owner'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let scope = format!("notifications:{owner_id}");
+    let now = chrono::Utc::now().timestamp_millis();
+    let deliveries = json!([
+        {"id":"attention:original","createdAt":now,"external":true},
+        {"id":"thread:newer","createdAt":now,"notification":{"id":"thread:newer","title":"Unread"}},
+        {"id":"thread:expired","createdAt":now - 8 * 24 * 60 * 60 * 1000_i64,"external":true}
+    ]);
+    db.execute("INSERT INTO session_state(session_id,key,value,updated_at) VALUES(?1,'notification.delivery',?2,datetime('now'))",
+        [&scope, &deliveries.to_string()]).unwrap();
+    let read_deliveries = || {
+        let text: String = db.query_row("SELECT value FROM session_state WHERE session_id=?1 AND key='notification.delivery'", [&scope], |row| row.get(0)).unwrap();
+        serde_json::from_str::<Value>(&text).unwrap()
+    };
+    for (token, body) in [
+        (&other, exact.clone()),
+        (&owner, json!({"id":"thread:expired"})),
+        (
+            &owner,
+            json!({"id":"attention:original","sessionId":"unknown"}),
+        ),
+    ] {
+        let (status, body) = call(M::POST, receipt_path.into(), token.clone(), Some(body)).await;
+        assert_eq!((status, body), (204, json!("")));
+        assert_eq!(read_deliveries(), deliveries);
+    }
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+    let ws_url = format!("{}/ws", gateway.base.replacen("http://", "ws://", 1));
+    let mut request = ws_url.into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("Authorization", format!("Bearer {owner}").parse().unwrap());
+    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    // The upgrade can complete before the gateway binds the socket to the user.
+    let message = tokio::time::timeout(Duration::from_secs(5), socket.next())
+        .await
+        .expect("WebSocket identity admission timed out")
+        .unwrap()
+        .unwrap();
+    let admitted: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+    assert_eq!(admitted["type"], "session.created", "{admitted}");
+    assert_eq!(admitted["payload"]["authenticated"], true, "{admitted}");
+    let cleared = json!([{"id":"attention:original","createdAt":now}, deliveries[1]]);
+    for _ in 0..2 {
+        let (status, body) = call(
+            M::POST,
+            receipt_path.into(),
+            owner.clone(),
+            Some(exact.clone()),
+        )
+        .await;
+        assert_eq!((status, body), (204, json!("")));
+        assert_eq!(read_deliveries(), cleared);
+    }
+    for id in ["attention:original", "thread:newer"] {
+        if id == "thread:newer" {
+            socket
+                .send(Message::Text(
+                    json!({"type":"notification.read","payload":{"id":id}})
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .unwrap();
+        }
+        let event = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let message = socket.next().await.unwrap().unwrap();
+                if let Message::Text(text) = message {
+                    let event: Value = serde_json::from_str(&text).unwrap();
+                    if event["type"] == "notification.cleared" {
+                        break event;
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(event["sessionId"], "");
+        assert_eq!(
+            event["payload"],
+            json!({"id":id,"sessionId":"","replaceId":id,"read":true})
+        );
+    }
+    assert_eq!(
+        read_deliveries(),
+        json!([cleared[0], {"id":"thread:newer","createdAt":now}])
+    );
+    drop(socket);
+    drop(db);
+
     let mut ids = Vec::new();
     for token in [&owner, &owner, &other] {
         let response = client
