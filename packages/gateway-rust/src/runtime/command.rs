@@ -87,81 +87,88 @@ impl CommandPool {
             .clone()
             .try_acquire_owned()
             .map_err(|_| failure("command capacity unavailable"))?;
-        for (index, arg) in spec.args.iter().enumerate() {
-            if arg.contains('\0') {
-                return Err(failure(format!(
-                    "The argument 'args[{index}]' must be a string without null bytes. Received {}",
-                    inspect_argument(arg)
-                )));
-            }
-        }
         let mut builder = Command::new(&spec.program);
         if !self.inherit_environment {
             builder.env_clear();
         }
-        builder
-            .args(&spec.args)
-            .envs(&self.environment)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            builder.as_std_mut().process_group(0);
-        }
-        let mut child = spawn_with_retry(&mut builder).await.map_err(|error| {
-            if !spec.program.contains(['/', '\\'])
-                && matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-                )
-            {
-                failure(format!(
-                    "Executable not found in $PATH: {}",
-                    serde_json::to_string(&spec.program).expect("program string")
-                ))
-            } else {
-                failure(format!(
-                    "spawn {} {}",
-                    spec.program,
-                    spawn_error_code(&error)
-                ))
-            }
-        })?;
-        #[cfg(unix)]
-        let _group = OwnedProcessGroup(child.id().expect("spawned process") as i32);
-        let _stdin = child.stdin.take();
-        let stdout = child.stdout.take().expect("piped stdout");
-        let stderr = child.stderr.take().expect("piped stderr");
-        let (mut stdout_bytes, mut stderr_bytes) = (Vec::new(), Vec::new());
-        let completed = tokio::time::timeout(Duration::from_millis(spec.timeout_ms), async {
-            tokio::try_join!(
-                read_pipe(stdout, spec.max_buffer, "stdout", &mut stdout_bytes),
-                read_pipe(stderr, spec.max_buffer, "stderr", &mut stderr_bytes),
-                async { child.wait().await.map_err(|e| failure(e.to_string())) }
-            )
-        })
-        .await;
-        let (_, _, status) = match completed {
-            Ok(Ok(value)) => value,
-            error => {
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-                return Err(match error {
-                    Ok(Err(e)) => e,
-                    _ => command_failed(spec, &String::from_utf8_lossy(&stderr_bytes)),
-                });
-            }
-        };
-        let stdout = String::from_utf8_lossy(&stdout_bytes).into_owned();
-        let stderr = String::from_utf8_lossy(&stderr_bytes).into_owned();
-        if !status.success() {
-            return Err(command_failed(spec, &stderr));
-        }
-        Ok(CommandOutput { stdout, stderr })
+        builder.envs(&self.environment).stdin(Stdio::piped());
+        run_command(spec, builder).await
     }
+}
+
+/// Shared subprocess lifecycle for callers that supply their own environment and cwd.
+pub(crate) async fn run_command(
+    spec: &CommandSpec,
+    mut builder: Command,
+) -> Result<CommandOutput, CommandFailure> {
+    for (index, arg) in spec.args.iter().enumerate() {
+        if arg.contains('\0') {
+            return Err(failure(format!(
+                "The argument 'args[{index}]' must be a string without null bytes. Received {}",
+                inspect_argument(arg)
+            )));
+        }
+    }
+    builder
+        .args(&spec.args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        builder.as_std_mut().process_group(0);
+    }
+    let mut child = spawn_with_retry(&mut builder).await.map_err(|error| {
+        if !spec.program.contains(['/', '\\'])
+            && matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+            )
+        {
+            failure(format!(
+                "Executable not found in $PATH: {}",
+                serde_json::to_string(&spec.program).expect("program string")
+            ))
+        } else {
+            failure(format!(
+                "spawn {} {}",
+                spec.program,
+                spawn_error_code(&error)
+            ))
+        }
+    })?;
+    #[cfg(unix)]
+    let _group = OwnedProcessGroup(child.id().expect("spawned process") as i32);
+    let _stdin = child.stdin.take();
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let (mut stdout_bytes, mut stderr_bytes) = (Vec::new(), Vec::new());
+    let completed = tokio::time::timeout(Duration::from_millis(spec.timeout_ms), async {
+        tokio::try_join!(
+            read_pipe(stdout, spec.max_buffer, "stdout", &mut stdout_bytes),
+            read_pipe(stderr, spec.max_buffer, "stderr", &mut stderr_bytes),
+            async { child.wait().await.map_err(|e| failure(e.to_string())) }
+        )
+    })
+    .await;
+    let (_, _, status) = match completed {
+        Ok(Ok(value)) => value,
+        error => {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            return Err(match error {
+                Ok(Err(e)) => e,
+                _ => command_failed(spec, &String::from_utf8_lossy(&stderr_bytes)),
+            });
+        }
+    };
+    let stdout = String::from_utf8_lossy(&stdout_bytes).into_owned();
+    let stderr = String::from_utf8_lossy(&stderr_bytes).into_owned();
+    if !status.success() {
+        return Err(command_failed(spec, &stderr));
+    }
+    Ok(CommandOutput { stdout, stderr })
 }
 /// `ETXTBSY` is transient rather than a property of the command: a concurrent
 /// `fork` (another task spawning a child of its own) can inherit a write

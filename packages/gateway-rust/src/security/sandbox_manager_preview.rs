@@ -58,18 +58,9 @@ pub struct PreviewBrowserLauncher {
 
 impl PreviewBrowserLauncher {
     pub fn new(host: Arc<dyn PreviewDockerHost>, socket: &Path) -> Result<Self> {
-        let path = socket
-            .to_str()
-            .filter(|path| !path.chars().any(char::is_control))
-            .filter(|_| {
-                socket.is_absolute()
-                    && socket.file_name().is_some()
-                    && !socket.components().any(|part| part == Component::ParentDir)
-            })
-            .ok_or_else(|| error("Preview browser requires an absolute local Docker socket"))?;
         Ok(Self {
             host,
-            endpoint: format!("unix://{path}"),
+            endpoint: docker_socket_endpoint(socket)?,
         })
     }
 
@@ -114,6 +105,19 @@ impl PreviewBrowserLauncher {
             Err(failure) => Err(failure),
         }
     }
+}
+
+pub(crate) fn docker_socket_endpoint(socket: &Path) -> Result<String> {
+    let path = socket
+        .to_str()
+        .filter(|path| !path.chars().any(char::is_control))
+        .filter(|_| {
+            socket.is_absolute()
+                && socket.file_name().is_some()
+                && !socket.components().any(|part| part == Component::ParentDir)
+        })
+        .ok_or_else(|| error("Preview browser requires an absolute local Docker socket"))?;
+    Ok(format!("unix://{path}"))
 }
 
 fn no_such_container(failure: &crate::tools::core_io::HostError) -> bool {

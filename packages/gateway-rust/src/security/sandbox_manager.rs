@@ -13,6 +13,8 @@ pub use lifecycle::*;
 
 #[path = "sandbox_manager_preview.rs"]
 mod preview;
+#[cfg(unix)]
+pub(crate) use preview::docker_socket_endpoint;
 pub use preview::{
     OwnedPreviewBrowser, PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewDockerHost,
 };

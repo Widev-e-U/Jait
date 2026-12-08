@@ -85,12 +85,17 @@ also disables the project mount and returns these three ports. The native lease
 validates the reported bindings before probing readiness. A failed create
 can reclaim an observed container only when its attempt label matches. A
 cancelled waiter leaves teardown to the supervisor, which removes the full
-container ID. The launcher binds one Unix socket and needs only a Docker command
-adapter and a task supervisor. The executable adapter, session wiring, Chromium
-network policy, and reconciliation of a stopped container that appears after
-failed-create inspection are open. Preview URL refresh coverage remains pending.
+container ID. The Unix executable adapter pins the Docker path and socket and
+starts children with an empty environment and a private working and config
+directory. It bounds subprocess output and lifetime and can drain teardown
+submitted during launch. Gateway composition must stop new launches and release
+session leases before draining the adapter. Wiring it into session startup,
+enforcing Chromium network policy, and reconciling stopped containers that
+appear after failed-create inspection are open. Preview URL refresh coverage
+remains pending.
 [Reference live-view launcher](../packages/gateway/src/services/live-view-manager.ts#L74) ·
 [Native preview lease](../packages/gateway-rust/src/security/sandbox_manager_preview.rs) ·
+[Unix Docker adapter](../packages/gateway-rust/src/runtime/preview_docker.rs) ·
 [Engine fixture](../packages/gateway-rust/src/security/sandbox_manager_browser_tests.rs).
 
 The replacement must check current session ownership and derive the subscriber

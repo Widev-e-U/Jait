@@ -34,6 +34,8 @@ pub mod node_ws;
 pub(crate) mod plan_integration;
 #[cfg(unix)]
 pub mod preview_authority;
+#[cfg(unix)]
+pub mod preview_docker;
 pub mod preview_mount;
 pub mod primary_link;
 mod project_watch;
