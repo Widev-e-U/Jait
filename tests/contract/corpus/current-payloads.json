@@ -555,7 +555,8 @@
       "last_selected_at": "user_settings:last_selected_at:α🙂",
       "chat_streaming_action": "user_settings:chat_streaming_action:α🙂",
       "selected_model": "user_settings:selected_model:α🙂",
-      "navigation_order": "[\"chat\",\"agents\"]"
+      "navigation_order": "[\"chat\",\"agents\"]",
+      "default_chat_runtime_mode": "user_settings:default_chat_runtime_mode:α🙂"
     },
     "users": {
       "id": "users:id:α🙂",

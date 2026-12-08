@@ -7,7 +7,10 @@ edition.workspace = true
 jait-desktop-core = { path = "../jait-desktop-core" }
 serde.workspace = true
 serde_json.workspace = true
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
+# ring instead of reqwest's default aws-lc-rs: aws-lc-sys C sources do not build with the
+# clang-cl cross toolchain used for the Windows installer.
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 uuid.workspace = true
 dirs.workspace = true
 parking_lot.workspace = true

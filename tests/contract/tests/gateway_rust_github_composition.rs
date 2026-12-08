@@ -214,8 +214,14 @@ async fn native_composition(steps: Value, init_error: bool, observe: bool) -> Va
         intake: None,
         auth: AuthState::new(auth_db, "github-route-fixture".into()).unwrap(),
         port,
-        agent_exists: Some(Arc::new(|u, a| u == "u" && a == "a")),
-        agent_exists_async: None,
+        agent_exists: Some(Arc::new(|u: String, a: String| {
+            Box::pin(async move { Ok(u == "u" && a == "a") })
+                as futures_util::future::BoxFuture<
+                    'static,
+                    Result<bool, jait_gateway::tools::core_io::HostError>,
+                >
+        })),
+        stateful_installation: true,
         on_webhook: Some(Arc::new(move |event| {
             sink_events.lock().unwrap().push(event);
             let fail = sink_active.lock().unwrap()["sinkError"] == true;

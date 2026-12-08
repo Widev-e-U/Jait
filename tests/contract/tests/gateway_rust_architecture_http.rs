@@ -84,7 +84,10 @@ async fn compare(mut call: Value) {
     )
     .await
     .unwrap()
-    .with_architecture(ArchitectureRoutes { auth: auth.clone() });
+    .with_architecture(ArchitectureRoutes {
+        auth: auth.clone(),
+        ws_hub: None,
+    });
     let base = format!("http://{}", gateway.local_addr().unwrap());
     let (tx, rx) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(gateway.serve(async {

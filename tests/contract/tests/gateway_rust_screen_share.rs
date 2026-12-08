@@ -137,6 +137,7 @@ async fn compare(mut call: Value) {
                 ("start", event, Value::Null)
             }
             ScreenShareEffect::Handoff {
+                session: _,
                 session_id,
                 control_owner,
             } => (
@@ -185,6 +186,7 @@ async fn compare(mut call: Value) {
         auth: auth.clone(),
         service: service.clone(),
         port,
+        control: None,
     });
     let base = format!("http://{}", gateway.local_addr().unwrap());
     let (tx, rx) = tokio::sync::oneshot::channel();

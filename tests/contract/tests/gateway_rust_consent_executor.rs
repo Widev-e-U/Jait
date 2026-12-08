@@ -208,6 +208,8 @@ async fn native(call: &Value, work: &Path) -> Value {
                         } else {
                             5000.0
                         }),
+                        // Matches the TS driver, which never passes schedulerApproved.
+                        scheduler_approved: false,
                     },
                 )
                 .await
@@ -437,6 +439,7 @@ async fn owner_admission_and_dropped_consent_waits_cannot_dispatch_late_effects(
                     ExecuteOptions {
                         dry_run: true,
                         consent_timeout_ms: None,
+                        scheduler_approved: false,
                     },
                 )
                 .await
@@ -719,7 +722,8 @@ async fn admission_is_held_through_running_delegate_and_released_on_abort() {
                 &ctx,
                 ExecuteOptions {
                     dry_run: true,
-                    consent_timeout_ms: None
+                    consent_timeout_ms: None,
+                    scheduler_approved: false,
                 }
             )
             .await
@@ -736,7 +740,8 @@ async fn admission_is_held_through_running_delegate_and_released_on_abort() {
                 &ctx,
                 ExecuteOptions {
                     dry_run: true,
-                    consent_timeout_ms: None
+                    consent_timeout_ms: None,
+                    scheduler_approved: false,
                 }
             )
             .await
@@ -957,6 +962,7 @@ async fn delegate_retains_authenticated_context_and_injected_durable_audit_write
                 ExecuteOptions {
                     dry_run: true,
                     consent_timeout_ms: None,
+                    scheduler_approved: false,
                 },
             )
             .await
@@ -1104,6 +1110,7 @@ async fn malformed_nonobject_arguments_are_rejected_before_trust_consent_or_effe
                     ExecuteOptions {
                         dry_run,
                         consent_timeout_ms: None,
+                        scheduler_approved: false,
                     },
                 ),
             )

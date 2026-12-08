@@ -135,15 +135,17 @@ async fn observed_options(steps: Value, no_checker: bool, no_sink: bool) -> (Val
         auth: auth.clone(),
         port: manager,
         agent_exists: (!no_checker).then(|| {
-            Arc::new(move |u: &str, a: &str| {
+            Arc::new(move |u: String, a: String| {
                 exists_log
                     .lock()
                     .unwrap()
                     .push(json!({"name":"agentExists","args":[u,a]}));
-                exists_state.lock().unwrap()["agentMissing"] != true
+                let exists = exists_state.lock().unwrap()["agentMissing"] != true;
+                Box::pin(async move { Ok(exists) })
+                    as futures_util::future::BoxFuture<'static, Result<bool, HostError>>
             }) as AgentExists
         }),
-        agent_exists_async: None,
+        stateful_installation: false,
         on_webhook: (!no_sink).then(|| {
             Arc::new(move |e| {
                 sink_log

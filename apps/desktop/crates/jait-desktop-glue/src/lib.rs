@@ -1694,6 +1694,8 @@ impl HostState {
         let token = oauth["accessToken"].as_str().filter(|token| !token.is_empty())
             .filter(|_| oauth["expiresAt"].as_f64().is_none_or(|expires| expires >= chrono::Utc::now().timestamp_millis() as f64))
             .ok_or("Claude is not signed in (or its session expired). Start a Claude chat on this device to re-authenticate.")?;
+        // reqwest is built without a bundled provider; Err only means one is already installed.
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let response = reqwest::blocking::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
