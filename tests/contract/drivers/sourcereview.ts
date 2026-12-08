@@ -1794,7 +1794,7 @@ else{let secrets;try{secrets=JSON.parse(fs.readFileSync(path.join(state,'host-se
         update(...args:unknown[]){record('update',args);return call.updated??null;}
       };
       const method='createCron'+call.action[0].toUpperCase()+call.action.slice(1)+'Tool';
-      try{return {result:await m[method](scheduler).execute(call.input,{userId:'user',projectRoot:'/fixture/project'}),calls};}
+      try{return {result:await m[method](scheduler).execute(call.input,{userId:call.hasOwner === false ? undefined : 'user',sessionId:'s',projectRoot:'/fixture/project'}),calls};}
       catch(e){return {threw:(e as Error).message,calls};}
     }
     case 'sourcereview.sqlTool': {

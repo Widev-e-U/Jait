@@ -8790,7 +8790,7 @@
             "n": 1
           },
           "sessionId": "s",
-          "projectRoot": "/custom"
+          "projectRoot": "/fixture/project"
         },
         "module": "cronTools"
       },
@@ -8811,6 +8811,52 @@
         "action": "add",
         "input": null,
         "module": "cronTools"
+      },
+      {
+        "op": "sourcereview.cronTool",
+        "action": "add",
+        "input": {
+          "name": " name ",
+          "cron": " schedule ",
+          "toolName": " file_read_more ",
+          "input": {
+            "n": 1
+          },
+          "sessionId": "other-session",
+          "projectRoot": "/fixture/project"
+        },
+        "module": "cronTools"
+      },
+      {
+        "op": "sourcereview.cronTool",
+        "action": "add",
+        "input": {
+          "name": " name ",
+          "cron": " schedule ",
+          "toolName": " file_read_more ",
+          "input": {
+            "n": 1
+          },
+          "sessionId": "s",
+          "projectRoot": "/custom"
+        },
+        "module": "cronTools"
+      },
+      {
+        "op": "sourcereview.cronTool",
+        "action": "add",
+        "input": {
+          "name": " name ",
+          "cron": " schedule ",
+          "toolName": " file_read_more ",
+          "input": {
+            "n": 1
+          },
+          "sessionId": "s",
+          "projectRoot": "/fixture/project"
+        },
+        "module": "cronTools",
+        "hasOwner": false
       }
     ],
     "assertions": [
@@ -8823,8 +8869,20 @@
               "ok": true,
               "message": "Cron job created",
               "data": {
-                "id": "created"
-              }
+                "id": "created",
+                "destinationLinks": [
+                  {
+                    "kind": "jait-link",
+                    "href": "/jobs?jobId=created",
+                    "label": "View scheduled job"
+                  }
+                ]
+              },
+              "changeFields": [
+                "schedule",
+                "toolName",
+                "input"
+              ]
             },
             "calls": [
               [
@@ -8838,7 +8896,7 @@
                     "n": 1
                   },
                   "sessionId": "s",
-                  "projectRoot": "/custom"
+                  "projectRoot": "/fixture/project"
                 }
               ]
             ]
@@ -8848,8 +8906,20 @@
               "ok": true,
               "message": "Cron job created",
               "data": {
-                "id": "created"
-              }
+                "id": "created",
+                "destinationLinks": [
+                  {
+                    "kind": "jait-link",
+                    "href": "/jobs?jobId=created",
+                    "label": "View scheduled job"
+                  }
+                ]
+              },
+              "changeFields": [
+                "schedule",
+                "toolName",
+                "input"
+              ]
             },
             "calls": [
               [
@@ -8871,8 +8941,20 @@
               "ok": true,
               "message": "Cron job created",
               "data": {
-                "id": "created"
-              }
+                "id": "created",
+                "destinationLinks": [
+                  {
+                    "kind": "jait-link",
+                    "href": "/jobs?jobId=created",
+                    "label": "View scheduled job"
+                  }
+                ]
+              },
+              "changeFields": [
+                "schedule",
+                "toolName",
+                "input"
+              ]
             },
             "calls": [
               [
@@ -8888,6 +8970,27 @@
                 }
               ]
             ]
+          },
+          {
+            "result": {
+              "ok": false,
+              "message": "Schedule the job from the chat and project where it will run."
+            },
+            "calls": []
+          },
+          {
+            "result": {
+              "ok": false,
+              "message": "Schedule the job from the chat and project where it will run."
+            },
+            "calls": []
+          },
+          {
+            "result": {
+              "ok": false,
+              "message": "A scheduled job requires an owning account."
+            },
+            "calls": []
           }
         ]
       }
@@ -8945,8 +9048,21 @@
               "ok": true,
               "message": "Cron job updated",
               "data": {
-                "id": "job"
-              }
+                "id": "job",
+                "destinationLinks": [
+                  {
+                    "kind": "jait-link",
+                    "href": "/jobs?jobId=job",
+                    "label": "View updated job"
+                  }
+                ]
+              },
+              "changeFields": [
+                "name",
+                "cron",
+                "enabled",
+                "input"
+              ]
             },
             "calls": [
               [
