@@ -619,7 +619,7 @@ impl VoiceRoutes {
         {
             match dictation.configuration(user.id.clone()).await {
                 Ok(Some(config)) => {
-                    return match dictation.transcribe(config, &audio).await {
+                    return match dictation.transcribe(user.id, config, &audio).await {
                         Ok(text) => auth::response(200, json!({"text": text})),
                         Err(DictationError::InvalidAudio) => auth::response(
                             400,

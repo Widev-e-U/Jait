@@ -119,6 +119,16 @@ label validation, restart persistence, clearing the label, and omission of the
 stored profile and token from settings responses. Inventory freshness and all six
 inventory tests passed on the same candidate. All 13 TypeScript meeting and
 dictation reference tests passed (`01a256f3-68d6-7ad6-b127-2329004f0ee6`).
+Rust dictation enrollment requests bounded embeddings from the configured
+Parakeet endpoint, rejects duplicate and dissimilar samples, and checks the
+owner and enrollment ID again before saving after a network request. The
+frozen enrollment candidate passed all three composed voice tests and all
+11 composed plans and meeting tests serially
+(`01a25707-d9ec-7e36-aad5-610d998cad90`). Both registration timeouts from
+its earlier parallel run passed in the serial run. The four index files
+matched the tested snapshot, and the gateway binary hash stayed unchanged
+throughout the serial run.
+
 [TypeScript route group](../packages/gateway/src/routes/meeting-recordings.ts) ·
 [TypeScript dictation handler](../packages/gateway/src/routes/voice.ts) ·
 [Rust route group](../packages/gateway-rust/src/routes/meeting_recordings.rs) ·

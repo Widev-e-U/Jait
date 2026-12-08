@@ -8,14 +8,18 @@ use crate::{
     },
     text::{js_trim, js_whitespace},
 };
+mod voice_profile;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::{Client, RequestBuilder, Response};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{collections::HashSet, net::Ipv4Addr, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 use url::{Host, Url};
+use voice_profile::{VoiceEmbedding, VoiceProfile};
 
 const SECRET_TYPE: &str = "meeting-recording";
 const SECRET_KEY: &str = "configuration";
@@ -54,35 +58,6 @@ pub struct MeetingConfiguration {
     voice_profile: Option<VoiceProfile>,
     #[serde(default)]
     learn_meeting_voices: bool,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct VoiceProfile {
-    enrollment_id: String,
-    label: String,
-    samples: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    anchor: Option<Vec<f64>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    average: Option<Vec<f64>>,
-    recent: Vec<String>,
-}
-
-impl VoiceProfile {
-    fn new(label: String) -> Self {
-        Self {
-            enrollment_id: uuid::Uuid::new_v4().to_string(),
-            label,
-            samples: 0,
-            model: None,
-            anchor: None,
-            average: None,
-            recent: Vec::new(),
-        }
-    }
 }
 
 #[derive(Deserialize)]
@@ -510,6 +485,7 @@ impl MeetingDictation {
 
     pub(crate) async fn transcribe(
         &self,
+        owner: String,
         config: MeetingConfiguration,
         encoded: &str,
     ) -> Result<String, DictationError> {
@@ -520,10 +496,52 @@ impl MeetingDictation {
             .in_flight
             .try_acquire()
             .map_err(|_| DictationError::Busy)?;
-        let segments = speech(&self.client, &config, audio, "audio/wav", false, 30)
-            .await
-            .ok_or(DictationError::TranscriptionFailed)?;
-        Ok(segments
+        let enrollment = config.voice_profile.as_ref().map(|profile| {
+            (
+                profile.enrollment_id.clone(),
+                hex::encode(Sha256::digest(&audio)),
+            )
+        });
+        let speech = speech(
+            &self.client,
+            &config,
+            audio,
+            "audio/wav",
+            false,
+            30,
+            enrollment.is_some(),
+        )
+        .await
+        .ok_or(DictationError::TranscriptionFailed)?;
+        if !speech.segments.is_empty()
+            && let Some(((enrollment_id, digest), embedding)) = enrollment.zip(speech.embedding)
+        {
+            let secrets = self.secrets.clone();
+            let saved = self
+                .db
+                .run(move |db| {
+                    // The profile can be cleared or replaced while Parakeet is working.
+                    if !UserService::new(db).is_owner(&owner)? {
+                        return Ok(());
+                    }
+                    let mut current = MeetingConfiguration::load(db, &secrets, &owner)?;
+                    if current
+                        .voice_profile
+                        .as_mut()
+                        .filter(|profile| profile.enrollment_id == enrollment_id)
+                        .is_some_and(|profile| profile.learn(embedding, digest))
+                    {
+                        current.save(db, &secrets, &owner)?;
+                    }
+                    Ok(())
+                })
+                .await;
+            if saved.is_err() {
+                eprintln!("Could not update the dictation voice profile");
+            }
+        }
+        Ok(speech
+            .segments
             .iter()
             .filter_map(|segment| segment["text"].as_str())
             .collect::<Vec<_>>()
@@ -537,7 +555,16 @@ pub async fn preview(
     bytes: Vec<u8>,
     mime: String,
 ) -> Option<Vec<Value>> {
-    speech(client, configuration, bytes, &mime, true, 15).await
+    Some(
+        speech(client, configuration, bytes, &mime, true, 15, false)
+            .await?
+            .segments,
+    )
+}
+
+struct SpeechRecognition {
+    segments: Vec<Value>,
+    embedding: Option<VoiceEmbedding>,
 }
 
 async fn speech(
@@ -547,13 +574,14 @@ async fn speech(
     mime: &str,
     preview: bool,
     timeout: u64,
-) -> Option<Vec<Value>> {
+    enroll: bool,
+) -> Option<SpeechRecognition> {
     let url = service_url(&configuration.settings.parakeet_url, "/transcribe")?;
-    let response = successful(
-        client.post(url).header("content-type", mime).body(bytes),
-        timeout,
-    )
-    .await?;
+    let mut request = client.post(url).header("content-type", mime).body(bytes);
+    if enroll {
+        request = request.header("x-jait-speaker-enroll", "1");
+    }
+    let response = successful(request, timeout).await?;
     let data = bounded_json(response).await?;
     let segments = data["segments"].as_array()?;
     if segments.len() > if preview { 80 } else { 4000 } {
@@ -575,7 +603,13 @@ async fn speech(
             output.push(serde_json::json!({"start":segment["start"],"text":line}));
         }
     }
-    Some(output)
+    let embedding = enroll
+        .then(|| VoiceEmbedding::parse(&data["embedding"]))
+        .flatten();
+    Some(SpeechRecognition {
+        segments: output,
+        embedding,
+    })
 }
 
 pub(super) async fn transcribe(
@@ -585,7 +619,9 @@ pub(super) async fn transcribe(
     mime: &str,
     allow_silence: bool,
 ) -> Option<String> {
-    let segments = speech(client, configuration, bytes, mime, false, 45 * 60).await?;
+    let segments = speech(client, configuration, bytes, mime, false, 45 * 60, false)
+        .await?
+        .segments;
     if segments.is_empty() && !allow_silence {
         return None;
     }

@@ -295,6 +295,21 @@ async fn voice_routes_through_the_binary() {
                                 "segments": vec![json!({"start":0,"text":"word"}); 4001],
                             }))
                             .into_response(),
+                            [byte @ 5..=8, _, _] => {
+                                assert_eq!(headers["x-jait-speaker-enroll"], "1");
+                                assert!(!headers.contains_key("x-jait-speaker-reference"));
+                                if *byte == 5 {
+                                    arrived.notify_one();
+                                    release.notified().await;
+                                }
+                                let mut vector = [0.0; 16];
+                                vector[usize::from(*byte == 8)] = 2.0;
+                                Json(json!({
+                                    "segments": [{"start":0,"text":"Sample"}],
+                                    "embedding":{"model":"a".repeat(64),"vector":vector},
+                                }))
+                                .into_response()
+                            }
                             _ => panic!("unexpected dictation payload"),
                         }
                     }
@@ -362,6 +377,38 @@ async fn voice_routes_through_the_binary() {
         dictation(&owner, json!(true), "AwMD").await,
         (200, json!({"text":""}))
     );
+    let settings = "/api/meeting-recordings/settings";
+    let profile = |label: &str| {
+        call(
+            M::PATCH,
+            settings.into(),
+            owner.clone(),
+            Some(json!({"dictationVoiceLabel":label})),
+        )
+    };
+    let setup = || call(M::GET, settings.into(), owner.clone(), None);
+    assert_eq!(profile("Owner").await.0, 200);
+    for (audio, samples) in [("BgYG", 1), ("BgYG", 1), ("BwcH", 2), ("CAgI", 2)] {
+        assert_eq!(
+            dictation(&owner, json!(true), audio).await,
+            (200, json!({"text":"Sample"}))
+        );
+        assert_eq!(setup().await.1["voiceProfileSamples"], samples);
+    }
+    assert_eq!(profile("Renamed").await.1["voiceProfileSamples"], 2);
+    let in_flight = tokio::spawn(dictation(&owner, json!(true), "BQUF"));
+    tokio::time::timeout(Duration::from_secs(10), arrived.notified())
+        .await
+        .unwrap();
+    assert_eq!(profile("").await.0, 200);
+    assert_eq!(profile("New enrollment").await.0, 200);
+    release.notify_one();
+    assert_eq!(in_flight.await.unwrap(), (200, json!({"text":"Sample"})));
+    let (_, current) = setup().await;
+    assert_eq!(current["dictationVoiceLabel"], "New enrollment");
+    assert_eq!(current["voiceProfileSamples"], 0);
+    assert!(current.get("voiceProfile").is_none());
+
     let whisper_url = format!("http://{address}");
     let (st, body) = call(
         M::PATCH,
