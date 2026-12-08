@@ -973,12 +973,12 @@
   "summary": {
     "total": 401,
     "unreviewed": 401,
-    "rustSourceMatches": 357,
-    "withoutRustSourceMatch": 44,
+    "rustSourceMatches": 362,
+    "withoutRustSourceMatch": 39,
     "percentNativeTested": null,
     "rustOnlyRoutes": 75,
-    "clientPathsWithoutNodeRoute": 8,
-    "catchAllFallbacksExcluded": 8
+    "clientPathsWithoutNodeRoute": 10,
+    "catchAllFallbacksExcluded": 3
   },
   "entries": [
     {
@@ -2457,10 +2457,15 @@
         "file": "packages/gateway/src/server.ts",
         "line": 1090
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/preview_file.rs",
+        "line": 40
+      },
       "rustDispatchCandidate": null,
       "binaryTests": [],
-      "inProcessTests": [],
+      "inProcessTests": [
+        "packages/gateway-rust/tests/preview_file_mounts.rs"
+      ],
       "clients": []
     },
     {
@@ -2492,10 +2497,17 @@
         "file": "packages/gateway/src/server.ts",
         "line": 1122
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/preview_proxy.rs",
+        "line": 153
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
-      "inProcessTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_session_routes.rs"
+      ],
+      "inProcessTests": [
+        "packages/gateway-rust/tests/preview_proxy_mounts.rs"
+      ],
       "clients": []
     },
     {
@@ -4419,7 +4431,9 @@
         "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
       ],
       "inProcessTests": [],
-      "clients": []
+      "clients": [
+        "android"
+      ]
     },
     {
       "method": "POST",
@@ -4439,6 +4453,7 @@
       ],
       "inProcessTests": [],
       "clients": [
+        "android",
         "web"
       ]
     },
@@ -4652,7 +4667,9 @@
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"
       ],
-      "clients": []
+      "clients": [
+        "android"
+      ]
     },
     {
       "method": "GET",
@@ -4687,7 +4704,9 @@
       "rustDispatchCandidate": null,
       "binaryTests": [],
       "inProcessTests": [],
-      "clients": []
+      "clients": [
+        "android"
+      ]
     },
     {
       "method": "GET",
@@ -8460,7 +8479,9 @@
         "packages/gateway-rust/tests/application_mounts.rs",
         "packages/gateway-rust/tests/thread_http_contract.rs"
       ],
-      "clients": []
+      "clients": [
+        "android"
+      ]
     },
     {
       "method": "POST",
@@ -8490,7 +8511,9 @@
         "packages/gateway-rust/tests/application_mounts.rs",
         "packages/gateway-rust/tests/thread_http_contract.rs"
       ],
-      "clients": []
+      "clients": [
+        "android"
+      ]
     },
     {
       "method": "DELETE",
@@ -9070,6 +9093,7 @@
         "packages/gateway-rust/tests/user_question_requests.rs"
       ],
       "clients": [
+        "android",
         "web"
       ]
     },
@@ -9464,7 +9488,10 @@
         "file": "packages/gateway/src/routes/browser-devtools.ts",
         "line": 78
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/browser_devtools.rs",
+        "line": 371
+      },
       "rustDispatchCandidate": null,
       "binaryTests": [],
       "inProcessTests": [],
@@ -9495,10 +9522,15 @@
         "file": "packages/gateway/src/server.ts",
         "line": 1092
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/preview_file.rs",
+        "line": 42
+      },
       "rustDispatchCandidate": null,
       "binaryTests": [],
-      "inProcessTests": [],
+      "inProcessTests": [
+        "packages/gateway-rust/tests/preview_file_mounts.rs"
+      ],
       "clients": []
     },
     {
@@ -9543,7 +9575,10 @@
         "file": "packages/gateway/src/server.ts",
         "line": 1124
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/preview_proxy.rs",
+        "line": 156
+      },
       "rustDispatchCandidate": null,
       "binaryTests": [],
       "inProcessTests": [],
@@ -10025,6 +10060,15 @@
       ]
     },
     {
+      "path": "/api/consent",
+      "sources": [
+        "android"
+      ],
+      "files": [
+        "apps/mobile/android/app/src/main/java/dev/jait/mobile/AttentionApi.java"
+      ]
+    },
+    {
       "path": "/api/dev-file",
       "sources": [
         "web"
@@ -10050,6 +10094,15 @@
       ],
       "files": [
         "packages/api-client/src/meeting-recordings.ts"
+      ]
+    },
+    {
+      "path": "/api/mobile/consent",
+      "sources": [
+        "android"
+      ],
+      "files": [
+        "apps/mobile/android/app/src/main/java/dev/jait/mobile/AttentionApi.java"
       ]
     },
     {

@@ -72,3 +72,22 @@ test('prefixed meeting plugin records typed routes and literal loop members', ()
   }
   assert.ok(routes.every((entry) => entry.path.startsWith('/api/meeting-recordings/')));
 });
+
+
+test('scoped preview wildcards and the Android receipt consumer are inventoried', () => {
+  const inventory = JSON.parse(readFileSync(new URL('../../docs/gateway-rust-api-inventory.json', import.meta.url)));
+  for (const [method, path, source] of [
+    ['GET', '/api/dev-file/{}/*', 'preview_file.rs'],
+    ['ANY', '/api/dev-proxy/{}/*', 'preview_proxy.rs'],
+    ['GET', '/preview/{}/devtools/{}/*', 'browser_devtools.rs'],
+    ['GET', '/preview/{}/file/{}/*', 'preview_file.rs'],
+    ['ANY', '/preview/{}/proxy/{}/*', 'preview_proxy.rs'],
+  ]) {
+    const entry = inventory.entries.find((candidate) => candidate.method === method && candidate.path === path);
+    assert.equal(entry?.rust?.file, `packages/gateway-rust/src/routes/${source}`);
+    assert.equal(entry?.status, 'unreviewed');
+  }
+  assert.ok(inventory.rustOnly.every((entry) => !entry.path.endsWith('/*')));
+  const receipt = inventory.entries.find((entry) => entry.method === 'POST' && entry.path === '/api/mobile/notifications/read');
+  assert.ok(receipt?.clients.includes('android'));
+});

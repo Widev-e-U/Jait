@@ -5,13 +5,14 @@
 //   Node routes:     packages/gateway/src/server.ts and routes/*.ts (non-test)
 //   Rust routes:     packages/gateway-rust/src/**/*.rs (non-test)
 //   Black-box tests: packages/gateway-rust/tests/*.rs (the only evidence that counts as "tested")
-//   Clients:         apps/web, packages/cli, apps/desktop, packages/api-client (non-test, non-e2e)
+//   Clients:         apps/web, apps/mobile, packages/cli, apps/desktop, packages/api-client
 //
 // Status per Node HTTP route:
 //   unreviewed: source matches and absent matches are leads, not parity classifications.
 // No route is automatically classified: source references cannot establish mounting or behavior.
 //
-// Test and client references are path-level review leads, not proof of behavior. Catch-all Rust fallbacks ({*rest}) are excluded from the inventory.
+// Test and client references are path-level review leads, not proof of behavior.
+// Rust wildcard mounts require an exact wildcard path in the reference inventory.
 //
 // Usage: node scripts/gateway-rust-api-inventory.mjs [--check]
 //   Writes docs/gateway-rust-api-inventory.json. With --check, exits 1 if the file is stale.
@@ -176,13 +177,14 @@ for (const file of nodeFiles) {
 }
 const nodeEntries = [...nodeByKey.values()];
 const nodePaths = [...new Set(nodeEntries.map((e) => e.path))];
+const nodeWildcardPaths = new Set(nodePaths.filter((path) => path.endsWith("/*")));
 
 // --- Rust side -----------------------------------------------------------------------------
 let catchAllExcluded = 0;
 const rustCalls = [];
 for (const file of walk("packages/gateway-rust/src", (f) => f.endsWith(".rs") && !isRsTest(f))) {
   for (const call of rustRouteCalls(file, read(file))) {
-    if (call.path.includes("*")) {
+    if (call.path.includes("*") && !nodeWildcardPaths.has(call.path)) {
       catchAllExcluded++;
       continue;
     }
@@ -218,12 +220,13 @@ const CLIENT_SOURCES = [
   ["web", "apps/web/src"],
   ["cli", "packages/cli/src"],
   ["desktop", "apps/desktop"],
+  ["android", "apps/mobile/android/app/src/main/java"],
   ["api-client", "packages/api-client/src"],
 ];
 const CLIENT_LITERAL = /(["'`])(\/(?:api|preview)\/[^"'`\s]*)\1/g;
 const clientPaths = new Map();
 for (const [source, dir] of CLIENT_SOURCES) {
-  const files = walk(dir, (f) => /\.(tsx?|jsx?|mjs|cjs|rs)$/.test(f) && !isTsTest(f) && !isE2e(f));
+  const files = walk(dir, (f) => /\.(tsx?|jsx?|mjs|cjs|rs|java)$/.test(f) && !isTsTest(f) && !isE2e(f));
   for (const file of files) {
     for (const m of read(file).matchAll(CLIENT_LITERAL)) {
       const path = normalize(m[2]);
