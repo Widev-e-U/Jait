@@ -88,8 +88,7 @@ It uses a fixed script in an isolated world on the main frame and passes the
 selector as an argument. The confined browser lease checks the admitted origin,
 frame and document loader. The gateway rechecks the owner, current generation,
 and secret-safe state before returning capture data. The bounded collector
-uses main-frame CSS selectors and omits form control values. Managed browser
-console and network events still lack live transport. The HTTP-only preview
+uses main-frame CSS selectors and omits form control values. The HTTP-only preview
 returns the reference inspection envelope with nullable `page`, `snapshot`,
 `target`, and `screenshot` fields. It also retains the parsed `title`,
 `statusCode`, `selector`, `text`, `elements`, and `capturedAt` fields. The
@@ -119,8 +118,20 @@ frozen candidate from the four passing composed tests and scoped strict Clippy
 
 The TypeScript browser surface collects console messages, page errors, request
 failures and HTTP responses. The project panel reads those events from
-`browserEvents` on the preview session. The standalone preview session still
-returns an empty event list.
+`browserEvents` on the preview session. The Rust managed lease captures HTTP
+responses and request failures from the attached page and retains the most
+recent 200 events. Session reads, inspection, and the owner WebSocket use the
+same retained events. Console messages and page errors remain open.
+
+The Rust preview has a single approved origin and rejects cross-origin
+navigation. Its event capture follows that boundary and omits request metadata
+for other origins, credential-bearing URLs, and other Chromium attachments.
+The current lease and secret-safe checks apply before retention and publication.
+The HTTP-only preview has no Chromium attachment and returns an empty event
+list. The composed managed preview fixture covers owner delivery, a foreign
+attachment, a foreign origin, and secret-safe suppression
+(`01a25670-fae8-79bd-b778-207e6193b385`). A focused check of the collector
+covers redirects, buffer eviction and revocation (`01a25672-2f09-7575-8d67-1136d6a78a5a`).
 [TypeScript event producer](../packages/gateway/src/surfaces/playwright-node-bridge.cjs#L410) ·
 [TypeScript preview session](../packages/gateway/src/services/preview.ts#L623) ·
 [Project panel event filters](../apps/web/src/components/project/project-panel.tsx#L1630).

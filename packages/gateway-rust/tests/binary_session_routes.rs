@@ -1081,6 +1081,27 @@ server.listen(port, "127.0.0.1", () => {
     let mut viewer = None;
     let mut viewer_socket = None;
     if managed {
+        let events = started["session"]["browserEvents"].as_array().unwrap();
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(events[0]["id"], 1);
+        assert_eq!(events[0]["type"], "response");
+        assert_eq!(events[0]["level"], "info");
+        assert_eq!(events[0]["status"], 200);
+        assert_eq!(events[0]["text"], "HTTP 200");
+        assert_eq!(events[0]["method"], "GET");
+        assert_eq!(events[0]["url"], startup_url);
+        assert!(
+            chrono::DateTime::parse_from_rfc3339(events[0]["timestamp"].as_str().unwrap()).is_ok()
+        );
+        assert_eq!(events[1]["id"], 2);
+        assert_eq!(events[1]["type"], "requestfailed");
+        assert_eq!(events[1]["level"], "error");
+        assert_eq!(events[1]["text"], "net::ERR_ABORTED");
+        assert_eq!(events[1]["method"], "POST");
+        assert_eq!(
+            events[1]["url"],
+            format!("http://127.0.0.1:{free_port}/missing")
+        );
         let metrics = &started["session"]["metrics"];
         assert_eq!(metrics["url"], startup_url);
         assert_eq!(metrics["title"], "Startup page");
@@ -1201,6 +1222,10 @@ server.listen(port, "127.0.0.1", () => {
                             assert_eq!(metrics["title"], "Startup page");
                             continue;
                         }
+                        assert_eq!(
+                            session["browserEvents"],
+                            started["session"]["browserEvents"]
+                        );
                         assert_eq!(session["updatedAt"], metrics["sampledAt"]);
                         return metrics.clone();
                     }
@@ -1241,6 +1266,10 @@ server.listen(port, "127.0.0.1", () => {
             .await
             .unwrap();
         assert_eq!(state["session"]["metrics"]["url"], next_url);
+        assert_eq!(
+            state["session"]["browserEvents"],
+            started["session"]["browserEvents"]
+        );
 
         let screenshot_url = format!("{}/api/preview/screenshot/{session_id}", gateway.base);
         let capture = |token: &str| client.get(&screenshot_url).bearer_auth(token).send();
@@ -1278,6 +1307,10 @@ server.listen(port, "127.0.0.1", () => {
             .unwrap();
         let details = &inspected["inspect"];
         assert_eq!(details["status"], "ready");
+        assert_eq!(
+            details["browserEvents"],
+            started["session"]["browserEvents"]
+        );
         // The fake Target.getTargets metrics advertise a different URL from the committed frame.
         assert_eq!(details["metrics"]["url"], next_url);
         assert_eq!(details["page"]["url"], startup_url);
@@ -1353,6 +1386,18 @@ server.listen(port, "127.0.0.1", () => {
             .await
             .unwrap();
         assert_eq!(suppressed, json!({"screenshot": null, "suppressed": true}));
+        let private_state: Value = client
+            .get(format!("{}/api/preview/session/{session_id}", gateway.base))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(private_state["session"]["browserEvents"], json!([]));
         secret_safe("false");
 
         let hold = gateway.directory.join("hold-inspection");

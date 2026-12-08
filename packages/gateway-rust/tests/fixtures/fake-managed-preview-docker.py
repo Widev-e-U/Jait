@@ -137,6 +137,9 @@ elif command == 'start':
             assert attached and session == 'preview-session' and params == {'enabled': True}
             lifecycle = True
             result = {}
+        elif method == 'Network.enable':
+            assert attached and session == 'preview-session'
+            result = {}
         elif method == 'Page.navigate':
             assert attached and lifecycle and session == 'preview-session'
             if current_url == 'about:blank':
@@ -150,6 +153,21 @@ elif command == 'start':
                     relay.sendall(f'GET {target.path}?{target.query} HTTP/1.1\r\nHost: {target.netloc}\r\nConnection: close\r\n\r\n'.encode())
                     with relay.makefile('rb') as response:
                         assert b'preview-ok:/fixture?startup=1' in response.read(4096)
+                def network(method, request_id, session_id=session, **params):
+                    send_cdp({'method': 'Network.' + method, 'sessionId': session_id,
+                              'params': {'requestId': request_id, **params}})
+
+                network('requestWillBeSent', 'document', request={'url': current_url, 'method': 'GET'})
+                network('responseReceived', 'document', response={'url': current_url, 'status': 200})
+                network('loadingFinished', 'document')
+                missing_url = location + 'missing'
+                network('requestWillBeSent', 'fetch', request={'url': missing_url, 'method': 'POST'})
+                network('loadingFailed', 'fetch', errorText='net::ERR_ABORTED')
+                foreign_url = 'https://fixture.invalid/unapproved'
+                network('requestWillBeSent', 'cross', request={'url': foreign_url, 'method': 'GET'})
+                network('responseReceived', 'cross', response={'url': foreign_url, 'status': 499})
+                network('requestWillBeSent', 'foreign', 'other-session', request={'url': current_url, 'method': 'GET'})
+                network('responseReceived', 'foreign', 'other-session', response={'url': current_url, 'status': 499})
                 result = {'frameId': 'main-frame', 'loaderId': 'startup-loader'}
                 event = {'method': 'Page.lifecycleEvent', 'sessionId': session, 'params': {
                     'frameId': 'main-frame', 'loaderId': 'startup-loader', 'name': 'DOMContentLoaded',

@@ -1060,6 +1060,7 @@ mod unix_impl {
                         guard.sync_session(&session_id);
                         let status = guard.host.state(&session_id).map(|s| s.status);
                         if completed || !matches!(status, Some(PreviewStatus::Starting)) {
+                            let mut initial_events = None;
                             if let Some(config) = &runtime.managed
                                 && matches!(status, Some(PreviewStatus::Ready))
                             {
@@ -1077,6 +1078,9 @@ mod unix_impl {
                                 let launch = runtime
                                     .start_viewer(config, origin, &cancel, &replaced)
                                     .await;
+                                if let Some(lease) = &launch {
+                                    initial_events = lease.metrics().browser_events().await;
+                                }
                                 guard = owner_handle.lock().await;
                                 if !guard
                                     .host
@@ -1147,7 +1151,12 @@ mod unix_impl {
                                 }
                             }
                             let browser = runtime.get_browser(&owner_id, &session_id);
-                            let session = guard.session_json(&session_id, browser.as_ref());
+                            let mut session = guard.session_json(&session_id, browser.as_ref());
+                            if session["status"] == "ready"
+                                && let Some(events) = initial_events
+                            {
+                                session["browserEvents"] = Value::Array(events);
+                            }
                             runtime.broadcast(&owner_id, &session_id, session.clone());
                             return Ok(PreviewReply::Value(session));
                         }
@@ -1196,6 +1205,7 @@ mod unix_impl {
                 let mut ticks = interval_at(Instant::now() + period, period);
                 ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
                 let refresh = async {
+                    let mut last_event = None;
                     loop {
                         ticks.tick().await;
                         let (Some(runtime), Some(owner)) = (runtime.upgrade(), owner.upgrade())
@@ -1203,7 +1213,13 @@ mod unix_impl {
                             return;
                         };
                         runtime
-                            .refresh_viewer(&owner, &session_id, generation, &metrics)
+                            .refresh_viewer(
+                                &owner,
+                                &session_id,
+                                generation,
+                                &metrics,
+                                &mut last_event,
+                            )
                             .await;
                     }
                 };
@@ -1254,6 +1270,7 @@ mod unix_impl {
             session_id: &str,
             generation: PreviewGeneration,
             sampler: &ManagedPreviewMetrics,
+            last_event: &mut Option<u64>,
         ) {
             let Some(hub) = self.ws_hub.lock().ok().and_then(|guard| guard.clone()) else {
                 return;
@@ -1265,12 +1282,11 @@ mod unix_impl {
             let Ok(_publication) = sampler.publication.try_lock() else {
                 return;
             };
-            let Some(page) = sampler.read().await else {
-                return;
-            };
+            let page = sampler.read().await;
             if !hub.has_session_subscriber(&owner_id, session_id).await {
                 return;
             }
+            let events = sampler.browser_events().await;
             let mut owner = owner.lock().await;
             if owner.host.ready_origin(session_id, generation).is_none() {
                 return;
@@ -1281,17 +1297,63 @@ mod unix_impl {
             let Some(ManagedViewer::Ready { lease, metrics, .. }) = &mut meta.managed_viewer else {
                 return;
             };
-            if !lease.is_open()
-                || metrics
+            if !lease.is_open() {
+                return;
+            }
+            let page = page.filter(|page| {
+                metrics
                     .as_ref()
-                    .is_some_and(|previous| previous.page.url == page.url)
-            {
+                    .is_none_or(|previous| previous.page.url != page.url)
+            });
+            let events_changed = events
+                .as_ref()
+                .is_some_and(|events| browser_event_cursor(events) != *last_event);
+            if page.is_none() && !events_changed {
                 return;
             }
             let sampled_at = now_iso();
             meta.updated_at = sampled_at.clone();
-            *metrics = Some(SampledPage { page, sampled_at });
-            self.broadcast(&owner_id, session_id, owner.session_json(session_id, None));
+            if let Some(page) = page {
+                *metrics = Some(SampledPage { page, sampled_at });
+            }
+            let mut session = owner.session_json(session_id, None);
+            if let Some(events) = events {
+                *last_event = browser_event_cursor(&events);
+                session["browserEvents"] = Value::Array(events);
+            }
+            self.broadcast(&owner_id, session_id, session);
+        }
+
+        async fn session_with_events(
+            &self,
+            owner: &AsyncMutex<OwnerPreviews>,
+            session_id: &str,
+            browser: Option<&BrowserSessionRecord>,
+        ) -> Value {
+            let guard = owner.lock().await;
+            let sampler = guard.host.state(session_id).and_then(|state| {
+                let origin = guard.host.ready_origin(session_id, state.generation)?;
+                match guard.meta.get(session_id)?.managed_viewer.as_ref()? {
+                    ManagedViewer::Ready { lease, .. } if lease.is_open() => {
+                        Some((origin, lease.metrics()))
+                    }
+                    _ => None,
+                }
+            });
+            let Some((origin, sampler)) = sampler else {
+                return guard.session_json(session_id, browser);
+            };
+            drop(guard);
+            let events = sampler.browser_events().await;
+            let guard = owner.lock().await;
+            let mut session = guard.session_json(session_id, browser);
+            if origin.is_current()
+                && session["status"] == "ready"
+                && let Some(events) = events
+            {
+                session["browserEvents"] = Value::Array(events);
+            }
+            session
         }
 
         async fn managed_screenshot(&self, owner_id: &str, session_id: &str) -> Option<String> {
@@ -1359,6 +1421,7 @@ mod unix_impl {
                 .filter(|image| image.len() <= 1024 * 1024);
             let selector = selector.filter(|value| !value.is_empty() && value.len() <= 4096);
             let inspection = browser.inspect(selector).await;
+            let events = browser.browser_events().await;
             let owner = owner.lock().await;
             let current = owner
                 .meta
@@ -1369,7 +1432,10 @@ mod unix_impl {
             {
                 return Some(Value::Null);
             }
-            let session = owner.session_json(session_id, None);
+            let mut session = owner.session_json(session_id, None);
+            if let Some(events) = events {
+                session["browserEvents"] = Value::Array(events);
+            }
             Some(preview_inspection(session, inspection, screenshot))
         }
 
@@ -1450,6 +1516,11 @@ mod unix_impl {
                 () = cancel.wait_cancelled() => return Ok(Some(Value::Null)),
                 result = browser.change(change) => result,
             };
+            let events = if matches!(&result, Ok(Some(_))) {
+                browser.browser_events().await
+            } else {
+                None
+            };
             let mut owner = owner.lock().await;
             let Some(meta) = owner.meta.get_mut(session_id) else {
                 return Ok(Some(Value::Null));
@@ -1479,7 +1550,10 @@ mod unix_impl {
             let sampled_at = now_iso();
             meta.updated_at = sampled_at.clone();
             *metrics = Some(SampledPage { page, sampled_at });
-            let session = owner.session_json(session_id, None);
+            let mut session = owner.session_json(session_id, None);
+            if let Some(events) = events {
+                session["browserEvents"] = Value::Array(events);
+            }
             self.broadcast(owner_id, session_id, session.clone());
             Ok(Some(session))
         }
@@ -1586,8 +1660,10 @@ mod unix_impl {
                     let _ = guard.host.complete_start(&call.session_id).await;
                     guard.sync_session(&call.session_id);
                     let browser = self.get_browser(&call.owner_id, &call.session_id);
+                    drop(guard);
                     Ok(PreviewReply::Value(
-                        guard.session_json(&call.session_id, browser.as_ref()),
+                        self.session_with_events(&owner_handle, &call.session_id, browser.as_ref())
+                            .await,
                     ))
                 }
                 PreviewOperation::Logs { since_id } => {
@@ -1666,7 +1742,10 @@ mod unix_impl {
                             browser.clone()
                         })
                     };
-                    let session = guard.session_json(&call.session_id, browser.as_ref());
+                    drop(guard);
+                    let session = self
+                        .session_with_events(&owner_handle, &call.session_id, browser.as_ref())
+                        .await;
                     if changed {
                         self.broadcast(&call.owner_id, &call.session_id, session.clone());
                     }
@@ -2120,6 +2199,10 @@ mod unix_impl {
             Box::pin(async move { runtime.handle(call, cancel).await })
         });
         (PreviewRoutes::new(auth).with_port(port), host, runtime)
+    }
+
+    fn browser_event_cursor(events: &[Value]) -> Option<u64> {
+        events.last()?["id"].as_u64()
     }
 
     fn now_iso() -> String {

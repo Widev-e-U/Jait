@@ -130,6 +130,8 @@ impl LocalPreviewDockerHost {
             frame: Vec::new(),
             frame_state: CdpFrameState::Command,
             page: None,
+            capture: None,
+            pending_event: None,
             _lease: lease,
         };
         let workdir = self.workdir.clone();
@@ -379,12 +381,153 @@ struct PreviewCdpIo {
     frame: Vec<u8>,
     frame_state: CdpFrameState,
     page: Option<CdpPageAttachment>,
+    capture: Option<PreviewEventCapture>,
+    // Idle reads can be preempted while checking capture permission.
+    pending_event: Option<Value>,
     _lease: oneshot::Sender<()>,
 }
 
 struct CdpPageAttachment {
     target_id: String,
     session_id: String,
+}
+
+const MAX_BROWSER_EVENTS: usize = 200;
+const MAX_TRACKED_REQUESTS: usize = 200;
+
+struct PreviewEventCapture {
+    origin: url::Origin,
+    authority: Arc<dyn PreviewBrowserAuthority>,
+    requests: VecDeque<(String, PreviewRequest)>,
+    events: VecDeque<Value>,
+    next_id: u64,
+}
+
+struct PreviewRequest {
+    method: String,
+    url: String,
+}
+
+impl PreviewEventCapture {
+    fn clear(&mut self) {
+        self.requests.clear();
+        self.events.clear();
+    }
+
+    async fn observe(&mut self, message: &Value) {
+        let Some(method) = message["method"].as_str() else {
+            return;
+        };
+        let params = &message["params"];
+        let Some(id) = params["requestId"].as_str().filter(|id| id.len() <= 128) else {
+            return;
+        };
+        let index = self.requests.iter().position(|(key, _)| key == id);
+        if method == "Network.loadingFinished" {
+            if let Some(index) = index {
+                self.requests.remove(index);
+            }
+            return;
+        }
+        if !matches!(
+            method,
+            "Network.requestWillBeSent" | "Network.responseReceived" | "Network.loadingFailed"
+        ) {
+            return;
+        }
+        let incoming = (method == "Network.requestWillBeSent")
+            .then(|| self.request(&params["request"]))
+            .flatten();
+        if incoming.is_none() && index.is_none() {
+            return;
+        }
+        if self.authority.authorize_capture().await.is_err() {
+            self.clear();
+            return;
+        }
+        match method {
+            "Network.requestWillBeSent" => {
+                let previous = index.and_then(|index| self.requests.remove(index));
+                if let Some(event) = previous
+                    .as_ref()
+                    .and_then(|(_, request)| Self::response(request, &params["redirectResponse"]))
+                {
+                    self.push(event);
+                }
+                if let Some(request) = incoming {
+                    if self.requests.len() == MAX_TRACKED_REQUESTS {
+                        self.requests.pop_front();
+                    }
+                    self.requests.push_back((id.to_owned(), request));
+                }
+            }
+            "Network.responseReceived" => {
+                let event = index
+                    .and_then(|index| self.requests.get(index))
+                    .and_then(|(_, request)| Self::response(request, &params["response"]));
+                if let Some(event) = event {
+                    self.push(event);
+                }
+            }
+            "Network.loadingFailed" => {
+                if let Some((_, request)) = index.and_then(|index| self.requests.remove(index)) {
+                    let text = params["errorText"].as_str().unwrap_or("Request failed");
+                    self.push(json!({"type": "requestfailed", "level": "error",
+                        "text": text.chars().take(256).collect::<String>(),
+                        "url": request.url, "method": request.method}));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn request(&self, value: &Value) -> Option<PreviewRequest> {
+        let url = value["url"].as_str().filter(|url| url.len() <= 2048)?;
+        let parsed = url::Url::parse(url).ok()?;
+        if parsed.origin() != self.origin
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
+            return None;
+        }
+        let method = value["method"]
+            .as_str()
+            .filter(|method| !method.is_empty() && method.len() <= 32)?;
+        Some(PreviewRequest {
+            method: method.to_owned(),
+            url: url.to_owned(),
+        })
+    }
+
+    fn response(request: &PreviewRequest, response: &Value) -> Option<Value> {
+        let status = response["status"]
+            .as_f64()
+            .filter(|status| (100.0..=599.0).contains(status) && status.fract() == 0.0)?
+            as u16;
+        if response["url"] != request.url {
+            return None;
+        }
+        let level = match status {
+            500.. => "error",
+            400.. => "warn",
+            _ => "info",
+        };
+        Some(
+            json!({"type": "response", "level": level, "text": format!("HTTP {status}"),
+            "url": request.url, "method": request.method, "status": status}),
+        )
+    }
+
+    fn push(&mut self, mut event: Value) {
+        if self.events.len() == MAX_BROWSER_EVENTS {
+            self.events.pop_front();
+        }
+        self.next_id += 1;
+        event["id"] = json!(self.next_id);
+        event["timestamp"] =
+            json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        self.events.push_back(event);
+    }
 }
 
 enum CdpFrameState {
@@ -451,6 +594,10 @@ impl PreviewCdpPipe {
             "params": {"enabled": true}
         }))
         .await?;
+        if self.io.as_ref().is_some_and(|io| io.capture.is_some()) {
+            self.request(json!({"method": "Network.enable", "sessionId": session}))
+                .await?;
+        }
         self.io
             .as_ref()
             .and_then(|io| io.page.as_ref())
@@ -464,6 +611,9 @@ impl PreviewCdpPipe {
             .as_mut()
             .ok_or_else(|| cdp_error("pipe is closed"))?;
         if let Some(page) = io.page.take() {
+            if let Some(capture) = &mut io.capture {
+                capture.requests.clear();
+            }
             self.request(json!({
                 "method": "Target.detachFromTarget", "params": {"sessionId": page.session_id}
             }))
@@ -885,6 +1035,17 @@ impl PreviewCdpIo {
         idle: bool,
     ) -> Result<Option<Value>, HostError> {
         loop {
+            if let Some(message) = &self.pending_event {
+                if let Some(capture) = &mut self.capture
+                    && self
+                        .page
+                        .as_ref()
+                        .is_some_and(|page| message["sessionId"] == page.session_id)
+                {
+                    capture.observe(message).await;
+                }
+                return Ok(self.pending_event.take());
+            }
             let chunk = self
                 .output
                 .fill_buf()
@@ -933,6 +1094,21 @@ impl PreviewCdpIo {
                         .is_some_and(|page| message["params"]["sessionId"] == page.session_id)
                 {
                     self.page = None;
+                    if let Some(capture) = &mut self.capture {
+                        capture.requests.clear();
+                    }
+                } else if is_cdp_event(&message)
+                    && self.capture.is_some()
+                    && self
+                        .page
+                        .as_ref()
+                        .is_some_and(|page| message["sessionId"] == page.session_id)
+                    && message["method"]
+                        .as_str()
+                        .is_some_and(|method| method.starts_with("Network."))
+                {
+                    self.pending_event = Some(message);
+                    continue;
                 }
                 return Ok(Some(message));
             }
@@ -1212,6 +1388,34 @@ impl PreviewPipeControl for PreviewCdpPipe {
         authority: &'a dyn PreviewBrowserAuthority,
     ) -> BoxFuture<'a, Result<Option<Value>, HostError>> {
         Box::pin(PreviewCdpPipe::inspect(self, origin, selector, authority))
+    }
+
+    fn configure_event_capture(
+        &mut self,
+        origin: url::Origin,
+        authority: Arc<dyn PreviewBrowserAuthority>,
+    ) {
+        if let Some(io) = &mut self.io {
+            io.capture = Some(PreviewEventCapture {
+                origin,
+                authority,
+                requests: VecDeque::new(),
+                events: VecDeque::new(),
+                next_id: 0,
+            });
+        }
+    }
+
+    fn browser_events(&mut self) -> BoxFuture<'_, Vec<Value>> {
+        Box::pin(async {
+            let Some(capture) = self.io.as_mut().and_then(|io| io.capture.as_mut()) else {
+                return Vec::new();
+            };
+            if capture.authority.authorize_capture().await.is_err() {
+                capture.clear();
+            }
+            capture.events.iter().cloned().collect()
+        })
     }
 
     fn receive_idle_event(&mut self) -> BoxFuture<'_, Result<(), HostError>> {

@@ -60,6 +60,7 @@ type MetricsReply = oneshot::Sender<Result<Option<PreviewPageMetrics>>>;
 
 enum BrowserRequest {
     Metrics(MetricsReply),
+    Events(oneshot::Sender<Vec<serde_json::Value>>),
     Change(ManagedPageChange, MetricsReply),
     Inspect(Option<String>, oneshot::Sender<Option<serde_json::Value>>),
     Screenshot(oneshot::Sender<Option<String>>),
@@ -93,6 +94,21 @@ impl ManagedPreviewMetrics {
             .ok()?
             .ok()?
             .ok()?
+    }
+
+    pub async fn browser_events(&self) -> Option<Vec<serde_json::Value>> {
+        let (reply, result) = oneshot::channel();
+        let request = async {
+            self.requests
+                .send(BrowserRequest::Events(reply))
+                .await
+                .ok()?;
+            result.await.ok()
+        };
+        tokio::time::timeout(Duration::from_millis(2_500), request)
+            .await
+            .ok()
+            .flatten()
     }
 
     pub async fn inspect(&self, selector: Option<String>) -> Option<serde_json::Value> {
@@ -182,6 +198,9 @@ impl ManagedPreviewLease {
                     // Finish any exchange already written to the pipe before
                     // processing the next request, even if the caller leaves.
                     match request {
+                        BrowserRequest::Events(reply) if !reply.is_closed() => {
+                            let _ = reply.send(browser.browser_events().await);
+                        }
                         BrowserRequest::Metrics(reply) if !reply.is_closed() => {
                             let _ = reply.send(browser.page_metrics().await);
                         }

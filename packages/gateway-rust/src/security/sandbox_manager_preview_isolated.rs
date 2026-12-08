@@ -28,6 +28,15 @@ pub struct PreviewPageMetrics {
 }
 
 pub trait PreviewPipeControl: Send {
+    fn configure_event_capture(
+        &mut self,
+        _origin: url::Origin,
+        _authority: Arc<dyn PreviewBrowserAuthority>,
+    ) {
+    }
+    fn browser_events(&mut self) -> BoxFuture<'_, Vec<Value>> {
+        Box::pin(async { Vec::new() })
+    }
     fn probe(&mut self) -> BoxFuture<'_, Result<()>>;
     fn navigate<'a>(&'a mut self, url: &'a Url) -> BoxFuture<'a, Result<()>>;
     fn navigate_page<'a>(&'a mut self, url: &'a Url) -> BoxFuture<'a, Result<()>> {
@@ -128,6 +137,10 @@ impl IsolatedPreviewBrowser {
         self.control
             .inspect(origin, selector, self.rfb_access.authority.as_ref())
             .await
+    }
+
+    pub(crate) async fn browser_events(&mut self) -> Vec<Value> {
+        self.control.browser_events().await
     }
 
     pub(crate) async fn receive_idle_event(&mut self) -> Result<()> {
@@ -339,6 +352,7 @@ async fn start(
     }
     verify_isolation(&docker, &launch, id, &name, &attempt, true).await?;
     authorize_start(authority.as_ref(), send).await?;
+    control.configure_event_capture(launch.origin.origin(), authority.clone());
     let initial_page = tokio::select! {
         biased;
         _ = send.closed() => return Err(error("Preview browser startup cancelled")),
