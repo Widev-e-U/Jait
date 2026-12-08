@@ -4,6 +4,81 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.1.995](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.995) — 2026-12-08
+
+- Retain the managed preview Chromium attachment across actions — d325e386
+- Map owned preview URL refresh to composed evidence — 200e33c7
+- Bound oversized idle Chromium pipe frames — 2f16e25d
+- Bind detailed API inventory to committed client sources — 39fe2504
+- Record managed Chromium idle pipe contract evidence — 1b5070f6
+- Drain managed Chromium pipe events between requests — 113cbf4b
+- Record HTTP preview fallback contract evidence — aa9decca
+- Return reference inspection fields for HTTP-only previews — e402576e
+- Record managed preview inspection contract evidence — 40956188
+- Inspect managed preview DOM through the owned browser lease — a5ab0c18
+- Record preview capture and committed coverage audit evidence — 46382ecc
+- Capture managed preview screenshots through the owned browser lease — becab49a
+- Refresh the API inventory for the preview parity changes — 1eef42cc
+- Record composed preview parity evidence and remaining gaps — cc855994
+- Coalesce overlapping preview restarts — 4f34e224
+- Revoke DevTools access on preview control handoff — b16248e7
+- Cancel pending snapshot reopens when a preview stops — 512de0ea
+- Handle browser history and cancelled control requests in confined previews — 12c0b925
+- Wait for the managed browser main document on reload — 0843e1d1
+- Route same-origin preview navigation through the confined browser — 826b4977
+- Navigate confined preview browsers before publishing the viewer — fe0fd949
+- docs(gateway-rust): refresh API inventory source references — 98016348
+- feat(gateway-rust): refresh managed preview browser URLs — 8d3d1379
+- feat(gateway-rust): compose isolated managed preview viewers — b24a2bfb
+- fix(gateway-rust): issue same-origin noVNC viewer grants — 22c89678
+- feat(gateway-rust): route managed preview RFB over live-view sockets — 68e63abb
+- feat(gateway-rust): bind preview image builds to the local Docker engine — e6e6a5d0
+- Bridge private RFB through the isolated preview lease — 44a5470a
+- Bind isolated managed previews to their admitted generation — 792cc403
+- Verify and supervise isolated managed preview leases — 8e719d0b
+- Add the isolated preview Docker CDP transport — 12f1a004
+- feat(gateway-rust): prepare an isolated managed preview entrypoint — 5ec024fe
+- Validate HTTP authority at the managed preview origin relay — d2fa6bf4
+- Track the authorized readiness peer for each preview generation — 4205b19c
+- Pin managed preview origin relay to one loopback socket — 405f3a38
+- Check current local chat authority for managed preview leases — eee02b4b
+- Keep gateway upgrade tests aligned with the migration inventory — 211e800e
+- Revoke preview URL samplers when their browser lease ends — d0c66ff5
+- fix(gateway): check preview refresh subscriber authority — b361039e
+- Sample preview URLs from the authorized browser lease — 6004da44
+- Bind preview CDP discovery to the active Docker lease — 248413b4
+- Add isolated local Docker runner for preview browser leases — 1c919ebd
+- Separate preview browser leases from sandbox project authority — 63a08599
+- Refresh Rust gateway API inventories for live CLI requests — 94f2d00b
+- Preserve usage summary refresh metadata and node ownership — d88bc04e
+- Replace saved Codex quota windows on complete refresh — 6c8e49c4
+- Match provider usage cache and summary contracts in Rust — 229fbd94
+- Match standalone preview reopen session behavior — ff6ba3d7
+- Reject stale preview browser navigation results — 7bfc897f
+- Refresh cron tool source-review contracts — 02927330
+- Add an owned Rust preview browser lease — 09113ad5
+- Replay the owned preview on WebSocket reconnect — 544c4841
+- Restore strict Rust gateway Clippy checks — 543fdfcb
+- Document the preview browser refresh parity gap — 146fbd2f
+- Restore the Rust gateway formatting gate — c0678a09
+- Refresh route source references after HTTP binary coverage — c61f52c1
+- Verify assigned Todo work and startup through the Rust binary — 22afed63
+- Verify client skill proposal review and CLI cancellation routes — c2e2f4b2
+- Refresh the gateway API source inventory — e2443765
+- Run the native Messenger bridge status probe — 3d60fde5
+- Refresh native Messenger clients when owner state changes — a4b09c2e
+- Notify Messenger owners of native Teams reauthentication changes — fd19bcd3
+- Broadcast native messaging channel status changes — 3b44a239
+- Map node permission acknowledgement to binary evidence — df532150
+- fix(gateway-rust): notify owners when provider login completes — 1298ad1b
+- Broadcast Rust plan run changes to the owning user — c3b5d3f0
+- Record delivered ACP permission decisions on Rust threads — 7727a357
+- Report owner-scoped Rust persona thread runtime — e01a02b0
+- Validate Rust persona profile writes and reporting lines — 7e507cf2
+- Port Rust persona profile change notifications — 6e909af0
+- Port Rust persona chat session opening — 1801b350
+- feat(gateway-rust): port scheduled job execution review — 08d46677
+
 ## [v0.1.994](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.994) — 2026-12-08
 
 - feat(android): show recording timer and stop in the notification shade — 743fdb9b
