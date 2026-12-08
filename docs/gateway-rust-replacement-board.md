@@ -55,6 +55,31 @@ and a second user is denied.
 [Reference subscription callback](../packages/gateway/src/index.ts#L1532) ·
 [Composed preview test](../packages/gateway-rust/tests/binary_coverage_100_batch3.rs).
 
+## Managed preview screenshots
+
+The standalone gateway returns `{screenshot: string | null}` from the owned
+managed browser, as consumed by the preview panel. The screenshot uses the
+current preview generation's attached Chromium pipe. Capture is confined to the
+approved origin and tied to the main frame and document loader. The actor checks
+the owned local session and secret-safe state before and after the request. The
+route returns `{screenshot: null, suppressed: true}` in secret-safe mode, which
+the panel handles. An HTTP-only snapshot returns `null`. The configured legacy
+CDP endpoint grants no screenshot authority. Responses retain the route's 2 MiB
+JSON cap, and the capture-specific CDP reply cap is 4 MiB. Managed DOM inspection
+and agent-owned browser capture remain open.
+[TypeScript screenshot service](../packages/gateway/src/services/preview.ts#L649) ·
+[Preview panel screenshot consumer](../apps/web/src/components/chat/dev-preview-panel.tsx#L387) ·
+[Native Chromium pipe](../packages/gateway-rust/src/runtime/preview_docker.rs).
+
+All seven focused composed Rust tests, formatting and strict Clippy for the
+library and both integration targets passed on the source committed as `becab49a`
+(executions `01a255e6-90df-734a-b4fc-72435200bb27` and
+`01a255eb-e124-79c5-98a2-5d220054784f`). The composed fixture verified a PNG
+larger than the ordinary CDP frame limit, owner denial and secret-safe mode both
+before capture and when enabled during capture. A separate real Chromium pipe
+probe rendered a synthetic, loopback-only page to PNG and verified that the
+main frame and document loader stayed stable (`01a255eb-98e1-7fd8-8f8b-e7e9f0cdf115`).
+
 ## Preview browser URL refresh
 
 `PreviewService.refreshBrowserUrls` samples the live browser for a ready preview
@@ -499,6 +524,14 @@ messenger, browser and tool changes, including two unmapped browser recording
 tests. On 2026-11-13 the inventory was recaptured after reviewing the changes;
 changed and new behavior remains pending. The inventory/claim validation gate
 passes with 1,920 pending requirements. This is not an API parity measure.
+
+The audit was rerun on an archive of committed revision `1eef42cc`, with all
+17 available historical reports copied byte for byte. It failed with 151
+changed sources, 22 unmapped gateway files, 134 invalid source parity entries
+and 41 invalid test parity claims. It reported 2,533 pending requirements.
+Two referenced historical reports are missing. The source and test results are
+recorded by execution `01a255e7-9e8b-7859-9cfd-2007d71bde4c`. The preserved
+failure audit is `.jait/artifacts/gateway-rust-readiness/coverage-audit-1eef42cc.json`.
 
 ### Pre-stream history validation
 
