@@ -11,11 +11,11 @@ health only. The application also needs an explicit `JAIT_RUST_DB`, `JWT_SECRET`
 loopback-only unless `JAIT_RUST_ALLOW_NON_LOOPBACK=1` is set (default off). No dotenv or host state is discovered.
 `tooling/smoke/start.sh` starts the binary on its own, beside a mock OpenAI-compatible model, for browser runs.
 
-**Inventory** (`node tooling/api-inventory.mjs --check`): 664 of 847 entries are native and tested (78.39%).
+**Inventory** (`node tooling/api-inventory.mjs --check`): 663 of 847 entries are native and tested (78.28%).
 
 | Area | Native and tested | Native, untested | Missing |
 |---|---|---|---|
-| HTTP routes | 470 | 0 | 0 |
+| HTTP routes | 469 | 0 | 1 |
 | WebSocket messages and upgrades | 149 | 0 | 0 |
 | Background services | 34 | 0 | 0 |
 | Agent tools (Node registry: 194) | 11 | 0 | 183 |
@@ -622,7 +622,8 @@ Changes since the WebSocket checkpoint (243 of 607, 40.03%):
 - `POST /api/consent/:id/approve-all` is driven by `consent_approve_all_resolves_the_pending_request_through_the_binary`
   in `tests/binary_thread_turns.rs`. The harness that makes a consent-gated tool call lives there, not in
   `binary_state_consent.rs`. The test checks a 401 without a token, a stranger's 404 (the request stays pending), the
-  owner's 200 bulk approval that runs the write and completes the turn, and a second call's 404.
+  owner's 200 bulk approval that runs the write and completes the turn, and a second call's 404. The route is
+  marked `mounted-incomplete` because the binary does not apply the requested `switchToFullAccess` mode.
 - Five repository-proposal rows are driven by `repository_todos_and_proposal_aliases_are_owner_scoped` in
   `tests/binary_repo_proposals_routes.rs`: `GET` and `POST /api/repos/:repoId/proposals`, `GET /api/repos/:repoId/todos`,
   `PATCH /api/repo-proposals/:id` and `DELETE /api/repo-proposals/:id`. Each has an owner result and a non-owner 404.

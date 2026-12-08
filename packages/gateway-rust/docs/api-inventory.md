@@ -7,11 +7,12 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 470,
-  "native-tested": 470,
-  "nativeRouteReferencePct": 100,
-  "nativeTested": 664,
+  "native-tested": 469,
+  "mounted-incomplete": 1,
+  "nativeRouteReferencePct": 99.8,
+  "nativeTested": 663,
   "nativeTestedDenominator": 847,
-  "nativeTestedPct": 78.39,
+  "nativeTestedPct": 78.28,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -26,9 +27,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 0,
   "httpRustStatus": {
-    "native-tested": 470,
+    "native-tested": 469,
     "native-untested": 0,
-    "missing": 0
+    "missing": 1
   },
   "wsRustStatus": {
     "native-tested": 149,
@@ -319,7 +320,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/code-graph/path` | native-tested | native-tested | `tests/binary_code_graph.rs::owner_index_builds_the_graph_through_the_binary` | routes/code-graph.ts |
 | POST | `/api/code-graph/query` | native-tested | native-tested | `tests/binary_code_graph.rs::code_graph_routes_enforce_owned_project_boundaries`, `tests/binary_code_graph.rs::owner_index_builds_the_graph_through_the_binary` | routes/code-graph.ts |
 | POST | `/api/consent/:id/approve` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/consent.ts |
-| POST | `/api/consent/:id/approve-all` | native-tested | native-tested | `tests/binary_thread_turns.rs::consent_approve_all_resolves_the_pending_request_through_the_binary` | routes/consent.ts |
+| POST | `/api/consent/:id/approve-all` | missing | mounted-incomplete |  | routes/consent.ts |
 | POST | `/api/consent/:id/reject` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/consent.ts |
 | POST | `/api/consent/pending/:sessionId/approve-all` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/consent.ts |
 | POST | `/api/email/accounts` | native-tested | native-tested | `tests/binary_email_routes.rs::email_imap_smtp_mailbox_routes_work_through_the_binary` | routes/email.ts |

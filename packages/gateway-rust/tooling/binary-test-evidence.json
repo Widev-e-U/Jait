@@ -961,16 +961,6 @@
       ]
     },
     {
-      "method": "POST",
-      "path": "/api/consent/:id/approve-all",
-      "tests": [
-        {
-          "file": "tests/binary_thread_turns.rs",
-          "name": "consent_approve_all_resolves_the_pending_request_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "GET",
       "path": "/api/trust",
       "tests": [

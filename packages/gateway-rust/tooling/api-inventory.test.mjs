@@ -22,16 +22,18 @@ test('inventory does not turn path references into tested parity claims', () => 
   assert.equal(summary.nativeTestedDenominator, counted.length);
   assert.equal(summary.nativeTestedPct, +(100 * summary.nativeTested / summary.nativeTestedDenominator).toFixed(2));
   assert.ok(counted.every((entry) => Array.isArray(entry.binaryTests)));
-  assert.ok(inventory.http.every((route) => route.status === 'native-tested' && route.binaryTests.length > 0));
+  const routesWithoutParity = inventory.http.filter((route) => route.status !== 'native-tested');
+  assert.deepEqual(routesWithoutParity.map(({ method, path, status, rustStatus, binaryTests }) => ({ method, path, status, rustStatus, binaryTests })), [
+    { method: 'POST', path: '/api/consent/:id/approve-all', status: 'mounted-incomplete', rustStatus: 'missing', binaryTests: [] },
+  ]);
   for (const prefix of ['/api/git', '/api/project']) {
     assert.ok(!inventory.http.some((route) => route.clientOnly && route.path === prefix), `wildcard prefix ${prefix}`);
   }
   assert.ok(inventory.http.filter((route) => route.status === 'native-tested').every((route) => route.binaryTests.length > 0));
   assert.ok(inventory.http.every((route) => route.status !== 'mounted-fail-closed'));
   assert.equal(inventory.http.find((route) => route.method === 'GET' && route.path === '/api/environment/snapshot')?.status, 'native-tested');
-  // Routes, WS messages and services are all mapped; agent tools are counted too, and only a tool the
-  // production chat registry composes can be native. An unwired Rust module or no Rust code is missing.
-  for (const items of [inventory.http, inventory.ws, inventory.services]) {
+  // WS messages and services are all mapped. Agent tools count only when composed in the production registry.
+  for (const items of [inventory.ws, inventory.services]) {
     assert.ok(items.every((entry) => entry.rustStatus === 'native-tested'));
   }
   assert.equal(inventory.tools.length, summary.toolsTotal);

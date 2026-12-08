@@ -285,7 +285,10 @@ const FAIL_CLOSED = new Set([]);
 const FAIL_CLOSED_ROUTES = new Set([]);
 // Mounted endpoints with a working subset and missing production collaborators. An empty
 // success is not evidence that the omitted backend has no data. Keys use normalized paths.
-const INCOMPLETE_ROUTES = new Set([]);
+const INCOMPLETE_ROUTES = new Set([
+  // Notification approval works, but switchToFullAccess cannot update the native session and live turn.
+  'POST /api/consent/{}/approve-all',
+]);
 
 // --- Rust routes (axum) ---
 const rustRoutes = new Set();
