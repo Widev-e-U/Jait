@@ -847,7 +847,7 @@ impl PreviewCdpIo {
             }
             let end = chunk.iter().position(|byte| *byte == 0);
             let length = end.unwrap_or(chunk.len());
-            if length > limit.saturating_sub(self.frame.len()) {
+            if self.frame.len().saturating_add(length) > limit {
                 return Err(cdp_error("frame exceeds the byte limit"));
             }
             self.frame.extend_from_slice(&chunk[..length]);
@@ -1129,6 +1129,22 @@ impl PreviewPipeControl for PreviewCdpPipe {
         authority: &'a dyn PreviewBrowserAuthority,
     ) -> BoxFuture<'a, Result<Option<Value>, HostError>> {
         Box::pin(PreviewCdpPipe::inspect(self, origin, selector, authority))
+    }
+
+    fn receive_idle_event(&mut self) -> BoxFuture<'_, Result<(), HostError>> {
+        Box::pin(async {
+            // Borrow the reader so an incoming request can preempt this wait while
+            // retaining any partial frame that arrived before the request.
+            let io = self
+                .io
+                .as_mut()
+                .ok_or_else(|| cdp_error("pipe is closed"))?;
+            let message = io.read_frame().await?;
+            if message.get("id").is_some() || !message["method"].is_string() {
+                return Err(cdp_error("unexpected idle message"));
+            }
+            Ok(())
+        })
     }
 
     fn page_metrics(&mut self) -> BoxFuture<'_, Result<Option<PreviewPageMetrics>, HostError>> {

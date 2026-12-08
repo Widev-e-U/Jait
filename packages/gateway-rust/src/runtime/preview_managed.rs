@@ -167,7 +167,18 @@ impl ManagedPreviewLease {
         let (metrics, mut requests) = mpsc::channel::<BrowserRequest>(1);
         docker.supervise_preview(Box::pin(async move {
             let serve_requests = async {
-                while let Some(request) = requests.recv().await {
+                loop {
+                    let request = tokio::select! {
+                        biased;
+                        request = requests.recv() => request,
+                        event = browser.receive_idle_event() => {
+                            if event.is_err() {
+                                break;
+                            }
+                            continue;
+                        }
+                    };
+                    let Some(request) = request else { break };
                     // Finish any exchange already written to the pipe before
                     // processing the next request, even if the caller leaves.
                     match request {

@@ -59,6 +59,9 @@ pub trait PreviewPipeControl: Send {
     ) -> BoxFuture<'a, Result<Option<serde_json::Value>>> {
         Box::pin(async { Ok(None) })
     }
+    fn receive_idle_event(&mut self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(std::future::pending())
+    }
     fn page_metrics(&mut self) -> BoxFuture<'_, Result<Option<PreviewPageMetrics>>>;
 }
 
@@ -125,6 +128,10 @@ impl IsolatedPreviewBrowser {
         self.control
             .inspect(origin, selector, self.rfb_access.authority.as_ref())
             .await
+    }
+
+    pub(crate) async fn receive_idle_event(&mut self) -> Result<()> {
+        self.control.receive_idle_event().await
     }
 
     pub(crate) async fn page_metrics(&mut self) -> Result<Option<PreviewPageMetrics>> {

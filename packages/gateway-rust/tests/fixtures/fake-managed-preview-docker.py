@@ -107,9 +107,15 @@ elif command == 'start':
     controlled = False
     loader = 'startup-loader'
     reloaded = False
+    idle_tail = b''
     report['running'] = True
     state.write_text(json.dumps(report))
     while (request := receive_cdp_message()) is not None:
+        if idle_tail:
+            sys.stdout.buffer.write(idle_tail)
+            sys.stdout.buffer.flush()
+            idle_tail = b''
+        send_idle_events = False
         method = request['method']
         params = request.get('params', {})
         session = request.get('sessionId')
@@ -282,6 +288,7 @@ elif command == 'start':
             elif sample == 0:
                 url, title = current_url, 'Startup page'
                 sample += 1
+                send_idle_events = True
             else:
                 with Path.cwd().parent.joinpath('metrics-requests').open('a') as log:
                     log.write(f'{sample}\n')
@@ -299,6 +306,17 @@ elif command == 'start':
         if session is not None:
             response['sessionId'] = session
         send_cdp(response)
+        if send_idle_events:
+            # Send more than a pipe can hold before any new command arrives.
+            idle_event = {'method': 'Target.targetInfoChanged', 'params': {'fixture': 'x' * 16384}}
+            for _ in range(128):
+                send_cdp(idle_event)
+            # Leave a partial frame for the next command's reader to finish.
+            wire = json.dumps(idle_event).encode() + b'\x00'
+            sys.stdout.buffer.write(wire[:30])
+            sys.stdout.buffer.flush()
+            idle_tail = wire[30:]
+            Path.cwd().parent.joinpath('idle-browser-events-drained').touch()
         if event is not None:
             if method == 'Page.reload':
                 assert not select.select([sys.stdin], [], [], 0.15)[0], 'reload detached before the main document was ready'

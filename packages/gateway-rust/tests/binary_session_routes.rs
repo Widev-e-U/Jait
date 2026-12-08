@@ -1159,6 +1159,15 @@ server.listen(port, "127.0.0.1", () => {
     assert!(saw_preview_ready, "expected preview.session ready WS event");
 
     if managed {
+        let idle_marker = gateway.directory.join("idle-browser-events-drained");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !idle_marker.exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the owned pipe must drain events before a socket subscribes");
+
         let subscription = Message::Text(
             json!({"type":"subscribe", "sessionId":session_id})
                 .to_string()
