@@ -32,6 +32,9 @@ pub trait PreviewPipeControl: Send {
     fn navigate_page<'a>(&'a mut self, url: &'a Url) -> BoxFuture<'a, Result<()>> {
         self.navigate(url)
     }
+    fn reload(&mut self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async { Err(error("Preview browser reload is unavailable")) })
+    }
     fn page_metrics(&mut self) -> BoxFuture<'_, Result<Option<PreviewPageMetrics>>>;
 }
 
@@ -56,6 +59,12 @@ impl IsolatedPreviewBrowser {
     pub(crate) async fn navigate_page(&mut self, url: &Url) -> Result<Option<PreviewPageMetrics>> {
         self.rfb_access.authority.authorize_start().await?;
         self.control.navigate_page(url).await?;
+        self.page_metrics().await
+    }
+
+    pub(crate) async fn reload(&mut self) -> Result<Option<PreviewPageMetrics>> {
+        self.rfb_access.authority.authorize_start().await?;
+        self.control.reload().await?;
         self.page_metrics().await
     }
 

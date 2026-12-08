@@ -46,7 +46,12 @@ type MetricsReply = oneshot::Sender<Result<Option<PreviewPageMetrics>>>;
 
 enum BrowserRequest {
     Metrics(MetricsReply),
-    Navigate(Url, MetricsReply),
+    Change(ManagedPageChange, MetricsReply),
+}
+
+pub(super) enum ManagedPageChange {
+    Navigate(Url),
+    Reload,
 }
 
 #[derive(Clone)]
@@ -69,11 +74,11 @@ impl ManagedPreviewMetrics {
             .ok()?
     }
 
-    pub async fn navigate(&self, url: Url) -> Result<Option<PreviewPageMetrics>> {
+    pub async fn change(&self, change: ManagedPageChange) -> Result<Option<PreviewPageMetrics>> {
         let closed = || HostError::Error("Preview browser lease has closed".into());
         let (reply, result) = oneshot::channel();
         self.requests
-            .send(BrowserRequest::Navigate(url, reply))
+            .send(BrowserRequest::Change(change, reply))
             .await
             .map_err(|_| closed())?;
         result.await.map_err(|_| closed())?
@@ -130,8 +135,14 @@ impl ManagedPreviewLease {
                         BrowserRequest::Metrics(reply) if !reply.is_closed() => {
                             let _ = reply.send(browser.page_metrics().await);
                         }
-                        BrowserRequest::Navigate(url, reply) if !reply.is_closed() => {
-                            let _ = reply.send(browser.navigate_page(&url).await);
+                        BrowserRequest::Change(change, reply) if !reply.is_closed() => {
+                            let result = match change {
+                                ManagedPageChange::Navigate(url) => {
+                                    browser.navigate_page(&url).await
+                                }
+                                ManagedPageChange::Reload => browser.reload().await,
+                            };
+                            let _ = reply.send(result);
                         }
                         _ => {}
                     }

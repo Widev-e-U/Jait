@@ -1262,6 +1262,28 @@ server.listen(port, "127.0.0.1", () => {
             navigated["session"]["remoteBrowser"],
             started["session"]["remoteBrowser"]
         );
+        let reload = |token: &str| {
+            client
+                .post(format!("{}/api/preview/reload", gateway.base))
+                .bearer_auth(token)
+                .json(&json!({"sessionId": session_id}))
+                .send()
+        };
+        assert_eq!(reload(&other).await.unwrap().status(), 404);
+        let reloaded: Value = reload(&owner)
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(reloaded["session"]["metrics"]["url"], anchored);
+        assert_eq!(reloaded["session"]["metrics"]["title"], "Reloaded page");
+        assert_eq!(
+            reloaded["session"]["remoteBrowser"],
+            started["session"]["remoteBrowser"]
+        );
     }
 
     // GET /api/preview/session/:sessionId and /api/preview/logs/:sessionId

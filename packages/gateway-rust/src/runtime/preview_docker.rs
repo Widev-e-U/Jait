@@ -385,7 +385,7 @@ impl PreviewCdpPipe {
         }
     }
 
-    async fn navigate(&mut self, url: &url::Url, require_document: bool) -> Result<(), HostError> {
+    async fn attach_page(&mut self) -> Result<String, HostError> {
         let target = timeout(CDP_TIMEOUT, async {
             loop {
                 let page = self.single_page().await?;
@@ -415,25 +415,58 @@ impl PreviewCdpPipe {
             "params": {"enabled": true}
         }))
         .await?;
+        Ok(session.to_owned())
+    }
 
-        let mut io = self.take_io()?;
-        self.id += 1;
-        let navigated = timeout(
-            NAVIGATION_TIMEOUT,
-            io.navigate(self.id, session, url, require_document),
-        )
-        .await
-        .map_err(|_| cdp_error("navigation timed out"))??;
-        self.io = Some(io);
+    async fn detach_page(&mut self, session: &str) -> Result<(), HostError> {
         self.request(json!({
             "method": "Target.detachFromTarget", "params": {"sessionId": session}
         }))
         .await?;
+        Ok(())
+    }
+
+    async fn navigate(&mut self, url: &url::Url, require_document: bool) -> Result<(), HostError> {
+        let session = self.attach_page().await?;
+        let mut io = self.take_io()?;
+        self.id += 1;
+        let navigated = timeout(
+            NAVIGATION_TIMEOUT,
+            io.navigate(self.id, &session, url, require_document),
+        )
+        .await
+        .map_err(|_| cdp_error("navigation timed out"))??;
+        self.io = Some(io);
+        self.detach_page(&session).await?;
         if navigated {
             Ok(())
         } else {
             Err(cdp_error("navigation failed"))
         }
+    }
+
+    async fn reload(&mut self) -> Result<(), HostError> {
+        let session = self.attach_page().await?;
+        let tree = self
+            .request(json!({
+                "method": "Page.getFrameTree", "sessionId": session
+            }))
+            .await?;
+        let main = &tree["frameTree"]["frame"];
+        let Some((frame, loader)) = main["id"].as_str().zip(main["loaderId"].as_str()) else {
+            self.detach_page(&session).await?;
+            return Err(cdp_error("reload could not identify the main document"));
+        };
+        let mut io = self.take_io()?;
+        self.id += 1;
+        timeout(
+            NAVIGATION_TIMEOUT,
+            io.reload(self.id, &session, frame, loader),
+        )
+        .await
+        .map_err(|_| cdp_error("reload timed out"))??;
+        self.io = Some(io);
+        self.detach_page(&session).await
     }
 
     async fn single_page(&mut self) -> Result<Value, HostError> {
@@ -535,6 +568,35 @@ impl PreviewCdpIo {
         }
     }
 
+    async fn reload(
+        &mut self,
+        id: u64,
+        session: &str,
+        frame: &str,
+        previous_loader: &str,
+    ) -> Result<(), HostError> {
+        // Reload has no loader in its response. Ignore late events from the previous
+        // document and child frames, including events received before the response.
+        let document_ready = |event: &Value| {
+            dom_ready(event, session).is_some_and(|(loaded_frame, loader)| {
+                loaded_frame == frame && !loader.is_empty() && loader != previous_loader
+            })
+        };
+        let mut ready = false;
+        self.exchange(
+            id,
+            json!({"method": "Page.reload", "sessionId": session}),
+            |event| {
+                ready |= document_ready(&event);
+            },
+        )
+        .await?;
+        while !ready {
+            ready = document_ready(&self.read_frame().await?);
+        }
+        Ok(())
+    }
+
     async fn exchange(
         &mut self,
         id: u64,
@@ -622,6 +684,10 @@ impl PreviewPipeControl for PreviewCdpPipe {
 
     fn navigate_page<'a>(&'a mut self, url: &'a url::Url) -> BoxFuture<'a, Result<(), HostError>> {
         Box::pin(PreviewCdpPipe::navigate(self, url, false))
+    }
+
+    fn reload(&mut self) -> BoxFuture<'_, Result<(), HostError>> {
+        Box::pin(PreviewCdpPipe::reload(self))
     }
 
     fn page_metrics(&mut self) -> BoxFuture<'_, Result<Option<PreviewPageMetrics>, HostError>> {

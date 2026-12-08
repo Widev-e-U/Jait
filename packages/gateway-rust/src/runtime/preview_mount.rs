@@ -92,7 +92,7 @@ mod unix_impl {
         blocking::BlockingLane,
         preview_authority::LocalPreviewScope,
         preview_docker::LocalPreviewDockerHost,
-        preview_managed::{ManagedPreviewLease, ManagedPreviewMetrics},
+        preview_managed::{ManagedPageChange, ManagedPreviewLease, ManagedPreviewMetrics},
     };
     use crate::{
         execution::process_runner::{ProcessCancellation, ProcessPool},
@@ -168,6 +168,11 @@ mod unix_impl {
     struct SampledPage {
         page: PreviewPageMetrics,
         sampled_at: String,
+    }
+
+    enum ManagedPageRequest<'a> {
+        Navigate(&'a str),
+        Reload,
     }
 
     enum ManagedViewer {
@@ -1140,11 +1145,11 @@ mod unix_impl {
             self.broadcast(&owner_id, session_id, owner.session_json(session_id, None));
         }
 
-        async fn navigate_managed(
+        async fn change_managed_page(
             &self,
             owner_id: &str,
             session_id: &str,
-            target: &str,
+            request: ManagedPageRequest<'_>,
             cancel: &ProcessCancellation,
         ) -> Result<Option<Value>, PreviewFailure> {
             let Some(owner) = self.owners.lock().await.get(owner_id).cloned() else {
@@ -1175,24 +1180,30 @@ mod unix_impl {
                 (origin, *handle, lease.metrics())
             };
 
-            let url = url::Url::parse(target)
-                .ok()
-                .filter(|url| {
-                    matches!(url.scheme(), "http" | "https")
-                        && url.username().is_empty()
-                        && url.password().is_none()
-                        && !target.chars().any(char::is_control)
-                })
-                .ok_or_else(|| {
-                    PreviewFailure::NavigateMessage(
-                        "Enter an HTTP or HTTPS URL without credentials.".into(),
-                    )
-                })?;
-            if url.origin() != origin.url().origin() {
-                return Err(PreviewFailure::NavigateMessage(
-                    "This preview only supports its approved local origin.".into(),
-                ));
-            }
+            let change = match request {
+                ManagedPageRequest::Navigate(target) => {
+                    let url = url::Url::parse(target)
+                        .ok()
+                        .filter(|url| {
+                            matches!(url.scheme(), "http" | "https")
+                                && url.username().is_empty()
+                                && url.password().is_none()
+                                && !target.chars().any(char::is_control)
+                        })
+                        .ok_or_else(|| {
+                            PreviewFailure::NavigateMessage(
+                                "Enter an HTTP or HTTPS URL without credentials.".into(),
+                            )
+                        })?;
+                    if url.origin() != origin.url().origin() {
+                        return Err(PreviewFailure::NavigateMessage(
+                            "This preview only supports its approved local origin.".into(),
+                        ));
+                    }
+                    ManagedPageChange::Navigate(url)
+                }
+                ManagedPageRequest::Reload => ManagedPageChange::Reload,
+            };
             let _publication = tokio::select! {
                 biased;
                 () = cancel.wait_cancelled() => return Ok(Some(Value::Null)),
@@ -1204,7 +1215,7 @@ mod unix_impl {
             let result = tokio::select! {
                 biased;
                 () = cancel.wait_cancelled() => return Ok(Some(Value::Null)),
-                result = browser.navigate(url) => result,
+                result = browser.change(change) => result,
             };
             let mut owner = owner.lock().await;
             let Some(meta) = owner.meta.get_mut(session_id) else {
@@ -1473,7 +1484,12 @@ mod unix_impl {
                 }
                 PreviewOperation::Navigate { url } => {
                     if let Some(session) = self
-                        .navigate_managed(&call.owner_id, &call.session_id, &url, &cancel)
+                        .change_managed_page(
+                            &call.owner_id,
+                            &call.session_id,
+                            ManagedPageRequest::Navigate(&url),
+                            &cancel,
+                        )
                         .await?
                     {
                         return Ok(PreviewReply::Value(session));
@@ -1577,6 +1593,17 @@ mod unix_impl {
                     Ok(PreviewReply::Value(session))
                 }
                 PreviewOperation::Reload => {
+                    if let Some(session) = self
+                        .change_managed_page(
+                            &call.owner_id,
+                            &call.session_id,
+                            ManagedPageRequest::Reload,
+                            &cancel,
+                        )
+                        .await?
+                    {
+                        return Ok(PreviewReply::Value(session));
+                    }
                     let Some(mut record) = self.get_browser(&call.owner_id, &call.session_id)
                     else {
                         return Ok(PreviewReply::Value(Value::Null));

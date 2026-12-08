@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import select
 import socket
 import sys
 from urllib.parse import urlsplit
@@ -79,6 +80,8 @@ elif command == 'start':
     lifecycle = False
     sample = 0
     controlled = False
+    loader = 'startup-loader'
+    reloaded = False
     report['running'] = True
     state.write_text(json.dumps(report))
     while (request := receive_cdp_message()) is not None:
@@ -130,6 +133,21 @@ elif command == 'start':
                 assert urlsplit(current_url)._replace(fragment='') == previous
                 controlled = True
                 result = {'frameId': 'main-frame'}
+        elif method == 'Page.getFrameTree':
+            assert attached and lifecycle and session == 'preview-session'
+            result = {'frameTree': {'frame': {'id': 'main-frame', 'loaderId': loader}}}
+        elif method == 'Page.reload':
+            assert attached and lifecycle and session == 'preview-session'
+            assert controlled and current_url.endswith('#anchor')
+            event = {'method': 'Page.lifecycleEvent', 'sessionId': session, 'params': {
+                'frameId': 'main-frame', 'loaderId': loader, 'name': 'DOMContentLoaded',
+            }}
+            send_cdp(event)
+            loader = 'reload-loader'
+            event = {**event, 'params': {**event['params'], 'loaderId': loader}}
+            send_cdp({**event, 'params': {**event['params'], 'frameId': 'child-frame'}})
+            reloaded = True
+            result = {}
         elif method == 'Target.detachFromTarget':
             assert attached and params == {'sessionId': 'preview-session'}
             attached = False
@@ -139,7 +157,7 @@ elif command == 'start':
             if current_url == 'about:blank':
                 url, title = current_url, ''
             elif controlled:
-                url, title = current_url, 'Startup page'
+                url, title = current_url, 'Reloaded page' if reloaded else 'Startup page'
             elif sample == 0:
                 url, title = current_url, 'Startup page'
                 sample += 1
@@ -161,6 +179,8 @@ elif command == 'start':
             response['sessionId'] = session
         send_cdp(response)
         if event is not None:
+            if method == 'Page.reload':
+                assert not select.select([sys.stdin], [], [], 0.15)[0], 'reload detached before the main document was ready'
             send_cdp(event)
 elif command == 'exec':
     assert args[:3] == ['--interactive', '--user', '65534:65534']
