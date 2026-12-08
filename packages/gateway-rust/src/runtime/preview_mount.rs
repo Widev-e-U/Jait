@@ -128,7 +128,7 @@ mod unix_impl {
         net::IpAddr,
         num::NonZeroU16,
         path::{Path, PathBuf},
-        sync::{Arc, Mutex, OnceLock},
+        sync::{Arc, Mutex, OnceLock, Weak},
         time::Duration,
     };
     use tokio::{
@@ -307,7 +307,13 @@ mod unix_impl {
         }
     }
 
+    enum BrowserUpdate<'a> {
+        Reopen(&'a ProcessCancellation),
+        Revision(u64),
+    }
+
     struct OwnerPreviews {
+        pending_reopens: HashMap<String, Weak<ProcessCancellation>>,
         owner_id: String,
         host: PreviewHost,
         meta: HashMap<String, SessionMeta>,
@@ -324,8 +330,37 @@ mod unix_impl {
                 owner_id: owner_id.clone(),
                 host: PreviewHost::new(owner_id, MAX_SESSIONS_PER_OWNER, runner)?,
                 meta: HashMap::new(),
+                pending_reopens: HashMap::new(),
                 preview_ports,
             })
+        }
+
+        fn begin_reopen(&mut self, session_id: &str) -> Arc<ProcessCancellation> {
+            // The request owns its cancellation signal, so abandoned fetches leave no live entry.
+            self.pending_reopens
+                .retain(|_, signal| signal.strong_count() > 0);
+            let entry = self
+                .pending_reopens
+                .entry(session_id.to_owned())
+                .or_default();
+            if let Some(signal) = entry.upgrade() {
+                return signal;
+            }
+            let signal = Arc::new(ProcessCancellation::default());
+            *entry = Arc::downgrade(&signal);
+            signal
+        }
+
+        fn cancel_reopen(&mut self, session_id: &str) -> bool {
+            let Some(signal) = self
+                .pending_reopens
+                .remove(session_id)
+                .and_then(|signal| signal.upgrade())
+            else {
+                return false;
+            };
+            signal.cancel();
+            true
         }
 
         fn unregister_port(&mut self, session_id: &str) {
@@ -860,6 +895,7 @@ mod unix_impl {
                         shared_with_agent: params.shared_with_agent,
                     })
                     .map_err(|_| PreviewFailure::Failed)?;
+                guard.cancel_reopen(&session_id);
                 guard.meta.insert(
                     session_id.clone(),
                     SessionMeta {
@@ -1285,7 +1321,7 @@ mod unix_impl {
             owner_id: &str,
             session_id: &str,
             mut record: BrowserSessionRecord,
-            expected_revision: Option<u64>,
+            update: BrowserUpdate<'_>,
         ) -> Result<Value, PreviewFailure> {
             let owner_handle = self.owner(owner_id).await?;
             let mut guard = owner_handle.lock().await;
@@ -1293,17 +1329,19 @@ mod unix_impl {
                 let mut map = self.browsers.lock().unwrap_or_else(|e| e.into_inner());
                 let current = map.get(session_id);
                 // A fetched page belongs to the revision that requested it.
-                if current.is_some_and(|browser| browser.owner_id != owner_id)
-                    || expected_revision.is_some_and(|revision| {
-                        current.is_none_or(|browser| {
-                            browser.browser_id != record.browser_id || browser.revision != revision
-                        })
-                    })
-                {
+                let superseded = match update {
+                    BrowserUpdate::Reopen(signal) => {
+                        signal.is_cancelled() || self.closed.is_cancelled()
+                    }
+                    BrowserUpdate::Revision(revision) => current.is_none_or(|browser| {
+                        browser.browser_id != record.browser_id || browser.revision != revision
+                    }),
+                };
+                if current.is_some_and(|browser| browser.owner_id != owner_id) || superseded {
                     return Ok(Value::Null);
                 }
                 guard.sync_session(session_id);
-                if expected_revision.is_none() {
+                if matches!(update, BrowserUpdate::Reopen(_)) {
                     // Another Reopen may have completed while this request fetched the page.
                     let session = guard.session_json(session_id, current);
                     if session["status"] == "ready" {
@@ -1438,7 +1476,7 @@ mod unix_impl {
                     let validated = validate_browser_url(&url)
                         .map_err(|_| PreviewFailure::InvalidDestination)?;
                     let owner_handle = self.owner(&call.owner_id).await?;
-                    {
+                    let superseded = {
                         let mut guard = owner_handle.lock().await;
                         guard.sync_session(&call.session_id);
                         let browser = self.get_browser(&call.owner_id, &call.session_id);
@@ -1446,11 +1484,18 @@ mod unix_impl {
                         if session["status"] == "ready" {
                             return Ok(PreviewReply::Value(session));
                         }
-                    }
-                    let snap = fetch_page(&validated)
-                        .await
-                        .map_err(|_| PreviewFailure::Failed)?;
-                    let cdp = resolve_configured_cdp().await;
+                        guard.begin_reopen(&call.session_id)
+                    };
+                    let (snap, cdp) = tokio::select! {
+                        biased;
+                        _ = self.closed.wait_cancelled() => return Ok(PreviewReply::Value(Value::Null)),
+                        _ = superseded.wait_cancelled() => return Ok(PreviewReply::Value(Value::Null)),
+                        _ = cancel.wait_cancelled() => return Ok(PreviewReply::Value(Value::Null)),
+                        result = async {
+                            let snap = fetch_page(&validated).await.map_err(|_| PreviewFailure::Failed)?;
+                            Ok::<_, PreviewFailure>((snap, resolve_configured_cdp().await))
+                        } => result?,
+                    };
                     let now = now_iso();
                     let browser_id = format!("browser-{}", uuid::Uuid::new_v4());
                     let intervention = snap.intervention_reason.map(|reason| {
@@ -1484,7 +1529,12 @@ mod unix_impl {
                         updated_at: now,
                     };
                     let session = self
-                        .apply_browser_navigation(&call.owner_id, &call.session_id, record, None)
+                        .apply_browser_navigation(
+                            &call.owner_id,
+                            &call.session_id,
+                            record,
+                            BrowserUpdate::Reopen(&superseded),
+                        )
                         .await?;
                     Ok(PreviewReply::Value(session))
                 }
@@ -1536,7 +1586,7 @@ mod unix_impl {
                             &call.owner_id,
                             &call.session_id,
                             record,
-                            Some(expected_revision),
+                            BrowserUpdate::Revision(expected_revision),
                         )
                         .await?;
                     Ok(PreviewReply::Value(session))
@@ -1604,7 +1654,7 @@ mod unix_impl {
                             &call.owner_id,
                             &call.session_id,
                             record,
-                            Some(expected_revision),
+                            BrowserUpdate::Revision(expected_revision),
                         )
                         .await?;
                     Ok(PreviewReply::Value(session))
@@ -1653,7 +1703,7 @@ mod unix_impl {
                             &call.owner_id,
                             &call.session_id,
                             record,
-                            Some(expected_revision),
+                            BrowserUpdate::Revision(expected_revision),
                         )
                         .await?;
                     Ok(PreviewReply::Value(session))
@@ -1717,6 +1767,7 @@ mod unix_impl {
                 PreviewOperation::Stop => {
                     let owner_handle = self.owner(&call.owner_id).await?;
                     let mut guard = owner_handle.lock().await;
+                    let cancelled_reopen = guard.cancel_reopen(&call.session_id);
                     let removed_browser = {
                         let mut map = self.browsers.lock().unwrap_or_else(|e| e.into_inner());
                         match map.get(&call.session_id) {
@@ -1761,7 +1812,7 @@ mod unix_impl {
                             );
                             return Ok(PreviewReply::Value(json!(true)));
                         }
-                        return Ok(PreviewReply::Value(json!(false)));
+                        return Ok(PreviewReply::Value(json!(cancelled_reopen)));
                     }
                     guard.unregister_port(&call.session_id);
                     let viewer = guard.remove_viewer(&call.session_id);

@@ -544,6 +544,100 @@ async fn preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_
 }
 
 #[tokio::test]
+async fn stop_cancels_pending_browser_reopens_and_allows_a_fresh_reopen() {
+    let (page_port, page_task) = spawn_mock_page_server().await;
+    let gateway = Gateway::spawn("batch3-preview-reopen-stop", &[]).await;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+    let (owner, other) = register_two_users(&client, &gateway.base).await;
+    let session_id = create_session(&client, &gateway.base, &owner).await;
+    let post = |action: &str, user: &str, body: Value| {
+        client
+            .post(format!("{}/api/preview/{action}", gateway.base))
+            .bearer_auth(user)
+            .json(&body)
+    };
+    let pending_page = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let pending_url = format!("http://{}/", pending_page.local_addr().unwrap());
+    let mut pending = Vec::new();
+    for _ in 0..2 {
+        let request = post(
+            "reopen",
+            &owner,
+            json!({"sessionId": session_id, "url": pending_url}),
+        );
+        let response = tokio::spawn(async move { request.send().await.unwrap() });
+        let (mut socket, _) = tokio::time::timeout(Duration::from_secs(3), pending_page.accept())
+            .await
+            .expect("snapshot request should reach the fixture")
+            .unwrap();
+        assert!(socket.read(&mut [0; 1024]).await.unwrap() > 0);
+        pending.push((socket, response));
+    }
+
+    let stop_body = json!({"sessionId": session_id});
+    assert_eq!(
+        post("stop", &other, stop_body.clone())
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert!(pending.iter().all(|(_, response)| !response.is_finished()));
+    let stopped = post("stop", &owner, stop_body)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(stopped["ok"], true);
+
+    for (mut socket, response) in pending {
+        tokio::time::timeout(Duration::from_secs(2), socket.read_to_end(&mut Vec::new()))
+            .await
+            .expect("stop should close the unfinished snapshot request")
+            .unwrap();
+        assert_eq!(response.await.unwrap().status(), 404);
+    }
+    let current = client
+        .get(format!("{}/api/preview/session/{session_id}", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(current["session"].is_null());
+
+    let url = format!("http://127.0.0.1:{page_port}/page1");
+    let replacement = post(
+        "reopen",
+        &owner,
+        json!({"sessionId": session_id, "url": url}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json::<Value>()
+    .await
+    .unwrap();
+    assert_eq!(replacement["session"]["url"], url);
+    assert_eq!(replacement["session"]["status"], "ready");
+    page_task.abort();
+}
+
+#[tokio::test]
 async fn delayed_browser_navigation_cannot_restore_a_stopped_or_replaced_preview() {
     let (page_port, page_task) = spawn_mock_page_server().await;
     let gateway = Gateway::spawn("batch3-preview-stale-navigation", &[]).await;
