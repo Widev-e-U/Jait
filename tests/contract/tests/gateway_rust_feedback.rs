@@ -2,7 +2,9 @@
 mod internal_driver;
 use jait_gateway::services::{
     notifications::{Broadcast, NotificationService, NotificationSink, Subscription},
-    usage_refresh_cache::{FailurePredicate, RefreshFuture, RefreshOptions, UsageRefreshCache},
+    usage_refresh_cache::{
+        FailurePredicate, RefreshError, RefreshFuture, RefreshOptions, UsageRefreshCache,
+    },
     usage_summary::summarize_provider_usage,
 };
 use serde_json::{Value, json};
@@ -212,7 +214,15 @@ fn run(
     let name = step["handle"].as_str().unwrap().to_string();
     let held = step["hold"] == true;
     let value = step["value"].clone();
-    let error = step["error"].as_str().map(String::from);
+    let error = if let Some(deadline) = step["errorRetryAt"].as_i64() {
+        Some(RefreshError::rate_limited(
+            "Claude limited usage requests (HTTP 429). Jait will retry later.".into(),
+            deadline,
+        ))
+    } else {
+        step["error"].as_str().map(RefreshError::from)
+    };
+    let value_retry_at = step["valueRetryAt"].as_i64();
     let log = loads.clone();
     let releases = releases.clone();
     let loader_name = name.clone();
@@ -220,6 +230,7 @@ fn run(
         force: step["force"] == true,
         failed: (step["failed"] == true)
             .then(|| Arc::new(|_: &Value| true) as FailurePredicate<Value>),
+        retry_at: Some(Arc::new(move |_| value_retry_at)),
     };
     let future = cache.run(
         step["key"].as_str().unwrap(),
@@ -228,9 +239,7 @@ fn run(
             if held {
                 let (send, receive) = oneshot::channel();
                 releases.lock().unwrap().insert(loader_name, send);
-                receive
-                    .await
-                    .map_err(|_| "fixture release lost".to_string())?;
+                receive.await.map_err(|_| "fixture release lost")?;
             }
             if let Some(error) = error {
                 Err(error)
@@ -286,7 +295,7 @@ async fn cache(vector: &Value) -> Value {
                     .clone();
                 match handle.await {
                     Ok(value) => json!({"ok":value}),
-                    Err(error) => json!({"error":*error}),
+                    Err(error) => json!({"error":error.as_str()}),
                 }
             }
             "bulk" => {
@@ -317,10 +326,10 @@ async fn cache(vector: &Value) -> Value {
     actual
 }
 #[tokio::test]
-async fn usage_cache_shares_active_requests_and_bypasses_settled_freshness() {
+async fn usage_cache_shares_active_requests_and_enforces_manual_cooldown() {
     let v = cache(&vectors()["cache"][0]).await;
     assert_eq!(v["results"][2]["sameAs"], "first");
-    assert_eq!(v["loads"], json!(["first", "cool", "forced", "expired"]));
+    assert_eq!(v["loads"], json!(["first", "forced", "expired"]));
 }
 #[tokio::test]
 async fn usage_cache_reuses_failures_and_caps_backoff_then_resets_after_success() {
@@ -339,7 +348,7 @@ async fn usage_cache_keeps_active_work_when_waiters_drop_and_never_evicts_it() {
     let (send, receive) = oneshot::channel();
     let first = cache.run(
         "active",
-        move || async move { receive.await.map_err(|e| e.to_string()) },
+        move || async move { receive.await.map_err(|e| e.to_string().into()) },
         RefreshOptions::default(),
     );
     drop(first);
@@ -369,7 +378,7 @@ async fn usage_cache_keeps_active_work_when_waiters_drop_and_never_evicts_it() {
         || async { Err("must not load".into()) },
         RefreshOptions {
             force: true,
-            failed: None,
+            ..RefreshOptions::default()
         },
     );
     send.send(()).unwrap();
@@ -380,7 +389,13 @@ async fn usage_cache_keeps_active_work_when_waiters_drop_and_never_evicts_it() {
 }
 
 #[tokio::test]
-async fn usage_cache_manual_refresh_bypasses_settled_failure_backoff() {
+async fn usage_cache_manual_refresh_respects_settled_failure_backoff() {
     let v = cache(&vectors()["cache"][4]).await;
-    assert_eq!(v["loads"], json!(["a", "b", "c", "d", "e"]));
+    assert_eq!(v["loads"], json!(["a", "c", "e"]));
+}
+
+#[tokio::test]
+async fn usage_cache_honors_retry_deadlines_from_errors_and_failed_values() {
+    let v = cache(&vectors()["cache"][5]).await;
+    assert_eq!(v["loads"], json!(["limited", "retry", "recover"]));
 }

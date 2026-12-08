@@ -1,5 +1,5 @@
 import {NotificationService} from '../../../packages/gateway/src/services/notifications.ts';
-import {UsageRefreshCache} from '../../../packages/gateway/src/services/usage-refresh-cache.ts';
+import {UsageRateLimitError, UsageRefreshCache} from '../../../packages/gateway/src/services/usage-refresh-cache.ts';
 import {summarizeProviderUsage} from '../../../packages/gateway/src/services/usage-summary.ts';
 export async function dispatch(call:any) {
   const RealDate=Date;let now=call.now;
@@ -8,7 +8,13 @@ export async function dispatch(call:any) {
     static now(){return new RealDate(now).getTime();}
   } as DateConstructor;
   try {
-    if(call.op==='nativefeedback.summary')return summarizeProviderUsage(call.accounts,call.quotas,call.options);
+    if (call.op === 'nativefeedback.summary') {
+      const { nodeNames, ...options } = call.options;
+      return summarizeProviderUsage(call.accounts, call.quotas, {
+        ...options,
+        nodeNames: new Map(Object.entries(nodeNames ?? {}) as [string, string][]),
+      });
+    }
     if(call.op==='nativefeedback.cache'){
       const cache=new UsageRefreshCache(()=>now);
       const handles=new Map<string,Promise<any>>();const releases=new Map<string,()=>void>();const loads:string[]=[];const results:any[]=[];
@@ -16,9 +22,10 @@ export async function dispatch(call:any) {
         const promise=cache.run(step.key,async()=>{
           loads.push(step.handle);
           if(step.hold)await new Promise<void>(resolve=>releases.set(step.handle,resolve));
+          if(step.errorRetryAt!==undefined)throw new UsageRateLimitError('Claude',new RealDate(step.errorRetryAt).toUTCString(),now);
           if(step.error)throw new Error(step.error);
           return step.value;
-        },{force:step.force,failed:step.failed?()=>true:undefined});
+        },{force:step.force,failed:step.failed?()=>true:undefined,retryAt:()=>step.valueRetryAt});
         // Install a rejection observer immediately, as a caller would.
         promise.catch(()=>{});
         const sameAs=[...handles].find(([,p])=>p===promise)?.[0]??null;

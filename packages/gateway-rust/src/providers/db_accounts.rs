@@ -478,11 +478,12 @@ impl UsageStore for DbUsageStore {
                                 accounts.refresh_usage(user, &usage, &codex, &transport, &cancel),
                             )
                             .await
-                            .map_err(|_| "Provider usage refresh timed out".to_owned())?
+                            .map_err(|_| "Provider usage refresh timed out")?
+                            .map_err(Into::into)
                         },
                         RefreshOptions {
                             force: mode == RefreshMode::Force,
-                            failed: Some(Arc::new(|errors| !errors.is_empty())),
+                            ..RefreshOptions::default()
                         },
                     )
                     .await

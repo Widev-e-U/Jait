@@ -42,12 +42,41 @@ pub fn summarize_provider_usage(
 ) -> Value {
     let mut profiles = vec![];
     for account in accounts {
-        let account_quotas: Vec<_> = quotas
+        let mut account_quotas: Vec<_> = quotas
             .iter()
             .filter(|q| q["accountId"] == account["id"])
             .cloned()
             .collect();
         let provider = account["providerType"].as_str().unwrap_or("");
+        let mut planned_quotas = account_quotas.iter().filter(|q| truthy(&q["planType"]));
+        let plan = if provider == "codex" {
+            // Legacy stores may contain windows for more than one plan.
+            planned_quotas.reduce(|latest, candidate| {
+                match (
+                    candidate["updatedAt"].as_str(),
+                    latest["updatedAt"].as_str(),
+                ) {
+                    (Some(candidate_at), Some(latest_at)) if candidate_at > latest_at => candidate,
+                    _ => latest,
+                }
+            })
+        } else {
+            planned_quotas.next()
+        }
+        .map(|quota| quota["planType"].clone())
+        .unwrap_or(Value::Null);
+        if provider == "codex" && truthy(&plan) {
+            account_quotas.retain(|quota| !truthy(&quota["planType"]) || quota["planType"] == plan);
+        }
+        let node_id = account["nodeId"].as_str().unwrap_or("");
+        let (location, node_name) = if node_id == "gateway" {
+            ("Gateway profile", "Gateway")
+        } else {
+            (
+                "Remote profile",
+                options["nodeNames"][node_id].as_str().unwrap_or(node_id),
+            )
+        };
         let label = if account_quotas
             .iter()
             .any(|q| q["providerType"] == "opencode-go")
@@ -61,13 +90,8 @@ pub fn summarize_provider_usage(
                 other => other,
             }
         };
-        let plan = account_quotas
-            .iter()
-            .find(|q| truthy(&q["planType"]))
-            .map(|q| q["planType"].clone())
-            .unwrap_or(Value::Null);
         let mut output=json!({"id":account["id"],"providerType":provider,"providerLabel":label,
-            "profileLabel":account["label"],"locationLabel":if account["nodeId"]=="gateway" {"Gateway profile"} else {"Remote profile"},
+            "profileLabel":account["label"],"locationLabel":location,"nodeId":node_id,"nodeName":node_name,
             "planType":plan,"quotas":account_quotas}).as_object().unwrap().clone();
         error(
             &mut output,
@@ -84,7 +108,7 @@ pub fn summarize_provider_usage(
         let account = backend["quotaAccountId"].as_str().unwrap_or("");
         let mut output=json!({"id":backend["id"],"providerType":backend["providerType"],
             "providerLabel":backend["providerLabel"],"profileLabel":backend["profileLabel"],
-            "locationLabel":"Jait backend","accountLabel":backend["accountLabel"],
+            "locationLabel":"Jait backend","nodeId":"gateway","nodeName":"Gateway","accountLabel":backend["accountLabel"],
             "planType":backend["planType"],
             "quotas":quotas.iter().filter(|q|q["accountId"].as_str()==Some(account)).cloned().collect::<Vec<_>>()}).as_object().unwrap().clone();
         error(&mut output, &options["quotaErrors"], account);

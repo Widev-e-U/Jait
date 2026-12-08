@@ -11,17 +11,54 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-pub type RefreshFuture<T> = Shared<BoxFuture<'static, Result<T, Arc<String>>>>;
+pub type RefreshFuture<T> = Shared<BoxFuture<'static, Result<T, Arc<RefreshError>>>>;
+
+#[derive(Debug)]
+pub struct RefreshError {
+    message: String,
+    retry_at_ms: Option<i64>,
+}
+
+impl RefreshError {
+    pub fn rate_limited(message: String, retry_at_ms: i64) -> Self {
+        Self {
+            message,
+            retry_at_ms: Some(retry_at_ms),
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.message
+    }
+}
+
+impl From<String> for RefreshError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            retry_at_ms: None,
+        }
+    }
+}
+
+impl From<&str> for RefreshError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
 pub type FailurePredicate<T> = Arc<dyn Fn(&T) -> bool + Send + Sync>;
+pub type RetryDeadline<T> = Arc<dyn Fn(&T) -> Option<i64> + Send + Sync>;
 pub struct RefreshOptions<T> {
     pub force: bool,
     pub failed: Option<FailurePredicate<T>>,
+    pub retry_at: Option<RetryDeadline<T>>,
 }
 impl<T> Default for RefreshOptions<T> {
     fn default() -> Self {
         Self {
             force: false,
             failed: None,
+            retry_at: None,
         }
     }
 }
@@ -57,14 +94,19 @@ impl<T: Clone + Send + Sync + 'static> UsageRefreshCache<T> {
     pub fn run<F, Fut>(&self, key: &str, load: F, options: RefreshOptions<T>) -> RefreshFuture<T>
     where
         F: FnOnce() -> Fut + Send + 'static,
-        Fut: Future<Output = Result<T, String>> + Send + 'static,
+        Fut: Future<Output = Result<T, RefreshError>> + Send + 'static,
     {
         let now = (self.clock)();
         let mut entries = self.entries.lock().unwrap();
         let previous = entries.get(key);
         if let Some(previous) = previous {
             let timing = previous.timing.lock().unwrap();
-            if timing.completed_at.is_none() || i128::from(now) < timing.next_at && !options.force {
+            let can_force = options.force
+                && timing.failures == 0
+                && timing
+                    .completed_at
+                    .is_some_and(|completed| i128::from(now) >= i128::from(completed) + 30_000);
+            if i128::from(now) < timing.next_at && !can_force {
                 return previous.future.clone();
             }
         }
@@ -94,7 +136,7 @@ impl<T: Clone + Send + Sync + 'static> UsageRefreshCache<T> {
         let future = async move {
             receive
                 .await
-                .unwrap_or_else(|_| Err(Arc::new(String::from("Usage refresh worker cancelled"))))
+                .unwrap_or_else(|_| Err(Arc::new("Usage refresh worker cancelled".into())))
         }
         .boxed()
         .shared();
@@ -124,9 +166,15 @@ impl<T: Clone + Send + Sync + 'static> UsageRefreshCache<T> {
                 std::task::Poll::Ready(result) => result,
                 std::task::Poll::Pending => loader.await,
             };
-            let failed = match &result {
-                Ok(value) => options.failed.as_ref().is_some_and(|f| f(value)),
-                Err(_) => true,
+            let (failed, retry_at) = match &result {
+                Ok(value) => (
+                    options.failed.as_ref().is_some_and(|f| f(value)),
+                    options
+                        .retry_at
+                        .as_ref()
+                        .and_then(|deadline| deadline(value)),
+                ),
+                Err(error) => (true, error.retry_at_ms),
             };
             {
                 let mut timing = timing.lock().unwrap();
@@ -138,7 +186,8 @@ impl<T: Clone + Send + Sync + 'static> UsageRefreshCache<T> {
                     0
                 };
                 let delay = (300_000_i128 * (1_i128 << timing.failures.min(3))).min(1_800_000);
-                timing.next_at = i128::from(completed_at) + delay;
+                timing.next_at = (i128::from(completed_at) + delay)
+                    .max(i128::from(retry_at.unwrap_or_default()));
             }
             let _ = send.send(result.map_err(Arc::new));
         });

@@ -207,8 +207,23 @@
         {
           "accountId": "a",
           "providerType": "codex",
-          "planType": "plus",
+          "planType": "pro",
+          "updatedAt": "2026-10-17T00:00:00.000Z",
           "used": 2
+        },
+        {
+          "accountId": "a",
+          "providerType": "codex",
+          "planType": "plus",
+          "updatedAt": "2026-10-18T00:00:00.000Z",
+          "used": 3
+        },
+        {
+          "accountId": "a",
+          "providerType": "codex",
+          "planType": "team",
+          "updatedAt": "2026-10-18T00:00:00.000Z",
+          "used": 4
         },
         {
           "accountId": "orphan",
@@ -217,6 +232,10 @@
         }
       ],
       "options": {
+        "nodeNames": {
+          "node": "Paired workstation",
+          "gateway": "Ignored gateway name"
+        },
         "quotaErrors": {
           "b": "failed"
         },
@@ -660,7 +679,7 @@
       ]
     },
     {
-      "name": "force_bypasses_settled_failure_backoff",
+      "name": "force_respects_settled_failure_backoff",
       "now": 0,
       "steps": [
         {
@@ -675,7 +694,7 @@
         },
         {
           "op": "time",
-          "now": 29999
+          "now": 599999
         },
         {
           "op": "run",
@@ -690,7 +709,7 @@
         },
         {
           "op": "time",
-          "now": 30000
+          "now": 600000
         },
         {
           "op": "run",
@@ -705,7 +724,7 @@
         },
         {
           "op": "time",
-          "now": 59999
+          "now": 1799999
         },
         {
           "op": "run",
@@ -720,7 +739,7 @@
         },
         {
           "op": "time",
-          "now": 60000
+          "now": 1800000
         },
         {
           "op": "run",
@@ -732,6 +751,87 @@
         {
           "op": "await",
           "handle": "e"
+        }
+      ]
+    },
+    {
+      "name": "retry_deadline_overrides_exponential_backoff",
+      "now": 0,
+      "steps": [
+        {
+          "op": "run",
+          "key": "a",
+          "handle": "limited",
+          "errorRetryAt": 3600000,
+          "force": true
+        },
+        {
+          "op": "await",
+          "handle": "limited"
+        },
+        {
+          "op": "time",
+          "now": 3599999
+        },
+        {
+          "op": "run",
+          "key": "a",
+          "handle": "too_early",
+          "value": 1,
+          "force": true
+        },
+        {
+          "op": "await",
+          "handle": "too_early"
+        },
+        {
+          "op": "time",
+          "now": 3600000
+        },
+        {
+          "op": "run",
+          "key": "a",
+          "handle": "retry",
+          "value": {
+            "error": "quota"
+          },
+          "failed": true,
+          "valueRetryAt": 7200000,
+          "force": true
+        },
+        {
+          "op": "await",
+          "handle": "retry"
+        },
+        {
+          "op": "time",
+          "now": 7199999
+        },
+        {
+          "op": "run",
+          "key": "a",
+          "handle": "still_limited",
+          "value": 2,
+          "force": true
+        },
+        {
+          "op": "await",
+          "handle": "still_limited"
+        },
+        {
+          "op": "time",
+          "now": 7200000
+        },
+        {
+          "op": "run",
+          "key": "a",
+          "handle": "recover",
+          "value": 3,
+          "force": true
+        },
+        {
+          "op": "await",
+          "handle": "recover"
         }
       ]
     }
