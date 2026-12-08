@@ -1018,6 +1018,8 @@ impl Application {
             registry: nodes.clone(),
             hub: ws_hub.clone(),
         });
+        let mobile_push = super::mobile_mount::mobile_push_service(&auth);
+        let runtime = tokio::runtime::Handle::current();
         // Every raise or clear sends the chat's full wait list to its owners (`index.ts`
         // `sessionWaits.setBroadcaster`).
         let session_waits = super::session_waits_host::SessionWaits::spawn(
@@ -1032,11 +1034,20 @@ impl Application {
                     }
                 })
             },
-            Some(Box::new(super::session_waits_host::HubAttention {
-                hub: Arc::downgrade(&ws_hub),
-                database: auth.worker(),
-                runtime: tokio::runtime::Handle::current(),
-            })),
+            Some(super::session_waits_host::AttentionHost {
+                transport: Box::new(super::session_waits_host::HubAttention {
+                    hub: Arc::downgrade(&ws_hub),
+                    database: auth.worker(),
+                    runtime: runtime.clone(),
+                }),
+                sink: mobile_push.clone().map(|push| {
+                    Arc::new(crate::services::mobile_push::MobilePushAttentionSink(push))
+                        as Arc<dyn crate::services::attention::AttentionSink>
+                }),
+                spawn: Box::new(move |delivery| {
+                    runtime.spawn(delivery);
+                }),
+            }),
         );
         let session_waits = match session_waits {
             Ok(waits) => waits,
@@ -1221,7 +1232,7 @@ impl Application {
                     chat.completion = Some(super::chat_completion::completion_sink(
                         auth.worker(),
                         ws_hub.clone(),
-                        super::mobile_mount::mobile_push_service(&auth),
+                        mobile_push.clone(),
                     ));
                     chat.with_database_owner(database_owner.clone())
                         .with_user_events(repository_events.clone())

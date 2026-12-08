@@ -3,6 +3,12 @@ use std::num::NonZeroU16;
 fn database() -> DatabaseWorker {
     let connection = rusqlite::Connection::open_in_memory().unwrap();
     connection.execute_batch("CREATE TABLE mobile_push_registrations(device_id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token TEXT NOT NULL UNIQUE,platform TEXT,enabled INTEGER,created_at TEXT,updated_at TEXT,last_seen_at TEXT);").unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE session_state(session_id TEXT NOT NULL, key TEXT NOT NULL,
+             value TEXT, updated_at TEXT NOT NULL, PRIMARY KEY(session_id, key));",
+        )
+        .unwrap();
     DatabaseWorker::new(connection, NonZeroU16::new(16).unwrap()).unwrap()
 }
 fn service(transport: PushTransport) -> MobilePushService {
@@ -122,4 +128,88 @@ async fn revoked_attention_excludes_resolving_device_and_preserves_payload() {
     assert_eq!(calls[0]["message"]["data"]["type"], "attention.cleared");
     assert_eq!(calls[0]["message"]["data"]["reason"], "answered");
     assert_eq!(calls[0]["message"]["android"]["ttl"], "60s");
+}
+
+#[tokio::test]
+async fn session_waits_deliver_owner_pushes_and_suppress_read_raises() {
+    use crate::runtime::session_waits_host::{AttentionHost, HubAttention, SessionWaits};
+    use crate::services::input_requests::InputRequest;
+
+    let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured = requests.clone();
+    let push = Arc::new(service(Arc::new(move |request| {
+        assert!(matches!(request.endpoint, PushEndpoint::Fcm { .. }));
+        captured
+            .lock()
+            .unwrap()
+            .push(serde_json::from_str::<Value>(&request.body).unwrap());
+        Box::pin(async {
+            Ok(PushResponse {
+                status: 200,
+                body: json!({}),
+            })
+        })
+    })));
+    cached(&push).await;
+    for (device, owner) in [("phone", "alice"), ("watch", "alice"), ("other", "bob")] {
+        push.register(device, owner, device).await.unwrap();
+    }
+
+    let (schedule, mut deliveries) = tokio::sync::mpsc::unbounded_channel();
+    let waits = SessionWaits::spawn(
+        Arc::new(|_, _| {}),
+        Some(AttentionHost {
+            transport: Box::new(HubAttention {
+                hub: std::sync::Weak::new(),
+                database: push.database.clone(),
+                runtime: tokio::runtime::Handle::current(),
+            }),
+            sink: Some(Arc::new(MobilePushAttentionSink(push))),
+            spawn: Box::new(move |delivery| schedule.send(delivery).unwrap()),
+        }),
+    )
+    .unwrap();
+    let question = InputRequest {
+        id: "q".into(),
+        session_id: "session".into(),
+        user_id: Some("alice".into()),
+        requested_by: None,
+        title: "Input needed".into(),
+        created_at: "1970-01-01T00:00:00.000Z".into(),
+        expires_at: None,
+        status: "pending".into(),
+        details: serde_json::Map::new(),
+    };
+    waits.question_requested(&question);
+    waits.question_resolved(&question.id, true);
+    waits.question_requested(&question);
+    // The snapshot is queued after all three transitions on the registry thread.
+    assert!(waits.snapshot().await.is_some());
+    for _ in 0..2 {
+        deliveries.try_recv().unwrap().await.unwrap();
+    }
+    assert!(matches!(
+        deliveries.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
+
+    let calls = requests.lock().unwrap();
+    assert_eq!(calls.len(), 4);
+    for (batch, kind) in calls
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .zip(["attention.raised", "attention.cleared"])
+    {
+        let mut tokens = Vec::new();
+        for call in batch {
+            let message = &call["message"];
+            tokens.push(message["token"].as_str().unwrap());
+            assert_eq!(message["data"]["type"], kind);
+            assert_eq!(message["data"]["key"], "question:q");
+        }
+        tokens.sort_unstable();
+        assert_eq!(tokens, ["phone", "watch"]);
+    }
+    assert_eq!(calls[2]["message"]["data"]["reason"], "answered");
 }

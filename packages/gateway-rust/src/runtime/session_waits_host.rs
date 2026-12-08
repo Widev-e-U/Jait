@@ -19,8 +19,8 @@ use crate::security::consent_manager::{
 use crate::security::contracts::Risk;
 use crate::services::attention::{
     AttentionClearedReason, AttentionData, AttentionKind, AttentionQuestion, AttentionService,
-    AttentionTransport, RaiseInput, attention_actions_for_question, attention_key,
-    consent_attention_actions,
+    AttentionSink, AttentionTransport, RaiseInput, SinkFuture, attention_actions_for_question,
+    attention_key, consent_attention_actions,
 };
 use crate::services::session_waits::{
     RaiseSessionWaitInput, SessionWait, SessionWaitKind, SessionWaitService,
@@ -121,6 +121,12 @@ fn question_attention(request: &crate::services::input_requests::InputRequest) -
         user_id: request.user_id.clone().filter(|user| !user.is_empty()),
         created_at: None,
     }
+}
+
+pub(crate) struct AttentionHost {
+    pub(crate) transport: Box<dyn AttentionTransport + Send>,
+    pub(crate) sink: Option<Arc<dyn AttentionSink>>,
+    pub(crate) spawn: Box<dyn Fn(SinkFuture) + Send>,
 }
 
 /// Persists attention receipts and delivers events once the composed hub is mounted.
@@ -242,22 +248,22 @@ impl SessionWaits {
     /// Start the registry thread. With an `attention` transport the same thread also keeps
     /// the attention layer (`attention.raised` / `attention.cleared`), raised and cleared on
     /// the same question and consent transitions as the waits, as in `index.ts`.
-    pub(crate) fn spawn(
-        sink: WaitSink,
-        attention: Option<Box<dyn AttentionTransport + Send>>,
-    ) -> std::io::Result<Self> {
+    pub(crate) fn spawn(sink: WaitSink, attention: Option<AttentionHost>) -> std::io::Result<Self> {
         let (commands, receive) = mpsc::channel::<Command>();
         std::thread::Builder::new()
             .name("session-waits".into())
             .spawn(move || {
-                let mut attention = attention.map(|transport| {
-                    AttentionService::new(
-                        transport,
+                let mut attention = attention.map(|host| {
+                    let mut attention = AttentionService::new(
+                        host.transport,
                         None,
                         Box::new(crate::security::protocols::now_iso8601),
-                        // No delivery sinks (mobile push) are attached yet.
-                        Box::new(|_| {}),
-                    )
+                        host.spawn,
+                    );
+                    if let Some(sink) = host.sink {
+                        attention.add_sink(sink);
+                    }
+                    attention
                 });
                 let service = SessionWaitService::new();
                 service.set_broadcaster(Some(std::rc::Rc::new(move |change| {
