@@ -971,12 +971,12 @@
   "wsEvidence": "Only literal cases in the main hub dispatch are candidates; outbound events and other sockets are not inventoried. Status requires review.",
   "testEvidence": "Source and test references are review leads only, not proof of mounting, absence, execution, or parity; all route statuses require review.",
   "summary": {
-    "total": 383,
-    "unreviewed": 383,
-    "rustSourceMatches": 338,
-    "withoutRustSourceMatch": 45,
+    "total": 401,
+    "unreviewed": 401,
+    "rustSourceMatches": 349,
+    "withoutRustSourceMatch": 52,
     "percentNativeTested": null,
-    "rustOnlyRoutes": 84,
+    "rustOnlyRoutes": 75,
     "clientPathsWithoutNodeRoute": 8,
     "catchAllFallbacksExcluded": 8
   },
@@ -3815,6 +3815,305 @@
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"
       ],
+      "clients": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/jobs",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/meeting-recordings.ts",
+        "line": 137
+      },
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
+        "line": 69
+      },
+      "rustDispatchCandidate": null,
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_plans_routes.rs"
+      ],
+      "inProcessTests": [],
+      "clients": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/meeting-recordings/jobs",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/meeting-recordings.ts",
+        "line": 138
+      },
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
+        "line": 69
+      },
+      "rustDispatchCandidate": null,
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_plans_routes.rs"
+      ],
+      "inProcessTests": [],
+      "clients": []
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/meeting-recordings/jobs/{}",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/meeting-recordings.ts",
+        "line": 172
+      },
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
+        "line": 74
+      },
+      "rustDispatchCandidate": null,
+      "binaryTests": [],
+      "inProcessTests": [],
+      "clients": []
+    },
+    {
+      "method": "PUT",
+      "path": "/api/meeting-recordings/jobs/{}/audio",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/meeting-recordings.ts",
+        "line": 145
+      },
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
+        "line": 70
+      },
+      "rustDispatchCandidate": null,
+      "binaryTests": [],
+      "inProcessTests": [],
+      "clients": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/meeting-recordings/jobs/{}/retry",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/meeting-recordings.ts",
+        "line": 155
+      },
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
+        "line": 72
+      },
+      "rustDispatchCandidate": null,
+      "binaryTests": [],
+      "inProcessTests": [],
+      "clients": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/meeting-recordings/jobs/{}/save",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/meeting-recordings.ts",
+        "line": 164
+      },
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
+        "line": 73
+      },
+      "rustDispatchCandidate": null,
+      "binaryTests": [],
+      "inProcessTests": [],
+      "clients": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/meeting-recordings/jobs/{}/submit",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/meeting-recordings.ts",
+        "line": 155
+      },
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
+        "line": 71
+      },
+      "rustDispatchCandidate": null,
+      "binaryTests": [],
+      "inProcessTests": [],
+      "clients": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/meeting-recordings/preview",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/meeting-recordings.ts",
+        "line": 119
+      },
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
+        "line": 68
+      },
+      "rustDispatchCandidate": null,
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_plans_routes.rs"
+      ],
+      "inProcessTests": [],
+      "clients": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/settings",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/meeting-recordings.ts",
+        "line": 80
+      },
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
+        "line": 63
+      },
+      "rustDispatchCandidate": null,
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_plans_routes.rs",
+        "packages/gateway-rust/tests/binary_voice_routes.rs"
+      ],
+      "inProcessTests": [],
+      "clients": []
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/meeting-recordings/settings",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/meeting-recordings.ts",
+        "line": 88
+      },
+      "rust": null,
+      "rustDispatchCandidate": null,
+      "binaryTests": [],
+      "inProcessTests": [],
+      "clients": []
+    },
+    {
+      "method": "PUT",
+      "path": "/api/meeting-recordings/settings",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/meeting-recordings.ts",
+        "line": 81
+      },
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
+        "line": 63
+      },
+      "rustDispatchCandidate": null,
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_plans_routes.rs",
+        "packages/gateway-rust/tests/binary_voice_routes.rs"
+      ],
+      "inProcessTests": [],
+      "clients": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/speaker-profiles",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/meeting-recordings.ts",
+        "line": 49
+      },
+      "rust": null,
+      "rustDispatchCandidate": null,
+      "binaryTests": [],
+      "inProcessTests": [],
+      "clients": []
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/meeting-recordings/speaker-profiles/{}",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/meeting-recordings.ts",
+        "line": 73
+      },
+      "rust": null,
+      "rustDispatchCandidate": null,
+      "binaryTests": [],
+      "inProcessTests": [],
+      "clients": []
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/meeting-recordings/speaker-profiles/{}",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/meeting-recordings.ts",
+        "line": 65
+      },
+      "rust": null,
+      "rustDispatchCandidate": null,
+      "binaryTests": [],
+      "inProcessTests": [],
+      "clients": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/speaker-profiles/{}/sample",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/meeting-recordings.ts",
+        "line": 60
+      },
+      "rust": null,
+      "rustDispatchCandidate": null,
+      "binaryTests": [],
+      "inProcessTests": [],
+      "clients": []
+    },
+    {
+      "method": "PUT",
+      "path": "/api/meeting-recordings/speaker-profiles/collection",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/meeting-recordings.ts",
+        "line": 53
+      },
+      "rust": null,
+      "rustDispatchCandidate": null,
+      "binaryTests": [],
+      "inProcessTests": [],
+      "clients": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/summary-models",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/meeting-recordings.ts",
+        "line": 94
+      },
+      "rust": null,
+      "rustDispatchCandidate": null,
+      "binaryTests": [],
+      "inProcessTests": [],
+      "clients": []
+    },
+    {
+      "method": "POST",
+      "path": "/api/meeting-recordings/test",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/meeting-recordings.ts",
+        "line": 103
+      },
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
+        "line": 67
+      },
+      "rustDispatchCandidate": null,
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_plans_routes.rs"
+      ],
+      "inProcessTests": [],
       "clients": []
     },
     {
@@ -9316,60 +9615,6 @@
       "path": "/api/live-view/{}/websockify",
       "file": "packages/gateway-rust/src/runtime/ws_transport.rs",
       "line": 190
-    },
-    {
-      "method": "GET|POST",
-      "path": "/api/meeting-recordings/jobs",
-      "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-      "line": 69
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/meeting-recordings/jobs/{}",
-      "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-      "line": 74
-    },
-    {
-      "method": "PUT",
-      "path": "/api/meeting-recordings/jobs/{}/audio",
-      "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-      "line": 70
-    },
-    {
-      "method": "POST",
-      "path": "/api/meeting-recordings/jobs/{}/retry",
-      "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-      "line": 72
-    },
-    {
-      "method": "POST",
-      "path": "/api/meeting-recordings/jobs/{}/save",
-      "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-      "line": 73
-    },
-    {
-      "method": "POST",
-      "path": "/api/meeting-recordings/jobs/{}/submit",
-      "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-      "line": 71
-    },
-    {
-      "method": "POST",
-      "path": "/api/meeting-recordings/preview",
-      "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-      "line": 68
-    },
-    {
-      "method": "GET|PUT",
-      "path": "/api/meeting-recordings/settings",
-      "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-      "line": 63
-    },
-    {
-      "method": "POST",
-      "path": "/api/meeting-recordings/test",
-      "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-      "line": 67
     },
     {
       "method": "POST",

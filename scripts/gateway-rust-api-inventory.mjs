@@ -131,14 +131,46 @@ const nodeFiles = [
   ...walk("packages/gateway/src/routes", (f) => f.endsWith(".ts") && !isTsTest(f)),
 ];
 const nodeByKey = new Map();
+function addNodeRoute(verb, rawPath, file, line) {
+  const method = NODE_METHOD[verb];
+  const path = normalize(rawPath);
+  const key = `${method} ${path}`;
+  if (!nodeByKey.has(key)) {
+    nodeByKey.set(key, { method, path, node: { file, line }, rust: null, clients: new Set() });
+  }
+}
+
+// Fastify plugins can mount literal child routes under a file-local prefix.
+const PREFIXED_ROUTE_GROUP = /^( +)(?:void )?app\.register\(async \(([A-Za-z_]\w*)\) => \{\n([\s\S]*?)^\1\}, \{ prefix \}\);/gm;
+const LITERAL_PREFIX = /^const prefix = (["'])(\/[^"']*)\1;/m;
+const LITERAL_ROUTE_LOOP = /for \(const ([A-Za-z_]\w*) of \[((?:"[\w-]+",?\s*)+)\] as const\)/g;
 for (const file of nodeFiles) {
   const text = read(file);
   for (const m of text.matchAll(NODE_ROUTE)) {
-    const method = NODE_METHOD[m[1]];
-    const path = normalize(m[3]);
-    const key = `${method} ${path}`;
-    if (!nodeByKey.has(key)) {
-      nodeByKey.set(key, { method, path, node: { file, line: lineOf(text, m.index) }, rust: null, clients: new Set() });
+    addNodeRoute(m[1], m[3], file, lineOf(text, m.index));
+  }
+  const prefix = text.match(LITERAL_PREFIX)?.[2];
+  if (!prefix) continue;
+  for (const group of text.matchAll(PREFIXED_ROUTE_GROUP)) {
+    const [, , receiver, body] = group;
+    const firstBodyLine = lineOf(text, group.index) + 1;
+    const routes = new RegExp(String.raw`\b${receiver}\.(get|post|put|patch|delete|all)(?:<[^>\n]*>)?\(\s*(["'\x60])(\/[^"'\x60]*)\2`, "g");
+    const literalBindings = new Map();
+    for (const [, name, values] of body.matchAll(LITERAL_ROUTE_LOOP)) {
+      literalBindings.set(name, [...values.matchAll(/"([\w-]+)"/g)].map((value) => value[1]));
+    }
+    for (const m of body.matchAll(routes)) {
+      const line = firstBodyLine + lineOf(body, m.index) - 1;
+      const binding = m[3].match(/\$\{([A-Za-z_]\w*)\}/)?.[1];
+      const values = literalBindings.get(binding);
+      if (values) {
+        for (const value of values) {
+          const route = m[3].replace(`\${${binding}}`, value);
+          addNodeRoute(m[1], `${prefix}${route}`, file, line);
+        }
+      } else {
+        addNodeRoute(m[1], `${prefix}${m[3]}`, file, line);
+      }
     }
   }
 }

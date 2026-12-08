@@ -65,9 +65,8 @@ The three TypeScript dictation tests passed on `6408dbb2` alongside four
 reset-credit tests (`01a2568b-a5dc-7c9d-a785-6e440131c3d6`). Both composed Rust
 voice tests passed on the hash-matched candidate
 (`01a25691-86fa-750a-81db-447c581d59f8`), and both API inventory checks passed
-on that snapshot (`01a25694-34cb-7443-a432-cca012161fa4`). The voice-profile
-learning changes in the TypeScript working tree are outside this main-branch
-comparison.
+on that snapshot (`01a25694-34cb-7443-a432-cca012161fa4`). That checkpoint
+predates the speaker-profile and dictation-learning changes now on `main`.
 
 Ordinary STT validates the requested provider and its configuration before
 checking transport availability. The composed fixture compares the `400`
@@ -84,12 +83,37 @@ operator transport is unavailable.
 
 The native binary derives transport grants from operator configuration. The
 adapter binds the endpoint and credential to the resolved address and checks
-that grant before making a request. The web recording hook consumes the error
-envelope for failed transcription. Standalone Wyoming grant provisioning and
-configured-provider success and failure comparisons remain open.
+that grant before making a request. For Wyoming, set `HA_URL` and `HA_TOKEN`
+in the standalone gateway's environment, with `HA_STT_ENTITY` optional
+(default `stt.faster_whisper`). The authenticated caller still supplies the
+Home Assistant settings through their saved API keys, as in TypeScript. The
+endpoint and bearer token must match the operator grant. This keeps private
+network access tied to operator configuration. The web recording hook reads
+`text`, `error` and `details`.
+
+The TypeScript reference suite on `19f48f43` passed 14 cases covering the
+Wyoming request and exact success and upstream failure envelopes, owner
+chat dictation, and meeting recording (`01a256c8-e98a-7fdb-bd44-881c332bfcc5`).
+The Rust fixture also exercises rejection of a different saved token or STT
+entity. Configured Whisper, GPT and ElevenLabs comparisons remain open.
 [Operator-scoped STT transport](../packages/gateway-rust/src/voice/http.rs) ·
 [Application wiring](../packages/gateway-rust/src/runtime/application.rs) ·
 [Web client](../apps/web/src/hooks/useVoiceRecording.ts).
+
+## Meeting recording route inventory
+
+The API inventory now includes the 18 routes mounted by the TypeScript
+meeting recording plugin. Eleven have method and path source matches in Rust.
+Seven lack a source match: settings `PATCH`, summary-models `GET`, and the
+five speaker-profile routes for listing, collection settings, sample audio,
+renaming, and deletion. The TypeScript dictation route can also learn from
+speaker embeddings and re-reads configuration to respect concurrent profile
+changes. The Rust dictation fixture covers transcript handling, with speaker
+learning still open.
+[TypeScript route group](../packages/gateway/src/routes/meeting-recordings.ts) ·
+[TypeScript dictation handler](../packages/gateway/src/routes/voice.ts) ·
+[Rust route group](../packages/gateway-rust/src/routes/meeting_recordings.rs) ·
+[Meeting client](../packages/api-client/src/meeting-recordings.ts).
 
 ## Preview subscription replay
 

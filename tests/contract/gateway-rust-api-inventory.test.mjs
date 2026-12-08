@@ -56,3 +56,19 @@ test('project wildcard dispatch is a source lead, not a parity claim', () => {
     assert.equal(entry?.status, 'unreviewed');
   }
 });
+
+test('prefixed meeting plugin records typed routes and literal loop members', () => {
+  const inventory = JSON.parse(readFileSync(new URL('../../docs/gateway-rust-api-inventory.json', import.meta.url)));
+  const routes = inventory.entries.filter((entry) => entry.node.file === 'packages/gateway/src/routes/meeting-recordings.ts');
+  assert.equal(routes.length, 18);
+  for (const [method, suffix] of [
+    ['GET', '/speaker-profiles/{}/sample'],
+    ['PATCH', '/settings'],
+    ['POST', '/jobs/{}/retry'],
+    ['POST', '/jobs/{}/submit'],
+  ]) {
+    const entry = routes.find((candidate) => candidate.method === method && candidate.path === `/api/meeting-recordings${suffix}`);
+    assert.equal(entry?.status, 'unreviewed', `${method} ${suffix}`);
+  }
+  assert.ok(routes.every((entry) => entry.path.startsWith('/api/meeting-recordings/')));
+});
