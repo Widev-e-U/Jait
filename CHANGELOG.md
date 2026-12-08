@@ -4,6 +4,158 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.1.995](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.995) — 2026-12-08
+
+- Retain the managed preview Chromium attachment across actions — d325e386
+- Map owned preview URL refresh to composed evidence — 200e33c7
+- Bound oversized idle Chromium pipe frames — 2f16e25d
+- Bind detailed API inventory to committed client sources — 39fe2504
+- Record managed Chromium idle pipe contract evidence — 1b5070f6
+- Drain managed Chromium pipe events between requests — 113cbf4b
+- Record HTTP preview fallback contract evidence — aa9decca
+- Return reference inspection fields for HTTP-only previews — e402576e
+- Record managed preview inspection contract evidence — 40956188
+- Inspect managed preview DOM through the owned browser lease — a5ab0c18
+- Record preview capture and committed coverage audit evidence — 46382ecc
+- Capture managed preview screenshots through the owned browser lease — becab49a
+- Refresh the API inventory for the preview parity changes — 1eef42cc
+- Record composed preview parity evidence and remaining gaps — cc855994
+- Coalesce overlapping preview restarts — 4f34e224
+- Revoke DevTools access on preview control handoff — b16248e7
+- Cancel pending snapshot reopens when a preview stops — 512de0ea
+- Handle browser history and cancelled control requests in confined previews — 12c0b925
+- Wait for the managed browser main document on reload — 0843e1d1
+- Route same-origin preview navigation through the confined browser — 826b4977
+- Navigate confined preview browsers before publishing the viewer — fe0fd949
+- docs(gateway-rust): refresh API inventory source references — 98016348
+- feat(gateway-rust): refresh managed preview browser URLs — 8d3d1379
+- feat(gateway-rust): compose isolated managed preview viewers — b24a2bfb
+- fix(gateway-rust): issue same-origin noVNC viewer grants — 22c89678
+- feat(gateway-rust): route managed preview RFB over live-view sockets — 68e63abb
+- feat(gateway-rust): bind preview image builds to the local Docker engine — e6e6a5d0
+- Bridge private RFB through the isolated preview lease — 44a5470a
+- Bind isolated managed previews to their admitted generation — 792cc403
+- Verify and supervise isolated managed preview leases — 8e719d0b
+- Add the isolated preview Docker CDP transport — 12f1a004
+- feat(gateway-rust): prepare an isolated managed preview entrypoint — 5ec024fe
+- Validate HTTP authority at the managed preview origin relay — d2fa6bf4
+- Track the authorized readiness peer for each preview generation — 4205b19c
+- Pin managed preview origin relay to one loopback socket — 405f3a38
+- Check current local chat authority for managed preview leases — eee02b4b
+- Keep gateway upgrade tests aligned with the migration inventory — 211e800e
+- Revoke preview URL samplers when their browser lease ends — d0c66ff5
+- fix(gateway): check preview refresh subscriber authority — b361039e
+- Sample preview URLs from the authorized browser lease — 6004da44
+- Bind preview CDP discovery to the active Docker lease — 248413b4
+- Add isolated local Docker runner for preview browser leases — 1c919ebd
+- Separate preview browser leases from sandbox project authority — 63a08599
+- Refresh Rust gateway API inventories for live CLI requests — 94f2d00b
+- Preserve usage summary refresh metadata and node ownership — d88bc04e
+- Replace saved Codex quota windows on complete refresh — 6c8e49c4
+- Match provider usage cache and summary contracts in Rust — 229fbd94
+- Match standalone preview reopen session behavior — ff6ba3d7
+- Reject stale preview browser navigation results — 7bfc897f
+- Refresh cron tool source-review contracts — 02927330
+- Add an owned Rust preview browser lease — 09113ad5
+- Replay the owned preview on WebSocket reconnect — 544c4841
+- Restore strict Rust gateway Clippy checks — 543fdfcb
+- Document the preview browser refresh parity gap — 146fbd2f
+- Restore the Rust gateway formatting gate — c0678a09
+- Refresh route source references after HTTP binary coverage — c61f52c1
+- Verify assigned Todo work and startup through the Rust binary — 22afed63
+- Verify client skill proposal review and CLI cancellation routes — c2e2f4b2
+- Refresh the gateway API source inventory — e2443765
+- Run the native Messenger bridge status probe — 3d60fde5
+- Refresh native Messenger clients when owner state changes — a4b09c2e
+- Notify Messenger owners of native Teams reauthentication changes — fd19bcd3
+- Broadcast native messaging channel status changes — 3b44a239
+- Map node permission acknowledgement to binary evidence — df532150
+- fix(gateway-rust): notify owners when provider login completes — 1298ad1b
+- Broadcast Rust plan run changes to the owning user — c3b5d3f0
+- Record delivered ACP permission decisions on Rust threads — 7727a357
+- Report owner-scoped Rust persona thread runtime — e01a02b0
+- Validate Rust persona profile writes and reporting lines — 7e507cf2
+- Port Rust persona profile change notifications — 6e909af0
+- Port Rust persona chat session opening — 1801b350
+- feat(gateway-rust): port scheduled job execution review — 08d46677
+
+## [v0.1.994](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.994) — 2026-12-08
+
+- feat(android): show recording timer and stop in the notification shade — 743fdb9b
+
+Android meeting recordings now show elapsed time and a Stop button in the collapsed notification.
+
+## [v0.1.993](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.993) — 2026-12-07
+
+- Align loop test with current milestone instructions — 83b14f46
+- Add headless npm node pairing for Linux and Windows — b1c64ee5
+- Count chats waiting for the user, centre badge digits and strengthen the message rail — 24df0f42
+- Open the active project in the sidebar so the restored chat shows after reload — 94bad610
+- Overlay user message actions on the send status and show team avatars for sidebar team chats — 6fc328d1
+- Resume Rust session trajectory after the client cursor — 6e5f748b
+- Require an explicit boolean for pending ACP consent — d792d7f3
+- Route browser ACP decisions through composed Rust consent — 773766f1
+- Fix Rust gateway startup with composed trajectory routes — fc5bddfb
+- Integrate agent chats and pending gateway updates — f574153b
+- Fix missing model value passed to Todo work dialog — 99769d67
+- Standardize Jait UI and include current workspace updates — 62b50bab
+- test: await mobile settings before checking tab scrolling — d8f4c2f2
+- test: cover lazy terminal rendering and current chat startup — 722be208
+- fix: keep chat responsive during startup and stream replay — f7d604d8
+- feat(gateway-rust): compose messenger HTTP/WS/services, Teams webhook, and WhatsApp connector (100%) — b857ca62
+- feat(gateway-rust): compose preview browser, live-view, devtools WS relays, and maintenance execution (96.02%) — 0a2d4dbb
+- feat(gateway-rust): compose network SSH/deploy and multi-task plan DAG/resume (93.42%) — 3aee7ec7
+- test(gateway-rust): verify screen capture and record HTTP contracts — 4de5538b
+- feat(gateway-rust): compose native screen-share control — 3f3dbba0
+- feat(gateway-rust): compose plugin execution, stacked PRs, commit flow, and thread PRs (92.34%) — 9110439e
+- feat(gateway-rust): compose provider accounts, Codex reset credit, PR conflict resolution, and update apply (91.58%) — b899de98
+- fix(gateway-rust): distinguish URL prefixes from API endpoints — 112f3c3a
+- test(gateway-rust): update chat event sink fixtures — 6515cf76
+- feat(gateway-rust): compose provider update checks and skill tool installation — 9e609366
+- feat(gateway-rust): compose job, session change, and plan routes — 655a0dd8
+- feat(gateway-rust): compose boot services and owner-scoped session WS frames (88.74%) — 24b59a24
+- test(gateway-rust): record composed GitHub pull request write coverage and sync main route counts — b1fe7a0c
+- feat(gateway-rust): compose consent-scoped GitHub pull request writes — 37c9800d
+- feat: add Codex usage reset credits, destination links, provider isolation, and chat/UI fixes — ec3c8e7d
+- feat(gateway-rust): update provider CLIs on their owning device — dbc16eab
+- test(gateway-rust): align paired-node inventory assertions with composed evidence — 45254e26
+- feat(gateway-rust): reach 86.85% verified coverage (email IMAP/SMTP, channels auto-start, git worktrees, voice wake_idle, WS remote ops) — ffad0eaf
+- feat(gateway-rust): wire background email inbox refresh and verify through binary — 2d317125
+- feat(gateway-rust): native ACP provider login and logout — e90f9958
+- feat(gateway-rust): native ACP provider auth status — b0fb0b8d
+- fix(gateway-rust): pause halted plan runs and harden composed router tests — d870965f
+- fix(gateway-rust): honor cached email inbox reads — 7d2baa39
+- fix(gateway-rust): match provider-managed login and logout responses — 1d246a08
+- fix(gateway-rust): restore formatting and strict lint gates — 8544b391
+- feat(gateway-rust): report ACP agent-managed auth status — 237b3c81
+- fix(gateway-rust): restore Telegram setup QR and verify native polling — 0ca6b6c6
+- feat(gateway-rust): serve built-in provider auth status — f9cb04d6
+- test(gateway-rust): expect owner-scoped deletion on persisted workbench runs — 35831aa1
+- feat(gateway-rust): wire plan-run apply/cleanup, agent halt, session plans, and background sweeps — df189f4c
+- feat(gateway-rust): wire webhook triggers and native security workbench checks — 11509b39
+- feat(gateway-rust): mount local preview lifecycle and dev-proxy forwarding — 8c8cf63d
+- fix(gateway-rust): handle owner-scoped terminal secret prompts — 17b96737
+- feat(gateway-rust): emit owned project filesystem changes — 2bacd508
+- feat(gateway-rust): serve the Telegram setup guide — f6c3a841
+- feat(gateway-rust): schedule native database retention — 63276ee6
+- feat(gateway-rust): read owned GitHub pull requests without a checkout — a7f292f0
+- feat(gateway-rust): serve stored workbench results — b41773cb
+- feat(gateway-rust): compose local GitHub App settings — fcc378da
+- feat(gateway-rust): inspect plan-run integration branches — a2e54b35
+- test(gateway-rust): record recurring thread recovery evidence — 9a2a2d3b
+- feat(gateway-rust): compose plugin records and screen-share signaling — 5624b98b
+- feat(gateway-rust): generate repository strategy drafts — e816b340
+- test(gateway-rust): exercise recurring local thread recovery — f3f1f768
+- feat(gateway-rust): instantiate built-in plan templates — 3e0a0c45
+- feat(gateway-rust): verify Ollama Cloud credentials before saving — 05e6b854
+- fix(gateway-rust): exclude provider payloads from socket inventory — 86d0728e
+- chore(gateway-rust): refresh source inventory — da1cdc51
+- test(gateway-rust): record mail discovery and voice readiness evidence — ea84fa14
+- feat(gateway-rust): serve the built-in plan template catalog — cb8ac39d
+- fix(gateway-rust): preserve saved plan-run view metadata — 903a2a5e
+- test(gateway-rust): cover email OAuth callback and image policy — 1b4fce39
+- test(gateway-rust): record email settings and node credential evidence — a630586a
+
 ## [v0.1.992](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.992) — 2026-12-06
 
 - fix(ci): resolve PR #268 migration, contract, Rust, and Playwright smoke failures — 18e77bdf

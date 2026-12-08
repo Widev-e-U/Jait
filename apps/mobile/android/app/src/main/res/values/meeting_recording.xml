@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="meeting_recording_starting">Starting meeting recording</string>
+    <string name="meeting_recording_status">Recording</string>
+    <string name="meeting_recording_stop">Stop recording</string>
+    <string name="meeting_recording_stop_compact_label">■ Stop</string>
+    <string name="meeting_recording_stop_expanded_label">■ Stop recording</string>
+    <color name="meeting_recording_stop_text">#FFE4E1</color>
+    <style name="MeetingRecordingStop" parent="android:style/Widget.Material.Button.Borderless">
+        <item name="android:background">@drawable/bg_meeting_stop</item>
+        <item name="android:gravity">center</item>
+        <item name="android:minHeight">44dp</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">@color/meeting_recording_stop_text</item>
+    </style>
+</resources>
