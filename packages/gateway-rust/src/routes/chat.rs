@@ -17,6 +17,7 @@ use crate::{
         http_auth::AuthUser,
     },
     services::{
+        json_state::SessionStateService,
         projects::local_execution_allowed,
         sessions::{SessionFilter, SessionRecord, SessionService},
         thread_recovery,
@@ -678,6 +679,8 @@ struct ChatBody {
     #[serde(skip)]
     selection: TurnSelection,
     #[serde(skip)]
+    explicit_supervised: bool,
+    #[serde(skip)]
     display_segments: Option<String>,
     // The queue entry this send was taken from. `parse_chat_request` sets it from the body's
     // `queuedMessageId`. A queue drain carries none, because its entry is already consumed.
@@ -718,14 +721,36 @@ pub(crate) async fn owned_session(
     owner: &str,
     session: &str,
 ) -> Result<SessionRecord, Box<Response>> {
+    owned_chat_session(state, owner, session, false).await
+}
+
+async fn owned_chat_session(
+    state: &ChatRoutes,
+    owner: &str,
+    session: &str,
+    save_supervised: bool,
+) -> Result<SessionRecord, Box<Response>> {
     let owner = owner.to_owned();
     let session = session.to_owned();
     match state
         .auth
         .with_database(move |db| {
-            Ok(SessionService::new(db)
+            let record = SessionService::new(db)
                 .get(&session, Some(&owner))?
-                .filter(|session| session.status.as_deref() == Some("active")))
+                .filter(|session| session.status.as_deref() == Some("active"));
+            if save_supervised
+                && let Some(record) = &record
+                && local_execution_allowed(db, &owner, record.project_id.as_deref())?
+            {
+                SessionStateService::new(db).set(
+                    &session,
+                    &serde_json::Map::from_iter([(
+                        "chat.providerRuntimeMode".to_owned(),
+                        Value::String("supervised".to_owned()),
+                    )]),
+                )?;
+            }
+            Ok(record)
         })
         .await
     {
@@ -809,6 +834,7 @@ fn parse_chat_request(mut value: Value) -> Result<ChatBody, Box<Response>> {
     let choices = chat_selection(&mut value)?;
     let mut body: ChatBody = serde_json::from_value(value).map_err(|_| invalid_chat_request())?;
     body.selection = choices.selection;
+    body.explicit_supervised = choices.explicit_supervised;
     body.display_segments = choices.display_segments;
     body.queued_message_id = choices.queued_message_id;
     Ok(body)
@@ -818,6 +844,7 @@ fn parse_chat_request(mut value: Value) -> Result<ChatBody, Box<Response>> {
 #[derive(Default)]
 struct WebChoices {
     selection: TurnSelection,
+    explicit_supervised: bool,
     display_segments: Option<String>,
     queued_message_id: Option<String>,
 }
@@ -840,10 +867,10 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
             )));
         }
     }
-    match take("runtimeMode") {
-        None => {}
+    let explicit_supervised = match take("runtimeMode") {
+        None => false,
         // The native turn always runs the guarded posture, which the wire calls `supervised`.
-        Some(Value::String(mode)) if mode == "supervised" => {}
+        Some(Value::String(mode)) if mode == "supervised" => true,
         Some(Value::String(mode)) if mode == "full-access" => {
             return Err(Box::new(response(
                 400,
@@ -851,7 +878,7 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
             )));
         }
         Some(_) => return Err(invalid_chat_request()),
-    }
+    };
     let provider = option_text(take("provider"))?.filter(|id| id != "jait");
     if provider
         .as_deref()
@@ -895,6 +922,7 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
             reasoning_effort,
             response_style,
         },
+        explicit_supervised,
         display_segments,
         queued_message_id,
     })
@@ -962,7 +990,10 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
     {
         return response(400, json!({"error":"INVALID_CHAT_REQUEST"}));
     }
-    if let Err(error) = owned_session(&state, &user.id, &input.session_id).await {
+    let save_supervised = input.explicit_supervised && input.queued_message_id.is_none();
+    if let Err(error) =
+        owned_chat_session(&state, &user.id, &input.session_id, save_supervised).await
+    {
         return *error;
     }
     // A queued send whose entry already ran is answered before anything else. It neither starts a

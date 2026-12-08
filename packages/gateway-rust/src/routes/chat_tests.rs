@@ -423,6 +423,52 @@ async fn web_options_are_explicitly_rejected_before_preparation() {
 }
 
 #[tokio::test]
+async fn remote_project_rejection_preserves_the_saved_runtime_mode() {
+    let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
+    fixture
+        .auth
+        .with_database(|db| {
+            db.execute(
+                "INSERT INTO projects(id,user_id,root_path,node_id,created_at,last_active_at,status)
+                 VALUES('remote','owner','/remote','remote-node','now','now','active')",
+                [],
+            )?;
+            db.execute(
+                "UPDATE sessions SET project_id='remote' WHERE id='session'",
+                [],
+            )?;
+            SessionStateService::new(db).set(
+                "session",
+                json!({"chat.providerRuntimeMode": "full-access"})
+                    .as_object()
+                    .unwrap(),
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let response = fixture
+        .post("/api/chat")
+        .json(&json!({"sessionId":"session","content":"hello","runtimeMode":"supervised"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 503);
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["error"],
+        "REMOTE_NODE_UNAVAILABLE"
+    );
+    assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
+    let state = fixture
+        .auth
+        .with_database(|db| Ok(SessionStateService::new(db).get("session", None)?))
+        .await
+        .unwrap();
+    assert_eq!(state["chat.providerRuntimeMode"], "full-access");
+    fixture.finish().await;
+}
+
+#[tokio::test]
 async fn web_options_are_validated_before_preparation() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
     // Malformed values and postures the native turn does not run are refused by the route itself.
@@ -548,6 +594,12 @@ async fn web_options_are_validated_before_preparation() {
         "done"
     );
     assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 3);
+    let state = fixture
+        .auth
+        .with_database(|db| Ok(SessionStateService::new(db).get("session", None)?))
+        .await
+        .unwrap();
+    assert_eq!(state["chat.providerRuntimeMode"], "supervised");
     fixture.finish().await;
 }
 
@@ -1022,7 +1074,12 @@ async fn a_direct_send_claims_its_queue_entry_and_a_stale_snapshot_cannot_resend
         .unwrap();
     let sent = fixture
         .post("/api/chat")
-        .json(&json!({"sessionId":"session","content":"later","queuedMessageId":"q-held"}))
+        .json(&json!({
+            "sessionId": "session",
+            "content": "later",
+            "queuedMessageId": "q-held",
+            "runtimeMode": "supervised"
+        }))
         .send()
         .await
         .unwrap();
@@ -1034,7 +1091,11 @@ async fn a_direct_send_claims_its_queue_entry_and_a_stale_snapshot_cannot_resend
     );
     let (queue, consumed) = fixture
         .auth
-        .with_database(|db| Ok(chat_queue::read(db, "session")?))
+        .with_database(|db| {
+            let state = SessionStateService::new(db).get("session", None)?;
+            assert!(!state.contains_key("chat.providerRuntimeMode"));
+            Ok(chat_queue::read(db, "session")?)
+        })
         .await
         .unwrap();
     assert!(queue.is_empty());

@@ -83,7 +83,14 @@ impl Gateway {
                 if let Some(invitation) = invitation {
                     body["invitation"] = invitation;
                 }
-                let response = client.post(target).json(&body).send().await.unwrap();
+                // Password hashing can contend with the other gateway fixtures in this suite.
+                let response = client
+                    .post(target)
+                    .timeout(Duration::from_secs(30))
+                    .json(&body)
+                    .send()
+                    .await
+                    .unwrap_or_else(|error| panic!("registering {name}: {error}"));
                 assert_eq!(response.status(), 200);
                 response.json::<Value>().await.unwrap()["access_token"]
                     .as_str()
