@@ -357,6 +357,26 @@ async fn preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_
     assert_eq!(nav2["session"]["title"], "Second Page");
     assert_eq!(nav2["session"]["canGoBack"], true);
 
+    // Reconnect after navigation and hydrate the current preview without another mutation.
+    owner_ws.close(None).await.unwrap();
+    owner_ws = connect_hub(gateway.port, &owner).await;
+    other_ws.close(None).await.unwrap();
+    other_ws = connect_hub(gateway.port, &other).await;
+    let subscribe = Message::Text(
+        json!({ "type": "subscribe", "sessionId": session_id })
+            .to_string()
+            .into(),
+    );
+    owner_ws.send(subscribe.clone()).await.unwrap();
+    other_ws.send(subscribe).await.unwrap();
+    let ui = wait_ws_event(&mut owner_ws, "ui.full-state").await;
+    assert_eq!(ui["sessionId"], session_id);
+    let replayed = wait_ws_event(&mut owner_ws, "preview.session").await;
+    assert_eq!(replayed["sessionId"], session_id);
+    assert_eq!(replayed["payload"]["session"], nav2["session"]);
+    let denied = wait_ws_event(&mut other_ws, "error").await;
+    assert_eq!(denied["payload"]["code"], "SESSION_FORBIDDEN");
+
     // History back -> page1, second back -> 400, forward -> page2
     let back: Value = client
         .post(format!("{}/api/preview/history", gateway.base))
@@ -499,13 +519,13 @@ async fn preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_
     assert_eq!(suppressed["suppressed"], true);
     assert!(suppressed["inspect"].is_null());
 
-    // Other user must NOT receive owner's browser.intervention
+    // The other user receives neither preview replay nor live browser events.
     let leaked = tokio::time::timeout(Duration::from_millis(250), async {
         while let Some(Ok(Message::Text(text))) = other_ws.next().await {
             if let Ok(v) = serde_json::from_str::<Value>(&text)
                 && matches!(
                     v.get("type").and_then(Value::as_str),
-                    Some("browser.session" | "browser.intervention")
+                    Some("preview.session" | "browser.session" | "browser.intervention")
                 )
             {
                 return true;

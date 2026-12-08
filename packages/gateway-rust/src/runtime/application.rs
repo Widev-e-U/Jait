@@ -486,6 +486,7 @@ pub struct Application {
     consent_decisions: Option<Arc<dyn crate::ws::WsConsentControl>>,
     questions: crate::services::input_requests::UserQuestionService,
     secret_input: crate::services::input_requests::SecretInputService,
+    preview_routes: Arc<crate::routes::preview::PreviewRoutes>,
     preview_ports: crate::routes::preview_proxy::PreviewPortRegistry,
     live_view_ports: crate::routes::preview_proxy::PreviewPortRegistry,
     terminals: TerminalRoutes,
@@ -1687,8 +1688,9 @@ impl Application {
             live_view_ports.clone(),
             ws_hub.clone(),
         );
+        let preview_routes = Arc::new(preview_routes);
         let router = router
-            .merge(preview_routes.router())
+            .merge(preview_routes.as_ref().clone().router())
             .merge(crate::routes::preview_file::PreviewFileRoutes { auth: auth.clone() }.router())
             .merge(
                 crate::routes::browser_screenshot::BrowserScreenshotRoutes { auth: auth.clone() }
@@ -1940,6 +1942,7 @@ impl Application {
                 consent_decisions,
                 questions,
                 secret_input,
+                preview_routes,
                 preview_ports,
                 live_view_ports,
                 terminals: terminal_routes,
@@ -2060,6 +2063,7 @@ impl Application {
         config.chat_notification_read = super::mobile_mount::mobile_push_service(&self.auth)
             .map(super::chat_completion::read_sink);
         config.session_waits = Some(self.session_waits.clone());
+        config.preview_routes = Some(Arc::downgrade(&self.preview_routes));
         config.screen_shares = Some(self.screen_shares.clone());
         config.screen_control = self.screen_control.clone();
         config.messenger = Some(self.messenger_bridge.clone());

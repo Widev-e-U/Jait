@@ -15,6 +15,13 @@ use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 
 const OUTPUT_LIMIT: usize = 2 * 1024 * 1024;
+
+struct PreviewCancellation(ProcessCancellation);
+impl Drop for PreviewCancellation {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryDirection {
     Back,
@@ -140,6 +147,36 @@ impl PreviewRoutes {
             })
             .await
     }
+    pub(crate) async fn owned_session_snapshot(
+        &self,
+        owner_id: String,
+        session_id: String,
+    ) -> Option<Value> {
+        let port = self.port.as_ref()?;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            if !self
+                .owned(owner_id.clone(), session_id.clone())
+                .await
+                .ok()?
+            {
+                return None;
+            }
+            let _permit = self.permits.try_acquire().ok()?;
+            let cancellation = PreviewCancellation(ProcessCancellation::default());
+            let call = PreviewCall {
+                owner_id,
+                session_id,
+                operation: PreviewOperation::Session,
+            };
+            match port(call, cancellation.0.clone()).await.ok()? {
+                PreviewReply::Value(session) if !session.is_null() => Some(session),
+                _ => None,
+            }
+        })
+        .await
+        .ok()?
+    }
+
     async fn invoke(&self, call: PreviewCall) -> Response {
         let missing = match call.operation {
             PreviewOperation::Navigate { .. }
@@ -161,16 +198,12 @@ impl PreviewRoutes {
         let Ok(_permit) = self.permits.clone().try_acquire_owned() else {
             return error(503, "Preview capacity unavailable");
         };
-        let cancellation = ProcessCancellation::default();
-        struct Guard(ProcessCancellation);
-        impl Drop for Guard {
-            fn drop(&mut self) {
-                self.0.cancel();
-            }
-        }
-        let _guard = Guard(cancellation.clone());
-        let result =
-            tokio::time::timeout(Duration::from_secs(120), port(call.clone(), cancellation)).await;
+        let cancellation = PreviewCancellation(ProcessCancellation::default());
+        let result = tokio::time::timeout(
+            Duration::from_secs(120),
+            port(call.clone(), cancellation.0.clone()),
+        )
+        .await;
         match result {
             Err(_) => error(504, "Preview operation timed out"),
             Ok(Err(PreviewFailure::Unavailable)) => error(503, "Preview backend unavailable"),

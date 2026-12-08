@@ -811,7 +811,10 @@ mod unix_impl {
         ) -> Result<PreviewReply, PreviewFailure> {
             match call.operation {
                 PreviewOperation::Session => {
-                    let owner_handle = self.owner(&call.owner_id).await?;
+                    let owner_handle = self.owners.lock().await.get(&call.owner_id).cloned();
+                    let Some(owner_handle) = owner_handle else {
+                        return Ok(PreviewReply::Value(Value::Null));
+                    };
                     let mut guard = owner_handle.lock().await;
                     let _ = guard.host.complete_start(&call.session_id).await;
                     guard.sync_session(&call.session_id);

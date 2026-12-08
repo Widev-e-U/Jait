@@ -44,6 +44,17 @@ only pay for the staged diff check. `SKIP_COVERAGE_GATE=1 git commit ...` is the
 reviewed exception. The [contract workflow](../.github/workflows/contract.yml)
 runs the same gate on push.
 
+## Preview subscription replay
+
+The reference sends the current preview to a newly subscribed chat socket after
+`ui.full-state`. Rust reuses the owner-scoped HTTP preview read and queues the
+same `preview.session` payload on the bound socket. Delivery rechecks the
+subscription and session ownership. The composed binary test disconnects after
+navigation and verifies that the owner receives the current snapshot on reconnect
+and a second user is denied.
+[Reference subscription callback](../packages/gateway/src/index.ts#L1532) ·
+[Composed preview test](../packages/gateway-rust/tests/binary_coverage_100_batch3.rs).
+
 ## Preview browser URL refresh
 
 `PreviewService.refreshBrowserUrls` samples the live browser for a ready preview

@@ -973,6 +973,8 @@ pub struct WsHubConfig {
     /// Pending consent snapshots; decisions remain separately controlled.
     pub pending_consents: Option<crate::security::consent_manager::ConsentManager>,
     pub session_authority: Option<Arc<crate::ws_user_authority::WsUserAuthority>>,
+    /// Replays the current preview to a newly bound browser subscription.
+    pub preview_routes: Option<std::sync::Weak<crate::routes::preview::PreviewRoutes>>,
     pub queued_chat: Option<std::sync::Weak<crate::routes::chat::ChatRoutes>>,
     /// Decides pending consent requests for `consent.approve` / `consent.reject`.
     /// When unset the messages are ignored, like the reference without a callback.
@@ -1225,6 +1227,7 @@ impl Default for WsHubConfig {
             questions: None,
             pending_consents: None,
             session_authority: None,
+            preview_routes: None,
             queued_chat: None,
             consent: None,
             terminals: None,
@@ -1688,7 +1691,7 @@ impl WsHub {
         });
     }
 
-    async fn send_ui_state_snapshot(&self, client_id: &str, session_id: &str) {
+    async fn send_subscription_snapshots(&self, client_id: &str, session_id: &str) {
         let Some(authority) = &self.config.session_authority else {
             return;
         };
@@ -1705,20 +1708,50 @@ impl WsHub {
                 session_id: session_id.into(),
                 generation: client.generation,
             };
-            if !Self::matches_scope(client, &scope) {
+            if client.node.is_some() || !Self::matches_scope(client, &scope) {
                 return;
             }
             (scope, user_id)
         };
-        let limit = self.config.max_message_bytes;
-        let Some(snapshot) = authority
-            .ui_state_snapshot(user_id, session_id.into(), limit)
+        if let Some(snapshot) = authority
+            .ui_state_snapshot(
+                user_id.clone(),
+                session_id.into(),
+                self.config.max_message_bytes,
+            )
             .await
+        {
+            let message = envelope("ui.full-state", Some(session_id), snapshot);
+            self.enqueue_subscription_snapshot(client_id, message, scope.clone());
+        }
+        let Some(preview) = self
+            .config
+            .preview_routes
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
         else {
             return;
         };
-        let message = envelope("ui.full-state", Some(session_id), snapshot);
-        if serde_json::to_vec(&message).map_or(true, |encoded| encoded.len() > limit) {
+        if !self.may_deliver(client_id, &scope) {
+            return;
+        }
+        if let Some(session) = preview
+            .owned_session_snapshot(user_id, session_id.into())
+            .await
+        {
+            let message = envelope(
+                "preview.session",
+                Some(session_id),
+                json!({"session": session}),
+            );
+            self.enqueue_subscription_snapshot(client_id, message, scope);
+        }
+    }
+
+    fn enqueue_subscription_snapshot(&self, client_id: &str, message: Value, scope: DeliveryScope) {
+        if serde_json::to_vec(&message).map_or(true, |encoded| {
+            encoded.len() > self.config.max_message_bytes
+        }) {
             return;
         }
         let mut inner = self.inner.lock().expect("hub state");
@@ -4135,7 +4168,7 @@ async fn handle_message(
                     ),
                 );
                 if let Some(session_id) = session.as_deref() {
-                    hub.send_ui_state_snapshot(client_id, session_id).await;
+                    hub.send_subscription_snapshots(client_id, session_id).await;
                 }
             } else {
                 let _ = hub.send_to_client(
