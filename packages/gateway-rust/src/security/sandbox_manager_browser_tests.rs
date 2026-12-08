@@ -1219,5 +1219,32 @@ async fn preview_browser_samples_only_its_live_page_under_current_authority() {
         lease.current_page_url(&target).await,
         Err(HostError::Error(detail)) if detail == "Preview CDP page URL query timed out"
     ));
-    lease.stop().await.unwrap();
+
+    // A sampler retained by a waiting refresh cannot retain the container or
+    // block explicit teardown. Revocation is visible while Docker rm is pending.
+    let sampler = lease.url_sampler(&target).unwrap();
+    let waiting_sampler = sampler.clone();
+    let mut sample = std::pin::pin!(waiting_sampler.current_page_url());
+    let next_call = host.calls.lock().unwrap().len() + 1;
+    host.delay_call.store(next_call, Ordering::SeqCst);
+    assert!(futures_util::poll!(&mut sample).is_pending());
+    assert_eq!(host.calls.lock().unwrap().len(), next_call);
+    host.delay_call.store(next_call + 1, Ordering::SeqCst);
+    let mut stop = std::pin::pin!(lease.stop());
+    assert!(futures_util::poll!(&mut stop).is_pending());
+    assert_eq!(host.calls.lock().unwrap().len(), next_call + 1);
+    assert!(matches!(
+        sample.await,
+        Err(HostError::Error(detail)) if detail == "Preview browser lease ended"
+    ));
+    assert!(matches!(
+        sampler.current_page_url().await,
+        Err(HostError::Error(detail)) if detail == "Preview browser lease ended"
+    ));
+    let calls = host.calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), next_call + 1);
+    assert_eq!(calls.last().unwrap()[0][3], "rm");
+    assert_eq!(calls.last().unwrap()[0][5], PREVIEW_ID);
+    host.release.notify_waiters();
+    stop.await.unwrap();
 }

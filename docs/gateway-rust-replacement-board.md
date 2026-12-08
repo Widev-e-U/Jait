@@ -122,6 +122,16 @@ applies the same rule to browser-originated addresses before they can reach chat
 [Read-only sample](../packages/gateway-rust/src/security/sandbox_manager_preview.rs) ·
 [Reference navigation](../packages/gateway/src/services/preview.ts#L528).
 
+The lease can also hand the runtime a read-only sampling handle before it
+releases the preview owner lock. The handle binds the same page and Docker
+container without retaining the container. Explicit stop revokes all copies
+before waiting for Docker, and dropping the lease revokes them before
+scheduling cleanup. The lease fixture checks an in-flight read while removal
+is pending and confirms further reads issue no Docker calls. Applying a sample
+still requires a current ready preview generation and live chat authority.
+[Sampler and teardown](../packages/gateway-rust/src/security/sandbox_manager_preview.rs) ·
+[Lease fixture](../packages/gateway-rust/src/security/sandbox_manager_browser_tests.rs).
+
 Managed preview navigation in the reference checks the initial local or private
 host. Navigation in agent-owned previews uses the existing surface and its
 normal URL bar behavior. The reference container launcher enables network

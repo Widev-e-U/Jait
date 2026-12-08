@@ -50,7 +50,7 @@ impl From<PreviewBrowserProbe> for BrowserProbe {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreviewCdpTarget {
     port: NonZeroU16,
     container_id: String,

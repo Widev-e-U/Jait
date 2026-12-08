@@ -10,7 +10,7 @@ use std::{
     path::{Component, Path},
     sync::Arc,
 };
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 #[path = "sandbox_manager_preview_cdp.rs"]
 mod cdp;
@@ -47,6 +47,8 @@ pub trait PreviewDockerHost: Send + Sync + 'static {
 /// Keep the lease in the owning preview session for as long as it uses the
 /// endpoints. Automatic and explicit teardown address the full container ID.
 pub struct OwnedPreviewBrowser {
+    // Dropped before the container so samplers see teardown when it begins.
+    sampling: watch::Sender<()>,
     container: PreviewContainer,
     authority: Arc<dyn PreviewBrowserAuthority>,
     ports: PreviewPorts,
@@ -73,40 +75,80 @@ impl OwnedPreviewBrowser {
         Ok(target)
     }
 
-    /// Read the address of the same page. This only queries CDP on the leased
-    /// loopback port. A missing or sensitive address leaves the last published
-    /// address intact. The caller must also recheck its subscription and
-    /// preview generation before publishing the result.
+    /// Read the address of the same page under current lease authority.
     pub async fn current_page_url(&self, target: &PreviewCdpTarget) -> Result<Option<String>> {
-        if !target.belongs_to(self.ports.cdp, self.container.id()) {
+        self.url_sampler(target)?.current_page_url().await
+    }
+
+    /// Snapshot a read-only handle without borrowing the session or keeping
+    /// the container alive. The caller must recheck the preview generation and
+    /// session authority before applying the result.
+    pub fn url_sampler(&self, target: &PreviewCdpTarget) -> Result<PreviewUrlSampler> {
+        let id = self.container.id();
+        if !target.belongs_to(self.ports.cdp, id) {
             return Err(error("Preview CDP target does not belong to this lease"));
         }
-        tokio::time::timeout(cdp::QUERY_TIMEOUT, async {
-            self.authority.authorize_start().await?;
-            self.verify_bindings().await?;
-            self.authority.authorize_start().await?;
-            let url = target.current_url().await?;
-            self.verify_bindings().await?;
-            self.authority.authorize_start().await?;
-            Ok(url)
+        Ok(PreviewUrlSampler {
+            lifetime: self.sampling.subscribe(),
+            docker: self.container.docker.clone(),
+            authority: self.authority.clone(),
+            ports: self.ports,
+            container_id: id.to_owned(),
+            target: target.clone(),
         })
-        .await
-        .map_err(|_| error("Preview CDP page URL query timed out"))?
     }
 
     async fn verify_bindings(&self) -> Result<()> {
-        let id = self.container.id();
-        let inspected = self.container.docker.inspect(id).await?;
-        if inspected.is_some_and(|report| {
-            report.id == id && report.running && report.loopback_ports() == Some(self.ports)
-        }) {
-            return Ok(());
-        }
-        Err(error("Preview browser lease no longer owns its endpoints"))
+        self.container
+            .docker
+            .verify_bindings(self.container.id(), self.ports)
+            .await
     }
 
     pub async fn stop(self) -> Result<()> {
+        drop(self.sampling);
         self.container.stop().await
+    }
+}
+
+/// A read-only CDP sampler for the page of one live preview browser lease.
+#[derive(Clone)]
+pub struct PreviewUrlSampler {
+    lifetime: watch::Receiver<()>,
+    docker: PreviewBrowserLauncher,
+    authority: Arc<dyn PreviewBrowserAuthority>,
+    ports: PreviewPorts,
+    container_id: String,
+    target: PreviewCdpTarget,
+}
+
+impl PreviewUrlSampler {
+    /// A missing or sensitive address leaves the last published address intact.
+    pub async fn current_page_url(&self) -> Result<Option<String>> {
+        let mut lifetime = self.lifetime.clone();
+        let query = tokio::time::timeout(cdp::QUERY_TIMEOUT, async {
+            self.authority.authorize_start().await?;
+            self.docker
+                .verify_bindings(&self.container_id, self.ports)
+                .await?;
+            self.authority.authorize_start().await?;
+            let url = self.target.current_url().await?;
+            self.docker
+                .verify_bindings(&self.container_id, self.ports)
+                .await?;
+            self.authority.authorize_start().await?;
+            Ok(url)
+        });
+        let result = tokio::select! {
+            biased;
+            // The sender never sends a value. Its closure revokes the sampler.
+            _ = lifetime.changed() => return Err(error("Preview browser lease ended")),
+            result = query => result,
+        };
+        if lifetime.has_changed().is_err() {
+            return Err(error("Preview browser lease ended"));
+        }
+        result.map_err(|_| error("Preview CDP page URL query timed out"))?
     }
 }
 
@@ -155,6 +197,16 @@ impl PreviewBrowserLauncher {
             Err(failure) if no_such_container(&failure) => Ok(None),
             Err(failure) => Err(failure),
         }
+    }
+
+    async fn verify_bindings(&self, id: &str, ports: PreviewPorts) -> Result<()> {
+        let inspected = self.inspect(id).await?;
+        if inspected.is_some_and(|report| {
+            report.id == id && report.running && report.loopback_ports() == Some(ports)
+        }) {
+            return Ok(());
+        }
+        Err(error("Preview browser lease no longer owns its endpoints"))
     }
 
     async fn remove(&self, id: &str) -> Result<()> {
@@ -386,6 +438,7 @@ async fn start(
     }
     authorize_start(authority.as_ref(), send).await?;
     Ok(OwnedPreviewBrowser {
+        sampling: watch::channel(()).0,
         container,
         authority,
         ports,

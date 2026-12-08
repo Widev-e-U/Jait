@@ -17,7 +17,7 @@ mod preview;
 pub(crate) use preview::docker_socket_endpoint;
 pub use preview::{
     OwnedPreviewBrowser, PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewBrowserProbe,
-    PreviewCdpTarget, PreviewDockerHost,
+    PreviewCdpTarget, PreviewDockerHost, PreviewUrlSampler,
 };
 
 type Result<T> = std::result::Result<T, HostError>;
