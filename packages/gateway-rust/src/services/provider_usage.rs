@@ -212,14 +212,59 @@ impl ProviderUsageService {
     ) -> Result<(), String> {
         let response =
             super::provider_quota_fetchers::normalize_codex_rate_limits(&response)?.into_owned();
-        self.db.run(move|db|{
- let tx=db.unchecked_transaction()?; let limits=&response["rateLimits"];
- let exhausted=response["ordinaryUsageAllowed"]==false || limits["spendControlReached"]==true || limits["rateLimitReachedType"]=="workspace_member_credits_depleted";
- for name in ["primary","secondary"] {let w=&limits[name]; if w.is_null(){continue;}
- let kind=match w["windowDurationMins"].as_f64(){Some(300.)=>"five_hour",Some(10080.)=>"seven_day",_=>name};
- let utilization=(w["usedPercent"].as_f64().unwrap_or(0.)/100.).clamp(0.,1.);
- save(&tx,&id,kind,"codex",json!(status(utilization,exhausted)),json!(utilization),epoch(&w["resetsAt"]),false,json!({"planType":limits["planType"],"ordinaryUsageAllowed":response["ordinaryUsageAllowed"],"windowDurationMins":w["windowDurationMins"],"resetSource":if w["resetsAt"].is_number(){json!("provider-reported")}else{Value::Null},"credits":limits["credits"],"resetCredits":response["rateLimitResetCredits"],"rateLimitReachedType":limits["rateLimitReachedType"],"spendControlReached":limits["spendControlReached"]}))?;
- }tx.commit()?;Ok(()) }).await.map_err(|e|e.to_string())
+        self.db
+            .run(move |db| {
+                let tx = db.unchecked_transaction()?;
+                let limits = &response["rateLimits"];
+                let exhausted = response["ordinaryUsageAllowed"] == false
+                    || limits["spendControlReached"] == true
+                    || limits["rateLimitReachedType"] == "workspace_member_credits_depleted";
+                let mut active_types = [None; 2];
+                for (active_type, fallback_type) in active_types.iter_mut().zip(["primary", "secondary"]) {
+                    let window = &limits[fallback_type];
+                    if window.is_null() {
+                        continue;
+                    }
+                    let kind = match window["windowDurationMins"].as_f64() {
+                        Some(300.) => "five_hour",
+                        Some(10080.) => "seven_day",
+                        _ => fallback_type,
+                    };
+                    let utilization = (window["usedPercent"].as_f64().unwrap_or(0.) / 100.).clamp(0., 1.);
+                    *active_type = Some(kind);
+                    save(
+                        &tx,
+                        &id,
+                        kind,
+                        "codex",
+                        json!(status(utilization, exhausted)),
+                        json!(utilization),
+                        epoch(&window["resetsAt"]),
+                        false,
+                        json!({
+                            "planType": limits["planType"],
+                            "ordinaryUsageAllowed": response["ordinaryUsageAllowed"],
+                            "windowDurationMins": window["windowDurationMins"],
+                            "resetSource": if window["resetsAt"].is_number() { json!("provider-reported") } else { Value::Null },
+                            "credits": limits["credits"],
+                            "resetCredits": response["rateLimitResetCredits"],
+                            "rateLimitReachedType": limits["rateLimitReachedType"],
+                            "spendControlReached": limits["spendControlReached"],
+                        }),
+                    )?;
+                }
+                // A successful Codex read describes the complete window set.
+                // IS NOT handles absent primary or secondary windows as SQL NULL.
+                tx.execute(
+                    "DELETE FROM provider_usage WHERE account_id=?1 AND provider_type='codex'
+                     AND rate_limit_type IS NOT ?2 AND rate_limit_type IS NOT ?3",
+                    params![id, active_types[0], active_types[1]],
+                )?;
+                tx.commit()?;
+                Ok(())
+            })
+            .await
+            .map_err(|error| error.to_string())
     }
     pub async fn record_opencode_go_usage(
         &self,
@@ -340,6 +385,60 @@ mod orchestration_tests {
         assert_eq!(db.run(snapshot()).await.unwrap(), expected);
         db.shutdown().await.unwrap();
     }
+    #[tokio::test]
+    async fn codex_usage_replaces_only_the_accounts_codex_windows() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch("CREATE TABLE provider_usage (
+            account_id TEXT, rate_limit_type TEXT NOT NULL, provider_type TEXT, status TEXT,
+            utilization REAL, resets_at TEXT, is_using_overage INTEGER, raw_json TEXT,
+            updated_at TEXT, UNIQUE(account_id,rate_limit_type));
+            INSERT INTO provider_usage VALUES('a','activity','opencode-go','allowed',0.1,NULL,0,'{}','old');").unwrap();
+        let db = DatabaseWorker::new(connection, std::num::NonZeroU16::new(4).unwrap()).unwrap();
+        let usage = ProviderUsageService::new(db.clone(), None);
+        let primary = json!({"usedPercent":12,"windowDurationMins":300,"resetsAt":1700000000});
+        let secondary = json!({"usedPercent":50,"windowDurationMins":10080,"resetsAt":1700000000});
+        let full =
+            json!({"rateLimits":{"planType":"plus","primary":primary,"secondary":secondary}});
+        usage
+            .record_codex_rate_limits("a".into(), full.clone())
+            .await
+            .unwrap();
+        usage
+            .record_codex_rate_limits("other".into(), full)
+            .await
+            .unwrap();
+        usage
+            .record_codex_rate_limits(
+                "a".into(),
+                json!({"rateLimits":{"planType":"pro","primary":primary}}),
+            )
+            .await
+            .unwrap();
+        let windows = db
+            .run(|db| {
+                let mut query = db.prepare(
+                    "SELECT account_id || ':' || rate_limit_type || ':' ||
+                COALESCE(json_extract(raw_json,'$.planType'), provider_type)
+                FROM provider_usage ORDER BY account_id, rate_limit_type",
+                )?;
+                Ok(query
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            windows,
+            [
+                "a:activity:opencode-go",
+                "a:five_hour:pro",
+                "other:five_hour:plus",
+                "other:seven_day:plus"
+            ]
+        );
+        db.shutdown().await.unwrap();
+    }
+
     #[test]
     fn provider_orchestration_quota_projection_excludes_unknown_metadata() {
         let projected = reset_credits(&json!({"availableCount":1,"secret":"private",
