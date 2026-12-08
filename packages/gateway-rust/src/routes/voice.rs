@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 
 use super::auth::{self, AuthState};
 use crate::security::http_auth::AuthUser;
+use crate::services::meeting_recordings::{DictationError, MeetingDictation};
 use crate::text::js_trim;
 use crate::voice::{
     ScopedTranscriptionHttp, StatePatch, SttProvider, TranscriptionRequest, VoiceConsent,
@@ -269,6 +270,7 @@ pub struct VoiceRoutes {
     voice: Arc<Mutex<VoiceService>>,
     consent: ConsentHost,
     stt: Option<Arc<dyn ScopedTranscriptionHttp>>,
+    meeting_dictation: Option<MeetingDictation>,
     settings: Option<Arc<dyn VoiceSettingsSource>>,
     system_one: Option<Arc<crate::services::system_one::SystemOne>>,
     last_wake_candidate: Arc<Mutex<std::collections::HashMap<String, std::time::Instant>>>,
@@ -283,6 +285,7 @@ impl VoiceRoutes {
             voice: Arc::new(Mutex::new(VoiceService::new(DEFAULT_MAX_SESSIONS))),
             consent: Arc::new(Mutex::new(NoConsent)),
             stt: None,
+            meeting_dictation: None,
             settings: None,
             system_one: None,
             last_wake_candidate: Arc::new(Mutex::new(std::collections::HashMap::new())),
@@ -303,6 +306,11 @@ impl VoiceRoutes {
 
     pub fn with_transcription(mut self, stt: Arc<dyn ScopedTranscriptionHttp>) -> Self {
         self.stt = Some(stt);
+        self
+    }
+
+    pub(crate) fn with_meeting_dictation(mut self, dictation: MeetingDictation) -> Self {
+        self.meeting_dictation = Some(dictation);
         self
     }
 
@@ -571,9 +579,12 @@ impl VoiceRoutes {
     // ── POST /api/voice/transcribe-audio ───────────────────────────
     pub async fn post_transcribe_audio(&self, headers: HeaderMap, body: Body) -> Response {
         // The router authenticates before this configuration probe, as Node's server does.
-        let (Some(stt), Some(settings_source)) = (self.stt.clone(), self.settings.clone()) else {
+        let Some(settings_source) = &self.settings else {
             return not_configured();
         };
+        if self.stt.is_none() && self.meeting_dictation.is_none() {
+            return not_configured();
+        }
         let user = match auth::require_user(&self.auth, &headers).await {
             Ok(user) => user,
             Err(response) => return *response,
@@ -598,6 +609,39 @@ impl VoiceRoutes {
                 json!({ "error": "VALIDATION_ERROR", "details": "audioBase64 is required" }),
             );
         }
+        if body.get("chatDictation").and_then(Value::as_bool) == Some(true)
+            && let Some(dictation) = &self.meeting_dictation
+        {
+            match dictation.configuration(user.id.clone()).await {
+                Ok(Some(config)) => {
+                    return match dictation.transcribe(config, &audio).await {
+                        Ok(text) => auth::response(200, json!({"text": text})),
+                        Err(DictationError::InvalidAudio) => auth::response(
+                            400,
+                            json!({
+                                "error": "VALIDATION_ERROR",
+                                "details": "Parakeet dictation requires valid audio up to five minutes long",
+                            }),
+                        ),
+                        Err(DictationError::Busy) => auth::response(
+                            429,
+                            json!({
+                                "error": "TRANSCRIPTION_BUSY",
+                                "details": "Parakeet is transcribing another dictation",
+                            }),
+                        ),
+                        Err(DictationError::TranscriptionFailed) => transcription_failed(
+                            "Parakeet could not transcribe this dictation".into(),
+                        ),
+                    };
+                }
+                Ok(None) => {}
+                Err(_) => return auth::internal_error(),
+            }
+        }
+        let Some(stt) = &self.stt else {
+            return not_configured();
+        };
         let settings = match settings_source.settings(&user).await {
             Ok(settings) => settings,
             Err(_) => return auth::internal_error(),

@@ -44,6 +44,35 @@ only pay for the staged diff check. `SKIP_COVERAGE_GATE=1 git commit ...` is the
 reviewed exception. The [contract workflow](../.github/workflows/contract.yml)
 runs the same gate on push.
 
+## Owner chat dictation
+
+`POST /api/voice/transcribe-audio` uses saved Parakeet settings for the owner
+when the request carries `chatDictation: true`. The web recording hook sends
+that flag for the chat microphone and reads `{text}` and the error envelope.
+Rust shares the meeting service's endpoint validation, redirect rejection,
+response limits and speech normalization. The dictation route allows one
+request in flight, uses a 30-second request deadline and returns an empty
+transcript for silence. The composed voice fixture covers the authenticated
+owner, member fallback, malformed audio, concurrent calls, upstream errors,
+redirect rejection, oversized segment arrays and silence.
+[Web client](../apps/web/src/hooks/useVoiceRecording.ts) ·
+[TypeScript route](../packages/gateway/src/routes/voice.ts) ·
+[TypeScript endpoint](../packages/gateway/src/meetings/endpoints.ts) ·
+[Rust route](../packages/gateway-rust/src/routes/voice.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_voice_routes.rs).
+
+The three TypeScript dictation tests passed on `6408dbb2` alongside four
+reset-credit tests (`01a2568b-a5dc-7c9d-a785-6e440131c3d6`). Both composed Rust
+voice tests passed on the hash-matched candidate
+(`01a25691-86fa-750a-81db-447c581d59f8`), and both API inventory checks passed
+on that snapshot (`01a25694-34cb-7443-a432-cca012161fa4`). The voice-profile
+learning changes in the TypeScript working tree are outside this main-branch
+comparison. Ordinary STT has a separate operator-configured destination grant;
+requests that fall through still receive Rust's `501` when the transport is
+unavailable. The reference provider validation and the client-visible error
+contract remain to be reconciled for that case.
+[Operator-scoped STT transport](../packages/gateway-rust/src/voice/http.rs).
+
 ## Preview subscription replay
 
 The reference sends the current preview to a newly subscribed chat socket after

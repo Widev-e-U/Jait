@@ -1,8 +1,11 @@
 //! Owner-configured meeting integration. The HTTP client only contacts validated
 //! local endpoints and never follows redirects or uses an environment proxy.
 use crate::{
-    db::worker::OperationError,
-    services::user_secrets::{SaveSecretParams, UserSecretService},
+    db::worker::{DatabaseError, DatabaseWorker, OperationError},
+    services::{
+        user_secrets::{SaveSecretParams, UserSecretService},
+        users::UserService,
+    },
     text::{js_trim, js_whitespace},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -10,7 +13,8 @@ use reqwest::{Client, RequestBuilder, Response};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{net::Ipv4Addr, time::Duration};
+use std::{net::Ipv4Addr, sync::Arc, time::Duration};
+use tokio::sync::Semaphore;
 use url::{Host, Url};
 
 const SECRET_TYPE: &str = "meeting-recording";
@@ -298,7 +302,11 @@ impl PreviewAudio {
 }
 
 pub fn decode_chunk(encoded: &str) -> Option<Vec<u8>> {
-    if !(4..=UPLOAD_CHUNK.div_ceil(3) * 4).contains(&encoded.len()) {
+    decode_inline_audio(encoded, UPLOAD_CHUNK)
+}
+
+fn decode_inline_audio(encoded: &str, limit: usize) -> Option<Vec<u8>> {
+    if !(4..=limit.div_ceil(3) * 4).contains(&encoded.len()) {
         return None;
     }
     let format = base64::engine::GeneralPurpose::new(
@@ -306,7 +314,70 @@ pub fn decode_chunk(encoded: &str) -> Option<Vec<u8>> {
         STANDARD.config().with_decode_allow_trailing_bits(true),
     );
     let bytes = format.decode(encoded).ok()?;
-    (bytes.len() <= UPLOAD_CHUNK).then_some(bytes)
+    (bytes.len() <= limit).then_some(bytes)
+}
+
+#[derive(Clone)]
+pub(crate) struct MeetingDictation {
+    db: DatabaseWorker,
+    secrets: UserSecretService,
+    client: Client,
+    in_flight: Arc<Semaphore>,
+}
+
+pub(crate) enum DictationError {
+    InvalidAudio,
+    Busy,
+    TranscriptionFailed,
+}
+
+impl MeetingDictation {
+    pub(crate) fn new(db: DatabaseWorker, secrets: UserSecretService, client: Client) -> Self {
+        Self {
+            db,
+            secrets,
+            client,
+            in_flight: Arc::new(Semaphore::new(1)),
+        }
+    }
+
+    pub(crate) async fn configuration(
+        &self,
+        user_id: String,
+    ) -> Result<Option<MeetingConfiguration>, DatabaseError> {
+        let secrets = self.secrets.clone();
+        self.db
+            .run(move |db| {
+                if !UserService::new(db).is_owner(&user_id)? {
+                    return Ok(None);
+                }
+                let config = MeetingConfiguration::load(db, &secrets, &user_id)?;
+                Ok((!config.settings.parakeet_url.is_empty()).then_some(config))
+            })
+            .await
+    }
+
+    pub(crate) async fn transcribe(
+        &self,
+        config: MeetingConfiguration,
+        encoded: &str,
+    ) -> Result<String, DictationError> {
+        // Five minutes of 16 kHz, 16-bit mono plus the WAV header.
+        const MAX_AUDIO: usize = 5 * 60 * 16_000 * 2 + 44;
+        let audio = decode_inline_audio(encoded, MAX_AUDIO).ok_or(DictationError::InvalidAudio)?;
+        let _permit = self
+            .in_flight
+            .try_acquire()
+            .map_err(|_| DictationError::Busy)?;
+        let segments = speech(&self.client, &config, audio, "audio/wav", false, 30)
+            .await
+            .ok_or(DictationError::TranscriptionFailed)?;
+        Ok(segments
+            .iter()
+            .filter_map(|segment| segment["text"].as_str())
+            .collect::<Vec<_>>()
+            .join(" "))
+    }
 }
 
 pub async fn preview(
@@ -315,7 +386,7 @@ pub async fn preview(
     bytes: Vec<u8>,
     mime: String,
 ) -> Option<Vec<Value>> {
-    speech(client, configuration, bytes, &mime, true).await
+    speech(client, configuration, bytes, &mime, true, 15).await
 }
 
 async fn speech(
@@ -324,11 +395,12 @@ async fn speech(
     bytes: Vec<u8>,
     mime: &str,
     preview: bool,
+    timeout: u64,
 ) -> Option<Vec<Value>> {
     let url = service_url(&configuration.settings.parakeet_url, "/transcribe")?;
     let response = successful(
         client.post(url).header("content-type", mime).body(bytes),
-        if preview { 15 } else { 45 * 60 },
+        timeout,
     )
     .await?;
     let data = bounded_json(response).await?;
@@ -362,7 +434,7 @@ pub(super) async fn transcribe(
     mime: &str,
     allow_silence: bool,
 ) -> Option<String> {
-    let segments = speech(client, configuration, bytes, mime, false).await?;
+    let segments = speech(client, configuration, bytes, mime, false, 45 * 60).await?;
     if segments.is_empty() && !allow_silence {
         return None;
     }

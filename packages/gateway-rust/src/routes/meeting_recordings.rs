@@ -3,7 +3,8 @@ use super::auth::{self, AuthState, response};
 use crate::services::{
     meeting_jobs::{self, CreateRecording, MeetingJob, MeetingJobStore, TranscriptReview},
     meeting_recordings::{
-        self, MeetingConfiguration, PreviewAudio, SettingsUpdate, SettingsValidation,
+        self, MeetingConfiguration, MeetingDictation, PreviewAudio, SettingsUpdate,
+        SettingsValidation,
     },
     meeting_worker::MeetingWorker,
     user_secrets::UserSecretService,
@@ -43,6 +44,14 @@ impl MeetingRecordingRoutes {
             checks: Arc::new(Semaphore::new(1)),
             previews: Arc::new(Semaphore::new(1)),
         })
+    }
+
+    pub(crate) fn dictation(&self) -> MeetingDictation {
+        MeetingDictation::new(
+            self.auth.worker(),
+            self.secrets.clone(),
+            self.client.clone(),
+        )
     }
 
     pub fn worker(&self) -> MeetingWorker {

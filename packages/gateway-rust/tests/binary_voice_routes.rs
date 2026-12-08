@@ -221,7 +221,110 @@ async fn voice_routes_through_the_binary() {
             && b["voice"] == "marin",
         "{b}"
     );
-    let _ = &other;
+    use axum::{Json, Router, body::Bytes, http::HeaderMap, response::IntoResponse, routing::post};
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (arrived, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let stub = Router::new()
+        .route(
+            "/transcribe",
+            post({
+                let (arrived, release) = (arrived.clone(), release.clone());
+                move |headers: HeaderMap, audio: Bytes| {
+                    let (arrived, release) = (arrived.clone(), release.clone());
+                    async move {
+                        assert_eq!(headers["content-type"], "audio/wav");
+                        assert!(!headers.contains_key("authorization"));
+                        match audio.as_ref() {
+                            [0, 0, 0] => {
+                                arrived.notify_one();
+                                release.notified().await;
+                                Json(json!({"segments":[
+                                    {"start":0,"text":" Call  Sam "},
+                                    {"start":1,"text":"  "},
+                                    {"start":2,"text":"today"},
+                                ]}))
+                                .into_response()
+                            }
+                            [1, 1, 1] => axum::http::StatusCode::BAD_GATEWAY.into_response(),
+                            [2, 2, 2] => {
+                                axum::response::Redirect::temporary("/silence").into_response()
+                            }
+                            [3, 3, 3] => Json(json!({"segments":[]})).into_response(),
+                            [4, 4, 4] => Json(json!({
+                                "segments": vec![json!({"start":0,"text":"word"}); 4001],
+                            }))
+                            .into_response(),
+                            _ => panic!("unexpected dictation payload"),
+                        }
+                    }
+                }
+            }),
+        )
+        .route("/silence", post(|| async { Json(json!({"segments":[]})) }));
+    let speech = tokio::spawn(async move { axum::serve(listener, stub).await.unwrap() });
+    let (st, b) = call(
+        M::PUT,
+        "/api/meeting-recordings/settings".into(),
+        owner.clone(),
+        Some(json!({
+            "parakeetUrl":format!("http://{address}"), "nemotronUrl":"", "nemotronModel":"nemotron",
+            "obsidianUrl":"", "obsidianVault":"",
+        })),
+    )
+    .await;
+    assert_eq!(st, 200, "{b}");
+
+    let dictation = |token: &str, flag: Value, audio: &str| {
+        call(
+            M::POST,
+            "/api/voice/transcribe-audio".into(),
+            token.to_owned(),
+            Some(json!({
+                "chatDictation":flag,"audioBase64":audio,"provider":"whisper",
+            })),
+        )
+    };
+    for (token, flag) in [
+        (&other, json!(true)),
+        (&owner, json!("true")),
+        (&owner, json!(false)),
+    ] {
+        let (st, b) = dictation(token, flag, "AAAA").await;
+        assert_eq!(st, 501, "{b}");
+    }
+    let (st, b) = dictation(&owner, json!(true), "AA!A").await;
+    assert_eq!(st, 400, "{b}");
+    assert_eq!(
+        b["details"],
+        "Parakeet dictation requires valid audio up to five minutes long"
+    );
+
+    let first = tokio::spawn(dictation(&owner, json!(true), "AAAA"));
+    tokio::time::timeout(Duration::from_secs(10), arrived.notified())
+        .await
+        .unwrap();
+    let (st, b) = dictation(&owner, json!(true), "AwMD").await;
+    assert_eq!(st, 429, "{b}");
+    assert_eq!(b["error"], "TRANSCRIPTION_BUSY");
+    release.notify_one();
+    assert_eq!(
+        first.await.unwrap(),
+        (200, json!({"text":"Call Sam today"}))
+    );
+    for audio in ["AQEB", "AgIC", "BAQE"] {
+        let (st, b) = dictation(&owner, json!(true), audio).await;
+        assert_eq!(st, 502, "{b}");
+        assert_eq!(b["details"], "Parakeet could not transcribe this dictation");
+    }
+    assert_eq!(
+        dictation(&owner, json!(true), "AwMD").await,
+        (200, json!({"text":""}))
+    );
+    speech.abort();
 }
 
 #[tokio::test]

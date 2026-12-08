@@ -1252,8 +1252,14 @@ impl Application {
         let mut projects =
             ProjectRoutes::new(auth.clone()).with_surfaces(terminals.registry().clone());
         projects.project_activity = Some(project_activity.clone());
+        let meeting_routes = crate::routes::meeting_recordings::MeetingRecordingRoutes::new(
+            auth.clone(),
+            crate::services::user_secrets::UserSecretService::new(&secrets_key),
+        )
+        .map_err(|error| ApplicationError::from(error.to_string()))?;
         let voice_config = VoiceRouteConfig::from_env();
         let mut voice = VoiceRoutes::new(auth.clone(), voice_config.clone())
+            .with_meeting_dictation(meeting_routes.dictation())
             .with_settings(Arc::new(crate::routes::voice::DbVoiceSettings::new(&auth)));
         if let Ok(transport) = crate::services::system_one::HttpDecisionTransport::new(1 << 20) {
             voice = voice.with_system_one(Arc::new(crate::services::system_one::SystemOne::new(
@@ -1359,11 +1365,6 @@ impl Application {
             auth.shutdown().await?;
             return Err(error.into());
         }
-        let meeting_routes = crate::routes::meeting_recordings::MeetingRecordingRoutes::new(
-            auth.clone(),
-            crate::services::user_secrets::UserSecretService::new(&secrets_key),
-        )
-        .map_err(|error| ApplicationError::from(error.to_string()))?;
         let meetings = meeting_routes.worker();
         let plan_run_events: crate::services::plan_worker::PlanRunEvents = {
             let hub = ws_hub.clone();
