@@ -241,7 +241,7 @@ fn no_such_container(failure: &crate::tools::core_io::HostError) -> bool {
     message.to_ascii_lowercase().contains("no such container")
 }
 
-fn is_full_container_id(id: &str) -> bool {
+pub(crate) fn is_full_container_id(id: &str) -> bool {
     id.len() == 64
         && id
             .bytes()

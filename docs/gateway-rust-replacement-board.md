@@ -195,6 +195,17 @@ these transports to the owned Docker lease and current preview generation.
 [Isolated browser entrypoint](../packages/gateway-rust/src/security/sandbox_managed_preview.sh) ·
 [Reference browser image](../packages/gateway/src/security/sandbox-manager.ts).
 
+The local Docker adapter can start a container over non-TTY stdio using only a
+full container ID. It uses the pinned executable and local socket, discards
+stderr, and supervises the attached client through teardown. The CDP readiness
+probe checks the matching `Browser.getVersion` reply and closes the connection
+on cancellation, timeout, or invalid framing. A fake engine exercised fragmented
+frames, interleaved events, oversized and truncated replies, and client reaping.
+An isolated Chromium container returned two version replies through this
+adapter. The preview launcher still needs to verify isolated container metadata
+before using the adapter and retain the separate container cleanup lease.
+[Attached Docker adapter and tests](../packages/gateway-rust/src/runtime/preview_docker.rs).
+
 The Rust hub can check refresh admission for the preview owner and session. It
 requires a live, authenticated user socket bound to that session, excludes
 paired nodes, rejects deleted chats, and rechecks the same connection and

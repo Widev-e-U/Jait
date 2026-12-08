@@ -13,12 +13,12 @@ pub use lifecycle::*;
 
 #[path = "sandbox_manager_preview.rs"]
 mod preview;
-#[cfg(unix)]
-pub(crate) use preview::docker_socket_endpoint;
 pub use preview::{
     OwnedPreviewBrowser, PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewBrowserProbe,
     PreviewCdpTarget, PreviewDockerHost, PreviewUrlSampler,
 };
+#[cfg(unix)]
+pub(crate) use preview::{docker_socket_endpoint, is_full_container_id};
 
 type Result<T> = std::result::Result<T, HostError>;
 fn error(message: impl Into<String>) -> HostError {
