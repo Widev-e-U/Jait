@@ -213,8 +213,18 @@ after opening the stream, bounds connection count and greeting time, and reaps
 the Docker client on disconnect or lease closure. The isolated Chromium fixture
 exchanged the RFB greeting and security types, then observed EOF and exact-ID
 container removal after the owning chat was archived. The fixture used the
-cached `stagehand-v4` image. Preparing `recovery-v3` and mounting the RFB stream
-on the authenticated live-view routes still need verification.
+cached `stagehand-v4` image. Mounting the RFB stream on the authenticated
+live-view routes still needs verification.
+
+The local Docker adapter implements the separate typed browser image build
+port for `recovery-v3`. It accepts only the embedded browser Dockerfile and
+fixed tag, uses the pinned local socket and executable, and gives each build a
+private empty context and a separate Docker config directory. The process pool
+serializes builds and bounds client output and runtime. On caller cancellation,
+the retained task reaps the Docker client before removing its workspace. The
+fake engine checks the exact request, exit status, cancellation and subsequent
+reuse. Composition still needs to supply an authorized build port, and a real
+`recovery-v3` image build has yet to be verified.
 [Local Docker adapter and tests](../packages/gateway-rust/src/runtime/preview_docker.rs) ·
 [Isolated lease and RFB authority](../packages/gateway-rust/src/security/sandbox_manager_preview_isolated.rs) ·
 [Generation-bound managed lease](../packages/gateway-rust/src/runtime/preview_managed.rs).

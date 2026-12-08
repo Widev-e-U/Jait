@@ -192,6 +192,14 @@ pub struct BrowserImageBuild {
     kind: SandboxKind,
 }
 impl BrowserImageBuild {
+    pub(crate) const fn new(runtime: ContainerRuntime, kind: SandboxKind) -> Self {
+        Self { runtime, kind }
+    }
+
+    pub(crate) fn runtime(self) -> ContainerRuntime {
+        self.runtime
+    }
+
     pub fn kind(self) -> SandboxKind {
         self.kind
     }
@@ -386,10 +394,7 @@ impl SandboxManager {
             return Err(error("Browser startup cancelled"));
         }
         let built = authority
-            .build(BrowserImageBuild {
-                runtime: self.runtime,
-                kind,
-            })
+            .build(BrowserImageBuild::new(self.runtime, kind))
             .await?;
         if built.exit_code != Some(0.0) {
             return Err(error(format!(

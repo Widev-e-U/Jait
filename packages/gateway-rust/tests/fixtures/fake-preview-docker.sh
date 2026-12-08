@@ -1,5 +1,26 @@
 #!/bin/bash
 set -eu
+if [[ "$5" == build ]]; then
+    [[ "$#" == 10 && "$1" == --config && "$2" == "$(dirname "$(pwd -P)")/config" ]]
+    [[ "$3" == --host && "$4" == 'unix:///run/jait preview/docker.sock' ]]
+    [[ "$6" == -t && "$7" == jait/sandbox-browser:recovery-v3 && "$8" == -f && "$9" == - && "${10}" == . ]]
+    [[ -z "${DOCKER_HOST+x}${DOCKER_CONTEXT+x}${DOCKER_CONFIG+x}${HOME+x}${HTTPS_PROXY+x}" ]]
+    shopt -s dotglob nullglob
+    contents=(* "$2"/*)
+    [[ ${#contents[@]} == 0 ]]
+    /usr/bin/cmp - "${BASH_SOURCE[0]%/*}/../../src/security/sandbox_browser.dockerfile"
+    mkdir -- "$2/buildx"
+    if [[ -e ../../../wait-for-build ]]; then
+        printf '%s' "$$" > ../../../image-build.pid
+        exec /bin/sleep 30
+    fi
+    if [[ -e ../../../fail-build ]]; then
+        printf 'image build failed\n' >&2
+        exit 29
+    fi
+    printf 'image built\n'
+    exit 0
+fi
 [ "$1" = '--config' ]
 [ "$2" = "$(pwd -P)" ]
 [ ! -e config.json ]

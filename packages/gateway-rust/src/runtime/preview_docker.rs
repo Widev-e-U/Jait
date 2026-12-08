@@ -1,8 +1,14 @@
 //! Gateway-local Docker subprocesses and retained teardown for preview leases.
 use super::command::{CommandSpec, run_command};
 use crate::{
-    security::sandbox_manager::{
-        PreviewDockerHost, PreviewPipeControl, docker_socket_endpoint, is_full_container_id,
+    contracts::bounded_json::Utf16Text,
+    execution::process_runner::{ProcessCancellation, ProcessPool, ProcessRequest},
+    security::{
+        sandbox_background_process::RunnerResult,
+        sandbox_manager::{
+            BrowserImageAuthority, BrowserImageBuild, ContainerRuntime, PreviewDockerHost,
+            PreviewPipeControl, SandboxKind, docker_socket_endpoint, is_full_container_id,
+        },
     },
     tools::core_io::HostError,
 };
@@ -10,6 +16,7 @@ use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::{
     fs,
+    num::NonZeroU16,
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::Stdio,
@@ -51,6 +58,7 @@ pub struct LocalPreviewDockerHost {
     workdir: Arc<DockerWorkdir>,
     endpoint: String,
     commands: Arc<Semaphore>,
+    image_builds: ProcessPool,
     rfb_streams: Arc<Semaphore>,
     pending: watch::Sender<usize>,
 }
@@ -86,6 +94,7 @@ impl LocalPreviewDockerHost {
             workdir: Arc::new(DockerWorkdir(workdir)),
             endpoint,
             commands: Arc::new(Semaphore::new(4)),
+            image_builds: ProcessPool::new(NonZeroU16::MIN),
             rfb_streams: Arc::new(Semaphore::new(16)),
             pending: watch::Sender::new(0),
         })
@@ -188,6 +197,113 @@ impl LocalPreviewDockerHost {
             .wait_for(|pending| *pending == 0)
             .await;
     }
+}
+
+/// Bind only after authorizing this browser image build on the local engine.
+/// The launcher and the generic Docker command port cannot build images.
+pub struct LocalPreviewImageBuilder {
+    host: Arc<LocalPreviewDockerHost>,
+}
+
+impl LocalPreviewImageBuilder {
+    pub fn new(host: Arc<LocalPreviewDockerHost>) -> Self {
+        Self { host }
+    }
+}
+
+impl BrowserImageAuthority for LocalPreviewImageBuilder {
+    fn build(
+        &self,
+        request: BrowserImageBuild,
+    ) -> BoxFuture<'static, Result<RunnerResult, HostError>> {
+        let host = self.host.clone();
+        Box::pin(async move {
+            if !matches!(request.runtime(), ContainerRuntime::Docker)
+                || request.kind() != SandboxKind::Browser
+            {
+                return Err(HostError::Error(
+                    "Invalid preview image build request".into(),
+                ));
+            }
+            let (mut send, receive) = oneshot::channel();
+            let engine = host.clone();
+            host.supervise_preview(Box::pin(async move {
+                let cancellation = ProcessCancellation::default();
+                let build = build_browser_image(&engine, request, cancellation.clone());
+                tokio::pin!(build);
+                tokio::select! {
+                    biased;
+                    _ = send.closed() => {
+                        cancellation.cancel();
+                        build.await?;
+                    }
+                    result = &mut build => { let _ = send.send(result); }
+                }
+                Ok(())
+            }));
+            receive
+                .await
+                .map_err(|_| HostError::Error("Preview image build interrupted".into()))?
+        })
+    }
+}
+
+// Docker may write Buildx state to the private config directory. Keep that
+// directory outside the context and remove both after the client exits.
+struct DockerBuildWorkspace(PathBuf);
+
+impl Drop for DockerBuildWorkspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+async fn build_browser_image(
+    host: &LocalPreviewDockerHost,
+    build: BrowserImageBuild,
+    cancellation: ProcessCancellation,
+) -> Result<RunnerResult, HostError> {
+    let root = host
+        .workdir
+        .0
+        .join(format!("build-{}", uuid::Uuid::new_v4()));
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&root)
+        .map_err(path_error)?;
+    let workspace = DockerBuildWorkspace(root);
+    let config = workspace.0.join("config");
+    let context = workspace.0.join("context");
+    fs::create_dir(&config).map_err(path_error)?;
+    fs::create_dir(&context).map_err(path_error)?;
+    let mut argv = vec![
+        host.executable.clone(),
+        "--config".into(),
+        config.to_str().expect("validated UTF-8 parent").into(),
+        "--host".into(),
+        host.endpoint.clone(),
+    ];
+    argv.extend(build.argv().into_iter().skip(1));
+    let result = host
+        .image_builds
+        .run(
+            ProcessRequest {
+                argv,
+                cwd: context,
+                environment: Default::default(),
+                input: Some(build.dockerfile().as_bytes().to_vec()),
+                timeout: Duration::from_millis(build.timeout_ms()),
+                output_limit: MAX_BUFFER,
+            },
+            cancellation,
+        )
+        .await
+        .map_err(|error| HostError::Error(format!("Preview image build: {error}")))?;
+    Ok(RunnerResult {
+        output: Utf16Text(result.output.encode_utf16().collect()),
+        exit_code: result.exit_code.map(f64::from),
+        timed_out: result.timed_out,
+    })
 }
 
 async fn relay_rfb(
@@ -444,6 +560,72 @@ mod tests {
         ["--host", ENDPOINT, verb, reference]
             .map(str::to_owned)
             .into()
+    }
+
+    #[tokio::test]
+    async fn image_build_accepts_only_the_fixed_docker_browser_request() {
+        let fixture = Fixture::new();
+        let host = Arc::new(fixture.host());
+        let authority = LocalPreviewImageBuilder::new(host.clone());
+        for (runtime, kind) in [
+            (ContainerRuntime::Podman, SandboxKind::Browser),
+            (ContainerRuntime::Docker, SandboxKind::LinuxDesktop),
+            (ContainerRuntime::Docker, SandboxKind::Windows),
+        ] {
+            assert!(matches!(
+                authority.build(BrowserImageBuild::new(runtime, kind)).await,
+                Err(HostError::Error(message)) if message == "Invalid preview image build request"
+            ));
+        }
+        assert!(host.run_docker(args("build", "."), 2_000).await.is_err());
+        let request = BrowserImageBuild::new(ContainerRuntime::Docker, SandboxKind::Browser);
+        let result = authority.build(request).await.unwrap();
+        assert_eq!(result.exit_code, Some(0.0));
+        assert_eq!(String::from_utf16_lossy(&result.output.0), "image built");
+        fs::write(fixture.0.join("fail-build"), "").unwrap();
+        let result = authority.build(request).await.unwrap();
+        assert_eq!(result.exit_code, Some(29.0));
+        assert_eq!(
+            String::from_utf16_lossy(&result.output.0),
+            "image build failed"
+        );
+        host.drain().await;
+        assert!(fs::read_dir(&host.workdir.0).unwrap().next().is_none());
+    }
+
+    #[tokio::test]
+    async fn cancelling_an_image_build_reaps_the_client_before_releasing_its_workspace() {
+        let fixture = Fixture::new();
+        let host = Arc::new(fixture.host());
+        let authority = LocalPreviewImageBuilder::new(host.clone());
+        let request = BrowserImageBuild::new(ContainerRuntime::Docker, SandboxKind::Browser);
+        let marker = fixture.0.join("wait-for-build");
+        fs::write(&marker, "").unwrap();
+        let mut build = tokio::spawn(authority.build(request));
+        let pid = timeout(Duration::from_secs(3), async {
+            loop {
+                if let Ok(pid) = fs::read_to_string(fixture.0.join("image-build.pid"))
+                    && let Ok(pid) = pid.parse::<i32>()
+                {
+                    break pid;
+                }
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_millis(10)) => {},
+                    _ = &mut build => panic!("image build exited before cancellation"),
+                }
+            }
+        })
+        .await
+        .expect("fake Docker build must start");
+        build.abort();
+        assert!(matches!(build.await, Err(error) if error.is_cancelled()));
+        timeout(Duration::from_secs(3), host.drain()).await.unwrap();
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+        assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
+        assert!(fs::read_dir(&host.workdir.0).unwrap().next().is_none());
+        fs::remove_file(marker).unwrap();
+        assert_eq!(authority.build(request).await.unwrap().exit_code, Some(0.0));
+        host.drain().await;
     }
 
     #[tokio::test]
