@@ -4,6 +4,12 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.1.994](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.994) — 2026-12-08
+
+- feat(android): show recording timer and stop in the notification shade — 743fdb9b
+
+Android meeting recordings now show elapsed time and a Stop button in the collapsed notification.
+
 ## [v0.1.993](https://github.com/Widev-e-U/Jait/releases/tag/v0.1.993) — 2026-12-07
 
 - Align loop test with current milestone instructions — 83b14f46
