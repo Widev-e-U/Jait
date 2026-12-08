@@ -34,6 +34,8 @@ use tokio::{
 };
 
 const MAX_BUFFER: usize = 256 * 1024;
+// PNG data can exceed an ordinary control response. The HTTP route applies its own output limit.
+const SCREENSHOT_FRAME_LIMIT: usize = 4 * 1024 * 1024;
 const MAX_COMMAND_MS: u64 = 30_000;
 const CDP_TIMEOUT: Duration = Duration::from_millis(2_500);
 const NAVIGATION_TIMEOUT: Duration = Duration::from_secs(30);
@@ -507,6 +509,69 @@ impl PreviewCdpPipe {
         self.detach_page(&session).await
     }
 
+    async fn screenshot(&mut self, origin: &url::Origin) -> Result<Option<String>, HostError> {
+        let session = self.attach_page().await?;
+        let capture = self.capture_page(origin, &session).await;
+        let detached = self.detach_page(&session).await;
+        let data = capture?;
+        detached?;
+        Ok(data)
+    }
+
+    async fn capture_page(
+        &mut self,
+        origin: &url::Origin,
+        session: &str,
+    ) -> Result<Option<String>, HostError> {
+        let before = self.main_frame(session).await?;
+        if !before["url"]
+            .as_str()
+            .and_then(|url| url::Url::parse(url).ok())
+            .is_some_and(|url| url.origin() == *origin)
+            || !before["id"].is_string()
+            || !before["loaderId"].is_string()
+        {
+            return Ok(None);
+        }
+        let mut navigated = false;
+        let mut captured = self
+            .request_bounded(
+                json!({
+                    "method": "Page.captureScreenshot", "sessionId": session,
+                    "params": {"format": "png", "fromSurface": true}
+                }),
+                SCREENSHOT_FRAME_LIMIT,
+                |event| {
+                    navigated |= event["sessionId"] == session
+                        && event["method"] == "Page.frameNavigated"
+                        && event["params"]["frame"]["id"] == before["id"];
+                },
+            )
+            .await?;
+        let after = self.main_frame(session).await?;
+        if navigated
+            || before["id"] != after["id"]
+            || before["loaderId"] != after["loaderId"]
+            || before["url"] != after["url"]
+        {
+            return Ok(None);
+        }
+        let data = captured
+            .as_object_mut()
+            .and_then(|object| object.remove("data"));
+        match data {
+            Some(Value::String(data)) if data.starts_with("iVBORw0KGgo") => Ok(Some(data)),
+            _ => Ok(None),
+        }
+    }
+
+    async fn main_frame(&mut self, session: &str) -> Result<Value, HostError> {
+        let mut result = self
+            .request(json!({"method": "Page.getFrameTree", "sessionId": session}))
+            .await?;
+        Ok(result["frameTree"]["frame"].take())
+    }
+
     async fn single_page(&mut self) -> Result<Value, HostError> {
         let mut response = self.request(json!({"method": "Target.getTargets"})).await?;
         let Some(targets) = response
@@ -541,11 +606,23 @@ impl PreviewCdpPipe {
     }
 
     async fn request(&mut self, request: Value) -> Result<Value, HostError> {
+        self.request_bounded(request, MAX_BUFFER, |_| {}).await
+    }
+
+    async fn request_bounded(
+        &mut self,
+        request: Value,
+        limit: usize,
+        on_event: impl FnMut(Value) + Send,
+    ) -> Result<Value, HostError> {
         let mut io = self.take_io()?;
         self.id += 1;
-        let response = timeout(CDP_TIMEOUT, io.exchange(self.id, request, |_| {}))
-            .await
-            .map_err(|_| cdp_error("request timed out"))??;
+        let response = timeout(
+            CDP_TIMEOUT,
+            io.exchange_bounded(self.id, request, limit, on_event),
+        )
+        .await
+        .map_err(|_| cdp_error("request timed out"))??;
         self.io = Some(io);
         Ok(response)
     }
@@ -638,7 +715,18 @@ impl PreviewCdpIo {
     async fn exchange(
         &mut self,
         id: u64,
+        request: Value,
+        on_event: impl FnMut(Value) + Send,
+    ) -> Result<Value, HostError> {
+        self.exchange_bounded(id, request, MAX_BUFFER, on_event)
+            .await
+    }
+
+    async fn exchange_bounded(
+        &mut self,
+        id: u64,
         mut request: Value,
+        limit: usize,
         mut on_event: impl FnMut(Value) + Send,
     ) -> Result<Value, HostError> {
         request["id"] = id.into();
@@ -649,7 +737,7 @@ impl PreviewCdpIo {
             .await
             .map_err(|_| cdp_error("pipe write failed"))?;
         loop {
-            let mut message = self.read_frame().await?;
+            let mut message = self.read_frame_bounded(limit).await?;
             if message.get("id").is_none() && message["method"].is_string() {
                 on_event(message);
                 continue;
@@ -668,6 +756,10 @@ impl PreviewCdpIo {
     }
 
     async fn read_frame(&mut self) -> Result<Value, HostError> {
+        self.read_frame_bounded(MAX_BUFFER).await
+    }
+
+    async fn read_frame_bounded(&mut self, limit: usize) -> Result<Value, HostError> {
         loop {
             let chunk = self
                 .output
@@ -679,7 +771,7 @@ impl PreviewCdpIo {
             }
             let end = chunk.iter().position(|byte| *byte == 0);
             let length = end.unwrap_or(chunk.len());
-            if length > MAX_BUFFER - self.frame.len() {
+            if length > limit.saturating_sub(self.frame.len()) {
                 return Err(cdp_error("frame exceeds the byte limit"));
             }
             self.frame.extend_from_slice(&chunk[..length]);
@@ -945,6 +1037,13 @@ impl PreviewPipeControl for PreviewCdpPipe {
         Box::pin(PreviewCdpPipe::history(
             self, direction, origin, authority, cancel,
         ))
+    }
+
+    fn screenshot<'a>(
+        &'a mut self,
+        origin: &'a url::Origin,
+    ) -> BoxFuture<'a, Result<Option<String>, HostError>> {
+        Box::pin(PreviewCdpPipe::screenshot(self, origin))
     }
 
     fn page_metrics(&mut self) -> BoxFuture<'_, Result<Option<PreviewPageMetrics>, HostError>> {

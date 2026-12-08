@@ -45,6 +45,12 @@ pub trait PreviewPipeControl: Send {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Err(error("Preview browser history is unavailable")) })
     }
+    fn screenshot<'a>(
+        &'a mut self,
+        _origin: &'a url::Origin,
+    ) -> BoxFuture<'a, Result<Option<String>>> {
+        Box::pin(async { Ok(None) })
+    }
     fn page_metrics(&mut self) -> BoxFuture<'_, Result<Option<PreviewPageMetrics>>>;
 }
 
@@ -97,6 +103,10 @@ impl IsolatedPreviewBrowser {
             return Ok(None);
         }
         self.page_metrics().await
+    }
+
+    pub(crate) async fn screenshot(&mut self, origin: &url::Origin) -> Result<Option<String>> {
+        self.control.screenshot(origin).await
     }
 
     pub(crate) async fn page_metrics(&mut self) -> Result<Option<PreviewPageMetrics>> {

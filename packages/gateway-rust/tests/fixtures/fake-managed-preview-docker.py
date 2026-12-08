@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Local Docker protocol fixture for the managed preview binary test."""
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -7,6 +8,9 @@ import select
 import socket
 import sys
 import time
+import random
+import struct
+import zlib
 from urllib.parse import urlsplit
 
 config_flag, config, host_flag, host, command, *args = sys.argv[1:]
@@ -32,6 +36,18 @@ def receive_cdp_message():
 def send_cdp(message):
     sys.stdout.buffer.write(json.dumps(message).encode() + b'\x00')
     sys.stdout.buffer.flush()
+
+
+def screenshot_png():
+    def chunk(tag, data):
+        return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data))
+
+    width = height = 320
+    noise = random.Random(1)
+    rows = b''.join(b'\x00' + noise.randbytes(width * 3) for _ in range(height))
+    png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+    png += chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b'')
+    return base64.b64encode(png).decode()
 
 
 if command == 'create':
@@ -146,7 +162,19 @@ elif command == 'start':
                 result = {'frameId': 'main-frame'}
         elif method == 'Page.getFrameTree':
             assert attached and lifecycle and session == 'preview-session'
-            result = {'frameTree': {'frame': {'id': 'main-frame', 'loaderId': loader}}}
+            result = {'frameTree': {'frame': {'id': 'main-frame', 'loaderId': loader, 'url': current_url.split('#')[0]}}}
+        elif method == 'Page.captureScreenshot':
+            assert attached and session == 'preview-session'
+            assert request['params'] == {'format': 'png', 'fromSurface': True}
+            fixture_root = Path.cwd().parent
+            block = fixture_root / 'hold-screenshot'
+            if block.exists():
+                (fixture_root / 'screenshot-requested').touch()
+                deadline = time.monotonic() + 2
+                while block.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                assert not block.exists(), 'screenshot release missing'
+            result = {'data': screenshot_png()}
         elif method == 'Page.reload':
             assert attached and lifecycle and session == 'preview-session'
             assert controlled and current_url.endswith('#anchor')

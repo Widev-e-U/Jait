@@ -9,7 +9,6 @@
 //! - WS upgrades: `/api/live-view/:port/websockify`, `/preview/:previewToken/live/:port/websockify`,
 //!   `/preview/:previewToken/devtools/:grantId/socket`
 
-use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
@@ -469,11 +468,7 @@ async fn preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_
         .json()
         .await
         .unwrap();
-    assert_eq!(shot["screenshot"]["mimeType"], "image/png");
-    let png_bytes = base64::engine::general_purpose::STANDARD
-        .decode(shot["screenshot"]["data"].as_str().unwrap())
-        .unwrap();
-    assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert_eq!(shot, json!({"screenshot":null}));
 
     // Navigate to auth-wall (401) -> triggers browser.intervention WS event for owner
     let wall: Value = client

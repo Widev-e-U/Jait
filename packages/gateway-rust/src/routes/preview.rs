@@ -254,6 +254,11 @@ impl PreviewRoutes {
             {
                 auth::response(200, json!({"inspect":null,"suppressed":true}))
             }
+            Ok(Ok(PreviewReply::Suppressed))
+                if matches!(call.operation, PreviewOperation::Screenshot) =>
+            {
+                auth::response(200, json!({"screenshot":null,"suppressed":true}))
+            }
             Ok(Ok(PreviewReply::Suppressed)) => error(500, "Invalid preview response"),
             Ok(Ok(PreviewReply::Value(value))) => {
                 let body = match call.operation {

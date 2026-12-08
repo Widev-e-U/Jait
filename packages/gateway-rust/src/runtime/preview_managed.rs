@@ -51,6 +51,7 @@ type MetricsReply = oneshot::Sender<Result<Option<PreviewPageMetrics>>>;
 enum BrowserRequest {
     Metrics(MetricsReply),
     Change(ManagedPageChange, MetricsReply),
+    Screenshot(oneshot::Sender<Option<String>>),
 }
 
 pub(super) enum ManagedPageChange {
@@ -81,6 +82,15 @@ impl ManagedPreviewMetrics {
             .ok()?
             .ok()?
             .ok()?
+    }
+
+    pub async fn screenshot(&self) -> Option<String> {
+        let (reply, result) = oneshot::channel();
+        self.requests
+            .send(BrowserRequest::Screenshot(reply))
+            .await
+            .ok()?;
+        result.await.ok()?
     }
 
     pub async fn change(&self, change: ManagedPageChange) -> Result<Option<PreviewPageMetrics>> {
@@ -143,6 +153,25 @@ impl ManagedPreviewLease {
                     match request {
                         BrowserRequest::Metrics(reply) if !reply.is_closed() => {
                             let _ = reply.send(browser.page_metrics().await);
+                        }
+                        BrowserRequest::Screenshot(reply) if !reply.is_closed() => {
+                            let mut result = None;
+                            if authority.origin.is_current()
+                                && authority.session.capture_allowed().await
+                                && !reply.is_closed()
+                            {
+                                result = browser
+                                    .screenshot(&authority.origin.url().origin())
+                                    .await
+                                    .ok()
+                                    .flatten();
+                                if !authority.session.capture_allowed().await
+                                    || !authority.origin.is_current()
+                                {
+                                    result = None;
+                                }
+                            }
+                            let _ = reply.send(result);
                         }
                         BrowserRequest::Change(change, reply) if !reply.is_closed() => {
                             let result = match change {

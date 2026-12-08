@@ -140,7 +140,6 @@ mod unix_impl {
     const MAX_CONCURRENT_PROCESSES: u16 = 8;
     const MAX_PAGE_BYTES: usize = 512 * 1024;
     /// Valid 1x1 transparent PNG (67 bytes), base64-encoded, for headless fallback captures.
-    const FALLBACK_PNG_BASE64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
     #[derive(Clone)]
     struct StartParams {
@@ -1295,6 +1294,34 @@ mod unix_impl {
             self.broadcast(&owner_id, session_id, owner.session_json(session_id, None));
         }
 
+        async fn managed_screenshot(&self, owner_id: &str, session_id: &str) -> Option<String> {
+            let owner = self.owners.lock().await.get(owner_id).cloned()?;
+            let (origin, handle, browser) = {
+                let owner = owner.lock().await;
+                let ManagedViewer::Ready { lease, handle, .. } =
+                    owner.meta.get(session_id)?.managed_viewer.as_ref()?
+                else {
+                    return None;
+                };
+                let generation = owner.host.state(session_id)?.generation;
+                let origin = owner.host.ready_origin(session_id, generation)?;
+                if !lease.is_open() {
+                    return None;
+                }
+                (origin, *handle, lease.metrics())
+            };
+            let data = browser.screenshot().await?;
+            let owner = owner.lock().await;
+            match owner.meta.get(session_id)?.managed_viewer.as_ref()? {
+                ManagedViewer::Ready {
+                    lease,
+                    handle: current,
+                    ..
+                } if *current == handle && lease.is_open() && origin.is_current() => Some(data),
+                _ => None,
+            }
+        }
+
         async fn change_managed_page(
             &self,
             owner_id: &str,
@@ -1880,18 +1907,23 @@ mod unix_impl {
                     })))
                 }
                 PreviewOperation::Screenshot => {
-                    let Some(record) = self.get_browser(&call.owner_id, &call.session_id) else {
-                        return Ok(PreviewReply::Value(Value::Null));
-                    };
-                    Ok(PreviewReply::Value(json!({
-                        "mimeType": "image/png",
-                        "data": FALLBACK_PNG_BASE64,
-                        "url": record.current_url(),
-                        "title": record.title,
-                        "width": 1,
-                        "height": 1,
-                        "capturedAt": now_iso(),
-                    })))
+                    if self
+                        .session_is_secret_safe(&call.owner_id, &call.session_id)
+                        .await
+                    {
+                        return Ok(PreviewReply::Suppressed);
+                    }
+                    let screenshot = self
+                        .managed_screenshot(&call.owner_id, &call.session_id)
+                        .await;
+                    if screenshot.is_none()
+                        && self
+                            .session_is_secret_safe(&call.owner_id, &call.session_id)
+                            .await
+                    {
+                        return Ok(PreviewReply::Suppressed);
+                    }
+                    Ok(PreviewReply::Value(json!(screenshot)))
                 }
                 PreviewOperation::Stop => {
                     let owner_handle = self.owner(&call.owner_id).await?;

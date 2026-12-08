@@ -57,6 +57,23 @@ impl LocalPreviewSessionAuthority {
             session_id,
         }
     }
+
+    pub async fn capture_allowed(&self) -> bool {
+        let owner = self.owner.clone();
+        let session_id = self.session_id.clone();
+        let check = self.database.run(move |db| {
+            let session = require_local_session(db, &owner, &session_id)?;
+            let Some(metadata) = session.metadata else {
+                return Ok(true);
+            };
+            let metadata: serde_json::Value = serde_json::from_str(&metadata)?;
+            Ok(!metadata["secretSafe"].as_bool().unwrap_or_default())
+        });
+        matches!(
+            tokio::time::timeout(SESSION_LOOKUP_TIMEOUT, check).await,
+            Ok(Ok(true))
+        )
+    }
 }
 
 impl PreviewBrowserAuthority for LocalPreviewSessionAuthority {

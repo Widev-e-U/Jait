@@ -1233,6 +1233,68 @@ server.listen(port, "127.0.0.1", () => {
             .unwrap();
         assert_eq!(state["session"]["metrics"]["url"], next_url);
 
+        let screenshot_url = format!("{}/api/preview/screenshot/{session_id}", gateway.base);
+        let capture = |token: &str| client.get(&screenshot_url).bearer_auth(token).send();
+        assert_eq!(capture(&other).await.unwrap().status(), 404);
+        let shot: Value = capture(&owner)
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        use base64::Engine as _;
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(shot["screenshot"].as_str().unwrap())
+            .unwrap();
+        assert!(png.len() > 256 * 1024);
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(&png[16..24], &[0, 0, 1, 64, 0, 0, 1, 64]);
+
+        // Flip secret-safe mode while Chromium is capturing; its response must be discarded.
+        let hold = gateway.directory.join("hold-screenshot");
+        std::fs::write(&hold, "").unwrap();
+        let marker = gateway.directory.join("screenshot-requested");
+        let db_path = gateway.directory.join("gateway.sqlite");
+        let secret_safe = |value: &str| {
+            let db = rusqlite::Connection::open(&db_path).unwrap();
+            db.execute("UPDATE sessions SET metadata = json_set(COALESCE(metadata, '{}'), '$.secretSafe', json(?1)) WHERE id = ?2", [value, &session_id]).unwrap();
+        };
+        let request = capture(&owner);
+        tokio::pin!(request);
+        tokio::select! {
+            reply = &mut request => panic!("capture did not wait for fixture: {reply:?}"),
+            () = async {
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    while !marker.exists() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }).await.expect("Chromium capture began");
+            } => {}
+        }
+        secret_safe("true");
+        std::fs::remove_file(hold).unwrap();
+        let suppressed: Value = request
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(suppressed, json!({"screenshot": null, "suppressed": true}));
+        let suppressed: Value = capture(&owner)
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(suppressed, json!({"screenshot": null, "suppressed": true}));
+        secret_safe("false");
+
         let anchored = format!("{startup_url}#anchor");
         let navigate = |token: &str, url: &str| {
             client
