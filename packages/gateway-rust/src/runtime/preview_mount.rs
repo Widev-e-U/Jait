@@ -778,20 +778,30 @@ mod unix_impl {
             owner_id: &str,
             session_id: &str,
             record: BrowserSessionRecord,
-            previous_intervention: Option<Value>,
+            expected_revision: Option<u64>,
         ) -> Result<Value, PreviewFailure> {
+            let owner_handle = self.owner(owner_id).await?;
+            let mut guard = owner_handle.lock().await;
             let next_intervention = record.intervention.clone();
             let browser_json = record.browser_json();
-            {
+            let previous_intervention = {
                 let mut map = self.browsers.lock().unwrap_or_else(|e| e.into_inner());
-                map.insert(session_id.to_owned(), record.clone());
-            }
-            let owner_handle = self.owner(owner_id).await?;
-            let session_json = {
-                let mut guard = owner_handle.lock().await;
-                guard.sync_session(session_id);
-                guard.session_json(session_id, Some(&record))
+                let current = map.get(session_id);
+                // A fetched page belongs to the revision that requested it.
+                if current.is_some_and(|browser| browser.owner_id != owner_id)
+                    || expected_revision.is_some_and(|revision| {
+                        current.is_none_or(|browser| {
+                            browser.browser_id != record.browser_id || browser.revision != revision
+                        })
+                    })
+                {
+                    return Ok(Value::Null);
+                }
+                map.insert(session_id.to_owned(), record.clone())
+                    .and_then(|browser| browser.intervention)
             };
+            guard.sync_session(session_id);
+            let session_json = guard.session_json(session_id, Some(&record));
             self.broadcast(owner_id, session_id, session_json.clone());
             self.broadcast_browser_session(owner_id, session_id, browser_json);
             if let Some(intervention) = next_intervention {
@@ -948,12 +958,7 @@ mod unix_impl {
                         updated_at: now,
                     };
                     let session = self
-                        .apply_browser_navigation(
-                            &call.owner_id,
-                            &call.session_id,
-                            record,
-                            prev.and_then(|p| p.intervention),
-                        )
+                        .apply_browser_navigation(&call.owner_id, &call.session_id, record, None)
                         .await?;
                     Ok(PreviewReply::Value(session))
                 }
@@ -967,7 +972,7 @@ mod unix_impl {
                     let snap = fetch_page(&validated)
                         .await
                         .map_err(PreviewFailure::NavigateMessage)?;
-                    let prev_intervention = record.intervention.take();
+                    let expected_revision = record.revision;
                     record.history.truncate(record.history_index + 1);
                     record.history.push(validated.clone());
                     record.history_index = record.history.len() - 1;
@@ -994,7 +999,7 @@ mod unix_impl {
                             &call.owner_id,
                             &call.session_id,
                             record,
-                            prev_intervention,
+                            Some(expected_revision),
                         )
                         .await?;
                     Ok(PreviewReply::Value(session))
@@ -1026,7 +1031,7 @@ mod unix_impl {
                     let snap = fetch_page(&target_url)
                         .await
                         .map_err(PreviewFailure::HistoryMessage)?;
-                    let prev_intervention = record.intervention.take();
+                    let expected_revision = record.revision;
                     record.history_index = next_index;
                     record.revision += 1;
                     record.title = snap.title;
@@ -1051,7 +1056,7 @@ mod unix_impl {
                             &call.owner_id,
                             &call.session_id,
                             record,
-                            prev_intervention,
+                            Some(expected_revision),
                         )
                         .await?;
                     Ok(PreviewReply::Value(session))
@@ -1065,7 +1070,7 @@ mod unix_impl {
                     let snap = fetch_page(&target_url)
                         .await
                         .map_err(PreviewFailure::ReloadMessage)?;
-                    let prev_intervention = record.intervention.take();
+                    let expected_revision = record.revision;
                     record.revision += 1;
                     record.title = snap.title;
                     record.text = snap.text;
@@ -1089,7 +1094,7 @@ mod unix_impl {
                             &call.owner_id,
                             &call.session_id,
                             record,
-                            prev_intervention,
+                            Some(expected_revision),
                         )
                         .await?;
                     Ok(PreviewReply::Value(session))
@@ -1151,6 +1156,8 @@ mod unix_impl {
                     })))
                 }
                 PreviewOperation::Stop => {
+                    let owner_handle = self.owner(&call.owner_id).await?;
+                    let mut guard = owner_handle.lock().await;
                     let removed_browser = {
                         let mut map = self.browsers.lock().unwrap_or_else(|e| e.into_inner());
                         match map.get(&call.session_id) {
@@ -1175,8 +1182,6 @@ mod unix_impl {
                             }),
                         );
                     }
-                    let owner_handle = self.owner(&call.owner_id).await?;
-                    let mut guard = owner_handle.lock().await;
                     let had_process = guard.host.state(&call.session_id).is_some();
                     if !had_process {
                         if let Some(rec) = removed_browser {

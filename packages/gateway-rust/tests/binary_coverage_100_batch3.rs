@@ -544,6 +544,103 @@ async fn preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_
 }
 
 #[tokio::test]
+async fn delayed_browser_navigation_cannot_restore_a_stopped_or_replaced_preview() {
+    let (page_port, page_task) = spawn_mock_page_server().await;
+    let gateway = Gateway::spawn("batch3-preview-stale-navigation", &[]).await;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let (owner, _) = register_two_users(&client, &gateway.base).await;
+    let session_id = create_session(&client, &gateway.base, &owner).await;
+    let post = |action: &str, body: Value| {
+        client
+            .post(format!("{}/api/preview/{action}", gateway.base))
+            .bearer_auth(&owner)
+            .json(&body)
+    };
+    let initial_url = format!("http://127.0.0.1:{page_port}/page1");
+    let replacement_url = format!("http://127.0.0.1:{page_port}/page2");
+
+    for replace in [false, true] {
+        post(
+            "reopen",
+            json!({"sessionId": session_id, "url": initial_url}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+        let pending_page = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let pending_url = format!("http://{}/", pending_page.local_addr().unwrap());
+        let request = post(
+            "navigate",
+            json!({"sessionId": session_id, "url": pending_url}),
+        );
+        let navigate = tokio::spawn(async move { request.send().await.unwrap() });
+        let (mut socket, _) = tokio::time::timeout(Duration::from_secs(3), pending_page.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(socket.read(&mut [0; 1024]).await.unwrap() > 0);
+
+        let replacement = if replace {
+            post(
+                "reopen",
+                json!({"sessionId": session_id, "url": replacement_url}),
+            )
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()["session"]
+                .clone()
+        } else {
+            let stopped = post("stop", json!({"sessionId": session_id}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
+            assert_eq!(stopped["ok"], true);
+            Value::Null
+        };
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nLate")
+            .await
+            .unwrap();
+        drop(socket);
+        let stale = navigate.await.unwrap();
+        assert_eq!(stale.status(), 404);
+        assert_eq!(
+            stale.json::<Value>().await.unwrap()["error"],
+            "Live browser not found"
+        );
+
+        let current = client
+            .get(format!("{}/api/preview/session/{session_id}", gateway.base))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(current["session"], replacement);
+    }
+    page_task.abort();
+}
+
+#[tokio::test]
 async fn live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary() {
     let (page_port, page_task) = spawn_mock_page_server().await;
 
