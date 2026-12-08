@@ -11,11 +11,11 @@ health only. The application also needs an explicit `JAIT_RUST_DB`, `JWT_SECRET`
 loopback-only unless `JAIT_RUST_ALLOW_NON_LOOPBACK=1` is set (default off). No dotenv or host state is discovered.
 `tooling/smoke/start.sh` starts the binary on its own, beside a mock OpenAI-compatible model, for browser runs.
 
-**Inventory** (`node tooling/api-inventory.mjs --check`): 665 of 847 entries are native and tested (78.51%).
+**Inventory** (`node tooling/api-inventory.mjs --check`): 664 of 847 entries are native and tested (78.39%).
 
 | Area | Native and tested | Native, untested | Missing |
 |---|---|---|---|
-| HTTP routes | 469 | 0 | 1 |
+| HTTP routes | 468 | 0 | 2 |
 | WebSocket messages and upgrades | 149 | 0 | 0 |
 | Background services | 34 | 0 | 0 |
 | Agent tools (Node registry: 194) | 13 | 0 | 181 |

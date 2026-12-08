@@ -1,12 +1,12 @@
 {
   "summary": {
     "httpTotal": 470,
-    "native-tested": 469,
-    "mounted-incomplete": 1,
-    "nativeRouteReferencePct": 99.8,
-    "nativeTested": 665,
+    "native-tested": 468,
+    "mounted-incomplete": 2,
+    "nativeRouteReferencePct": 99.6,
+    "nativeTested": 664,
     "nativeTestedDenominator": 847,
-    "nativeTestedPct": 78.51,
+    "nativeTestedPct": 78.39,
     "wsTotal": 149,
     "wsUpgrades": 6,
     "wsInbound": 46,
@@ -21,9 +21,9 @@
     "backgroundServices": 34,
     "backgroundServicesMissing": 0,
     "httpRustStatus": {
-      "native-tested": 469,
+      "native-tested": 468,
       "native-untested": 0,
-      "missing": 1
+      "missing": 2
     },
     "wsRustStatus": {
       "native-tested": 149,
@@ -4556,40 +4556,11 @@
       "nodeFiles": [
         "routes/chat.ts"
       ],
-      "status": "native-tested",
+      "status": "mounted-incomplete",
       "testPathReference": true,
       "rustFile": "routes/chat.rs",
-      "binaryTests": [
-        {
-          "file": "tests/binary_agent_tool_policy.rs",
-          "name": "reenabled_tool_is_advertised_and_executed_in_new_chat"
-        },
-        {
-          "file": "tests/binary_thread_turns.rs",
-          "name": "acp_turn_fails_when_the_agent_offers_no_effort"
-        },
-        {
-          "file": "tests/binary_thread_turns.rs",
-          "name": "acp_turn_fails_when_the_agent_refuses_the_model"
-        },
-        {
-          "file": "tests/binary_thread_turns.rs",
-          "name": "queued_web_send_replays_its_choices_through_the_binary"
-        },
-        {
-          "file": "tests/binary_thread_turns.rs",
-          "name": "refused_web_choices_start_no_turn_through_the_binary"
-        },
-        {
-          "file": "tests/binary_thread_turns.rs",
-          "name": "web_shaped_acp_turn_runs_the_registered_provider_through_the_binary"
-        },
-        {
-          "file": "tests/binary_thread_turns.rs",
-          "name": "web_shaped_supervised_turn_uses_its_model_and_keeps_display_segments"
-        }
-      ],
-      "rustStatus": "native-tested"
+      "binaryTests": [],
+      "rustStatus": "missing"
     },
     {
       "method": "POST",

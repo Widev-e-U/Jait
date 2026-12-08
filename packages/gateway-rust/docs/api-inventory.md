@@ -7,12 +7,12 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 470,
-  "native-tested": 469,
-  "mounted-incomplete": 1,
-  "nativeRouteReferencePct": 99.8,
-  "nativeTested": 665,
+  "native-tested": 468,
+  "mounted-incomplete": 2,
+  "nativeRouteReferencePct": 99.6,
+  "nativeTested": 664,
   "nativeTestedDenominator": 847,
-  "nativeTestedPct": 78.51,
+  "nativeTestedPct": 78.39,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -27,9 +27,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 34,
   "backgroundServicesMissing": 0,
   "httpRustStatus": {
-    "native-tested": 469,
+    "native-tested": 468,
     "native-untested": 0,
-    "missing": 1
+    "missing": 2
   },
   "wsRustStatus": {
     "native-tested": 149,
@@ -313,7 +313,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/channels/:id/pair` | native-tested | native-tested | `tests/binary_channels_routes.rs::channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary` | routes/channels.ts |
 | POST | `/api/channels/:id/start` | native-tested | native-tested | `tests/binary_channels_routes.rs::channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary` | routes/channels.ts |
 | POST | `/api/channels/:id/stop` | native-tested | native-tested | `tests/binary_channels_routes.rs::channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary` | routes/channels.ts |
-| POST | `/api/chat` | native-tested | native-tested | `tests/binary_agent_tool_policy.rs::reenabled_tool_is_advertised_and_executed_in_new_chat`, `tests/binary_thread_turns.rs::acp_turn_fails_when_the_agent_offers_no_effort`, `tests/binary_thread_turns.rs::acp_turn_fails_when_the_agent_refuses_the_model`, `tests/binary_thread_turns.rs::queued_web_send_replays_its_choices_through_the_binary`, `tests/binary_thread_turns.rs::refused_web_choices_start_no_turn_through_the_binary`, `tests/binary_thread_turns.rs::web_shaped_acp_turn_runs_the_registered_provider_through_the_binary`, `tests/binary_thread_turns.rs::web_shaped_supervised_turn_uses_its_model_and_keeps_display_segments` | routes/chat.ts |
+| POST | `/api/chat` | missing | mounted-incomplete |  | routes/chat.ts |
 | POST | `/api/chat/prewarm` | native-tested | native-tested | `tests/binary_chat_session_routes.rs::prewarm_reports_that_no_provider_session_is_warmed` | routes/chat.ts |
 | POST | `/api/code-graph/graphrag/prepare` | native-tested | native-tested | `tests/binary_code_graph.rs::owner_index_builds_the_graph_through_the_binary` | routes/code-graph.ts |
 | POST | `/api/code-graph/index` | native-tested | native-tested | `tests/binary_code_graph.rs::owner_index_builds_the_graph_through_the_binary` | routes/code-graph.ts |

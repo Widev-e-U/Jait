@@ -24,6 +24,7 @@ test('inventory does not turn path references into tested parity claims', () => 
   assert.ok(counted.every((entry) => Array.isArray(entry.binaryTests)));
   const routesWithoutParity = inventory.http.filter((route) => route.status !== 'native-tested');
   assert.deepEqual(routesWithoutParity.map(({ method, path, status, rustStatus, binaryTests }) => ({ method, path, status, rustStatus, binaryTests })), [
+    { method: 'POST', path: '/api/chat', status: 'mounted-incomplete', rustStatus: 'missing', binaryTests: [] },
     { method: 'POST', path: '/api/consent/:id/approve-all', status: 'mounted-incomplete', rustStatus: 'missing', binaryTests: [] },
   ]);
   for (const prefix of ['/api/git', '/api/project']) {
