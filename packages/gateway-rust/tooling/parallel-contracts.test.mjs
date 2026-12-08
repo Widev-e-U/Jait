@@ -134,19 +134,23 @@ test('the full contract CLI routes through parallel discovery from any working d
   mkdirSync(join(f.root, 'tests/contract'), { recursive: true });
   mkdirSync(join(f.root, 'packages/gateway-rust/tooling'), { recursive: true });
   copyFileSync(fileURLToPath(new URL('../../../tests/contract/run.mjs', import.meta.url)), join(f.root, 'tests/contract/run.mjs'));
-  copyFileSync(fileURLToPath(new URL('./parallel-contracts.mjs', import.meta.url)), join(f.root, 'packages/gateway-rust/tooling/parallel-contracts.mjs'));
+  for (const script of ['parallel-contracts.mjs', 'rust-build-queue.mjs', 'run-evidence.mjs']) {
+    copyFileSync(fileURLToPath(new URL(script, import.meta.url)), join(f.root, 'packages/gateway-rust/tooling', script));
+  }
+  const env = { ...process.env, CARGO: f.cargo, FIXTURE: f.root, JAIT_RUST_BUILD_QUEUE_ROOT: f.root };
+  delete env.JAIT_RUST_BUILD_QUEUE_HELD;
   const result = spawnSync(process.execPath, [join(f.root, 'tests/contract/run.mjs'), 'test'], {
-    cwd: '/', env: { ...process.env, CARGO: f.cargo, FIXTURE: f.root }, encoding: 'utf8', timeout: 10000,
+    cwd: '/', env, encoding: 'utf8', timeout: 10000,
   });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /2 test executables with 3 workers/);
   const faster = spawnSync(process.execPath, [join(f.root, 'tests/contract/run.mjs'), 'test'], {
-    cwd: '/', env: { ...process.env, CARGO: f.cargo, FIXTURE: f.root, JAIT_CONTRACT_WORKERS: '6' }, encoding: 'utf8', timeout: 10000,
+    cwd: '/', env: { ...env, JAIT_CONTRACT_WORKERS: '6' }, encoding: 'utf8', timeout: 10000,
   });
   assert.equal(faster.status, 0, faster.stderr);
   assert.match(faster.stderr, /2 test executables with 6 workers/);
   const invalid = spawnSync(process.execPath, [join(f.root, 'tests/contract/run.mjs'), 'test'], {
-    cwd: '/', env: { ...process.env, CARGO: f.cargo, FIXTURE: f.root, JAIT_CONTRACT_WORKERS: '17' }, encoding: 'utf8', timeout: 10000,
+    cwd: '/', env: { ...env, JAIT_CONTRACT_WORKERS: '17' }, encoding: 'utf8', timeout: 10000,
   });
   assert.notEqual(invalid.status, 0);
   assert.match(invalid.stderr, /Expected 1–16 suite workers/);

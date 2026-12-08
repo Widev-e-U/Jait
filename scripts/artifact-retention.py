@@ -253,6 +253,11 @@ def run(root, name, command):
         env = dict(os.environ, JAIT_DISPOSABLE_DIR=str(area), TMPDIR=str(area / 'tmp'),
                    TEMP=str(area / 'tmp'), TMP=str(area / 'tmp'),
                    CARGO_TARGET_DIR=str(area / 'cargo-target'))
+        # A fresh target directory must still wait for any other jait_gateway compile.
+        queue = ROOT / 'packages/gateway-rust/tooling/rustc-queue.sh'
+        if (sys.platform == 'linux' and not env.get('RUSTC_WRAPPER')
+                and not env.get('CARGO_BUILD_RUSTC_WRAPPER') and os.access(queue, os.X_OK)):
+            env['RUSTC_WRAPPER'] = str(queue)
         print(f'Disposable output: {area}', flush=True)
         # Inherit the directory lock so children can outlive the wrapper safely.
         try:

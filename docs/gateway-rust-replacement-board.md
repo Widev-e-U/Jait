@@ -26,6 +26,8 @@ Before selecting a port or reporting progress, reconcile the
 source. Several TypeScript files can map to one canonical Rust module. Reuse that
 module and award coverage only for supported behavior. Track native components,
 reconstructed contract tests, and cutover readiness independently.
+Use the [local Rust verification workflow](map/release-deployment-rust.md#local-rust-verification)
+for preflight, queued builds, and frozen validation.
 
 Preserve observable contracts with differential tests. For intentional changes
 to ordering, overload, disconnect, retries, or recovery, record the compatibility

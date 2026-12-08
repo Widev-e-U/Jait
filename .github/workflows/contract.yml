@@ -41,8 +41,7 @@ jobs:
             rust-native-${{ runner.os }}-1.98.0-${{ hashFiles('packages/gateway-rust/Cargo.lock', 'tests/contract/Cargo.lock') }}-
       - name: Build and validate the native gateway lane
         run: |
-          node packages/gateway-rust/run.mjs fmt
-          node packages/gateway-rust/run.mjs clippy --all-targets -- -D warnings
+          bun run test:gateway:rust --preflight
           bun run build:gateway:rust
           bun run test:gateway:rust
       - name: Trim Cargo cache

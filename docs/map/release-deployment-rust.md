@@ -20,3 +20,50 @@ The TypeScript gateway is the production runtime. Use the [replacement board](..
 | What does a session or capacity change touch? | [Session ownership and concurrency](../gateway-rust-architecture.md#session-ownership-and-concurrency) and [capacity measurement and gates](../gateway-rust-capacity.md). |
 
 Before choosing a port or reporting progress, reconcile the ledger against current source. For changes to client-visible behavior, trace the caller through the live TypeScript implementation and its native contract evidence.
+
+### Local Rust verification
+
+Run a focused suite during implementation and run the complete native gate on
+frozen sources when the batch is ready for coverage evidence.
+
+```bash
+node packages/gateway-rust/run.mjs test --test binary_calendar_routes
+node tests/contract/run.mjs test --test gateway_rust
+bun run test:gateway:rust --preflight
+node packages/gateway-rust/tooling/api-inventory.mjs --check
+python3 packages/gateway-rust/tooling/validate-frozen.py
+```
+
+The native preflight lists denominator, missing-input, and reference-drift
+issues before the frozen runner copies the checkout or builds dependencies.
+The API inventory check covers route and binary-test mappings separately. Review
+the affected mappings before regenerating the API inventory with `--write`.
+The frozen runner tests the ledger's differential targets by default. Pass
+`--full-contracts` when the entire contract suite is needed.
+
+On Linux, build and test commands through the two Node runners use `flock` to
+queue against the main checkout, including linked worktrees and frozen copies.
+The terminal output includes queue wait time. The queue stays held during tests
+that can launch binaries from a shared Cargo target. Run `fmt` and the inventory
+checks while a build is queued.
+
+A `jait_gateway` compile peaks near 7 GB, so two at once exhaust the host's
+memory and both stall for hours. `packages/gateway-rust/tooling/rustc-queue.sh`
+admits one at a time per main checkout, whatever worktree, frozen copy or target
+directory it builds; other crates pass straight through. The Node runners and
+`scripts/artifact-retention.py` pass it to Cargo as `RUSTC_WRAPPER`. A waiting
+compile prints the current holder. Admissions and wait times are logged to
+`.jait/artifacts/gateway-rust/rustc-heavy.lock.log`. To queue bare `cargo`
+commands too, run `packages/gateway-rust/tooling/install-rustc-queue.sh` once
+per host user. It sets `build.rustc-wrapper` in `~/.cargo/config.toml`; delete
+that line to undo. `JAIT_RUSTC_QUEUE=off` skips the queue for one command. Use `node packages/gateway-rust/run.mjs snapshot`
+to get a private gateway executable for a standalone preview or smoke test. The
+command prints its path and saves the binary and input hashes beside it. Use the
+printed path as `SMOKE_GATEWAY_BIN` when running the Rust smoke script.
+
+Native build and test logs are under `.jait/artifacts/gateway-rust/cargo-runs/`.
+Focused and full contract runs log to `contract-runs/` in the same directory.
+The native gate saves `run.json`, source hashes, stage timings, and its report
+under `.jait/artifacts/gateway-rust/native-progress/runs/`. Read `run.json` and
+`validation.log` after a terminal disconnect before starting a replacement run.
+A completed gate also publishes `native-progress/report.json` for existing consumers.

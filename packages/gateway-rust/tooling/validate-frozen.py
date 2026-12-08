@@ -12,6 +12,8 @@ import os
 import shutil
 import subprocess
 import re
+import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[3]
 BASE_OUTPUT = ROOT / ".jait/artifacts/gateway-rust"
@@ -150,6 +152,13 @@ def is_source_path(relative):
 
 
 def run_locked():
+    prepare_only = "--prepare-only" in sys.argv
+    if not prepare_only:
+        preflight = subprocess.run(
+            ["node", "packages/gateway-rust/tooling/check-native.mjs", "--preflight"], cwd=ROOT,
+        )
+        if preflight.returncode != 0:
+            raise SystemExit(preflight.returncode)
     isolation_tests = subprocess.run(
         ["python3", "-B", "tests/contract/tooling/test_native_validation_output.py"], cwd=ROOT
     )
@@ -195,13 +204,21 @@ def run_locked():
     for source in modules:
         if source.is_dir():
             overlay(source, SNAPSHOT / source.relative_to(ROOT))
+    if not prepare_only:
+        # Recheck the frozen sources before building workspace dependencies.
+        subprocess.run(["node", "packages/gateway-rust/tooling/check-native.mjs", "--preflight"],
+                       cwd=SNAPSHOT, check=True)
     prepare_compiler_caches()
     # Workspace import conditions select dist exports. Build these from frozen
     # source so package aliases never escape to mutable live compiled output.
     with (OUTPUT / "frozen-workspace-build.log").open("w") as log:
         for package in ("shared", "screen-share", "api-client", "ui-shared"):
+            started = time.monotonic()
+            print(f"[rust gate] building frozen workspace package {package}", file=log, flush=True)
             built = subprocess.run(["bun", "run", "build"], cwd=SNAPSHOT / "packages" / package,
                                    stdout=log, stderr=subprocess.STDOUT)
+            print(f"[rust gate] {package}: exit={built.returncode}, seconds={time.monotonic() - started:.2f}",
+                  file=log, flush=True)
             assert built.returncode == 0, f"frozen workspace build failed: {package}"
     # The reference installs its API not-found handler only when built web files
     # exist. Capture the same runtime assets instead of changing that assertion.
@@ -224,7 +241,7 @@ def run_locked():
         "external_dependencies": "resolved installed package targets; workspace aliases point into source_root",
     }
     previous_manifest.write_text(json.dumps(provenance, indent=2) + "\n")
-    if "--prepare-only" in __import__("sys").argv:
+    if prepare_only:
         print(json.dumps({"prepared": str(SNAPSHOT), "sources": len(copied), "workspace_outputs": len(workspace_outputs)}), flush=True)
         return
     report_file = RUN_OUTPUT / "gateway-rust/native-progress/report.json"
@@ -241,9 +258,9 @@ def run_locked():
         )
         assert lock_tests.returncode == 0, "validation snapshot locking checks failed"
         result = subprocess.run(
-            ["bun", "run", "test:gateway:rust"], cwd=SNAPSHOT,
-            stdout=log, stderr=subprocess.STDOUT,
-            env=os.environ | {"RUST_TEST_THREADS": "2"}
+            ["bun", "run", "test:gateway:rust", *(["--full-contracts"] if "--full-contracts" in sys.argv else [])],
+            cwd=SNAPSHOT, stdout=log, stderr=subprocess.STDOUT,
+            env=os.environ | {"RUST_TEST_THREADS": "2", "JAIT_RUST_BUILD_QUEUE_ROOT": str(ROOT)}
         )
     report_file = RUN_OUTPUT / "gateway-rust/native-progress/report.json"
     if not report_file.exists():
@@ -283,7 +300,9 @@ def run_locked():
     report["live_sources_match"] = not drift
     canonical = OUTPUT / "native-progress/report.json"
     canonical.parent.mkdir(parents=True, exist_ok=True)
-    canonical.write_text(json.dumps(report, indent=2) + "\n")
+    pending = canonical.with_suffix(".json.pending")
+    pending.write_text(json.dumps(report, indent=2) + "\n")
+    pending.replace(canonical)
     print(json.dumps({key: report[key] for key in (
         "passed", "sources_unchanged", "verified_components", "verified_percent",
         "source_root", "live_sources_match", "live_source_drift", "live_validation_metadata_drift"

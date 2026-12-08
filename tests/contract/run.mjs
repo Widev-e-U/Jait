@@ -1,16 +1,21 @@
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { resolve, join, dirname, delimiter } from 'node:path'
 import { homedir } from 'node:os'
 import { createHash } from 'node:crypto'
+import { performance } from 'node:perf_hooks'
+import { finishRun, startRun } from '../../packages/gateway-rust/tooling/run-evidence.mjs'
+import { spawnRustCommand } from '../../packages/gateway-rust/tooling/rust-build-queue.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const artifacts = resolve(root, '.jait/artifacts/rust-contract-target')
 mkdirSync(artifacts, { recursive: true })
 const localCargo = join(homedir(), '.cargo/bin', process.platform === 'win32' ? 'cargo.exe' : 'cargo')
 const cargo = process.env.CARGO || (existsSync(localCargo) ? localCargo : 'cargo')
-const [mode = 'run', ...args] = process.argv.slice(2)
+const [requestedMode = 'run', ...args] = process.argv.slice(2)
+const parallelWorker = requestedMode === 'parallel-worker' && args.length === 0
+const mode = parallelWorker ? 'test' : requestedMode
 const binaryModes = { internal: 'internal-contract', coverage: 'coverage', 'translated-report': 'translated-contract', 'resource-baseline': 'resource-baseline', interfaces: 'interfaces' }
 if (!['run', 'internal', 'coverage', 'test', 'translated', 'translated-report', 'resource-baseline', 'interfaces', 'source-review', 'fmt', 'clippy'].includes(mode)) throw new Error('Expected run, internal, coverage, test, translated, translated-report, resource-baseline, interfaces, source-review, fmt or clippy')
 // Differential tests depend on Bun's observable URL, SQLite and ICU behavior.
@@ -48,7 +53,7 @@ const cargoArgs = sourceReview
   : [Object.hasOwn(binaryModes, mode) ? 'run' : mode, '--locked', '--manifest-path', manifest,
     ...(Object.hasOwn(binaryModes, mode) ? ['--bin', binaryModes[mode], '--', ...args]
       : mode === 'run' ? ['--', ...args] : args)]
-if (mode === 'test' && args.length === 0) {
+if (parallelWorker) {
   const { parallelContracts } = await import('../../packages/gateway-rust/tooling/parallel-contracts.mjs')
   const controller = new AbortController()
   const interrupt = () => controller.abort(new Error('Contract run interrupted'))
@@ -67,12 +72,20 @@ if (mode === 'test' && args.length === 0) {
     for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, interrupt)
   }
 } else {
-  const child = spawn(cargo, cargoArgs, {
+  const fullSuite = mode === 'test' && args.length === 0
+  const invocation = fullSuite ? [process.execPath, [fileURLToPath(import.meta.url), 'parallel-worker']] : [cargo, cargoArgs]
+  const run = ['test', 'translated', 'source-review', 'clippy'].includes(mode) ? startRun(root, 'contract-runs', { mode, args }) : null
+  const started = performance.now()
+  const child = spawnRustCommand(root, ...invocation, {
     cwd: root,
-    stdio: 'inherit',
+    stdio: run ? ['inherit', 'pipe', 'pipe'] : 'inherit',
     env: { ...process.env, CARGO_TARGET_DIR: buildArtifacts, CARGO_BUILD_JOBS: '2', CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
-  })
+  }, mode !== 'fmt')
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal))
-  child.on('error', error => { console.error(error.message); process.exitCode = 1 })
-  child.on('exit', (code, signal) => { process.exitCode = code ?? (signal ? 1 : 0) })
+  if (run) {
+    process.exitCode = await finishRun(run, child, started)
+  } else {
+    child.on('error', error => { console.error(error.message); process.exitCode = 1 })
+    child.on('exit', (code, signal) => { process.exitCode = code ?? (signal ? 1 : 0) })
+  }
 }

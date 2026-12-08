@@ -24,7 +24,11 @@ bash scripts/jait-artifact-retention.sh --dry-run
 
 The helper creates unique output, exports `JAIT_DISPOSABLE_DIR`, `CARGO_TARGET_DIR`
 and `TMPDIR`/`TEMP`/`TMP`, and holds a shared lock on its output directory that
-children inherit. The daily cleaner skips locked output and reclaims other
+children inherit. On Linux it also sets `RUSTC_WRAPPER` to the
+[gateway compile queue](map/release-deployment-rust.md#local-rust-verification)
+unless a wrapper is already set. The fresh target rebuilds every dependency, so
+repeated `packages/gateway-rust` builds belong in `node packages/gateway-rust/run.mjs`,
+which keeps its target warm. The daily cleaner skips locked output and reclaims other
 expired directories. Runs already started with the old repository-wide lock
 continue to defer cleanup until they exit. Existing dedicated test entrypoints
 can keep their isolation conventions. Put copied fixtures inside

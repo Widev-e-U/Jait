@@ -210,6 +210,20 @@ class RetentionTests(unittest.TestCase):
             os.killpg(child.pid, signal.SIGTERM)
             child.wait()
 
+    @unittest.skipUnless(sys.platform == 'linux', 'the compile queue uses flock')
+    def test_runner_queues_gateway_compiles_unless_a_wrapper_is_set(self):
+        code = 'import json,os; print(json.dumps(os.environ.get("RUSTC_WRAPPER")))'
+        env = {k: v for k, v in os.environ.items() if 'RUSTC_WRAPPER' not in k}
+
+        def wrapper(**extra):
+            out = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/artifact-retention.py'),
+                                  '--root', str(self.root), '--run', 'queue', '--', sys.executable, '-c', code],
+                                 env=env | extra, capture_output=True, text=True, check=True)
+            return json.loads(out.stdout.strip().splitlines()[-1])
+
+        self.assertEqual(wrapper(), str(ROOT / 'packages/gateway-rust/tooling/rustc-queue.sh'))
+        self.assertEqual(wrapper(RUSTC_WRAPPER='sccache'), 'sccache')
+
     def test_long_colon_path_and_oversized_env_do_not_abort_cleanup(self):
         expired = self.file('disposable/expired/output')
         active_bin = self.file('disposable/in-path/tool')

@@ -1,0 +1,86 @@
+#!/bin/sh
+# Rustc wrapper that admits one jait_gateway compile at a time per checkout.
+#
+# Cargo runs `<wrapper> <rustc> <args...>`; with clippy it is
+# `<wrapper> <clippy-driver> <rustc> <args...>`. A jait_gateway compile peaks
+# near 7 GB (the lib unit-test target). Loops that start two from different
+# terminals, worktrees, frozen copies or target directories exhaust RAM and
+# swap, and each compile then stalls in memory.high throttling for hours.
+# Other crates pass straight through. `flock --no-fork` hands its lock to the
+# compiler, so the kernel releases it when the compiler and its linker exit,
+# including after SIGKILL.
+#
+# The Rust runners and scripts/artifact-retention.py set RUSTC_WRAPPER to this
+# file; install-rustc-queue.sh extends it to every Cargo build of this user.
+# Linked worktrees and the frozen copies inside them share the main checkout's
+# lock. JAIT_RUSTC_QUEUE=off bypasses it; JAIT_RUSTC_QUEUE_LOCK moves the lock.
+# A setup problem runs the compiler unqueued instead of failing the build.
+
+if [ "$1" = --admitted ]; then
+  # Second stage, running under the lock: --admitted <lock> <requested at> <waited|free>.
+  lock=$2
+  waited=$(($(date +%s) - $3))
+  [ "$4" = waited ] && printf '[rust queue] admitted after %ss\n' "$waited" >&2
+  shift 4
+  check= test= binary= out= previous=
+  for argument in "$@"; do
+    case $argument in
+      --test) test=1 ;;
+      --emit=*link*) ;;
+      --emit=*) check=1 ;;
+    esac
+    [ "$previous" = --crate-type ] && [ "$argument" = bin ] && binary=1
+    [ "$previous" = --out-dir ] && out=$argument
+    previous=$argument
+  done
+  case $1 in
+    *clippy-driver*) mode=clippy ;;
+    *) mode=${check:+check}; mode=${mode:-build} ;;
+  esac
+  target=lib
+  [ -n "$binary" ] && target=bin
+  [ -n "$test" ] && target='lib unit tests'
+  summary="pid $$ since $(date -u +%H:%M:%SZ): $mode of $target in $PWD${out:+ -> $out}"
+  printf '%s\n' "$summary" 2>/dev/null >"$lock.holder"
+  log=$lock.log
+  if [ -f "$log" ] && [ "$(wc -c <"$log")" -gt 1048576 ]; then mv -f "$log" "$log.1"; fi
+  printf '%s waited=%ss %s\n' "$(date -u +%FT%TZ)" "$waited" "$summary" 2>/dev/null >>"$log"
+  exec "$@"
+fi
+
+heavy=
+previous=
+for argument in "$@"; do
+  if [ "$previous" = --crate-name ]; then
+    [ "$argument" = jait_gateway ] && heavy=1
+    break
+  fi
+  previous=$argument
+done
+if [ -z "$heavy" ] || [ "${JAIT_RUSTC_QUEUE:-}" = off ]; then exec "$@"; fi
+
+case $0 in
+  /*) self=$0 ;;
+  */*) self=$(cd "${0%/*}" 2>/dev/null && pwd)/${0##*/} ;;
+  *) exec "$@" ;;
+esac
+[ -f "$self" ] || exec "$@"
+lock=${JAIT_RUSTC_QUEUE_LOCK:-}
+if [ -z "$lock" ]; then
+  root=$(cd "${self%/*}/../../.." 2>/dev/null && pwd) || exec "$@"
+  common=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR \
+    git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+  case $common in */.git) root=${common%/.git} ;; esac
+  lock=$root/.jait/artifacts/gateway-rust/rustc-heavy.lock
+fi
+command -v flock >/dev/null 2>&1 || exec "$@"
+mkdir -p "${lock%/*}" 2>/dev/null || exec "$@"
+{ : >>"$lock"; } 2>/dev/null || exec "$@"
+flock --help 2>&1 | grep -q -- --no-fork || exec "$@"
+contended=free
+if ! flock --nonblock "$lock" true 2>/dev/null; then
+  contended=waited
+  holder=$(cat "$lock.holder" 2>/dev/null)
+  printf '[rust queue] waiting for the jait_gateway compile slot%s\n' "${holder:+ held by $holder}" >&2
+fi
+exec flock --exclusive --no-fork "$lock" /bin/sh "$self" --admitted "$lock" "$(date +%s)" "$contended" "$@"

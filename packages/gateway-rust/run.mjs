@@ -1,8 +1,10 @@
-import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { availableParallelism, homedir, totalmem } from 'node:os';
 import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
+import { spawnRustCommand } from './tooling/rust-build-queue.mjs';
+import { finishRun, startRun } from './tooling/run-evidence.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const manifest = fileURLToPath(new URL('./Cargo.toml', import.meta.url));
@@ -11,7 +13,8 @@ mkdirSync(target, { recursive: true });
 const localCargo = join(homedir(), '.cargo/bin', process.platform === 'win32' ? 'cargo.exe' : 'cargo');
 const cargo = process.env.CARGO || (existsSync(localCargo) ? localCargo : 'cargo');
 const [mode = 'run', ...args] = process.argv.slice(2);
-if (!['run', 'build', 'check', 'test', 'fmt', 'clippy'].includes(mode)) throw new Error('Expected run, build, check, test, fmt, or clippy');
+if (!['run', 'build', 'check', 'test', 'fmt', 'clippy', 'snapshot'].includes(mode)) throw new Error('Expected run, build, check, test, fmt, clippy, or snapshot');
+if (mode === 'snapshot' && args.length) throw new Error('snapshot builds the default gateway binary without extra arguments');
 // A single clippy-driver on the gateway crate peaks near 0.9 GiB, so budget
 // 1.2 GiB per job and keep ~1 GiB for cargo, node and the shell.
 const GIB_PER_JOB = 1.2;
@@ -90,10 +93,20 @@ const jobs = buildJobs();
 const cargoArgs = mode === 'fmt'
   ? ['fmt', '--manifest-path', manifest, '--', '--check']
   : [mode, '--locked', '--manifest-path', manifest, ...args];
-const child = spawn(cargo, cargoArgs, {
-  cwd: root, stdio: 'inherit',
+const tracked = mode !== 'fmt' && mode !== 'run';
+const run = tracked ? startRun(root, 'cargo-runs', { mode, args }) : null;
+const invocation = mode === 'snapshot'
+  ? [process.execPath, [fileURLToPath(new URL('./tooling/snapshot-binary.mjs', import.meta.url)), cargo, manifest, run.directory]]
+  : [cargo, cargoArgs];
+const started = performance.now();
+const child = spawnRustCommand(root, ...invocation, {
+  cwd: root, stdio: run ? ['inherit', 'pipe', 'pipe'] : 'inherit',
   env: { ...process.env, ...incrementalOverride(), CARGO_TARGET_DIR: target, CARGO_BUILD_JOBS: jobs, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
-});
+}, tracked);
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
-child.on('error', error => { console.error(error.message); process.exitCode = 1; });
-child.on('exit', (code, signal) => { process.exitCode = code ?? (signal ? 1 : 0); });
+if (run) {
+  process.exitCode = await finishRun(run, child, started);
+} else {
+  child.on('error', error => { console.error(error.message); process.exitCode = 1; });
+  child.on('exit', (code, signal) => { process.exitCode = code ?? (signal ? 1 : 0); });
+}
