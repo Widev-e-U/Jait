@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # Rustc wrapper that admits one jait_gateway compile at a time per checkout.
 #
 # Cargo runs `<wrapper> <rustc> <args...>`; with clippy it is
@@ -15,6 +15,7 @@
 # Linked worktrees and the frozen copies inside them share the main checkout's
 # lock. JAIT_RUSTC_QUEUE=off bypasses it; JAIT_RUSTC_QUEUE_LOCK moves the lock.
 # A setup problem runs the compiler unqueued instead of failing the build.
+# Both stages use Bash because dash drops Cargo keys like CARGO_BIN_EXE_jait-gateway.
 
 if [ "$1" = --admitted ]; then
   # Second stage, running under the lock: --admitted <lock> <requested at> <waited|free>.
@@ -83,4 +84,4 @@ if ! flock --nonblock "$lock" true 2>/dev/null; then
   holder=$(cat "$lock.holder" 2>/dev/null)
   printf '[rust queue] waiting for the jait_gateway compile slot%s\n' "${holder:+ held by $holder}" >&2
 fi
-exec flock --exclusive --no-fork "$lock" /bin/sh "$self" --admitted "$lock" "$(date +%s)" "$contended" "$@"
+exec flock --exclusive --no-fork "$lock" /bin/bash "$self" --admitted "$lock" "$(date +%s)" "$contended" "$@"
