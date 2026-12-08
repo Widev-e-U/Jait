@@ -7,7 +7,7 @@ use super::preview::{
     PreviewStatus,
 };
 use super::preview_process::{
-    LocalPreviewRunner, PreviewProcess, PreviewStartError, PreviewStartInput,
+    LocalPreviewRunner, PreviewProcess, PreviewReadiness, PreviewStartError, PreviewStartInput,
 };
 use super::preview_runner::ProjectSnapshot;
 use crate::execution::process_runner::ProcessCancellation;
@@ -38,6 +38,37 @@ enum Effect {
 }
 
 const OUTPUT_QUEUE_CAPACITY: usize = 64;
+
+/// A live origin bound to the exact readiness peer, owner, chat and generation
+/// that acquired process launch consent. This does not own the preview process.
+pub struct ReadyPreviewOrigin {
+    owner: String,
+    session_id: String,
+    url: url::Url,
+    readiness: PreviewReadiness,
+}
+
+impl ReadyPreviewOrigin {
+    pub fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    pub fn url(&self) -> &url::Url {
+        &self.url
+    }
+
+    pub fn peer(&self) -> SocketAddr {
+        self.readiness.peer
+    }
+
+    pub fn is_current(&self) -> bool {
+        self.readiness.is_current()
+    }
+}
 
 pub struct PreviewHost {
     owner_id: String,
@@ -80,21 +111,33 @@ impl PreviewHost {
         }
     }
 
-    /// The launch probe's approved peer for the current ready generation.
-    /// Callers must recheck the generation after asynchronous work.
+    /// The launch probe's approved origin for the current ready generation.
+    pub fn ready_origin(
+        &self,
+        session_id: &str,
+        generation: PreviewGeneration,
+    ) -> Option<ReadyPreviewOrigin> {
+        let session = self.owner.get(session_id)?;
+        if session.generation != generation || session.status != PreviewStatus::Ready {
+            return None;
+        }
+        let Effect::Running(process) = self.effects.get(session_id)? else {
+            return None;
+        };
+        Some(ReadyPreviewOrigin {
+            owner: self.owner_id.clone(),
+            session_id: session_id.to_owned(),
+            url: url::Url::parse(&process.url).ok()?,
+            readiness: process.readiness()?,
+        })
+    }
+
     pub fn ready_origin_peer(
         &self,
         session_id: &str,
         generation: PreviewGeneration,
     ) -> Option<SocketAddr> {
-        let session = self.owner.get(session_id)?;
-        if session.generation != generation || session.status != PreviewStatus::Ready {
-            return None;
-        }
-        match self.effects.get(session_id)? {
-            Effect::Running(process) => process.readiness_peer(),
-            _ => None,
-        }
+        Some(self.ready_origin(session_id, generation)?.peer())
     }
 
     /// Transfer a bounded batch of process output into the owning generation's log.
@@ -307,6 +350,7 @@ impl PreviewHost {
             let Some(Effect::Running(mut process)) = self.effects.remove(session_id) else {
                 unreachable!()
             };
+            process.revoke();
             let task = tokio::spawn(async move { process.stop().await.map(|_| ()) });
             self.effects
                 .insert(session_id.to_owned(), Effect::Cleaning(task));
@@ -438,7 +482,15 @@ mod tests {
                 .unwrap()
                 .unwrap()
         );
-        assert_eq!(host.ready_origin_peer("session", first), Some(peer));
+        let origin = host.ready_origin("session", first).unwrap();
+        assert_eq!(origin.owner(), "owner");
+        assert_eq!(origin.session_id(), "session");
+        assert_eq!(
+            origin.url().as_str(),
+            format!("http://localhost:{}/", peer.port())
+        );
+        assert_eq!(origin.peer(), peer);
+        assert!(origin.is_current());
         host.stop("session").await.unwrap();
         assert_eq!(host.ready_origin_peer("session", first), None);
 
@@ -452,7 +504,10 @@ mod tests {
         );
         assert_eq!(host.ready_origin_peer("session", second), Some(peer));
         assert_eq!(host.ready_origin_peer("session", first), None);
-        host.stop("session").await.unwrap();
+        assert!(!origin.is_current());
+        let second_origin = host.ready_origin("session", second).unwrap();
+        drop(host);
+        assert!(!second_origin.is_current());
         server.abort();
     }
 

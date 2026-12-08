@@ -36,6 +36,8 @@ pub(crate) mod plan_integration;
 pub mod preview_authority;
 #[cfg(unix)]
 pub mod preview_docker;
+#[cfg(unix)]
+pub mod preview_managed;
 pub mod preview_mount;
 #[cfg(unix)]
 pub mod preview_origin_relay;

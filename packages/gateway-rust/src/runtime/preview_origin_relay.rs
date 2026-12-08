@@ -114,6 +114,11 @@ impl PreviewOriginRelay {
         &self.socket_path
     }
 
+    /// Wait for automatic closure, including loss of origin authority.
+    pub(super) async fn closed(&mut self) {
+        let _ = (&mut self.task).await;
+    }
+
     /// Await closure of the listener, all accepted streams and the socket path.
     pub async fn stop(mut self) {
         self.task.abort();

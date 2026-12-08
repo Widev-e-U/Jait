@@ -685,7 +685,7 @@ mod unix_impl {
         }
 
         async fn start_with_params(
-            &self,
+            self: &Arc<Self>,
             owner_id: String,
             session_id: String,
             params: StartParams,
@@ -701,8 +701,11 @@ mod unix_impl {
             let owner_handle = self.owner(&owner_id).await?;
 
             // Stop any previous preview for this session before starting a new generation.
-            {
+            let generation = {
                 let mut guard = owner_handle.lock().await;
+                if cancel.is_cancelled() {
+                    return Err(PreviewFailure::Failed);
+                }
                 if guard.host.state(&session_id).is_some() {
                     guard.unregister_port(&session_id);
                     guard
@@ -713,7 +716,10 @@ mod unix_impl {
                 }
                 let now = now_iso();
                 let target_str = params.target.clone().unwrap_or_default();
-                guard
+                if cancel.is_cancelled() {
+                    return Err(PreviewFailure::Failed);
+                }
+                let generation = guard
                     .host
                     .start(LocalStart {
                         session_id: session_id.clone(),
@@ -742,35 +748,50 @@ mod unix_impl {
                 let browser = self.get_browser(&owner_id, &session_id);
                 let starting = guard.session_json(&session_id, browser.as_ref());
                 self.broadcast(&owner_id, &session_id, starting);
-            }
+                generation
+            };
 
-            // Poll startup completion without holding the per-owner mutex across awaits so
-            // concurrent status/logs/stop calls on the same owner remain responsive.
-            loop {
-                if cancel.is_cancelled() {
-                    let mut guard = owner_handle.lock().await;
-                    guard.unregister_port(&session_id);
-                    let _ = guard.host.stop(&session_id).await;
-                    return Err(PreviewFailure::Failed);
-                }
-                {
-                    let mut guard = owner_handle.lock().await;
-                    let completed = guard
-                        .host
-                        .complete_start(&session_id)
-                        .await
-                        .map_err(|_| PreviewFailure::Failed)?;
-                    guard.sync_session(&session_id);
-                    let status = guard.host.state(&session_id).map(|s| s.status);
-                    if completed || !matches!(status, Some(PreviewStatus::Starting)) {
-                        let browser = self.get_browser(&owner_id, &session_id);
-                        let session = guard.session_json(&session_id, browser.as_ref());
-                        self.broadcast(&owner_id, &session_id, session.clone());
-                        return Ok(PreviewReply::Value(session));
+            // The route cancels on drop. Leave a task to reap that generation
+            // even if the HTTP caller has already stopped polling its future.
+            let runtime = self.clone();
+            tokio::spawn(async move {
+                loop {
+                    {
+                        let mut guard = owner_handle.lock().await;
+                        if !guard
+                            .host
+                            .state(&session_id)
+                            .is_some_and(|state| state.generation == generation)
+                        {
+                            return Err(PreviewFailure::Failed);
+                        }
+                        if cancel.is_cancelled() {
+                            guard.unregister_port(&session_id);
+                            let _ = guard.host.stop(&session_id).await;
+                            return Err(PreviewFailure::Failed);
+                        }
+                        let completed = guard
+                            .host
+                            .complete_start(&session_id)
+                            .await
+                            .map_err(|_| PreviewFailure::Failed)?;
+                        guard.sync_session(&session_id);
+                        let status = guard.host.state(&session_id).map(|s| s.status);
+                        if completed || !matches!(status, Some(PreviewStatus::Starting)) {
+                            let browser = runtime.get_browser(&owner_id, &session_id);
+                            let session = guard.session_json(&session_id, browser.as_ref());
+                            runtime.broadcast(&owner_id, &session_id, session.clone());
+                            return Ok(PreviewReply::Value(session));
+                        }
+                    }
+                    tokio::select! {
+                        () = cancel.wait_cancelled() => {},
+                        () = tokio::time::sleep(Duration::from_millis(50)) => {},
                     }
                 }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
+            })
+            .await
+            .map_err(|_| PreviewFailure::Failed)?
         }
 
         async fn apply_browser_navigation(

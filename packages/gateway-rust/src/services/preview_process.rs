@@ -15,7 +15,10 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::{sync::Semaphore, task::JoinHandle};
+use tokio::{
+    sync::Semaphore,
+    task::{AbortHandle, JoinHandle},
+};
 use url::Url;
 
 #[derive(Clone, Debug)]
@@ -290,6 +293,21 @@ pub struct PreviewProcess {
     task: Option<JoinHandle<Result<ProcessResult, String>>>,
     cleanup_error: Option<String>,
 }
+pub(super) struct PreviewReadiness {
+    pub peer: SocketAddr,
+    expires_at: Instant,
+    cancel: ProcessCancellation,
+    process: AbortHandle,
+}
+
+impl PreviewReadiness {
+    pub fn is_current(&self) -> bool {
+        Instant::now() < self.expires_at
+            && !self.cancel.is_cancelled()
+            && !self.process.is_finished()
+    }
+}
+
 impl PreviewProcess {
     #[cfg(test)]
     #[allow(dead_code)] // Kept as the test constructor; not every suite uses it.
@@ -304,10 +322,19 @@ impl PreviewProcess {
             cleanup_error: None,
         }
     }
-    pub(super) fn readiness_peer(&self) -> Option<SocketAddr> {
-        let (peer, expiry) = self.readiness_peer?;
-        (Instant::now() < expiry && !self.cancel.is_cancelled() && !self.is_finished())
-            .then_some(peer)
+    pub(super) fn readiness(&self) -> Option<PreviewReadiness> {
+        let (peer, expires_at) = self.readiness_peer?;
+        let origin = PreviewReadiness {
+            peer,
+            expires_at,
+            cancel: self.cancel.clone(),
+            process: self.task.as_ref()?.abort_handle(),
+        };
+        origin.is_current().then_some(origin)
+    }
+
+    pub(super) fn revoke(&self) {
+        self.cancel.cancel();
     }
 
     pub fn is_finished(&self) -> bool {
