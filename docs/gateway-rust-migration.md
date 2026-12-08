@@ -2589,6 +2589,13 @@ checks delivery to the owner and isolation from a second account. It also checks
 that a stop acknowledgement for an old provider session cannot clear a replacement
 binding. This covers stops for persisted remote sessions with an execution node.
 
+After restart, both gateways use the saved recovery session when the active
+provider handle has been cleared. The Rust stop route uses the original node
+and checks the node credential and agent grant before dispatch. If the node
+is offline or reports that it no longer tracks the stale session, the route
+can clear recovery. The same composed test restarts the binary and checks the
+offline path, grant denial, and a recovery record replaced during the request.
+
 ## Paired-node credential limitation
 
 The Rust composition mounts the node credential issuance and revocation HTTP

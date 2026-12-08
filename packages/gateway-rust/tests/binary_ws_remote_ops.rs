@@ -5,6 +5,7 @@
 //! - Paired-node `provider.op-request`, `provider.op-response`, `provider.event`
 
 use futures_util::{SinkExt, StreamExt};
+use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -33,14 +34,30 @@ impl Gateway {
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         let db_path = directory.join("gateway.sqlite");
+        let (child, base) = Self::spawn(&directory, &db_path);
+        Self {
+            child,
+            directory,
+            db_path,
+            base,
+        }
+    }
+
+    fn restart(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+        (self.child, self.base) = Self::spawn(&self.directory, &self.db_path);
+    }
+
+    fn spawn(directory: &std::path::Path, db_path: &std::path::Path) -> (Child, String) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
             .env_clear()
-            .env("HOME", &directory)
+            .env("HOME", directory)
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("JAIT_RUST_APPLICATION", "1")
             .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", &directory)
-            .env("JAIT_RUST_DB", &db_path)
+            .env("JAIT_RUST_PROJECT_ROOT", directory)
+            .env("JAIT_RUST_DB", db_path)
             .env("JWT_SECRET", "binary-ws-remote-ops-secret")
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -67,12 +84,7 @@ impl Gateway {
             }
         };
         assert!(address.starts_with("127.0.0.1:"));
-        Self {
-            child,
-            directory,
-            db_path,
-            base: format!("http://{address}"),
-        }
+        (child, format!("http://{address}"))
     }
 }
 
@@ -264,9 +276,47 @@ async fn ws_browser_snapshot_ui_command_and_architecture_render_result_through_t
     assert_eq!(follow_up["type"], "browser.updated");
 }
 
+async fn connect_registered_node(base: &str, node_cred: &str) -> WsStream {
+    let mut paired_ws = ws_connect(base, Some(node_cred)).await;
+    assert_eq!(
+        ws_recv_json(&mut paired_ws).await["payload"]["authenticated"],
+        true
+    );
+    ws_send(
+        &mut paired_ws,
+        json!({
+            "type": "node.hello",
+            "payload": {
+                "id": "remote-node-1",
+                "name": "Remote Node 1",
+                "platform": "linux",
+                "role": "remote",
+                "capabilities": { "surfaces": ["terminal", "filesystem"], "providers": ["claude"] }
+            }
+        }),
+    )
+    .await;
+    ws_send(
+        &mut paired_ws,
+        json!({
+            "type": "fs.register-node",
+            "payload": {
+                "id": "remote-node-1",
+                "name": "Remote Node 1",
+                "platform": "linux",
+                "providers": ["claude"],
+                "confirmRegistration": true
+            }
+        }),
+    )
+    .await;
+    let _ = ws_wait_type(&mut paired_ws, "node.registration").await;
+    paired_ws
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary() {
-    let gw = Gateway::start();
+    let mut gw = Gateway::start();
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
         .build()
@@ -301,40 +351,7 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
     drop(issuer);
 
     // Connect paired node with its node credential and register it live.
-    let mut paired_ws = ws_connect(&gw.base, Some(&node_cred)).await;
-    assert_eq!(
-        ws_recv_json(&mut paired_ws).await["payload"]["authenticated"],
-        true
-    );
-    ws_send(
-        &mut paired_ws,
-        json!({
-            "type": "node.hello",
-            "payload": {
-                "id": "remote-node-1",
-                "name": "Remote Node 1",
-                "platform": "linux",
-                "role": "remote",
-                "capabilities": { "surfaces": ["terminal", "filesystem"], "providers": ["claude"] }
-            }
-        }),
-    )
-    .await;
-    ws_send(
-        &mut paired_ws,
-        json!({
-            "type": "fs.register-node",
-            "payload": {
-                "id": "remote-node-1",
-                "name": "Remote Node 1",
-                "platform": "linux",
-                "providers": ["claude"],
-                "confirmRegistration": true
-            }
-        }),
-    )
-    .await;
-    let _ = ws_wait_type(&mut paired_ws, "node.registration").await;
+    let mut paired_ws = connect_registered_node(&gw.base, &node_cred).await;
 
     {
         let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
@@ -637,8 +654,9 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         .unwrap();
     assert_eq!(foreign_stop.status().as_u16(), 404);
 
+    let db_path = gw.db_path.clone();
     let binding = || {
-        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
         conn.query_row(
             "SELECT status, provider_session_id FROM agent_threads WHERE id = ?1",
             [thread_id],
@@ -712,4 +730,115 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
             "private remote node frame leaked to foreign client: {frame}"
         );
     }
+
+    // A real process restart moves each running provider handle into thread recovery.
+    let offline_thread = "legacy-remote-thread";
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        conn.execute(
+            "UPDATE agent_threads SET provider_session_id = 'before-restart', status = 'running'
+             WHERE id IN (?1, ?2)",
+            [thread_id, offline_thread],
+        )
+        .unwrap();
+    }
+    drop(paired_ws);
+    drop(owner_ws);
+    drop(foreign_ws);
+    gw.restart();
+    let recovery_session = |id: &str| {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        conn.query_row(
+            "SELECT stale_provider_session_id FROM thread_recovery WHERE thread_id = ?1",
+            [id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .unwrap()
+    };
+    assert_eq!(binding(), ("interrupted".into(), None));
+    assert_eq!(
+        recovery_session(thread_id).as_deref(),
+        Some("before-restart")
+    );
+    assert_eq!(
+        recovery_session(offline_thread).as_deref(),
+        Some("before-restart")
+    );
+    let offline_stop = http
+        .post(format!("{}/api/threads/{offline_thread}/stop", gw.base))
+        .bearer_auth(&owner_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(offline_stop.status(), 200);
+    assert_eq!(recovery_session(offline_thread), None);
+
+    let mut paired_ws = connect_registered_node(&gw.base, &node_cred).await;
+    let mut owner_ws = ws_connect(&gw.base, Some(&owner_token)).await;
+    assert_eq!(
+        ws_recv_json(&mut owner_ws).await["payload"]["authenticated"],
+        true
+    );
+    let stop_url = format!("{}/api/threads/{thread_id}/stop", gw.base);
+    for agent in [false, true] {
+        ws_send(
+            &mut owner_ws,
+            json!({
+                "type": "nodes.update-permissions",
+                "payload": {"nodeId": "remote-node-1", "grants": {"agent": agent}},
+            }),
+        )
+        .await;
+        let _ = ws_wait_type(&mut owner_ws, "nodes.permissions").await;
+        if !agent {
+            let response = http
+                .post(&stop_url)
+                .bearer_auth(&owner_token)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 502);
+            let body: Value = response.json().await.unwrap();
+            assert_eq!(body["error"], "STOP_FAILED");
+            assert_eq!(
+                body["details"],
+                "permission_denied: node remote-node-1 not granted agent"
+            );
+            assert_eq!(
+                recovery_session(thread_id).as_deref(),
+                Some("before-restart")
+            );
+        }
+    }
+    for (session, replacement, expected) in [
+        ("before-restart", Some("new-recovery-session"), 409),
+        ("new-recovery-session", None, 200),
+    ] {
+        let stop = tokio::spawn(http.post(&stop_url).bearer_auth(&owner_token).send());
+        let frame = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+        let payload = &frame["payload"];
+        assert_eq!(payload["op"], "stop-session");
+        assert_eq!(payload["sessionId"], session);
+        assert_eq!(recovery_session(thread_id).as_deref(), Some(session));
+        if let Some(replacement) = replacement {
+            let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+            conn.execute(
+                "UPDATE thread_recovery SET stale_provider_session_id = ?1 WHERE thread_id = ?2",
+                [replacement, thread_id],
+            )
+            .unwrap();
+        }
+        ws_send(
+            &mut paired_ws,
+            json!({
+                "type": "provider.op-response",
+                "payload": {"requestId": payload["requestId"], "result": {"stopped": false}},
+            }),
+        )
+        .await;
+        assert_eq!(stop.await.unwrap().unwrap().status(), expected);
+        assert_eq!(recovery_session(thread_id).as_deref(), replacement);
+    }
+    assert_eq!(binding(), ("interrupted".into(), None));
 }

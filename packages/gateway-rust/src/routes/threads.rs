@@ -1396,34 +1396,60 @@ async fn stop_thread(
     State(state): State<ThreadRoutes>,
     request: Request,
 ) -> Response {
-    let thread = match owned_thread(&state, id.clone(), request.headers()).await {
-        Ok(thread) => thread,
-        Err(response) => return response,
+    let user = match auth::require_user(&state.auth, request.headers()).await {
+        Ok(user) => user,
+        Err(response) => return *response,
     };
-    let owner = thread["userId"].as_str().unwrap_or_default().to_owned();
+    let owner = user.id;
+    let lookup = id.clone();
+    let owner_lookup = owner.clone();
+    let (thread, recovery) = match run(&state, move |conn| {
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Deferred)?;
+        let Some(thread) = select_owned_thread(&tx, &lookup, &owner_lookup)? else {
+            return Ok(None);
+        };
+        Ok(Some((thread, get_recovery(&tx, &lookup)?)))
+    })
+    .await
+    {
+        Ok(Some(snapshot)) => snapshot,
+        Ok(None) => return error_response(404, "Thread not found"),
+        Err(response) => return *response,
+    };
     let chat_session = thread["sessionId"].as_str().map(str::to_owned);
     let provider_session = thread["providerSessionId"]
         .as_str()
         .filter(|id| !id.is_empty());
-    if let Some(session) = provider_session {
-        let node = thread["executionNodeId"]
-            .as_str()
-            .filter(|node| *node != "gateway" && !node.is_empty());
-        let hub = state
-            .ws_hub
-            .as_ref()
-            .and_then(|slot| slot.lock().ok()?.clone());
-        let (Some(hub), Some(node)) = (hub, node) else {
+    let stale_session = recovery
+        .as_ref()
+        .and_then(|entry| entry.stale_provider_session_id.as_deref())
+        .filter(|id| !id.is_empty());
+    let node = thread["executionNodeId"]
+        .as_str()
+        .filter(|node| *node != "gateway" && !node.is_empty());
+    let hub = state
+        .ws_hub
+        .as_ref()
+        .and_then(|slot| slot.lock().ok()?.clone());
+    let target = match (provider_session, stale_session, hub, node) {
+        (Some(session), _, Some(hub), Some(node)) => Some((session, hub, node)),
+        (Some(_), _, _, _) => {
             return json_response(
                 409,
                 json!({"error":"STOP_FAILED","details":"Provider session control is unavailable in this gateway"}),
             );
-        };
+        }
+        (None, Some(session), Some(hub), Some(node)) if hub.has_connected_paired_node(node) => {
+            Some((session, hub, node))
+        }
+        _ => None,
+    };
+    if let Some((session, hub, node)) = target {
         let result = hub
             .request_provider_op(&owner, node, "stop-session", json!({"sessionId": session}))
             .await;
         let failure = match result {
-            Ok(value) if value["stopped"] == false => Some(format!(
+            Ok(value) if provider_session.is_some() && value["stopped"] == false => Some(format!(
                 "Remote session {session} is no longer tracked on device {node}"
             )),
             Ok(_) => None,
@@ -1440,7 +1466,7 @@ async fn stop_thread(
             return json_response(502, json!({"error":"STOP_FAILED","details":details}));
         }
     }
-    // Fence the commit against a replacement provider session while the node was answering.
+    // Fence the commit against session and recovery changes while the node was answering.
     // The local turn observes interrupted status before its cancellation is signalled.
     let lookup = id.clone();
     let owner_lookup = owner.clone();
@@ -1452,6 +1478,7 @@ async fn stop_thread(
         if ["sessionId", "providerSessionId", "executionNodeId"]
             .iter()
             .any(|&field| current[field] != thread[field])
+            || get_recovery(&tx, &lookup)? != recovery
         {
             return Ok(None);
         }

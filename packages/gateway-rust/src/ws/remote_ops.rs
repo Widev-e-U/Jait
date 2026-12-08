@@ -92,6 +92,24 @@ pub(crate) fn capability_for_tool(tool: &str) -> NodeCapability {
 }
 
 impl WsHub {
+    /// Presence alone never authorizes a request. Dispatch checks ownership and the agent grant.
+    pub(crate) fn has_connected_paired_node(&self, node: &str) -> bool {
+        let inner = self.inner.lock().expect("hub state");
+        !inner.stopped
+            && inner.clients.iter().any(|(client_id, client)| {
+                Self::credential_current(client)
+                    && client
+                        .node
+                        .as_ref()
+                        .is_some_and(|(_, identity)| identity.node_id == node)
+                    && self
+                        .config
+                        .nodes
+                        .as_ref()
+                        .is_some_and(|nodes| nodes.is_registered_socket(node, client_id))
+            })
+    }
+
     async fn capability_target(
         &self,
         user: &str,
