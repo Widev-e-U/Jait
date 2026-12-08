@@ -608,11 +608,14 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
 
   const persistSelection = useCallback((projectId: string | null, sessionId?: string | null) => {
     const url = new URL(window.location.href)
-    if (url.searchParams.get('draft') === '1') {
+    // Reload gives a routed selection priority over the cache and server.
+    // Keep an existing chat or draft link in sync with the new selection.
+    if (url.searchParams.has('sessionId') || url.searchParams.get('draft') === '1') {
       url.searchParams.delete('draft')
-      url.searchParams.delete('projectId')
       if (sessionId) url.searchParams.set('sessionId', sessionId)
+      else url.searchParams.delete('sessionId')
       if (sessionId && projectId) url.searchParams.set('projectId', projectId)
+      else url.searchParams.delete('projectId')
       window.history.replaceState(window.history.state, '', url)
     }
     initialRouteSelectionRef.current = null

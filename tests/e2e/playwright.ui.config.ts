@@ -63,6 +63,7 @@ export default defineConfig({
     'threads-sidebar.spec.ts',
     'meeting-recording.spec.ts',
     'session-selector-show-more.spec.ts',
+    'project-selection-refresh.spec.ts',
     'message-attachment-regressions.spec.ts',
     'message-send-status.spec.ts',
     'system-notice-alignment.spec.ts',
