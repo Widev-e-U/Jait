@@ -159,16 +159,25 @@ The Unix socket relay shares the local launch URL policy and forwards to one
 numeric loopback socket selected by the gateway. It checks the current preview
 authority before creating the socket, before and after each upstream connection,
 and periodically while streams are open. Revocation or relay shutdown closes
-the listener and its streams. An isolated Docker fixture used a read-only mount
-of the single socket to exchange bytes with a synthetic origin from another
-nonroot UID with only container loopback available. The relay transports bytes.
-Managed browser composition still needs to enforce HTTP authority and keep
-browser control endpoints outside the preview page's network namespace before
-navigation can use it. The preview host exposes the probe's connected peer only
-when it matches the exact launch address list and the requested generation is
-still ready with an active process and unexpired grant. A missing or unapproved
-peer yields no relay destination. The existing HTTP snapshot path uses its
-original endpoint lookup.
+the listener and its streams.
+
+The relay requires HTTP/1.1 origin-form requests and a single `Host` matching the
+approved origin. It parses and re-encodes requests, removes hop-by-hop headers,
+and closes ordinary connections after one request. It forwards WebSocket traffic
+for HMR only after validating both sides of the upgrade. Regression fixtures
+cover body and query preservation, network-free rejection of mismatched or
+ambiguous authority, a failed upgrade, and revocation of a live HMR tunnel.
+TypeScript managed navigation also admits private-network destinations. The
+isolated relay currently admits a single HTTP loopback origin. Managed
+navigation still requires separate browser control endpoints, a generation-bound
+lease and a verified HTTPS transport. The existing HTTP snapshot path keeps its
+original endpoint lookup and TLS verification. The preview host exposes the
+probe's connected peer only when it matches the exact launch address list and
+the requested generation is still ready with an active process and unexpired
+grant. A missing or unapproved peer yields no relay destination.
+[HTTP authority policy](../packages/gateway-rust/src/runtime/preview_origin_http.rs) ·
+[TypeScript managed navigation](../packages/gateway/src/services/preview.ts) ·
+[Jait web HMR configuration](../apps/web/vite.config.ts) ·
 [Readiness peer](../packages/gateway-rust/src/services/preview_process.rs) ·
 [Generation checks](../packages/gateway-rust/src/services/preview_host.rs) ·
 [Local origin relay and tests](../packages/gateway-rust/src/runtime/preview_origin_relay.rs) ·

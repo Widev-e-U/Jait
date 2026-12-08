@@ -1,4 +1,7 @@
 //! Unix socket transport for a single admitted local preview origin.
+#[path = "preview_origin_http.rs"]
+mod http;
+
 use crate::security::sandbox_manager::PreviewBrowserAuthority;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use std::{
@@ -10,7 +13,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    net::{TcpStream, UnixListener, UnixStream},
+    net::{TcpStream, UnixListener},
     task::JoinHandle,
     time::{sleep, timeout},
 };
@@ -55,8 +58,8 @@ impl Drop for RelaySocket {
 
 /// The caller binds the relay and its authority to the same admitted preview
 /// generation. Only its origin socket may be mounted into the browser lease.
-/// The relay transports bytes; the browser mount owns origin and control-plane
-/// isolation, including which processes can use the socket.
+/// The browser mount must keep control endpoints separate and restrict which
+/// processes can use the socket.
 pub struct PreviewOriginRelay {
     socket_path: PathBuf,
     task: JoinHandle<()>,
@@ -79,6 +82,7 @@ impl PreviewOriginRelay {
                 "Preview relay requires the selected loopback origin",
             ));
         }
+        let origin = http::Origin::new(url, destination)?;
         if !is_authorized(authority.as_ref()).await {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -101,7 +105,7 @@ impl PreviewOriginRelay {
         let socket_path = socket.path.clone();
         let task = tokio::spawn(async move {
             let _socket = socket;
-            serve(listener, destination, authority.as_ref()).await;
+            serve(listener, &origin, authority.as_ref()).await;
         });
         Ok(Self { socket_path, task })
     }
@@ -140,7 +144,7 @@ async fn wait_for_revocation(authority: &dyn PreviewBrowserAuthority) {
 
 async fn serve(
     listener: UnixListener,
-    destination: SocketAddr,
+    origin: &http::Origin,
     authority: &dyn PreviewBrowserAuthority,
 ) {
     let mut connections = FuturesUnordered::new();
@@ -153,27 +157,24 @@ async fn serve(
             _ = connections.next(), if !connections.is_empty() => {},
             accepted = listener.accept(), if connections.len() < CONNECTION_LIMIT => {
                 let Ok((stream, _)) = accepted else { break };
-                connections.push(relay_stream(stream, destination, authority));
+                connections.push(origin.serve(stream, authority));
             }
         }
     }
 }
 
-async fn relay_stream(
-    mut stream: UnixStream,
+async fn connect_origin(
     destination: SocketAddr,
     authority: &dyn PreviewBrowserAuthority,
-) {
+) -> Option<TcpStream> {
     if !is_authorized(authority).await {
-        return;
+        return None;
     }
-    let Ok(Ok(mut origin)) = timeout(CONNECT_DEADLINE, TcpStream::connect(destination)).await
-    else {
-        return;
-    };
-    if is_authorized(authority).await {
-        let _ = tokio::io::copy_bidirectional(&mut stream, &mut origin).await;
-    }
+    let origin = timeout(CONNECT_DEADLINE, TcpStream::connect(destination))
+        .await
+        .ok()?
+        .ok()?;
+    is_authorized(authority).await.then_some(origin)
 }
 
 #[cfg(test)]
@@ -184,7 +185,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
-        net::TcpListener,
+        net::{TcpListener, UnixStream},
     };
 
     struct Authority(AtomicBool);
@@ -247,34 +248,175 @@ mod tests {
             .unwrap();
         let path = relay.socket_path().to_path_buf();
         let mut browser = UnixStream::connect(&path).await.unwrap();
+        let request = format!(
+            "POST /app?q=1 HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 7\r\nConnection: x-local-only\r\nX-Local-Only: remove\r\n\r\npreviewGET /next HTTP/1.1\r\nHost: {addr}\r\n\r\n"
+        );
+        browser.write_all(request.as_bytes()).await.unwrap();
         let (mut preview, _) = timeout(CONNECT_DEADLINE, origin.accept())
             .await
             .unwrap()
             .unwrap();
-        browser.write_all(b"preview").await.unwrap();
-        let mut request = [0; 7];
-        timeout(CONNECT_DEADLINE, preview.read_exact(&mut request))
+        let request = read_head(&mut preview).await.to_ascii_lowercase();
+        assert!(
+            request.starts_with("post /app?q=1 http/1.1\r\n"),
+            "{request:?}"
+        );
+        assert!(
+            request.contains(&format!("\r\nhost: {addr}\r\n")),
+            "{request:?}"
+        );
+        assert!(!request.contains("x-local-only"));
+        let mut payload = [0; 7];
+        timeout(CONNECT_DEADLINE, preview.read_exact(&mut payload))
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(&request, b"preview");
+        assert_eq!(&payload, b"preview");
         assert!(
             timeout(Duration::from_millis(25), other.accept())
                 .await
                 .is_err()
         );
-        preview.write_all(b"ready").await.unwrap();
-        let mut response = [0; 5];
-        timeout(CONNECT_DEADLINE, browser.read_exact(&mut response))
+        preview.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: x-upstream-only\r\nX-Upstream-Only: remove\r\n\r\nready").await.unwrap();
+        let mut response = Vec::new();
+        timeout(CONNECT_DEADLINE, browser.read_to_end(&mut response))
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(&response, b"ready");
+        let response = String::from_utf8(response).unwrap().to_ascii_lowercase();
+        assert!(response.starts_with("http/1.1 200 ok\r\n"), "{response:?}");
+        assert!(response.ends_with("\r\n\r\nready"), "{response:?}");
+        assert!(!response.contains("x-upstream-only"));
+        assert!(
+            timeout(Duration::from_millis(25), origin.accept())
+                .await
+                .is_err()
+        );
         relay.stop().await;
         assert!(!path.parent().unwrap().exists());
         assert!(UnixStream::connect(&path).await.is_err());
-        assert_eq!(browser.read(&mut response).await.unwrap(), 0);
-        assert_eq!(preview.read(&mut request).await.unwrap(), 0);
+        assert_eq!(preview.read(&mut payload).await.unwrap(), 0);
+    }
+
+    async fn read_head(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> String {
+        timeout(CONNECT_DEADLINE, async {
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                assert!(head.len() < 8192);
+                head.push(stream.read_u8().await.unwrap());
+            }
+            String::from_utf8(head).unwrap()
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn invalid_http_authority_and_upgrades_do_not_dial_the_origin() {
+        let (origin, addr, url) = fixture().await;
+        let authority = Arc::new(Authority(AtomicBool::new(true)));
+        let relay = PreviewOriginRelay::start(
+            &std::env::temp_dir(),
+            &url,
+            addr.port(),
+            addr,
+            authority.clone(),
+        )
+        .await
+        .unwrap();
+        for (request_line, headers) in [
+            ("GET / HTTP/1.1".to_owned(), "".to_owned()),
+            (
+                "GET / HTTP/1.1".to_owned(),
+                "Host: localhost:1\r\n".to_owned(),
+            ),
+            (
+                "GET / HTTP/1.1".to_owned(),
+                format!("Host: {addr}\r\nHost: {addr}\r\n"),
+            ),
+            (
+                format!("GET http://{addr}/ HTTP/1.1"),
+                format!("Host: {addr}\r\n"),
+            ),
+            (
+                format!("CONNECT {addr} HTTP/1.1"),
+                format!("Host: {addr}\r\n"),
+            ),
+            ("TRACE / HTTP/1.1".to_owned(), format!("Host: {addr}\r\n")),
+            (
+                "GET //localhost/ HTTP/1.1".to_owned(),
+                format!("Host: {addr}\r\n"),
+            ),
+            (
+                "GET / HTTP/1.1".to_owned(),
+                format!("Host: {addr}\r\nConnection: upgrade\r\nUpgrade: other\r\n"),
+            ),
+            (
+                "GET / HTTP/1.1".to_owned(),
+                format!("Host: {addr}\r\nUpgrade: websocket\r\n"),
+            ),
+        ] {
+            let mut browser = UnixStream::connect(relay.socket_path()).await.unwrap();
+            browser
+                .write_all(format!("{request_line}\r\n{headers}\r\n").as_bytes())
+                .await
+                .unwrap();
+            assert!(
+                read_head(&mut browser).await.starts_with("HTTP/1.1 400 "),
+                "{request_line}"
+            );
+        }
+        assert!(
+            timeout(Duration::from_millis(25), origin.accept())
+                .await
+                .is_err()
+        );
+        let https = Url::parse(&format!("https://{addr}/")).unwrap();
+        let result =
+            PreviewOriginRelay::start(&std::env::temp_dir(), &https, addr.port(), addr, authority)
+                .await;
+        assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::Unsupported));
+        relay.stop().await;
+    }
+
+    fn websocket_request(addr: SocketAddr) -> String {
+        format!(
+            "GET /hmr HTTP/1.1\r\nHost: {addr}\r\nConnection: Keep-Alive, Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: vite-hmr\r\n\r\n"
+        )
+    }
+
+    #[tokio::test]
+    async fn relay_never_switches_protocols_for_an_unexpected_or_invalid_response() {
+        let (origin, addr, url) = fixture().await;
+        let authority = Arc::new(Authority(AtomicBool::new(true)));
+        let relay =
+            PreviewOriginRelay::start(&std::env::temp_dir(), &url, addr.port(), addr, authority)
+                .await
+                .unwrap();
+        let ordinary = format!("GET / HTTP/1.1\r\nHost: {addr}\r\n\r\n");
+        for (request, accept) in [
+            (ordinary, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="),
+            (websocket_request(addr), "wrong-key"),
+        ] {
+            let mut browser = UnixStream::connect(relay.socket_path()).await.unwrap();
+            browser.write_all(request.as_bytes()).await.unwrap();
+            let (mut preview, _) = timeout(CONNECT_DEADLINE, origin.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            read_head(&mut preview).await;
+            preview.write_all(format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n").as_bytes()).await.unwrap();
+            let response = read_head(&mut browser).await;
+            assert!(response.starts_with("HTTP/1.1 502 "), "{response:?}");
+            assert_eq!(
+                timeout(CONNECT_DEADLINE, preview.read(&mut [0]))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                0
+            );
+        }
+        relay.stop().await;
     }
 
     #[tokio::test]
@@ -292,15 +434,45 @@ mod tests {
         .unwrap();
         let path = relay.socket_path().to_path_buf();
         let mut browser = UnixStream::connect(&path).await.unwrap();
+        let request = websocket_request(addr);
+        browser.write_all(request.as_bytes()).await.unwrap();
         let (mut preview, _) = timeout(CONNECT_DEADLINE, origin.accept())
             .await
             .unwrap()
             .unwrap();
-        browser.write_all(b"a").await.unwrap();
-        timeout(CONNECT_DEADLINE, preview.read_u8())
+        let request = read_head(&mut preview).await.to_ascii_lowercase();
+        assert!(request.starts_with("get /hmr http/1.1\r\n"), "{request:?}");
+        assert!(
+            request.contains("\r\nupgrade: websocket\r\n"),
+            "{request:?}"
+        );
+        assert!(
+            request.contains("\r\nsec-websocket-protocol: vite-hmr\r\n"),
+            "{request:?}"
+        );
+        preview.write_all(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: vite-hmr\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n").await.unwrap();
+        let response = read_head(&mut browser).await.to_ascii_lowercase();
+        assert!(response.starts_with("http/1.1 101 "), "{response:?}");
+        assert!(
+            response.contains("\r\nconnection: upgrade\r\n"),
+            "{response:?}"
+        );
+        // WebSocket ping and pong frames on the admitted HMR transport.
+        let ping = [0x89, 0x80, 1, 2, 3, 4];
+        browser.write_all(&ping).await.unwrap();
+        let mut read_ping = [0; 6];
+        timeout(CONNECT_DEADLINE, preview.read_exact(&mut read_ping))
             .await
             .unwrap()
             .unwrap();
+        assert_eq!(read_ping, ping);
+        preview.write_all(&[0x8a, 0]).await.unwrap();
+        let mut pong = [0; 2];
+        timeout(CONNECT_DEADLINE, browser.read_exact(&mut pong))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(pong, [0x8a, 0]);
         authority.0.store(false, Ordering::Release);
         let mut byte = [0];
         if let Ok(mut late) = UnixStream::connect(&path).await {
