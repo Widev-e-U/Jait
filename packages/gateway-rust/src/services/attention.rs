@@ -161,6 +161,12 @@ pub trait AttentionSink: Send + Sync {
 /// Synchronous methods preserve exception ordering. Implementations enforce the
 /// same user/session authorization and surface scoping as the WS control plane.
 pub trait AttentionTransport {
+    fn track_notification(&self, _user_id: &str, _key: &str) -> Result<bool, String> {
+        Ok(true)
+    }
+    fn read_notification(&self, _user_id: &str, _key: &str) -> Result<(), String> {
+        Ok(())
+    }
     fn live_surfaces(&self, user_id: Option<&str>) -> Result<Vec<String>, String>;
     fn broadcast_by_surface(
         &self,
@@ -245,6 +251,11 @@ impl AttentionService {
         } else {
             self.open.push(item.clone());
         }
+        if let Some(user) = item.user_id.as_deref().filter(|user| !user.is_empty())
+            && !self.transport.track_notification(user, &item.key)?
+        {
+            return Ok(item);
+        }
         let live_surfaces = self.transport.live_surfaces(item.user_id.as_deref())?;
         self.transport.broadcast_by_surface(item.user_id.as_deref(), &|surface| {
             let mut payload = serde_json::to_value(&item).expect("typed attention item");
@@ -266,6 +277,9 @@ impl AttentionService {
             return Ok(None);
         };
         let item = self.open.remove(index);
+        if let Some(user) = item.user_id.as_deref().filter(|user| !user.is_empty()) {
+            self.transport.read_notification(user, &key)?;
+        }
         let event = AttentionCleared {
             key,
             kind,

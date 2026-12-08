@@ -4,6 +4,7 @@ use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 
 const KEY: &str = "notification.delivery";
+const MAX_ENTRIES: usize = 256;
 const TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 fn list(store: &SessionStateService<'_>, scope: &str) -> rusqlite::Result<Vec<Value>> {
@@ -29,6 +30,30 @@ pub(crate) fn visible(db: &Connection, user: &str) -> rusqlite::Result<Vec<Value
     Ok(deliveries)
 }
 
+/// Track a delivery owned by another producer. A read receipt suppresses re-raising.
+pub(crate) fn track(db: &Connection, user: &str, id: &str) -> rusqlite::Result<bool> {
+    let store = SessionStateService::new(db);
+    let scope = format!("notifications:{user}");
+    let mut deliveries = list(&store, &scope)?;
+    if let Some(entry) = deliveries
+        .iter()
+        .find(|entry| entry["id"].as_str() == Some(id))
+    {
+        return Ok(entry["external"].as_bool() == Some(true) || entry["notification"].is_object());
+    }
+    deliveries.insert(
+        0,
+        json!({
+            "id": id,
+            "createdAt": chrono::Utc::now().timestamp_millis(),
+            "external": true,
+        }),
+    );
+    deliveries.truncate(MAX_ENTRIES);
+    save(&store, &scope, deliveries)?;
+    Ok(true)
+}
+
 pub(crate) fn read(db: &Connection, user: &str, id: &str) -> rusqlite::Result<bool> {
     let store = SessionStateService::new(db);
     let scope = format!("notifications:{user}");
@@ -49,11 +74,19 @@ pub(crate) fn read(db: &Connection, user: &str, id: &str) -> rusqlite::Result<bo
     if !(unread || external) {
         return Ok(false);
     }
-    store.set(
-        &scope,
-        &Map::from_iter([(KEY.into(), Value::Array(deliveries))]),
-    )?;
+    save(&store, &scope, deliveries)?;
     Ok(true)
+}
+
+fn save(
+    store: &SessionStateService<'_>,
+    scope: &str,
+    deliveries: Vec<Value>,
+) -> rusqlite::Result<()> {
+    store.set(
+        scope,
+        &Map::from_iter([(KEY.into(), Value::Array(deliveries))]),
+    )
 }
 
 pub(crate) fn receipt(id: &str) -> Value {

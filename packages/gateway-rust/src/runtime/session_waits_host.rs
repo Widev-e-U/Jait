@@ -123,14 +123,16 @@ fn question_attention(request: &crate::services::input_requests::InputRequest) -
     }
 }
 
-/// Delivers attention events through the composed socket hub once it is mounted.
-pub(crate) struct HubAttention(
-    pub(crate) std::sync::Weak<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>,
-);
+/// Persists attention receipts and delivers events once the composed hub is mounted.
+pub(crate) struct HubAttention {
+    pub(crate) hub: std::sync::Weak<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>,
+    pub(crate) database: crate::db::worker::DatabaseWorker,
+    pub(crate) runtime: tokio::runtime::Handle,
+}
 
 impl HubAttention {
     fn hub(&self) -> Option<Arc<crate::ws::WsHub>> {
-        self.0.upgrade()?.lock().ok()?.clone()
+        self.hub.upgrade()?.lock().ok()?.clone()
     }
 
     fn send(&self, user_id: Option<&str>, event: Value) {
@@ -142,6 +144,39 @@ impl HubAttention {
 }
 
 impl AttentionTransport for HubAttention {
+    fn track_notification(&self, user: &str, key: &str) -> Result<bool, String> {
+        let (user, key) = (user.to_owned(), key.to_owned());
+        self.runtime
+            .block_on(self.database.run(move |db| {
+                Ok(crate::services::notification_delivery::track(
+                    db, &user, &key,
+                )?)
+            }))
+            .map_err(|error| error.to_string())
+    }
+
+    fn read_notification(&self, user: &str, key: &str) -> Result<(), String> {
+        let (owner, id) = (user.to_owned(), key.to_owned());
+        let changed = self
+            .runtime
+            .block_on(self.database.run(move |db| {
+                Ok(crate::services::notification_delivery::read(
+                    db, &owner, &id,
+                )?)
+            }))
+            .map_err(|error| error.to_string())?;
+        if changed && let Some(hub) = self.hub() {
+            // The read callback can spawn a mobile push task from this registry thread.
+            let _runtime = self.runtime.enter();
+            hub.publish_notification_cleared(
+                user,
+                "",
+                crate::services::notification_delivery::receipt(key),
+            );
+        }
+        Ok(())
+    }
+
     fn live_surfaces(&self, user_id: Option<&str>) -> Result<Vec<String>, String> {
         Ok(self
             .hub()

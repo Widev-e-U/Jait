@@ -1032,9 +1032,11 @@ impl Application {
                     }
                 })
             },
-            Some(Box::new(super::session_waits_host::HubAttention(
-                Arc::downgrade(&ws_hub),
-            ))),
+            Some(Box::new(super::session_waits_host::HubAttention {
+                hub: Arc::downgrade(&ws_hub),
+                database: auth.worker(),
+                runtime: tokio::runtime::Handle::current(),
+            })),
         );
         let session_waits = match session_waits {
             Ok(waits) => waits,
@@ -3424,14 +3426,16 @@ mod ownership_tests {
             serde_json::from_slice(&frame.payload).unwrap()
         }
         // The consent queue publishes independently of the attention and wait bridge.
-        async fn next_transition(
+        async fn next_transition<const N: usize>(
             stream: &mut tokio::net::TcpStream,
-            consent_type: &str,
-            attention_type: &str,
-        ) -> [serde_json::Value; 3] {
-            let expected = [consent_type, attention_type, "session-wait.updated"];
-            let mut frames = [next(stream).await, next(stream).await, next(stream).await];
+            expected: [&str; N],
+        ) -> [serde_json::Value; N] {
+            let mut frames = Vec::with_capacity(N);
+            for _ in 0..N {
+                frames.push(next(stream).await);
+            }
             frames.sort_by_key(|frame| expected.iter().position(|kind| frame["type"] == *kind));
+            let frames: [serde_json::Value; N] = frames.try_into().unwrap();
             assert_eq!(
                 frames.each_ref().map(|frame| frame["type"].as_str()),
                 expected.map(Some)
@@ -3551,8 +3555,15 @@ mod ownership_tests {
                 timeout_ms: None,
             })
             .unwrap();
-        let [required, raised, wait] =
-            next_transition(&mut stream, "consent.required", "attention.raised").await;
+        let [required, raised, wait] = next_transition(
+            &mut stream,
+            [
+                "consent.required",
+                "attention.raised",
+                "session-wait.updated",
+            ],
+        )
+        .await;
         let request_id = required["payload"]["id"].as_str().unwrap().to_owned();
         assert_eq!(required["payload"]["toolName"], "terminal.run");
         assert_eq!(raised["payload"]["requestId"], request_id);
@@ -3579,8 +3590,18 @@ mod ownership_tests {
         );
 
         assert!(consent.approve(&request_id, None, None).unwrap());
-        let [_, cleared, wait] =
-            next_transition(&mut stream, "consent.resolved", "attention.cleared").await;
+        let [_, receipt, cleared, wait] = next_transition(
+            &mut stream,
+            [
+                "consent.resolved",
+                "notification.cleared",
+                "attention.cleared",
+                "session-wait.updated",
+            ],
+        )
+        .await;
+        assert_eq!(receipt["payload"]["id"], format!("consent:{request_id}"));
+        assert_eq!(receipt["payload"]["read"], true);
         assert_eq!(cleared["payload"]["requestId"], request_id);
         assert_eq!(cleared["payload"]["reason"], "answered");
         assert_eq!(wait["sessionId"], session_id);

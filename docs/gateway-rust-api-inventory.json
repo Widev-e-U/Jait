@@ -991,7 +991,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1966
+        "line": 1968
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -9217,7 +9217,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1569
+        "line": 1571
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -9362,7 +9362,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1427
+        "line": 1429
       },
       "rustDispatchCandidate": null,
       "binaryTests": [

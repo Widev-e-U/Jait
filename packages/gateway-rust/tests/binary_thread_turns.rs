@@ -787,6 +787,12 @@ async fn attention_follows_consent_and_questions_per_client_app_through_the_bina
     assert_eq!(on_web["payload"]["native"], false);
     assert_eq!(on_desktop["payload"]["native"], true);
 
+    let snapshot_request =
+        json!({"type":"resource.subscribe","payload":{"resource":"root:/chat-notifications"}});
+    web.send(snapshot_request.clone()).await;
+    let pending = web.until("notification.snapshot", WAIT).await.unwrap();
+    assert_eq!(pending["payload"]["deliveries"], json!([]));
+
     let (status, body) = post_json(
         &client,
         base,
@@ -797,10 +803,33 @@ async fn attention_follows_consent_and_questions_per_client_app_through_the_bina
     .await;
     assert_eq!(status, 200, "{body}");
     for socket in [&mut web, &mut desktop] {
+        let receipt = socket
+            .until_where(WAIT, |event| {
+                event["type"] == "notification.cleared" || event["type"] == "attention.cleared"
+            })
+            .await
+            .unwrap();
+        assert_eq!(receipt["type"], "notification.cleared");
+        assert_eq!(
+            receipt["payload"],
+            json!({"id": key, "replaceId": key, "sessionId": "", "read": true})
+        );
         let cleared = socket.until("attention.cleared", WAIT).await.unwrap();
         assert_eq!(cleared["payload"]["key"], key);
         assert_eq!(cleared["payload"]["reason"], "answered");
     }
+    let mut reconnected = WsClient::connect(base, &owner).await;
+    reconnected.until("session.created", WAIT).await.unwrap();
+    reconnected.send(snapshot_request.clone()).await;
+    let snapshot = reconnected
+        .until("notification.snapshot", WAIT)
+        .await
+        .unwrap();
+    let deliveries = snapshot["payload"]["deliveries"].as_array().unwrap();
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0]["id"], key);
+    assert!(deliveries[0]["createdAt"].is_number());
+    assert_eq!(deliveries[0].as_object().unwrap().len(), 2);
     wait_for_status(&client, base, &owner, &thread, "completed").await;
 
     let (thread, session) = new_thread(&client, base, &owner, &gateway.directory).await;
@@ -849,6 +878,12 @@ async fn attention_follows_consent_and_questions_per_client_app_through_the_bina
         leaked.is_none(),
         "another account saw attention: {leaked:?}"
     );
+    stranger_socket.send(snapshot_request).await;
+    let snapshot = stranger_socket
+        .until("notification.snapshot", WAIT)
+        .await
+        .unwrap();
+    assert_eq!(snapshot["payload"]["deliveries"], json!([]));
     model_task.abort();
 }
 
