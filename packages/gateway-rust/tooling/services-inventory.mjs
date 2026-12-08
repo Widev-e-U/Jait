@@ -225,7 +225,7 @@ export const SERVICES = {
   browserSandboxBootCleanup: { kind: 'boot-task', hint: /cleanup_browser_sandbox/i },
   terminalReaper: { kind: 'service', hint: /reaper|idle_reap/i },
   messengerBridgeStatusProbe: { kind: 'service', hint: /check_bridge_status/ },
-  previewBrowserUrlRefresh: { kind: 'service', hint: /refresh_browser_urls/ },
+  previewBrowserUrlRefresh: { kind: 'service', hint: /\brefresh_viewer\b/ },
   browserReaper: { kind: 'service', hint: /browser.*reap|reap.*browser/i },
   browserDevtoolsGrantCleanup: { kind: 'service', hint: /devtools.*grant|grant.*expir/i },
   threadRecoverySweep: { kind: 'service', hint: /recover_interrupted|interrupted_thread/i },

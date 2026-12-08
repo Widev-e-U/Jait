@@ -589,6 +589,7 @@ const composedServices = new Map([
   ['browserDevtoolsGrantCleanup', 'runtime/application.rs'],
   ['terminalReaper', 'runtime/application.rs'],
   ['browserReaper', 'runtime/application.rs'],
+  ['previewBrowserUrlRefresh', 'runtime/preview_mount.rs'],
   ['cliSessionIdleReaper', 'runtime/application.rs'],
   ['chatLoopRecovery', 'runtime/application.rs'],
   ['teamChatRecovery', 'runtime/application.rs'],

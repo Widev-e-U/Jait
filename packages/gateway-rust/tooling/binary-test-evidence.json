@@ -6708,6 +6708,15 @@
   ],
   "services": [
     {
+      "name": "previewBrowserUrlRefresh",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "managed_preview_live_view_works_through_the_binary"
+        }
+      ]
+    },
+    {
       "name": "projectWatcher",
       "tests": [
         {

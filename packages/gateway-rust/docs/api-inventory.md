@@ -9,9 +9,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "httpTotal": 476,
   "native-tested": 476,
   "nativeRouteReferencePct": 100,
-  "nativeTested": 668,
+  "nativeTested": 669,
   "nativeTestedDenominator": 669,
-  "nativeTestedPct": 99.85,
+  "nativeTestedPct": 100,
   "wsTotal": 157,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -24,7 +24,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "clientNonLiteralRequestCalls": 97,
   "clientReviewedRequestSites": 81,
   "backgroundServices": 36,
-  "backgroundServicesMissing": 1,
+  "backgroundServicesMissing": 0,
   "httpRustStatus": {
     "native-tested": 476,
     "native-untested": 0,
@@ -36,9 +36,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 0
   },
   "serviceRustStatus": {
-    "native-tested": 35,
+    "native-tested": 36,
     "native-untested": 0,
-    "missing": 1
+    "missing": 0
   }
 }
 ```
@@ -546,7 +546,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `mcpConfiguredConnections` (service) — native-tested; Rust keyword hint present; Node: index.ts:1280 mcpManager.connectAll; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
 - `pluginBootstrap` (boot-task) — native-tested; Rust keyword hint present; Node: index.ts:1237 pluginManager.syncAndLoad; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
 - `graphifyBootstrap` (boot-task) — native-tested; Rust keyword hint present; Node: index.ts:1663 ensureGraphifyRuntime; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
-- `previewBrowserUrlRefresh` (service) — missing; Rust keyword hint absent; Node: index.ts:352 setInterval
+- `previewBrowserUrlRefresh` (service) — native-tested; Rust keyword hint present; Node: index.ts:352 setInterval; Rust: runtime/preview_mount.rs; tests: tests/binary_session_routes.rs::managed_preview_live_view_works_through_the_binary
 - `terminalReaper` (service) — native-tested; Rust keyword hint present; Node: index.ts:1699 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `browserReaper` (service) — native-tested; Rust keyword hint present; Node: index.ts:1764 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `messengerBridgeStatusProbe` (service) — native-tested; Rust keyword hint absent; Node: server.ts:311 setInterval; Rust: runtime/application.rs; tests: tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_poll_and_ws_bridge_through_the_binary

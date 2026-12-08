@@ -132,6 +132,13 @@ a partial frame after the next command starts. The five files committed in
 `113cbf4b` match the frozen source used for the passing composed preview tests
 and scoped strict Clippy (`01a2560b-04c7-7174-8d18-296648492816`).
 
+The lease also drains oversized unsolicited frames through the next CDP frame
+delimiter with bounded memory. Command responses retain their existing caps
+and validation. Three composed preview tests and scoped strict Clippy passed
+on the source committed as `2f16e25d`. The fixture sends a partial 1 MiB idle
+frame and completes it after the next command starts
+(`01a2561b-6c18-7cd7-8397-7413c753d15b`).
+
 ## Preview browser URL refresh
 
 `PreviewService.refreshBrowserUrls` samples the live browser for a ready preview
@@ -158,6 +165,12 @@ legacy HTTP snapshot and global CDP paths untouched.
 [Private browser pipe](../packages/gateway-rust/src/runtime/preview_docker.rs) ·
 [Owner subscription](../packages/gateway-rust/src/ws.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_session_routes.rs).
+
+The API inventory maps this refresh to the Rust preview mount and the composed
+managed-view test. That test confirms that unbound and foreign sockets do not
+trigger sampling, then observes the updated URL on the owner's socket. Both
+inventory freshness checks and all 94 inventory tooling tests passed on the
+mapping candidate (`01a2561d-c30e-79ff-b702-3cfca81fdc8f`).
 
 The managed browser starts with a blank app window. After verifying the running
 container's isolation, the gateway sends the current generation's admitted URL
