@@ -28,6 +28,8 @@ fn run() -> Result<bool> {
         .join(".jait/artifacts/contracts")
         .join(uuid::Uuid::new_v4().to_string());
     fs::create_dir_all(&directory)?;
+    // Source-review drivers use mkdtemp in this shared, project-local directory.
+    fs::create_dir_all(root.join(".jait/artifacts/source-review"))?;
     println!("Artifacts: {}", directory.display());
     let source_fingerprints = evidence::snapshot(&root)?;
     let started = Instant::now();
