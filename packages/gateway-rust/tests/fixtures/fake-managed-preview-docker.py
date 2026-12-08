@@ -77,8 +77,25 @@ elif command == 'start':
     report['running'] = True
     state.write_text(json.dumps(report))
     while (request := receive_cdp_message()) is not None:
-        assert request['method'] == 'Browser.getVersion'
-        response = {'id': request['id'], 'result': {'protocolVersion': '1.3'}}
+        if request['method'] == 'Browser.getVersion':
+            result = {'protocolVersion': '1.3'}
+        else:
+            assert request['method'] == 'Target.getTargets'
+            with Path.cwd().parent.joinpath('metrics-requests').open('a') as log:
+                log.write(f"{request['id']}\n")
+            sample = request['id']
+            location = f'http://127.0.0.1:{port}/'
+            url, title = {
+                2: (location, 'Fixture'),
+                3: (location, 'Same URL, new title'),
+                4: ('file:///private/fixture.html', 'Internal'),
+                5: (location + 'popup', 'Ambiguous'),
+            }.get(sample, (location + 'next#history', 'Next page'))
+            pages = [{'type': 'page', 'url': url, 'title': title}, {'type': 'worker'}]
+            if sample == 5:
+                pages.append({'type': 'page', 'url': location, 'title': 'Original'})
+            result = {'targetInfos': pages}
+        response = {'id': request['id'], 'result': result}
         sys.stdout.buffer.write(json.dumps(response).encode() + b'\x00')
         sys.stdout.buffer.flush()
 elif command == 'exec':

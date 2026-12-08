@@ -21,8 +21,14 @@ const ENTRYPOINT: &str = "/bin/bash";
 const SCRIPT: &str = include_str!("sandbox_managed_preview.sh");
 const INSPECT_ISOLATED: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"attempt":{{json (index .Config.Labels "dev.jait.preview-attempt")}},"running":{{json .State.Running}},"ports":{{json .NetworkSettings.Ports}},"config":{{json .Config}},"host":{{json .HostConfig}},"mounts":{{json .Mounts}},"networks":{{json .NetworkSettings.Networks}}}"#;
 
+pub struct PreviewPageMetrics {
+    pub url: String,
+    pub title: String,
+}
+
 pub trait PreviewPipeControl: Send {
     fn probe(&mut self) -> BoxFuture<'_, Result<()>>;
+    fn page_metrics(&mut self) -> BoxFuture<'_, Result<Option<PreviewPageMetrics>>>;
 }
 
 pub struct IsolatedPreviewBrowser {
@@ -36,6 +42,13 @@ pub struct IsolatedPreviewBrowser {
 impl IsolatedPreviewBrowser {
     pub fn rfb_access(&self) -> PreviewRfbAccess {
         self.rfb_access.clone()
+    }
+
+    pub(crate) async fn page_metrics(&mut self) -> Result<Option<PreviewPageMetrics>> {
+        self.rfb_access.authority.authorize_start().await?;
+        let metrics = self.control.page_metrics().await?;
+        self.rfb_access.authority.authorize_start().await?;
+        Ok(metrics.filter(|metrics| super::cdp::can_publish_url(&metrics.url)))
     }
 
     pub async fn stop(self) -> Result<()> {
@@ -504,6 +517,10 @@ mod tests {
                 }
                 Ok(())
             })
+        }
+
+        fn page_metrics(&mut self) -> BoxFuture<'_, Result<Option<PreviewPageMetrics>>> {
+            Box::pin(async { Ok(None) })
         }
     }
 

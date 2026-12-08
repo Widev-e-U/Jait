@@ -20,7 +20,9 @@ pub use cdp::{PreviewBrowserProbe, PreviewCdpTarget};
 #[path = "sandbox_manager_preview_isolated.rs"]
 mod isolated;
 #[cfg(unix)]
-pub use isolated::{IsolatedPreviewBrowser, PreviewPipeControl, PreviewRfbAccess};
+pub use isolated::{
+    IsolatedPreviewBrowser, PreviewPageMetrics, PreviewPipeControl, PreviewRfbAccess,
+};
 
 const ATTEMPT_LABEL: &str = "dev.jait.preview-attempt";
 const PUBLISHED_PORTS: [u16; 3] = [6080, 5900, 9223];

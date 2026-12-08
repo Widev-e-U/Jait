@@ -1149,6 +1149,84 @@ server.listen(port, "127.0.0.1", () => {
     }
     assert!(saw_preview_ready, "expected preview.session ready WS event");
 
+    if managed {
+        let subscription = Message::Text(
+            json!({"type":"subscribe", "sessionId":session_id})
+                .to_string()
+                .into(),
+        );
+        let mut request = format!("{}/ws", gateway.base.replacen("http://", "ws://", 1))
+            .into_client_request()
+            .unwrap();
+        request
+            .headers_mut()
+            .insert("Authorization", format!("Bearer {other}").parse().unwrap());
+        let (mut foreign, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        foreign.send(subscription.clone()).await.unwrap();
+        let log = gateway.directory.join("metrics-requests");
+        tokio::time::sleep(Duration::from_millis(3300)).await;
+        assert!(
+            !log.exists(),
+            "unbound and foreign sockets must not trigger browser sampling"
+        );
+
+        ws_stream.send(subscription).await.unwrap();
+        let expected = [
+            (format!("http://127.0.0.1:{free_port}/"), "Fixture"),
+            (
+                format!("http://127.0.0.1:{free_port}/next#history"),
+                "Next page",
+            ),
+        ];
+        for (url, title) in &expected {
+            let metrics = tokio::time::timeout(Duration::from_secs(14), async {
+                while let Some(message) = ws_stream.next().await {
+                    if let Message::Text(text) = message.unwrap() {
+                        let event: Value = serde_json::from_str(&text).unwrap();
+                        let session = &event["payload"]["session"];
+                        if event["type"] == "preview.session" && session["metrics"].is_object() {
+                            assert_eq!(session["updatedAt"], session["metrics"]["sampledAt"]);
+                            return session["metrics"].clone();
+                        }
+                    }
+                }
+                panic!("preview update socket closed");
+            })
+            .await
+            .expect("browser URL update");
+            assert_eq!(metrics["url"], *url);
+            assert_eq!(metrics["title"], *title);
+        }
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "2\n3\n4\n5\n6\n");
+        ws_stream
+            .send(Message::Text(r#"{"type":"subscribe"}"#.into()))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(3300)).await;
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "2\n3\n4\n5\n6\n");
+        // Drain the foreign socket's initial messages and rejected subscription.
+        while let Ok(Some(message)) =
+            tokio::time::timeout(Duration::from_millis(100), foreign.next()).await
+        {
+            if let Message::Text(text) = message.unwrap() {
+                let event: Value = serde_json::from_str(&text).unwrap();
+                assert_ne!(event["type"], "preview.session");
+            }
+        }
+        let state: Value = client
+            .get(format!("{}/api/preview/session/{session_id}", gateway.base))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(state["session"]["metrics"]["url"], expected[1].0);
+    }
+
     // GET /api/preview/session/:sessionId and /api/preview/logs/:sessionId
     let state_resp: Value = client
         .get(format!("{}/api/preview/session/{session_id}", gateway.base))
@@ -1277,6 +1355,7 @@ server.listen(port, "127.0.0.1", () => {
         .await
         .unwrap();
     assert_eq!(restart_resp["session"]["status"], "ready");
+    assert!(restart_resp["session"]["metrics"].is_null());
     if let Some(old) = viewer {
         assert_ne!(
             started["session"]["remoteBrowser"]["novncPort"],

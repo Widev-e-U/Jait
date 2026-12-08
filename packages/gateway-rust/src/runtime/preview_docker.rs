@@ -7,7 +7,8 @@ use crate::{
         sandbox_background_process::RunnerResult,
         sandbox_manager::{
             BrowserImageAuthority, BrowserImageBuild, ContainerRuntime, PreviewDockerHost,
-            PreviewPipeControl, SandboxKind, docker_socket_endpoint, is_full_container_id,
+            PreviewPageMetrics, PreviewPipeControl, SandboxKind, docker_socket_endpoint,
+            is_full_container_id,
         },
     },
     tools::core_io::HostError,
@@ -368,40 +369,72 @@ struct PreviewCdpIo {
 
 impl PreviewCdpPipe {
     pub async fn probe(&mut self) -> Result<(), HostError> {
+        let response = self.request("Browser.getVersion").await?;
+        if response["protocolVersion"]
+            .as_str()
+            .is_some_and(|version| !version.is_empty())
+        {
+            Ok(())
+        } else {
+            self.io = None;
+            Err(cdp_error("invalid browser version response"))
+        }
+    }
+
+    async fn read_page_metrics(&mut self) -> Result<Option<PreviewPageMetrics>, HostError> {
+        let response = self.request("Target.getTargets").await?;
+        let targets = response["targetInfos"]
+            .as_array()
+            .ok_or_else(|| cdp_error("invalid target list"))?;
+        let mut pages = targets.iter().filter(|target| target["type"] == "page");
+        let Some(page) = pages.next() else {
+            return Ok(None);
+        };
+        if pages.next().is_some() {
+            return Ok(None);
+        }
+        Ok(page["url"]
+            .as_str()
+            .zip(page["title"].as_str())
+            .map(|(url, title)| PreviewPageMetrics {
+                url: url.to_owned(),
+                title: title.to_owned(),
+            }))
+    }
+
+    async fn request(&mut self, method: &'static str) -> Result<Value, HostError> {
         // A cancelled or failed request may have written a partial frame or
         // left a response unread. Close that pipe instead of reusing it.
         let mut io = self.io.take().ok_or_else(|| cdp_error("pipe is closed"))?;
         self.id += 1;
         let id = self.id;
-        timeout(CDP_TIMEOUT, async {
-            let mut request = json!({"id": id, "method": "Browser.getVersion"})
-                .to_string()
-                .into_bytes();
+        let response = timeout(CDP_TIMEOUT, async {
+            let mut request = json!({"id": id, "method": method}).to_string().into_bytes();
             request.push(0);
             io.input
                 .write_all(&request)
                 .await
                 .map_err(|_| cdp_error("pipe write failed"))?;
             loop {
-                let message = io.read_frame().await?;
+                let mut message = io.read_frame().await?;
                 if message.get("id").is_none() && message["method"].is_string() {
                     continue;
                 }
                 if message["id"].as_u64() == Some(id)
                     && message.get("error").is_none()
-                    && message["result"]["protocolVersion"]
-                        .as_str()
-                        .is_some_and(|version| !version.is_empty())
+                    && let Some(result) = message
+                        .as_object_mut()
+                        .and_then(|object| object.remove("result"))
                 {
-                    return Ok(());
+                    return Ok(result);
                 }
-                return Err(cdp_error("invalid browser version response"));
+                return Err(cdp_error("invalid command response"));
             }
         })
         .await
         .map_err(|_| cdp_error("request timed out"))??;
         self.io = Some(io);
-        Ok(())
+        Ok(response)
     }
 }
 
@@ -442,6 +475,10 @@ fn path_error(error: std::io::Error) -> HostError {
 impl PreviewPipeControl for PreviewCdpPipe {
     fn probe(&mut self) -> BoxFuture<'_, Result<(), HostError>> {
         Box::pin(PreviewCdpPipe::probe(self))
+    }
+
+    fn page_metrics(&mut self) -> BoxFuture<'_, Result<Option<PreviewPageMetrics>, HostError>> {
+        Box::pin(self.read_page_metrics())
     }
 }
 
@@ -721,7 +758,7 @@ mod tests {
         let host = fixture.host();
         for (byte, error) in [
             ("b", "frame exceeds the byte limit"),
-            ("c", "invalid browser version response"),
+            ("c", "invalid command response"),
             ("d", "pipe ended before a response"),
         ] {
             let mut pipe = host.start_attached(&byte.repeat(64)).unwrap();

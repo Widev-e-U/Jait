@@ -67,14 +67,27 @@ navigation performed inside the browser, including history and redirects.
 [Reference service](../packages/gateway/src/services/preview.ts#L602) ·
 [Address bar consumer](../apps/web/src/components/remote/browser-address-bar.tsx#L80).
 
-The Rust browser state API currently builds snapshots over HTTP. Its optional
-configured CDP endpoint and target are gateway-wide. Managed preview startup
-owns an isolated browser per generation and provides its private RFB view.
-Keep URL refresh pending until the gateway can sample a CDP target bound to
-that generation. Sampling the gateway-wide target could associate a navigation
-with a different preview.
+The standalone preview mount samples each ready managed browser through its
+own attached CDP pipe. The three-second interval permits one in-flight sample
+per generation, with a 2.5-second sample deadline. The gateway checks for the
+owner's live chat subscription before sampling and again before publication.
+It checks that the origin and browser lease are still current, then publishes
+URL, title and sample time through the existing `preview.session` event only
+when the URL changes. A sample requires one page target with either
+`about:blank` or an HTTP(S) URL without credentials. Ambiguous targets and
+browser-internal URLs retain the previous metrics. Managed sampling leaves the
+legacy HTTP snapshot and global CDP paths untouched.
 [Rust preview mount](../packages/gateway-rust/src/runtime/preview_mount.rs) ·
-[Sandbox browser lease](../packages/gateway-rust/src/security/sandbox_manager.rs#L248).
+[Private browser pipe](../packages/gateway-rust/src/runtime/preview_docker.rs) ·
+[Owner subscription](../packages/gateway-rust/src/ws.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_session_routes.rs).
+
+The managed browser currently opens `about:blank`. Initial navigation to the
+admitted origin, browser controls and the remaining optional performance
+metrics still need composition. The binary fixture supplies page transitions
+through a fake Docker engine. A live `recovery-v3` browser run remains open.
+[Isolated entrypoint](../packages/gateway-rust/src/security/sandbox_managed_preview.sh) ·
+[Reference browser metrics](../packages/gateway/src/surfaces/browser.ts).
 
 The earlier loopback-port preview lease creates the sandbox with Docker before
 starting it. It uses the prepared native browser image and asks the local engine to allocate
@@ -186,8 +199,8 @@ listeners and restarts x11vnc on failure. A synthetic Docker run using the
 reference's `stagehand-v4` image exercised HTTP and HMR through the relay, IPv4
 and IPv6 listener scope, RFB reconnect and recovery, and exact-container cleanup
 before and after startup. The browser lease now binds RFB access to the
-verified container and the current preview generation. The preview session
-runtime still needs to start and retain that lease and connect CDP URL sampling.
+verified container and the current preview generation. The standalone preview runtime
+retains that lease and uses the attached pipe for URL sampling.
 [Isolated browser entrypoint](../packages/gateway-rust/src/security/sandbox_managed_preview.sh) ·
 [Reference browser image](../packages/gateway/src/security/sandbox-manager.ts).
 

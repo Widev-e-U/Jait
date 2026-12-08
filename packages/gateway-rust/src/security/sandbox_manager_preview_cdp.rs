@@ -136,7 +136,7 @@ async fn load_page(port: NonZeroU16) -> Result<Target> {
     Ok(page)
 }
 
-fn can_publish_url(raw: &str) -> bool {
+pub(super) fn can_publish_url(raw: &str) -> bool {
     if raw == "about:blank" {
         return true;
     }

@@ -14,7 +14,9 @@ pub use lifecycle::*;
 #[path = "sandbox_manager_preview.rs"]
 mod preview;
 #[cfg(unix)]
-pub use preview::{IsolatedPreviewBrowser, PreviewPipeControl, PreviewRfbAccess};
+pub use preview::{
+    IsolatedPreviewBrowser, PreviewPageMetrics, PreviewPipeControl, PreviewRfbAccess,
+};
 pub use preview::{
     OwnedPreviewBrowser, PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewBrowserProbe,
     PreviewCdpTarget, PreviewDockerHost, PreviewUrlSampler,

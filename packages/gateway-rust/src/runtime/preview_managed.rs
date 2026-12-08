@@ -7,14 +7,15 @@ use crate::{
     db::worker::DatabaseWorker,
     routes::preview_proxy::{ManagedLiveViewRegistration, PreviewPortRegistry},
     security::sandbox_manager::{
-        PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewDockerHost, PreviewRfbAccess,
+        PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewDockerHost, PreviewPageMetrics,
+        PreviewRfbAccess,
     },
     services::preview_host::ReadyPreviewOrigin,
     tools::core_io::HostError,
 };
 use futures_util::future::BoxFuture;
-use std::{path::Path, sync::Arc};
-use tokio::sync::oneshot;
+use std::{path::Path, sync::Arc, time::Duration};
+use tokio::sync::{mpsc, oneshot};
 
 type Result<T> = std::result::Result<T, HostError>;
 
@@ -40,10 +41,28 @@ fn require_current(origin: &ReadyPreviewOrigin) -> Result<()> {
         .ok_or_else(|| HostError::Error("Preview origin is no longer authorized".into()))
 }
 
+type MetricsReply = oneshot::Sender<Result<Option<PreviewPageMetrics>>>;
+
+#[derive(Clone)]
+pub(super) struct ManagedPreviewMetrics(mpsc::Sender<MetricsReply>);
+
+impl ManagedPreviewMetrics {
+    pub async fn read(&self) -> Option<PreviewPageMetrics> {
+        let (reply, result) = oneshot::channel();
+        self.0.try_send(reply).ok()?;
+        tokio::time::timeout(Duration::from_millis(2_500), result)
+            .await
+            .ok()?
+            .ok()?
+            .ok()?
+    }
+}
+
 pub struct ManagedPreviewLease {
     owner: String,
     registration: Option<ManagedLiveViewRegistration>,
     rfb_access: PreviewRfbAccess,
+    metrics: ManagedPreviewMetrics,
     close: oneshot::Sender<()>,
     supervisor: oneshot::Receiver<Result<()>>,
 }
@@ -71,17 +90,30 @@ impl ManagedPreviewLease {
             PreviewOriginRelay::start(state_dir, url, peer.port(), peer, authority.clone())
                 .await
                 .map_err(|error| HostError::Error(format!("Preview relay startup: {error}")))?;
-        let browser = launcher
+        let mut browser = launcher
             .start_isolated(authority.clone(), relay.socket_path(), url)
             .await?;
         let rfb_access = browser.rfb_access();
         let (close, closed) = oneshot::channel();
         let (finished, supervisor) = oneshot::channel();
+        let (metrics, mut requests) = mpsc::channel::<MetricsReply>(1);
         docker.supervise_preview(Box::pin(async move {
+            let serve_metrics = async {
+                while let Some(mut reply) = requests.recv().await {
+                    tokio::select! {
+                        biased;
+                        () = reply.closed() => {},
+                        result = browser.page_metrics() => { let _ = reply.send(result); }
+                    }
+                }
+            };
             tokio::select! {
+                biased;
                 () = relay.closed() => {},
                 _ = closed => relay.stop().await,
+                () = serve_metrics => relay.stop().await,
             }
+            drop(requests);
             match finished.send(browser.stop().await) {
                 Ok(()) => Ok(()),
                 Err(result) => result,
@@ -91,6 +123,7 @@ impl ManagedPreviewLease {
             owner,
             registration: None,
             rfb_access,
+            metrics: ManagedPreviewMetrics(metrics),
             close,
             supervisor,
         })
@@ -98,6 +131,10 @@ impl ManagedPreviewLease {
 
     pub fn rfb_access(&self) -> PreviewRfbAccess {
         self.rfb_access.clone()
+    }
+
+    pub(super) fn metrics(&self) -> ManagedPreviewMetrics {
+        self.metrics.clone()
     }
 
     /// The client uses this decimal handle only in the gateway's live-view path.

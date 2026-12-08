@@ -89,8 +89,10 @@ pub(super) use unix_impl::{
 #[cfg(unix)]
 mod unix_impl {
     use super::super::{
-        blocking::BlockingLane, preview_authority::LocalPreviewScope,
-        preview_docker::LocalPreviewDockerHost, preview_managed::ManagedPreviewLease,
+        blocking::BlockingLane,
+        preview_authority::LocalPreviewScope,
+        preview_docker::LocalPreviewDockerHost,
+        preview_managed::{ManagedPreviewLease, ManagedPreviewMetrics},
     };
     use crate::{
         execution::process_runner::{ProcessCancellation, ProcessPool},
@@ -108,7 +110,7 @@ mod unix_impl {
         },
         security::{
             consent_manager::ConsentManager,
-            sandbox_manager::{PreviewBrowserLauncher, PreviewRfbAccess},
+            sandbox_manager::{PreviewBrowserLauncher, PreviewPageMetrics, PreviewRfbAccess},
         },
         services::{
             preview::{OwnedPreview, PreviewGeneration, PreviewLogStream, PreviewStatus},
@@ -129,7 +131,10 @@ mod unix_impl {
         sync::{Arc, Mutex, OnceLock},
         time::Duration,
     };
-    use tokio::sync::{Mutex as AsyncMutex, RwLock};
+    use tokio::{
+        sync::{Mutex as AsyncMutex, RwLock},
+        time::{Instant, MissedTickBehavior, interval_at},
+    };
 
     const MAX_SESSIONS_PER_OWNER: usize = 4;
     const MAX_CONCURRENT_PROCESSES: u16 = 8;
@@ -160,12 +165,18 @@ mod unix_impl {
         managed_viewer: Option<ManagedViewer>,
     }
 
+    struct SampledPage {
+        page: PreviewPageMetrics,
+        sampled_at: String,
+    }
+
     enum ManagedViewer {
         Starting(ProcessCancellation),
         Ready {
-            lease: ManagedPreviewLease,
+            lease: Box<ManagedPreviewLease>,
             handle: u64,
             started_at: String,
+            metrics: Option<SampledPage>,
         },
         Failed,
     }
@@ -325,7 +336,7 @@ mod unix_impl {
                     cancel.cancel();
                     None
                 }
-                ManagedViewer::Ready { lease, .. } => Some(lease),
+                ManagedViewer::Ready { lease, .. } => Some(*lease),
                 ManagedViewer::Failed => None,
             }
         }
@@ -375,6 +386,7 @@ mod unix_impl {
                         lease,
                         handle,
                         started_at,
+                        metrics,
                     } if lease.is_open() => {
                         let url =
                             format!("/noVNC/vnc_lite.html?path=api/live-view/{handle}/websockify");
@@ -386,6 +398,13 @@ mod unix_impl {
                             "vncPort": Value::Null,
                             "startedAt": started_at,
                         });
+                        if let Some(metrics) = metrics {
+                            value["metrics"] = json!({
+                                "url": metrics.page.url,
+                                "title": metrics.page.title,
+                                "sampledAt": metrics.sampled_at,
+                            });
+                        }
                     }
                     ManagedViewer::Ready { .. } => {
                         value["status"] = json!("error");
@@ -935,11 +954,13 @@ mod unix_impl {
                                             session_id.clone(),
                                             generation,
                                             lease.rfb_access(),
+                                            lease.metrics(),
                                         );
                                         ManagedViewer::Ready {
-                                            lease,
+                                            lease: Box::new(lease),
                                             handle,
                                             started_at: now_iso(),
+                                            metrics: None,
                                         }
                                     }
                                     _ => {
@@ -1006,11 +1027,31 @@ mod unix_impl {
             session_id: String,
             generation: PreviewGeneration,
             access: PreviewRfbAccess,
+            metrics: ManagedPreviewMetrics,
         ) {
             let runtime = Arc::downgrade(self);
             let owner = Arc::downgrade(owner);
             tokio::spawn(async move {
-                access.closed().await;
+                let period = Duration::from_secs(3);
+                let mut ticks = interval_at(Instant::now() + period, period);
+                ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+                let refresh = async {
+                    loop {
+                        ticks.tick().await;
+                        let (Some(runtime), Some(owner)) = (runtime.upgrade(), owner.upgrade())
+                        else {
+                            return;
+                        };
+                        runtime
+                            .refresh_viewer(&owner, &session_id, generation, &metrics)
+                            .await;
+                    }
+                };
+                tokio::select! {
+                    biased;
+                    () = access.closed() => {},
+                    () = refresh => return,
+                }
                 let (Some(runtime), Some(owner)) = (runtime.upgrade(), owner.upgrade()) else {
                     return;
                 };
@@ -1045,6 +1086,49 @@ mod unix_impl {
                 let state = owner.session_json(&session_id, None);
                 runtime.broadcast(&owner.owner_id, &session_id, state);
             });
+        }
+
+        async fn refresh_viewer(
+            &self,
+            owner: &AsyncMutex<OwnerPreviews>,
+            session_id: &str,
+            generation: PreviewGeneration,
+            sampler: &ManagedPreviewMetrics,
+        ) {
+            let Some(hub) = self.ws_hub.lock().ok().and_then(|guard| guard.clone()) else {
+                return;
+            };
+            let owner_id = owner.lock().await.owner_id.clone();
+            if !hub.has_session_subscriber(&owner_id, session_id).await {
+                return;
+            }
+            let Some(page) = sampler.read().await else {
+                return;
+            };
+            if !hub.has_session_subscriber(&owner_id, session_id).await {
+                return;
+            }
+            let mut owner = owner.lock().await;
+            if owner.host.ready_origin(session_id, generation).is_none() {
+                return;
+            }
+            let Some(meta) = owner.meta.get_mut(session_id) else {
+                return;
+            };
+            let Some(ManagedViewer::Ready { lease, metrics, .. }) = &mut meta.managed_viewer else {
+                return;
+            };
+            if !lease.is_open()
+                || metrics
+                    .as_ref()
+                    .is_some_and(|previous| previous.page.url == page.url)
+            {
+                return;
+            }
+            let sampled_at = now_iso();
+            meta.updated_at = sampled_at.clone();
+            *metrics = Some(SampledPage { page, sampled_at });
+            self.broadcast(&owner_id, session_id, owner.session_json(session_id, None));
         }
 
         pub(crate) async fn shutdown(&self) {
