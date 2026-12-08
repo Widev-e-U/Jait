@@ -67,11 +67,29 @@ voice tests passed on the hash-matched candidate
 (`01a25691-86fa-750a-81db-447c581d59f8`), and both API inventory checks passed
 on that snapshot (`01a25694-34cb-7443-a432-cca012161fa4`). The voice-profile
 learning changes in the TypeScript working tree are outside this main-branch
-comparison. Ordinary STT has a separate operator-configured destination grant;
-requests that fall through still receive Rust's `501` when the transport is
-unavailable. The reference provider validation and the client-visible error
-contract remain to be reconciled for that case.
-[Operator-scoped STT transport](../packages/gateway-rust/src/voice/http.rs).
+comparison.
+
+Ordinary STT validates the requested provider and its configuration before
+checking transport availability. The composed fixture compares the `400`
+error bodies for missing Whisper, GPT, ElevenLabs and Wyoming settings and an
+unsupported provider with the TypeScript route. GPT uses the saved model,
+then `OPENAI_TRANSCRIBE_MODEL`, then `gpt-4o-mini-transcribe`. The TypeScript
+comparison passed (`01a2569b-6195-73be-90e0-fd0532ef2954`). Both composed
+Rust voice tests passed (`01a256a4-9e55-728f-a79a-a6cc40aed9e2`), and both
+API inventory checks passed on the same candidate
+(`01a256a6-56a0-7cd7-8947-f32ef1026103`). The Rust fixture also saves a
+Whisper URL through the authenticated settings route and verifies
+that a request with valid settings still returns `501 NOT_CONFIGURED` when the
+operator transport is unavailable.
+
+The native binary derives transport grants from operator configuration. The
+adapter binds the endpoint and credential to the resolved address and checks
+that grant before making a request. The web recording hook consumes the error
+envelope for failed transcription. Standalone Wyoming grant provisioning and
+configured-provider success and failure comparisons remain open.
+[Operator-scoped STT transport](../packages/gateway-rust/src/voice/http.rs) ·
+[Application wiring](../packages/gateway-rust/src/runtime/application.rs) ·
+[Web client](../apps/web/src/hooks/useVoiceRecording.ts).
 
 ## Preview subscription replay
 

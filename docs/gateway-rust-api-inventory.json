@@ -1614,6 +1614,7 @@
         "packages/gateway-rust/tests/binary_thread_turns.rs",
         "packages/gateway-rust/tests/binary_tool_policy.rs",
         "packages/gateway-rust/tests/binary_voice_assistant_ws.rs",
+        "packages/gateway-rust/tests/binary_voice_routes.rs",
         "packages/gateway-rust/tests/binary_ws_messages.rs"
       ],
       "inProcessTests": [
@@ -1650,6 +1651,7 @@
         "packages/gateway-rust/tests/binary_thread_turns.rs",
         "packages/gateway-rust/tests/binary_tool_policy.rs",
         "packages/gateway-rust/tests/binary_voice_assistant_ws.rs",
+        "packages/gateway-rust/tests/binary_voice_routes.rs",
         "packages/gateway-rust/tests/binary_ws_messages.rs"
       ],
       "inProcessTests": [
@@ -8760,7 +8762,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/voice.rs",
-        "line": 414
+        "line": 416
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8781,7 +8783,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/voice.rs",
-        "line": 416
+        "line": 418
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8802,7 +8804,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/voice.rs",
-        "line": 416
+        "line": 418
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8823,7 +8825,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/voice.rs",
-        "line": 413
+        "line": 415
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8842,7 +8844,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/voice.rs",
-        "line": 420
+        "line": 422
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8863,7 +8865,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/voice.rs",
-        "line": 415
+        "line": 417
       },
       "rustDispatchCandidate": null,
       "binaryTests": [

@@ -82,6 +82,7 @@ pub struct VoiceRouteConfig {
     pub stt_prompt: Option<String>,
     pub openai_api_key: Option<String>,
     pub openai_base_url: Option<String>,
+    pub openai_transcribe_model: Option<String>,
     pub elevenlabs_api_key: Option<String>,
     pub elevenlabs_stt_model: Option<String>,
     pub elevenlabs_language_code: Option<String>,
@@ -102,6 +103,7 @@ impl VoiceRouteConfig {
         Self {
             openai_api_key: env_non_empty("OPENAI_API_KEY"),
             openai_base_url: env_non_empty("OPENAI_BASE_URL"),
+            openai_transcribe_model: env_non_empty("OPENAI_TRANSCRIBE_MODEL"),
             elevenlabs_api_key: env_non_empty("ELEVENLABS_API_KEY"),
             elevenlabs_stt_model: env_non_empty("ELEVENLABS_STT_MODEL"),
             elevenlabs_language_code: env_non_empty("ELEVENLABS_LANGUAGE_CODE"),
@@ -254,7 +256,7 @@ impl SttResolution {
     fn empty_text_detail(&self) -> &'static str {
         match self.kind {
             SttKind::Whisper => "No text returned from Faster Whisper",
-            SttKind::Gpt => "No text returned from OpenAI transcription",
+            SttKind::Gpt => "No text returned from GPT transcription",
             SttKind::ElevenLabs => "No text returned from ElevenLabs STT",
             SttKind::Wyoming => "No text returned from Wyoming STT",
         }
@@ -582,9 +584,6 @@ impl VoiceRoutes {
         let Some(settings_source) = &self.settings else {
             return not_configured();
         };
-        if self.stt.is_none() && self.meeting_dictation.is_none() {
-            return not_configured();
-        }
         let user = match auth::require_user(&self.auth, &headers).await {
             Ok(user) => user,
             Err(response) => return *response,
@@ -639,9 +638,6 @@ impl VoiceRoutes {
                 Err(_) => return auth::internal_error(),
             }
         }
-        let Some(stt) = &self.stt else {
-            return not_configured();
-        };
         let settings = match settings_source.settings(&user).await {
             Ok(settings) => settings,
             Err(_) => return auth::internal_error(),
@@ -656,6 +652,9 @@ impl VoiceRoutes {
         let resolution = match self.resolve_stt(&provider, &settings) {
             Ok(resolution) => resolution,
             Err(response) => return response,
+        };
+        let Some(stt) = &self.stt else {
+            return not_configured();
         };
         let request = match transcription_request(resolution.provider(), &audio) {
             Ok(request) => request,
@@ -699,7 +698,7 @@ impl VoiceRoutes {
                         400,
                         json!({
                             "error": "NOT_CONFIGURED",
-                            "details": "WHISPER_URL must be set in Settings → API keys or environment (default: http://localhost:8178)",
+                            "details": "WHISPER_URL must be set in Settings → Voice or environment (default: http://localhost:8178)",
                         }),
                     ));
                 };
@@ -737,7 +736,7 @@ impl VoiceRoutes {
                     .unwrap_or_else(|| DEFAULT_OPENAI_BASE_URL.to_string());
                 let model = settings
                     .key("OPENAI_TRANSCRIBE_MODEL")
-                    .or(cfg.stt_prompt.as_deref().filter(|_| false))
+                    .or(cfg.openai_transcribe_model.as_deref())
                     .map(|v| js_trim(v).to_string())
                     .filter(|v| !v.is_empty())
                     .unwrap_or_else(|| DEFAULT_OPENAI_TRANSCRIBE_MODEL.to_string());
@@ -763,7 +762,7 @@ impl VoiceRoutes {
                         400,
                         json!({
                             "error": "NOT_CONFIGURED",
-                            "details": "ELEVENLABS_API_KEY must be set in Settings → API keys or environment",
+                            "details": "ELEVENLABS_API_KEY must be set in Settings → Voice or environment",
                         }),
                     ));
                 };
@@ -1058,6 +1057,7 @@ mod tests {
             stt_prompt: None,
             openai_api_key: None,
             openai_base_url: None,
+            openai_transcribe_model: None,
             elevenlabs_api_key: None,
             elevenlabs_stt_model: None,
             elevenlabs_language_code: None,
@@ -1379,6 +1379,31 @@ mod tests {
             url.starts_with("http://127.0.0.1:9999"),
             "settings URL should win: {url}"
         );
+    }
+
+    #[tokio::test]
+    async fn gpt_transcription_model_prefers_saved_settings_then_environment() {
+        let fix = fixture();
+        let mut cfg = config(None);
+        cfg.openai_api_key = Some("fixture-key".into());
+        let settings = VoiceSettings::default();
+        let routes = VoiceRoutes::new(fix.auth.clone(), cfg.clone());
+        assert_eq!(
+            routes.resolve_stt("gpt", &settings).unwrap().model,
+            DEFAULT_OPENAI_TRANSCRIBE_MODEL
+        );
+
+        cfg.openai_transcribe_model = Some("environment-model".into());
+        let routes = VoiceRoutes::new(fix.auth, cfg);
+        for (saved, expected) in [(" ", "environment-model"), (" saved-model ", "saved-model")] {
+            let settings = settings_with(None, &[("OPENAI_TRANSCRIBE_MODEL", saved)]);
+            let provider = routes.resolve_stt("gpt", &settings).unwrap();
+            assert_eq!(provider.model, expected);
+            assert_eq!(
+                provider.empty_text_detail(),
+                "No text returned from GPT transcription"
+            );
+        }
     }
 
     #[tokio::test]

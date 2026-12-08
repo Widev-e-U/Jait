@@ -199,14 +199,46 @@ async fn voice_routes_through_the_binary() {
     )
     .await;
     assert!(st == 400 && b["error"] == "VALIDATION_ERROR", "{b}");
-    let (st, b) = call(
-        M::POST,
-        "/api/voice/transcribe-audio".into(),
-        owner.clone(),
-        Some(json!({"audioBase64":"AAAA"})),
-    )
-    .await;
-    assert!(st == 501 && b["error"] == "NOT_CONFIGURED", "{b}");
+    for (provider, error, details) in [
+        (
+            None,
+            "NOT_CONFIGURED",
+            "WHISPER_URL must be set in Settings → Voice or environment (default: http://localhost:8178)",
+        ),
+        (
+            Some("gpt"),
+            "NOT_CONFIGURED",
+            "OPENAI_API_KEY must be set in Settings → API keys or environment",
+        ),
+        (
+            Some("elevenlabs"),
+            "NOT_CONFIGURED",
+            "ELEVENLABS_API_KEY must be set in Settings → Voice or environment",
+        ),
+        (
+            Some("wyoming"),
+            "NOT_CONFIGURED",
+            "HA_URL and HA_TOKEN must be set in Settings → API keys",
+        ),
+        (
+            Some("unknown"),
+            "VALIDATION_ERROR",
+            "Unsupported STT provider",
+        ),
+    ] {
+        let mut request = json!({"audioBase64":"AAAA"});
+        if let Some(provider) = provider {
+            request["provider"] = json!(provider);
+        }
+        let (st, body) = call(
+            M::POST,
+            "/api/voice/transcribe-audio".into(),
+            owner.clone(),
+            Some(request),
+        )
+        .await;
+        assert_eq!((st, body), (400, json!({"error":error,"details":details})));
+    }
     let (st, b) = call(
         M::GET,
         "/api/voice-assistant/status".into(),
@@ -294,7 +326,8 @@ async fn voice_routes_through_the_binary() {
         (&owner, json!(false)),
     ] {
         let (st, b) = dictation(token, flag, "AAAA").await;
-        assert_eq!(st, 501, "{b}");
+        assert_eq!(st, 400, "{b}");
+        assert_eq!(b["error"], "NOT_CONFIGURED");
     }
     let (st, b) = dictation(&owner, json!(true), "AA!A").await;
     assert_eq!(st, 400, "{b}");
@@ -323,6 +356,26 @@ async fn voice_routes_through_the_binary() {
     assert_eq!(
         dictation(&owner, json!(true), "AwMD").await,
         (200, json!({"text":""}))
+    );
+    let whisper_url = format!("http://{address}");
+    let (st, body) = call(
+        M::PATCH,
+        "/api/auth/settings".into(),
+        owner.clone(),
+        Some(json!({"api_keys":{"WHISPER_URL":whisper_url}})),
+    )
+    .await;
+    assert_eq!(st, 200, "{body}");
+    assert_eq!(body["api_keys"]["WHISPER_URL"], whisper_url);
+    assert_eq!(
+        dictation(&owner, json!(false), "AAAA").await,
+        (
+            501,
+            json!({
+                "error":"NOT_CONFIGURED",
+                "details":"Voice audio transcription not available",
+            })
+        )
     );
     speech.abort();
 }
