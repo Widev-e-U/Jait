@@ -5953,7 +5953,10 @@
         "line": 528
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 1222
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []
@@ -5967,7 +5970,10 @@
         "line": 346
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 1222
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []
@@ -5981,7 +5987,10 @@
         "line": 361
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 1222
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []
@@ -5995,7 +6004,10 @@
         "line": 313
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 858
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []
@@ -6009,7 +6021,10 @@
         "line": 322
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 858
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []
@@ -6023,7 +6038,10 @@
         "line": 335
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 900
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []
@@ -6037,7 +6055,10 @@
         "line": 413
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 1151
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []
@@ -6051,7 +6072,10 @@
         "line": 460
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 1196
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []
@@ -6065,7 +6089,10 @@
         "line": 509
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 934
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []
@@ -6079,7 +6106,10 @@
         "line": 542
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 976
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []
@@ -6093,7 +6123,10 @@
         "line": 555
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 976
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []
@@ -6107,7 +6140,10 @@
         "line": 578
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 1072
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []
@@ -6121,7 +6157,10 @@
         "line": 592
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 1072
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []
@@ -6135,7 +6174,10 @@
         "line": 443
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 1118
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []
@@ -6149,7 +6191,10 @@
         "line": 488
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 804
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []
@@ -6163,7 +6208,10 @@
         "line": 502
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 804
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []
@@ -6177,7 +6225,10 @@
         "line": 255
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 715
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []
@@ -6191,7 +6242,10 @@
         "line": 242
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 691
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []
@@ -6205,7 +6259,10 @@
         "line": 297
       },
       "rust": null,
-      "rustDispatchCandidate": null,
+      "rustDispatchCandidate": {
+        "file": "packages/gateway-rust/src/routes/projects.rs",
+        "line": 773
+      },
       "binaryTests": [],
       "inProcessTests": [],
       "clients": []

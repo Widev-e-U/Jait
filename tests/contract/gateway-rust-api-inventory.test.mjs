@@ -57,6 +57,25 @@ test('project wildcard dispatch is a source lead, not a parity claim', () => {
   }
 });
 
+test('project collection dispatch branches map to their specific source candidates', () => {
+  const inventory = JSON.parse(readFileSync(new URL('../../docs/gateway-rust-api-inventory.json', import.meta.url)));
+  const sourcePath = 'packages/gateway-rust/src/routes/projects.rs';
+  const lines = readFileSync(new URL(`../../${sourcePath}`, import.meta.url), 'utf8').split('\n');
+  for (const [method, path, branch] of [
+    ['GET', '/api/projects/last-active', 'if path == "/api/projects/last-active"'],
+    ['POST', '/api/projects/select', 'if path == "/api/projects/select"'],
+    ['DELETE', '/api/projects/archived', 'if path == "/api/projects/archived"'],
+    ['PATCH', '/api/projects/{}', 'mid(&path, "/api/projects/", "")'],
+    ['GET', '/api/projects/{}/sessions', 'mid(&path, "/api/projects/", "/sessions")'],
+    ['DELETE', '/api/projects/{}/members/{}', 'path.strip_prefix("/api/projects/")'],
+  ]) {
+    const entry = inventory.entries.find((candidate) => candidate.method === method && candidate.path === path);
+    assert.equal(entry?.rustDispatchCandidate?.file, sourcePath, `${method} ${path}`);
+    assert.ok(lines[entry.rustDispatchCandidate.line - 1].includes(branch), `${method} ${path}`);
+    assert.equal(entry.status, 'unreviewed');
+  }
+});
+
 test('prefixed meeting plugin records typed routes and literal loop members', () => {
   const inventory = JSON.parse(readFileSync(new URL('../../docs/gateway-rust-api-inventory.json', import.meta.url)));
   const routes = inventory.entries.filter((entry) => entry.node.file === 'packages/gateway/src/routes/meeting-recordings.ts');

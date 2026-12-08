@@ -191,12 +191,23 @@ for (const file of walk("packages/gateway-rust/src", (f) => f.endsWith(".rs") &&
     rustCalls.push(call);
   }
 }
-// The project router dispatches literal paths behind a mounted wildcard. These
-// are source leads only: the match arm does not establish the method or parity.
-const projectDispatchFile = "packages/gateway-rust/src/routes/project.rs";
-const projectDispatchSource = read(projectDispatchFile);
-const projectDispatch = new Map([...projectDispatchSource.matchAll(/"(\/api\/project\/[a-z-]+)"\s*=>/g)]
-  .map((m) => [normalize(m[1]), { file: projectDispatchFile, line: lineOf(projectDispatchSource, m.index) }]));
+// Project handlers dispatch behind mounted wildcards. A dispatch branch is a
+// source lead only: it does not establish which methods or contracts are supported.
+const projectDispatch = new Map();
+const projectFiles = "packages/gateway-rust/src/routes/project.rs";
+const projectCollection = "packages/gateway-rust/src/routes/projects.rs";
+function addDispatchCandidates(file, expression, pathFor) {
+  const source = read(file);
+  for (const match of source.matchAll(expression)) {
+    projectDispatch.set(pathFor(match), { file, line: lineOf(source, match.index) });
+  }
+}
+addDispatchCandidates(projectFiles, /"(\/api\/project\/[a-z-]+)"\s*=>/g, (match) => match[1]);
+addDispatchCandidates(projectCollection, /\bif path == "(\/api\/projects\/[a-z-]+)"/g, (match) => match[1]);
+addDispatchCandidates(projectCollection, /\bmid\(&path, "\/api\/projects\/", "(\/[a-z-]+|)"\)/g,
+  (match) => `/api/projects/{}${match[1]}`);
+addDispatchCandidates(projectCollection, /\bif let Some\(rest\) = path\.strip_prefix\("\/api\/projects\/"\)\s*&& let Some\(\(id, target\)\) = rest\.split_once\("\/members\/"\)/g,
+  () => "/api/projects/{}/members/{}");
 const rustPaths = [...new Set(rustCalls.map((c) => c.path))];
 
 // Path literals are review leads only. A reference in a binary test file does not prove that
