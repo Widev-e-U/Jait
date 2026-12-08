@@ -162,7 +162,39 @@ elif command == 'start':
                 result = {'frameId': 'main-frame'}
         elif method == 'Page.getFrameTree':
             assert attached and lifecycle and session == 'preview-session'
-            result = {'frameTree': {'frame': {'id': 'main-frame', 'loaderId': loader, 'url': current_url.split('#')[0]}}}
+            document_url, _, fragment = current_url.partition('#')
+            frame = {'id': 'main-frame', 'loaderId': loader, 'url': document_url}
+            if fragment:
+                frame['urlFragment'] = '#' + fragment
+            result = {'frameTree': {'frame': frame}}
+        elif method == 'Page.createIsolatedWorld':
+            assert attached and session == 'preview-session'
+            assert request['params'] == {'frameId': 'main-frame', 'worldName': 'jait-preview-inspection'}
+            result = {'executionContextId': 73}
+        elif method == 'Runtime.callFunctionOn':
+            assert attached and session == 'preview-session'
+            params = request['params']
+            assert params['executionContextId'] == 73 and params['returnByValue']
+            assert params['functionDeclaration'].startswith('// A fixed CDP function')
+            expected_url, selector = (argument['value'] for argument in params['arguments'])
+            assert expected_url == current_url
+            assert selector is None or selector not in params['functionDeclaration']
+            fixture_root = Path.cwd().parent
+            block = fixture_root / 'hold-inspection'
+            if block.exists():
+                (fixture_root / 'inspection-requested').touch()
+                deadline = time.monotonic() + 2
+                while block.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                assert not block.exists(), 'inspection release missing'
+            button = {'tagName': 'button', 'role': 'button', 'name': 'Save draft', 'selector': '#save-draft'}
+            page = {'url': expected_url, 'title': 'Fixture page', 'text': 'Manage drafts',
+                    'activeElement': button, 'dialogs': [], 'elements': [button],
+                    'obstruction': {'hasModal': False, 'dialogCount': 0, 'notes': [], 'topLayer': []}}
+            target = None if selector is None else (
+                {**button, 'found': True, 'obscured': False} if selector == '#save-draft'
+                else {'selector': selector, 'found': False})
+            result = {'result': {'type': 'object', 'value': {'page': page, 'target': target}}}
         elif method == 'Page.captureScreenshot':
             assert attached and session == 'preview-session'
             assert request['params'] == {'format': 'png', 'fromSurface': True}

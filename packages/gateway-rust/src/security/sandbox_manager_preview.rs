@@ -34,6 +34,10 @@ const INSPECT_FORMAT: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"attemp
 pub trait PreviewBrowserAuthority: Send + Sync + 'static {
     fn authorize_start(&self) -> BoxFuture<'_, Result<()>>;
 
+    fn authorize_capture(&self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async { Err(error("Preview capture is unavailable")) })
+    }
+
     fn probe(
         &self,
         target: PreviewBrowserProbe,

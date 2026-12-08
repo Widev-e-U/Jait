@@ -1322,6 +1322,57 @@ mod unix_impl {
             }
         }
 
+        async fn inspect_managed_page(
+            &self,
+            owner_id: &str,
+            session_id: &str,
+            selector: Option<String>,
+        ) -> Option<Value> {
+            let owner = self.owners.lock().await.get(owner_id).cloned()?;
+            let (origin, handle, browser) = {
+                let owner = owner.lock().await;
+                let generation = owner.host.state(session_id)?.generation;
+                let Some(ManagedViewer::Ready { lease, handle, .. }) = owner
+                    .meta
+                    .get(session_id)
+                    .and_then(|meta| meta.managed_viewer.as_ref())
+                else {
+                    return Some(preview_inspection(
+                        owner.session_json(session_id, None),
+                        None,
+                        None,
+                    ));
+                };
+                let Some(origin) = owner.host.ready_origin(session_id, generation) else {
+                    return Some(Value::Null);
+                };
+                (origin, *handle, lease.metrics())
+            };
+            let _publication = browser.publication.lock().await;
+            if !origin.is_current() {
+                return Some(Value::Null);
+            }
+            // Leave space for the page, formatted snapshot, and session metadata.
+            let screenshot = browser
+                .screenshot()
+                .await
+                .filter(|image| image.len() <= 1024 * 1024);
+            let selector = selector.filter(|value| !value.is_empty() && value.len() <= 4096);
+            let inspection = browser.inspect(selector).await;
+            let owner = owner.lock().await;
+            let current = owner
+                .meta
+                .get(session_id)
+                .and_then(|meta| meta.managed_viewer.as_ref());
+            if !matches!(current, Some(ManagedViewer::Ready { lease, handle: current, .. })
+                if *current == handle && lease.is_open() && origin.is_current())
+            {
+                return Some(Value::Null);
+            }
+            let session = owner.session_json(session_id, None);
+            Some(preview_inspection(session, inspection, screenshot))
+        }
+
         async fn change_managed_page(
             &self,
             owner_id: &str,
@@ -1871,6 +1922,18 @@ mod unix_impl {
                     {
                         return Ok(PreviewReply::Suppressed);
                     }
+                    if let Some(inspection) = self
+                        .inspect_managed_page(&call.owner_id, &call.session_id, selector.clone())
+                        .await
+                    {
+                        if self
+                            .session_is_secret_safe(&call.owner_id, &call.session_id)
+                            .await
+                        {
+                            return Ok(PreviewReply::Suppressed);
+                        }
+                        return Ok(PreviewReply::Value(inspection));
+                    }
                     let Some(record) = self.get_browser(&call.owner_id, &call.session_id) else {
                         return Ok(PreviewReply::Value(Value::Null));
                     };
@@ -2077,6 +2140,74 @@ mod unix_impl {
             PreviewLogStream::Stderr => "stderr",
             PreviewLogStream::System => "system",
         }
+    }
+
+    fn preview_inspection(
+        mut session: Value,
+        inspection: Option<Value>,
+        screenshot: Option<String>,
+    ) -> Value {
+        let mut inspection = inspection.unwrap_or(Value::Null);
+        let page = inspection["page"].take();
+        let snapshot = page.is_object().then(|| format_inspection_snapshot(&page));
+        json!({
+            "status": session["status"].take(),
+            "url": session["url"].take(),
+            "browserEvents": session["browserEvents"].take(),
+            "metrics": session["metrics"].take(),
+            "logs": session["logs"].take(),
+            "screenshot": screenshot,
+            "page": page,
+            "snapshot": snapshot,
+            "target": inspection["target"].take(),
+        })
+    }
+
+    fn format_inspection_snapshot(page: &Value) -> String {
+        fn text(value: &Value) -> Option<&str> {
+            value
+                .as_str()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        }
+        let active = &page["activeElement"];
+        let active = if active.is_object() {
+            [
+                text(&active["role"])
+                    .or_else(|| text(&active["tagName"]))
+                    .or(Some("element")),
+                text(&active["name"]),
+                text(&active["selector"]),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" - ")
+        } else {
+            "(none)".into()
+        };
+        let dialogs = page["dialogs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|dialog| {
+                ["title", "name", "selector", "role"]
+                    .into_iter()
+                    .find_map(|key| text(&dialog[key]))
+                    .unwrap_or("dialog")
+            })
+            .collect::<Vec<_>>();
+        let dialogs = if dialogs.is_empty() {
+            "(none)".into()
+        } else {
+            dialogs.join(", ")
+        };
+        format!(
+            "URL: {}\nTitle: {}\nActive element: {active}\nDialogs: {dialogs}\n\nText:\n{}",
+            page["url"].as_str().unwrap_or_default(),
+            text(&page["title"]).unwrap_or("(untitled)"),
+            text(&page["text"]).unwrap_or("(no textual content)")
+        )
     }
 
     fn serialize_session(state: &OwnedPreview, meta: Option<&SessionMeta>) -> Value {

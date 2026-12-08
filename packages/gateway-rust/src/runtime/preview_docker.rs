@@ -565,6 +565,82 @@ impl PreviewCdpPipe {
         }
     }
 
+    async fn inspect(
+        &mut self,
+        origin: &url::Origin,
+        selector: Option<&str>,
+        authority: &dyn PreviewBrowserAuthority,
+    ) -> Result<Option<Value>, HostError> {
+        let session = self.attach_page().await?;
+        let inspection = self
+            .inspect_page(origin, selector, authority, &session)
+            .await;
+        let detached = self.detach_page(&session).await;
+        let inspection = inspection?;
+        detached?;
+        authority.authorize_capture().await?;
+        Ok(inspection)
+    }
+
+    async fn inspect_page(
+        &mut self,
+        origin: &url::Origin,
+        selector: Option<&str>,
+        authority: &dyn PreviewBrowserAuthority,
+        session: &str,
+    ) -> Result<Option<Value>, HostError> {
+        let before = self.main_frame(session).await?;
+        let (Some(url), Some(frame), Some(_)) = (
+            before["url"].as_str(),
+            before["id"].as_str(),
+            before["loaderId"].as_str(),
+        ) else {
+            return Ok(None);
+        };
+        let mut expected_url = url.to_owned();
+        expected_url.push_str(before["urlFragment"].as_str().unwrap_or_default());
+        if expected_url.len() > 4096
+            || !url::Url::parse(&expected_url).is_ok_and(|url| {
+                url.origin() == *origin && url.username().is_empty() && url.password().is_none()
+            })
+        {
+            return Ok(None);
+        }
+        let world = self
+            .request(json!({
+                "method": "Page.createIsolatedWorld", "sessionId": session,
+                "params": {"frameId": frame, "worldName": "jait-preview-inspection"}
+            }))
+            .await?;
+        let Some(context) = world["executionContextId"].as_u64() else {
+            return Ok(None);
+        };
+        authority.authorize_capture().await?;
+        let mut response = self
+            .request(json!({
+                "method": "Runtime.callFunctionOn", "sessionId": session,
+                "params": {
+                    "functionDeclaration": include_str!("preview_inspect.js"),
+                    "executionContextId": context,
+                    "arguments": [{"value": expected_url}, {"value": selector}],
+                    "returnByValue": true,
+                }
+            }))
+            .await?;
+        authority.authorize_capture().await?;
+        let after = self.main_frame(session).await?;
+        let inspection = response["result"]["value"].take();
+        if before["id"] != after["id"]
+            || before["loaderId"] != after["loaderId"]
+            || before["url"] != after["url"]
+            || before["urlFragment"] != after["urlFragment"]
+            || inspection["page"]["url"].as_str() != Some(&expected_url)
+        {
+            return Ok(None);
+        }
+        Ok(Some(inspection))
+    }
+
     async fn main_frame(&mut self, session: &str) -> Result<Value, HostError> {
         let mut result = self
             .request(json!({"method": "Page.getFrameTree", "sessionId": session}))
@@ -1044,6 +1120,15 @@ impl PreviewPipeControl for PreviewCdpPipe {
         origin: &'a url::Origin,
     ) -> BoxFuture<'a, Result<Option<String>, HostError>> {
         Box::pin(PreviewCdpPipe::screenshot(self, origin))
+    }
+
+    fn inspect<'a>(
+        &'a mut self,
+        origin: &'a url::Origin,
+        selector: Option<&'a str>,
+        authority: &'a dyn PreviewBrowserAuthority,
+    ) -> BoxFuture<'a, Result<Option<Value>, HostError>> {
+        Box::pin(PreviewCdpPipe::inspect(self, origin, selector, authority))
     }
 
     fn page_metrics(&mut self) -> BoxFuture<'_, Result<Option<PreviewPageMetrics>, HostError>> {

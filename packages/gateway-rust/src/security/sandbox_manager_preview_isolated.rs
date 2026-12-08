@@ -51,6 +51,14 @@ pub trait PreviewPipeControl: Send {
     ) -> BoxFuture<'a, Result<Option<String>>> {
         Box::pin(async { Ok(None) })
     }
+    fn inspect<'a>(
+        &'a mut self,
+        _origin: &'a url::Origin,
+        _selector: Option<&'a str>,
+        _authority: &'a dyn PreviewBrowserAuthority,
+    ) -> BoxFuture<'a, Result<Option<serde_json::Value>>> {
+        Box::pin(async { Ok(None) })
+    }
     fn page_metrics(&mut self) -> BoxFuture<'_, Result<Option<PreviewPageMetrics>>>;
 }
 
@@ -107,6 +115,16 @@ impl IsolatedPreviewBrowser {
 
     pub(crate) async fn screenshot(&mut self, origin: &url::Origin) -> Result<Option<String>> {
         self.control.screenshot(origin).await
+    }
+
+    pub(crate) async fn inspect(
+        &mut self,
+        origin: &url::Origin,
+        selector: Option<&str>,
+    ) -> Result<Option<serde_json::Value>> {
+        self.control
+            .inspect(origin, selector, self.rfb_access.authority.as_ref())
+            .await
     }
 
     pub(crate) async fn page_metrics(&mut self) -> Result<Option<PreviewPageMetrics>> {

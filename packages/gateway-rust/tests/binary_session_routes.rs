@@ -1252,6 +1252,50 @@ server.listen(port, "127.0.0.1", () => {
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
         assert_eq!(&png[16..24], &[0, 0, 1, 64, 0, 0, 1, 64]);
 
+        let inspect_url = format!("{}/api/preview/inspect/{session_id}", gateway.base);
+        let inspect = |token: &str, selector: &str| {
+            let mut url = url::Url::parse(&inspect_url).unwrap();
+            url.query_pairs_mut().append_pair("selector", selector);
+            client.get(url).bearer_auth(token).send()
+        };
+        assert_eq!(inspect(&other, "#save-draft").await.unwrap().status(), 404);
+        let inspected: Value = inspect(&owner, "#save-draft")
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let details = &inspected["inspect"];
+        assert_eq!(details["status"], "ready");
+        // The fake Target.getTargets metrics advertise a different URL from the committed frame.
+        assert_eq!(details["metrics"]["url"], next_url);
+        assert_eq!(details["page"]["url"], startup_url);
+        assert_eq!(details["page"]["title"], "Fixture page");
+        assert_eq!(details["target"]["found"], true);
+        assert_eq!(details["target"]["selector"], "#save-draft");
+        assert_eq!(details["screenshot"], shot["screenshot"]);
+        assert_eq!(
+            details["snapshot"],
+            format!(
+                "URL: {startup_url}\nTitle: Fixture page\nActive element: button - Save draft - #save-draft\nDialogs: (none)\n\nText:\nManage drafts"
+            )
+        );
+        let unmatched_selector = r#"[data-testid="missing draft"]"#;
+        let missing: Value = inspect(&owner, unmatched_selector)
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            missing["inspect"]["target"],
+            json!({"selector": unmatched_selector, "found": false})
+        );
+
         // Flip secret-safe mode while Chromium is capturing; its response must be discarded.
         let hold = gateway.directory.join("hold-screenshot");
         std::fs::write(&hold, "").unwrap();
@@ -1293,6 +1337,34 @@ server.listen(port, "127.0.0.1", () => {
             .await
             .unwrap();
         assert_eq!(suppressed, json!({"screenshot": null, "suppressed": true}));
+        secret_safe("false");
+
+        let hold = gateway.directory.join("hold-inspection");
+        std::fs::write(&hold, "").unwrap();
+        let marker = gateway.directory.join("inspection-requested");
+        let request = inspect(&owner, "#save-draft");
+        tokio::pin!(request);
+        tokio::select! {
+            reply = &mut request => panic!("inspection did not wait for fixture: {reply:?}"),
+            () = async {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while !marker.exists() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }).await.expect("Chromium inspection began");
+            } => {}
+        }
+        secret_safe("true");
+        std::fs::remove_file(hold).unwrap();
+        let suppressed: Value = request
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(suppressed, json!({"inspect": null, "suppressed": true}));
         secret_safe("false");
 
         let anchored = format!("{startup_url}#anchor");

@@ -37,6 +37,16 @@ impl PreviewBrowserAuthority for OriginAuthority {
             require_current(&self.origin)
         })
     }
+
+    fn authorize_capture(&self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move {
+            require_current(&self.origin)?;
+            if !self.session.capture_allowed().await {
+                return Err(HostError::Error("Preview capture is unavailable".into()));
+            }
+            require_current(&self.origin)
+        })
+    }
 }
 
 fn require_current(origin: &ReadyPreviewOrigin) -> Result<()> {
@@ -51,6 +61,7 @@ type MetricsReply = oneshot::Sender<Result<Option<PreviewPageMetrics>>>;
 enum BrowserRequest {
     Metrics(MetricsReply),
     Change(ManagedPageChange, MetricsReply),
+    Inspect(Option<String>, oneshot::Sender<Option<serde_json::Value>>),
     Screenshot(oneshot::Sender<Option<String>>),
 }
 
@@ -82,6 +93,15 @@ impl ManagedPreviewMetrics {
             .ok()?
             .ok()?
             .ok()?
+    }
+
+    pub async fn inspect(&self, selector: Option<String>) -> Option<serde_json::Value> {
+        let (reply, result) = oneshot::channel();
+        self.requests
+            .send(BrowserRequest::Inspect(selector, reply))
+            .await
+            .ok()?;
+        result.await.ok()?
     }
 
     pub async fn screenshot(&self) -> Option<String> {
@@ -153,6 +173,20 @@ impl ManagedPreviewLease {
                     match request {
                         BrowserRequest::Metrics(reply) if !reply.is_closed() => {
                             let _ = reply.send(browser.page_metrics().await);
+                        }
+                        BrowserRequest::Inspect(selector, reply) if !reply.is_closed() => {
+                            let result = if authority.authorize_capture().await.is_ok()
+                                && !reply.is_closed()
+                            {
+                                browser
+                                    .inspect(&authority.origin.url().origin(), selector.as_deref())
+                                    .await
+                                    .ok()
+                                    .flatten()
+                            } else {
+                                None
+                            };
+                            let _ = reply.send(result);
                         }
                         BrowserRequest::Screenshot(reply) if !reply.is_closed() => {
                             let mut result = None;
