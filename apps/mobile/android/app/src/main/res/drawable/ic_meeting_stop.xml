@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="12dp"
+    android:height="12dp"
+    android:viewportWidth="12"
+    android:viewportHeight="12">
+    <path android:fillColor="@color/meeting_recording_stop_text"
+        android:pathData="M2,1 L10,1 Q11,1 11,2 L11,10 Q11,11 10,11 L2,11 Q1,11 1,10 L1,2 Q1,1 2,1 Z" />
+</vector>
