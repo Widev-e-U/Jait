@@ -50,6 +50,64 @@ pub struct MeetingConfiguration {
     #[serde(flatten)]
     settings: MeetingSettings,
     obsidian_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    voice_profile: Option<VoiceProfile>,
+    #[serde(default)]
+    learn_meeting_voices: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VoiceProfile {
+    enrollment_id: String,
+    label: String,
+    samples: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    anchor: Option<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    average: Option<Vec<f64>>,
+    recent: Vec<String>,
+}
+
+impl VoiceProfile {
+    fn new(label: String) -> Self {
+        Self {
+            enrollment_id: uuid::Uuid::new_v4().to_string(),
+            label,
+            samples: 0,
+            model: None,
+            anchor: None,
+            average: None,
+            recent: Vec::new(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "String")]
+pub struct VoiceLabel(String);
+
+impl TryFrom<String> for VoiceLabel {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let label = js_trim(&value);
+        if label.encode_utf16().count() > 80
+            || label.chars().any(|ch| {
+                ch.is_control() || matches!(ch, ':' | '[' | ']' | '\u{2028}' | '\u{2029}')
+            })
+        {
+            return Err("Invalid speaker name.");
+        }
+        Ok(Self(label.to_owned()))
+    }
+}
+
+pub enum SettingsSave {
+    Saved(Box<MeetingConfiguration>),
+    MissingParakeet,
 }
 
 #[derive(Serialize)]
@@ -59,6 +117,9 @@ pub struct MeetingSetup<'a> {
     settings: &'a MeetingSettings,
     has_obsidian_token: bool,
     configured: bool,
+    learn_meeting_voices: bool,
+    dictation_voice_label: &'a str,
+    voice_profile_samples: u64,
 }
 
 #[derive(Deserialize)]
@@ -66,14 +127,16 @@ pub struct MeetingSetup<'a> {
 pub struct SettingsUpdate {
     #[serde(flatten)]
     settings: MeetingSettings,
-    #[serde(default, deserialize_with = "optional_token")]
+    #[serde(default, deserialize_with = "optional_value")]
     obsidian_token: Option<String>,
+    #[serde(default, deserialize_with = "optional_value")]
+    dictation_voice_label: Option<VoiceLabel>,
 }
 
-fn optional_token<'de, D: serde::Deserializer<'de>>(
+fn optional_value<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> Result<Option<String>, D::Error> {
-    String::deserialize(deserializer).map(Some)
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 pub enum SettingsValidation {
@@ -118,15 +181,79 @@ impl SettingsUpdate {
         db: &Connection,
         secrets: &UserSecretService,
         owner: &str,
-    ) -> Result<MeetingConfiguration, OperationError> {
-        let obsidian_token = match self.obsidian_token {
-            Some(token) => token,
-            None => MeetingConfiguration::load(db, secrets, owner)?.obsidian_token,
+    ) -> Result<SettingsSave, OperationError> {
+        let mut configuration = MeetingConfiguration::load(db, secrets, owner)?;
+        let old_endpoint = &configuration.settings.parakeet_url;
+        let new_endpoint = &self.settings.parakeet_url;
+        let same_endpoint = old_endpoint == new_endpoint
+            || endpoint(old_endpoint)
+                .zip(endpoint(new_endpoint))
+                .is_some_and(|(old, new)| {
+                    old.as_str().trim_end_matches('/') == new.as_str().trim_end_matches('/')
+                });
+        configuration.settings = self.settings;
+        if let Some(token) = self.obsidian_token {
+            configuration.obsidian_token = token;
+        }
+        configuration.save_voice_label(
+            db,
+            secrets,
+            owner,
+            self.dictation_voice_label,
+            same_endpoint,
+        )
+    }
+}
+
+impl MeetingConfiguration {
+    pub fn patch_voice_label(
+        db: &Connection,
+        secrets: &UserSecretService,
+        owner: &str,
+        label: VoiceLabel,
+    ) -> Result<SettingsSave, OperationError> {
+        Self::load(db, secrets, owner)?.save_voice_label(db, secrets, owner, Some(label), true)
+    }
+
+    fn save_voice_label(
+        mut self,
+        db: &Connection,
+        secrets: &UserSecretService,
+        owner: &str,
+        label: Option<VoiceLabel>,
+        same_endpoint: bool,
+    ) -> Result<SettingsSave, OperationError> {
+        let label = match label {
+            Some(VoiceLabel(label)) => {
+                if !label.is_empty() && self.settings.parakeet_url.is_empty() {
+                    return Ok(SettingsSave::MissingParakeet);
+                }
+                label
+            }
+            None => self
+                .voice_profile
+                .as_ref()
+                .map(|profile| profile.label.clone())
+                .unwrap_or_default(),
         };
-        let configuration = MeetingConfiguration {
-            settings: self.settings,
-            obsidian_token,
+        self.voice_profile = if label.is_empty() || self.settings.parakeet_url.is_empty() {
+            None
+        } else if let Some(mut profile) = self.voice_profile.take().filter(|_| same_endpoint) {
+            profile.label = label;
+            Some(profile)
+        } else {
+            Some(VoiceProfile::new(label))
         };
+        self.save(db, secrets, owner)?;
+        Ok(SettingsSave::Saved(Box::new(self)))
+    }
+
+    fn save(
+        &self,
+        db: &Connection,
+        secrets: &UserSecretService,
+        owner: &str,
+    ) -> Result<(), OperationError> {
         secrets.save(
             db,
             SaveSecretParams {
@@ -134,14 +261,12 @@ impl SettingsUpdate {
                 r#type: SECRET_TYPE.into(),
                 key: SECRET_KEY.into(),
                 label: "Meeting recording settings".into(),
-                value: serde_json::to_string(&configuration)?,
+                value: serde_json::to_string(self)?,
             },
         )?;
-        Ok(configuration)
+        Ok(())
     }
-}
 
-impl MeetingConfiguration {
     pub fn load(
         db: &Connection,
         secrets: &UserSecretService,
@@ -160,6 +285,15 @@ impl MeetingConfiguration {
             settings: &self.settings,
             has_obsidian_token: !self.obsidian_token.is_empty(),
             configured: self.configured(),
+            learn_meeting_voices: self.learn_meeting_voices,
+            dictation_voice_label: self
+                .voice_profile
+                .as_ref()
+                .map_or("", |profile| profile.label.as_str()),
+            voice_profile_samples: self
+                .voice_profile
+                .as_ref()
+                .map_or(0, |profile| profile.samples),
         }
     }
 

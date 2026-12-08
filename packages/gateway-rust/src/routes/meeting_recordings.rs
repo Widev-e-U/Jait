@@ -3,8 +3,8 @@ use super::auth::{self, AuthState, response};
 use crate::services::{
     meeting_jobs::{self, CreateRecording, MeetingJob, MeetingJobStore, TranscriptReview},
     meeting_recordings::{
-        self, MeetingConfiguration, MeetingDictation, PreviewAudio, SettingsUpdate,
-        SettingsValidation,
+        self, MeetingConfiguration, MeetingDictation, PreviewAudio, SettingsSave, SettingsUpdate,
+        SettingsValidation, VoiceLabel,
     },
     meeting_worker::MeetingWorker,
     user_secrets::UserSecretService,
@@ -62,7 +62,7 @@ impl MeetingRecordingRoutes {
         Router::new()
             .route(
                 "/api/meeting-recordings/settings",
-                get(settings).put(settings),
+                get(settings).put(settings).patch(patch_settings),
             )
             .route(
                 "/api/meeting-recordings/summary-models",
@@ -178,13 +178,57 @@ async fn settings(State(state): State<MeetingRecordingRoutes>, request: Request)
         }
     };
     let secrets = state.secrets;
-    match state
-        .auth
-        .worker()
-        .run(move |db| update.save(db, &secrets, &owner))
-        .await
-    {
-        Ok(configuration) => response(200, json!(configuration.setup())),
+    settings_saved(
+        state
+            .auth
+            .worker()
+            .run(move |db| update.save(db, &secrets, &owner))
+            .await,
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SettingsPatch {
+    dictation_voice_label: VoiceLabel,
+}
+
+async fn patch_settings(State(state): State<MeetingRecordingRoutes>, request: Request) -> Response {
+    let owner = match state.owner(request.headers()).await {
+        Ok(owner) => owner,
+        Err(error) => return *error,
+    };
+    let (parts, body) = request.into_parts();
+    let body = match auth::parse_body_with_limit(body, &parts.headers, 1024).await {
+        Ok(body) => body,
+        Err(error) => return *error,
+    };
+    let Ok(patch) = serde_json::from_value::<SettingsPatch>(body) else {
+        return job_error(400, "Invalid speaker name.");
+    };
+    let secrets = state.secrets;
+    settings_saved(
+        state
+            .auth
+            .worker()
+            .run(move |db| {
+                MeetingConfiguration::patch_voice_label(
+                    db,
+                    &secrets,
+                    &owner,
+                    patch.dictation_voice_label,
+                )
+            })
+            .await,
+    )
+}
+
+fn settings_saved(result: Result<SettingsSave, crate::db::worker::DatabaseError>) -> Response {
+    match result {
+        Ok(SettingsSave::Saved(configuration)) => response(200, json!(configuration.setup())),
+        Ok(SettingsSave::MissingParakeet) => {
+            job_error(400, "Save a Parakeet URL to enable the voice profile.")
+        }
         Err(_) => internal_error(),
     }
 }

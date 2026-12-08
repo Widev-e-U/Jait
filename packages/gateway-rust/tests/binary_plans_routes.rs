@@ -1200,6 +1200,103 @@ async fn meeting_settings_and_live_preview_through_the_binary() {
 }
 
 #[tokio::test]
+async fn meeting_dictation_label_persists_through_the_binary() {
+    let mut gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let (owner, member) = gateway.register_users(&client).await;
+    let settings = format!("{}/api/meeting-recordings/settings", gateway.base);
+    let patch = |token: &str, body: Value| {
+        client
+            .patch(&settings)
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+    };
+    let label = json!({"dictationVoiceLabel":"  Owner  "});
+    assert_eq!(patch(&member, label.clone()).await.unwrap().status(), 403);
+    let missing = patch(&owner, label.clone()).await.unwrap();
+    assert_eq!(missing.status(), 400);
+    assert_eq!(
+        missing.json::<Value>().await.unwrap(),
+        json!({"error":"Save a Parakeet URL to enable the voice profile."})
+    );
+    for invalid in [
+        json!({"dictationVoiceLabel":"Name:"}),
+        json!({"dictationVoiceLabel":"Name\u{2028}Other"}),
+        json!({"dictationVoiceLabel":null}),
+        json!({"dictationVoiceLabel":"Name","parakeetUrl":""}),
+    ] {
+        let response = patch(&owner, invalid).await.unwrap();
+        assert_eq!(response.status(), 400);
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            json!({"error":"Invalid speaker name."})
+        );
+    }
+    let input = json!({
+        "parakeetUrl":"http://127.0.0.1:9200","nemotronUrl":"","nemotronModel":"nemotron",
+        "obsidianUrl":"","obsidianVault":"","obsidianToken":"fixture-token",
+    });
+    client
+        .put(&settings)
+        .bearer_auth(&owner)
+        .json(&input)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let setup: Value = patch(&owner, label)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(setup["dictationVoiceLabel"], "Owner");
+    assert_eq!(setup["voiceProfileSamples"], 0);
+    assert_eq!(setup["learnMeetingVoices"], false);
+    assert_eq!(setup["hasObsidianToken"], true);
+    assert!(setup.get("obsidianToken").is_none());
+    assert!(setup.get("voiceProfile").is_none());
+
+    gateway.restart();
+    let settings = format!("{}/api/meeting-recordings/settings", gateway.base);
+    let saved: Value = client
+        .get(&settings)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(saved, setup);
+    let cleared: Value = client
+        .patch(&settings)
+        .bearer_auth(&owner)
+        .json(&json!({"dictationVoiceLabel":""}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(cleared["dictationVoiceLabel"], "");
+    assert_eq!(cleared["voiceProfileSamples"], 0);
+    assert_eq!(cleared["parakeetUrl"], input["parakeetUrl"]);
+    assert_eq!(cleared["hasObsidianToken"], true);
+}
+
+#[tokio::test]
 async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
     use axum::{
         Json, Router,

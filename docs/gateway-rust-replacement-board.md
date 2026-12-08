@@ -103,13 +103,22 @@ entity. Configured Whisper, GPT and ElevenLabs comparisons remain open.
 ## Meeting recording route inventory
 
 The API inventory now includes the 18 routes mounted by the TypeScript
-meeting recording plugin. Eleven have method and path source matches in Rust.
-Seven lack a source match: settings `PATCH`, summary-models `GET`, and the
-five speaker-profile routes for listing, collection settings, sample audio,
-renaming, and deletion. The TypeScript dictation route can also learn from
-speaker embeddings and re-reads configuration to respect concurrent profile
-changes. The Rust dictation fixture covers transcript handling, with speaker
-learning still open.
+meeting recording plugin. On `edfb8bd2`, twelve have method and path source
+matches in Rust. `GET /summary-models` passed the composed binary fixture
+(`01a256ee-af25-7ad0-8616-46345d33c9e3`) from an isolated build of that
+revision. The fixture checks unauthenticated and member access, a missing
+endpoint, model filtering with partial settings, and upstream redirect rejection.
+Settings `PATCH` and five speaker-profile routes for listing, collection settings,
+sample audio, renaming, and deletion were still open at that revision. The
+TypeScript dictation route can also learn from speaker embeddings and re-reads
+configuration to respect concurrent profile changes.
+
+The settings `PATCH` maps to the owner-only dictation label update. The composed
+meeting fixtures passed (`01a256f4-1a36-7755-bdd5-b436a7344795`) and verify
+label validation, restart persistence, clearing the label, and omission of the
+stored profile and token from settings responses. Inventory freshness and all six
+inventory tests passed on the same candidate. All 13 TypeScript meeting and
+dictation reference tests passed (`01a256f3-68d6-7ad6-b127-2329004f0ee6`).
 [TypeScript route group](../packages/gateway/src/routes/meeting-recordings.ts) ·
 [TypeScript dictation handler](../packages/gateway/src/routes/voice.ts) ·
 [Rust route group](../packages/gateway-rust/src/routes/meeting_recordings.rs) ·

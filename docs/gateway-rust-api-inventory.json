@@ -973,8 +973,8 @@
   "summary": {
     "total": 401,
     "unreviewed": 401,
-    "rustSourceMatches": 350,
-    "withoutRustSourceMatch": 51,
+    "rustSourceMatches": 351,
+    "withoutRustSourceMatch": 50,
     "percentNativeTested": null,
     "rustOnlyRoutes": 75,
     "clientPathsWithoutNodeRoute": 8,
@@ -3987,9 +3987,15 @@
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
         "line": 88
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
+        "line": 63
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_plans_routes.rs",
+        "packages/gateway-rust/tests/binary_voice_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
