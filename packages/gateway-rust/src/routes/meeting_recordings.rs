@@ -64,6 +64,10 @@ impl MeetingRecordingRoutes {
                 "/api/meeting-recordings/settings",
                 get(settings).put(settings),
             )
+            .route(
+                "/api/meeting-recordings/summary-models",
+                get(summary_models),
+            )
             .route("/api/meeting-recordings/test", post(check))
             .route("/api/meeting-recordings/preview", post(preview))
             .route("/api/meeting-recordings/jobs", get(latest).post(create))
@@ -182,6 +186,27 @@ async fn settings(State(state): State<MeetingRecordingRoutes>, request: Request)
     {
         Ok(configuration) => response(200, json!(configuration.setup())),
         Err(_) => internal_error(),
+    }
+}
+
+async fn summary_models(
+    State(state): State<MeetingRecordingRoutes>,
+    headers: HeaderMap,
+) -> Response {
+    let owner = match state.owner(&headers).await {
+        Ok(owner) => owner,
+        Err(error) => return *error,
+    };
+    let configuration = match state.load(owner).await {
+        Ok(configuration) => configuration,
+        Err(error) => return *error,
+    };
+    if !configuration.has_nemotron_endpoint() {
+        return job_error(409, "Save the Nemotron URL first.");
+    }
+    match configuration.summary_models(&state.client).await {
+        Some(models) => response(200, json!(models)),
+        None => job_error(502, "Could not load models from the saved Nemotron URL."),
     }
 }
 

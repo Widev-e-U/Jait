@@ -985,7 +985,12 @@ async fn meeting_settings_and_live_preview_through_the_binary() {
     let local = format!("http://localhost:{}", addr.port());
     let mock = Router::new()
         .route("/health", get(|| async { Json(json!({"ready":true})) }))
-        .route("/models", get(|| async { Json(json!({"data":[{"id":"configured-model"}]})) }))
+        .route("/models", get(|headers: HeaderMap| async move {
+            assert!(!headers.contains_key("authorization"));
+            Json(json!({"data":[null, {"id":"configured-model"}, {"id":"alternate"},
+                {"id":"configured-model"}, {"id":""}, {"id":42}, {"id":"😀".repeat(251)}]}))
+        }))
+        .route("/redirect/models", get(|| async { Redirect::temporary("/models") }))
         .route("/vault/Meetings/", get(|headers: HeaderMap| async move {
             assert_eq!(headers["authorization"], "Bearer fixture-token");
             axum::http::StatusCode::OK
@@ -1005,6 +1010,8 @@ async fn meeting_settings_and_live_preview_through_the_binary() {
     let (owner, other) = gateway.register_users(&client).await;
     let base = format!("{}/api/meeting-recordings", gateway.base);
     let settings = format!("{base}/settings");
+    let summary_models = format!("{base}/summary-models");
+    let models = || client.get(&summary_models).bearer_auth(&owner).send();
     let save = |input: Value| {
         client
             .put(&settings)
@@ -1061,7 +1068,45 @@ async fn meeting_settings_and_live_preview_through_the_binary() {
     assert_eq!(defaults["nemotronModel"], "nemotron");
     assert_eq!(defaults["configured"], false);
     assert_eq!(check().await.unwrap().status(), 409);
+    assert_eq!(
+        client.get(&summary_models).send().await.unwrap().status(),
+        401
+    );
+    assert_eq!(
+        client
+            .get(&summary_models)
+            .bearer_auth(&other)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let missing = models().await.unwrap();
+    assert_eq!(missing.status(), 409);
+    assert_eq!(
+        missing.json::<Value>().await.unwrap(),
+        json!({"error":"Save the Nemotron URL first."})
+    );
     let mut input = json!({"parakeetUrl":local,"nemotronUrl":local,"nemotronModel":"configured-model","obsidianUrl":local,"obsidianVault":"fixture-vault","obsidianToken":"fixture-token"});
+    let mut partial = input.clone();
+    partial["obsidianVault"] = json!("");
+    partial["obsidianToken"] = json!("");
+    assert_eq!(save(partial).await.unwrap().status(), 200);
+    let listed = models().await.unwrap().error_for_status().unwrap();
+    assert_eq!(
+        listed.json::<Value>().await.unwrap(),
+        json!(["configured-model", "alternate"])
+    );
+    let mut redirected = input.clone();
+    redirected["nemotronUrl"] = json!(format!("{local}/redirect"));
+    assert_eq!(save(redirected).await.unwrap().status(), 200);
+    let failed = models().await.unwrap();
+    assert_eq!(failed.status(), 502);
+    assert_eq!(
+        failed.json::<Value>().await.unwrap(),
+        json!({"error":"Could not load models from the saved Nemotron URL."})
+    );
     for unsafe_url in [
         "https://example.com:449",
         "http://127.0.0.1",

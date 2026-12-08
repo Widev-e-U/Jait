@@ -973,8 +973,8 @@
   "summary": {
     "total": 401,
     "unreviewed": 401,
-    "rustSourceMatches": 349,
-    "withoutRustSourceMatch": 52,
+    "rustSourceMatches": 350,
+    "withoutRustSourceMatch": 51,
     "percentNativeTested": null,
     "rustOnlyRoutes": 75,
     "clientPathsWithoutNodeRoute": 8,
@@ -3827,7 +3827,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-        "line": 69
+        "line": 73
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -3846,7 +3846,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-        "line": 69
+        "line": 73
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -3865,7 +3865,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-        "line": 74
+        "line": 78
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -3882,7 +3882,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-        "line": 70
+        "line": 74
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -3899,7 +3899,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-        "line": 72
+        "line": 76
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -3916,7 +3916,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-        "line": 73
+        "line": 77
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -3933,7 +3933,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-        "line": 71
+        "line": 75
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -3950,7 +3950,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-        "line": 68
+        "line": 72
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4091,9 +4091,14 @@
         "file": "packages/gateway/src/routes/meeting-recordings.ts",
         "line": 94
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
+        "line": 67
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_plans_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },
@@ -4107,7 +4112,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/meeting_recordings.rs",
-        "line": 67
+        "line": 71
       },
       "rustDispatchCandidate": null,
       "binaryTests": [

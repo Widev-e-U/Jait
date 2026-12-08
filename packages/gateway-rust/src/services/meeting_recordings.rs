@@ -13,7 +13,7 @@ use reqwest::{Client, RequestBuilder, Response};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{net::Ipv4Addr, sync::Arc, time::Duration};
+use std::{collections::HashSet, net::Ipv4Addr, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 use url::{Host, Url};
 
@@ -163,6 +163,26 @@ impl MeetingConfiguration {
         }
     }
 
+    pub fn has_nemotron_endpoint(&self) -> bool {
+        !self.settings.nemotron_url.is_empty()
+    }
+
+    pub async fn summary_models(&self, client: &Client) -> Option<Vec<String>> {
+        let url = service_url(&self.settings.nemotron_url, "/models")?;
+        let response = successful(client.get(url), 10).await?;
+        let value = bounded_json(response).await?;
+        let mut seen = HashSet::new();
+        Some(
+            value["data"]
+                .as_array()?
+                .iter()
+                .filter_map(|model| model["id"].as_str())
+                .filter(|&id| !id.is_empty() && id.encode_utf16().count() <= 500 && seen.insert(id))
+                .map(str::to_owned)
+                .collect(),
+        )
+    }
+
     pub fn configured(&self) -> bool {
         [
             &self.settings.parakeet_url,
@@ -258,14 +278,11 @@ pub async fn connection_checks(
         ))
     };
     let nemotron = async {
-        let url = service_url(&configuration.settings.nemotron_url, "/models")?;
-        let response = successful(client.get(url), 10).await?;
-        let value = bounded_json(response).await?;
         Some(
-            value["data"]
-                .as_array()?
-                .iter()
-                .any(|model| model["id"] == configuration.settings.nemotron_model),
+            configuration
+                .summary_models(client)
+                .await?
+                .contains(&configuration.settings.nemotron_model),
         )
     };
     let obsidian = async {
