@@ -973,8 +973,8 @@
   "summary": {
     "total": 401,
     "unreviewed": 401,
-    "rustSourceMatches": 356,
-    "withoutRustSourceMatch": 45,
+    "rustSourceMatches": 357,
+    "withoutRustSourceMatch": 44,
     "percentNativeTested": null,
     "rustOnlyRoutes": 75,
     "clientPathsWithoutNodeRoute": 8,
@@ -2039,9 +2039,14 @@
         "file": "packages/gateway/src/routes/chat.ts",
         "line": 6581
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/chat_usage.rs",
+        "line": 17
+      },
       "rustDispatchCandidate": null,
-      "binaryTests": [],
+      "binaryTests": [
+        "packages/gateway-rust/tests/binary_chat_session_routes.rs"
+      ],
       "inProcessTests": [],
       "clients": []
     },

@@ -1922,6 +1922,7 @@ impl Application {
                 }
                 .router(),
             );
+        router = router.merge(crate::routes::chat_usage::router(auth.clone()));
         if let Some(chat) = &chat {
             router = router.merge(chat.router_without_trajectory());
         } else {

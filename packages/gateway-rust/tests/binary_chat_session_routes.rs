@@ -443,3 +443,126 @@ async fn prewarm_reports_that_no_provider_session_is_warmed() {
     .await;
     assert_eq!(status, 404, "{body}");
 }
+
+#[tokio::test]
+async fn chat_usage_reports_owner_history_from_retained_context_flow() {
+    let gateway = Gateway::start();
+    let (client, base) = (client(), gateway.base.clone());
+    let usage = "/api/chat/usage";
+    assert_eq!(
+        call(&client, &base, None, "GET", usage, Value::Null)
+            .await
+            .0,
+        401
+    );
+    let (owner, intruder) = owner_and_intruder(&client, &base).await;
+    let session = new_session(&client, &base, &owner).await;
+    let intruder_session = new_session(&client, &base, &intruder).await;
+    let day = (chrono::Utc::now().date_naive() - chrono::Days::new(1)).to_string();
+    let timestamp = format!("{day}T12:00:00.000Z");
+    let db = gateway.db();
+    let priced = json!({"usageSummary":{"totalTokens":32,"cost":{"amount":0.125,"currency":"USD","basis":"configured-rates"}}, "rounds":[{"metrics":{"totalTokens":999}}]});
+    let older = json!({"rounds":[{"metrics":{"promptTokens":11,"completionTokens":7,"tokenUsageEstimated":true}}, {}]});
+    for (id, session, role, flow, at) in [
+        (
+            "priced",
+            &session,
+            "assistant",
+            priced.to_string(),
+            timestamp.as_str(),
+        ),
+        (
+            "older",
+            &session,
+            "assistant",
+            older.to_string(),
+            timestamp.as_str(),
+        ),
+        (
+            "invalid",
+            &session,
+            "assistant",
+            "not JSON".into(),
+            timestamp.as_str(),
+        ),
+        (
+            "user",
+            &session,
+            "user",
+            priced.to_string(),
+            timestamp.as_str(),
+        ),
+        (
+            "other",
+            &intruder_session,
+            "assistant",
+            older.to_string(),
+            timestamp.as_str(),
+        ),
+        (
+            "future",
+            &session,
+            "assistant",
+            priced.to_string(),
+            "2999-01-01T00:00:00.000Z",
+        ),
+    ] {
+        db.execute(
+            "INSERT INTO messages(id, session_id, role, content, context_flow, created_at) VALUES(?1,?2,?3,'fixture',?4,?5)",
+            rusqlite::params![id, session, role, flow, at],
+        ).unwrap();
+    }
+    let result = client
+        .get(format!("{base}{usage}"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(result.status(), 200);
+    assert_eq!(result.headers()["cache-control"], "private, no-store");
+    let month: Value = result.json().await.unwrap();
+    let buckets = month["buckets"].as_array().unwrap();
+    assert_eq!(buckets.len(), 30);
+    let bucket = buckets.iter().find(|bucket| bucket["date"] == day).unwrap();
+    assert_eq!(bucket["reportedTokens"].as_f64(), Some(32.0));
+    assert_eq!(bucket["estimatedTokens"].as_f64(), Some(18.0));
+    assert_eq!(month["trackedReplies"], 2);
+    assert_eq!(
+        month["costs"],
+        json!([{"currency":"USD","amount":0.125,"replies":1}])
+    );
+
+    let (status, year) = call(
+        &client,
+        &base,
+        Some(&owner),
+        "GET",
+        &format!("{usage}?period=year"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let buckets = year["buckets"].as_array().unwrap();
+    assert_eq!(buckets.len(), 12);
+    let bucket = buckets
+        .iter()
+        .find(|bucket| bucket["date"] == format!("{}-01", &day[..7]))
+        .unwrap();
+    assert_eq!(bucket["reportedTokens"].as_f64(), Some(32.0));
+    let (status, other) = call(&client, &base, Some(&intruder), "GET", usage, Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(other["trackedReplies"], 1);
+    assert_eq!(other["costs"], json!([]));
+    assert_eq!(
+        call(
+            &client,
+            &base,
+            Some(&owner),
+            "GET",
+            &format!("{usage}?period=week"),
+            Value::Null
+        )
+        .await,
+        (400, json!({"error":"INVALID_PERIOD"}))
+    );
+}

@@ -35,6 +35,7 @@ pub mod persisted_tool_calls;
 pub mod static_asset_cache;
 
 pub mod chat_traces;
+pub(crate) mod chat_usage_history;
 pub mod project_repositories;
 pub mod session_search;
 

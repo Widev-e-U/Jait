@@ -35,6 +35,7 @@ pub mod chat;
 
 pub mod chat_events;
 pub(crate) mod chat_queue;
+pub(crate) mod chat_usage;
 
 pub mod node_credentials;
 pub mod reminders;
