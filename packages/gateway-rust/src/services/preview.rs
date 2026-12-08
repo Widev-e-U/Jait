@@ -273,11 +273,40 @@ impl PreviewOwner {
         error: String,
         resources: PreviewResources,
     ) -> PreviewAction {
+        self.fail_in_state(
+            session_id,
+            generation,
+            error,
+            resources,
+            PreviewStatus::Starting,
+        )
+    }
+
+    pub(super) fn browser_failed(
+        &mut self,
+        session_id: &str,
+        generation: PreviewGeneration,
+        error: String,
+    ) -> PreviewAction {
+        self.fail_in_state(
+            session_id,
+            generation,
+            error,
+            PreviewResources::empty(),
+            PreviewStatus::Ready,
+        )
+    }
+
+    fn fail_in_state(
+        &mut self,
+        session_id: &str,
+        generation: PreviewGeneration,
+        error: String,
+        resources: PreviewResources,
+        expected: PreviewStatus,
+    ) -> PreviewAction {
         match self.sessions.get_mut(session_id) {
-            Some(session)
-                if session.generation == generation
-                    && session.status == PreviewStatus::Starting =>
-            {
+            Some(session) if session.generation == generation && session.status == expected => {
                 session.last_error = Some(error);
                 session.retain_error_after_cleanup = true;
                 session.status = PreviewStatus::Stopping;

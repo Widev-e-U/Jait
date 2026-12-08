@@ -67,19 +67,17 @@ navigation performed inside the browser, including history and redirects.
 [Reference service](../packages/gateway/src/services/preview.ts#L602) ·
 [Address bar consumer](../apps/web/src/components/remote/browser-address-bar.tsx#L80).
 
-The Rust preview mount currently builds browser state from HTTP snapshots. Its
-optional configured CDP endpoint and target are gateway-wide and carry no
-per-session browser ownership evidence. The native `BrowserSurface` metrics
-interface and `SandboxManager` lease are present, but preview startup does not
-compose them into a running session browser. A polling timer over the configured
-CDP target would allow a navigation sample from one browser to be associated with
-a different preview. Keep this service pending in the inventory until the
-standalone runtime owns the browser and the target it samples.
+The Rust browser state API currently builds snapshots over HTTP. Its optional
+configured CDP endpoint and target are gateway-wide. Managed preview startup
+owns an isolated browser per generation and provides its private RFB view.
+Keep URL refresh pending until the gateway can sample a CDP target bound to
+that generation. Sampling the gateway-wide target could associate a navigation
+with a different preview.
 [Rust preview mount](../packages/gateway-rust/src/runtime/preview_mount.rs) ·
 [Sandbox browser lease](../packages/gateway-rust/src/security/sandbox_manager.rs#L248).
 
-The native preview lease creates the sandbox with Docker before starting it.
-It uses the prepared native browser image and asks the local engine to allocate
+The earlier loopback-port preview lease creates the sandbox with Docker before
+starting it. It uses the prepared native browser image and asks the local engine to allocate
 IPv4 loopback noVNC, VNC, and CDP ports. The reference container live-view path
 also disables the project mount and returns these three ports. The native lease
 validates the reported bindings before probing readiness. A failed create
@@ -88,11 +86,8 @@ cancelled waiter leaves teardown to the supervisor, which removes the full
 container ID. The Unix executable adapter pins the Docker path and socket and
 starts children with an empty environment and a private working and config
 directory. It bounds subprocess output and lifetime and can drain teardown
-submitted during launch. Gateway composition must stop new launches and release
-session leases before draining the adapter. Wiring it into session startup,
-enforcing Chromium network policy, and reconciling stopped containers that
-appear after failed-create inspection are open. Preview URL refresh coverage
-remains pending.
+submitted during launch. Reconciliation of stopped containers that appear after
+failed-create inspection remains open.
 [Reference live-view launcher](../packages/gateway/src/services/live-view-manager.ts#L74) ·
 [Native preview lease](../packages/gateway-rust/src/security/sandbox_manager_preview.rs) ·
 [Unix Docker adapter](../packages/gateway-rust/src/runtime/preview_docker.rs) ·
@@ -227,11 +222,29 @@ same registry. The noVNC viewer grant rewrites the selected socket path in a
 same-origin viewer URL, preserving query and fragment settings for both viewer
 variants. Focused fixtures cover owner isolation, expiration, legacy port
 lookup, binary exchange, rejection of text frames and viewer URL rewriting.
-The composed managed launch and authenticated viewer flow still need end-to-end
-verification.
 [Web client path validation](../apps/web/src/components/chat/chat-browser-view.tsx) ·
 [Live-view lookup](../packages/gateway-rust/src/routes/preview_proxy.rs) ·
 [WebSocket relay](../packages/gateway-rust/src/runtime/ws_transport.rs).
+
+On the standalone settings-backed application, configure absolute paths to the
+trusted Docker CLI and local Unix socket with
+`JAIT_RUST_PREVIEW_DOCKER_EXECUTABLE` and `JAIT_RUST_PREVIEW_DOCKER_SOCKET`.
+The database parent must leave room for the relay's Unix socket path. Prepare
+`jait/sandbox-browser:recovery-v3` on that engine before use. Without Docker
+configuration, the existing Rust local preview path remains available.
+
+The preview mount launches the isolated browser after the consented local HTTP
+origin passes readiness. It publishes `remoteBrowser.novncUrl` and a numeric
+`novncPort` handle that fits exactly in a JavaScript number. `vncPort` is `null`
+because the raw RFB socket stays inside the container. The web preview panels
+use the viewer URL and the existing signed grant. The gateway revokes the
+lease on replacement, stop, archival and shutdown, and waits for pending
+Docker cleanup during graceful shutdown. The binary fixture exercises the
+signed RFB path and the lifecycle against a fake local engine. A composed run
+with the live `recovery-v3` image and Chromium still needs evidence.
+[Preview mount](../packages/gateway-rust/src/runtime/preview_mount.rs) ·
+[Project preview panel](../apps/web/src/components/project/project-panel.tsx) ·
+[Binary fixture](../packages/gateway-rust/tests/binary_session_routes.rs).
 
 The local Docker adapter implements the separate typed browser image build
 port for `recovery-v3`. It accepts only the embedded browser Dockerfile and

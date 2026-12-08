@@ -487,6 +487,8 @@ pub struct Application {
     questions: crate::services::input_requests::UserQuestionService,
     secret_input: crate::services::input_requests::SecretInputService,
     preview_routes: Arc<crate::routes::preview::PreviewRoutes>,
+    #[cfg(unix)]
+    preview_runtime: Arc<super::preview_mount::PreviewRuntime>,
     preview_ports: crate::routes::preview_proxy::PreviewPortRegistry,
     live_view_ports: crate::routes::preview_proxy::PreviewPortRegistry,
     terminals: TerminalRoutes,
@@ -917,8 +919,27 @@ impl Application {
         provider_registry.register(Arc::new(
             crate::providers::jait_provider::JaitProvider::new(NonZeroU16::new(8).unwrap(), 1024)?,
         ));
-        let (mut auth, database_owner) = tokio::task::spawn_blocking(move || {
+        let (mut auth, database_owner, managed_preview) = tokio::task::spawn_blocking(move || {
             let owner = acquire_database_owner(&database_path)?;
+            #[cfg(unix)]
+            let managed_preview = if settings_chat {
+                match (
+                    std::env::var_os("JAIT_RUST_PREVIEW_DOCKER_EXECUTABLE"),
+                    std::env::var_os("JAIT_RUST_PREVIEW_DOCKER_SOCKET"),
+                ) {
+                    (Some(executable), Some(socket)) => Some(super::preview_mount::ManagedPreviewConfig::new(
+                        database_path.parent().ok_or("Preview state requires a database parent")?,
+                        std::path::Path::new(&executable),
+                        std::path::Path::new(&socket),
+                    ).map_err(|error| format!("Invalid managed preview configuration: {error:?}"))?),
+                    (None, None) => None,
+                    _ => return Err("Set both JAIT_RUST_PREVIEW_DOCKER_EXECUTABLE and JAIT_RUST_PREVIEW_DOCKER_SOCKET".into()),
+                }
+            } else {
+                None
+            };
+            #[cfg(not(unix))]
+            let managed_preview = ();
             #[cfg(target_os = "linux")]
             ensure_node_orchestration_stopped(&database_path)?;
             let mut database = db::open_database(&database_path)?;
@@ -936,9 +957,11 @@ impl Application {
                 },
                 NonZeroU16::new(64).unwrap(),
             )?;
-            Ok::<_, ApplicationError>((AuthState::from_worker(worker, jwt_secret)?, owner))
+            Ok::<_, ApplicationError>((AuthState::from_worker(worker, jwt_secret)?, owner, managed_preview))
         })
         .await??;
+        #[cfg(not(unix))]
+        let () = managed_preview;
         auth.cors_origin = config.cors_origin;
         // The settings page lists the tools this gateway can really run, the same set `/api/tools` offers.
         auth.tools = Some(
@@ -1682,6 +1705,17 @@ impl Application {
                     .router(),
             )
             .merge(email_routes.router());
+        #[cfg(unix)]
+        let (preview_routes, preview_browser_host, preview_runtime) =
+            super::preview_mount::mount_preview(
+                auth.clone(),
+                consent.clone(),
+                preview_ports.clone(),
+                live_view_ports.clone(),
+                ws_hub.clone(),
+                managed_preview,
+            );
+        #[cfg(not(unix))]
         let (preview_routes, preview_browser_host) = super::preview_mount::preview_routes_with_host(
             auth.clone(),
             consent.clone(),
@@ -1944,6 +1978,8 @@ impl Application {
                 questions,
                 secret_input,
                 preview_routes,
+                #[cfg(unix)]
+                preview_runtime,
                 preview_ports,
                 live_view_ports,
                 terminals: terminal_routes,
@@ -2379,6 +2415,8 @@ impl Application {
         let shutdown_provider_updates = provider_updates.clone();
         let shutdown_provider_login_watches = self.provider_login_watches.clone();
         let ws = self.ws_transport.clone();
+        #[cfg(unix)]
+        let preview_runtime = self.preview_runtime;
         let shutdown = async move {
             shutdown.await;
             shutdown_provider_login_watches.stop();
@@ -2399,6 +2437,8 @@ impl Application {
                 updates.stop();
             }
             shutdown_channels.shutdown().await;
+            #[cfg(unix)]
+            preview_runtime.shutdown().await;
             meetings.close();
             if let Some(worker) = plan_worker {
                 worker.close();

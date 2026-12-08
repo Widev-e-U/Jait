@@ -37,7 +37,7 @@ pub struct PreviewPortRegistry(Arc<PreviewPorts>);
 struct PreviewPorts {
     legacy: RwLock<HashMap<u16, HashSet<String>>>,
     #[cfg(unix)]
-    managed: RwLock<HashMap<u128, (String, PreviewRfbAccess)>>,
+    managed: RwLock<HashMap<u64, (String, PreviewRfbAccess)>>,
 }
 
 pub(crate) enum LiveViewTarget {
@@ -49,7 +49,7 @@ pub(crate) enum LiveViewTarget {
 #[cfg(unix)]
 pub(crate) struct ManagedLiveViewRegistration {
     ports: Arc<PreviewPorts>,
-    pub(crate) handle: u128,
+    pub(crate) handle: u64,
 }
 
 #[cfg(unix)]
@@ -99,9 +99,10 @@ impl PreviewPortRegistry {
     ) -> ManagedLiveViewRegistration {
         let mut managed = self.0.managed.write().unwrap_or_else(|e| e.into_inner());
         loop {
-            // A v4 UUID represented in decimal keeps the noVNC path grammar and
-            // is always outside the TCP port range due to its version bits.
-            let handle = uuid::Uuid::new_v4().as_u128();
+            // Keep the handle outside the TCP range and exactly representable
+            // in the client's numeric novncPort field. It is not a credential.
+            let id = uuid::Uuid::new_v4().as_u128();
+            let handle = (1_u64 << 52) | (id as u64 & ((1_u64 << 52) - 1));
             if let std::collections::hash_map::Entry::Vacant(entry) = managed.entry(handle) {
                 entry.insert((owner, access));
                 return ManagedLiveViewRegistration {
@@ -120,7 +121,7 @@ impl PreviewPortRegistry {
         }
         #[cfg(unix)]
         {
-            let handle: u128 = value.parse().ok()?;
+            let handle: u64 = value.parse().ok()?;
             if handle.to_string() != value {
                 return None;
             }

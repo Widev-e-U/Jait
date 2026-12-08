@@ -57,6 +57,7 @@ pub fn preview_routes(
         preview_ports,
         PreviewPortRegistry::default(),
         ws_hub,
+        None,
     )
     .0
 }
@@ -69,12 +70,28 @@ pub fn preview_routes_with_host(
     live_view_ports: PreviewPortRegistry,
     ws_hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
 ) -> (PreviewRoutes, Arc<dyn DevToolsHost>) {
-    unix_impl::preview_routes_with_host(auth, consent, preview_ports, live_view_ports, ws_hub)
+    let (routes, devtools, _) = unix_impl::preview_routes_with_host(
+        auth,
+        consent,
+        preview_ports,
+        live_view_ports,
+        ws_hub,
+        None,
+    );
+    (routes, devtools)
 }
 
 #[cfg(unix)]
+pub(super) use unix_impl::{
+    ManagedPreviewConfig, PreviewRuntime, preview_routes_with_host as mount_preview,
+};
+
+#[cfg(unix)]
 mod unix_impl {
-    use super::super::{blocking::BlockingLane, preview_authority::LocalPreviewScope};
+    use super::super::{
+        blocking::BlockingLane, preview_authority::LocalPreviewScope,
+        preview_docker::LocalPreviewDockerHost, preview_managed::ManagedPreviewLease,
+    };
     use crate::{
         execution::process_runner::{ProcessCancellation, ProcessPool},
         routes::{
@@ -89,10 +106,13 @@ mod unix_impl {
             },
             preview_proxy::PreviewPortRegistry,
         },
-        security::consent_manager::ConsentManager,
+        security::{
+            consent_manager::ConsentManager,
+            sandbox_manager::{PreviewBrowserLauncher, PreviewRfbAccess},
+        },
         services::{
-            preview::{OwnedPreview, PreviewLogStream, PreviewStatus},
-            preview_host::{LocalStart, PreviewHost},
+            preview::{OwnedPreview, PreviewGeneration, PreviewLogStream, PreviewStatus},
+            preview_host::{LocalStart, PreviewHost, ReadyPreviewOrigin},
             preview_process::LocalPreviewRunner,
             sessions::SessionService,
         },
@@ -105,11 +125,11 @@ mod unix_impl {
         collections::HashMap,
         net::IpAddr,
         num::NonZeroU16,
-        path::PathBuf,
+        path::{Path, PathBuf},
         sync::{Arc, Mutex, OnceLock},
         time::Duration,
     };
-    use tokio::sync::Mutex as AsyncMutex;
+    use tokio::sync::{Mutex as AsyncMutex, RwLock};
 
     const MAX_SESSIONS_PER_OWNER: usize = 4;
     const MAX_CONCURRENT_PROCESSES: u16 = 8;
@@ -137,7 +157,21 @@ mod unix_impl {
         url: Option<String>,
         registered_port: Option<u16>,
         last_start: StartParams,
+        managed_viewer: Option<ManagedViewer>,
     }
+
+    enum ManagedViewer {
+        Starting(ProcessCancellation),
+        Ready {
+            lease: ManagedPreviewLease,
+            handle: u64,
+            started_at: String,
+        },
+        Failed,
+    }
+
+    const VIEWER_START_ERROR: &str = "Unable to start the managed preview browser";
+    const VIEWER_CLOSED: &str = "Managed preview browser closed";
 
     #[derive(Clone)]
     struct BrowserSessionRecord {
@@ -285,11 +319,23 @@ mod unix_impl {
             }
         }
 
+        fn remove_viewer(&mut self, session_id: &str) -> Option<ManagedPreviewLease> {
+            match self.meta.get_mut(session_id)?.managed_viewer.take()? {
+                ManagedViewer::Starting(cancel) => {
+                    cancel.cancel();
+                    None
+                }
+                ManagedViewer::Ready { lease, .. } => Some(lease),
+                ManagedViewer::Failed => None,
+            }
+        }
+
         fn sync_session(&mut self, session_id: &str) {
             let _ = self.host.collect_output(session_id);
             let exited = self.host.observe_exit(session_id);
             if exited {
                 self.unregister_port(session_id);
+                drop(self.remove_viewer(session_id));
                 if let Some(meta) = self.meta.get_mut(session_id) {
                     meta.updated_at = now_iso();
                 }
@@ -320,6 +366,35 @@ mod unix_impl {
             };
             let meta = self.meta.get(session_id);
             let mut value = serialize_session(state, meta);
+            if let Some(viewer) = meta.and_then(|m| m.managed_viewer.as_ref()) {
+                match viewer {
+                    ManagedViewer::Starting(_) if state.status == PreviewStatus::Ready => {
+                        value["status"] = json!("starting");
+                    }
+                    ManagedViewer::Ready {
+                        lease,
+                        handle,
+                        started_at,
+                    } if lease.is_open() => {
+                        let url =
+                            format!("/noVNC/vnc_lite.html?path=api/live-view/{handle}/websockify");
+                        value["url"] = json!(url);
+                        value["remoteBrowser"] = json!({
+                            "containerName": "live-view",
+                            "novncUrl": url,
+                            "novncPort": handle,
+                            "vncPort": Value::Null,
+                            "startedAt": started_at,
+                        });
+                    }
+                    ManagedViewer::Ready { .. } => {
+                        value["status"] = json!("error");
+                        value["lastError"] = json!(VIEWER_CLOSED);
+                    }
+                    ManagedViewer::Failed | ManagedViewer::Starting(_) => {}
+                }
+                return value;
+            }
             if let Some(browser) = browser {
                 value["browserId"] = json!(browser.browser_id);
                 value["url"] = json!(browser.current_url());
@@ -363,6 +438,9 @@ mod unix_impl {
     impl Drop for OwnerPreviews {
         fn drop(&mut self) {
             for meta in self.meta.values_mut() {
+                if let Some(ManagedViewer::Starting(cancel)) = &meta.managed_viewer {
+                    cancel.cancel();
+                }
                 if let Some(port) = meta.registered_port.take() {
                     self.preview_ports.unregister(&self.owner_id, port);
                 }
@@ -370,7 +448,29 @@ mod unix_impl {
         }
     }
 
-    struct PreviewRuntime {
+    pub(crate) struct ManagedPreviewConfig {
+        state_dir: PathBuf,
+        docker: Arc<LocalPreviewDockerHost>,
+        launcher: PreviewBrowserLauncher,
+    }
+
+    impl ManagedPreviewConfig {
+        pub(crate) fn new(
+            state_dir: &Path,
+            executable: &Path,
+            socket: &Path,
+        ) -> Result<Self, crate::tools::core_io::HostError> {
+            let docker = Arc::new(LocalPreviewDockerHost::new(executable, state_dir, socket)?);
+            let launcher = PreviewBrowserLauncher::new(docker.clone(), socket)?;
+            Ok(Self {
+                state_dir: state_dir.to_path_buf(),
+                docker,
+                launcher,
+            })
+        }
+    }
+
+    pub(crate) struct PreviewRuntime {
         auth: AuthState,
         scope: LocalPreviewScope,
         runner: Arc<LocalPreviewRunner>,
@@ -378,6 +478,9 @@ mod unix_impl {
         live_view_ports: PreviewPortRegistry,
         ws_hub: Arc<Mutex<Option<Arc<WsHub>>>>,
         owners: AsyncMutex<HashMap<String, Arc<AsyncMutex<OwnerPreviews>>>>,
+        managed: Option<ManagedPreviewConfig>,
+        closed: ProcessCancellation,
+        browser_admission: RwLock<()>,
         browsers: Arc<Mutex<HashMap<String, BrowserSessionRecord>>>,
     }
 
@@ -703,11 +806,12 @@ mod unix_impl {
             // Stop any previous preview for this session before starting a new generation.
             let generation = {
                 let mut guard = owner_handle.lock().await;
-                if cancel.is_cancelled() {
+                if cancel.is_cancelled() || self.closed.is_cancelled() {
                     return Err(PreviewFailure::Failed);
                 }
                 if guard.host.state(&session_id).is_some() {
                     guard.unregister_port(&session_id);
+                    drop(guard.remove_viewer(&session_id));
                     guard
                         .host
                         .stop(&session_id)
@@ -716,7 +820,7 @@ mod unix_impl {
                 }
                 let now = now_iso();
                 let target_str = params.target.clone().unwrap_or_default();
-                if cancel.is_cancelled() {
+                if cancel.is_cancelled() || self.closed.is_cancelled() {
                     return Err(PreviewFailure::Failed);
                 }
                 let generation = guard
@@ -743,6 +847,10 @@ mod unix_impl {
                         url: None,
                         registered_port: None,
                         last_start: params,
+                        managed_viewer: self
+                            .managed
+                            .as_ref()
+                            .map(|_| ManagedViewer::Starting(ProcessCancellation::default())),
                     },
                 );
                 let browser = self.get_browser(&owner_id, &session_id);
@@ -767,6 +875,7 @@ mod unix_impl {
                         }
                         if cancel.is_cancelled() {
                             guard.unregister_port(&session_id);
+                            drop(guard.remove_viewer(&session_id));
                             let _ = guard.host.stop(&session_id).await;
                             return Err(PreviewFailure::Failed);
                         }
@@ -778,6 +887,84 @@ mod unix_impl {
                         guard.sync_session(&session_id);
                         let status = guard.host.state(&session_id).map(|s| s.status);
                         if completed || !matches!(status, Some(PreviewStatus::Starting)) {
+                            if let Some(config) = &runtime.managed
+                                && matches!(status, Some(PreviewStatus::Ready))
+                            {
+                                let origin = guard.host.ready_origin(&session_id, generation);
+                                let Some(ManagedViewer::Starting(replaced)) = guard
+                                    .meta
+                                    .get(&session_id)
+                                    .and_then(|meta| meta.managed_viewer.as_ref())
+                                else {
+                                    return Err(PreviewFailure::Failed);
+                                };
+                                let replaced = replaced.clone();
+                                drop(guard);
+                                let _admitted = runtime.browser_admission.read().await;
+                                let launch = runtime
+                                    .start_viewer(config, origin, &cancel, &replaced)
+                                    .await;
+                                guard = owner_handle.lock().await;
+                                if !guard
+                                    .host
+                                    .state(&session_id)
+                                    .is_some_and(|state| state.generation == generation)
+                                    || replaced.is_cancelled()
+                                    || runtime.closed.is_cancelled()
+                                {
+                                    return Err(PreviewFailure::Failed);
+                                }
+                                if cancel.is_cancelled() {
+                                    guard.unregister_port(&session_id);
+                                    drop(guard.remove_viewer(&session_id));
+                                    let _ = guard.host.stop(&session_id).await;
+                                    return Err(PreviewFailure::Failed);
+                                }
+                                let viewer = match launch {
+                                    Some(mut lease)
+                                        if lease.is_open()
+                                            && guard
+                                                .host
+                                                .ready_origin(&session_id, generation)
+                                                .is_some() =>
+                                    {
+                                        let handle =
+                                            lease.register_live_view(&runtime.live_view_ports);
+                                        runtime.watch_viewer(
+                                            &owner_handle,
+                                            session_id.clone(),
+                                            generation,
+                                            lease.rfb_access(),
+                                        );
+                                        ManagedViewer::Ready {
+                                            lease,
+                                            handle,
+                                            started_at: now_iso(),
+                                        }
+                                    }
+                                    _ => {
+                                        guard.unregister_port(&session_id);
+                                        if let Err(error) = guard
+                                            .host
+                                            .browser_failed(
+                                                &session_id,
+                                                generation,
+                                                VIEWER_START_ERROR,
+                                            )
+                                            .await
+                                        {
+                                            eprintln!(
+                                                "Managed preview origin cleanup failed: {error}"
+                                            );
+                                        }
+                                        ManagedViewer::Failed
+                                    }
+                                };
+                                if let Some(meta) = guard.meta.get_mut(&session_id) {
+                                    meta.managed_viewer = Some(viewer);
+                                    meta.updated_at = now_iso();
+                                }
+                            }
                             let browser = runtime.get_browser(&owner_id, &session_id);
                             let session = guard.session_json(&session_id, browser.as_ref());
                             runtime.broadcast(&owner_id, &session_id, session.clone());
@@ -792,6 +979,95 @@ mod unix_impl {
             })
             .await
             .map_err(|_| PreviewFailure::Failed)?
+        }
+
+        async fn start_viewer(
+            &self,
+            config: &ManagedPreviewConfig,
+            origin: Option<ReadyPreviewOrigin>,
+            caller: &ProcessCancellation,
+            replaced: &ProcessCancellation,
+        ) -> Option<ManagedPreviewLease> {
+            let origin = origin?;
+            tokio::select! {
+                biased;
+                () = self.closed.wait_cancelled() => None,
+                () = caller.wait_cancelled() => None,
+                () = replaced.wait_cancelled() => None,
+                result = ManagedPreviewLease::start(
+                    &config.state_dir, &config.launcher, &config.docker, self.auth.worker(), origin,
+                ) => result.ok(),
+            }
+        }
+
+        fn watch_viewer(
+            self: &Arc<Self>,
+            owner: &Arc<AsyncMutex<OwnerPreviews>>,
+            session_id: String,
+            generation: PreviewGeneration,
+            access: PreviewRfbAccess,
+        ) {
+            let runtime = Arc::downgrade(self);
+            let owner = Arc::downgrade(owner);
+            tokio::spawn(async move {
+                access.closed().await;
+                let (Some(runtime), Some(owner)) = (runtime.upgrade(), owner.upgrade()) else {
+                    return;
+                };
+                let mut owner = owner.lock().await;
+                if !owner
+                    .host
+                    .state(&session_id)
+                    .is_some_and(|state| state.generation == generation)
+                    || !matches!(
+                        owner
+                            .meta
+                            .get(&session_id)
+                            .and_then(|meta| meta.managed_viewer.as_ref()),
+                        Some(ManagedViewer::Ready { .. })
+                    )
+                {
+                    return;
+                }
+                owner.unregister_port(&session_id);
+                drop(owner.remove_viewer(&session_id));
+                if let Err(error) = owner
+                    .host
+                    .browser_failed(&session_id, generation, VIEWER_CLOSED)
+                    .await
+                {
+                    eprintln!("Managed preview origin cleanup failed: {error}");
+                }
+                if let Some(meta) = owner.meta.get_mut(&session_id) {
+                    meta.managed_viewer = Some(ManagedViewer::Failed);
+                    meta.updated_at = now_iso();
+                }
+                let state = owner.session_json(&session_id, None);
+                runtime.broadcast(&owner.owner_id, &session_id, state);
+            });
+        }
+
+        pub(crate) async fn shutdown(&self) {
+            let Some(config) = &self.managed else { return };
+            self.closed.cancel();
+            let _closed = self.browser_admission.write().await;
+            let owners: Vec<_> = self.owners.lock().await.values().cloned().collect();
+            for owner in owners {
+                let mut owner = owner.lock().await;
+                let sessions: Vec<_> = owner.meta.keys().cloned().collect();
+                for session_id in sessions {
+                    owner.unregister_port(&session_id);
+                    if let Some(lease) = owner.remove_viewer(&session_id)
+                        && let Err(error) = lease.stop().await
+                    {
+                        eprintln!("Managed preview browser cleanup failed: {error:?}");
+                    }
+                    if let Err(error) = owner.host.stop(&session_id).await {
+                        eprintln!("Managed preview origin cleanup failed: {error}");
+                    }
+                }
+            }
+            config.docker.drain().await;
         }
 
         async fn apply_browser_navigation(
@@ -1245,11 +1521,12 @@ mod unix_impl {
                         return Ok(PreviewReply::Value(json!(false)));
                     }
                     guard.unregister_port(&call.session_id);
-                    guard
-                        .host
-                        .stop(&call.session_id)
-                        .await
-                        .map_err(|_| PreviewFailure::Failed)?;
+                    let viewer = guard.remove_viewer(&call.session_id);
+                    let stopped_origin = guard.host.stop(&call.session_id).await;
+                    if let Some(lease) = viewer {
+                        lease.stop().await.map_err(|_| PreviewFailure::Failed)?;
+                    }
+                    stopped_origin.map_err(|_| PreviewFailure::Failed)?;
                     let stopped = guard.meta.remove(&call.session_id).map(|meta| {
                         json!({
                             "id": call.session_id,
@@ -1289,7 +1566,8 @@ mod unix_impl {
         preview_ports: PreviewPortRegistry,
         live_view_ports: PreviewPortRegistry,
         ws_hub: Arc<Mutex<Option<Arc<WsHub>>>>,
-    ) -> (PreviewRoutes, Arc<dyn DevToolsHost>) {
+        managed: Option<ManagedPreviewConfig>,
+    ) -> (PreviewRoutes, Arc<dyn DevToolsHost>, Arc<PreviewRuntime>) {
         let filesystem = BlockingLane::new(NonZeroU16::new(4).expect("nonzero"));
         let scope = LocalPreviewScope::new(auth.clone(), filesystem);
         let authority = scope.launch_authority(consent);
@@ -1309,13 +1587,17 @@ mod unix_impl {
             live_view_ports,
             ws_hub,
             owners: AsyncMutex::new(HashMap::new()),
+            managed,
+            closed: ProcessCancellation::default(),
+            browser_admission: RwLock::new(()),
             browsers,
         });
+        let route_runtime = runtime.clone();
         let port: PreviewPort = Arc::new(move |call, cancel| {
-            let runtime = runtime.clone();
+            let runtime = route_runtime.clone();
             Box::pin(async move { runtime.handle(call, cancel).await })
         });
-        (PreviewRoutes::new(auth).with_port(port), host)
+        (PreviewRoutes::new(auth).with_port(port), host, runtime)
     }
 
     fn now_iso() -> String {

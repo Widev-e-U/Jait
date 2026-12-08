@@ -77,7 +77,7 @@ interface PreviewSessionState {
     containerName: string
     novncUrl: string
     novncPort: number
-    vncPort: number
+    vncPort: number | null
     startedAt: string
   } | null
   lastError: string | null

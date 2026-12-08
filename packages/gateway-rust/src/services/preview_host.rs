@@ -315,7 +315,6 @@ impl PreviewHost {
     /// Cancel startup and await its completion, or stop the owned process. If this
     /// future is dropped, handles remain in the host for a subsequent stop call.
     pub async fn stop(&mut self, session_id: &str) -> Result<(), String> {
-        self.output.remove(session_id);
         let action = self.owner.stop(session_id);
         let generation = match action {
             PreviewAction::CancelAndCleanup { generation, .. } => generation,
@@ -325,6 +324,31 @@ impl PreviewHost {
             },
             _ => return Err("Unexpected preview stop action".into()),
         };
+        self.cleanup(session_id, generation).await
+    }
+
+    pub async fn browser_failed(
+        &mut self,
+        session_id: &str,
+        generation: PreviewGeneration,
+        error: &str,
+    ) -> Result<(), String> {
+        if matches!(
+            self.owner
+                .browser_failed(session_id, generation, error.to_owned()),
+            PreviewAction::CancelAndCleanup { .. }
+        ) {
+            self.cleanup(session_id, generation).await?;
+        }
+        Ok(())
+    }
+
+    async fn cleanup(
+        &mut self,
+        session_id: &str,
+        generation: PreviewGeneration,
+    ) -> Result<(), String> {
+        self.output.remove(session_id);
         if let Some(Effect::Starting { cancel, task }) = self.effects.get_mut(session_id) {
             cancel.cancel();
             let result = task.await;

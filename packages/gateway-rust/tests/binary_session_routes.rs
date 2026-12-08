@@ -23,6 +23,10 @@ impl Gateway {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/binary-session-routes-tests")
             .join(uuid::Uuid::new_v4().to_string());
+        Self::start_in(directory, env)
+    }
+
+    fn start_in(directory: PathBuf, env: &[(&str, &str)]) -> Self {
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
@@ -857,11 +861,41 @@ async fn preview_reads_are_owner_scoped_through_the_binary() {
 #[cfg(unix)]
 #[tokio::test]
 async fn preview_lifecycle_and_dev_proxy_work_through_the_binary() {
-    use futures_util::StreamExt;
-    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+    let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());
+    let gateway = Gateway::start_with_env(&[("PATH", &path)]);
+    preview_lifecycle(gateway, false).await;
+}
 
-    let path_env = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());
-    let gateway = Gateway::start_with_env(&[("PATH", &path_env)]);
+#[cfg(unix)]
+#[tokio::test]
+async fn managed_preview_live_view_works_through_the_binary() {
+    let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/fake-managed-preview-docker.py"
+    );
+    // Keep the database parent short enough for the platform's Unix socket limit.
+    let artifact_root = std::env::var_os("JAIT_PREVIEW_TEST_ARTIFACTS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.jait/artifacts"));
+    let gateway = Gateway::start_in(
+        artifact_root.join(format!("pv-{}", uuid::Uuid::new_v4().simple())),
+        &[
+            ("PATH", &path),
+            ("JAIT_RUST_PREVIEW_DOCKER_EXECUTABLE", fixture),
+            (
+                "JAIT_RUST_PREVIEW_DOCKER_SOCKET",
+                "/run/jait-preview-fixture.sock",
+            ),
+        ],
+    );
+    preview_lifecycle(gateway, true).await;
+}
+
+#[cfg(unix)]
+async fn preview_lifecycle(mut gateway: Gateway, managed: bool) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .build()
@@ -1016,39 +1050,88 @@ server.listen(port, "127.0.0.1", () => {
         panic!("no preview.start consent request appeared");
     };
 
-    // Start preview.
-    let start_task = tokio::spawn({
-        let client = client.clone();
-        let base = gateway.base.clone();
+    let start = |session_id: &str| {
         let owner = owner.clone();
-        let session_id = session_id.clone();
+        let base = gateway.base.clone();
+        let client = client.clone();
+        let session_id = session_id.to_owned();
         async move {
-            client
+            let response = client
                 .post(format!("{base}/api/preview/start"))
                 .bearer_auth(&owner)
-                .json(&json!({
-                    "sessionId": session_id,
-                    "command": "node server.mjs",
-                    "port": free_port,
-                }))
-                .send()
-                .await
-                .unwrap()
+                .json(&json!({"sessionId": session_id, "command": "node server.mjs", "port": free_port}))
+                .send();
+            let (response, ()) = tokio::join!(
+                response,
+                approve_consent(client.clone(), base.clone(), owner.clone())
+            );
+            let response = response.unwrap();
+            let status = response.status();
+            let body: Value = response.json().await.unwrap();
+            assert_eq!(status, 200, "start failed: {body}");
+            body
         }
-    });
-    let approve_task = tokio::spawn(approve_consent(
-        client.clone(),
-        gateway.base.clone(),
-        owner.clone(),
-    ));
-    let start_resp = start_task.await.unwrap();
-    let start_status = start_resp.status();
-    let started: Value = start_resp.json().await.unwrap();
-    assert_eq!(start_status, 200, "start failed: {started}");
-    approve_task.await.unwrap();
+    };
+    let started = start(&session_id).await;
     assert_eq!(started["session"]["status"], "ready", "{started}");
     assert_eq!(started["session"]["port"], free_port);
     assert_eq!(started["session"]["sharedWithAgent"], false);
+    let mut viewer = None;
+    let mut viewer_socket = None;
+    if managed {
+        let remote = &started["session"]["remoteBrowser"];
+        let handle = remote["novncPort"].as_u64().unwrap();
+        assert!((65536..(1 << 53)).contains(&handle));
+        let socket = format!("api/live-view/{handle}/websockify");
+        let source = format!("/noVNC/vnc_lite.html?path={socket}");
+        assert_eq!(started["session"]["url"], source);
+        assert_eq!(remote["novncUrl"], source);
+        assert!(remote["vncPort"].is_null());
+        let denied = client
+            .post(format!("{}/api/preview/access", gateway.base))
+            .bearer_auth(&other)
+            .json(&json!({"source": source}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), 404);
+        let grant = client
+            .post(format!("{}/api/preview/access", gateway.base))
+            .bearer_auth(&owner)
+            .json(&json!({"source": source}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let url = reqwest::Url::parse(grant["url"].as_str().unwrap()).unwrap();
+        assert_eq!(url.path(), "/noVNC/vnc_lite.html");
+        let socket = url.query_pairs().find(|(k, _)| k == "path").unwrap().1;
+        assert!(socket.starts_with("preview/"));
+        assert!(socket.ends_with(&format!("/live/{handle}/websockify")));
+        let signed_ws = format!("{}/{socket}", gateway.base.replacen("http://", "ws://", 1));
+        let (mut stream, _) = tokio_tungstenite::connect_async(&signed_ws).await.unwrap();
+        let version = tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .into_data();
+        assert_eq!(&version[..], b"RFB 003.008\n");
+        stream.send(Message::Binary(version)).await.unwrap();
+        let security = tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .into_data();
+        assert_eq!(&security[..], &[1, 1]);
+        viewer = Some(signed_ws);
+        viewer_socket = Some(stream);
+    }
 
     // Verify `preview.session` WS event reached the owner.
     let mut saw_preview_ready = false;
@@ -1194,6 +1277,19 @@ server.listen(port, "127.0.0.1", () => {
         .await
         .unwrap();
     assert_eq!(restart_resp["session"]["status"], "ready");
+    if let Some(old) = viewer {
+        assert_ne!(
+            started["session"]["remoteBrowser"]["novncPort"],
+            restart_resp["session"]["remoteBrowser"]["novncPort"]
+        );
+        assert!(matches!(tokio_tungstenite::connect_async(old).await,
+            Err(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == 403));
+        let mut stream = viewer_socket.unwrap();
+        let closed = tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .unwrap();
+        assert!(!matches!(closed, Some(Ok(Message::Binary(_)))));
+    }
 
     // POST /api/preview/stop unregisters the port and stops the preview.
     let stop_resp: Value = client
@@ -1220,6 +1316,113 @@ server.listen(port, "127.0.0.1", () => {
         "after stop status: {}",
         after_stop.status()
     );
+    if managed {
+        let source = &restart_resp["session"]["remoteBrowser"]["novncUrl"];
+        let removed = client
+            .post(format!("{}/api/preview/access", gateway.base))
+            .bearer_auth(&owner)
+            .json(&json!({"source": source}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(removed.status(), 404);
+        let removal_count = || {
+            std::fs::read_dir(&gateway.directory)
+                .unwrap()
+                .map(|entry| entry.unwrap())
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with("removed-"))
+                .count()
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while removal_count() != 2 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("both isolated containers should be reaped by exact ID");
+
+        let archived_preview = start(&session_id).await;
+        assert_eq!(archived_preview["session"]["status"], "ready");
+        client
+            .post(format!(
+                "{}/api/sessions/{session_id}/archive",
+                gateway.base
+            ))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let archived_viewer = &archived_preview["session"]["remoteBrowser"]["novncUrl"];
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let viewer = client
+                    .post(format!("{}/api/preview/access", gateway.base))
+                    .bearer_auth(&owner)
+                    .json(&json!({"source": archived_viewer}))
+                    .send()
+                    .await
+                    .unwrap();
+                let origin = client
+                    .get(format!("{}/api/dev-proxy/{free_port}", gateway.base))
+                    .bearer_auth(&owner)
+                    .send()
+                    .await
+                    .unwrap();
+                if viewer.status() == 404
+                    && matches!(origin.status().as_u16(), 403 | 404)
+                    && removal_count() == 3
+                    && tokio::net::TcpStream::connect(("127.0.0.1", free_port))
+                        .await
+                        .is_err()
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("archiving must close the viewer, proxy registration and origin");
+
+        let new_session: Value = client
+            .post(format!("{}/api/sessions", gateway.base))
+            .bearer_auth(&owner)
+            .json(&json!({"projectId": project_id, "projectPath": project_path}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let active = start(new_session["id"].as_str().unwrap()).await;
+        assert_eq!(active["session"]["status"], "ready");
+        drop(ws_stream);
+        // SAFETY: this test owns the child and has not reaped it.
+        assert_eq!(
+            unsafe { libc::kill(gateway.child.id() as i32, libc::SIGTERM) },
+            0
+        );
+        tokio::time::timeout(Duration::from_secs(12), async {
+            loop {
+                if let Some(status) = gateway.child.try_wait().unwrap() {
+                    assert!(status.success(), "gateway shutdown returned {status}");
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("gateway shutdown must await managed preview cleanup");
+        assert_eq!(removal_count(), 4);
+        assert!(
+            tokio::net::TcpStream::connect(("127.0.0.1", free_port))
+                .await
+                .is_err()
+        );
+    }
 }
 
 #[tokio::test]

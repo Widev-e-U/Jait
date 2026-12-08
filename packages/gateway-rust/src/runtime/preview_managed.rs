@@ -1,19 +1,20 @@
 //! Own the isolated browser and the relay for a single admitted local origin.
 use super::{
-    preview_authority::LocalPreviewSessionAuthority, preview_origin_relay::PreviewOriginRelay,
+    preview_authority::LocalPreviewSessionAuthority, preview_docker::LocalPreviewDockerHost,
+    preview_origin_relay::PreviewOriginRelay,
 };
 use crate::{
     db::worker::DatabaseWorker,
     routes::preview_proxy::{ManagedLiveViewRegistration, PreviewPortRegistry},
     security::sandbox_manager::{
-        PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewRfbAccess,
+        PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewDockerHost, PreviewRfbAccess,
     },
     services::preview_host::ReadyPreviewOrigin,
     tools::core_io::HostError,
 };
 use futures_util::future::BoxFuture;
 use std::{path::Path, sync::Arc};
-use tokio::{sync::oneshot, task::JoinHandle};
+use tokio::sync::oneshot;
 
 type Result<T> = std::result::Result<T, HostError>;
 
@@ -44,13 +45,14 @@ pub struct ManagedPreviewLease {
     registration: Option<ManagedLiveViewRegistration>,
     rfb_access: PreviewRfbAccess,
     close: oneshot::Sender<()>,
-    supervisor: JoinHandle<Result<()>>,
+    supervisor: oneshot::Receiver<Result<()>>,
 }
 
 impl ManagedPreviewLease {
     pub async fn start(
         state_dir: &Path,
         launcher: &PreviewBrowserLauncher,
+        docker: &LocalPreviewDockerHost,
         database: DatabaseWorker,
         origin: ReadyPreviewOrigin,
     ) -> Result<Self> {
@@ -74,13 +76,17 @@ impl ManagedPreviewLease {
             .await?;
         let rfb_access = browser.rfb_access();
         let (close, closed) = oneshot::channel();
-        let supervisor = tokio::spawn(async move {
+        let (finished, supervisor) = oneshot::channel();
+        docker.supervise_preview(Box::pin(async move {
             tokio::select! {
                 () = relay.closed() => {},
                 _ = closed => relay.stop().await,
             }
-            browser.stop().await
-        });
+            match finished.send(browser.stop().await) {
+                Ok(()) => Ok(()),
+                Err(result) => result,
+            }
+        }));
         Ok(Self {
             owner,
             registration: None,
@@ -95,13 +101,16 @@ impl ManagedPreviewLease {
     }
 
     /// The client uses this decimal handle only in the gateway's live-view path.
-    pub fn register_live_view(&mut self, live_ports: &PreviewPortRegistry) -> String {
+    pub fn register_live_view(&mut self, live_ports: &PreviewPortRegistry) -> u64 {
         self.registration
             .get_or_insert_with(|| {
                 live_ports.register_managed(self.owner.clone(), self.rfb_access.clone())
             })
             .handle
-            .to_string()
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.rfb_access.is_open()
     }
 
     pub async fn stop(self) -> Result<()> {
