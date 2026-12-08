@@ -1959,15 +1959,16 @@ mod unix_impl {
                         }
                         _ => record.elements.clone(),
                     };
-                    Ok(PreviewReply::Value(json!({
-                        "url": record.current_url(),
-                        "title": record.title,
-                        "statusCode": record.status_code,
-                        "selector": selector,
-                        "text": record.text,
-                        "elements": elements,
-                        "capturedAt": now_iso(),
-                    })))
+                    let mut inspection =
+                        preview_inspection(record.standalone_preview_json(), None, None);
+                    // Preserve the parsed HTTP snapshot fields for existing clients.
+                    inspection["title"] = json!(record.title);
+                    inspection["statusCode"] = json!(record.status_code);
+                    inspection["selector"] = json!(selector);
+                    inspection["text"] = json!(record.text);
+                    inspection["elements"] = json!(elements);
+                    inspection["capturedAt"] = json!(now_iso());
+                    Ok(PreviewReply::Value(inspection))
                 }
                 PreviewOperation::Screenshot => {
                     if self

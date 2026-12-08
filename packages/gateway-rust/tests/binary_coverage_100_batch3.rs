@@ -448,8 +448,16 @@ async fn preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_
         .json()
         .await
         .unwrap();
-    assert_eq!(inspected["inspect"]["title"], "Second Page");
-    let elements = inspected["inspect"]["elements"].as_array().unwrap();
+    let inspection = inspected["inspect"].as_object().unwrap();
+    assert_eq!(inspection["status"], "ready");
+    assert_eq!(inspection["url"], page2);
+    assert_eq!(inspection["browserEvents"], json!([]));
+    assert_eq!(inspection["logs"], json!([]));
+    for key in ["metrics", "screenshot", "page", "snapshot", "target"] {
+        assert_eq!(inspection.get(key), Some(&Value::Null), "{key}");
+    }
+    assert_eq!(inspection["title"], "Second Page");
+    let elements = inspection["elements"].as_array().unwrap();
     assert_eq!(elements.len(), 1);
     assert_eq!(elements[0]["id"], "save");
 
