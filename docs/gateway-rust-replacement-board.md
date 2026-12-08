@@ -164,7 +164,13 @@ of the single socket to exchange bytes with a synthetic origin from another
 nonroot UID with only container loopback available. The relay transports bytes.
 Managed browser composition still needs to enforce HTTP authority and keep
 browser control endpoints outside the preview page's network namespace before
-navigation can use it.
+navigation can use it. The preview host exposes the probe's connected peer only
+when it matches the exact launch address list and the requested generation is
+still ready with an active process and unexpired grant. A missing or unapproved
+peer yields no relay destination. The existing HTTP snapshot path uses its
+original endpoint lookup.
+[Readiness peer](../packages/gateway-rust/src/services/preview_process.rs) ·
+[Generation checks](../packages/gateway-rust/src/services/preview_host.rs) ·
 [Local origin relay and tests](../packages/gateway-rust/src/runtime/preview_origin_relay.rs) ·
 [Local launch policy](../packages/gateway-rust/src/runtime/preview_authority.rs).
 

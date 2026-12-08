@@ -4,13 +4,14 @@
 //! trusted authority. This slice does not create browsers or implement HTTP APIs.
 use super::preview::{
     PreviewAction, PreviewGeneration, PreviewLogStream, PreviewOwner, PreviewResources,
+    PreviewStatus,
 };
 use super::preview_process::{
     LocalPreviewRunner, PreviewProcess, PreviewStartError, PreviewStartInput,
 };
 use super::preview_runner::ProjectSnapshot;
 use crate::execution::process_runner::ProcessCancellation;
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, net::SocketAddr, sync::Arc};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -75,6 +76,23 @@ impl PreviewHost {
     pub fn running_endpoint(&self, session_id: &str) -> Option<(u16, &str, &str)> {
         match self.effects.get(session_id) {
             Some(Effect::Running(process)) => Some((process.port, &process.url, &process.command)),
+            _ => None,
+        }
+    }
+
+    /// The launch probe's approved peer for the current ready generation.
+    /// Callers must recheck the generation after asynchronous work.
+    pub fn ready_origin_peer(
+        &self,
+        session_id: &str,
+        generation: PreviewGeneration,
+    ) -> Option<SocketAddr> {
+        let session = self.owner.get(session_id)?;
+        if session.generation != generation || session.status != PreviewStatus::Ready {
+            return None;
+        }
+        match self.effects.get(session_id)? {
+            Effect::Running(process) => process.readiness_peer(),
             _ => None,
         }
     }
@@ -339,6 +357,104 @@ mod tests {
         num::NonZeroU16,
         sync::atomic::{AtomicUsize, Ordering},
     };
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ready_origin_tracks_the_connected_peer_and_generation() {
+        use crate::{
+            execution::process_runner::ProcessRequest,
+            services::preview_process::ApprovedPreviewLaunch,
+        };
+        use std::{
+            net::Ipv6Addr,
+            time::{Duration, Instant},
+        };
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+            net::{TcpListener, TcpSocket},
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let peer = listener.local_addr().unwrap();
+        let v6 = (Ipv6Addr::LOCALHOST, peer.port()).into();
+        // Reserve the first approved address without listening on it.
+        let reserved = TcpSocket::new_v6().unwrap();
+        reserved.bind(v6).unwrap();
+        let server = tokio::spawn(async move {
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut stream = BufReader::new(stream);
+                let mut line = String::new();
+                while stream.read_line(&mut line).await.unwrap() != 0 && line != "\r\n" {
+                    line.clear();
+                }
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await
+                    .unwrap();
+            }
+        });
+        let runner = Arc::new(LocalPreviewRunner::new(
+            ProcessPool::new(NonZeroU16::new(1).unwrap()),
+            Arc::new(move |launch| {
+                Box::pin(async move {
+                    Ok(ApprovedPreviewLaunch {
+                        process: ProcessRequest {
+                            argv: vec!["/bin/sleep".into(), "30".into()],
+                            cwd: launch.root,
+                            environment: HashMap::new(),
+                            input: None,
+                            timeout: Duration::from_secs(30),
+                            output_limit: 1024,
+                        },
+                        addresses: vec![v6, peer],
+                        expires_at: Instant::now() + Duration::from_secs(30),
+                        revalidate: Box::new(|_| Box::pin(std::future::ready(Ok(())))),
+                    })
+                })
+            }),
+        ));
+        let mut host = PreviewHost::new("owner".into(), 1, runner).unwrap();
+        let start = || LocalStart {
+            session_id: "session".into(),
+            project: ProjectSnapshot {
+                root: std::env::current_dir().unwrap(),
+                package: None,
+                files: HashSet::new(),
+                ancestor_locks: vec![],
+                applications: vec![],
+            },
+            command: Some("sleep 30".into()),
+            target: format!("http://localhost:{}/", peer.port()),
+            port: Some(peer.port()),
+            framework_hint: None,
+            shared_with_agent: false,
+        };
+        let first = host.start(start()).unwrap();
+        assert_eq!(host.ready_origin_peer("session", first), None);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), host.await_start("session"))
+                .await
+                .unwrap()
+                .unwrap()
+        );
+        assert_eq!(host.ready_origin_peer("session", first), Some(peer));
+        host.stop("session").await.unwrap();
+        assert_eq!(host.ready_origin_peer("session", first), None);
+
+        let second = host.start(start()).unwrap();
+        assert_ne!(first, second);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), host.await_start("session"))
+                .await
+                .unwrap()
+                .unwrap()
+        );
+        assert_eq!(host.ready_origin_peer("session", second), Some(peer));
+        assert_eq!(host.ready_origin_peer("session", first), None);
+        host.stop("session").await.unwrap();
+        server.abort();
+    }
 
     #[cfg(unix)]
     #[tokio::test]

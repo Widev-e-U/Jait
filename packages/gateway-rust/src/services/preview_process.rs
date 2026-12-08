@@ -226,6 +226,7 @@ impl LocalPreviewRunner {
             port,
             command,
             url: url.to_string(),
+            readiness_peer: None,
             cancel: owned_cancel,
             task: Some(task),
             cleanup_error: None,
@@ -241,7 +242,10 @@ impl LocalPreviewRunner {
                 {
                     let status = response.status();
                     if !status.is_redirection() && status.as_u16() < 500 {
-                        return Ok(());
+                        return Ok(approved_readiness_peer(
+                            response.remote_addr(),
+                            &approval.addresses,
+                        ));
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await;
@@ -252,18 +256,28 @@ impl LocalPreviewRunner {
             _=tokio::time::sleep_until(tokio::time::Instant::from_std(expiry))=>Err("Preview launch authority expired".into()),
             result=tokio::time::timeout(Duration::from_secs(45),ready)=>result.unwrap_or_else(|_|Err("Preview server did not become ready".into())),
         };
-        if let Err(error) = result {
-            return Err(match process.stop().await {
-                Ok(_) => PreviewStartError::NoProcess(error),
-                Err(_) if observation.quiescence() == ProcessQuiescence::NoSpawn => {
-                    PreviewStartError::NoProcess(error)
-                }
-                Err(_) => PreviewStartError::CleanupUnconfirmed(error),
-            });
+        match result {
+            Ok(peer) => process.readiness_peer = peer.map(|peer| (peer, expiry)),
+            Err(error) => {
+                return Err(match process.stop().await {
+                    Ok(_) => PreviewStartError::NoProcess(error),
+                    Err(_) if observation.quiescence() == ProcessQuiescence::NoSpawn => {
+                        PreviewStartError::NoProcess(error)
+                    }
+                    Err(_) => PreviewStartError::CleanupUnconfirmed(error),
+                });
+            }
         }
         Ok(process)
     }
 }
+fn approved_readiness_peer(
+    peer: Option<SocketAddr>,
+    addresses: &[SocketAddr],
+) -> Option<SocketAddr> {
+    peer.filter(|peer| addresses.contains(peer))
+}
+
 /// Owns the process future and its process-group cleanup. Supervised shutdown
 /// calls stop and awaits cleanup. A dropped lease aborts its owned future and
 /// the canonical ProcessPool guard kills the child/process group.
@@ -271,6 +285,7 @@ pub struct PreviewProcess {
     pub port: u16,
     pub command: String,
     pub url: String,
+    readiness_peer: Option<(SocketAddr, Instant)>,
     cancel: ProcessCancellation,
     task: Option<JoinHandle<Result<ProcessResult, String>>>,
     cleanup_error: Option<String>,
@@ -283,11 +298,18 @@ impl PreviewProcess {
             port: 1,
             command: String::new(),
             url: String::new(),
+            readiness_peer: None,
             cancel: ProcessCancellation::default(),
             task: Some(task),
             cleanup_error: None,
         }
     }
+    pub(super) fn readiness_peer(&self) -> Option<SocketAddr> {
+        let (peer, expiry) = self.readiness_peer?;
+        (Instant::now() < expiry && !self.cancel.is_cancelled() && !self.is_finished())
+            .then_some(peer)
+    }
+
     pub fn is_finished(&self) -> bool {
         self.task.as_ref().is_none_or(|t| t.is_finished())
     }
@@ -343,6 +365,20 @@ mod tests {
             applications: vec![],
         }
     }
+    #[test]
+    fn readiness_peer_requires_an_exact_approved_socket() {
+        let v6 = "[::1]:5173".parse().unwrap();
+        let v4 = "127.0.0.1:5173".parse().unwrap();
+        let addresses = [v6, v4];
+        assert_eq!(approved_readiness_peer(Some(v4), &addresses), Some(v4));
+        assert_eq!(approved_readiness_peer(None, &addresses), None);
+        assert_eq!(
+            approved_readiness_peer(Some("127.0.0.1:5174".parse().unwrap()), &addresses),
+            None
+        );
+        assert_eq!(approved_readiness_peer(Some(v6), &[v4]), None);
+    }
+
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn stop_reaps_real_process_before_releasing_pool_capacity() {
@@ -382,6 +418,7 @@ mod tests {
             port: 1,
             command: String::new(),
             url: String::new(),
+            readiness_peer: None,
             cancel,
             task: Some(task),
             cleanup_error: None,
