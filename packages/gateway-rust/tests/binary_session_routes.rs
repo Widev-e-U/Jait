@@ -1457,23 +1457,27 @@ server.listen(port, "127.0.0.1", () => {
         other_proxy.status()
     );
 
-    // POST /api/preview/restart
-    let restart_future = client
-        .post(format!("{}/api/preview/restart", gateway.base))
-        .bearer_auth(&owner)
-        .json(&json!({"sessionId": session_id}))
-        .send();
-    let (restart_resp, _) = tokio::join!(
-        restart_future,
+    // A concurrent restart joins the same process, consent request, and viewer generation.
+    let restart = || async {
+        client
+            .post(format!("{}/api/preview/restart", gateway.base))
+            .bearer_auth(&owner)
+            .json(&json!({"sessionId": session_id}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let (restart_resp, concurrent_restart, _) = tokio::join!(
+        restart(),
+        restart(),
         approve_consent(client.clone(), gateway.base.clone(), owner.clone())
     );
-    let restart_resp: Value = restart_resp
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    assert_eq!(restart_resp, concurrent_restart);
     assert_eq!(restart_resp["session"]["status"], "ready");
     let restart_metrics = &restart_resp["session"]["metrics"];
     if managed {

@@ -132,7 +132,7 @@ mod unix_impl {
         time::Duration,
     };
     use tokio::{
-        sync::{Mutex as AsyncMutex, RwLock},
+        sync::{Mutex as AsyncMutex, RwLock, watch},
         time::{Instant, MissedTickBehavior, interval_at},
     };
 
@@ -320,7 +320,27 @@ mod unix_impl {
         Revision(u64),
     }
 
+    #[derive(PartialEq, Eq)]
+    enum StartKind {
+        Explicit,
+        Restart,
+    }
+
+    type PreviewResult = Result<PreviewReply, PreviewFailure>;
+
+    struct PendingRestart {
+        result: watch::Receiver<Option<PreviewResult>>,
+        cancel: ProcessCancellation,
+    }
+
+    impl Drop for PendingRestart {
+        fn drop(&mut self) {
+            self.cancel.cancel();
+        }
+    }
+
     struct OwnerPreviews {
+        pending_restarts: HashMap<String, Weak<PendingRestart>>,
         pending_reopens: HashMap<String, Weak<ProcessCancellation>>,
         owner_id: String,
         host: PreviewHost,
@@ -338,6 +358,7 @@ mod unix_impl {
                 owner_id: owner_id.clone(),
                 host: PreviewHost::new(owner_id, MAX_SESSIONS_PER_OWNER, runner)?,
                 meta: HashMap::new(),
+                pending_restarts: HashMap::new(),
                 pending_reopens: HashMap::new(),
                 preview_ports,
             })
@@ -357,6 +378,22 @@ mod unix_impl {
             let signal = Arc::new(ProcessCancellation::default());
             *entry = Arc::downgrade(&signal);
             signal
+        }
+
+        fn cancel_restart(&mut self, session_id: &str) -> bool {
+            let Some(restart) = self
+                .pending_restarts
+                .remove(session_id)
+                .and_then(|entry| entry.upgrade())
+            else {
+                return false;
+            };
+            let result = restart.result.borrow();
+            if result.is_some() {
+                return false;
+            }
+            restart.cancel.cancel();
+            true
         }
 
         fn cancel_reopen(&mut self, session_id: &str) -> bool {
@@ -855,11 +892,76 @@ mod unix_impl {
                 .unwrap_or(false)
         }
 
+        async fn restart(
+            self: Arc<Self>,
+            owner_id: String,
+            session_id: String,
+            cancel: ProcessCancellation,
+        ) -> PreviewResult {
+            let owner = self.owner(&owner_id).await?;
+            let pending = {
+                let mut guard = owner.lock().await;
+                if cancel.is_cancelled() || self.closed.is_cancelled() {
+                    return Err(PreviewFailure::Failed);
+                }
+                guard
+                    .pending_restarts
+                    .retain(|_, entry| entry.strong_count() > 0);
+                let current = guard
+                    .pending_restarts
+                    .get(&session_id)
+                    .and_then(Weak::upgrade);
+                if let Some(current) = current.filter(|entry| entry.result.borrow().is_none()) {
+                    current
+                } else {
+                    let Some(params) = guard
+                        .meta
+                        .get(&session_id)
+                        .map(|meta| meta.last_start.clone())
+                    else {
+                        return Ok(PreviewReply::Value(Value::Null));
+                    };
+                    let (send, result) = watch::channel(None);
+                    // The last HTTP waiter cancels the shared restart on drop.
+                    let pending = Arc::new(PendingRestart {
+                        result,
+                        cancel: ProcessCancellation::default(),
+                    });
+                    guard
+                        .pending_restarts
+                        .insert(session_id.clone(), Arc::downgrade(&pending));
+                    let restart_cancel = pending.cancel.clone();
+                    tokio::spawn(async move {
+                        let result = self
+                            .start_with_params(
+                                owner_id,
+                                session_id,
+                                params,
+                                StartKind::Restart,
+                                restart_cancel,
+                            )
+                            .await;
+                        let _ = send.send(Some(result));
+                    });
+                    pending
+                }
+            };
+            let mut result = pending.result.clone();
+            tokio::select! {
+                biased;
+                () = cancel.wait_cancelled() => Err(PreviewFailure::Failed),
+                value = result.wait_for(Option::is_some) => {
+                    value.ok().and_then(|result| result.as_ref().cloned()).unwrap_or(Err(PreviewFailure::Failed))
+                }
+            }
+        }
+
         async fn start_with_params(
             self: &Arc<Self>,
             owner_id: String,
             session_id: String,
             params: StartParams,
+            kind: StartKind,
             cancel: ProcessCancellation,
         ) -> Result<PreviewReply, PreviewFailure> {
             let requested = params.project_root.as_deref().map(PathBuf::from);
@@ -876,6 +978,9 @@ mod unix_impl {
                 let mut guard = owner_handle.lock().await;
                 if cancel.is_cancelled() || self.closed.is_cancelled() {
                     return Err(PreviewFailure::Failed);
+                }
+                if kind == StartKind::Explicit {
+                    guard.cancel_restart(&session_id);
                 }
                 if guard.host.state(&session_id).is_some() {
                     guard.unregister_port(&session_id);
@@ -1445,24 +1550,13 @@ mod unix_impl {
                             framework_hint,
                             shared_with_agent: false,
                         },
+                        StartKind::Explicit,
                         cancel,
                     )
                     .await
                 }
                 PreviewOperation::Restart => {
-                    let owner_handle = self.owner(&call.owner_id).await?;
-                    let params = {
-                        let guard = owner_handle.lock().await;
-                        guard
-                            .meta
-                            .get(&call.session_id)
-                            .map(|meta| meta.last_start.clone())
-                    };
-                    let Some(params) = params else {
-                        return Ok(PreviewReply::Value(Value::Null));
-                    };
-                    self.start_with_params(call.owner_id, call.session_id, params, cancel)
-                        .await
+                    self.restart(call.owner_id, call.session_id, cancel).await
                 }
                 PreviewOperation::Share { shared_with_agent } => {
                     let owner_handle = self.owner(&call.owner_id).await?;
@@ -1803,6 +1897,7 @@ mod unix_impl {
                     let owner_handle = self.owner(&call.owner_id).await?;
                     let mut guard = owner_handle.lock().await;
                     let cancelled_reopen = guard.cancel_reopen(&call.session_id);
+                    let cancelled_restart = guard.cancel_restart(&call.session_id);
                     let removed_browser = {
                         let mut map = self.browsers.lock().unwrap_or_else(|e| e.into_inner());
                         match map.get(&call.session_id) {
@@ -1847,7 +1942,9 @@ mod unix_impl {
                             );
                             return Ok(PreviewReply::Value(json!(true)));
                         }
-                        return Ok(PreviewReply::Value(json!(cancelled_reopen)));
+                        return Ok(PreviewReply::Value(json!(
+                            cancelled_reopen || cancelled_restart
+                        )));
                     }
                     guard.unregister_port(&call.session_id);
                     let viewer = guard.remove_viewer(&call.session_id);
