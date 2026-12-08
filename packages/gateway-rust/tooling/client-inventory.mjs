@@ -206,7 +206,7 @@ export const CLIENT_REQUEST_SITES = [
   { key: "packages/api-client/src/meeting-recordings.ts|createMeetingRecordingApi", count: 11, reason: "request adds /api/meeting-recordings to settings, preview, and recording job paths" },
   { key: "packages/cli/src/commands/resources.ts|runCronList", count: 1, reason: "GET ${baseUrl}/jobs from the gateway root; the Node gateway serves no /jobs route (see the report)" },
   { key: "packages/cli/src/commands/resources.ts|runSurfacesList", count: 1, reason: "GET ${baseUrl}/surfaces from the gateway root; the Node gateway serves no /surfaces route (see the report)" },
-  { key: "packages/cli/src/lib/chat-gateway.ts|ChatGateway.post", count: 1, reason: "request helper resolves /api/sessions, /api/chat/cancel, or /api/chat against the configured gateway origin" },
+  { key: "packages/cli/src/lib/chat-gateway.ts|ChatGateway.request", count: 1, reason: "Authenticated wrapper for POST /api/sessions, POST /api/chat, POST /api/chat/cancel, GET /api/sessions/:id and GET /api/skills against the configured gateway origin" },
   { key: "packages/cli/src/lib/doctor.ts|checkPort", count: 1, reason: "health probe of the local gateway port (/health)" },
   { key: "packages/cli/src/lib/http.ts|getJson", count: 1, reason: "helper; callers in resources.ts build the URL, and this file's fetch(url) is the only send" },
 ];

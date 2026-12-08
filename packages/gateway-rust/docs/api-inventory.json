@@ -14,7 +14,7 @@
     "clientPathCandidates": 277,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 24,
-    "clientRequestCalls": 418,
+    "clientRequestCalls": 423,
     "clientNonLiteralRequestCalls": 97,
     "clientReviewedRequestSites": 81,
     "backgroundServices": 36,
@@ -11236,7 +11236,7 @@
     {
       "key": "routes/providers.ts|watchProviderLogin.check",
       "sites": [
-        "routes/providers.ts:721 setTimeout"
+        "routes/providers.ts:726 setTimeout"
       ],
       "reason": "polls a single provider login until authenticated or the ten-minute deadline"
     },
@@ -13830,7 +13830,8 @@
         "apps/web/src/App.tsx",
         "apps/web/src/components/chat/prompt-input.tsx",
         "apps/web/src/hooks/usePersonalChatNode.ts",
-        "apps/web/src/hooks/useProjects.ts"
+        "apps/web/src/hooks/useProjects.ts",
+        "packages/cli/src/lib/chat-gateway.ts"
       ],
       "serverPathReference": true,
       "serverRoutes": [
@@ -14107,7 +14108,8 @@
         "apps/web/src/components/app-shell/catalogue-graph.tsx",
         "apps/web/src/components/automation/ThreadSkillPicker.tsx",
         "apps/web/src/components/settings/SkillSettings.tsx",
-        "apps/web/src/hooks/useSkills.ts"
+        "apps/web/src/hooks/useSkills.ts",
+        "packages/cli/src/lib/chat-gateway.ts"
       ],
       "serverPathReference": true,
       "serverRoutes": [
@@ -14852,9 +14854,9 @@
       "reason": "GET ${baseUrl}/surfaces from the gateway root; the Node gateway serves no /surfaces route (see the report)"
     },
     {
-      "key": "packages/cli/src/lib/chat-gateway.ts|ChatGateway.post",
+      "key": "packages/cli/src/lib/chat-gateway.ts|ChatGateway.request",
       "count": 1,
-      "reason": "request helper resolves /api/sessions, /api/chat/cancel, or /api/chat against the configured gateway origin"
+      "reason": "Authenticated wrapper for POST /api/sessions, POST /api/chat, POST /api/chat/cancel, GET /api/sessions/:id and GET /api/skills against the configured gateway origin"
     },
     {
       "key": "packages/cli/src/lib/doctor.ts|checkPort",
