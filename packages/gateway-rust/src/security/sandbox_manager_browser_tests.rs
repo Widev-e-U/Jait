@@ -865,11 +865,12 @@ async fn preview_browser_lease_publishes_only_loopback_and_removes_by_id() {
         preview_inspection("$attempt", "127.0.0.1"),
         json!({}),
     ]);
-    let lease = host
-        .manager()
-        .start_preview_browser(Path::new(PREVIEW_SOCKET), host.clone())
-        .await
-        .unwrap();
+    let launcher = PreviewBrowserLauncher::new(
+        Arc::new(preview::ManagedPreviewDockerHost(host.clone())),
+        Path::new(PREVIEW_SOCKET),
+    )
+    .unwrap();
+    let lease = launcher.start(host.clone()).await.unwrap();
     assert_eq!(lease.novnc_port.get(), 16080);
     assert_eq!(lease.vnc_port.get(), 15900);
     assert_eq!(lease.cdp_port.get(), 19223);

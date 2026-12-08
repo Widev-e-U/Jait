@@ -13,7 +13,9 @@ pub use lifecycle::*;
 
 #[path = "sandbox_manager_preview.rs"]
 mod preview;
-pub use preview::{OwnedPreviewBrowser, PreviewBrowserAuthority};
+pub use preview::{
+    OwnedPreviewBrowser, PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewDockerHost,
+};
 
 type Result<T> = std::result::Result<T, HostError>;
 fn error(message: impl Into<String>) -> HostError {

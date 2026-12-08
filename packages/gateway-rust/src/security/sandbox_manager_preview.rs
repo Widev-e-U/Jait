@@ -24,6 +24,15 @@ pub trait PreviewBrowserAuthority: Send + Sync + 'static {
     fn probe(&self, target: BrowserProbe, timeout_ms: u64) -> BoxFuture<'static, Result<bool>>;
 }
 
+/// Gateway-owned Docker capability for preview leases. Run the fixed Docker
+/// executable with these arguments in a pinned working directory and with no
+/// ambient Docker context overrides. Bound output and subprocess lifetime.
+/// Retain supervised work through shutdown, including teardown it submits.
+pub trait PreviewDockerHost: Send + Sync + 'static {
+    fn run_docker(&self, args: Vec<String>, timeout_ms: u64) -> BoxFuture<'static, Result<String>>;
+    fn supervise_preview(&self, task: BoxFuture<'static, Result<()>>);
+}
+
 /// Keep the lease in the owning preview session for as long as it uses the
 /// endpoints. Automatic and explicit teardown address the full container ID.
 pub struct OwnedPreviewBrowser {
@@ -39,14 +48,16 @@ impl OwnedPreviewBrowser {
     }
 }
 
+/// Launches preview browsers through one configured Unix socket. The runtime
+/// supplies the socket at bootstrap and freshly authorizes each session launch.
 #[derive(Clone)]
-struct LocalDocker {
-    manager: SandboxManager,
+pub struct PreviewBrowserLauncher {
+    host: Arc<dyn PreviewDockerHost>,
     endpoint: String,
 }
 
-impl LocalDocker {
-    fn new(manager: SandboxManager, socket: &Path) -> Result<Self> {
+impl PreviewBrowserLauncher {
+    pub fn new(host: Arc<dyn PreviewDockerHost>, socket: &Path) -> Result<Self> {
         let path = socket
             .to_str()
             .filter(|path| !path.chars().any(char::is_control))
@@ -56,27 +67,16 @@ impl LocalDocker {
                     && !socket.components().any(|part| part == Component::ParentDir)
             })
             .ok_or_else(|| error("Preview browser requires an absolute local Docker socket"))?;
-        if !matches!(manager.runtime, ContainerRuntime::Docker) {
-            return Err(error("Preview browser requires a local Docker engine"));
-        }
         Ok(Self {
-            manager,
+            host,
             endpoint: format!("unix://{path}"),
         })
     }
 
     async fn run(&self, args: Vec<String>, timeout_ms: u64) -> Result<String> {
-        // The authorized host must clear Docker context overrides and pin the
-        // executable and working directory to the gateway host.
-        let mut argv = vec!["docker".into(), "--host".into(), self.endpoint.clone()];
+        let mut argv = vec!["--host".into(), self.endpoint.clone()];
         argv.extend(args);
-        let output = self.manager.host.run(argv, timeout_ms).await?;
-        let text = String::from_utf16_lossy(&output.output.0);
-        if output.exit_code == Some(0.0) && !output.timed_out {
-            Ok(text)
-        } else {
-            Err(error(text))
-        }
+        self.host.run_docker(argv, timeout_ms).await
     }
 
     async fn inspect(&self, reference: &str) -> Result<Option<ContainerInspect>> {
@@ -131,7 +131,7 @@ fn is_full_container_id(id: &str) -> bool {
 }
 
 struct PreviewContainer {
-    docker: LocalDocker,
+    docker: PreviewBrowserLauncher,
     id: Option<String>,
 }
 
@@ -150,9 +150,8 @@ impl Drop for PreviewContainer {
         if let Some(id) = self.id.take() {
             let docker = self.docker.clone();
             self.docker
-                .manager
                 .host
-                .supervise(Box::pin(async move { docker.remove(&id).await }));
+                .supervise_preview(Box::pin(async move { docker.remove(&id).await }));
         }
     }
 }
@@ -197,19 +196,25 @@ impl ContainerInspect {
     }
 }
 
-impl SandboxManager {
-    /// Lease a local browser using the prepared native browser image. This
-    /// launch takes no project path, mount, caller-supplied port, or remote engine.
-    /// The caller must enforce browser network policy before allowing navigation.
-    pub async fn start_preview_browser(
+impl PreviewBrowserLauncher {
+    /// Lease the prepared browser image without a project path, mount, caller
+    /// supplied port, or remote engine. The caller must enforce browser network
+    /// policy before allowing navigation.
+    pub async fn start(
         &self,
-        socket: &Path,
         authority: Arc<dyn PreviewBrowserAuthority>,
     ) -> Result<OwnedPreviewBrowser> {
         authority.authorize_start()?;
-        let docker = LocalDocker::new(self.clone(), socket)?;
+        self.start_authorized(authority).await
+    }
+
+    async fn start_authorized(
+        &self,
+        authority: Arc<dyn PreviewBrowserAuthority>,
+    ) -> Result<OwnedPreviewBrowser> {
+        let docker = self.clone();
         let (mut send, receive) = oneshot::channel();
-        self.host.supervise(Box::pin(async move {
+        self.host.supervise_preview(Box::pin(async move {
             let startup = start(docker, authority.as_ref(), &mut send).await;
             // A dropped receiver drops the lease even if startup just completed.
             let _ = send.send(startup);
@@ -221,8 +226,50 @@ impl SandboxManager {
     }
 }
 
+impl SandboxManager {
+    pub async fn start_preview_browser(
+        &self,
+        socket: &Path,
+        authority: Arc<dyn PreviewBrowserAuthority>,
+    ) -> Result<OwnedPreviewBrowser> {
+        authority.authorize_start()?;
+        if !matches!(self.runtime, ContainerRuntime::Docker) {
+            return Err(error("Preview browser requires a local Docker engine"));
+        }
+        PreviewBrowserLauncher::new(
+            Arc::new(ManagedPreviewDockerHost(self.host.clone())),
+            socket,
+        )?
+        .start_authorized(authority)
+        .await
+    }
+}
+
+pub(super) struct ManagedPreviewDockerHost(pub(super) Arc<dyn super::Host>);
+
+impl PreviewDockerHost for ManagedPreviewDockerHost {
+    fn run_docker(&self, args: Vec<String>, timeout_ms: u64) -> BoxFuture<'static, Result<String>> {
+        let mut argv = vec!["docker".into()];
+        argv.extend(args);
+        let run = self.0.run(argv, timeout_ms);
+        Box::pin(async move {
+            let output = run.await?;
+            let text = String::from_utf16_lossy(&output.output.0);
+            if output.exit_code == Some(0.0) && !output.timed_out {
+                Ok(text)
+            } else {
+                Err(error(text))
+            }
+        })
+    }
+
+    fn supervise_preview(&self, task: BoxFuture<'static, Result<()>>) {
+        self.0.supervise(task);
+    }
+}
+
 async fn start(
-    docker: LocalDocker,
+    docker: PreviewBrowserLauncher,
     authority: &dyn PreviewBrowserAuthority,
     send: &mut oneshot::Sender<Result<OwnedPreviewBrowser>>,
 ) -> Result<OwnedPreviewBrowser> {
@@ -280,7 +327,11 @@ async fn start(
     })
 }
 
-async fn create(docker: LocalDocker, name: &str, attempt: &str) -> Result<PreviewContainer> {
+async fn create(
+    docker: PreviewBrowserLauncher,
+    name: &str,
+    attempt: &str,
+) -> Result<PreviewContainer> {
     let mut args = vec![
         "create".into(),
         "--rm".into(),

@@ -85,19 +85,25 @@ also disables the project mount and returns these three ports. The native lease
 validates the reported bindings before probing readiness. A failed create
 can reclaim an observed container only when its attempt label matches. A
 cancelled waiter leaves teardown to the supervisor, which removes the full
-container ID. The executable adapter, session wiring, Chromium network policy,
-and reconciliation of a stopped container that appears after failed-create
-inspection are open. This lease does not count as preview URL refresh coverage.
+container ID. The launcher binds one Unix socket and needs only a Docker command
+adapter and a task supervisor. The executable adapter, session wiring, Chromium
+network policy, and reconciliation of a stopped container that appears after
+failed-create inspection are open. Preview URL refresh coverage remains pending.
 [Reference live-view launcher](../packages/gateway/src/services/live-view-manager.ts#L74) ·
 [Native preview lease](../packages/gateway-rust/src/security/sandbox_manager_preview.rs) ·
 [Engine fixture](../packages/gateway-rust/src/security/sandbox_manager_browser_tests.rs).
 
 The replacement must check current session ownership and derive the subscriber
 scope from an authenticated, bound user socket. Before applying each sample,
-verify that the browser and preview still match the generation sampled. Verify
-changed URL delivery through the public WebSocket, no probe for an unsubscribed
-session, deduplication, timeout and stop/replacement during a sample, and
-isolation between two signed-in owners.
+verify that the browser and preview still match the generation sampled. Extend
+the composed preview lifecycle test with a gateway-owned browser metrics fixture
+that supplies the initial URL and changes it during a sampled navigation, without
+calling `/api/preview/navigate`. Assert that the existing authenticated `subscribe`
+flow receives one `preview.session` with the changed `session.metrics.url`. Assert
+that the other signed-in user's socket receives no event, and that removing the
+subscription stops further probes. Hold a sample across timeout and across preview
+stop or replacement to verify that late results cannot update or restore a preview.
+[Composed preview lifecycle test](../packages/gateway-rust/tests/binary_coverage_100_batch3.rs).
 
 ## In-place pilot decision
 
