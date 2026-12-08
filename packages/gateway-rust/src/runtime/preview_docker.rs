@@ -1,7 +1,9 @@
 //! Gateway-local Docker subprocesses and retained teardown for preview leases.
 use super::command::{CommandSpec, run_command};
 use crate::{
-    security::sandbox_manager::{PreviewDockerHost, docker_socket_endpoint, is_full_container_id},
+    security::sandbox_manager::{
+        PreviewDockerHost, PreviewPipeControl, docker_socket_endpoint, is_full_container_id,
+    },
     tools::core_io::HostError,
 };
 use futures_util::future::BoxFuture;
@@ -229,7 +231,17 @@ fn path_error(error: std::io::Error) -> HostError {
     HostError::Error(format!("Preview Docker path: {error}"))
 }
 
+impl PreviewPipeControl for PreviewCdpPipe {
+    fn probe(&mut self) -> BoxFuture<'_, Result<(), HostError>> {
+        Box::pin(PreviewCdpPipe::probe(self))
+    }
+}
+
 impl PreviewDockerHost for LocalPreviewDockerHost {
+    fn start_preview_attached(&self, id: &str) -> Result<Box<dyn PreviewPipeControl>, HostError> {
+        Ok(Box::new(self.start_attached(id)?))
+    }
+
     fn run_docker(
         &self,
         args: Vec<String>,

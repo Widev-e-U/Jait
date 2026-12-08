@@ -16,6 +16,12 @@ use tokio::sync::{oneshot, watch};
 mod cdp;
 pub use cdp::{PreviewBrowserProbe, PreviewCdpTarget};
 
+#[cfg(unix)]
+#[path = "sandbox_manager_preview_isolated.rs"]
+mod isolated;
+#[cfg(unix)]
+pub use isolated::{IsolatedPreviewBrowser, PreviewPipeControl};
+
 const ATTEMPT_LABEL: &str = "dev.jait.preview-attempt";
 const PUBLISHED_PORTS: [u16; 3] = [6080, 5900, 9223];
 const INSPECT_FORMAT: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"attempt":{{json (index .Config.Labels "dev.jait.preview-attempt")}},"running":{{json .State.Running}},"ports":{{json .NetworkSettings.Ports}}}"#;
@@ -41,6 +47,13 @@ pub trait PreviewBrowserAuthority: Send + Sync + 'static {
 /// Retain supervised work through shutdown, including teardown it submits.
 pub trait PreviewDockerHost: Send + Sync + 'static {
     fn run_docker(&self, args: Vec<String>, timeout_ms: u64) -> BoxFuture<'static, Result<String>>;
+    #[cfg(unix)]
+    fn start_preview_attached(&self, _id: &str) -> Result<Box<dyn PreviewPipeControl>> {
+        Err(error(
+            "Preview Docker host does not support attached startup",
+        ))
+    }
+
     fn supervise_preview(&self, task: BoxFuture<'static, Result<()>>);
 }
 
@@ -445,9 +458,9 @@ async fn start(
     })
 }
 
-async fn authorize_start(
+async fn authorize_start<T>(
     authority: &dyn PreviewBrowserAuthority,
-    send: &mut oneshot::Sender<Result<OwnedPreviewBrowser>>,
+    send: &mut oneshot::Sender<Result<T>>,
 ) -> Result<()> {
     tokio::select! {
         biased;
@@ -461,17 +474,7 @@ async fn create(
     name: &str,
     attempt: &str,
 ) -> Result<PreviewContainer> {
-    let mut args = vec![
-        "create".into(),
-        "--rm".into(),
-        "--pull=never".into(),
-        "--name".into(),
-        name.into(),
-        "--label".into(),
-        "dev.jait.kind=preview-browser".into(),
-        "--label".into(),
-        format!("{ATTEMPT_LABEL}={attempt}"),
-    ];
+    let mut args = create_args(name, attempt);
     for port in PUBLISHED_PORTS {
         args.extend(["--publish".into(), format!("127.0.0.1::{port}/tcp")]);
     }
@@ -504,4 +507,18 @@ async fn create(
         .await?;
     }
     Err(failure)
+}
+
+fn create_args(name: &str, attempt: &str) -> Vec<String> {
+    vec![
+        "create".into(),
+        "--rm".into(),
+        "--pull=never".into(),
+        "--name".into(),
+        name.into(),
+        "--label".into(),
+        "dev.jait.kind=preview-browser".into(),
+        "--label".into(),
+        format!("{ATTEMPT_LABEL}={attempt}"),
+    ]
 }
