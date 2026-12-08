@@ -37,6 +37,7 @@ impl Gateway {
         let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
             .env_clear()
             .env("HOME", &directory)
+            .env("SHELL", "/bin/sh")
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("JAIT_RUST_APPLICATION", "1")
             .env("JAIT_RUST_PORT", "0")
@@ -143,6 +144,11 @@ impl Model {
                 content if content.contains("read the key") => {
                     tool_call_for("call_3", "file_read", json!({"path": ".ssh/id_rsa"}))
                 }
+                content if content.contains("run malformed command") => tool_call_for(
+                    "call_term_syntax",
+                    "terminal_run",
+                    json!({"command": "touch syntax-marker.txt\nif true; then"}),
+                ),
                 content if content.contains("run the marker") => tool_call_for(
                     "call_term_1",
                     "terminal_run",
@@ -1731,9 +1737,8 @@ async fn thread_file_tools_create_files_and_refuse_secret_paths_through_the_bina
     model_task.abort();
 }
 
-/// Starts `message` as a turn of `thread`, approves the `terminal.run` it asks for, and returns
-/// the claim the owner's socket receives on `terminal.execution`.
-async fn approved_terminal_claim(
+/// Starts a thread turn and approves the `terminal.run` it asks for.
+async fn approve_terminal_run(
     client: &reqwest::Client,
     base: &str,
     token: &str,
@@ -1741,7 +1746,7 @@ async fn approved_terminal_claim(
     action: &str,
     message: &str,
     ws: &mut WsClient,
-) -> Value {
+) {
     let (status, body) = post_json(
         client,
         base,
@@ -1769,6 +1774,18 @@ async fn approved_terminal_claim(
     )
     .await;
     assert_eq!(status, 200, "{body}");
+}
+
+async fn approved_terminal_claim(
+    client: &reqwest::Client,
+    base: &str,
+    token: &str,
+    thread: &str,
+    action: &str,
+    message: &str,
+    ws: &mut WsClient,
+) -> Value {
+    approve_terminal_run(client, base, token, thread, action, message, ws).await;
     ws.until("terminal.execution", WAIT)
         .await
         .expect("the claim is pushed while the command runs")
@@ -1871,6 +1888,22 @@ async fn chat_terminal_run_uses_a_session_terminal_and_announces_executions_thro
             .is_some_and(|data| data.contains("first-23")),
         "{replay}"
     );
+
+    approve_terminal_run(
+        &client,
+        &base,
+        &owner,
+        &thread,
+        "send",
+        "run malformed command",
+        &mut ws,
+    )
+    .await;
+    wait_for_status(&client, &base, &owner, &thread, "completed").await;
+    let results = model.tool_results().to_string();
+    assert!(results.contains("Invalid shell syntax:"), "{results}");
+    assert!(results.contains("syntaxError"), "{results}");
+    assert!(!gateway.directory.join("syntax-marker.txt").exists());
 
     // The next command reuses the session's shell, so the variable is still set.
     let claim = approved_terminal_claim(

@@ -68,6 +68,7 @@ impl Drop for ActiveOperation<'_> {
 
 /// One attached shell plus the PTY master used to talk to it.
 struct LocalTerminalHandle {
+    shell: String,
     writer: Mutex<File>,
     master: Arc<File>,
     child: Mutex<Option<Child>>,
@@ -202,6 +203,15 @@ impl Drop for LocalTerminalHandle {
 }
 
 impl TerminalHandle for LocalTerminalHandle {
+    fn local_shell(&self) -> Option<&str> {
+        // A terminal can use a custom executable. Only use installed system shells as parsers.
+        match self.shell.as_str() {
+            shell @ ("/bin/bash" | "/bin/sh" | "/bin/zsh" | "/usr/bin/bash" | "/usr/bin/sh"
+            | "/usr/bin/zsh") => Some(shell),
+            _ => None,
+        }
+    }
+
     fn write(&self, data: &str) -> Result<(), String> {
         let (_active, _) = self.admit_operation()?;
         self.write_all(data.as_bytes())
@@ -509,6 +519,7 @@ impl TerminalControl for LocalTerminalControl {
         let output = Arc::new(Mutex::new(OutputBuffer::default()));
         let size = Arc::new(Mutex::new((cols, rows)));
         let handle = Arc::new(LocalTerminalHandle {
+            shell: shell.clone(),
             writer: Mutex::new(writer),
             master: Arc::clone(&master),
             child: Mutex::new(Some(child)),
@@ -972,6 +983,7 @@ mod tests {
         let (reader, peer) = std::os::unix::net::UnixStream::pair().unwrap();
         let master = Arc::new(File::from(std::os::fd::OwnedFd::from(reader)));
         let handle = LocalTerminalHandle {
+            shell: "/bin/sh".into(),
             writer: Mutex::new(master.try_clone().unwrap()),
             master: master.clone(),
             child: Mutex::new(None),

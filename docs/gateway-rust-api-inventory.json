@@ -7778,7 +7778,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/terminals.rs",
-        "line": 289
+        "line": 293
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -7848,7 +7848,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/terminals.rs",
-        "line": 287
+        "line": 291
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -7877,7 +7877,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/terminals.rs",
-        "line": 287
+        "line": 291
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -7906,7 +7906,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/terminals.rs",
-        "line": 290
+        "line": 294
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -7929,7 +7929,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/terminals.rs",
-        "line": 290
+        "line": 294
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -7952,7 +7952,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/terminals.rs",
-        "line": 296
+        "line": 300
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -7974,7 +7974,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/terminals.rs",
-        "line": 295
+        "line": 299
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -7995,7 +7995,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/terminals.rs",
-        "line": 294
+        "line": 298
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8016,7 +8016,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/terminals.rs",
-        "line": 288
+        "line": 292
       },
       "rustDispatchCandidate": null,
       "binaryTests": [

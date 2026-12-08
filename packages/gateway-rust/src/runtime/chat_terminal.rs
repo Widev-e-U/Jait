@@ -17,6 +17,7 @@
 //! through the secret prompt, and the answer is typed into the terminal without reaching the
 //! model. A cancelled or expired prompt interrupts the command.
 use crate::{
+    execution::command_syntax::command_syntax_error,
     routes::terminals::{
         TerminalHandle, TerminalRoutes, TerminalRun, TerminalRunOutcome, exit_marker,
         finish_output, strip_ansi,
@@ -170,6 +171,20 @@ impl ChatTerminals {
         timeout: Duration,
     ) -> Result<Value, String> {
         let (terminal_id, handle, _claim) = self.claim(context, preferred)?;
+        if let Some(shell) = handle.local_shell() {
+            let diagnostic = tokio::select! {
+                biased;
+                _ = context.cancellation.wait_cancelled() => return Err("Command was cancelled".into()),
+                result = command_syntax_error(command, shell) => result.map_err(|error| error.to_string())?,
+            };
+            if let Some(error) = diagnostic {
+                return Ok(json!({
+                    "error": String::from_utf16_lossy(&error.0),
+                    "terminalId": terminal_id,
+                    "syntaxError": true,
+                }));
+            }
+        }
         let output_offset = handle.output_since(usize::MAX).next;
         let mut execution = json!({
             "command": command,

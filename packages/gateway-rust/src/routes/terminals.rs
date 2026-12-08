@@ -113,6 +113,10 @@ pub struct TerminalOutput {
 pub trait TerminalHandle: Send + Sync {
     fn write(&self, data: &str) -> Result<(), String>;
     fn resize(&self, cols: u16, rows: u16);
+    /// A locally spawned shell executable, eligible for a local parse-only check.
+    fn local_shell(&self) -> Option<&str> {
+        None
+    }
     /// Record explicit use, such as a client's authorized output replay.
     fn touch(&self) {}
     /// Active commands and handles without an activity clock report no idle duration.

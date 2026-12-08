@@ -326,6 +326,13 @@ impl<C: Send + Sync> TerminalTools<C> {
             return Ok(fail("Cancelled"));
         }
         if let Some(error) = result.get("error").filter(|value| !value.is_null()) {
+            if result["syntaxError"] == true {
+                return Ok(json!({
+                    "ok": false,
+                    "message": js_text(error),
+                    "data": { "terminalId": result["terminalId"], "exitCode": null, "syntaxError": true },
+                }));
+            }
             return Ok(fail(js_text(error)));
         }
 
