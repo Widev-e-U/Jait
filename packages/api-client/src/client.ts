@@ -7,6 +7,8 @@ import type {
   SecurityScopeInput,
   GatewayStatus,
   ChatMessage,
+  ChatUsageHistory,
+  ChatUsagePeriod,
   WsEvent,
   WsEventType,
 } from "@jait/shared";
@@ -93,6 +95,14 @@ export class JaitClient {
       headers: this.headers,
     });
     return (await res.json()) as GatewayStatus;
+  }
+
+  async getChatUsageHistory(period: ChatUsagePeriod, signal?: AbortSignal): Promise<ChatUsageHistory> {
+    const res = await fetch(`${this.config.baseUrl}/api/chat/usage?period=${period}`, {
+      headers: this.headers, credentials: "include", signal,
+    });
+    if (!res.ok) throw new Error(`Failed to load chat usage (${res.status})`);
+    return res.json();
   }
 
   async getMessages(sessionId: string): Promise<{ messages: ChatMessage[] }> {

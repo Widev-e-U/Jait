@@ -337,20 +337,23 @@ export class AgentsApi {
       return this._providersInflight
     }
     this._providersCachedAt = now
-    this._providersInflight = (async () => {
+    const request = (async () => {
       const res = await fetch(`${API_URL}/api/providers${force ? '?fresh=1' : ''}`, {
         headers: this.getHeaders(),
+        signal: AbortSignal.timeout(15_000),
       })
       if (!res.ok) throw new Error(`Failed to list providers: ${res.statusText}`)
       const data = await res.json() as { providers: ProviderInfo[]; remoteProviders?: RemoteProviderInfo[] }
       return { providers: data.providers, remoteProviders: data.remoteProviders ?? [] }
     })()
-    this._providersInflight.catch(() => {
-      // Clear cache on error so next call retries
+    this._providersInflight = request
+    request.catch(() => {
+      // A newer refresh can replace this request before it fails.
+      if (this._providersInflight !== request) return
       this._providersInflight = null
       this._providersCachedAt = 0
     })
-    return this._providersInflight
+    return request
   }
 
   /** Refresh connected nodes without forcing expensive gateway CLI auth probes. */

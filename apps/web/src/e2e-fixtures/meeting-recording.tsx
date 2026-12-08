@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client'
 import { AppHeader } from '@/components/app-shell/app-header'
 import { AppNavigationSidebar } from '@/components/app-shell/app-navigation-sidebar'
 import { MeetingRecordingSettings } from '@/components/meetings/MeetingRecordingSettings'
+import { MeetingVoiceProfilesProvider } from '@/components/reminders/MeetingVoiceProfiles'
+import { MemoryPage } from '@/components/reminders/RemindersPage'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AuthProvider } from '@/hooks/useAuth'
 import { MeetingRecordingContext, useMeetingRecording } from '@/hooks/useMeetingRecording'
@@ -11,12 +13,13 @@ import '@/index.css'
 const noop = () => {}
 function Harness() {
   const mobile = window.innerWidth < 768
+  const view = new URLSearchParams(location.search).has('memory') ? 'memory' : 'settings'
   const meeting = useMeetingRecording('meeting-fixture', mobile ? 'capacitor' : 'desktop')
-  return <MeetingRecordingContext.Provider value={meeting}><TooltipProvider>
+  return <MeetingRecordingContext.Provider value={meeting}><TooltipProvider><MeetingVoiceProfilesProvider userId="meeting-fixture">
       <MeetingRecordingSurface />
     <div className="flex h-dvh flex-col bg-background text-foreground">
       {mobile && <AppHeader activeManagerThreads={[]} appPlatform="capacitor" automation={{}}
-        closeScreenSharePanel={noop} currentView="settings" desktopPlatform={null} desktopRuntime={null}
+        closeScreenSharePanel={noop} currentView={view} desktopPlatform={null} desktopRuntime={null}
         handleApplyUpdate={noop} handleLogout={noop} handleThemeModeChange={noop} isAuthLoading={false}
         isAuthenticated isDesktop={false} isMaximized={false} isMobile onOpenMobileNav={noop}
         openScreenSharePanel={noop} remainingPrompts={null} screenShare={{ isActive: false }} setCurrentView={noop}
@@ -25,16 +28,17 @@ function Harness() {
         updateInfo={null} releases={[]} user={{ username: 'Jakob' }} userInitial="J"
         voiceControlProps={{ wakeWord: { isSupported: false }, canStartVoice: true, startVoiceSession: noop }} />}
       <main className={`flex min-h-0 flex-1 ${mobile ? 'pt-14' : ''}`}>
-        {!mobile && <AppNavigationSidebar account={{ username: 'Jakob', initial: 'J', loading: false, onLogin: noop, onLogout: noop, themeMode: 'light', onThemeModeChange: noop }} currentView="settings" onNavigate={noop} onOpenSettings={noop} />}
-        <div className="flex-1 overflow-auto bg-muted/20 p-4 sm:p-8">
+        {!mobile && <AppNavigationSidebar account={{ username: 'Jakob', initial: 'J', loading: false, onLogin: noop, onLogout: noop, themeMode: 'light', onThemeModeChange: noop }} currentView={view} onNavigate={noop} onOpenSettings={noop} />}
+        {view === 'memory' ? <div className="min-w-0 flex-1 overflow-auto"><MemoryPage /></div>
+          : <div className="flex-1 overflow-auto bg-muted/20 p-4 sm:p-8">
           <div className="mx-auto max-w-3xl space-y-6">
             <h1 className="text-xl font-semibold">Settings</h1>
             <MeetingRecordingSettings />
           </div>
-        </div>
+        </div>}
       </main>
     </div>
-  </TooltipProvider></MeetingRecordingContext.Provider>
+  </MeetingVoiceProfilesProvider></TooltipProvider></MeetingRecordingContext.Provider>
 }
 
 const mount = document.createElement('div')

@@ -99,9 +99,11 @@ export function registerMessengerRoutes(
   bridge?.setGatewayHandler((owner, cmd, signal) =>
     messenger.assistant(owner, cmd, signal),
   );
+  bridge?.setAvailability(owner => messenger.availability(owner));
   messenger.restore();
   app.addHook('onClose', async () => {
     bridge?.setGatewayHandler(undefined);
+    bridge?.setAvailability(undefined);
     await messenger.stop();
   });
   app.get('/api/messenger/bridge-status', async (request, reply) => {

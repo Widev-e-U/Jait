@@ -4,7 +4,8 @@ import type { ConsentManager } from "../security/consent-manager.js";
 import type { AppConfig } from "../config.js";
 import type { UserService } from "../services/users.js";
 import type { UserSecretService } from "../services/user-secrets.js";
-import { readMeetingConfiguration } from "../meetings/configuration.js";
+import { readMeetingConfiguration, saveMeetingConfiguration } from "../meetings/configuration.js";
+import { learnFromDictation } from "../meetings/voice-profile.js";
 import { MeetingEndpoints } from "../meetings/endpoints.js";
 import { requireAuth } from "../security/http-auth.js";
 import { isWakeCandidate } from "../voice/wake-candidate.js";
@@ -107,7 +108,20 @@ export function registerVoiceRoutes(
       if (dictatingWithParakeet) return reply.status(429).send({ error: "TRANSCRIPTION_BUSY", details: "Parakeet is transcribing another dictation" });
       dictatingWithParakeet = true;
       try {
-        const segments = await new MeetingEndpoints(meeting).speech(Buffer.from(audioBase64, "base64"), "audio/wav", false, 30_000);
+        const audio = Buffer.from(audioBase64, "base64");
+        const { segments, embedding } = await new MeetingEndpoints(meeting).dictation(audio);
+        if (segments.length && embedding && meeting.voiceProfile && secrets) {
+          try {
+            // Re-read after the network request so disabling or replacing the profile wins.
+            const current = readMeetingConfiguration(secrets, authUser.id);
+            if (current.voiceProfile && current.voiceProfile.enrollmentId === meeting.voiceProfile.enrollmentId) {
+              const voiceProfile = learnFromDictation(current.voiceProfile, embedding, audio);
+              if (voiceProfile !== current.voiceProfile) saveMeetingConfiguration(secrets, authUser.id, { ...current, voiceProfile });
+            }
+          } catch {
+            request.log.warn("Could not update the dictation voice profile");
+          }
+        }
         return { text: segments.map(({ text }) => text).join(" ") };
       } catch {
         return reply.status(502).send({ error: "TRANSCRIPTION_FAILED", details: "Parakeet could not transcribe this dictation" });

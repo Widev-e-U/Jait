@@ -26,10 +26,7 @@ export interface DeveloperChatProviderLoadingInput {
   projectsLoading: boolean
   activeSessionId: string | null | undefined
   token: string | null | undefined
-  wsFullStateHydrated: boolean
-  loadingChatProvider: boolean
-  loadingCliModels: boolean
-  loadingChatReasoningEffort: boolean
+  chatSelectionHydrated: boolean
 }
 
 export interface DeveloperChatUiState {
@@ -82,8 +79,5 @@ export function getDeveloperChatProviderLoading(input: DeveloperChatProviderLoad
   if (input.authLoading || input.projectsLoading) return true
   if (!input.activeSessionId || !input.token) return false
 
-  return !input.wsFullStateHydrated
-    || input.loadingChatProvider
-    || input.loadingCliModels
-    || input.loadingChatReasoningEffort
+  return !input.chatSelectionHydrated
 }

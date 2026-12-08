@@ -65,12 +65,14 @@ export async function exerciseMcp(call:any) {
   return {observations, childAlive};
 }
 export async function exerciseMcpManager(call:any) {
-  const {McpManager}=await import('../../../packages/gateway/src/tools/mcp-bridge.ts');
+  const {McpManager,digestMcpTools}=await import('../../../packages/gateway/src/tools/mcp-bridge.ts');
   const {writeFile,access}=await import('node:fs/promises');
   const directory=process.env.JAIT_STATE_DIR!;
   const registry=new ToolRegistry();const manager=new McpManager(registry);
   const payload=(name:string,extra:any={})=>({tools:[{name,inputSchema:{type:'object',properties:{}}}],...extra});
-  const config=(data:any)=>({id:'managed',name:'Managed fixture',transport:'stdio' as const,command:process.execPath,args:['--no-env-file',fileURLToPath(new URL('./migration-mcp-peer.ts',import.meta.url)),JSON.stringify(data)],env:process.env as Record<string,string>});
+  // The manager registers only reviewed tool sets; approve exactly what this peer advertises.
+  const approvedToolDigest=(data:any)=>digestMcpTools(data.tools.map((t:any)=>({name:t.name,description:'',inputSchema:t.inputSchema})));
+  const config=(data:any)=>({id:'managed',name:'Managed fixture',transport:'stdio' as const,command:process.execPath,args:['--no-env-file',fileURLToPath(new URL('./migration-mcp-peer.ts',import.meta.url)),JSON.stringify(data)],env:process.env as Record<string,string>,approvedToolDigest:approvedToolDigest(data)});
   const observations:any[]=[];
   try {
     if(call.race) {

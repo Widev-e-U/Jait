@@ -33,6 +33,7 @@ interface ConversationProps {
   isStreaming?: boolean
   onLatestContentViewed?: () => void
   loadingLabel?: string
+  logLabel?: string
   /** Raw text per child item for pretext-based virtual item height estimation. */
   messageContents?: string[]
   /**
@@ -508,7 +509,7 @@ export function TerminalReceiptGroup({ receipts }: { receipts: string[] }) {
   )
 }
 
-export function Conversation({ variant = 'assistant', sessionId, authToken, children, className, mobile = false, loading, openingLayoutPending = false, isStreaming, loadingLabel = 'Loading conversation', messageContents, messageEstimateInputs, hasMore, onLoadMore, onEditPreviousUserMessage, scrollToMessageId, showMinimap = false, promptIndex, onJumpToUnloadedPrompt, historyJump, onLoadLater, onReturnToLatest, historyRequest, historyError, elevatedMessageId, onLatestContentViewed }: ConversationProps) {
+export function Conversation({ variant = 'assistant', sessionId, authToken, children, className, mobile = false, loading, openingLayoutPending = false, isStreaming, loadingLabel = 'Loading conversation', logLabel = 'Messages', messageContents, messageEstimateInputs, hasMore, onLoadMore, onEditPreviousUserMessage, scrollToMessageId, showMinimap = false, promptIndex, onJumpToUnloadedPrompt, historyJump, onLoadLater, onReturnToLatest, historyRequest, historyError, elevatedMessageId, onLatestContentViewed }: ConversationProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   // The scroll container mounts once there is history to position.
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
@@ -1635,7 +1636,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
             ref={attachScrollElement}
             data-conversation-scroll
             role={variant === 'messenger' ? 'log' : undefined}
-            aria-label={variant === 'messenger' ? 'Messages' : undefined}
+            aria-label={variant === 'messenger' ? logLabel : undefined}
             onScroll={updateBottomState}
             className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-none"
             style={{

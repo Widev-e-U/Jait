@@ -8,6 +8,10 @@ Tool membership is live. Tools inherit a product page from their namespace or ca
 
 `jait.catalog` is a core read-only tool exposed to Jait's loop and MCP providers. No arguments gives the feature tree. Each page includes a live tool count and up to fifteen tool references; use pageId and toolOffset to read further references. A query or pageId gives relevant tool schemas (at most twelve, bounded to preserve valid MCP JSON); both Jait loops activate the same matches format as tools.search. Runtime scope and consent remain enforced when executing the selected tools.
 
+Declare required connections in the shared page or feature definition and point them to a setup destination. Desktop and mobile navigation show the Mail, Calendar and Messenger pages once their connection exists. The Catalogue keeps setup discoverable, and direct links remain routable. Android's system calendar is available on the device independently of gateway calendar accounts. Meeting recording depends on the native app and its configured services.
+
+For user goals, add representative example requests to the matching feature. Query results prioritize those examples over generic tool descriptions and report the account's availability when it can be verified. A recommendation carries the feature's direct link and, when applicable, the setup link.
+
 The shared native and external-provider instructions require catalog lookup for harness/page/configuration/team requests. Persistent agents are managed through `agent.profiles.inspect` (read-only list/get) and `agent.profiles` (list/get/create/update/delete). Both use the same user-owned ThreadService records as the Agents page. The API and tools share profile validation. Reporting lines reject cycles and foreign managers. Updates merge only supplied fields; deleting a manager detaches reports and thread references.
 
 Profile schedules and tasks are saved configuration. They do not independently create executable scheduled jobs. Use cron tools for jobs and thread.control with personaAgentId for agent execution.

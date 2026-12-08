@@ -1,3 +1,4 @@
+import { meetingSetup, readMeetingConfiguration } from "../meetings/configuration.js";
 import { createBrowserWorkflowTools } from "./browser-workflow-tools.js";
 import type { BrowserWorkflowService } from "../services/browser-workflows.js";
 import { createChatAttachmentTools } from "./chat-attachment-tools.js";
@@ -212,6 +213,7 @@ import { createProjectChatTool } from "./project-chat-tool.js";
 import { createChatControlTool } from "./chat-control-tool.js";
 import { createProjectEditorOpenTool } from "./project-editor-tools.js";
 import { createJaitTodosTool } from "./repo-proposal-tools.js";
+import { createUserNotifyTool, type UserNotifyDeps } from "./user-notify-tool.js";
 import { createUserAskTool } from "./user-question-tools.js";
 import { createScreenShareTool, createScreenCaptureTool, createScreenRecordTool, createOsTool } from "./screen-share-tools.js";
 import {
@@ -373,6 +375,7 @@ export interface ToolRegistryDeps {
   ) => Promise<import("./contracts.js").ToolResult>;
   secretInputService?: SecretInputService;
   userQuestionService?: UserQuestionService;
+  userNotify?: UserNotifyDeps;
   userSecretService?: UserSecretService;
   /** Per-agent GitHub App identities; enables agent.github and agent.github.token. */
   agentGithubAppService?: AgentGithubAppService;
@@ -417,7 +420,7 @@ export function createToolRegistry(
   tools.register(createContextReadTool());
   if (deps.userService) {
     for (const tool of createSettingsTools(deps.userService, tools, deps.secretInputService, {
-      email: deps.emailService, getChannels: deps.getChannels,
+      email: deps.emailService, getChannels: deps.getChannels, meetingSecrets: deps.userSecretService,
     })) tools.register(tool);
   }
   if (deps.chatAttachmentDatabase && deps.projectService) {
@@ -563,6 +566,8 @@ export function createToolRegistry(
     if (deps.previewService) tools.register(createBrowserHandoffTool(deps.previewService, deps.userQuestionService));
   }
 
+  if (deps.userNotify) tools.register(createUserNotifyTool(deps.userNotify));
+
   // Self-update / redeploy tool
   if (deps.config && deps.shutdown) {
     tools.register(
@@ -682,7 +687,24 @@ export function createToolRegistry(
   }
 
   // Meta-tools (tool discovery — always core tier)
-  tools.register(createJaitCatalogTool(tools));
+  tools.register(createJaitCatalogTool(tools, (context) => {
+    const userId = context.userId;
+    if (!userId || (context.requestedBy === "mcp-client" && !context.settingsAccess)
+        || !deps.userService?.findById(userId)) return undefined;
+    const mailbox = deps.emailService?.listAccounts(userId);
+    const calendar = deps.calendarService?.listAccounts(userId);
+    const meeting = deps.userSecretService ? meetingSetup(readMeetingConfiguration(deps.userSecretService, userId)) : undefined;
+    return {
+      disabledTools: new Set(deps.userService.getSettings(userId).disabledTools),
+      integrationAvailability: {
+        email: mailbox ? mailbox.length ? "available" : "needs-setup" : "unknown",
+        outlook: mailbox ? mailbox.some(account => account.provider === "outlook") ? "available" : "needs-setup" : "unknown",
+        calendar: calendar ? calendar.length ? "available" : "needs-setup" : "unknown",
+        meetingRecording: meeting ? meeting.configured ? "available" : "needs-setup" : "unknown",
+        messenger: deps.ws?.messenger.getAvailability(userId) ?? "unknown",
+      },
+    };
+  }));
   tools.register(jaitLinkTool);
   tools.register(createToolsListTool(tools));
   tools.register(createToolsSearchTool(tools));

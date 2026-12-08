@@ -69,3 +69,64 @@ for (const collapsed of [false, true]) {
     })
   })
 }
+
+test('General settings shows daily and monthly chat usage', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/auth/me') {
+      return route.fulfill({ json: { authenticated: true, id: 'u1', username: 'tester', user: { id: 'u1', username: 'tester', role: 'admin' } } })
+    }
+    if (url.pathname === '/api/chat/usage') {
+      const monthly = url.searchParams.get('period') === 'year'
+      return route.fulfill({ json: {
+        buckets: Array.from({ length: monthly ? 12 : 30 }, (_, index) => ({
+          date: new Date(monthly ? Date.UTC(2026, index, 1) : Date.UTC(2026, 10, 9 + index)).toISOString().slice(0, 10),
+          reportedTokens: monthly && index < 3 ? 0 : (1 + index % 5) * (monthly ? 720_000 : 116_000),
+          estimatedTokens: monthly && index < 3 ? 0 : (index * 7 % 13) * (monthly ? 180_000 : 27_000),
+        })),
+        trackedReplies: monthly ? 1881 : 380,
+        costs: monthly ? [{ currency: 'USD', amount: 27.1, replies: 65 }] : [],
+      } })
+    }
+    if (url.pathname === '/api/meeting-recordings/settings') {
+      return route.fulfill({ json: { configured: false, hasObsidianToken: false } })
+    }
+    return route.fulfill({ json: { env_set: {}, sources: {}, effective: {}, nodes: [], devices: [], accounts: [], policies: [], providerTypes: [], providers: [], remoteProviders: [] } })
+  })
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(async () => {
+    history.replaceState(null, '', '/settings?tab=general')
+    await import('/src/e2e-fixtures/settings-api-footer-layout.tsx')
+  })
+  const title = page.getByRole('heading', { name: 'Chat usage' })
+  await expect(title).toBeVisible()
+  const updateTitle = page.getByRole('heading', { name: 'Software Update' })
+  await expect(updateTitle).toBeVisible()
+  await expect.poll(async () => (await updateTitle.boundingBox())!.y).toBeLessThan((await title.boundingBox())!.y)
+  await expect(page.getByText('No cost estimates recorded for this period.')).toBeVisible()
+  const month = page.getByRole('button', { name: '30 days' })
+  const year = page.getByRole('button', { name: '12 months' })
+  await expect(month).toHaveAttribute('aria-pressed', 'true')
+  await year.focus()
+  await page.keyboard.press('Enter')
+  await expect(year).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByText('estimated cost', { exact: false })).toBeVisible()
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/general-chat-usage-year.png') })
+  await page.getByText('Show token counts').click()
+  await expect(page.getByRole('row')).toHaveCount(13)
+  await page.getByText('Show token counts').click()
+
+  await month.click()
+  await expect(page.getByText('No cost estimates recorded for this period.')).toBeVisible()
+  const card = title.locator('../..')
+  // The production shell omits the desktop sidebar on mobile.
+  await page.addStyleTag({ content: '@media (max-width: 640px) { [aria-label="Workspace sidebar"] { display: none; } }' })
+  await page.evaluate(() => document.documentElement.classList.remove('dark'))
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect.poll(() => card.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+  }
+  await page.setViewportSize({ width: 390, height: 800 })
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/general-chat-usage-month-mobile.png') })
+})

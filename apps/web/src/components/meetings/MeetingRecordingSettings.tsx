@@ -22,17 +22,18 @@ export function MeetingRecordingSettings() {
   const [token, setToken] = useState('')
   const [busy, setBusy] = useState('')
   const [status, setStatus] = useState('')
+  const [models, setModels] = useState<string[]>([])
   const [results, setResults] = useState<{ service: string; ok: boolean }[]>([])
   useEffect(() => {
     if (setup) {
-      const { configured, hasObsidianToken, ...settings } = setup
+      const { configured: _configured, hasObsidianToken: _hasObsidianToken, voiceProfileSamples: _voiceProfileSamples, dictationVoiceLabel: _dictationVoiceLabel, ...settings } = setup
       setDraft(settings)
     }
     setToken('')
   }, [setup])
   if (!recording || !setup || !draft) return null
 
-  const dirty = !!token.trim() || fields.some(({name}) => draft[name] !== setup[name])
+  const dirty = !!token.trim() || fields.some(({ name }) => draft[name] !== setup[name])
   async function save(clearToken = false) {
     if (!recording || !draft) return
     setBusy('Saving…'); setStatus(''); setResults([])
@@ -42,9 +43,22 @@ export function MeetingRecordingSettings() {
     } catch (failure) { setStatus((failure as Error).message) }
     finally { setBusy('') }
   }
+  async function loadModels() {
+    setBusy('Loading models…'); setStatus(''); setModels([])
+    try {
+      const available = await meetingRecordingApi.summaryModels()
+      setModels(available)
+      setStatus(available.length ? 'Models loaded. Select one or enter its model ID.' : 'The endpoint listed no models.')
+    } catch (failure) { setStatus((failure as Error).message) }
+    finally { setBusy('') }
+  }
   async function test() {
     setBusy('Testing…'); setStatus(''); setResults([])
-    try { setResults(await meetingRecordingApi.test()) }
+    try {
+      const [connections, current] = await Promise.all([meetingRecordingApi.test(), meetingRecordingApi.settings()])
+      setResults(connections)
+      recording?.setSetup(current)
+    }
     catch (failure) { setStatus((failure as Error).message) }
     finally { setBusy('') }
   }
@@ -60,7 +74,17 @@ export function MeetingRecordingSettings() {
           {fields.map(({ name, label, placeholder }) => <div className="space-y-1.5" key={name}>
             <Label htmlFor={`meeting-${name}`}>{label}</Label>
             <Input id={`meeting-${name}`} value={draft[name]} placeholder={placeholder} autoComplete="off"
-              onChange={event => { const value = event.target.value; setDraft(previous => previous && { ...previous, [name]: value }) }} />
+              list={name === 'nemotronModel' && models.length ? 'meeting-summary-models' : undefined}
+              onChange={event => {
+                const value = event.target.value
+                if (name === 'nemotronUrl') setModels([])
+                setDraft(previous => previous && { ...previous, [name]: value })
+              }} />
+            {name === 'nemotronModel' && <>
+              <datalist id="meeting-summary-models">{models.map(model => <option key={model} value={model} />)}</datalist>
+              <Button variant="outline" size="sm" disabled={!!busy || !setup.nemotronUrl || draft.nemotronUrl !== setup.nemotronUrl}
+                onClick={() => void loadModels()}>Load models</Button>
+            </>}
           </div>)}
           <div className="space-y-1.5">
             <Label htmlFor="meeting-token">Obsidian bearer token</Label>

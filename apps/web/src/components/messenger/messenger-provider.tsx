@@ -32,10 +32,19 @@ const EMPTY_SNAPSHOT: MessengerSnapshot = { status: 'disconnected', error: null,
 const noSubscribe = () => () => {}
 const emptySnapshot = () => EMPTY_SNAPSHOT
 
-/** Hidden chats are stored on the Matrix account, so they are identical on every client. */
-export function useMessengerBadge() {
+function useMessengerSnapshot() {
   const store = useContext(MessengerContext)
   const snapshot = useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.getSnapshot ?? emptySnapshot, store?.getSnapshot ?? emptySnapshot)
+  return { store, snapshot }
+}
+
+export function useMessengerConnection() {
+  return Boolean(useMessengerSnapshot().snapshot.session)
+}
+
+/** Hidden chats are stored on the Matrix account, so they are identical on every client. */
+export function useMessengerBadge() {
+  const { store, snapshot } = useMessengerSnapshot()
   const excluded = useMemo(() => snapshot.rooms.filter(room => room.hidden).map(room => room.id), [snapshot.rooms])
   const setExcluded = (id: string, exclude: boolean) => { void store?.setHidden?.(id, exclude).catch(() => {}) }
   const count = snapshot.rooms.reduce((sum, room) => sum + (excluded.includes(room.id) || room.kind === 'team' ? 0 : Math.max(room.unread || 0, room.markedUnread ? 1 : 0)), 0)

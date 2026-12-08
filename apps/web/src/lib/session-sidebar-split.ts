@@ -56,6 +56,50 @@ export function writeSessionSidebarSplit(
   }
 }
 
+/**
+ * Height of the "Agents & Team Chats" pane as a share of the sidebar column.
+ * `null` means "never resized": the pane sizes to its content up to 30%.
+ */
+export const AGENT_CHATS_SPLIT_STORAGE_KEY = 'jait.sidebar.agentChatsRatio'
+export const DEFAULT_AGENT_CHATS_SPLIT = 0.3
+export const MIN_AGENT_CHATS_SPLIT = 0.1
+export const MAX_AGENT_CHATS_SPLIT = 0.7
+
+export function clampAgentChatsSplit(ratio: number): number {
+  if (!Number.isFinite(ratio)) return DEFAULT_AGENT_CHATS_SPLIT
+  return Math.min(MAX_AGENT_CHATS_SPLIT, Math.max(MIN_AGENT_CHATS_SPLIT, ratio))
+}
+
+export function readAgentChatsSplit(storage?: Pick<Storage, 'getItem'> | null): number | null {
+  const store = storage ?? localStorageOrNull()
+  if (!store) return null
+  try {
+    const raw = store.getItem(AGENT_CHATS_SPLIT_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = Number.parseFloat(raw)
+    return Number.isFinite(parsed) ? clampAgentChatsSplit(parsed) : null
+  } catch {
+    return null
+  }
+}
+
+export function writeAgentChatsSplit(ratio: number | null, storage?: Pick<Storage, 'setItem' | 'removeItem'> | null): void {
+  const store = storage ?? localStorageOrNull()
+  if (!store) return
+  try {
+    if (ratio === null) store.removeItem(AGENT_CHATS_SPLIT_STORAGE_KEY)
+    else store.setItem(AGENT_CHATS_SPLIT_STORAGE_KEY, String(clampAgentChatsSplit(ratio)))
+  } catch {
+    /* private mode / quota — dragging still works, it just won't persist */
+  }
+}
+
+/** The pane hangs off the bottom of the column, so its share grows as the pointer moves up. */
+export function agentChatsSplitFromPointer(pointerY: number, containerBottom: number, containerHeight: number): number {
+  if (containerHeight <= 0) return DEFAULT_AGENT_CHATS_SPLIT
+  return clampAgentChatsSplit((containerBottom - pointerY) / containerHeight)
+}
+
 /** Converts a pointer position into the ratio it implies inside the pane container. */
 export function sessionSidebarSplitFromPointer(
   pointerY: number,

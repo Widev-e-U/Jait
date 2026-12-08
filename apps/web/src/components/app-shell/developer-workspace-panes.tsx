@@ -1,9 +1,10 @@
-import { ExternalLink, Loader2, Maximize2, Minimize2, X } from 'lucide-react'
+import { ExternalLink, Loader2, Maximize2, Minimize2 } from 'lucide-react'
 import { Suspense, type RefObject } from 'react'
 
 import { ErrorBoundary } from '@/components/error-boundary'
 import { ProjectPanel } from '@/components/project/lazy-project-panel'
 import { TerminalTabs, TerminalView } from '@/components/terminal'
+import { Button } from '@/components/ui/button'
 import type { ProviderId } from '@/lib/agents-api'
 import type { ActiveProjectState } from '@/lib/active-project'
 
@@ -244,12 +245,9 @@ export function DeveloperWorkspacePanes({
     </ErrorBoundary>
   ) : (
     <div className="flex items-center justify-center flex-1 text-sm text-muted-foreground">
-      <button
-        onClick={() => onCreateTerminal()}
-        className="hover:text-foreground transition-colors"
-      >
-        + New Terminal
-      </button>
+      <Button variant="ghost" onClick={() => onCreateTerminal()}>
+        New terminal
+      </Button>
     </div>
   )
 
@@ -286,10 +284,13 @@ export function DeveloperWorkspacePanes({
                 onCreate={(shell) => onCreateTerminal(shell)}
                 onKill={onKillTerminal}
                 onDetach={onDetachTerminal}
+                onClosePanel={onCloseTerminal}
                 availableShells={terminalShells as any}
                 toolbarActions={<>
                   {showDesktopProject && (
-                    <button
+                    <Button
+                      variant="ghost"
+                      size="icon"
                       onClick={() => {
                         if (terminalFullscreen) {
                           onSetTerminalFullscreen(false)
@@ -299,27 +300,22 @@ export function DeveloperWorkspacePanes({
                           onSetTerminalFullscreen(true)
                         }
                       }}
-                      className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      className="text-muted-foreground"
                       aria-label={terminalFullscreen ? 'Exit fullscreen' : 'Fullscreen terminal'}
                     >
-                      {terminalFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-                    </button>
+                      {terminalFullscreen ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+                    </Button>
                   )}
-                  <button
+                  <Button
+                    variant="ghost"
+                    size="icon"
                     onClick={() => { if (activeTerminalId) onDetachTerminal(activeTerminalId) }}
                     disabled={!activeTerminalId}
-                    className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+                    className="text-muted-foreground"
                     aria-label="Open terminal in new window"
                   >
-                    <ExternalLink className="h-4 w-4" />
-                  </button>
-                  <button
-                    onClick={onCloseTerminal}
-                    className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                    aria-label="Close terminal panel"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
+                    <ExternalLink aria-hidden="true" />
+                  </Button>
                 </>}
               />
               {renderTerminalBody()}
@@ -337,15 +333,8 @@ export function DeveloperWorkspacePanes({
             onCreate={(shell) => onCreateTerminal(shell)}
             onKill={onKillTerminal}
             availableShells={terminalShells as any}
-            toolbarActions={
-              <button
-                onClick={onCloseTerminal}
-                className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                aria-label="Close terminal panel"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            }
+            onClosePanel={onCloseTerminal}
+            isMobile
           />
           {renderTerminalBody()}
         </section>

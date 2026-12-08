@@ -32,7 +32,7 @@ export * from "./network-resources.js";
 
 export type * from "./email.js";
 
-export type { ModelUsage, UsageSummary } from "./model-usage.js";
+export type { ChatUsageCost, ChatUsageHistory, ChatUsagePeriod, ModelUsage, UsageSummary } from "./model-usage.js";
 export * from "./chat-loop.js";
 export * from "./session-unread.js";
 export * from "./browser-workflows.js";

@@ -1722,6 +1722,13 @@ export class MessengerService {
       }
     });
   }
+  availability(owner: string): 'available' | 'needs-setup' | 'restricted' | 'unknown' {
+    const connection = this.connections.get(owner);
+    if (!connection?.session) {
+      return existsSync(join(this.directoryFor(owner), 'session')) ? 'unknown' : 'needs-setup';
+    }
+    return connection.assistantAccess ? 'available' : 'restricted';
+  }
   snapshot(owner: string, roomId: string | null = null) {
     return this.connection(owner).snapshot(roomId);
   }
@@ -1863,15 +1870,37 @@ export class MessengerService {
     const room = c.snapshot().rooms.find((entry) => entry.id === roomId && entry.membership === 'join' && !entry.hidden);
     const message = room && c.messages(roomId).find((entry) => entry.id === eventId);
     if (!room || !message) throw new Error('Avatar unavailable.');
-    let avatar = kind === 'room' ? room.avatarUrl : message.senderAvatarUrl;
-    if (kind === 'sender' && !avatar && message.senderId) {
-      const profile = await c.connected().doRequest(
-        'GET', `/_matrix/client/v3/profile/${enc(message.senderId)}/avatar_url`, null, null, 3000,
-      );
-      if (typeof profile?.avatar_url === 'string') avatar = profile.avatar_url;
+    // Android waits five seconds for this endpoint. Keep Matrix requests within that window.
+    const deadline = Date.now() + 4000;
+    const attempted = new Set<string>();
+    const tryAvatar = async (url: unknown) => {
+      if (typeof url !== 'string' || !url.startsWith('mxc://') || attempted.has(url)) return;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return;
+      attempted.add(url);
+      return this.renderNotificationAvatar(c, url, remaining).catch(() => undefined);
+    };
+    const avatar = await tryAvatar(kind === 'room' ? room.avatarUrl : message.senderAvatarUrl);
+    if (avatar) return avatar;
+    if (kind === 'sender' && message.senderId) {
+      const sender = enc(message.senderId);
+      // A bridge can update the profile before its room membership reaches our sync cache.
+      // Stay scoped to the sender on the verified event when refreshing either source.
+      const memberPath = `/_matrix/client/v3/rooms/${enc(roomId)}/state/m.room.member/${sender}`;
+      const profilePath = `/_matrix/client/v3/profile/${sender}/avatar_url`;
+      for (const path of [memberPath, profilePath]) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
+        const profile = await c.connected().doRequest('GET', path, null, null, Math.min(remaining, 1500))
+          .catch(() => undefined);
+        const refreshed = await tryAvatar(profile?.avatar_url);
+        if (refreshed) return refreshed;
+      }
     }
-    if (!avatar) throw new Error('Avatar unavailable.');
-    const input = await this.readMedia(c, avatar);
+    throw new Error('Avatar unavailable.');
+  }
+  private async renderNotificationAvatar(c: Connection, avatar: string, timeout: number): Promise<Buffer> {
+    const input = await this.readMedia(c, avatar, undefined, timeout);
     const sharp = (await import('sharp')).default;
     const result = await sharp(input, { limitInputPixels: 16_000_000, animated: false })
       .rotate().resize(192, 192, { fit: 'inside', withoutEnlargement: true })
@@ -1894,7 +1923,7 @@ export class MessengerService {
     if (result.length > 256 * 1024) throw new Error('Preview exceeds size limit.');
     return result;
   }
-  private async readMedia(c: Connection, url: string, file?: Record<string, any>) {
+  private async readMedia(c: Connection, url: string, file?: Record<string, any>, timeout = 30000) {
     const client = c.connected();
     const match = /^mxc:\/\/([^/]+)\/([^/?#]+)$/.exec(url);
     if (!match) throw new Error('Invalid Matrix media URL.');
@@ -1903,7 +1932,7 @@ export class MessengerService {
       `/_matrix/client/v1/media/download/${enc(match[1]!)}/${enc(match[2]!)}`,
       null,
       null,
-      30000,
+      timeout,
       false,
       undefined,
       true,

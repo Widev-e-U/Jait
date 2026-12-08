@@ -138,6 +138,7 @@ export interface ServerDeps {
   db?: JaitDB;
   sqlite?: SqliteDatabase;
   sessionService?: SessionService;
+  teamChat?: TeamChatService;
   userService?: UserService;
   audit?: AuditWriter;
   surfaceRegistry?: SurfaceRegistry;
@@ -477,11 +478,11 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
     if (deps.ws) deps.ws.getAgentControlState = userId => agentControl.getState(userId);
     registerAgentControlRoutes(app, config, { agentControl, audit: deps.audit });
   }
-  const teamChat = deps.db && deps.sessionService && deps.threadService && deps.userService
+  const teamChat = deps.teamChat ?? (deps.db && deps.sessionService && deps.threadService && deps.userService
     ? new TeamChatService(deps.db, deps.sessionService, deps.threadService, (userId, agent) => {
       const repository = agent.repositoryIds.map(id => deps.repoService?.getById(id)).find(repo => repo?.userId === userId);
       return repository?.localPath;
-    }) : undefined;
+    }) : undefined);
   if (teamChat && deps.db && deps.userService && deps.sessionService) {
     const sessions = deps.sessionService;
     teamChat.onDeliveryCompletion = ({ userId, deliveryId, agent, threadId, invitedReply }) => {
@@ -492,7 +493,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
       if (!threadId) return;
       const notification = {
         id: `team-complete:${deliveryId}`,
-        replaceId: `team-complete:${threadId}`,
+        synchronized: true as const,
         kind: "completion" as const,
         link: `/threads?threadId=${encodeURIComponent(threadId)}`,
         title: notificationTitleWithAgent("Team task completed", agent),
@@ -501,10 +502,8 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
         includeToast: true,
         ...notificationAgentContext(agent),
       };
-      deps.ws?.broadcastToUser(userId, {
-        type: "notification", sessionId: "", timestamp: new Date().toISOString(), payload: notification,
-      });
-      void deps.mobilePush?.sendChatCompleted(userId, notification).catch(() => { /* best effort */ });
+      if (deps.ws) deps.ws.publishUserNotification(userId, notification);
+      else void deps.mobilePush?.sendChatCompleted(userId, notification).catch(() => { /* best effort */ });
     };
     if (agentControl) teamChat.setHaltGuard(userId => agentControl.isHalted(userId));
     registerTeamChatRoutes(app, config, teamChat, deps.db, deps.userService, deps.threadService!, agentControl);
@@ -641,6 +640,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
       threadService: deps.threadService,
       config,
       mobilePush: deps.mobilePush,
+      readNotification: (userId, id, sessionId) => deps.ws?.readNotification(userId, id, sessionId),
       scheduler: deps.scheduler,
       workflowOwners,
     });

@@ -255,13 +255,14 @@
     return dispatch('desktop:notify', [{
       id: opts.id, title: String(opts.title || 'Jait'), body: String(opts.body || ''),
       urgency: opts.urgency || 'normal', link: opts.link, scope: opts.scope, replaceId: opts.replaceId,
-      iconUrl: opts.iconUrl, markReadLink: opts.markReadLink,
+      iconUrl: opts.iconUrl, markReadLink: opts.markReadLink, receipt: opts.receipt,
     }]);
   }
   function notify(opts) { return showNotification(opts || {}); }
-  function closeNotification(id) { return dispatch('desktop:close-notification', [id]); }
+  function closeNotification(id, eventId) { return dispatch('desktop:close-notification', eventId ? [id, eventId] : [id]); }
   function getPendingNotification() { return dispatch('desktop:pending-notification', []); }
   function acknowledgeNotification(input) { return dispatch('desktop:acknowledge-notification', [input.id]); }
+  function onNotificationDismissed(callback) { return onTauriWindowEvent('notification-dismissed', function (_event, payload) { callback(payload); }); }
   function onNotificationOpen(callback) { return onTauriWindowEvent('notification-open', function (_event, payload) { callback(payload); }); }
 
   // Legacy shell shows a native dialog here; the webview's confirm() is the
@@ -556,6 +557,7 @@
     getPendingNotification: getPendingNotification,
     acknowledgeNotification: acknowledgeNotification,
     onNotificationOpen: onNotificationOpen,
+    onNotificationDismissed: onNotificationDismissed,
     confirmShare: confirmShare,
     getDesktopSources: getDesktopSources,
     getPathForFile: getPathForFile,

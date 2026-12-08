@@ -129,7 +129,7 @@ public class MessengerNotificationTest {
 
     private void show(String id, String sender, String text, long timestamp, String senderId) {
         ChatNotifications.show(context, id, "Family", sender + ": " + text, ROOM, LINK, SCOPE, "", false,
-            null, sender, senderId, timestamp);
+            null, sender, senderId, timestamp, false);
     }
 
     private Notification card() {

@@ -1,11 +1,16 @@
 import { handleMessengerNotification, parseMessengerReadLink } from './messenger/notification-actions'
-import { markNotificationsRead, onNotificationRead, recordNotification, type NotificationEntry } from './notification-center'
+import { getNotifications, markNotificationsRead, onNotificationRead, recordNotification, type NotificationEntry } from './notification-center'
 import { showMessengerBrowserNotification, closeMessengerBrowserNotification, type BrowserNotificationOptions } from './messenger/browser-notifications'
-import { notificationPlatformNeedsAgentIdentityFallback, safeNotificationLink, type NotificationContext, type NotificationPlatformId } from '@jait/shared'
+import { safeNotificationLink, type NotificationContext } from '@jait/shared'
 import { openNotification, androidNotificationBridge } from './notification-navigation'
 import { getApiUrl } from './gateway-url'
 import { agentIdentityToastEnabled, buildAgentIdentityToast } from './agent-notification-toast'
 import { toast } from 'sonner'
+
+// Static exports of the profile avatars, also bundled by the Android app.
+const agentNotificationIcons = import.meta.glob('../../../../packages/ui-shared/assets/agent-avatars/*.png', {
+  eager: true, import: 'default', query: '?inline',
+}) as Record<string, string>
 
 export interface SystemNotificationInput extends NotificationContext {
   id: string
@@ -29,6 +34,11 @@ export interface SystemNotificationInput extends NotificationContext {
 }
 
 type BrowserNotificationCtor = typeof Notification
+
+export const NOTIFICATION_READ_EVENT = 'jait:notification-read'
+export function acknowledgeSystemNotification(id: string, sessionId?: string): void {
+  window.dispatchEvent(new CustomEvent(NOTIFICATION_READ_EVENT, { detail: { id, sessionId } }))
+}
 
 // Without an explicit icon, Chrome (and other browsers) show their own logo on
 // web notifications. Point at the Jait app icons so notifications are branded.
@@ -57,6 +67,7 @@ export function setVisibleNotificationSession(sessionId: string | null): void {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('jait:notification-visibility'))
 }
 const seenEvents = new Set<string>()
+const revokedEvents = new Set<string>()
 
 export function setNativeNotificationsEnabled(enabled: boolean): void {
   nativeNotificationsEnabled = enabled
@@ -71,7 +82,7 @@ export function isNativeNotificationsEnabled(): boolean {
  * `tag` option already collapses duplicates, but only a live handle can be
  * closed when another device answers first.
  */
-const liveBrowserNotifications = new Map<string, Notification>()
+const liveBrowserNotifications = new Map<string, { eventId?: string; notification: Notification }>()
 
 export function normalizeSystemNotification(input: SystemNotificationInput): (SystemNotificationInput & {
   title: string
@@ -101,6 +112,7 @@ async function notifyWithBrowserApi(
     scope?: string
     iconUrl?: string
     browserImageUrl?: string
+    receipt?: NotificationEntry['receipt']
   },
 ): Promise<void> {
   if (!NotificationCtor) return
@@ -116,28 +128,38 @@ async function notifyWithBrowserApi(
   const options: BrowserNotificationOptions = {
     body: notif.body,
     tag: notif.id,
+    ...(notif.receipt ? { requireInteraction: true } : {}),
     icon: notif.iconUrl || NOTIFICATION_ICON,
     badge: NOTIFICATION_BADGE,
     ...(notif.browserImageUrl ? { image: notif.browserImageUrl } : {}),
   }
 
   try {
-    trackBrowserNotification(notif.id, new NotificationCtor(notif.title, options), notif.link)
+    trackBrowserNotification(notif.id, notif.eventKey, new NotificationCtor(notif.title, options), notif.link, notif.receipt)
   } catch { /* Some browsers only support service-worker notifications. */ }
 }
 
-function trackBrowserNotification(id: string, notification: Notification, link?: string): void {
-  liveBrowserNotifications.get(id)?.close()
-  liveBrowserNotifications.set(id, notification)
+function trackBrowserNotification(id: string, eventId: string | undefined, notification: Notification, link?: string, receipt?: NotificationEntry['receipt']): void {
+  const previous = liveBrowserNotifications.get(id)
+  const current = { eventId, notification }
+  liveBrowserNotifications.set(id, current)
+  previous?.notification.close()
   const forget = () => {
-    if (liveBrowserNotifications.get(id) === notification) liveBrowserNotifications.delete(id)
+    if (liveBrowserNotifications.get(id) === current) liveBrowserNotifications.delete(id)
   }
-  notification.addEventListener('close', forget)
+  const acknowledge = () => {
+    if (receipt) acknowledgeSystemNotification(receipt.id, receipt.sessionId)
+  }
+  notification.addEventListener('close', () => {
+    if (liveBrowserNotifications.get(id) === current) acknowledge()
+    forget()
+  })
   notification.addEventListener('click', () => {
+    acknowledge()
     window.focus?.()
     if (link) openNotification({ id, link })
-    notification.close()
     forget()
+    notification.close()
   })
 }
 
@@ -148,26 +170,34 @@ function trackBrowserNotification(id: string, notification: Notification, link?:
  */
 export async function revokeSystemNotification(id: string, eventId?: string): Promise<void> {
   if (eventId) {
+    revokedEvents.add(eventId)
+    if (revokedEvents.size > 4096) revokedEvents.delete(revokedEvents.values().next().value!)
     seenEvents.add(eventId)
     if (seenEvents.size > 256) seenEvents.delete(seenEvents.values().next().value!)
   }
-  markNotificationsRead([id], false)
-  toast.dismiss(id)
-  void closeMessengerBrowserNotification(id).catch(() => {})
+  const entry = getNotifications().find(entry => entry.id === id)
+  if (!eventId || !entry?.receipt || entry.receipt.id === eventId) {
+    markNotificationsRead([id], false)
+    toast.dismiss(id)
+  }
+  if (!eventId) void closeMessengerBrowserNotification(id).catch(() => {})
   const browserNotification = liveBrowserNotifications.get(id)
-  if (browserNotification) {
+  if (browserNotification && (!eventId || browserNotification.eventId === eventId)) {
     liveBrowserNotifications.delete(id)
-    try { browserNotification.close() } catch { /* already gone */ }
+    try { browserNotification.notification.close() } catch { /* already gone */ }
   }
 
   try { await androidNotificationBridge()?.cancelNotification?.({ id, ...(eventId ? { eventId } : {}) }) } catch { /* already gone */ }
   const desktop = window.jaitDesktop
   if (desktop?.closeNotification) {
-    try { await desktop.closeNotification(id) } catch { /* already gone */ }
+    try {
+      if (eventId) await desktop.closeNotification(id, eventId)
+      else await desktop.closeNotification(id)
+    } catch { /* already gone */ }
   }
 
   const capacitorLocalNotifications = capacitorNotifications()
-  if (capacitorLocalNotifications?.cancel) {
+  if (capacitorLocalNotifications?.cancel && (!eventId || !entry?.receipt || entry.receipt.id === eventId)) {
     try {
       await capacitorLocalNotifications.cancel({ notifications: [{ id: Math.abs(hashCode(id)) }] })
     } catch { /* already gone */ }
@@ -202,20 +232,26 @@ export async function triggerSystemNotification(input: SystemNotificationInput):
     includeToast: true,
     ...normalized,
   }
-  if (notif.kind === 'completion') {
-    if (seenEvents.has(notif.id)) return
+  if (notif.kind === 'completion' || notif.synchronized) {
+    if (seenEvents.has(notif.id) || revokedEvents.has(notif.id)) return
     seenEvents.add(notif.id)
     if (seenEvents.size > 256) seenEvents.delete(seenEvents.values().next().value!)
-    if (notif.sessionId === visibleSessionId && typeof document !== 'undefined' && document.visibilityState === 'visible' && document.hasFocus()) {
+    if (notif.kind === 'completion' && notif.sessionId === visibleSessionId && typeof document !== 'undefined' && document.visibilityState === 'visible' && document.hasFocus()) {
       await revokeSystemNotification(notif.replaceId ?? notif.id)
       return
     }
   }
   const link = safeNotificationLink(notif.link)
   const markReadLink = parseMessengerReadLink(notif.markReadLink) ? safeNotificationLink(notif.markReadLink) : null
+  const receipt = notif.synchronized || (notif.kind === 'completion' && notif.sessionId)
+    ? { id: notif.id, sessionId: notif.sessionId } : undefined
+  const avatar = notif.agentAvatar?.trim().toLowerCase()
+  const iconUrl = notif.iconUrl ?? (avatar ? agentNotificationIcons[`../../../../packages/ui-shared/assets/agent-avatars/${avatar}.png`] : undefined)
   const nativeInput = {
+    ...(receipt ? { receipt } : {}),
     id: notif.id, title: notif.title, body: notif.body,
-    ...(notif.iconUrl ? { iconUrl: notif.iconUrl } : {}),
+    ...(iconUrl ? { iconUrl } : {}),
+    ...(avatar ? { agentAvatar: avatar } : {}),
     ...(markReadLink ? { markReadLink } : {}),
     ...(link ? { link, scope: getApiUrl() || window.location?.origin || '' } : {}),
     ...(notif.replaceId ? { replaceId: notif.replaceId } : {}),
@@ -244,7 +280,7 @@ export async function triggerSystemNotification(input: SystemNotificationInput):
   // Another surface on this machine owns the system toast — show the in-app
   // toast only, so the user is told once per device rather than once per client.
   if (!nativeNotificationsEnabled && !notif.independentOfAttention) {
-    emitToast(notif, 'unknown')
+    emitToast(notif)
     return
   }
 
@@ -280,13 +316,21 @@ export async function triggerSystemNotification(input: SystemNotificationInput):
     await notifyWithBrowserApi(browserNotification, browserInput)
   }
 
-  emitToast(notif, notificationTransportPlatform())
+  if (receipt && revokedEvents.has(notif.id)) {
+    await revokeSystemNotification(notif.replaceId ?? notif.id, notif.id)
+    return
+  }
+  emitToast(notif)
 }
 
 // Reading a notification anywhere (toast, notification panel, "Mark all as
 // read") closes its toast and, for Matrix messages, sends the read receipt.
 onNotificationRead((entry) => {
   toast.dismiss(entry.id)
+  if (entry.receipt) {
+    acknowledgeSystemNotification(entry.receipt.id, entry.receipt.sessionId)
+    void revokeSystemNotification(entry.id, entry.receipt.id)
+  }
   if (!entry.markReadLink) return
   const activation = { id: entry.id, link: entry.markReadLink }
   void handleMessengerNotification(activation)
@@ -298,38 +342,12 @@ onNotificationRead((entry) => {
 export function openNotificationEntry(entry: Pick<NotificationEntry, 'id' | 'link'>): void {
   // Local read only: the opened room marks itself read, and a second queued
   // activation would replace this navigation.
-  markNotificationsRead([entry.id], false)
+  markNotificationsRead([entry.id], !entry.link?.startsWith('/messenger'))
   toast.dismiss(entry.id)
   if (entry.link) openNotification({ id: entry.id, link: entry.link })
 }
 
-/** Which desktop shell command runs, per the platform the shell is running on. */
-function desktopShellPlatformId(): NotificationPlatformId {
-  const hint = typeof navigator === 'undefined' ? '' : navigator.userAgent.toLowerCase()
-  if (hint.includes('mac')) return 'desktop-shell-macos'
-  if (hint.includes('win')) return 'desktop-shell-windows'
-  return 'desktop-shell-linux'
-}
-
-/**
- * The notification surface this client is about to use, so the in-app toast can
- * compensate exactly where the surface cannot render a per-agent icon. The
- * checks mirror the transport branch below; ordering matters and is the same.
- * `unknown` is deliberate when no transport is identifiable (including when
- * another client on this machine owns the OS toast): an unproven surface must
- * not be assumed to draw the agent, so identity stays in-app.
- */
-function notificationTransportPlatform(): NotificationPlatformId | 'unknown' {
-  if (!nativeNotificationsEnabled) return 'unknown'
-  if (window.jaitDesktop?.notify) return desktopShellPlatformId()
-  const android = (window.Capacitor as { Plugins?: { AgentOverlay?: { notify?: unknown } } } | undefined)?.Plugins?.AgentOverlay
-  if (android?.notify) return 'android-agent-overlay'
-  if (capacitorNotifications()) return 'capacitor-local-notifications'
-  if ('Notification' in window) return 'browser-notification-api'
-  return 'unknown'
-}
-
-function emitToast(notif: SystemNotificationInput, platform: NotificationPlatformId | 'unknown'): void {
+function emitToast(notif: SystemNotificationInput): void {
   const toastFn = notif.level === 'error' ? toast.error
     : notif.level === 'warning' ? toast.warning
     : notif.level === 'success' ? toast.success
@@ -337,27 +355,31 @@ function emitToast(notif: SystemNotificationInput, platform: NotificationPlatfor
   const id = notif.replaceId ?? notif.id
   const link = safeNotificationLink(notif.link)
 
-  const showIdentity = agentIdentityToastEnabled(notif) && notificationPlatformNeedsAgentIdentityFallback(platform)
-  if (!notif.includeToast && !showIdentity) return
+  const showIdentity = agentIdentityToastEnabled(notif)
+  if (!notif.includeToast && !showIdentity && !notif.synchronized && !notif.sessionId) return
 
   const markReadLink = parseMessengerReadLink(notif.markReadLink) ? safeNotificationLink(notif.markReadLink) : null
   const source = notif.roomId || markReadLink || link?.startsWith('/messenger')
     ? 'messenger' as const
-    : notif.agentName || notif.agentId || notif.kind
+    : notif.synchronized || notif.agentName || notif.agentId || notif.kind
       ? 'agent' as const
       : 'system' as const
   recordNotification({
     id, title: notif.title, body: notif.body, level: notif.level ?? 'info',
     source,
+    ...(notif.synchronized || (notif.kind === 'completion' && notif.sessionId)
+      ? { receipt: { id: notif.id, sessionId: notif.sessionId } } : {}),
     ...(notif.kind ? { kind: notif.kind } : {}),
     ...(notif.agentName ? { agentName: notif.agentName } : {}),
+    ...(notif.agentAvatar ? { agentAvatar: notif.agentAvatar } : {}),
     ...(link ? { link } : {}), ...(markReadLink ? { markReadLink } : {}),
   })
-  // Identity fallback: when the transport cannot render the originating agent's
-  // icon (see NOTIFICATION_PLATFORM_MATRIX in @jait/shared), the app itself
-  // draws the avatar and name even when generic completion toasts are disabled.
-  // A payload with no agent identity keeps the plain
-  // toast below, so existing notification text stays byte-identical.
+  if (!notif.includeToast && !showIdentity) return
+  const dismiss = () => {
+    if (markReadLink) return
+    const entry = getNotifications().find(entry => entry.id === id)
+    if (!entry?.receipt || entry.receipt.id === notif.id) markNotificationsRead([id])
+  }
   if (showIdentity) {
     toastFn(buildAgentIdentityToast({
       id: notif.replaceId ?? notif.id,
@@ -370,7 +392,8 @@ function emitToast(notif: SystemNotificationInput, platform: NotificationPlatfor
       agentAvatar: notif.agentAvatar,
       link: link ?? undefined,
       replaceId: notif.replaceId,
-    }), { id, onDismiss: () => markNotificationsRead([id], false) })
+      onOpen: () => openNotificationEntry({ id, link: link ?? undefined }),
+    }), { id, onDismiss: dismiss })
     return
   }
 
@@ -379,7 +402,7 @@ function emitToast(notif: SystemNotificationInput, platform: NotificationPlatfor
     description: notif.body,
     // Closing a Matrix toast keeps the message unread; other notifications
     // have no read state beyond the toast, so closing one reads it.
-    onDismiss: () => { if (!markReadLink) markNotificationsRead([id], false) },
+    onDismiss: dismiss,
     ...(markReadLink ? { cancel: { label: 'Mark as read', onClick: () => markNotificationsRead([id]) } } : {}),
     ...(link ? { action: { label: 'Open', onClick: () => openNotificationEntry({ id, link }) } } : {}),
   })

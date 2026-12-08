@@ -103,10 +103,15 @@ export class ProviderUpdateService {
     return Object.hasOwn(UPDATE_SPECS, providerType);
   }
 
+  /** Read the last successful background check without starting or waiting for a probe. */
+  cachedStatus(providerType: string): ProviderUpdateInfo | null {
+    return this.statuses.get(providerType) ?? null;
+  }
+
   async getStatus(providerType: string, force = false): Promise<ProviderUpdateInfo | null> {
     if (!this.supports(providerType)) return null;
     if (!force) {
-      const cached = this.statuses.get(providerType);
+      const cached = this.cachedStatus(providerType);
       if (cached && this.now().getTime() - new Date(cached.checkedAt).getTime() < this.intervalMs) return cached;
       const existing = this.inflight.get(providerType);
       if (existing) return existing;

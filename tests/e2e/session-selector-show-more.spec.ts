@@ -98,6 +98,96 @@ test('project folders collapse and expand from the list header', async ({ page }
   await expect(page.getByText('No chats yet.')).toBeVisible()
 })
 
+test('waiting badges disappear at zero and slide up when their count changes', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 })
+  await page.goto('/src/e2e-fixtures/index.html?status=1')
+  await loadSidebar(page)
+  const project = projectRow(page, 'project-1')
+  const waiting = project.getByRole('button', { name: /^Waiting chats:/ })
+  const change = page.getByRole('button', { name: 'Change waiting count' })
+  await expect(openProject(page, 'Jait')).toBeVisible()
+  await expect(waiting).toHaveCount(0)
+
+  await page.addStyleTag({ content: ':root { --motion-overlay: 2s; }' })
+  for (const count of [1, 2]) {
+    await change.click()
+    await expect(waiting).toHaveAccessibleName(`Waiting chats: ${count}`)
+    const number = waiting.locator('[data-badge-text]').locator('..')
+    await expect(number).toHaveCSS('animation-name', 'jait-chat-count-enter')
+    expect(await number.evaluate(element => {
+      const animation = element.getAnimations()[0]
+      return animation?.effect instanceof KeyframeEffect && animation.effect.getKeyframes().map(frame => frame.transform)
+    })).toEqual(['translateY(8px)', 'translateY(0px)'])
+  }
+  await change.click()
+  await expect(waiting).toHaveCount(0)
+
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await change.click()
+  await expect(waiting).toHaveAccessibleName('Waiting chats: 1')
+  await expect(waiting.locator('[data-badge-text]').locator('..')).toHaveCSS('animation-name', 'none')
+  await page.getByRole('complementary', { name: 'Projects and chats' }).screenshot({
+    path: path.resolve(__dirname, '../../.jait/shots/project-counts-slide.png'),
+    animations: 'disabled',
+  })
+})
+
+test('project badges filter only that project by the counted status', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 650 })
+  await page.goto('/src/e2e-fixtures/index.html?status=1')
+  await loadSidebar(page)
+  const sidebar = page.getByRole('complementary', { name: 'Projects and chats' })
+  const counts = projectRow(page, 'project-1').getByRole('group', { name: 'Chat counts' })
+  const chats = sidebar.getByRole('region', { name: 'Chats in Jait' })
+  const chatRows = chats.locator('[data-dnd-key^="session:"]')
+  const changeWaitingCount = page.getByRole('button', { name: 'Change waiting count' })
+
+  await expect(chats).toHaveCount(0)
+  const running = counts.getByRole('button', { name: 'Running chats: 1' })
+  await running.press('Enter')
+  await expect(running).toBeFocused()
+  await expect(running).toHaveAttribute('aria-pressed', 'true')
+  await expect(chatRows).toHaveCount(1)
+  await expect(chatRows.first()).toHaveAttribute('data-dnd-key', 'session:Project chat-2')
+  await expect(projectRow(page, 'project-2')).toBeVisible()
+  await expect(sidebar.getByText('Personal chat 1', { exact: true })).toBeVisible()
+
+  await changeWaitingCount.click()
+  await counts.getByRole('button', { name: 'Waiting chats: 1' }).click()
+  await expect(running).toHaveAttribute('aria-pressed', 'false')
+  await expect(chatRows).toHaveCount(1)
+  await expect(chatRows.first()).toContainText('Clean up the settings panel')
+  await changeWaitingCount.click()
+  await expect(chatRows).toHaveCount(2)
+  await changeWaitingCount.click()
+  const emptyWaiting = counts.getByRole('button', { name: 'Waiting chats: 0' })
+  await expect(emptyWaiting).toHaveAttribute('aria-pressed', 'true')
+  await expect(chats.getByText('No matching chats.')).toBeVisible()
+  await emptyWaiting.click()
+  await expect(emptyWaiting).toHaveCount(0)
+  await expect(chatRows).toHaveCount(10)
+
+  await changeWaitingCount.click()
+  const error = counts.getByRole('button', { name: 'Error chats: 1' })
+  await error.click()
+  await expect(error).toHaveAttribute('aria-pressed', 'true')
+  await expect(chatRows).toHaveCount(1)
+  await expect(chatRows.first()).toContainText('Reconnect after an interrupted stream')
+  await page.mouse.move(350, 60)
+  await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/project-chat-count-filter.png'), animations: 'disabled' })
+
+  const unread = counts.getByRole('button', { name: 'Unread chats: 42' })
+  await unread.click()
+  await expect(unread).toHaveAttribute('aria-pressed', 'true')
+  await expect(chatRows).toHaveCount(10)
+  for (const id of ['Project chat-1', 'Project chat-2', 'earlier-0']) {
+    await expect(chats.locator(`[data-dnd-key="session:${id}"]`)).toHaveCount(0)
+  }
+  await unread.click()
+  await expect(unread).toHaveAttribute('aria-pressed', 'false')
+  await expect(chats.locator('[data-dnd-key="session:Project chat-2"]')).toBeVisible()
+})
+
 test('expands one project inline and keeps the project list and personal chats available', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 500 })
   await page.goto('/src/e2e-fixtures/index.html?status=1')
@@ -108,7 +198,7 @@ test('expands one project inline and keeps the project list and personal chats a
   const chats = sidebar.locator('[data-dnd-key^="session:Project chat"], [data-dnd-key^="session:earlier-"]')
   const counts = project.getByRole('group', { name: 'Chat counts' })
   for (const [label, count] of [['Running', 1], ['Unread', 43], ['Error', 1]] as const) {
-    const badge = counts.getByRole('img', { name: `${label} chats: ${count}` })
+    const badge = counts.getByRole('button', { name: `${label} chats: ${count}` }).locator(':scope > span')
     await expect(badge).toHaveText(String(count))
     await expect.poll(() => badge.evaluate(element => {
       const numeral = element.querySelector<HTMLElement>('[data-badge-text]')!
@@ -124,12 +214,12 @@ test('expands one project inline and keeps the project list and personal chats a
       return Math.max(Math.abs(inkX - (x + width / 2)), Math.abs(inkY - (y + height / 2)))
     })).toBeLessThan(0.1)
   }
-  await expect(counts.getByRole('img')).toHaveCount(3)
-  const runningRing = counts.getByRole('img', { name: 'Running chats: 1' }).locator(':scope > span').first()
+  await expect(counts.getByRole('button')).toHaveCount(3)
+  const runningRing = counts.getByRole('button', { name: 'Running chats: 1' }).locator(':scope > span > span').first()
   await expect(runningRing).toHaveCSS('animation-name', 'spin')
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await expect(runningRing).toHaveCSS('animation-name', 'none')
-  await expect(projectRow(page, 'project-2').getByRole('img', { name: 'Unread chats: 0' })).toBeVisible()
+  await expect(projectRow(page, 'project-2').getByRole('group', { name: 'Chat counts' })).toHaveCount(0)
   await expect(chats).toHaveCount(0)
   await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/project-list.png'), animations: 'disabled' })
 
@@ -139,13 +229,14 @@ test('expands one project inline and keeps the project list and personal chats a
   await page.keyboard.press('Enter')
   await expect(openProject(page, 'Jait')).toBeFocused()
   await expect(openProject(page, 'Jait')).toHaveAttribute('aria-expanded', 'true')
-  await expect(counts.getByRole('img')).toHaveCount(3)
+  await expect(counts.getByRole('button')).toHaveCount(3)
   await expect(sidebar.getByText('/home/jakob/jait', { exact: true })).toBeVisible()
   await expect(sidebar.getByText('Local-first agent workspace')).toBeVisible()
   await expect(sidebar.getByRole('button', { name: 'New chat in Jait' })).toBeVisible()
   await expect(projectRow(page, 'project-2')).toBeVisible()
   await expect(sidebar.getByText('Personal chat 1', { exact: true })).toBeVisible()
-  await expect(chats).toHaveCount(20)
+  // A project lists its 10 newest chats until "Show older" is used.
+  await expect(chats).toHaveCount(10)
   await expect(chats.filter({ hasText: 'Review chat sidebar navigation' })).toHaveAttribute('draggable', 'true')
   await expect(chats.filter({ hasText: 'Reconnect after an interrupted stream' }).getByLabel('Last reply failed')).toBeVisible()
   await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/project-chats.png'), animations: 'disabled' })
@@ -155,17 +246,19 @@ test('expands one project inline and keeps the project list and personal chats a
   await expect(chats).toHaveCount(1)
   await expect(chats.first()).toContainText('Prepare release notes')
   await search.clear()
-  await expect(chats).toHaveCount(20)
+  await expect(chats).toHaveCount(10)
 
   const chatHistory = sidebar.getByRole('region', { name: 'Chats in Jait' })
   const showOlder = chatHistory.getByRole('button', { name: 'Show older' })
   await showOlder.click()
-  await expect(chats).toHaveCount(40)
-  await expect(chats.nth(19)).toHaveAttribute('data-dnd-key', 'session:earlier-16')
-  await expect(chats.nth(20)).toHaveAttribute('data-dnd-key', 'session:earlier-17')
+  await expect(chats).toHaveCount(20)
+  await expect(chats.nth(9)).toHaveAttribute('data-dnd-key', 'session:earlier-6')
+  await expect(chats.nth(10)).toHaveAttribute('data-dnd-key', 'session:earlier-7')
   await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/project-chat-history.png'), animations: 'disabled' })
-  await showOlder.click()
-  await expect(chats).toHaveCount(45)
+  for (const count of [30, 40, 45]) {
+    await showOlder.click()
+    await expect(chats).toHaveCount(count)
+  }
   await expect(chats.last()).toContainText('Prepare release notes')
   await expect(sidebar.getByRole('button', { name: 'Show older' })).toHaveCount(0)
   await openProject(page, 'Project 2').click()
@@ -175,6 +268,75 @@ test('expands one project inline and keeps the project list and personal chats a
   await expect(projectRow(page, 'project-2')).toBeVisible()
   await expect(sidebar.getByRole('searchbox')).toHaveValue('')
   await expect(chats).toHaveCount(0)
+})
+
+test('switching projects opens the next one in place with its chats in view', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 })
+  await page.goto('/src/e2e-fixtures/index.html?switch=1')
+  await loadSidebar(page)
+  await page.getByRole('button', { name: 'Show more projects' }).click()
+  await expect(projectRow(page, 'project-10')).toHaveCount(1)
+  const chats = (projectId: string) => page.locator(`[data-dnd-key^="session:${projectId}-chat-"]`)
+  // Positions relative to the projects list's visible area, which starts at 0.
+  const inList = (element: Locator) => element.evaluate((node) => {
+    let list = node.parentElement!
+    while (getComputedStyle(list).overflowY !== 'auto') list = list.parentElement!
+    const view = list.getBoundingClientRect()
+    const box = node.getBoundingClientRect()
+    return { top: box.top - view.top, bottom: box.bottom - view.top, height: list.clientHeight }
+  })
+  const scrollList = (element: Locator, rowTop: number) => element.evaluate((node, rowTop) => {
+    let list = node.parentElement!
+    while (getComputedStyle(list).overflowY !== 'auto') list = list.parentElement!
+    list.scrollTop += node.getBoundingClientRect().top - list.getBoundingClientRect().top - rowTop
+  }, rowTop)
+  const expectInView = async (element: Locator) => {
+    const box = await inList(element)
+    expect(box.top).toBeGreaterThanOrEqual(-0.5)
+    expect(box.bottom).toBeLessThanOrEqual(box.height + 0.5)
+  }
+
+  await openProject(page, 'Project 1').click()
+  await expect(chats('project-1')).toHaveCount(10)
+
+  // Project 1's chats run past the top of the list and Project 5 sits below
+  // them. Opening Project 5 closes that list, which used to pull Project 5 up
+  // out of view.
+  await scrollList(projectRow(page, 'project-5'), 100)
+  expect((await inList(projectRow(page, 'project-1'))).bottom).toBeLessThan(0)
+  const clickedAt = (await inList(projectRow(page, 'project-5'))).top
+  await openProject(page, 'Project 5').click()
+  await expect(openProject(page, 'Project 5')).toHaveAttribute('aria-expanded', 'true')
+  await expect(chats('project-1')).toHaveCount(0)
+  await expect(chats('project-5')).toHaveCount(3)
+  expect(Math.abs((await inList(projectRow(page, 'project-5'))).top - clickedAt)).toBeLessThan(1)
+  for (const chat of await chats('project-5').all()) await expectInView(chat)
+  await page.getByRole('complementary', { name: 'Projects and chats' }).screenshot({
+    path: path.resolve(__dirname, '../../.jait/shots/project-switch-in-place.png'),
+    animations: 'disabled',
+  })
+
+  // Another pane selecting a chat in Project 1 opens it above the scrolled
+  // list. Its row and the selected chat come into view instead of opening
+  // above the visible area.
+  await scrollList(projectRow(page, 'project-10'), 0)
+  expect((await inList(projectRow(page, 'project-1'))).bottom).toBeLessThan(0)
+  await page.getByRole('button', { name: 'Focus the Project 1 pane' }).click()
+  await expect(openProject(page, 'Project 1')).toHaveAttribute('aria-expanded', 'true')
+  await expectInView(projectRow(page, 'project-1'))
+  await expectInView(page.locator('[data-dnd-key="session:project-1-chat-4"]'))
+  await page.getByRole('complementary', { name: 'Projects and chats' }).screenshot({
+    path: path.resolve(__dirname, '../../.jait/shots/project-switch-from-pane.png'),
+    animations: 'disabled',
+  })
+
+  // Back to Project 5 from the other pane: it stays where it was, below.
+  await scrollList(projectRow(page, 'project-5'), 100)
+  const shownAt = (await inList(projectRow(page, 'project-5'))).top
+  await page.getByRole('button', { name: 'Focus the Project 5 pane' }).click()
+  await expect(openProject(page, 'Project 5')).toHaveAttribute('aria-expanded', 'true')
+  expect(Math.abs((await inList(projectRow(page, 'project-5'))).top - shownAt)).toBeLessThan(1)
+  for (const chat of await chats('project-5').all()) await expectInView(chat)
 })
 
 for (const touch of [false, true]) {
@@ -243,6 +405,15 @@ test.describe('mobile status filters', () => {
     await expect(page.getByText('No matching chats.')).toBeVisible()
     await filters.getByRole('button', { name: 'All chats' }).tap()
     await expect(chat).toBeVisible()
+
+    await openProject(page).tap()
+    const badge = projectRow(page, 'project-1').getByRole('button', { name: 'Unread chats: 1' })
+    await badge.tap()
+    await expect(badge).toHaveAttribute('aria-pressed', 'true')
+    await expect(chat).toBeVisible()
+    await expect(page.locator('[data-dnd-key="session:Project chat-2"]')).toHaveCount(0)
+    await badge.tap()
+    await expect(page.locator('[data-dnd-key="session:Project chat-2"]')).toBeVisible()
   })
 })
 

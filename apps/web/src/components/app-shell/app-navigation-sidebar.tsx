@@ -1,4 +1,5 @@
-import { JAIT_PAGES, JAIT_PAGE_IDS } from '@jait/shared'
+import { useIntegrationConnections } from '@/hooks/useIntegrationConnections'
+import { JAIT_PAGES, JAIT_PAGE_IDS, isJaitPageInNavigation } from '@jait/shared'
 import { useContext, useEffect } from 'react'
 import { Brain, Calendar, CalendarDays, GitPullRequest, ListChecks, Mail, MessageSquare, MessagesSquare, UsersRound, Wifi, Workflow, Settings, type LucideIcon } from 'lucide-react'
 
@@ -39,6 +40,7 @@ export function AppNavigationSidebar({
   onNavigate,
   onOpenSettings,
 }: AppNavigationSidebarProps) {
+  const connections = useIntegrationConnections()
   const { count: messengerCount } = useMessengerBadge()
   const unreadChatCount = useContext(UnreadChatCountContext)
   // The catalog is also the navigation registry. Adding a routable page requires
@@ -62,6 +64,7 @@ export function AppNavigationSidebar({
   const saved = savedOrder.filter((id): id is AppView => (registryIds as string[]).includes(id))
   const orderedIds = [...new Set([...saved, ...registryIds])]
   const navigationItems: ModeSidebarItem[] = orderedIds
+    .filter(id => isJaitPageInNavigation(id, connections))
     .map((id) => ({ id, label: JAIT_PAGES[id].title, icon: icons[id],
       active: currentView === id, badge: id === 'messenger' ? messengerCount : id === 'chat' ? unreadChatCount : undefined,
       badgeLabel: id === 'chat' ? `${unreadChatCount} unread ${unreadChatCount === 1 ? 'chat' : 'chats'}` : id === 'messenger' ? `${messengerCount} unread ${messengerCount === 1 ? 'message' : 'messages'}` : undefined, onSelect: () => onNavigate(id) }))
@@ -70,7 +73,13 @@ export function AppNavigationSidebar({
     <ModeSidebar
       account={account}
       navigationItems={navigationItems}
-      onReorderNavigation={(ids) => { void updateSettings({ navigation_order: ids }).catch(() => {}) }}
+      onReorderNavigation={(ids) => {
+        // Reorder only visible entries, preserving saved positions for hidden pages.
+        const visible = new Set(ids)
+        const reordered = ids.values()
+        const order = orderedIds.map(id => visible.has(id) ? reordered.next().value ?? id : id)
+        void updateSettings({ navigation_order: order }).catch(() => {})
+      }}
       items={items}
       bottomItems={bottomItems}
       footerControl={voiceControls && ((collapsed) => <VoiceSidebarControl {...voiceControls} collapsed={collapsed} />)}

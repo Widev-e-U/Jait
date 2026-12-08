@@ -1,4 +1,6 @@
-import { JAIT_PAGES, JAIT_PAGE_IDS, listJaitDestinations, type JaitPageId } from '@jait/shared'
+import { JAIT_INTEGRATION_SETUP, JAIT_PAGES, JAIT_PAGE_IDS, listJaitDestinations, type JaitPageContract, type JaitPageId } from '@jait/shared'
+import { Button } from '@/components/ui/button'
+import { openNotification } from '@/lib/notification-navigation'
 
 /** External providers may preserve the MCP text envelope rather than raw data. */
 export function unwrapCatalogData(value: unknown, depth = 0): Record<string, unknown> {
@@ -28,6 +30,23 @@ export function CatalogToolResult({ data }: { data: unknown }) {
   const record = unwrapCatalogData(data)
   const pages = Array.isArray(record.pages) ? record.pages : []
   return <div className="space-y-3" data-testid="jait-catalog-result">
+    {Array.isArray(record.recommendations) && record.recommendations.map((entry) => {
+      if (!entry || !JAIT_PAGE_IDS.includes(entry.pageId)) return null
+      const page: JaitPageContract = JAIT_PAGES[entry.pageId as JaitPageId]
+      const feature = page.features.find(feature => feature.id === entry.featureId)
+      if (!feature) return null
+      const integration = feature.integration ?? page.integration
+      const setup = integration && entry.availability === 'needs-setup' ? JAIT_INTEGRATION_SETUP[integration] : undefined
+      const href = setup?.href ?? feature.href ?? page.path
+      return <section key={`${entry.pageId}:${feature.id}`} className="space-y-2 rounded-md border p-3">
+        <p className="text-sm">{feature.description}</p>
+        {entry.availability === 'restricted' && <p className="text-xs text-muted-foreground">Assistant access is restricted.</p>}
+        {entry.availability === 'unknown' && <p className="text-xs text-muted-foreground">Connection status is unavailable.</p>}
+        <Button type="button" size="sm" variant="outline" onClick={() => openNotification({ id: `catalog:${feature.id}`, link: href })}>
+          {setup?.label ?? (feature.id === 'team_chat' ? 'Open Team Chats' : feature.id === 'meeting_recording' ? 'Open meeting settings' : `Open ${page.title}`)}
+        </Button>
+      </section>
+    })}
     {pages.map((entry) => {
       if (!entry || typeof entry !== 'object') return null
       const page = entry as { id?: string; features?: Array<{ id: string; description: string; missingToolRefs?: string[] }>; tools?: Array<{ name: string }>; toolCount?: number; hasMoreTools?: boolean }

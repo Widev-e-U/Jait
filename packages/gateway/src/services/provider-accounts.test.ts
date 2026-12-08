@@ -34,42 +34,36 @@ describe("ProviderAccountService", () => {
     expect(usage.listForUser([other.id])).toEqual([]);
     sqlite.close();
   });
-  it("stores remote quotas by account and backs off only the rate-limited profile", async () => {
+  it("skips remote-device profiles and retries a failed profile whenever Refresh is pressed", async () => {
     const { db, sqlite } = await openDatabase(":memory:"); migrateDatabase(sqlite);
-    const root = mkdtempSync(join(tmpdir(), "jait-remote-usage-")); roots.push(root);
-    const clock = vi.spyOn(Date, "now");
-    const now = Date.now();
-    clock.mockReturnValue(now);
+    const root = mkdtempSync(join(tmpdir(), "jait-usage-refresh-")); roots.push(root);
     const usage = new ProviderUsageService(db);
     const service = new ProviderAccountService(db, new ProviderRegistry(), [
-      { id: "claude-code", name: "Claude Code", description: "Test", command: process.execPath },
+      { id: "opencode", name: "OpenCode", description: "Test", command: process.execPath },
       { id: "codex", name: "Codex", description: "Test", command: process.execPath },
+      { id: "claude-code", name: "Claude Code", description: "Test", command: process.execPath },
     ], root, usage);
     try {
-      const windows = service.create("user-1", "codex", "Work", "windows");
-      const mac = service.create("user-1", "claude-code", "Personal", "mac");
-      const other = service.create("user-2", "codex", "Other", "windows");
-      const readRemoteUsage = vi.fn(async (account: { id: string }): Promise<unknown> => account.id === windows.id
-        ? { rateLimits: { planType: "prolite", primary: { usedPercent: 10, windowDurationMins: 10080, resetsAt: 2_000_000_000 } } }
-        : { status: 429, retryAfter: "3600" });
-      expect(await service.refreshUsage("user-1", { readRemoteUsage })).toEqual({ [mac.id]: expect.stringContaining("HTTP 429") });
-      expect(readRemoteUsage.mock.calls.map(([account]) => account.id).sort()).toEqual([windows.id, mac.id].sort());
-      expect(usage.listForUser([windows.id, mac.id, other.id])).toEqual([
-        expect.objectContaining({ accountId: windows.id, windowDurationMins: 10080, utilization: 0.1 }),
-      ]);
-      clock.mockReturnValue(now + 31_000);
-      await service.refreshUsage("user-1", { readRemoteUsage, force: true });
-      expect(readRemoteUsage.mock.calls.slice(2).map(([account]) => account.id)).toEqual([windows.id]);
-      clock.mockReturnValue(now + 3_600_000);
-      const readAfterBackoff = vi.fn(async (account: { id: string }) => account.id === mac.id
-        ? { status: 200, usage: { seven_day: { utilization: 25 } } }
-        : readRemoteUsage(account));
-      expect(await service.refreshUsage("user-1", { readRemoteUsage: readAfterBackoff })).toEqual({});
-      expect(usage.listForUser([mac.id])).toEqual([
-        expect.objectContaining({ accountId: mac.id, rateLimitType: "seven_day", utilization: 0.25 }),
-      ]);
+      const gateway = service.create("user-1", "opencode", "Gateway");
+      // Remote devices record their own snapshots; refreshing must not report them as errors.
+      service.create("user-1", "codex", "Windows", "windows");
+      service.create("user-1", "claude-code", "Mac", "mac");
+      service.connectOpenCodeGo(gateway.id, "user-1", "go-key");
+      const window = { status: "ok", percent: 40, resetsAt: "2026-10-09T12:00:00Z" };
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
+        .mockResolvedValue(Response.json({ usage: { rolling: window, weekly: window, monthly: window } }));
+      vi.stubGlobal("fetch", fetch);
+
+      expect(await service.refreshUsage("user-1")).toEqual({ [gateway.id]: "OpenCode Go usage request failed (503)." });
+      // Automatic refreshes back off after the failure...
+      expect(await service.refreshUsage("user-1")).toEqual({ [gateway.id]: "OpenCode Go usage request failed (503)." });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      // ...but the Refresh button asks the provider again instead of replaying the error.
+      expect(await service.refreshUsage("user-1", { force: true })).toEqual({});
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(usage.listForUser([gateway.id])).toHaveLength(3);
     } finally {
-      clock.mockRestore();
       sqlite.close();
     }
   });

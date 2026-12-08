@@ -1,3 +1,4 @@
+import { notifyIntegrationAccountsChanged } from '@/lib/integration-events'
 import { useCallback, useEffect, useState } from 'react'
 import { CalendarDays, CheckCircle2, Copy, Eye, EyeOff, ExternalLink, Loader2, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -35,6 +36,7 @@ export function CalendarSettings({ token }: { token: string | null }) {
     const handleOAuth = (event: MessageEvent) => {
       if (event.data?.type !== 'jait-calendar-oauth') return
       if (event.data.ok) {
+        notifyIntegrationAccountsChanged()
         toast.success('Google Calendar connected')
         void load()
       } else {
@@ -90,6 +92,7 @@ export function CalendarSettings({ token }: { token: string | null }) {
     setBusy(true)
     try {
       await calendarApi.disconnect(account.id)
+      notifyIntegrationAccountsChanged()
       setAccounts((current) => current.filter((item) => item.id !== account.id))
       toast.success(`Disconnected ${account.email}`)
     } catch (error) {

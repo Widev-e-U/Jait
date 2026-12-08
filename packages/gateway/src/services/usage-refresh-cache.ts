@@ -11,10 +11,14 @@ export class UsageRefreshCache<T> {
   } = {}): Promise<T> {
     const previous = this.entries.get(key);
     const now = this.now();
+    // A manual refresh bypasses successful freshness and failure backoff
+    // (including a provider's Retry-After). It still joins a request that is
+    // genuinely in flight, because that request has not produced a result yet.
+    // Backoff keeps automatic refreshes from hammering a failing provider; it
+    // must not make the Refresh button replay an already-settled answer.
     if (previous) {
-      const canForce = options.force && previous.failures === 0 && previous.completedAt !== null
-        && now >= previous.completedAt + 30_000;
-      if (now < previous.nextAt && !canForce) return previous.promise;
+      const inFlight = previous.completedAt === null;
+      if (inFlight || (now < previous.nextAt && !options.force)) return previous.promise;
     }
     // Do not evict throttled or in-flight entries: eviction could bypass limits.
     if (!previous && this.entries.size >= 1000) {

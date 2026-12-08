@@ -163,6 +163,11 @@ final class ChatNotifications {
         return builder;
     }
 
+    static boolean wasCleared(Context context, String id) {
+        long clearedAt = context.getSharedPreferences(CHANNEL, Context.MODE_PRIVATE).getLong(id, 0);
+        return System.currentTimeMillis() - clearedAt < 3_600_000L;
+    }
+
     static synchronized void clear(Context context, String cardId, String eventId) {
         if (cardId == null || cardId.isEmpty() || eventId == null || eventId.isEmpty()) return;
         // A late FCM completion must not resurrect an event already read elsewhere.
@@ -207,12 +212,30 @@ final class ChatNotifications {
 
     static void show(Context context, String id, String title, String body, String replaceId,
                      String link, String scope, String sessionId, boolean completion, String markReadLink) {
-        show(context, id, title, body, replaceId, link, scope, sessionId, completion, markReadLink, null, null, 0);
+        show(context, id, title, body, replaceId, link, scope, sessionId, completion, markReadLink, null, null, 0, false);
+    }
+
+    static void show(Context context, String id, String title, String body, String replaceId,
+                     String link, String scope, String sessionId, boolean completion, String markReadLink,
+                     String groupSender, String groupSenderId, long timestamp, boolean synchronizedDelivery) {
+        show(context, id, title, body, replaceId, link, scope, sessionId, completion, markReadLink,
+            groupSender, groupSenderId, timestamp, synchronizedDelivery, null);
+    }
+
+    private static android.graphics.Bitmap loadAgentAvatar(Context context, String avatar) {
+        if (avatar == null || !avatar.matches("[A-Za-z]{3,5}")) return null;
+        String asset = "agent-avatars/" + avatar.toLowerCase(java.util.Locale.ROOT) + ".png";
+        try (java.io.InputStream stream = context.getAssets().open(asset)) {
+            return android.graphics.BitmapFactory.decodeStream(stream);
+        } catch (java.io.IOException ignored) {
+            return null;
+        }
     }
 
     static synchronized void show(Context context, String id, String title, String body, String replaceId,
                      String link, String scope, String sessionId, boolean completion, String markReadLink,
-                     String groupSender, String groupSenderId, long timestamp) {
+                     String groupSender, String groupSenderId, long timestamp, boolean synchronizedDelivery,
+                     String agentAvatar) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         NotificationChannel channel = new NotificationChannel(CHANNEL, "Chat completions", NotificationManager.IMPORTANCE_HIGH);
         channel.enableVibration(true);
@@ -251,7 +274,12 @@ final class ChatNotifications {
             lines.remove(0);
             if (conversation != null) conversation.remove(expired);
         }
+        boolean acknowledge = synchronizedDelivery || (completion && !sessionId.isEmpty());
         Intent intent = NotificationNavigation.intent(context, cardId, link, scope);
+        if (acknowledge) {
+            intent.putExtra("notificationId", id);
+            intent.putExtra("notificationSessionId", sessionId);
+        }
         PendingIntent open = PendingIntent.getActivity(context, 0, intent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL)
@@ -265,6 +293,10 @@ final class ChatNotifications {
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .addAction(R.drawable.ic_jait_notification, "Open chat", open)
             .setLocalOnly(false);
+        if (conversation == null) {
+            android.graphics.Bitmap avatar = loadAgentAvatar(context, agentAvatar);
+            if (avatar != null) builder.setLargeIcon(avatar);
+        }
         if (markReadLink != null && markReadLink.startsWith("/messenger?") && !markReadLink.contains("\\")) {
             Intent readIntent = NotificationNavigation.intent(context, cardId, markReadLink, scope);
             readIntent.setData(android.net.Uri.parse("jait-notification://mark-read/" + android.net.Uri.encode(cardId)));
@@ -273,7 +305,12 @@ final class ChatNotifications {
             builder.addAction(R.drawable.ic_jait_notification, "Mark as read", read);
         }
         Intent dismissed = new Intent(context, ChatNotificationDismissReceiver.class);
-        dismissed.setData(android.net.Uri.parse("jait-notification://dismiss/" + android.net.Uri.encode(cardId)));
+        dismissed.setData(android.net.Uri.parse("jait-notification://dismiss/" + android.net.Uri.encode(id)));
+        if (acknowledge) {
+            dismissed.putExtra("notificationId", id);
+            dismissed.putExtra("sessionId", sessionId);
+            dismissed.putExtra("scope", scope);
+        }
         builder.setDeleteIntent(PendingIntent.getBroadcast(context, 0, dismissed,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
         applyContent(context, builder, ids, lines, conversation, true);

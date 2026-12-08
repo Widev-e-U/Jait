@@ -27,12 +27,14 @@ interface NotificationEvent {
 describe("WsControlPlane.publishChatNotification", () => {
   let plane: WsControlPlane;
   let close: () => void;
+  let db: Awaited<ReturnType<typeof openDatabase>>["db"];
 
   beforeEach(async () => {
     const opened = await openDatabase(":memory:");
     migrateDatabase(opened.sqlite);
     close = () => opened.sqlite.close();
-    plane = new WsControlPlane(makeConfig(), opened.db);
+    db = opened.db;
+    plane = new WsControlPlane(makeConfig(), db);
   });
 
   afterEach(() => close());
@@ -60,5 +62,28 @@ describe("WsControlPlane.publishChatNotification", () => {
     const broadcast = vi.spyOn(plane, "broadcastToUser").mockImplementation(() => {});
     plane.publishChatNotification("user-1", { id: "notif-2", title: "T", body: "B" });
     expect(broadcast).not.toHaveBeenCalled();
+  });
+  it("retains owner-scoped notifications across gateway restarts and clears only the acknowledged event", () => {
+    const notice = { id: "thread:one", title: "James", body: "Ready", synchronized: true as const };
+    plane.onUserNotification = vi.fn();
+    expect(plane.publishUserNotification("owner", notice)).toBe(true);
+    expect(plane.onUserNotification).toHaveBeenCalledWith("owner", notice);
+    expect(plane.publishUserNotification("owner", { ...notice, id: "thread:two" })).toBe(true);
+
+    const restarted = new WsControlPlane(makeConfig(), db);
+    const broadcast = vi.spyOn(restarted, "broadcastToUser").mockImplementation(() => {});
+    restarted.onChatNotificationRead = vi.fn();
+    restarted.readNotification("someone-else", notice.id);
+    expect(broadcast).not.toHaveBeenCalled();
+    restarted.readNotification("owner", notice.id);
+    restarted.readNotification("owner", notice.id);
+    const receipt = { id: notice.id, replaceId: notice.id, sessionId: "", read: true };
+    expect(broadcast).toHaveBeenCalledExactlyOnceWith("owner", expect.objectContaining({
+      type: "notification.cleared", payload: receipt,
+    }));
+    expect(restarted.onChatNotificationRead).toHaveBeenCalledExactlyOnceWith(receipt, "owner");
+    expect(restarted.publishUserNotification("owner", { ...notice, title: "Thread finished" })).toBe(false);
+    restarted.readNotification("owner", "thread:two");
+    expect(broadcast).toHaveBeenCalledTimes(2);
   });
 });

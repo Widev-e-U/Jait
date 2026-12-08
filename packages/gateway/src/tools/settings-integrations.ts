@@ -4,6 +4,7 @@ import type { ChannelConfig } from "../channels/types.js";
 import { emailAccountSettingsSchema } from "../services/email/connection.js";
 import { jaitDestinationHref, withJaitDestination } from "@jait/shared";
 import type { EmailService } from "../services/email/index.js";
+import type { UserSecretService } from "../services/user-secrets.js";
 import type { ToolPropertySchema, ToolResult } from "./contracts.js";
 
 type AccountSettings = Pick<EmailService, "listAccounts" | "getAccount" | "updateAccount">;
@@ -11,6 +12,7 @@ type ChannelSettings = Pick<ChannelManager, "get" | "list" | "setConfig">;
 
 export interface SettingsIntegrations {
   email?: AccountSettings;
+  meetingSecrets?: UserSecretService;
   getChannels?: () => ChannelSettings | undefined;
 }
 

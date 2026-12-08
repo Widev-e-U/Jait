@@ -2,7 +2,12 @@ import { useEffect, useRef, useCallback, useState, useSyncExternalStore, type Re
 import { getApiUrl } from '@/lib/gateway-url'
 import { getTerminalSnapshotVersion, subscribeTerminalSnapshot, loadTerminalSnapshot, upsertTerminalSnapshot, removeTerminalFromSnapshot } from '@/lib/terminal-snapshot'
 import { buildTerminalDragPayload, JAIT_TERMINAL_REF_MIME } from '@/lib/jait-dnd'
-import { ChevronDown, Plus } from 'lucide-react'
+import { ChevronDown, Plus, X } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup,
+  DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { TooltipHint } from '@/components/ui/tooltip'
 
 const GATEWAY = getApiUrl()
@@ -397,140 +402,175 @@ interface TerminalTabsProps {
   onCreate: (shell?: string) => void
   onKill: (id: string) => void
   onDetach?: (id: string) => void
+  onClosePanel?: () => void
   availableShells?: ShellOption[]
   toolbarActions?: ReactNode
+  isMobile?: boolean
 }
 
-export function TerminalTabs({ terminals, activeTerminalId, onSelect, onCreate, onKill, onDetach, availableShells, toolbarActions }: TerminalTabsProps) {
-  const [showShellMenu, setShowShellMenu] = useState(false)
-  const menuRef = useRef<HTMLDivElement>(null)
-  const triggerRef = useRef<HTMLButtonElement>(null)
-  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null)
+const terminalLabel = (id: string) => id.replace(/^term-/, '').slice(0, 8)
+const scrollableMenu = 'max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto'
 
-  useEffect(() => {
-    if (!showShellMenu) return
-    const handleClickOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node) &&
-          triggerRef.current && !triggerRef.current.contains(e.target as Node)) {
-        setShowShellMenu(false)
-      }
-    }
-    document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [showShellMenu])
-
-  const hasMultipleShells = availableShells && availableShells.length > 1
+function TerminalStateDot({ terminal }: { terminal: TerminalInfo }) {
+  const running = terminal.state === 'running'
   return (
-    <div className="flex items-center gap-1 px-2 h-9 border-b bg-background shrink-0 min-w-0">
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-      {terminals.map((t) => (
-        <div
-          key={t.id}
-          role="tab"
-          tabIndex={0}
-          draggable
-          onDragStart={(e) => {
-            e.dataTransfer.effectAllowed = 'copy'
-            e.dataTransfer.setData(
-              JAIT_TERMINAL_REF_MIME,
-              JSON.stringify(buildTerminalDragPayload(
-                t.id,
-                t.id.replace(/^term-/, '').slice(0, 8),
-                t.projectRoot,
-              )),
-            )
-          }}
-          onDragEnd={(e) => {
-            if (!onDetach) return
-            const outsideViewport =
-              e.clientX <= TAB_POPOUT_VIEWPORT_MARGIN ||
-              e.clientY <= TAB_POPOUT_VIEWPORT_MARGIN ||
-              e.clientX >= window.innerWidth - TAB_POPOUT_VIEWPORT_MARGIN ||
-              e.clientY >= window.innerHeight - TAB_POPOUT_VIEWPORT_MARGIN
-            const droppedOutsideWindow =
-              e.dataTransfer.dropEffect === 'none' &&
-              (e.clientX === 0 || e.clientY === 0)
-            if (outsideViewport || droppedOutsideWindow) onDetach(t.id)
-          }}
-          onClick={() => onSelect(t.id)}
-          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onSelect(t.id) }}
-          className={`group flex items-center gap-1.5 h-6 px-2.5 text-xs rounded-sm border cursor-pointer ${
-            activeTerminalId === t.id
-              ? 'bg-background text-foreground border-border shadow-sm'
-              : 'text-muted-foreground border-transparent hover:text-foreground hover:bg-background/50 hover:border-border'
-          }`}
+    <>
+      <span className={`size-1.5 shrink-0 rounded-full ${running ? 'bg-green-500' : 'bg-zinc-500'}`} aria-hidden="true" />
+      <span className="sr-only">{running ? 'Running' : terminal.state}</span>
+    </>
+  )
+}
+
+function MobileTerminalPicker({ terminals, activeTerminalId, onSelect, onKill }: Pick<TerminalTabsProps, 'terminals' | 'activeTerminalId' | 'onSelect' | 'onKill'>) {
+  if (!terminals.length) return <span className="min-w-0 flex-1 basis-24 truncate text-sm font-medium">Terminal</span>
+
+  const active = terminals.find((terminal) => terminal.id === activeTerminalId)
+  const waiting = isTerminalBackgroundWaiting(active)
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="outline"
+          className="h-auto min-h-11 min-w-0 flex-1 basis-24 justify-between px-2.5 py-1 text-start shadow-none sm:h-auto"
         >
-          <span className={`w-1.5 h-1.5 rounded-full ${t.state === 'running' ? 'bg-green-500' : 'bg-zinc-500'}`} />
-          <span className="truncate max-w-[100px]">{t.id.replace(/^term-/, '').slice(0, 8)}</span>
-          {isTerminalBackgroundWaiting(t) && (
-            <TooltipHint content="Background command is being watched">
-            <span className="rounded bg-amber-500/15 px-1 text-2xs font-medium text-amber-500">
-              waiting
+          <span className="min-w-0">
+            <span className="sr-only">Switch terminal. </span>
+            <span className="flex items-center gap-1.5">
+              {active && <TerminalStateDot terminal={active} />}
+              <span className="truncate">{active ? terminalLabel(active.id) : 'Terminals'}</span>
             </span>
-            </TooltipHint>
-          )}
-          <button
-            onClick={(e) => {
-              e.stopPropagation()
-              onKill(t.id)
-            }}
-            className="text-muted-foreground hover:text-destructive ml-0.5 text-sm leading-none"
-            aria-label="Close terminal"
-          >
-            ×
-          </button>
-        </div>
-      ))}
-      </div>
-      <div className="ml-auto flex shrink-0 items-center gap-1 rounded-md border bg-background px-0.5">
-        <button
-          onClick={() => onCreate()}
-          className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          aria-label="New terminal"
-        >
-          <Plus className="h-4 w-4" />
-        </button>
-        {hasMultipleShells && (
-          <button
-            ref={triggerRef}
-            onClick={() => {
-              if (showShellMenu) {
-                setShowShellMenu(false)
-                return
-              }
-              const rect = triggerRef.current?.getBoundingClientRect()
-              if (rect) setMenuPos({ top: rect.bottom + 4, left: rect.left })
-              setShowShellMenu(true)
-            }}
-            className="px-0.5 py-1 text-muted-foreground hover:text-foreground"
-            aria-label="Select shell type"
-          >
-            <ChevronDown className="h-3 w-3" />
-          </button>
+            {waiting && <span className="block text-xs text-amber-700 dark:text-amber-400">Waiting</span>}
+          </span>
+          <ChevronDown className="text-muted-foreground" aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className={scrollableMenu}>
+        <DropdownMenuRadioGroup value={activeTerminalId ?? ''} onValueChange={onSelect}>
+          {terminals.map((terminal) => (
+            <DropdownMenuRadioItem key={terminal.id} value={terminal.id} className="min-h-11 justify-between gap-3">
+              <span className="flex items-center gap-1.5">
+                <TerminalStateDot terminal={terminal} />
+                {terminalLabel(terminal.id)}
+              </span>
+              {isTerminalBackgroundWaiting(terminal) && <span className="text-xs text-amber-700 dark:text-amber-400">Waiting</span>}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        {active && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="min-h-11 gap-2 text-destructive" onSelect={() => onKill(active.id)}>
+              <X className="size-icon-md" aria-hidden="true" />
+              Close terminal
+            </DropdownMenuItem>
+          </>
         )}
-        {toolbarActions && <span className="mx-0.5 h-4 w-px bg-border" aria-hidden="true" />}
-        {toolbarActions}
-      </div>
-      {showShellMenu && hasMultipleShells && menuPos && (
-        <div
-          ref={menuRef}
-          className="fixed z-50 min-w-[120px] rounded-md border bg-popover p-1 shadow-md"
-          style={{ top: menuPos.top, left: menuPos.left }}
-        >
-          {availableShells.map((s) => (
-            <button
-              key={s.shell}
-              onClick={() => {
-                onCreate(s.shell)
-                setShowShellMenu(false)
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+export function TerminalTabs({ terminals, activeTerminalId, onSelect, onCreate, onKill, onDetach, onClosePanel, availableShells, toolbarActions, isMobile }: TerminalTabsProps) {
+  return (
+    <div className={`flex min-w-0 shrink-0 items-center border-b bg-background ${isMobile ? 'flex-wrap gap-2 px-[min(1rem,5vw)] py-1' : 'gap-1 px-2'}`}>
+      {isMobile ? (
+        <MobileTerminalPicker terminals={terminals} activeTerminalId={activeTerminalId} onSelect={onSelect} onKill={onKill} />
+      ) : (
+        <div role="tablist" aria-label="Terminals" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none">
+          {terminals.map((t) => (
+            <div
+              key={t.id}
+              role="tab"
+              aria-selected={activeTerminalId === t.id}
+              tabIndex={0}
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.effectAllowed = 'copy'
+                e.dataTransfer.setData(
+                  JAIT_TERMINAL_REF_MIME,
+                  JSON.stringify(buildTerminalDragPayload(
+                    t.id,
+                    terminalLabel(t.id),
+                    t.projectRoot,
+                  )),
+                )
               }}
-              className="flex w-full items-center rounded-sm px-2 py-1.5 text-xs hover:bg-accent hover:text-accent-foreground transition-colors"
+              onDragEnd={(e) => {
+                if (!onDetach) return
+                const outsideViewport =
+                  e.clientX <= TAB_POPOUT_VIEWPORT_MARGIN ||
+                  e.clientY <= TAB_POPOUT_VIEWPORT_MARGIN ||
+                  e.clientX >= window.innerWidth - TAB_POPOUT_VIEWPORT_MARGIN ||
+                  e.clientY >= window.innerHeight - TAB_POPOUT_VIEWPORT_MARGIN
+                const droppedOutsideWindow =
+                  e.dataTransfer.dropEffect === 'none' &&
+                  (e.clientX === 0 || e.clientY === 0)
+                if (outsideViewport || droppedOutsideWindow) onDetach(t.id)
+              }}
+              onClick={() => onSelect(t.id)}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
+                e.preventDefault()
+                onSelect(t.id)
+              }}
+              className={`flex shrink-0 items-center gap-1.5 h-8 ps-2.5 pe-1 text-xs rounded-sm border cursor-pointer ${
+                activeTerminalId === t.id
+                  ? 'bg-background text-foreground border-border shadow-sm'
+                  : 'text-muted-foreground border-transparent hover:text-foreground hover:bg-background/50 hover:border-border'
+              }`}
             >
-              {s.label}
-            </button>
+              <TerminalStateDot terminal={t} />
+              <span className="truncate max-w-[100px]">{terminalLabel(t.id)}</span>
+              {isTerminalBackgroundWaiting(t) && (
+                <TooltipHint content="Background command is being watched">
+                  <span className="rounded bg-amber-500/15 px-1 text-xs font-medium text-amber-700 dark:text-amber-400">
+                    Waiting
+                  </span>
+                </TooltipHint>
+              )}
+              <button
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onKill(t.id)
+                }}
+                type="button"
+                className="grid size-6 shrink-0 place-items-center rounded text-muted-foreground hover:text-destructive"
+                aria-label="Close terminal"
+              >
+                <X className="size-icon-sm" aria-hidden="true" />
+              </button>
+            </div>
           ))}
         </div>
       )}
+      <div className="ms-auto flex shrink-0 items-center">
+        <Button variant="ghost" size="icon" className="text-muted-foreground" onClick={() => onCreate()} aria-label="New terminal">
+          <Plus aria-hidden="true" />
+        </Button>
+        {availableShells && availableShells.length > 1 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" className="text-muted-foreground" aria-label="Select shell type">
+                <ChevronDown aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className={scrollableMenu}>
+              {availableShells.map((shell) => (
+                <DropdownMenuItem key={shell.shell} className="min-h-11 sm:[@media(pointer:fine)]:min-h-8" onSelect={() => onCreate(shell.shell)}>
+                  {shell.label}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+        {toolbarActions}
+        {onClosePanel && (
+          <Button variant="ghost" size="icon" className="text-muted-foreground" onClick={onClosePanel} aria-label="Close terminal panel">
+            <X aria-hidden="true" />
+          </Button>
+        )}
+      </div>
     </div>
   )
 }

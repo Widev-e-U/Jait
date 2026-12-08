@@ -207,8 +207,9 @@ function HighlightedCode({
   return <code className={cn(className, 'whitespace-pre')} dangerouslySetInnerHTML={{ __html: highlightedHtml }} />
 }
 
+/** Agent text uses the composer's and user messages' 0.9rem size; the 1.5 line height is what text-base gave before. */
 export function proseClassName(_compact?: boolean) {
-  return 'prose dark:prose-invert max-w-none break-words [overflow-wrap:anywhere] prose-pre:bg-muted prose-pre:border prose-pre:max-w-full prose-pre:overflow-x-auto prose-code:before:content-none prose-code:after:content-none prose-p:leading-relaxed text-base'
+  return 'prose dark:prose-invert max-w-none break-words [overflow-wrap:anywhere] prose-pre:bg-muted prose-pre:border prose-pre:max-w-full prose-pre:overflow-x-auto prose-code:before:content-none prose-code:after:content-none prose-p:leading-relaxed leading-normal [font-size:0.9rem]'
 }
 
 function getFileLinkLabel(path: string): string {

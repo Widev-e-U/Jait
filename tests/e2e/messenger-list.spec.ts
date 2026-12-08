@@ -226,7 +226,7 @@ test('typing indicator follows the room and drafts survive switching', async ({ 
   await mount(page, false, true)
   const alice = page.getByRole('group', { name: 'Conversation Alice' })
   const listTyping = alice.getByRole('status')
-  const composer = page.locator('[data-messenger-composer]')
+  const composer = page.locator('[data-conversation-composer]')
   const chatTyping = composer.getByRole('status').filter({ hasText: 'Bob is typing' })
   const editor = composer.locator('[contenteditable="true"]')
 

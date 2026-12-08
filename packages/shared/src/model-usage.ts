@@ -25,3 +25,17 @@ export interface UsageSummary {
   tokenUsageEstimated?: boolean;
   requestCount?: number;
 }
+
+export type ChatUsagePeriod = "month" | "year";
+
+export interface ChatUsageCost {
+  currency: string;
+  amount: number;
+  replies: number;
+}
+
+export interface ChatUsageHistory {
+  buckets: Array<{ date: string; reportedTokens: number; estimatedTokens: number }>;
+  trackedReplies: number;
+  costs: ChatUsageCost[];
+}

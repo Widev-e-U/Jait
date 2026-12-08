@@ -1,6 +1,7 @@
 import { isValidElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getNotifications } from './notification-center'
 import {
   normalizeSystemNotification,
   revokeSystemNotification,
@@ -85,6 +86,19 @@ describe('normalizeSystemNotification', () => {
     NotificationMock.permission = 'granted'
     await triggerSystemNotification({ id: 'matrix:avatar', title: 'Alice', body: 'Hello', iconUrl: 'data:image/png;base64,iVBORw==' })
     expect(NotificationMock.instances.at(-1)?.options.icon).toBe('data:image/png;base64,iVBORw==')
+  })
+
+  it('uses the bundled agent profile image for browser and native delivery', async () => {
+    NotificationMock.permission = 'granted'
+    const notice = { id: 'james-briefing:browser', title: 'James', body: 'Um 10 Uhr besprechen wir die offenen Punkte.', agentName: 'James', agentAvatar: 'Nova' }
+    await triggerSystemNotification(notice)
+    const icon = NotificationMock.instances.at(-1)?.options.icon
+    expect(icon).toMatch(/^data:image\/png;base64,/)
+
+    const notify = vi.fn(async (_input: unknown) => {})
+    vi.stubGlobal('window', { Capacitor: { Plugins: { AgentOverlay: { notify } } } })
+    await triggerSystemNotification({ ...notice, id: 'james-briefing:native' })
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: 'James', body: notice.body, agentAvatar: 'nova', iconUrl: icon }))
   })
 
   it('posts a Chrome Messenger notification with an avatar and photo even without a read action', async () => {
@@ -258,6 +272,27 @@ describe('normalizeSystemNotification', () => {
     expect(NotificationMock.live.map((instance) => instance.closed)).toEqual([true])
     // Revoking twice is normal (timeout racing an answer) and must stay quiet.
     await expect(revokeSystemNotification('consent:req-1')).resolves.toBeUndefined()
+  })
+
+  it('keeps the newer notification when an old receipt or toast dismissal arrives', async () => {
+    NotificationMock.permission = 'granted'
+    const completion = {
+      id: 'exact-read:old', replaceId: 'exact-read', sessionId: 'exact-read', kind: 'completion' as const,
+      title: 'Done', body: 'First reply',
+    }
+    await triggerSystemNotification(completion)
+    const oldToast = toastInfo.mock.calls.at(-1)?.[1]
+    const latest = { ...completion, id: 'exact-read:new', body: 'Second reply' }
+    await triggerSystemNotification(latest)
+
+    oldToast.onDismiss()
+    await revokeSystemNotification(completion.replaceId, completion.id)
+    expect(NotificationMock.live.at(-1)?.closed).toBe(false)
+    expect(getNotifications().find(entry => entry.id === completion.replaceId)?.receipt?.id).toBe(latest.id)
+
+    await revokeSystemNotification(latest.replaceId, latest.id)
+    expect(NotificationMock.live.at(-1)?.closed).toBe(true)
+    expect(getNotifications().some(entry => entry.id === completion.replaceId)).toBe(false)
   })
 
   it('asks the desktop shell to dismiss its keyed notification', async () => {

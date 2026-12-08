@@ -81,14 +81,14 @@ export function computeMinimapMessageWrapWidth(
   return Math.max(bubbleWidth - (role === 'user' ? MINIMAP_USER_BUBBLE_H_PADDING : 0), 100)
 }
 
-/** Font the transcript's assistant prose is rendered with, used for measurement. */
-const MINIMAP_FONT = '16px Inter'
+/** Font the transcript's assistant prose is rendered with (0.9rem), used for measurement. */
+const MINIMAP_FONT = '14.4px Inter'
 /**
  * Estimated average advance of a character in `MINIMAP_FONT`, used only by the
  * no-canvas fallback (SSR, test env) to approximate chars-per-line from the
  * wrap width. The browser path uses real pretext measurement instead.
  */
-const MINIMAP_AVG_CHAR_WIDTH_PX = 9
+const MINIMAP_AVG_CHAR_WIDTH_PX = 8.1
 
 /**
  * Deterministic char-count approximation of a message's line widths for

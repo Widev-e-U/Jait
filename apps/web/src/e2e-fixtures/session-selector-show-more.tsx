@@ -119,6 +119,18 @@ if (fixtureOptions.has('runningFirst')) {
   }
 }
 
+if (fixtureOptions.has('switch')) {
+  // A long chat list in Project 1 and a short one in Project 5, so opening
+  // either project closes the other's chats above or below it.
+  for (const [index, count] of [[0, 10], [4, 3]] as const) {
+    const owner = gatewayProjects[index]!
+    owner.sessions = Array.from({ length: count }, (_, chat): ProjectSession => {
+      const at = new Date(Date.UTC(2026, 6, 1, 12 - chat)).toISOString()
+      return { id: `${owner.id}-chat-${chat + 1}`, projectId: owner.id, name: `${owner.title} chat ${chat + 1}`, projectPath: null, status: 'active', createdAt: at, lastActiveAt: at, viewedAt: at, metadata: null }
+    })
+  }
+}
+
 if (fixtureOptions.has('folders')) {
   Object.assign(gatewayProjects[0], { kind: 'folder', rootPath: null })
   gatewayProjects[1].parentId = gatewayProjects[0].id
@@ -173,7 +185,7 @@ window.fetch = async (input, init) => {
     data = personalSessions.find((session) => session.id === sessionId)
     if (!data) return new Response(null, { status: 404 })
   } else if (url.pathname.endsWith('/api/projects/last-active')) {
-    data = { project: null, session: null }
+    data = { project: null, session: personalSessions[0] }
   }
   return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
 }
@@ -181,6 +193,7 @@ window.fetch = async (input, init) => {
 function Harness() {
   const confirm = useConfirmDialog()
   const [olderRunFinished, setOlderRunFinished] = useState(false)
+  const [waitingCount, setWaitingCount] = useState(0)
   const streamingSessionIds = fixtureOptions.has('runningFirst')
     ? new Set(['Personal chat-2', 'Project chat-2', ...(!olderRunFinished ? ['Personal chat-3', 'Project chat-3'] : [])])
     : fixtureOptions.has('status') ? new Set(['Project chat-2']) : undefined
@@ -205,6 +218,7 @@ function Harness() {
           showFewerProjects={state.projects.length > state.projectListLimit}
           isMobile={fixtureOptions.has('touch')}
           streamingSessionIds={streamingSessionIds}
+          approvalSessionIds={new Set(['earlier-0', 'earlier-1'].slice(0, waitingCount))}
           onNewChatInProject={fixtureOptions.has('status') ? () => {} : undefined}
           onSelectProjectSession={state.switchSession}
           onSelectPersonalSession={(sessionId) => state.switchSession(null, sessionId)}
@@ -224,6 +238,19 @@ function Harness() {
           onShowFewer={state.showFewerProjects}
         />
       </aside>
+      {fixtureOptions.has('status') && <button
+        className="h-8 shrink-0 self-start rounded-md border px-3 text-sm"
+        onClick={() => setWaitingCount(count => (count + 1) % 3)}
+      >Change waiting count</button>}
+      {/* Stands in for another chat pane taking focus, which selects its chat
+          without touching the sidebar. */}
+      {fixtureOptions.has('switch') && <div className="flex shrink-0 flex-col items-start gap-2">
+        {([['Project 1', 'project-1-chat-4'], ['Project 5', 'project-5-chat-2']] as const).map(([title, sessionId]) => <button
+          key={sessionId}
+          className="h-8 rounded-md border px-3 text-sm"
+          onClick={() => state.switchSession(sessionId.slice(0, sessionId.indexOf('-chat-')), sessionId)}
+        >Focus the {title} pane</button>)}
+      </div>}
       {fixtureOptions.has('runningFirst') && <div>
         <button onClick={() => {
           for (const sessions of [gatewayProjects[0].sessions, personalSessions]) {

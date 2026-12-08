@@ -11,11 +11,15 @@ export interface MeetingSettings {
   nemotronModel: string;
   obsidianUrl: string;
   obsidianVault: string;
+  /** A nonempty label opts in to learning from future chat dictations. */
+  dictationVoiceLabel?: string;
 }
 
 export interface MeetingSetup extends MeetingSettings {
   configured: boolean;
   hasObsidianToken: boolean;
+  voiceProfileSamples?: number;
+  learnMeetingVoices?: boolean;
 }
 
 export type MeetingStage = 'uploading' | 'transcribing' | 'reviewing' | 'summarizing' | 'saving' | 'complete' | 'failed';
@@ -33,6 +37,7 @@ export interface MeetingJob {
 
 export interface MeetingSpeechSegment {
   start: number;
+  speaker?: string;
   text: string;
 }
 
@@ -43,4 +48,11 @@ export interface MeetingTranscriptReview {
   complete: boolean;
   /** The full live draft, or just the user's live edits when batch recovery is needed. */
   transcript: string;
+}
+
+export interface MeetingVoiceProfile {
+  id: string;
+  name: string | null;
+  recordedAt: string;
+  start: number;
 }

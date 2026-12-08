@@ -9,9 +9,10 @@ import type { UserQuestionService } from "../services/user-questions.js";
 import { backgroundWaitKey, sessionWaits } from "../services/session-waits.js";
 import { resolveThreadSelectionDefaults } from "../services/thread-defaults.js";
 import { createLoopTools } from "../tools/loop-tools.js";
+import { getChatUsageHistory } from "../services/chat-usage-history.js";
 import { TurnUsageAccumulator, summarizeUsage } from "../providers/usage.js";
 import { agentHaltedBody, type AgentControlService, type AgentStopResult } from "../services/agent-control.js";
-import type { TeamChatService } from "../services/team-chat.js";
+import { THREAD_BRIEFING_MESSAGE_PREFIX, type TeamChatService } from "../services/team-chat.js";
 import { rankSystemOne, systemOneEnabled, SYSTEM_ONE_PROMPT } from "../services/system-one.js";
 import { getPersonalChatNodeId, chatNotificationLink, notificationPreview, notificationAgentContext } from "@jait/shared";
 import { Buffer } from "node:buffer";
@@ -102,6 +103,7 @@ function readPersonaSnapshot(json: string | null | undefined): PersonaChatSnapsh
 // ── Types ────────────────────────────────────────────────────────────
 
 interface ChatMessage {
+  threadBriefing?: boolean;
   persona?: PersonaChatSnapshot;
   role: "user" | "assistant" | "system" | "tool";
   content: string;
@@ -1835,7 +1837,8 @@ export function publishInvitedReply(sessionId: string, reply: { id: string; cont
   if (history) {
     // Keep an active tool-call sequence together. The next turn can see the reply.
     const entries = activeStreams.has(sessionId) ? pendingInvitedReplies.get(sessionId) ?? [] : history;
-    entries.push({ role: "assistant", content: reply.content, persona: reply.persona });
+    entries.push({ role: "assistant", content: reply.content, persona: reply.persona,
+      threadBriefing: reply.id.startsWith(THREAD_BRIEFING_MESSAGE_PREFIX) });
     if (entries !== history) pendingInvitedReplies.set(sessionId, entries);
   }
   emitToSubscribers(sessionId, { type: "invited_reply", ...reply });
@@ -3701,6 +3704,7 @@ export function registerChatRoutes(
           return {
             role: r.role as ChatMessage["role"],
             content: r.content,
+            threadBriefing: r.id.startsWith(THREAD_BRIEFING_MESSAGE_PREFIX),
             uiToolCalls,
             segments,
             contextFlow,
@@ -5300,10 +5304,19 @@ export function registerChatRoutes(
         );
         const cliUserContent = appendUploadedAttachmentPromptBlock(systemNotification ?? content, attachments);
         const cliImageAttachments = attachments.filter((attachment) => attachment.mimeType.startsWith("image/"));
+        // Provider-native sessions have never seen messages posted by a work thread.
+        const recentBriefings = personaProfile ? history.filter(message =>
+          message.threadBriefing && message.persona?.id === personaProfile.id).slice(-3) : [];
+        if (recentBriefings.length) turnContextMessages.push({
+          role: "assistant",
+          content: "Recent briefing messages from your work threads, provided as conversation history:\n"
+            + JSON.stringify(recentBriefings.map(message => message.content)),
+        });
+        const providerHistory = recentBriefings.length ? history.filter(message => !recentBriefings.includes(message)) : history;
         const cliTurnContext = turnContextMessages.map((message) => message.content).join("\n\n");
         const cliTurnContent = cliTurnContext ? `${cliTurnContext}\n\nUser request:\n${cliUserContent}` : cliUserContent;
         const recentContextBlock = isNewCliSession
-          ? buildExternalProviderRecentContext(history, isQuestionBranch ? 20 : 4)
+          ? buildExternalProviderRecentContext(providerHistory, isQuestionBranch ? 20 : 4)
           : null;
         // A reused CLI session keeps its original system prompt. Refresh the
         // loop checkpoint on every turn so errors, pauses and resume requests
@@ -5488,7 +5501,7 @@ export function registerChatRoutes(
             chatMode,
             promptCtx,
           );
-          const recoveryContextBlock = buildExternalProviderRecentContext(history);
+          const recoveryContextBlock = buildExternalProviderRecentContext(providerHistory);
           const recoveryContent = formatExternalProviderFirstTurn(refreshedSystemPrompt, cliUserContent, recoveryContextBlock, cliTurnContext);
           const sentAt = new Date().toISOString();
           const setupContent = [
@@ -5599,15 +5612,15 @@ export function registerChatRoutes(
         cleanupCliListeners();
         fullContent = contentChunks.join("");
 
-        // Attach estimated metrics to the CLI turn's context flow now that the
-        // response is complete. Computed once, after the turn — CLI providers
-        // don't report usage, and we deliberately avoid taxing streaming.
+        // Save reported usage or an estimate once the CLI turn finishes.
         if (contextFlowJson) {
           try {
             const flow = JSON.parse(contextFlowJson) as LlmContextFlow;
             const measuredUsage = usageAccumulator.metrics(Date.now() - turnStartedAt);
             if (measuredUsage && flow.rounds[0]) flow.rounds[0].metrics = measuredUsage;
-            else attachCliTurnMetrics(flow, fullContent, cliToolCalls, Date.now() - turnStartedAt);
+            else if (!sessionError || fullContent || cliToolCalls.length > 0) {
+              attachCliTurnMetrics(flow, fullContent, cliToolCalls, Date.now() - turnStartedAt);
+            }
             flow.usageSummary = summarizeUsage(flow.rounds);
             contextFlowJson = serializePersistedContextFlow(flow);
             const usage = flow.rounds[0]?.metrics?.contextUsage;
@@ -6565,6 +6578,15 @@ export function registerChatRoutes(
   // Which of the user's sessions are currently generating a response — used
   // to seed the sidebar's per-session loading indicator on page load (the
   // live "session.streaming" WS broadcast keeps it in sync after that).
+  app.get("/api/chat/usage", async (request, reply) => {
+    const authUser = await requireAuth(request, reply, config.jwtSecret);
+    if (!authUser) return;
+    if (!db) return reply.status(503).send({ error: "DATABASE_UNAVAILABLE" });
+    const { period = "month" } = request.query as { period?: string };
+    if (period !== "month" && period !== "year") return reply.status(400).send({ error: "INVALID_PERIOD" });
+    return reply.header("Cache-Control", "private, no-store").send(getChatUsageHistory(db, authUser.id, period));
+  });
+
   app.get("/api/sessions/streaming", async (request, reply) => {
     const authUser = await requireAuth(request, reply, config.jwtSecret);
     if (!authUser) return;

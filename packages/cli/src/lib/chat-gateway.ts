@@ -4,6 +4,14 @@ const MAX_STREAM_BYTES = 4 * 1024 * 1024;
 const MAX_FRAME_CHARACTERS = 512 * 1024;
 const MAX_RESPONSE_CHARACTERS = 128 * 1024;
 const MAX_JSON_BYTES = 64 * 1024;
+const MAX_SKILLS_BYTES = 1024 * 1024;
+
+export interface ChatSkill {
+  id: string;
+  name: string;
+  description: string;
+  command: string;
+}
 
 type ChatStatus = "tool" | "requires-input";
 type ChatResult = { kind: "answer"; content: string; truncated: boolean } | { kind: "cancelled" | "queued" };
@@ -14,6 +22,7 @@ interface SendOptions {
   model?: string;
   onAdmitted: () => void;
   onStatus: (status: ChatStatus) => void;
+  onContent?: (content: string) => void;
 }
 
 export function chatGatewayUrl(value: string): URL {
@@ -36,12 +45,14 @@ export class ChatGateway {
     if (!/^[!-~]+$/.test(token)) throw new Error("Set JAIT_ACCESS_TOKEN to a Jait access token");
   }
 
-  private async post(path: string, body: object, signal: AbortSignal): Promise<Response> {
+  private async request(path: string, signal: AbortSignal, body?: object): Promise<Response> {
+    const headers: Record<string, string> = { Authorization: `Bearer ${this.token}` };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
     let response: Response;
     try {
       response = await fetch(new URL(path, this.origin), {
-        method: "POST",
-        headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
+        method: body === undefined ? "GET" : "POST",
+        headers,
         body: JSON.stringify(body),
         redirect: "error",
         signal,
@@ -58,21 +69,48 @@ export class ChatGateway {
   }
 
   async createSession(): Promise<string> {
-    const response = await this.post("/api/sessions", { name: "Terminal chat" }, AbortSignal.timeout(10_000));
+    const response = await this.request("/api/sessions", AbortSignal.timeout(10_000), { name: "Terminal chat" });
     const session = await readSmallJson(response);
     if (!validChatSessionId(session.id)) throw new Error("Jait did not return a valid session ID");
     return session.id;
   }
 
+  async checkSessionAccess(sessionId: string): Promise<void> {
+    if (!validChatSessionId(sessionId)) throw new Error("Invalid Jait session ID");
+    const response = await this.request(`/api/sessions/${sessionId}`, AbortSignal.timeout(5_000));
+    await response.body?.cancel();
+  }
+
   async cancel(sessionId: string): Promise<boolean> {
-    const response = await this.post("/api/chat/cancel", { sessionId }, AbortSignal.timeout(5_000));
+    const response = await this.request("/api/chat/cancel", AbortSignal.timeout(5_000), { sessionId });
     return (await readSmallJson(response)).cancelled === true;
   }
 
+  async availableSkills(): Promise<ChatSkill[]> {
+    const response = await this.request("/api/skills", AbortSignal.timeout(5_000));
+    const skills = await readJson(response, MAX_SKILLS_BYTES);
+    if (!Array.isArray(skills)) throw new Error("Jait did not return a skill list");
+    const label = (value: string) => plainTerminalText(value).replaceAll(this.token, "[redacted]").replace(/\s+/gu, " ").trim();
+    const available: ChatSkill[] = [];
+    for (const skill of skills as unknown[]) {
+      if (!isJsonObject(skill) || skill.enabled !== true || typeof skill.id !== "string") continue;
+      // Match the web composer and the gateway's explicit skill token normalization.
+      const slug = skill.id.toLowerCase().trim().replace(/[\s_]+/gu, "-").replace(/[^a-z0-9-]/gu, "");
+      if (!/^[a-z0-9][a-z0-9-]*$/u.test(slug) || slug.includes(this.token.toLowerCase())) continue;
+      available.push({
+        id: label(skill.id),
+        name: (typeof skill.name === "string" && label(skill.name)) || slug,
+        description: typeof skill.description === "string" ? label(skill.description) : "",
+        command: `/${slug}`,
+      });
+    }
+    return available;
+  }
+
   async send(sessionId: string, content: string, options: SendOptions): Promise<ChatResult> {
-    const response = await this.post("/api/chat", {
+    const response = await this.request("/api/chat", options.signal, {
       sessionId, content, mode: "agent", runtimeMode: "supervised", provider: options.provider, model: options.model,
-    }, options.signal);
+    });
     if (!response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")) {
       void response.body?.cancel().catch(() => undefined);
       throw new Error("Jait did not return a chat event stream");
@@ -81,6 +119,15 @@ export class ChatGateway {
     let answer = "";
     let answerLength = 0;
     let queued = false;
+    let preview = "";
+    const renderAnswer = () => plainTerminalText(answer).replaceAll(this.token, "[redacted]");
+    const reportContent = () => {
+      if (!options.onContent) return;
+      const next = withoutPartialToken(renderAnswer(), this.token);
+      if (next === preview) return;
+      preview = next;
+      options.onContent(preview);
+    };
     const statuses = new Set<ChatStatus>();
     const report = (status: ChatStatus) => {
       if (statuses.has(status)) return;
@@ -91,14 +138,19 @@ export class ChatGateway {
       switch (event.type) {
         case "token":
           if (typeof event.content === "string") {
-            answer += event.content.slice(0, Math.max(0, MAX_RESPONSE_CHARACTERS - answerLength));
+            const appended = event.content.slice(0, MAX_RESPONSE_CHARACTERS - answer.length);
+            answer += appended;
             answerLength += event.content.length;
+            if (appended) reportContent();
           }
           break;
         case "content_rollback":
           if (typeof event.contentLength === "number" && Number.isSafeInteger(event.contentLength)) {
             answerLength = event.contentLength < 0 ? Math.max(0, answerLength + event.contentLength) : Math.min(answerLength, event.contentLength);
-            answer = answer.slice(0, answerLength);
+            if (answerLength < answer.length) {
+              answer = answer.slice(0, answerLength);
+              reportContent();
+            }
           }
           break;
         case "tool_start": report("tool"); break;
@@ -109,7 +161,7 @@ export class ChatGateway {
         case "done":
           if (queued) return { kind: "queued" };
           if (event.cancelled === true) return { kind: "cancelled" };
-          return { kind: "answer", content: plainTerminalText(answer).replaceAll(this.token, "[redacted]"), truncated: answerLength > MAX_RESPONSE_CHARACTERS };
+          return { kind: "answer", content: renderAnswer(), truncated: answerLength > MAX_RESPONSE_CHARACTERS };
       }
     }
     throw new Error("The chat stream closed before the turn finished");
@@ -136,17 +188,27 @@ async function* readChunks(response: Response, maxBytes: number): AsyncGenerator
   }
 }
 
-function parseObject(value: string): Record<string, unknown> {
-  let object: unknown;
-  try { object = JSON.parse(value); } catch { throw new Error("Jait returned invalid JSON"); }
-  if (typeof object !== "object" || object === null || Array.isArray(object)) throw new Error("Jait returned invalid JSON");
-  return object as Record<string, unknown>;
+function parseJson(value: string): unknown {
+  try { return JSON.parse(value); } catch { throw new Error("Jait returned invalid JSON"); }
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function jsonObject(value: unknown): Record<string, unknown> {
+  if (!isJsonObject(value)) throw new Error("Jait returned invalid JSON");
+  return value;
+}
+
+async function readJson(response: Response, maxBytes: number): Promise<unknown> {
+  let body = "";
+  for await (const chunk of readChunks(response, maxBytes)) body += chunk;
+  return parseJson(body);
 }
 
 async function readSmallJson(response: Response): Promise<Record<string, unknown>> {
-  let body = "";
-  for await (const chunk of readChunks(response, MAX_JSON_BYTES)) body += chunk;
-  return parseObject(body);
+  return jsonObject(await readJson(response, MAX_JSON_BYTES));
 }
 
 async function* chatEvents(response: Response): AsyncGenerator<Record<string, unknown>> {
@@ -160,12 +222,20 @@ async function* chatEvents(response: Response): AsyncGenerator<Record<string, un
         .filter((line) => line.startsWith("data:"))
         .map((line) => line.slice(5).replace(/^ /u, ""))
         .join("\n");
-      if (data) yield parseObject(data);
+      if (data) yield jsonObject(parseJson(data));
     }
   }
 }
 
-function plainTerminalText(value: string): string {
+function withoutPartialToken(text: string, token: string): string {
+  // Keep a possible credential prefix out of live snapshots until more text arrives.
+  for (let length = Math.min(text.length, token.length - 1); length > 0; length--) {
+    if (text.endsWith(token.slice(0, length))) return text.slice(0, -length);
+  }
+  return text;
+}
+
+export function plainTerminalText(value: string): string {
   return stripVTControlCharacters(value).replace(/[\p{Cc}\p{Bidi_Control}]/gu, (character) =>
     character === "\n" || character === "\t" ? character : "",
   );

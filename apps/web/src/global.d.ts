@@ -24,8 +24,9 @@ interface JaitDesktop {
   getPendingNotification?: () => Promise<{ activation?: import('@jait/shared').NotificationActivation | null }>
   acknowledgeNotification?: (input: { id: string }) => Promise<unknown>
   onNotificationOpen?: (callback: (activation: import('@jait/shared').NotificationActivation) => void) => () => void
+  onNotificationDismissed?: (callback: (event: { receipt: import('@jait/shared').NotificationReceipt; scope?: string }) => void) => () => void
   /** Dismiss a keyed notification — used when another device answers first. */
-  closeNotification?: (id: string) => Promise<{ ok: boolean }>
+  closeNotification?: (id: string, eventId?: string) => Promise<{ ok: boolean }>
   confirmShare: (opts: { title: string; message: string }) => Promise<{ accepted: boolean }>
   pickDirectory: () => Promise<{ path: string } | null>
   browsePath: (dirPath: string) => Promise<{

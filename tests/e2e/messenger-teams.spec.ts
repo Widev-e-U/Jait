@@ -120,7 +120,7 @@ for (const [service, roomId] of [['Teams', '!general:test'], ['WhatsApp', '!bob:
       { ...ownMessage, id: '$read', body: 'Opened by recipient', readBy: [{ userId: '@carol:test', name: 'Carol', timestamp, exact: true }] },
     ])
 
-    const messages = page.locator('[data-messenger-bubble]')
+    const messages = page.getByRole('log', { name: 'Messages' }).getByRole('article')
     for (const body of ['Awaiting bridge confirmation', 'Confirmed by bridge']) {
       const sent = messages.filter({ hasText: body }).getByRole('img', { name: 'Sent', exact: true })
       await expect(sent).toHaveAttribute('data-send-state', 'sent')
@@ -147,17 +147,25 @@ for (const [service, roomId] of [['Teams', '!general:test'], ['WhatsApp', '!bob:
 test('loading earlier Teams messages keeps the conversation viewport stable', async ({ page }) => {
   let finishLoading!: () => void
   const earlier = new Promise<void>(resolve => { finishLoading = resolve })
-  await mount(page, '!general:test', 'Teams', earlier)
+  // An underfilled transcript backfills on open. Start with enough content to
+  // exercise pagination after the reader scrolls up in an open conversation.
+  await page.setViewportSize({ width: 1080, height: 600 })
+  const recent = 'Release check completed.'
+  await mount(page, '!general:test', 'Teams', earlier, Array.from({ length: 22 }, (_, index) => ({
+    ...base, id: '$recent' + index, sender: 'Carol', body: `${recent} ${index}`, timestamp: Date.now() + index,
+  })))
   const viewport = page.locator('[data-conversation-viewport]')
-  const message = page.getByRole('log', { name: 'Messages' }).getByText('Deploy done', { exact: true })
-  await expect(message).toBeVisible()
+  const log = page.getByRole('log', { name: 'Messages' })
+  await expect(log.getByText(`${recent} 21`, { exact: true })).toBeVisible()
   const before = await viewport.boundingBox()
-  const messageBefore = await message.boundingBox()
-  await page.getByRole('button', { name: 'Load earlier messages' }).click()
+  await log.hover()
+  await page.mouse.wheel(0, -3000)
+  await expect.poll(() => log.evaluate(el => el.scrollTop)).toBe(0)
   await expect(page.getByRole('status').filter({ hasText: 'Loading earlier messages' })).toBeVisible()
-  const during = await viewport.boundingBox()
-  expect(during).toEqual(before)
-  expect(await message.boundingBox()).toEqual(messageBefore)
+  const message = log.getByText('Deploy done', { exact: true })
+  await expect(message).toBeVisible()
+  const messageBefore = await message.boundingBox()
+  expect(await viewport.boundingBox()).toEqual(before)
   finishLoading()
   await expect(page.getByRole('status').filter({ hasText: 'Loading earlier messages' })).toHaveCount(0)
   expect(await viewport.boundingBox()).toEqual(before)
@@ -201,7 +209,7 @@ test('Teams channel groups thread replies under their post and keeps replies wit
 
 test('Messenger pastes an image inside the draft at the caret and sends it as an attachment', async ({ page }) => {
   const calls = await mount(page)
-  const editor = page.locator('[data-messenger-composer] [contenteditable="true"]')
+  const editor = page.locator('[data-conversation-composer] [contenteditable="true"]')
   await editor.fill('Before after')
   await editor.evaluate(el => {
     const range = document.createRange()

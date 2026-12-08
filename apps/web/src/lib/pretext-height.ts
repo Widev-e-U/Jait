@@ -8,9 +8,10 @@ type PreparedText = ReturnType<typeof prepare>
 const cache = new Map<string, PreparedText>()
 const MAX_CACHE = 1500
 
-// Match prose-base styling used in assistant messages.
-const FONT = '16px Inter'
-const LINE_HEIGHT = 28
+// Match the 0.9rem (14.4px) prose used in assistant messages.
+const FONT_SIZE = 14.4
+const FONT = `${FONT_SIZE}px Inter`
+const LINE_HEIGHT = FONT_SIZE * 1.75
 const BASE_PADDING = 32
 
 /**

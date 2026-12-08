@@ -5,6 +5,7 @@ import { messages } from "../db/schema.js";
 import { ThreadService } from "./threads.js";
 import { SessionService } from "./sessions.js";
 import { TeamChatService, rankTeamRecipients } from "./team-chat.js";
+import { createUserNotifyTool, threadCompletionNotificationId } from "../tools/user-notify-tool.js";
 import { createTeamChatTool } from "../tools/team-chat-tools.js";
 import { personaAgentProfileSchema, type TeamSender, type TeamRoom } from "@jait/shared";
 
@@ -39,6 +40,33 @@ describe("persistent team coordination", () => {
   });
   afterEach(() => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); });
   const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
+
+  it("delivers an owned thread summary once into the same direct chat the user opens", async () => {
+    const thread = profiles.create({ userId: owner, personaAgentId: "Developer", providerId: "codex", title: "Briefing" });
+    const id = threadCompletionNotificationId(thread.id, "start");
+    const publish = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
+    const tool = createUserNotifyTool({
+      destination: () => ({ threadId: thread.id, completionId: id, link: `/threads?threadId=${thread.id}`, agent: profile("Developer") }),
+      deliverToChat(userId, threadId, notificationId, content) {
+        const delivered = service.deliverThreadBriefing(userId, threadId, notificationId, content);
+        return delivered && { sessionId: delivered.session.id, content: delivered.content };
+      },
+      publish,
+    });
+    const context = { sessionId: thread.id, actionId: "call", userId: owner, projectRoot: "/project", requestedBy: "mcp-client" };
+    const content = "Zwei Punkte für heute.\nDie Unterlagen sind fertig.";
+    expect(service.deliverThreadBriefing("other", thread.id, id, content)).toBeUndefined();
+    const sent = await tool.execute({ completion: true, message: content }, context);
+    const chat = service.openProfileChat(owner, "Developer")!;
+    const link = `/chat?sessionId=${chat.id}`;
+    expect(sent).toMatchObject({ ok: true, data: { id, destinationLinks: [{ href: link }] } });
+    await tool.execute({ completion: true, message: "Retry with different text" }, { ...context, actionId: "retry" });
+    const rows = opened.db.select().from(messages).where(eq(messages.sessionId, chat.id)).all();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ role: "assistant", content });
+    expect(JSON.parse(rows[0]!.persona!)).toMatchObject({ id: "Developer", avatar: "Nova", sourceThreadId: thread.id });
+    expect(publish).toHaveBeenLastCalledWith(owner, expect.objectContaining({ id, link, body: content, title: "Developer" }));
+  });
 
   it("runs independent tasks for the same agent concurrently while queuing same-thread follow-ups", async () => {
     const members = Array.from({ length: 7 }, (_, i) => "Worker" + i);

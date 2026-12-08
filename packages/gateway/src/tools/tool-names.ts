@@ -52,6 +52,7 @@ export const ToolName = {
   ProjectEditorOpen: "project.editor.open",
   JaitTodos: "jait.todos",
   UserAsk: "user.ask",
+  UserNotify: "user.notify",
 
   // ── Messaging channels ──
   ChannelSend: "channel.send",

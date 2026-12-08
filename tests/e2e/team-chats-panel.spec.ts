@@ -115,6 +115,13 @@ for (const width of [1440, 390, 320]) {
         { id: 'nova-hello', role: 'assistant', content: 'Hello from Nova' },
       ],
     }
+    const parentChatSnapshot = {
+      sessionId: parentChat.id, seq: 0, streaming: false, total: 2, hasMore: false,
+      messages: [
+        { id: 'investigate-question', role: 'user', content: 'Why are terminal commands slow?' },
+        { id: 'investigate-answer', role: 'assistant', content: 'Terminal investigation notes' },
+      ],
+    }
     let roomRequests = 0
     let agentRequests = 0
     await page.routeWebSocket(() => true, socket => {
@@ -131,6 +138,11 @@ for (const width of [1440, 390, 320]) {
       if (pathname === '/api/persona-agents') json = { agents: agents.map(agent => agent.id === 'nova' && agentRequests ? { ...agent, chatSessionId: directChat.id } : agent) }
       else if (pathname === '/api/persona-agents/nova/chat') { agentRequests++; json = { sessionId: directChat.id, projectId: null } }
       else if (pathname === '/api/sessions/investigate') json = parentChat
+      else if (pathname === '/api/sessions/investigate/messages') json = parentChatSnapshot
+      else if (pathname === '/api/sessions/investigate/events') {
+        await route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ type: 'snapshot', ...parentChatSnapshot })}\n\n` })
+        return
+      }
       else if (pathname === '/api/sessions/investigate-fork') json = forkChat
       else if (pathname === '/api/sessions/nova-chat') json = directChat
       else if (pathname === '/api/sessions/nova-chat/messages') json = directChatSnapshot
@@ -161,7 +173,13 @@ for (const width of [1440, 390, 320]) {
     await page.getByRole('button', { name: 'Chat', exact: true }).click()
     if (mobile) await page.getByRole('button', { name: 'Open menu' }).click()
     const chatList = page.getByRole('navigation', { name: 'Agents & Team Chats' })
-    if (!mobile) await page.getByRole('button', { name: 'Projects & Chats', exact: true }).click()
+    if (mobile) {
+      const navigation = page.getByRole('dialog', { name: 'Navigation' })
+      await expect(navigation).toBeVisible()
+      await expect(navigation.getByRole('button', { name: 'Team Chats', exact: true })).toHaveCount(0)
+    } else {
+      await page.getByRole('button', { name: 'Projects & Chats', exact: true }).click()
+    }
     await expect(chatList.getByRole('button')).toHaveCount(4)
     await expect(chatList.getByRole('button', { name: /Design team/ }).locator('[data-member-id]')).toHaveCount(3)
     const personalChats = page.getByRole('region', { name: 'Chats', exact: true })
@@ -169,13 +187,31 @@ for (const width of [1440, 390, 320]) {
     const personalRows = personalChats.locator('[data-dnd-key^="session:"]')
     await expect(personalRows).toHaveText([new RegExp(`^${parentChat.name}`), new RegExp(forkChat.name)])
     await expect(personalRows.nth(1).locator('.lucide-corner-down-right')).toBeVisible()
+    // Start in an ordinary chat, then open the team room from the same sidebar.
+    const parentRow = personalRows.filter({ hasText: new RegExp(`^${parentChat.name}`) })
+    await parentRow.click()
+    const parentTranscript = page.getByText('Terminal investigation notes', { exact: true })
+    await expect(parentTranscript).toBeVisible({ timeout: 25_000 })
+    if (mobile) await page.getByRole('button', { name: 'Open menu' }).click()
     await chatList.getByRole('button', { name: /Design team/ }).click()
-    await expect(page.getByRole('heading', { name: 'Design team', exact: true })).toBeVisible({ timeout: 25_000 })
+    const teamHeading = page.getByRole('heading', { name: 'Design team', exact: true })
+    await expect(teamHeading).toBeVisible({ timeout: 25_000 })
     await expect(page).toHaveURL(/\/\?panel=team-chats&teamRoom=design$/)
-    await page.getByTestId('chat-composer').getByRole('textbox').fill('Design notes for tomorrow')
+    // The room takes the chat panel like any other chat; there is nothing to back out of.
+    await expect(page.getByRole('button', { name: 'Back to chat', exact: true })).toHaveCount(0)
+    await expect(parentTranscript).toBeHidden()
+    const teamComposer = page.locator('[data-team-room-panel]').getByTestId('chat-composer').getByRole('textbox')
+    await teamComposer.fill('Design notes for tomorrow')
     if (mobile) await page.getByRole('button', { name: 'Open menu' }).click()
     await expect(chatList).toBeVisible()
+    await expect(chatList.getByRole('button', { name: /Design team/ })).toHaveAttribute('aria-current', 'page')
     await page.screenshot({ path: path.join(shotsDir, `projects-chats-agents-${width}.png`), animations: 'disabled' })
+    // The chat open before the room is no longer marked as open, so selecting it switches back.
+    await parentRow.click()
+    await expect(parentTranscript).toBeVisible()
+    await expect(teamHeading).toHaveCount(0)
+    await expect(page).toHaveURL(url => !url.searchParams.has('panel'))
+    if (mobile) await page.getByRole('button', { name: 'Open menu' }).click()
     await chatList.getByRole('button', { name: 'Nova', exact: true }).click()
     await expect(page.getByText('Hello from Nova', { exact: true })).toBeVisible({ timeout: 25_000 })
     expect(agentRequests).toBe(1)
@@ -183,7 +219,7 @@ for (const width of [1440, 390, 320]) {
     if (mobile) await page.getByRole('button', { name: 'Open menu' }).click()
     await expect(personalChats.getByText(directChat.name, { exact: true })).toHaveCount(0)
     await chatList.getByRole('button', { name: /Design team/ }).click()
-    await expect(page.getByTestId('chat-composer').getByRole('textbox')).toHaveText('Design notes for tomorrow')
+    await expect(teamComposer).toHaveText('Design notes for tomorrow')
     await page.goto('/agents?panel=team-chats&teamRoom=design')
     await expect(page.getByRole('heading', { name: 'Design team', exact: true })).toBeVisible({ timeout: 25_000 })
     await expect(page).toHaveURL(/\/\?panel=team-chats&teamRoom=design$/)

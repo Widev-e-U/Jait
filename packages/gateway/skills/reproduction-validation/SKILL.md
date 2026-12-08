@@ -23,7 +23,9 @@ Write down the smallest user-visible or system-visible symptom:
 - Include the exact expected and actual values when possible.
 
 ### 2. Build a Deterministic Repro
-Create the narrowest repro that exercises the real failing path:
+Look for a relevant workflow in the project's feature or system map, if it has one. Follow its links to existing checks and reuse or extend a check when it exercises the reported failure.
+
+Use the narrowest repro that exercises the real failing path:
 - Prefer existing test frameworks in the repo.
 - Use unit tests for pure logic.
 - Use integration tests for services, persistence, routing, or process boundaries.
@@ -60,9 +62,10 @@ Then run nearby regression tests that cover adjacent behavior.
 
 ### 6. Report Evidence
 In the final response, include:
-- The repro file or command.
-- The before-fix failure summary, including the mismatched expected/actual value.
-- The after-fix pass result.
+- The repro file or command and the behavior it asserts.
+- The before-fix failure, including the expected and actual result.
+- The observed result from running the same assertion after the fix.
+- Links to relevant evidence, such as a test report, trace, or screenshot, when captured.
 - Any remaining limitation or reason the repro is partial.
 
 ## Good Validation Patterns

@@ -23,10 +23,11 @@ bash scripts/jait-artifact-retention.sh --dry-run
 ```
 
 The helper creates unique output, exports `JAIT_DISPOSABLE_DIR`, `CARGO_TARGET_DIR`
-and `TMPDIR`/`TEMP`/`TMP`, and holds a shared retention lock inherited by children.
-The daily cleaner takes an exclusive lock without waiting. Managed active builds
-therefore prevent cleanup, even when output is quiet. Existing dedicated test
-entrypoints can keep their isolation conventions. Put copied fixtures inside
+and `TMPDIR`/`TEMP`/`TMP`, and holds a shared lock on its output directory that
+children inherit. The daily cleaner skips locked output and reclaims other
+expired directories. Runs already started with the old repository-wide lock
+continue to defer cleanup until they exit. Existing dedicated test entrypoints
+can keep their isolation conventions. Put copied fixtures inside
 `$JAIT_DISPOSABLE_DIR`. Keep evidence, patches, exports, and authored reviews in
 their established project locations outside `disposable`. Copy useful results
 out before finishing. Pin unfinished work with `.keep` and remove it when done.

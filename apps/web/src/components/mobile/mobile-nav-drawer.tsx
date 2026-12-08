@@ -1,3 +1,5 @@
+import { isJaitPageInNavigation } from '@jait/shared'
+import { useIntegrationConnections } from '@/hooks/useIntegrationConnections'
 import { useContext, type ReactNode } from 'react'
 import {
   Boxes,
@@ -63,6 +65,7 @@ export function MobileNavDrawer({
   contextualItems,
   contextualPanel,
 }: MobileNavDrawerProps) {
+  const connections = useIntegrationConnections()
   const { count: messengerCount } = useMessengerBadge()
   const unreadChatCount = useContext(UnreadChatCountContext)
   const managerMode = currentView === 'threads' || currentView === 'agents'
@@ -100,7 +103,7 @@ export function MobileNavDrawer({
           {/* Nav items */}
           <nav className="shrink-0 border-b p-1.5">
             <div className="grid grid-cols-3 gap-0.5">
-              {NAV_ITEMS.map(({ view, label, icon: Icon }) => {
+              {NAV_ITEMS.filter(({ view }) => isJaitPageInNavigation(view, connections)).map(({ view, label, icon: Icon }) => {
                 const count = view === 'messenger' ? messengerCount : view === 'chat' ? unreadChatCount : 0
                 return <button
                   key={view}

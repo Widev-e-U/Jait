@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { Command } from "commander";
 import { runSetup } from "./commands/setup.js";
-import { runChat } from "./commands/chat.js";
+import { createChatCommand } from "./commands/chat.js";
 import { runStart, runStatus, runStop } from "./commands/lifecycle.js";
 import { runDoctorCommand, runLogs, runReset, runUpdate } from "./commands/maintenance.js";
 import { runCronList, runDevicesList, runSurfacesList } from "./commands/resources.js";
@@ -28,14 +28,7 @@ program
     printJson({ message: "Setup complete", config });
   });
 
-program
-  .command("chat")
-  .description("Chat in the terminal using JAIT_ACCESS_TOKEN")
-  .option("--session <id>", "Continue an existing Jait session")
-  .option("--gateway-url <origin>", "Override the local gateway origin")
-  .option("--provider <id>", "Use a configured provider")
-  .option("--model <id>", "Use a configured model")
-  .action(runChat);
+program.addCommand(createChatCommand());
 
 program.command("start").description("Start Jait services").action(async () => {
   await runStart();

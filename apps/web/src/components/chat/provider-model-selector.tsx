@@ -372,7 +372,7 @@ export function ProviderModelSelector({
     error: providersError,
     refresh: refreshProviders,
   } = useProviders()
-  const isProviderLoading = Boolean(loading || (!providersLoaded && providersLoading))
+  const isProviderLoading = Boolean(loading || (!providersLoaded && providersLoading && !providersError))
   const [modelReloadVersion, setModelReloadVersion] = useState(0)
   const [providerActionBusy, setProviderActionBusy] = useState<{ provider: ProviderId; action: 'refresh' | 'logout' | 'update' } | null>(null)
   const providerActionRef = useRef(false)
@@ -1242,6 +1242,14 @@ export function ProviderModelSelector({
       {!repoRuntime?.loading && scopeNodeOffline && (
         <div className="shrink-0 border-b px-3 py-2 text-xs text-amber-600 dark:text-amber-400">
           {scopeNodeLabel ?? 'This device'} is offline — only Jait (gateway) is available
+        </div>
+      )}
+      {providersError && (
+        <div className="space-y-1 border-b p-2 text-xs text-muted-foreground" role="status">
+          <p>Couldn’t load providers.</p>
+          <Button size="sm" variant="outline" disabled={providersLoading} onClick={() => { void refreshProviders({ fresh: true, force: true }) }}>
+            {providersLoading ? 'Retrying…' : 'Retry'}
+          </Button>
         </div>
       )}
       <div role="listbox" aria-labelledby="provider-selector-heading" className="min-h-0 flex-1 overflow-y-auto p-1">

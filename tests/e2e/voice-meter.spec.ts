@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
@@ -25,8 +25,7 @@ for (const variant of ['assistant', 'messenger']) {
   })
 }
 
-test('chat send stops the microphone and sends one cleaned message', async ({ page }) => {
-  await page.setViewportSize({ width: 864, height: 360 })
+async function openDictationComposer(page: Page) {
   await page.goto('/src/e2e-fixtures/index.html?dictation')
   await page.evaluate(() => import('/src/e2e-fixtures/voice-meter.tsx'))
   await page.evaluate(() => {
@@ -43,6 +42,11 @@ test('chat send stops the microphone and sends one cleaned message', async ({ pa
       },
     })
   })
+}
+
+test('chat send stops the microphone and sends one cleaned message', async ({ page }) => {
+  await page.setViewportSize({ width: 864, height: 360 })
+  await openDictationComposer(page)
   let completeTranscription: (text: string) => Promise<void> = async () => {}
   let requests = 0
   await page.route('**/api/voice/transcribe-audio', async (route) => {
@@ -92,4 +96,70 @@ test('chat send stops the microphone and sends one cleaned message', async ({ pa
   await completeTranscription('Äh, mit Ergänzung.')
   await expect(editor).toHaveText('Bestehender Entwurf mit Ergänzung.')
   await expect(messages.locator('p')).toHaveCount(1)
+})
+
+function visibleIconEdges(icon: SVGSVGElement) {
+  const bounds = icon.getBBox()
+  const toScreen = icon.getScreenCTM()!
+  const halfStroke = Number.parseFloat(getComputedStyle(icon).strokeWidth) / 2
+  return {
+    left: toScreen.e + (bounds.x - halfStroke) * toScreen.a,
+    right: toScreen.e + (bounds.x + bounds.width + halfStroke) * toScreen.a,
+  }
+}
+
+test('chat balances the visible gaps between attachment, mic and send and shows one mobile dictation spinner', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 640 })
+  await openDictationComposer(page)
+  const composer = page.getByTestId('chat-composer')
+  const mic = composer.getByRole('button', { name: 'Voice input' })
+  const attach = composer.getByRole('button', { name: 'Attach files' })
+  const send = composer.getByRole('button', { name: 'Send message' })
+
+  for (const width of [864, 320, 390]) {
+    await page.setViewportSize({ width, height: 640 })
+    const [attachmentIcon, micIcon, sendBox] = await Promise.all([
+      attach.locator('svg').evaluate(visibleIconEdges),
+      mic.locator('svg').evaluate(visibleIconEdges),
+      send.boundingBox(),
+    ])
+    const attachmentToMic = micIcon.left - attachmentIcon.right
+    const micToSend = sendBox!.x - micIcon.right
+    expect(attachmentToMic).toBeGreaterThan(0)
+    expect(micToSend).toBeGreaterThan(0)
+    expect(Math.abs(attachmentToMic - micToSend)).toBeLessThanOrEqual(1)
+    expect(sendBox!.x + sendBox!.width).toBeLessThan(width)
+  }
+
+  const shots = process.env.JAIT_DICTATION_SCREENSHOT === '1' ? resolve(__dirname, '../../.jait/shots') : undefined
+  if (shots) {
+    await mkdir(shots, { recursive: true })
+    await page.evaluate(() => document.documentElement.classList.add('dark'))
+    await composer.screenshot({ path: resolve(shots, 'chat-mobile-composer-spacing.png') })
+  }
+
+  let finishTranscription!: () => void
+  const pendingTranscription = new Promise<void>(resolve => { finishTranscription = resolve })
+  await page.route('**/api/voice/transcribe-audio', async route => {
+    await pendingTranscription
+    await route.fulfill({ json: { text: 'Bitte prüf den Termin.' } })
+  })
+  await mic.click()
+  // Wait for the synthetic microphone to produce samples before stopping WebM.
+  await page.waitForTimeout(300)
+  await composer.getByRole('button', { name: 'Stop recording and send' }).click()
+  try {
+    const transcribing = composer.getByRole('button', { name: 'Transcribing dictation' })
+    const spinners = composer.locator('svg[class*="animate-spin"]')
+    await expect(transcribing).toBeDisabled()
+    await expect(transcribing.locator('svg[class*="animate-spin"]')).toBeVisible()
+    await expect(spinners).toHaveCount(1)
+    await expect(composer.getByRole('status')).toHaveText('Transcribing...')
+    await expect(composer.getByRole('status')).toHaveClass('sr-only')
+    if (shots) await composer.screenshot({ path: resolve(shots, 'chat-mobile-transcribing.png') })
+  } finally {
+    finishTranscription()
+  }
+  await expect(page.getByRole('region', { name: 'Sent messages' })).toHaveText('Bitte prüf den Termin.')
+  await expect(mic).toBeVisible()
 })

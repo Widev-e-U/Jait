@@ -2,6 +2,8 @@ import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppConfig } from "../config.js";
 import { migrateDatabase, openDatabase } from "../db/index.js";
+import { readMeetingConfiguration, saveMeetingConfiguration } from "../meetings/configuration.js";
+import { learnFromDictation } from "../meetings/voice-profile.js";
 import { ProviderRegistry } from "../providers/registry.js";
 import { ConsentAwareExecutor } from "../security/consent-executor.js";
 import { ConsentManager } from "../security/consent-manager.js";
@@ -11,6 +13,7 @@ import { TrustEngine } from "../security/trust-engine.js";
 import { SecretInputService } from "../services/secret-input.js";
 import { SessionStateService } from "../services/session-state.js";
 import { SessionService } from "../services/sessions.js";
+import { UserSecretService } from "../services/user-secrets.js";
 import { UserService } from "../services/users.js";
 import { ToolRegistry } from "../tools/registry.js";
 import type { SettingsIntegrations } from "../tools/settings-integrations.js";
@@ -37,8 +40,9 @@ async function setup(integrations?: SettingsIntegrations) {
   const bearer = await signAuthToken({ id: owner.id, username: owner.username }, config.jwtSecret);
   const otherBearer = await signAuthToken({ id: other.id, username: other.username }, config.jwtSecret);
   const secrets = new SecretInputService();
+  const meetingSecrets = new UserSecretService(db, config.jwtSecret);
   const registry = new ToolRegistry();
-  for (const tool of createSettingsTools(userService, registry, secrets, integrations)) registry.register(tool);
+  for (const tool of createSettingsTools(userService, registry, secrets, { ...integrations, meetingSecrets })) registry.register(tool);
   const consent = new ConsentManager({ defaultTimeoutMs: 2000 });
   const executor = new ConsentAwareExecutor({
     toolRegistry: registry, consentManager: consent, trustEngine: new TrustEngine(),
@@ -60,7 +64,11 @@ async function setup(integrations?: SettingsIntegrations) {
       payload: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
     })).json();
   }
-  return { owner, other, userService, sessionService, session, sessionState, bearer, otherBearer, secrets, consent, call, signed: signed!.headers! };
+  const list = async () => (await app.inject({
+    method: "POST", url: endpoint, headers: signed!.headers!,
+    payload: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+  })).json();
+  return { owner, other, userService, sessionService, session, sessionState, bearer, otherBearer, secrets, meetingSecrets, consent, call, list, signed: signed!.headers! };
 }
 
 async function pending(consent: ConsentManager) {
@@ -141,6 +149,73 @@ describe("account settings through MCP", () => {
     expect(snapshot).not.toContain("fixture-private-backend-key");
     expect(snapshot).not.toContain("fixture-existing-key");
   });
+  it("discovers and updates meeting settings while keeping voice data and tokens private", async () => {
+    const { owner, other, sessionService, secrets, meetingSecrets, call, list, signed } = await setup();
+    const { result: { tools } } = await list();
+    expect(tools.find(({ name }: { name: string }) => name === "settings_update").inputSchema.properties.meetingRecording.properties.learnMeetingVoices)
+      .toMatchObject({ type: "boolean" });
+    const update = (meetingRecording: Record<string, unknown>) => call("settings_update", { meetingRecording }, signed);
+    expect(await update({ learnMeetingVoices: true })).toMatchObject({ result: { isError: true } });
+    expect(await update({ parakeetUrl: "http://169.254.169.254:8080" })).toMatchObject({ result: { isError: true } });
+    expect(await update({ obsidianToken: "fixture-inline-secret" })).toMatchObject({ result: { isError: true } });
+    expect(await update({ parakeetUrl: "http://127.0.0.1:8000", obsidianUrl: "http://127.0.0.1:27124", dictationVoiceLabel: "Owner" }))
+      .toMatchObject({ result: { isError: false } });
+    const configBefore = readMeetingConfiguration(meetingSecrets, owner.id);
+    const model = "a".repeat(64);
+    const vector = Array.from({ length: 16 }, (_, index) => Number(index === 0));
+    const voiceProfile = [1, 2, 3].reduce((profile, byte) =>
+      learnFromDictation(profile, { model, vector }, Buffer.from([byte])), configBefore.voiceProfile!);
+    saveMeetingConfiguration(meetingSecrets, owner.id, { ...configBefore, voiceProfile });
+
+    const enabled = await update({ learnMeetingVoices: true });
+    expect(enabled).toMatchObject({ result: { isError: false } });
+    expect(JSON.stringify(enabled)).toContain("/memory");
+    expect(await update({ learnMeetingVoices: false, dictationVoiceLabel: "Updated owner" })).toMatchObject({ result: { isError: false } });
+    expect(readMeetingConfiguration(meetingSecrets, owner.id)).toMatchObject({
+      learnMeetingVoices: false, voiceProfile: { label: "Updated owner", samples: 3 },
+    });
+    const otherSession = sessionService.create({ userId: other.id, projectPath: projectRoot });
+    const [, otherGrant] = new ProviderRegistry().buildJaitMcpServerRefs(config, undefined, {
+      userId: other.id, sessionId: otherSession.id, projectRoot, runtimeMode: "full-access",
+    });
+    expect(await call("settings_update", { meetingRecording: { learnMeetingVoices: false } }, otherGrant!.headers, otherGrant!.url))
+      .toMatchObject({ result: { isError: true } });
+    const otherSnapshot = await call("settings_get", {}, otherGrant!.headers, otherGrant!.url);
+    expect(otherSnapshot).toMatchObject({ result: { isError: false } });
+    expect(JSON.stringify(otherSnapshot)).not.toContain("meetingRecording");
+
+    const entering = update({ obsidianCredential: "prompt" });
+    const prompt = await vi.waitFor(() => {
+      expect(secrets.listPending()[0]).toBeDefined();
+      return secrets.listPending()[0]!;
+    });
+    secrets.submit(prompt.id, "fixture-private-obsidian-token", owner.id);
+    const saved = await entering;
+    expect(saved).toMatchObject({ result: { isError: false } });
+    expect(JSON.stringify(saved)).not.toContain("fixture-private-obsidian-token");
+    expect(await update({ obsidianUrl: "http://127.0.0.1:27125" })).toMatchObject({ result: { isError: true } });
+    const snapshot = JSON.stringify(await call("settings_get", {}, signed));
+    expect(snapshot).toContain("hasObsidianToken");
+    expect(snapshot).not.toContain("fixture-private-obsidian-token");
+    expect(snapshot).not.toContain(model);
+    expect(await update({ obsidianCredential: "clear" })).toMatchObject({ result: { isError: false } });
+    expect(readMeetingConfiguration(meetingSecrets, owner.id).obsidianToken).toBe("");
+  });
+
+  it("requires explicit approval to change the default chat access even in full access", async () => {
+    const { owner, userService, call, signed, consent } = await setup();
+    const denied = call("settings_update", { defaultChatRuntimeMode: "full-access" }, signed);
+    const request = await pending(consent);
+    expect(request.preview).toEqual({ defaultChatRuntimeMode: "full-access" });
+    consent.reject(request.id);
+    expect(await denied).toMatchObject({ result: { isError: true } });
+    expect(userService.getSettings(owner.id).defaultChatRuntimeMode).toBe("supervised");
+    const approved = call("settings_update", { defaultChatRuntimeMode: "full-access" }, signed);
+    consent.approve((await pending(consent)).id);
+    expect(await approved).toMatchObject({ result: { isError: false } });
+    expect(userService.getSettings(owner.id).defaultChatRuntimeMode).toBe("full-access");
+  });
+
   it("scopes integrations to their owners and keeps channel tokens private", async () => {
     const updateAccount = vi.fn();
     const getAccount = vi.fn();

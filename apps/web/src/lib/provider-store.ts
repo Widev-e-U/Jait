@@ -90,6 +90,7 @@ export function refreshProviders({ fresh = false, force = false } = {}): Promise
 
   const request: Promise<ProviderSnapshot> = (freshAllowed ? agentsApi.listProvidersFresh() : agentsApi.listProvidersLive())
     .then((result) => {
+      if (inflight !== request) return snapshot
       loadedAt = Date.now()
       setSnapshot({
         providers: result.providers,
@@ -101,6 +102,7 @@ export function refreshProviders({ fresh = false, force = false } = {}): Promise
       return snapshot
     })
     .catch((error: unknown) => {
+      if (inflight !== request) return snapshot
       setSnapshot({
         loading: false,
         error: error instanceof Error ? error.message : 'Failed to load providers',

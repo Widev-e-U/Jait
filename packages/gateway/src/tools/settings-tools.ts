@@ -1,10 +1,14 @@
 import {
-  JAIT_BACKENDS, normalizeJaitBackendBaseUrl, parseJaitBackendInstances, serializeJaitBackendInstances,
+  JAIT_BACKENDS, JAIT_PAGES, parseJaitRenderedLink, normalizeJaitBackendBaseUrl, parseJaitBackendInstances, serializeJaitBackendInstances,
   type JaitBackendInstanceConfig,
 } from "@jait/shared";
+import { z } from "zod";
+import { meetingSettingsSchema, meetingSetup, obsidianTokenSchema, patchMeetingConfiguration, readMeetingConfiguration } from "../meetings/configuration.js";
+import { meetingEndpoint } from "../meetings/endpoints.js";
 import type { SecretInputService } from "../services/secret-input.js";
 import { CHAT_STREAMING_ACTION_VALUES, REASONING_EFFORT_VALUES, type UserService } from "../services/users.js";
-import type { ToolContext, ToolDefinition, ToolParametersSchema } from "./contracts.js";
+import type { UserSecretService } from "../services/user-secrets.js";
+import type { ToolContext, ToolDefinition, ToolParametersSchema, ToolResult } from "./contracts.js";
 import type { ToolRegistry } from "./registry.js";
 import { CHANNEL_SETTINGS, EMAIL_SETTINGS, channelSnapshots, updateChannelSettings, updateEmailSettings, type SettingsIntegrations } from "./settings-integrations.js";
 import { validateToolInput } from "./validate.js";
@@ -30,12 +34,32 @@ const CREDENTIAL_FIELDS = [
 const BACKEND_INSTANCES_KEY = "JAIT_BACKEND_INSTANCES";
 const TEXT = { type: "string", maxLength: 4096 } as const;
 const NULLABLE_TEXT = { type: ["string", "null"], maxLength: 4096 };
+const MEETING_TEXT = { type: "string", maxLength: 500 } as const;
+const meetingPatchSchema = meetingSettingsSchema.omit({ obsidianToken: true }).partial().extend({
+  learnMeetingVoices: z.boolean().optional(),
+  obsidianCredential: z.enum(["prompt", "clear"]).optional(),
+}).strict();
 const UPDATE_SCHEMA: ToolParametersSchema = {
   type: "object",
   properties: {
     channel: CHANNEL_SETTINGS,
     emailAccount: EMAIL_SETTINGS,
+    meetingRecording: {
+      type: "object",
+      description: "Patch meeting recording or voice profile settings in a separate call. Requires the gateway owner.",
+      properties: {
+        parakeetUrl: { ...MEETING_TEXT, description: "Parakeet URL. Changing the endpoint resets training for your own voice profile." },
+        nemotronUrl: MEETING_TEXT,
+        nemotronModel: MEETING_TEXT,
+        obsidianUrl: MEETING_TEXT,
+        obsidianVault: MEETING_TEXT,
+        dictationVoiceLabel: { type: "string", maxLength: 80, description: "Your own speaker name. An empty string removes your voice profile." },
+        learnMeetingVoices: { type: "boolean", description: "Collect profiles for other meeting voices. Enabling requires your own trained voice profile." },
+        obsidianCredential: { type: "string", enum: ["prompt", "clear"], description: "Prompt privately for the Obsidian token, or clear it. Use this field on its own." },
+      },
+    },
     theme: { type: "string", enum: ["system", "light", "dark"] },
+    defaultChatRuntimeMode: { type: "string", enum: ["supervised", "full-access"], description: "Set the default access mode for new chats. Requires explicit approval." },
     sttProvider: { type: "string", enum: ["whisper", "wyoming", "gpt", "elevenlabs"] },
     chatStreamingAction: { type: "string", enum: [...CHAT_STREAMING_ACTION_VALUES] },
     chatProvider: { ...TEXT, pattern: "\\S" },
@@ -88,6 +112,8 @@ function accountSnapshot(users: UserService, userId: string, integrations: Setti
       ...backend, baseUrl: publicConfigValue("BASE_URL", backend.baseUrl), hasCredential: !!apiKey,
     })),
     configuredCredentials: CREDENTIAL_FIELDS.filter(key => !!apiKeys[key]),
+    meetingRecording: users.isOwner(userId) && integrations.meetingSecrets
+      ? meetingSetup(readMeetingConfiguration(integrations.meetingSecrets, userId)) : undefined,
     emailAccounts: integrations.email?.listAccounts(userId),
     channels: users.isOwner(userId) ? channelSnapshots(integrations.getChannels?.()) : undefined,
   };
@@ -141,6 +167,45 @@ async function askCredential(secrets: SecretInputService, context: ToolContext, 
   }))?.trim();
 }
 
+async function updateMeetingSettings(
+  storage: UserSecretService, userId: string, input: unknown, context: ToolContext, secrets?: SecretInputService,
+): Promise<ToolResult> {
+  const parsed = meetingPatchSchema.safeParse(input);
+  if (!parsed.success || Object.keys(parsed.data).length === 0) {
+    return { ok: false, message: "Provide supported meeting settings. Use obsidianCredential to manage the token privately." };
+  }
+  const { obsidianCredential, ...patch } = parsed.data;
+  const previous = readMeetingConfiguration(storage, userId);
+  let obsidianToken: string | undefined;
+  if (obsidianCredential) {
+    if (Object.keys(patch).length) return { ok: false, message: "Update the Obsidian credential in a separate call." };
+    if (obsidianCredential === "clear") obsidianToken = "";
+    else {
+      if (!previous.obsidianUrl) return { ok: false, message: "Save the Obsidian URL before entering the token." };
+      if (!secrets) return { ok: false, message: "Private credential entry is unavailable." };
+      const token = obsidianTokenSchema.safeParse(await askCredential(secrets, context, userId, `the Obsidian token for ${previous.obsidianUrl}`));
+      if (!token.success || !token.data) return { ok: false, message: "No valid Obsidian token was saved." };
+      if (readMeetingConfiguration(storage, userId).obsidianUrl !== previous.obsidianUrl) {
+        return { ok: false, message: "The Obsidian URL changed while waiting for the token. Review it and try again." };
+      }
+      obsidianToken = token.data;
+    }
+  } else if (previous.obsidianToken && patch.obsidianUrl !== undefined && patch.obsidianUrl !== previous.obsidianUrl) {
+    // Tool calls must not redirect an existing credential to a different endpoint.
+    let sameEndpoint = false;
+    try { sameEndpoint = meetingEndpoint(patch.obsidianUrl) === meetingEndpoint(previous.obsidianUrl); } catch { /* Invalid or empty endpoint. */ }
+    if (!sameEndpoint) return { ok: false, message: "Clear the saved Obsidian token before changing its endpoint." };
+  }
+  if (context.signal?.aborted) return { ok: false, message: "Cancelled" };
+  const result = patchMeetingConfiguration(storage, userId, { ...patch, ...(obsidianToken === undefined ? {} : { obsidianToken }) });
+  if ("error" in result) return { ok: false, message: result.error };
+  const voiceChanged = patch.learnMeetingVoices !== undefined || patch.dictationVoiceLabel !== undefined;
+  const destination = voiceChanged ? { href: JAIT_PAGES.memory.path, label: "Biometric data in Memory" }
+    : { href: `${JAIT_PAGES.settings.path}?tab=api`, label: "Meeting recording settings" };
+  const link = parseJaitRenderedLink(destination);
+  return { ok: true, message: "Saved meeting settings", data: { meetingRecording: result.setup, destinationLinks: link ? [link] : [] } };
+}
+
 type UpdatePatch = Omit<Parameters<UserService["updateSettings"]>[1], "apiKeys">;
 
 export function createSettingsTools(
@@ -149,7 +214,7 @@ export function createSettingsTools(
   return [{
     name: SETTINGS_GET,
     displayName: "Read account settings",
-    description: "Read the current user's saved Jait preferences, provider/model, API and voice options, disabled tools, connected email and channel settings, and credential status.",
+    description: "Read the current user's saved Jait preferences, provider/model, API, voice and meeting options, disabled tools, connected email and channel settings, and credential status.",
     category: "gateway", risk: "low", defaultConsentLevel: "none",
     parameters: { type: "object", properties: {} },
     async execute(_input, context) {
@@ -160,7 +225,7 @@ export function createSettingsTools(
   }, {
     name: SETTINGS_UPDATE,
     displayName: "Update account settings",
-    description: "Set the current user's Jait preferences, provider/model, disabled tools, API or voice options, and connected email and channel settings. Requests approval in supervised mode. Credentials are entered privately.",
+    description: "Set the current user's Jait preferences, provider/model, disabled tools, API, voice or meeting options, and connected email and channel settings. Requests approval in supervised mode and always for changing the default chat access mode. Credentials are entered privately.",
     category: "gateway", risk: "high", defaultConsentLevel: "dangerous",
     parameters: UPDATE_SCHEMA,
     async execute(input, context) {
@@ -174,6 +239,12 @@ export function createSettingsTools(
       }
       const validation = validateToolInput(UPDATE_SCHEMA, input);
       if (!validation.valid) return { ok: false, message: "Check the settings fields against the tool schema." };
+      if (input.meetingRecording !== undefined) {
+        if (Object.keys(input).length !== 1) return { ok: false, message: "Update meeting settings in a separate call." };
+        if (!users.isOwner(userId)) return { ok: false, message: "Meeting settings require the gateway owner." };
+        if (!integrations.meetingSecrets) return { ok: false, message: "Meeting settings are unavailable." };
+        return updateMeetingSettings(integrations.meetingSecrets, userId, input.meetingRecording, context, secrets);
+      }
       if (input.channel !== undefined || input.emailAccount !== undefined) {
         if (Object.keys(input).length !== 1) return { ok: false, message: "Update one integration in a separate call." };
         if (input.emailAccount !== undefined) return updateEmailSettings(integrations.email, userId, input.emailAccount);
@@ -249,7 +320,11 @@ export function createSettingsTools(
       } else {
         users.updateSettings(userId, patch);
       }
-      return { ok: true, message: "Saved account settings", data: { changed: [...Object.keys(patch), ...updates.keys()], href: "/settings" } };
+      const href = JAIT_PAGES.settings.path;
+      const link = parseJaitRenderedLink({ href, label: "Account settings" });
+      return { ok: true, message: "Saved account settings", data: {
+        changed: [...Object.keys(patch), ...updates.keys()], href, destinationLinks: link ? [link] : [],
+      } };
     },
   }];
 }

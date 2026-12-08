@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Bell, Check } from 'lucide-react'
+import { AgentAvatar } from '@/components/manager/agent-avatar'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { TooltipHint } from '@/components/ui/tooltip'
@@ -64,10 +65,14 @@ function NotificationPopoverContent({ onClose }: { onClose: () => void }) {
               key={item.id}
               className="group flex items-start gap-2.5 px-4 py-3 transition-colors hover:bg-muted/40"
             >
-              <span
-                className={cn('mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full', LEVEL_DOT[item.level])}
-                aria-hidden
-              />
+              {item.agentAvatar ? (
+                <AgentAvatar avatar={item.agentAvatar} className="h-8 w-8" />
+              ) : (
+                <span
+                  className={cn('mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full', LEVEL_DOT[item.level])}
+                  aria-hidden
+                />
+              )}
               <button
                 type="button"
                 className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:underline"
@@ -89,7 +94,10 @@ function NotificationPopoverContent({ onClose }: { onClose: () => void }) {
                   </span>
                 </div>
                 {item.body && (
-                  <p className="mt-0.5 line-clamp-2 break-words text-xs leading-relaxed text-muted-foreground">
+                  <p className={cn(
+                    'mt-0.5 break-words text-xs leading-relaxed text-muted-foreground',
+                    item.agentName === item.title ? 'whitespace-pre-line' : 'line-clamp-2',
+                  )}>
                     {item.body}
                   </p>
                 )}

@@ -27,6 +27,7 @@ android {
     }
     testOptions.unitTests.includeAndroidResources = true
     sourceSets.main.java.srcDir '../common/src/main/java'
+    sourceSets.main.assets.srcDir '../../../../packages/ui-shared/assets'
     signingConfigs {
         release {
             def keystorePath = System.getenv('JAIT_ANDROID_KEYSTORE_PATH')

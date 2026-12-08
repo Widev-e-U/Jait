@@ -2,6 +2,13 @@ import { MEETING_UPLOAD_CHUNK, type MeetingJob, type MeetingTranscriptReview } f
 import type { SqliteDatabase } from "../db/sqlite-shim.js";
 import { MeetingEndpoints, type MeetingConfiguration } from "./endpoints.js";
 
+import type { ParticipantVoices } from "./participant-voices.js";
+import { guestEnrollmentReady } from "./voice-profile.js";
+
+function collectsVoices(configuration: MeetingConfiguration): boolean {
+  return !!configuration.learnMeetingVoices && guestEnrollmentReady(configuration.voiceProfile);
+}
+
 interface Recording {
   id: string;
   user_id: string;
@@ -23,7 +30,8 @@ export class MeetingJobs {
   private readonly shutdown = new AbortController();
   private active?: Promise<void>;
 
-  constructor(private readonly db: SqliteDatabase, private readonly settings: (userId: string) => MeetingConfiguration) {}
+  constructor(private readonly db: SqliteDatabase, private readonly settings: (userId: string) => MeetingConfiguration,
+    private readonly voices: ParticipantVoices) {}
 
   private row(userId: string, id?: string): Recording | undefined {
     return (id
@@ -65,7 +73,7 @@ export class MeetingJobs {
     const row = this.row(userId, id);
     if (!row || row.total_bytes !== row.uploaded_bytes) return null;
     if (row.stage === "uploading" && !retry && review?.complete) {
-      this.checkpointTranscript(id, review.transcript, review.autoSave ? "summarizing" : "reviewing");
+      this.checkpointTranscript(id, review.transcript, review.autoSave ? "summarizing" : "reviewing", collectsVoices(this.settings(userId)));
       this.start();
     } else if (row.stage === (retry ? "failed" : "uploading")) {
       const stage = row.summary ? "saving" : row.transcript !== null ? "summarizing" : "transcribing";
@@ -86,18 +94,27 @@ export class MeetingJobs {
     return this.get(userId, id);
   }
 
-  private checkpointTranscript(id: string, transcript: string, stage: "reviewing" | "summarizing"): void {
+  private checkpointTranscript(id: string, transcript: string, stage: "reviewing" | "summarizing", keepAudio: boolean): void {
     this.db.transaction(() => {
       this.db.prepare("UPDATE meeting_recordings SET transcript = ?, live_edits = NULL, stage = ? WHERE id = ?").run(transcript, stage, id);
-      this.db.prepare("DELETE FROM meeting_recording_chunks WHERE recording_id = ?").run(id);
+      if (!keepAudio) this.deleteAudio(id);
     }).immediate();
+  }
+
+  private deleteAudio(id: string): void {
+    this.db.prepare("DELETE FROM meeting_recording_chunks WHERE recording_id = ?").run(id);
+  }
+
+  private readAudio(id: string): Buffer {
+    const chunks = this.db.prepare("SELECT audio FROM meeting_recording_chunks WHERE recording_id = ? ORDER BY byte_offset").all(id) as { audio: Uint8Array }[];
+    return Buffer.concat(chunks.map(chunk => chunk.audio));
   }
 
   discard(userId: string, id: string): boolean {
     const row = this.row(userId, id);
     if (row?.stage !== "uploading" && row?.stage !== "failed" && row?.stage !== "reviewing") return false;
     this.db.transaction(() => {
-      this.db.prepare("DELETE FROM meeting_recording_chunks WHERE recording_id = ?").run(id);
+      this.deleteAudio(id);
       this.db.prepare("DELETE FROM meeting_recordings WHERE id = ?").run(id);
     }).immediate();
     return true;
@@ -121,17 +138,36 @@ export class MeetingJobs {
   private async process(row: Recording): Promise<void> {
     let stage = row.stage;
     try {
-      const endpoints = new MeetingEndpoints(this.settings(row.user_id), this.shutdown.signal);
+      const configuration = this.settings(row.user_id);
+      const endpoints = new MeetingEndpoints(configuration, this.shutdown.signal);
+      const collect = collectsVoices(configuration);
       let transcript = row.transcript;
       if (transcript === null) {
-        const chunks = this.db.prepare("SELECT audio FROM meeting_recording_chunks WHERE recording_id = ? ORDER BY byte_offset").all(row.id) as { audio: Uint8Array }[];
-        transcript = await endpoints.transcribe(Buffer.concat(chunks.map(chunk => chunk.audio)), row.mime_type, row.live_edits !== null);
+        transcript = await endpoints.transcribe(this.readAudio(row.id), row.mime_type, row.live_edits !== null);
         const needsReview = row.live_edits !== null && !row.auto_save;
         if (row.live_edits) transcript = `${transcript}\n\nLive edits and speaker assignments\n${row.live_edits}`.trim();
-        this.checkpointTranscript(row.id, transcript, needsReview ? "reviewing" : "summarizing");
+        this.checkpointTranscript(row.id, transcript, needsReview ? "reviewing" : "summarizing", collect);
         if (needsReview) return;
       }
       stage = "summarizing";
+      if (collect) {
+        const audio = this.readAudio(row.id);
+        if (audio.length) {
+          try {
+            const candidates = await endpoints.speakerCandidates(audio, row.mime_type);
+            const current = this.settings(row.user_id);
+            if (!this.shutdown.signal.aborted && collectsVoices(current)
+              && current.parakeetUrl === configuration.parakeetUrl
+              && current.voiceProfile?.enrollmentId === configuration.voiceProfile?.enrollmentId) {
+              this.voices.remember(row.user_id, current.voiceProfile, row.started_at, candidates);
+            }
+          } catch {
+            // Older adapters and unavailable speaker models must not block meeting notes.
+          }
+        }
+      }
+      if (this.shutdown.signal.aborted) return;
+      this.deleteAudio(row.id);
       const summary = row.summary ?? (transcript ? await endpoints.summarize(transcript) : "## Summary\n\nNo speech was recorded.");
       this.db.prepare("UPDATE meeting_recordings SET summary = ?, stage = 'saving' WHERE id = ?").run(summary, row.id);
       stage = "saving";

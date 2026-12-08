@@ -1,8 +1,9 @@
 import { WebSocketServer, type WebSocket } from "ws";
 import { MessengerBridge } from "./services/messenger-bridge.js";
+import { UserNotifications } from "./services/user-notifications.js";
 import { ChatNotificationsService } from "./services/chat-notifications.js";
 import type { MessengerToolResponse } from "@jait/shared";
-import type { WsEvent, ChatNotificationState, NotificationContext, SessionWait } from "@jait/shared";
+import type { WsEvent, ChatNotificationState, NotificationContext, SessionWait, UserNotification } from "@jait/shared";
 import type { UICommandPayload } from "@jait/shared";
 import type {
   ScreenShareOffer,
@@ -127,6 +128,43 @@ export function resolveSessionScopedClientTarget(
 export class WsControlPlane {
   readonly messenger = new MessengerBridge();
   private chatNotifications: ChatNotificationsService;
+  private userNotifications: UserNotifications;
+  onUserNotification?: (userId: string, notification: UserNotification) => void;
+
+  publishUserNotification(userId: string, notification: UserNotification): boolean {
+    if (!this.userNotifications.publish(userId, notification)) return false;
+    this.broadcastToUser(userId, {
+      type: "notification", sessionId: "", timestamp: new Date().toISOString(), payload: notification,
+    });
+    this.onUserNotification?.(userId, notification);
+    return true;
+  }
+
+  trackNotification(userId: string, id: string): boolean {
+    this.userNotifications.track(userId, id);
+    return !this.userNotifications.isRead(userId, id);
+  }
+
+  readNotification(userId: string, id: string, sessionId?: string): void {
+    if (!sessionId) {
+      if (!this.userNotifications.read(userId, id)) return;
+      const state = { id, sessionId: "", replaceId: id, read: true };
+      this.broadcastToUser(userId, {
+        type: "notification.cleared", sessionId: "", timestamp: new Date().toISOString(), payload: state,
+      });
+      this.onChatNotificationRead?.(state, userId);
+      return;
+    }
+    if (!this.canAccessSession?.(sessionId, userId)) return;
+    const entry = this.chatNotifications.get(sessionId);
+    if (!entry || entry.userId !== userId || entry.state.id !== id || entry.state.read) return;
+    entry.state = { ...entry.state, read: true };
+    this.chatNotifications.set(userId, entry.state);
+    this.broadcastToUser(userId, {
+      type: "notification.cleared", sessionId, timestamp: new Date().toISOString(), payload: entry.state,
+    });
+    this.onChatNotificationRead?.(entry.state, userId);
+  }
   onChatNotificationRead?: (state: ChatNotificationState, userId: string) => void;
 
   publishChatNotification(userId: string, notification: { id: string; title: string; body: string } & NotificationContext) {
@@ -235,6 +273,7 @@ export class WsControlPlane {
     if (!config.jwtSecret.trim()) throw new Error("JWT secret is not configured");
     this.jwtSecret = new TextEncoder().encode(config.jwtSecret);
     this.chatNotifications = new ChatNotificationsService(db);
+    this.userNotifications = new UserNotifications(db);
     this.nodePermissions = new NodePermissionsService(db ?? null);
     this.nodeCredentials = new NodeCredentialsService(db ?? null);
     this.canAccessNode = (id, userId) => Boolean(userId && (id === "gateway"
@@ -485,23 +524,16 @@ export class WsControlPlane {
       case "notification.read": {
         const sessionId = msg.sessionId;
         const id = (msg.payload as { id?: unknown } | null)?.id;
-        if (typeof sessionId !== "string" || !sessionId || sessionId.length > 256
+        if ((sessionId !== undefined && (typeof sessionId !== "string" || sessionId.length > 256))
             || typeof id !== "string" || !id || id.length > 512) {
           this.denyControl(client, "BAD_REQUEST");
           return;
         }
-        if (!client.userId || !this.canAccessSession?.(sessionId, client.userId)) {
+        if (!client.userId || (sessionId && !this.canAccessSession?.(sessionId, client.userId))) {
           this.denyControl(client, "SESSION_FORBIDDEN");
           return;
         }
-        const entry = this.chatNotifications.get(sessionId);
-        if (!entry || entry.userId !== client.userId || entry.state.id !== id || entry.state.read) return;
-        entry.state = { ...entry.state, read: true };
-        this.chatNotifications.set(client.userId, entry.state);
-        this.broadcastToUser(client.userId, {
-          type: "notification.cleared", sessionId, timestamp: new Date().toISOString(), payload: entry.state,
-        });
-        this.onChatNotificationRead?.(entry.state, client.userId);
+        this.readNotification(client.userId, id, sessionId);
         return;
       }
       case "subscribe": {
@@ -559,7 +591,7 @@ export class WsControlPlane {
             .filter((state) => this.canAccessSession?.(state.sessionId, client.userId));
           this.send(client.ws, {
             type: "notification.snapshot", sessionId: "", timestamp: new Date().toISOString(),
-            payload: { notifications },
+            payload: { notifications, deliveries: this.userNotifications.list(client.userId!).filter(entry => !entry.external) },
           });
           return;
         }

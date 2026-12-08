@@ -22,7 +22,7 @@ import { callJaitLlmCompletion } from "../services/jait-llm.js";
 import type { FastifyInstance } from "fastify";
 import type { AppConfig } from "../config.js";
 import type { ProviderRegistry } from "../providers/registry.js";
-import type { ProviderId, ProviderUpdateInfo } from "../providers/contracts.js";
+import type { ProviderAuthStatus, ProviderId, ProviderUpdateInfo } from "../providers/contracts.js";
 import { listJaitModels } from "../services/jait-models.js";
 import type { UserService } from "../services/users.js";
 import type { ProviderAccountService } from "../services/provider-accounts.js";
@@ -53,6 +53,9 @@ const GATEWAY_NODE_NAME = "Gateway";
 /** Probe budget for the OmniRoute connection test — long enough for a cold local start. */
 const OMNIROUTE_PROBE_TIMEOUT_MS = 8_000;
 const REMOTE_UPDATE_CACHE_TTL_MS = 6 * 60 * 60 * 1_000;
+const REMOTE_UPDATE_RETRY_MS = 60_000;
+// A slow node must leave time for the response to reach the picker before its deadline.
+const REMOTE_LIST_AUTH_TIMEOUT_MS = 8_000;
 
 function isOllamaCloudUrl(raw: string): boolean {
   try {
@@ -108,23 +111,32 @@ export function registerProviderRoutes(
   const providerUpdateChecksEnabled = Boolean(deps.providerUpdateService) || !inTestEnvironment;
   if (providerUpdateChecksEnabled) providerUpdates.start();
   app.addHook("onClose", async () => providerUpdates.stop());
-  const remoteUpdateCache = new Map<string, { value: ProviderUpdateInfo; cachedAt: number }>();
+  const remoteUpdateCache = new Map<string, { value: ProviderUpdateInfo | null; nextCheckAt: number }>();
 
-  const getRemoteUpdateStatus = async (
+  const getCachedRemoteUpdateStatus = (
     nodeId: string,
     providerId: string,
     providerType: string,
-  ): Promise<ProviderUpdateInfo | null> => {
+  ): ProviderUpdateInfo | null => {
     if (!ws || !providerUpdateChecksEnabled || !providerUpdates.supports(providerType)) return null;
     const key = `${nodeId}:${providerType}`;
     const cached = remoteUpdateCache.get(key);
-    if (cached && Date.now() - cached.cachedAt < REMOTE_UPDATE_CACHE_TTL_MS) return cached.value;
-    const value = await ws.proxyProviderOp<ProviderUpdateInfo>(nodeId, "update-status", {
+    if (cached && Date.now() < cached.nextCheckAt) return cached.value;
+
+    const pending = { value: cached?.value ?? null, nextCheckAt: Infinity };
+    remoteUpdateCache.set(key, pending);
+    void ws.proxyProviderOp<ProviderUpdateInfo | null>(nodeId, "update-status", {
       providerId,
       providerType,
-    }).catch(() => null);
-    if (value) remoteUpdateCache.set(key, { value, cachedAt: Date.now() });
-    return value;
+    }).catch(() => null).then((value) => {
+      // An explicit update may have recorded a newer version while this check ran.
+      if (remoteUpdateCache.get(key) !== pending) return;
+      remoteUpdateCache.set(key, {
+        value: value ?? pending.value,
+        nextCheckAt: Date.now() + (value ? REMOTE_UPDATE_CACHE_TTL_MS : REMOTE_UPDATE_RETRY_MS),
+      });
+    });
+    return pending.value;
   };
 
   // Availability + auth probing is expensive (spawns provider CLIs / ACP agents).
@@ -167,29 +179,7 @@ export function registerProviderRoutes(
   const backendUsageCache = new UsageRefreshCache<{ account?: OllamaCloudAccount; error?: Error }>();
   async function readUsageSummary(userId: string, refresh: boolean, force = false): Promise<UsageSummaryPayload> {
     const accounts = deps.providerAccountService?.list(userId) ?? [];
-    const quotaErrors: Record<string, string> = refresh
-      ? await deps.providerAccountService?.refreshUsage(userId, {
-        force,
-        readRemoteUsage: async (account) => {
-          const node = ws?.getFsNodes().find(candidate => candidate.id === account.nodeId && !candidate.isGateway);
-          if (!node || !ws) throw new Error("Connect this device to refresh its usage.");
-          if (!node.providers?.includes(account.providerType)) {
-            throw new Error(`${account.providerType} is not available on this device.`);
-          }
-          try {
-            return await ws.proxyProviderOp(node.id, "read-usage", {
-              providerId: account.id,
-              providerType: account.providerType,
-            }, 25_000);
-          } catch (error) {
-            if (error instanceof Error && error.message.includes("unsupported provider-op: read-usage")) {
-              throw new Error("Update Jait Desktop on this device to refresh its usage.");
-            }
-            throw error;
-          }
-        },
-      }) ?? {}
-      : {};
+    const quotaErrors: Record<string, string> = {};
     const settings = deps.userService?.getSettings(userId);
     const apiKeys = settings?.apiKeys ?? {};
     const instances = parseJaitBackendInstances(apiKeys["JAIT_BACKEND_INSTANCES"]);
@@ -227,51 +217,55 @@ export function registerProviderRoutes(
       }
     };
 
-    if (refresh) await Promise.all(ollamaBackends.map(async (backend) => {
-      const id = `jait-backend:${userId}:${backend.id}`;
-      const cloud = isOllamaCloudUrl(backend.baseUrl);
-      const backendApiKey = "apiKey" in backend ? backend.apiKey?.trim() : undefined;
-      // A Cloud backend can use its own key. A daemon can use its device login.
-      const usageApiKey = cloud ? explicitCloudApiKey || backendApiKey : explicitCloudApiKey;
-      const sessionCookie = apiKeys["OLLAMA_SESSION_COOKIE"];
-      await refreshBackend(id, ["ollama", backend.baseUrl, usageApiKey, sessionCookie], async () => {
-        const probe = await probeOllamaAccount({ baseUrl: backend.baseUrl, apiKey: usageApiKey });
-        if (probe.rateLimitError) throw probe.rateLimitError;
-        const account = probe.account ?? undefined;
-        if (!deps.providerUsageService) return { account };
-        const failureHint = describeOllamaUsageGap({ baseUrl: backend.baseUrl, cloud, probe });
-        if (!sessionCookie && !usageApiKey && !account) return { error: new Error(failureHint) };
-        try {
-          const usage = usageApiKey
-            ? await fetchOllamaUsage(usageApiKey)
-            : account
-              ? await fetchSignedInOllamaUsage(backend.baseUrl, account)
-              : await fetchOllamaSettingsUsage(sessionCookie!);
-          deps.providerUsageService.recordOllamaUsage(id, usage, account?.plan ?? null, account?.email ?? account?.name ?? null);
-          return { account };
-        } catch (error) {
-          if (error instanceof OllamaUsageError && error.status === 401 && usageApiKey) {
-            return { account, error: new Error("Ollama rejected this API key. Re-enter a valid Ollama Cloud key for this backend.") };
-          }
-          if (error instanceof OllamaUsageError && error.status === 404) return { account, error: new Error(failureHint) };
-          return { account, error: error instanceof Error ? error : new Error("Ollama usage refresh failed") };
-        }
-      });
-    }));
-
     const goBackends = instances.filter(instance => instance.type === "opencode-go");
     if (goBackends.length === 0 && (settings?.jaitBackend === "opencode-go" || apiKeys["OPENCODE_GO_API_KEY"])) {
       goBackends.push({ id: "opencode-go", type: "opencode-go", name: "OpenCode Go", baseUrl: JAIT_BACKEND_DEFAULT_URLS["opencode-go"], apiKey: apiKeys["OPENCODE_GO_API_KEY"] });
     }
-    if (refresh) await Promise.all(goBackends.map(async backend => {
-      const id = `jait-backend:${userId}:${backend.id}`;
-      const key = backend.apiKey?.trim() || apiKeys["OPENCODE_GO_API_KEY"]?.trim();
-      if (!key) { quotaErrors[id] = "Connect OpenCode Go in Settings to load subscription usage."; return; }
-      await refreshBackend(id, ["opencode-go", key], async () => {
-        deps.providerUsageService?.recordOpenCodeGoUsage(id, await fetchOpenCodeGoUsage(key));
-        return {};
-      });
-    }));
+
+    // Refresh every profile at once so a slow or failing provider cannot hold up the rest.
+    if (refresh) await Promise.all([
+      deps.providerAccountService?.refreshUsage(userId, { force }).then((errors) => { Object.assign(quotaErrors, errors); }),
+      ...ollamaBackends.map(async (backend) => {
+        const id = `jait-backend:${userId}:${backend.id}`;
+        const cloud = isOllamaCloudUrl(backend.baseUrl);
+        const backendApiKey = "apiKey" in backend ? backend.apiKey?.trim() : undefined;
+        // A Cloud backend can use its own key. A daemon can use its device login.
+        const usageApiKey = cloud ? explicitCloudApiKey || backendApiKey : explicitCloudApiKey;
+        const sessionCookie = apiKeys["OLLAMA_SESSION_COOKIE"];
+        await refreshBackend(id, ["ollama", backend.baseUrl, usageApiKey, sessionCookie], async () => {
+          const probe = await probeOllamaAccount({ baseUrl: backend.baseUrl, apiKey: usageApiKey });
+          if (probe.rateLimitError) throw probe.rateLimitError;
+          const account = probe.account ?? undefined;
+          if (!deps.providerUsageService) return { account };
+          const failureHint = describeOllamaUsageGap({ baseUrl: backend.baseUrl, cloud, probe });
+          if (!sessionCookie && !usageApiKey && !account) return { error: new Error(failureHint) };
+          try {
+            const usage = usageApiKey
+              ? await fetchOllamaUsage(usageApiKey)
+              : account
+                ? await fetchSignedInOllamaUsage(backend.baseUrl, account)
+                : await fetchOllamaSettingsUsage(sessionCookie!);
+            deps.providerUsageService.recordOllamaUsage(id, usage, account?.plan ?? null, account?.email ?? account?.name ?? null);
+            return { account };
+          } catch (error) {
+            if (error instanceof OllamaUsageError && error.status === 401 && usageApiKey) {
+              return { account, error: new Error("Ollama rejected this API key. Re-enter a valid Ollama Cloud key for this backend.") };
+            }
+            if (error instanceof OllamaUsageError && error.status === 404) return { account, error: new Error(failureHint) };
+            return { account, error: error instanceof Error ? error : new Error("Ollama usage refresh failed") };
+          }
+        });
+      }),
+      ...goBackends.map(async (backend) => {
+        const id = `jait-backend:${userId}:${backend.id}`;
+        const key = backend.apiKey?.trim() || apiKeys["OPENCODE_GO_API_KEY"]?.trim();
+        if (!key) { quotaErrors[id] = "Connect OpenCode Go in Settings to load subscription usage."; return; }
+        await refreshBackend(id, ["opencode-go", key], async () => {
+          deps.providerUsageService?.recordOpenCodeGoUsage(id, await fetchOpenCodeGoUsage(key));
+          return {};
+        });
+      }),
+    ]);
     const ollamaQuotaAccountIds = ollamaBackends.map(
       (backend) => `jait-backend:${userId}:${backend.id}`,
     );
@@ -544,93 +538,83 @@ export function registerProviderRoutes(
     const force = fresh === "1" || fresh === "true";
     const accounts = deps.providerAccountService?.list(authUser.id) ?? [];
     const accountById = new Map(accounts.map((account) => [account.id, account]));
-    const gatewayProviderSnapshots = (await snapshotCache.get(force))
+    const gatewayProvidersRequest = snapshotCache.get(force).then((providers) => providers
       .filter((provider) => providerRegistry.isVisibleTo(provider.id, authUser.id))
-      .filter((provider) => (accountById.get(provider.id)?.nodeId ?? "gateway") === "gateway");
-    const gatewayProviders: ProviderInfoPayload[] = await Promise.all(gatewayProviderSnapshots.map(async (provider) => {
-      const update = providerUpdateChecksEnabled
-        ? await providerUpdates.getStatus(provider.providerType ?? provider.id).catch(() => null)
-        : null;
-      const icon = deps.providerAccountService?.getType(provider.providerType ?? provider.id)?.icon;
-      return {
-        ...provider,
-        ...(update ? { update } : {}),
-        ...(icon ? { icon } : {}),
-        nodeId: "gateway",
-        nodeName: GATEWAY_NODE_NAME,
-      };
-    }));
+      .filter((provider) => (accountById.get(provider.id)?.nodeId ?? "gateway") === "gateway")
+      .map((provider): ProviderInfoPayload => {
+        const update = providerUpdateChecksEnabled
+          ? providerUpdates.cachedStatus(provider.providerType ?? provider.id)
+          : null;
+        const icon = deps.providerAccountService?.getType(provider.providerType ?? provider.id)?.icon;
+        return {
+          ...provider,
+          ...(update ? { update } : {}),
+          ...(icon ? { icon } : {}),
+          nodeId: "gateway",
+          nodeName: GATEWAY_NODE_NAME,
+        };
+      }));
 
-    // Collect remote provider info from connected filesystem nodes (cheap, live).
-    const remoteProviders: RemoteProviderPayload[] = [];
-    const nodeProviders: ProviderInfoPayload[] = [];
-    if (ws) {
-      for (const node of ws.getFsNodes()) {
-        if (node.isGateway) continue;
-        const nodeAccounts = accounts.filter((account) => account.nodeId === node.id);
-        const accountStatuses = await Promise.all(nodeAccounts.map(async (account) => {
-          const provider = new RemoteCliProvider(ws, node.id, account.id, account.providerType);
-          const [status, update] = await Promise.all([
-            provider.getAuthStatus().catch((error) => ({
-              authenticated: null,
-              detail: error instanceof Error ? error.message : "Unable to check account",
-              login: true,
-              logout: true,
-              deviceCode: true,
-            })),
-            getRemoteUpdateStatus(node.id, account.id, account.providerType),
-          ]);
-          const accountIcon = deps.providerAccountService?.getType(account.providerType)?.icon;
-          return {
-            id: account.id,
-            providerType: account.providerType,
-            name: `${deps.providerAccountService?.getType(account.providerType)?.name ?? account.providerType}: ${account.label}`,
-            installed: node.providers?.includes(account.providerType) ?? false,
-            authenticated: status.authenticated,
-            detail: status.detail,
-            ...(accountIcon ? { icon: accountIcon } : {}),
-            ...(update ? { update } : {}),
-          };
+    const remoteProvidersRequest = ws ? Promise.all(ws.getFsNodes().filter((node) => !node.isGateway).map(async (node): Promise<RemoteProviderPayload> => {
+      const nodeAccounts = accounts.filter((account) => account.nodeId === node.id);
+      const providerStatuses = await Promise.all(nodeAccounts.map(async (account) => {
+        const status = await ws.proxyProviderOp<ProviderAuthStatus>(node.id, "auth-status", {
+          providerId: account.id,
+          providerType: account.providerType,
+        }, REMOTE_LIST_AUTH_TIMEOUT_MS).catch((error: unknown) => ({
+          authenticated: null,
+          detail: error instanceof Error ? error.message : "Unable to check account",
         }));
-        remoteProviders.push({
-          nodeId: node.id,
-          nodeName: node.name,
-          platform: node.platform,
-          providers: ["jait", ...accountStatuses.filter((status) => status.installed && status.authenticated === true).map((status) => status.id)],
-          availableProviderTypes: node.providers ?? [],
-          providerStatuses: accountStatuses,
-        });
-        for (const status of accountStatuses) {
-          nodeProviders.push({
-            id: status.id,
-            providerType: status.providerType,
-            name: status.name,
-            description: status.detail ?? `Runs on ${node.name}`,
-            installed: status.installed,
-            available: status.installed && status.authenticated === true,
-            unavailableReason: !status.installed
-              ? `Not installed on ${node.name}`
-              : status.authenticated === false
-                ? `Login required on ${node.name}`
-                : status.authenticated === null
-                  ? status.detail ?? `Unable to check this account on ${node.name}`
-                  : undefined,
-            modes: ["full-access", "supervised"],
-            auth: {
-              login: true,
-              logout: status.authenticated === true,
-              deviceCode: true,
-              authenticated: status.authenticated,
-              detail: status.detail,
-            },
-            ...(status.update ? { update: status.update } : {}),
-            ...(status.icon ? { icon: status.icon } : {}),
-            nodeId: node.id,
-            nodeName: node.name,
-          });
-        }
-      }
-    }
+        const update = getCachedRemoteUpdateStatus(node.id, account.id, account.providerType);
+        const accountType = deps.providerAccountService?.getType(account.providerType);
+        return {
+          id: account.id,
+          providerType: account.providerType,
+          name: `${accountType?.name ?? account.providerType}: ${account.label}`,
+          installed: node.providers?.includes(account.providerType) ?? false,
+          authenticated: status.authenticated,
+          detail: status.detail,
+          ...(accountType?.icon ? { icon: accountType.icon } : {}),
+          ...(update ? { update } : {}),
+        };
+      }));
+      return {
+        nodeId: node.id,
+        nodeName: node.name,
+        platform: node.platform,
+        providers: ["jait", ...providerStatuses.filter((status) => status.installed && status.authenticated === true).map((status) => status.id)],
+        availableProviderTypes: node.providers ?? [],
+        providerStatuses,
+      };
+    })) : Promise.resolve([]);
+    const [gatewayProviders, remoteProviders] = await Promise.all([gatewayProvidersRequest, remoteProvidersRequest]);
+    const nodeProviders = remoteProviders.flatMap((node) => (node.providerStatuses ?? []).map((status): ProviderInfoPayload => ({
+      id: status.id,
+      providerType: status.providerType,
+      name: status.name ?? status.id,
+      description: status.detail ?? `Runs on ${node.nodeName}`,
+      installed: status.installed,
+      available: status.installed && status.authenticated === true,
+      unavailableReason: !status.installed
+        ? `Not installed on ${node.nodeName}`
+        : status.authenticated === false
+          ? `Login required on ${node.nodeName}`
+          : status.authenticated === null
+            ? status.detail ?? `Unable to check this account on ${node.nodeName}`
+            : undefined,
+      modes: ["full-access", "supervised"],
+      auth: {
+        login: true,
+        logout: status.authenticated === true,
+        deviceCode: true,
+        authenticated: status.authenticated,
+        detail: status.detail,
+      },
+      ...(status.update ? { update: status.update } : {}),
+      ...(status.icon ? { icon: status.icon } : {}),
+      nodeId: node.nodeId,
+      nodeName: node.nodeName,
+    })));
 
     return {
       providers: [...gatewayProviders, ...nodeProviders],
@@ -662,7 +646,10 @@ export function registerProviderRoutes(
           { providerId: id, providerType },
           5 * 60_000,
         );
-        remoteUpdateCache.set(`${nodeId}:${providerType}`, { value: result, cachedAt: Date.now() });
+        remoteUpdateCache.set(`${nodeId}:${providerType}`, {
+          value: result,
+          nextCheckAt: Date.now() + REMOTE_UPDATE_CACHE_TTL_MS,
+        });
         return result;
       }
       return await providerUpdates.update(providerType);

@@ -12,11 +12,13 @@ import { AcpProvider, type AcpProviderConfig, type AcpMcpToolNameResolver } from
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { ClaudeRateLimitInfo, ProviderUsageService } from "./provider-usage.js";
 import {
-  claudeUsageRequestError, consumeCodexRateLimitResetCredit, fetchAntigravityUsage, fetchClaudeUsage,
-  fetchCodexRateLimits, isCodexRateLimitsResponse, normalizeCodexRateLimits, parseClaudeUsage,
+  consumeCodexRateLimitResetCredit, fetchAntigravityUsage, fetchClaudeUsage, fetchCodexRateLimits,
   type CodexResetCreditOutcome,
 } from "./provider-quota-fetchers.js";
 import { UsageRefreshCache } from "./usage-refresh-cache.js";
+
+/** Providers whose subscription quota the gateway can read without starting a turn. */
+const REFRESHABLE_USAGE_PROVIDERS = new Set(["codex", "claude-code", "opencode", "antigravity-acp"]);
 
 export interface ProviderAccountRecord {
   id: string;
@@ -109,39 +111,24 @@ export class ProviderAccountService {
     return outcome;
   }
 
-  /** Refresh quota on the device that owns each account. */
-  async refreshUsage(userId: string, options: {
-    force?: boolean;
-    readRemoteUsage?: (account: ProviderAccountRecord) => Promise<unknown>;
-  } = {}): Promise<Record<string, string>> {
+  /**
+   * Refresh quota for every gateway-owned profile at once. Remote devices record
+   * their own snapshots; asking them from here reported an error for every
+   * offline or older device on each refresh.
+   */
+  async refreshUsage(userId: string, options: { force?: boolean } = {}): Promise<Record<string, string>> {
     const usage = this.usageService;
     if (!usage) return {};
     const errors: Record<string, string> = {};
     await Promise.all(this.list(userId).map(async (account) => {
       const { id, providerType, nodeId } = account;
-      const remote = nodeId !== "gateway";
-      if (providerType !== "codex" && providerType !== "claude-code"
-        && (remote || (providerType !== "opencode" && providerType !== "antigravity-acp"))) return;
+      if (nodeId !== "gateway" || !REFRESHABLE_USAGE_PROVIDERS.has(providerType)) return;
       try {
         await this.usageRefreshCache.run(id, async () => {
-          let response: unknown;
-          if (remote) {
-            if (!options.readRemoteUsage) throw new Error("This device is unavailable for usage refresh.");
-            response = await options.readRemoteUsage(account);
-          }
           if (providerType === "codex") {
-            const limits = remote ? response : await fetchCodexRateLimits(this.accountHome(id));
-            if (!isCodexRateLimitsResponse(limits)) throw new Error("Codex returned an unexpected usage response.");
-            usage.recordCodexRateLimits(id, normalizeCodexRateLimits(limits));
+            usage.recordCodexRateLimits(id, await fetchCodexRateLimits(this.accountHome(id)));
           } else if (providerType === "claude-code") {
-            if (remote && (!response || typeof response !== "object" || !("status" in response)
-              || typeof response.status !== "number")) throw new Error("Claude returned an unexpected usage response.");
-            const result = response as { status: number; retryAfter?: unknown; usage?: unknown } | undefined;
-            if (result && result.status !== 200) {
-              throw claudeUsageRequestError(result.status, typeof result.retryAfter === "string" ? result.retryAfter : null);
-            }
-            const windows = result ? parseClaudeUsage(result.usage) : await fetchClaudeUsage(join(this.accountHome(id), ".claude"));
-            for (const window of windows) {
+            for (const window of await fetchClaudeUsage(join(this.accountHome(id), ".claude"))) {
               usage.recordClaudeRateLimit(id, providerType, {
                 status: window.utilization >= 1 ? "rejected" : "allowed",
                 rateLimitType: window.type,

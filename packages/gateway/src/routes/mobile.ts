@@ -18,6 +18,7 @@ interface MobileRouteDeps {
   threadService?: ThreadService;
   config: AppConfig;
   mobilePush?: MobilePushService;
+  readNotification?: (userId: string, id: string, sessionId?: string) => void;
   scheduler?: SchedulerService;
   workflowOwners?: WorkflowSessionOwners;
 }
@@ -73,6 +74,18 @@ export function registerMobileRoutes(app: FastifyInstance, deps: MobileRouteDeps
   });
 
   app.get("/api/mobile/devices", async () => ({ devices: deps.deviceRegistry.list() }));
+
+  app.post("/api/mobile/notifications/read", async (request, reply) => {
+    const authUser = await requireAuth(request, reply, deps.config.jwtSecret);
+    if (!authUser) return;
+    const { id, sessionId } = (request.body ?? {}) as { id?: unknown; sessionId?: unknown };
+    if (typeof id !== "string" || !id || id.length > 512
+        || (sessionId !== undefined && (typeof sessionId !== "string" || sessionId.length > 256))) {
+      return reply.code(400).send({ error: "Invalid notification identity" });
+    }
+    deps.readNotification?.(authUser.id, id, sessionId);
+    return reply.code(204).send();
+  });
 
   app.get("/api/mobile/push-devices", async (request, reply) => {
     const authUser = await requireAuth(request, reply, deps.config.jwtSecret);

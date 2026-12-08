@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import ForceGraph2D, { type ForceGraphMethods } from 'react-force-graph-2d'
-import { JAIT_PAGES, JAIT_PAGE_IDS, type JaitPageId } from '@jait/shared'
+import { JAIT_INTEGRATION_SETUP, JAIT_PAGES, JAIT_PAGE_IDS, type JaitPageContract, type JaitPageId } from '@jait/shared'
 import { RefreshCw, RotateCcw, Search, Scan, ZoomIn, ZoomOut } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -10,6 +10,8 @@ import { getApiUrl } from '@/lib/gateway-url'
 import { getAuthToken } from '@/lib/auth-token'
 import { openNotification } from '@/lib/notification-navigation'
 import { buildCatalogueGraph, catalogueEndpointId, getCatalogueBranch, getCataloguePath, type CatalogueGraphData, type CatalogueTool, type CatalogueSkill, type CatalogueNode, type CatalogueLink } from '@/lib/catalogue-graph'
+import { useIntegrationConnections } from '@/hooks/useIntegrationConnections'
+import { MeetingRecordingContext } from '@/hooks/useMeetingRecording'
 import { CatalogueDetails } from './catalogue-details'
 
 const COLORS = { root: '#f472b6', page: '#38bdf8', feature: '#a78bfa', tool: '#34d399', skill: '#fb7185' }
@@ -49,6 +51,8 @@ function readSkills(data: unknown): CatalogueSkill[] {
 }
 
 export default function CatalogueGraph({ onNavigate }: { onNavigate: () => void }) {
+  const connections = useIntegrationConnections()
+  const meeting = useContext(MeetingRecordingContext)
   const [tools, setTools] = useState<CatalogueTool[]>([])
   const [skills, setSkills] = useState<CatalogueSkill[] | null>(null)
   const [loading, setLoading] = useState(true)
@@ -93,9 +97,13 @@ export default function CatalogueGraph({ onNavigate }: { onNavigate: () => void 
   const pathEdges = useMemo(() => new Map(path.slice(1).map((node, index) => [node.id, path[index].id])), [path])
   const onPath = useCallback(({ source, target }: CatalogueLink) => pathEdges.get(catalogueEndpointId(target)) === catalogueEndpointId(source), [pathEdges])
   const skillDestination = selected.skill || selected.id === 'feature:settings:installed-skills'
-  const page = selected.pageId ? JAIT_PAGES[selected.pageId] : undefined
+  const page: JaitPageContract | undefined = selected.pageId ? JAIT_PAGES[selected.pageId] : undefined
+  const feature = page?.features.find(feature => selected.id === `feature:${selected.pageId}:${feature.id}`)
+  const integration = feature?.integration ?? page?.integration
+  const connected = integration === 'meetingRecording' ? meeting?.setup?.configured : integration && connections[integration]
+  const setup = integration && !connected ? JAIT_INTEGRATION_SETUP[integration] : undefined
   const destination = selected.skill ? `${SKILLS_LINK}&${new URLSearchParams({ skillsQ: selected.skill.id })}`
-    : skillDestination ? SKILLS_LINK : page?.path
+    : skillDestination ? SKILLS_LINK : setup?.href ?? feature?.href ?? page?.path
 
   const fitGraph = useCallback(() => {
     const graph = graphRef.current
@@ -296,7 +304,7 @@ export default function CatalogueGraph({ onNavigate }: { onNavigate: () => void 
         </div>
       </div>
       <CatalogueDetails nodes={graph.nodes} path={path} selected={selected} collapsed={collapsed} focusedPage={focusedPage}
-        searching={searching} showInstalledSkills={pageFilter === 'settings'} skillsMessage={skillsMessage} destinationLabel={skillDestination ? 'Open Skills settings' : page && `Open ${page.title}`}
+        searching={searching} showInstalledSkills={pageFilter === 'settings'} skillsMessage={skillsMessage} destinationLabel={skillDestination ? 'Open Skills settings' : setup?.label ?? (page && `Open ${page.title}`)}
         onToggle={() => setCollapsed((value) => !value)} onChoose={choose} onNavigate={() => {
           if (destination) {
             onNavigate()

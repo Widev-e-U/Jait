@@ -368,7 +368,10 @@ pub async fn desktop_ipc(
                 let icon = payload.get("iconUrl").and_then(Value::as_str)
                     .and_then(|data| app.path().app_cache_dir().ok().and_then(|dir| crate::notification::cache_avatar(data, &dir.join("notification-avatars"))));
                 if let Some(icon) = icon { payload["localIconUrl"] = json!(icon); }
-                crate::notification::show(&app.config().identifier, &payload)?;
+                let window_app = app.clone();
+                crate::notification::show(&app.config().identifier, &payload, move |event| {
+                    let _ = window_app.emit("notification-dismissed", event);
+                })?;
             }
             #[cfg(not(windows))]
             {
@@ -392,7 +395,11 @@ pub async fn desktop_ipc(
         }
         "desktop:close-notification" => {
             #[cfg(windows)]
-            crate::notification::remove(&app.config().identifier, args.first().and_then(Value::as_str).unwrap_or_default())?;
+            crate::notification::remove(
+                &app.config().identifier,
+                args.first().and_then(Value::as_str).unwrap_or_default(),
+                args.get(1).and_then(Value::as_str),
+            )?;
             return Ok(json!({"ok": true}));
         }
         "desktop:pending-notification" => return Ok(json!({"activation": app.state::<PendingNotification>().0.lock().clone()})),

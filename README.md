@@ -66,6 +66,31 @@ cp .env.example .env        # edit with your API key
 bun run dev
 ```
 
+### Connect a headless node to an existing gateway
+
+Install Node.js 22.18 or later on the Linux or Windows machine you want to add. Linux needs Python 3, Make, and a C++ compiler to build the terminal dependency. On Debian or Ubuntu, install them with `sudo apt install python3 build-essential`.
+
+In a terminal, run the following commands.
+
+```sh
+npm install -g @jait/gateway
+jait node
+```
+
+Enter your gateway URL and sign in with your gateway username and password. Jait hides the password as you type. You can also pass the URL and an optional device name when you start the command.
+
+```sh
+jait node https://gateway.example.com --name "Workshop PC"
+```
+
+Use HTTPS for remote gateways. A bare hostname defaults to HTTPS. For a gateway on the same machine, you can use `http://localhost:8000`.
+
+Find the connected device in **Network → Jait nodes**. Open **Settings → Nodes** to grant the capabilities you need and save your changes. New nodes start with all capabilities denied.
+
+Keep the command running while you need the node. Press Ctrl+C to disconnect. Run `jait node` again to reconnect with the saved gateway, device name, and node credential. Use `jait node --pair` to sign in again if that credential is revoked.
+
+For unattended pairing, pass the gateway URL as an argument or set `JAIT_PRIMARY_GATEWAY`. Supply a gateway access token through `JAIT_PRIMARY_TOKEN`. Later runs use the saved node credential.
+
 ---
 
 ## Configuration
@@ -172,6 +197,8 @@ This installs the latest gateway and automatically restarts gateways managed by 
 jait                       Start the gateway (default port 8000)
 jait start                 Install/start the supervised service (Linux systemd)
 jait start --foreground    Run directly for development or containers
+jait node [gateway-url]    Connect this machine to an existing gateway in the foreground
+jait chat                  Chat in the terminal
 jait stop                  Stop the background gateway
 jait status                Check if the gateway is running
 jait doctor                Run local diagnostics
@@ -193,6 +220,14 @@ If the systemd user manager is unavailable, `start` reports an error and directs
 to `start --foreground`; it never silently starts an unsupervised background process.
 An existing service keeps its configuration. To change its port, host, or env file,
 run `jait daemon install` with the desired flags, then `jait daemon restart`.
+
+### Terminal chat
+
+With a gateway running and a provider configured, set `JAIT_ACCESS_TOKEN` to your Jait login token (the `access_token` returned by `POST /api/auth/login`) and run `jait chat`. From a source checkout, run `bun packages/cli/src/index.ts chat`. Use `--gateway-url` for an HTTPS gateway or a different loopback port and `--session <id>` to continue a chat.
+
+The interactive terminal uses [Pi’s TUI library](https://github.com/earendil-works/pi/tree/main/packages/tui) for the multiline editor, slash picker, and streaming Markdown. Type `/` to open command suggestions and press Tab to complete commands and enabled skill names. Use `/help` for the command list, `/skills` to refresh available skills, `/session` to show the current ID, `/new` to start a chat, and `/resume <id>` to switch sessions. Use `/provider [id|--default]` and `/model [id|--default]` to inspect or change your overrides. Invoke a skill with `/skill-name [prompt]`. Use `/skill <slug> [prompt]` when a skill shares its name with a terminal command. Use `/exit` or `/quit` to leave.
+
+Open the session in Jait to respond to approval requests or questions. Press Esc or Ctrl+C during a turn to request cancellation. When piping prompts into the CLI, answers go to stdout and command output goes to stderr.
 
 ---
 

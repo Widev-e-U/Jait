@@ -9,6 +9,7 @@ Start with the behavior you want to change. Each page links to the owning code o
 | Starting, routing, stopping, or recovering an execution worker | [Execution threads](chat-sessions-threads.md#execution-threads) |
 | A tool name, schema, registration, or how a provider sees it | [Tool discovery and dispatch](tools-consent-execution.md#tool-discovery-and-dispatch) |
 | Approval or execution authority | [Consent](tools-consent-execution.md#consent) |
+| A missing or stale waiting-for-approval indicator after a chat reconnects | [Chat approval across reconnects](tools-consent-execution.md#chat-approval-across-reconnects) |
 | Terminal initial wait, timeouts, inspection, or cancellation | [Tracked terminal commands](tools-consent-execution.md#tracked-terminal-commands) |
 | A version bump, public publishing, or local gateway activation | [Public releases](release-deployment-rust.md#public-releases) or [Local deployment](release-deployment-rust.md#local-deployment) |
 | Rust gateway parity, resource limits, or cutover readiness | [Rust gateway migration](release-deployment-rust.md#rust-gateway-migration) |

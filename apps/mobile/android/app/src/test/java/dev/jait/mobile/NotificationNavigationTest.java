@@ -71,6 +71,17 @@ public class NotificationNavigationTest {
         assertNull(NotificationAvatar.decode("data:image/svg+xml;base64,PHN2Zz4="));
         assertNull(NotificationAvatar.decode("data:image/png;base64,"));
     }
+    @Test public void agentSummaryUsesBundledProfileIconAndExpandedText() {
+        String body = "Um 10 Uhr besprechen wir die offenen Punkte.\nDanach steht eine Freigabe aus.";
+        ChatNotifications.show(context, "thread-complete:run:start", "James", body, null,
+            "/threads?threadId=run", "https://gateway.test", "", false, null,
+            null, null, 0, true, "Nova");
+        android.app.Notification notification = manager.getActiveNotifications()[0].getNotification();
+        assertEquals("James", notification.extras.getCharSequence(android.app.Notification.EXTRA_TITLE));
+        assertEquals(body, notification.extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT));
+        assertNotNull(notification.getLargeIcon());
+    }
+
     @Test public void visibleChatDoesNotAlertButDifferentChatDoes() {
         NotificationNavigation.resumed = true;
         NotificationNavigation.visibleSession = "alpha";

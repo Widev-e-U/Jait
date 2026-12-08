@@ -6,28 +6,15 @@ export interface NotificationContext {
   replaceId?: string;
   kind?: "completion" | "attention";
   sessionId?: string;
-  /**
-   * Agent that produced the turn. Flat strings only: the FCM data payload is a
-   * `Record<string, string>`, so nested identity objects cannot be delivered.
-   * These fields let in-app surfaces (toast, badge, list row) draw the agent
-   * avatar; text transports use `notificationTitleWithAgent` /
-   * `notificationBodyWithAgent` instead.
-   */
+  /** The gateway retains this delivery until the exact event is acknowledged. */
+  synchronized?: boolean;
+  /** Agent identity, including the bundled profile artwork key used by native clients. */
   agentId?: string;
   agentName?: string;
   agentRole?: string;
   agentAvatar?: string;
 }
 
-/**
- * Who produced a notification.
- *
- * Platform limits that shape this contract: OS push (FCM/APNs data payloads)
- * and the browser Notification API carry text plus an app-level icon, and a
- * per-notification image is unsupported on Android Chrome and most push
- * payloads. An agent avatar therefore never travels reliably as an image, so
- * identity is carried in the text and `avatar` stays an in-app enrichment.
- */
 export interface NotificationAgentIdentity {
   id?: string | null;
   name?: string | null;
@@ -101,7 +88,24 @@ export interface ChatNotificationState {
   read: boolean;
 }
 
+export interface UserNotification extends NotificationContext {
+  id: string;
+  title: string;
+  body: string;
+  synchronized: true;
+  replaceId?: never;
+  sessionId?: never;
+  level?: "info" | "success" | "warning" | "error";
+  includeToast?: boolean;
+}
+
+export interface NotificationReceipt {
+  id: string;
+  sessionId?: string | null;
+}
+
 export interface NotificationActivation {
+  receipt?: NotificationReceipt;
   id: string;
   link: string;
   scope?: string;
@@ -179,37 +183,37 @@ export const NOTIFICATION_PLATFORM_MATRIX: readonly NotificationPlatformCapabili
     text: true,
     appIcon: "not-sent",
     agentIcon: true,
-    note: "DOM surface owned by this app, so it renders the same AgentAvatar SVG the rest of the UI uses. This is the only surface verified to draw a per-agent icon.",
+    note: "DOM surface renders the same AgentAvatar SVG used by the profile.",
     fallback: "This surface is the fallback; it needs no further degradation.",
   },
   {
     id: "browser-notification-api",
     label: "Browser Notification API (desktop Chromium, macOS Safari)",
-    transport: "new Notification(title, options) with icon: /apple-touch-icon.png (apps/web/src/lib/system-notifications.ts)",
+    transport: "Web Notification API with a bundled profile icon",
     text: true,
     appIcon: "sent",
-    agentIcon: false,
-    note: "The repo passes one fixed app icon (NOTIFICATION_ICON = '/apple-touch-icon.png'), the same for every notification, and the payload it builds carries no per-agent image URL at all. Whether a given browser/OS actually paints that option is not verified here.",
+    agentIcon: true,
+    note: "Jait supplies the profile artwork in the icon option. Display depends on the browser and operating system.",
     fallback: IDENTITY_TOAST_FALLBACK,
   },
   {
     id: "desktop-shell-linux",
     label: "Desktop app shell, Linux",
-    transport: "notify-send <title> <body> (apps/desktop/src-tauri/src/shell.rs)",
+    transport: "Tauri notification plugin with a local icon path",
     text: true,
     appIcon: "not-sent",
-    agentIcon: false,
-    note: "The command is spawned with exactly two arguments, so no -i/--icon argument ever reaches the notification daemon.",
+    agentIcon: true,
+    note: "The notification builder supplies a cached profile image to the desktop notification daemon.",
     fallback: IDENTITY_TOAST_FALLBACK,
   },
   {
     id: "desktop-shell-macos",
     label: "Desktop app shell, macOS",
-    transport: "osascript -e 'display notification \"<body>\" with title \"<title>\"' (apps/desktop/src-tauri/src/shell.rs)",
+    transport: "Tauri notification plugin",
     text: true,
     appIcon: "not-sent",
     agentIcon: false,
-    note: "The AppleScript expression passed here carries title and body only; this call shape has no image parameter.",
+    note: "The macOS notification backend displays the application icon.",
     fallback: IDENTITY_TOAST_FALLBACK,
   },
   {
@@ -218,18 +222,18 @@ export const NOTIFICATION_PLATFORM_MATRIX: readonly NotificationPlatformCapabili
     transport: "ToastGeneric XML built in apps/desktop/src-tauri/src/notification.rs",
     text: true,
     appIcon: "not-sent",
-    agentIcon: false,
-    note: "The toast binding is exactly two <text> elements plus one protocol <action>; no <image> element is emitted, so the shell cannot show a per-agent picture.",
+    agentIcon: true,
+    note: "ToastGeneric uses a bounded, cached profile image as its appLogoOverride.",
     fallback: IDENTITY_TOAST_FALLBACK,
   },
   {
     id: "android-agent-overlay",
     label: "Android AgentOverlay bridge",
-    transport: "Capacitor AgentOverlay.notify({ id, title, body })",
+    transport: "Capacitor AgentOverlay.notify with an agentAvatar key",
     text: true,
     appIcon: "not-sent",
-    agentIcon: false,
-    note: "The bridge signature accepts id/title/body only; an image would need a new native method before this row could change.",
+    agentIcon: true,
+    note: "The bridge sends the profile artwork key and Android resolves it against bundled images.",
     fallback: IDENTITY_TOAST_FALLBACK,
   },
   {
@@ -248,8 +252,8 @@ export const NOTIFICATION_PLATFORM_MATRIX: readonly NotificationPlatformCapabili
     transport: "FCM data payload typed Record<string, string> (packages/gateway/src/services/mobile-push.ts)",
     text: true,
     appIcon: "not-sent",
-    agentIcon: false,
-    note: "A string map can carry agentId/agentName/agentRole/agentAvatar as text but no image, so the device shows the app icon. Those fields are what the in-app surfaces then read.",
+    agentIcon: true,
+    note: "FCM sends the profile artwork key. Android uses the matching bundled image as the large icon.",
     fallback: IDENTITY_TOAST_FALLBACK,
   },
 ] as const;

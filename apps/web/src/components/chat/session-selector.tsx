@@ -1,5 +1,5 @@
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { CircleQuestionMark, ShieldQuestion, Folder, FolderOpen, FolderInput, FolderX, Monitor, Plus, Smartphone, Globe, Archive, WifiOff, Loader2, GitBranch, Search, MoreVertical, ChevronRight, ChevronDown, ChevronsDownUp, ChevronsUpDown, FolderPlus, Settings2, CornerUpLeft, Code, GripVertical, ListFilter, CircleDot, Play, BellRing } from 'lucide-react'
 import { buildProjectTree, flattenProjectTree, readChatLoop, resolveProjectColor, validateProjectMove } from '@jait/shared'
 import { ProjectColorDot } from '@/components/project/project-color-picker'
@@ -112,6 +112,15 @@ interface SessionSelectorProps {
 const SIDEBAR_ORDER_KEY = 'jait.sidebar.manualOrder.v1'
 type SidebarOrder = Record<string, string[]>
 
+const PROJECT_CHAT_STATUSES = [
+  ['waiting', 'Waiting', 'text-amber-500 bg-amber-500/15', 'border-solid', 'motion-safe:animate-pulse'],
+  ['running', 'Running', 'text-primary', 'border-r-transparent', 'motion-safe:animate-spin'],
+  ['unread', 'Unread', 'text-foreground bg-foreground/10', 'border-solid', ''],
+  ['error', 'Error', 'text-destructive', 'border-dashed', ''],
+] as const
+
+type ProjectChatStatus = (typeof PROJECT_CHAT_STATUSES)[number][0]
+
 export function orderSidebarItems<T extends { id: string }>(items: T[], order?: string[]): T[] {
   if (!order?.length) return items
   const ranks = new Map(order.map((id, index) => [id, index]))
@@ -173,7 +182,8 @@ function readSidebarOrder(): SidebarOrder {
   } catch { return {} }
 }
 
-const PROJECT_SESSIONS_PAGE_SIZE = 20
+/** An open project lists its 10 newest chats; each "Show older" adds 10 more. */
+const PROJECT_SESSIONS_PAGE_SIZE = 10
 /** Chats shown before "Show older" — long enough to scroll, short enough to scan. */
 const PERSONAL_SESSIONS_LIMIT = 20
 const SIDEBAR_HEADER_HEIGHT = 'h-[35px]'
@@ -313,14 +323,11 @@ export function SessionSelector({
     [sessionWaits],
   )
   const [expandedProjectId, setExpandedProjectId] = useState<string | null>(activeProjectId)
-  // Open the active project's chats whenever the selection lands on another
-  // project — including the selection restored after a reload, which arrives
-  // after the first render. Switching to a personal chat leaves it as is.
-  const [followedProjectId, setFollowedProjectId] = useState<string | null>(activeProjectId)
-  if (activeProjectId !== followedProjectId) {
-    setFollowedProjectId(activeProjectId)
-    if (activeProjectId) setExpandedProjectId(activeProjectId)
-  }
+  const [projectChatFilter, setProjectChatFilter] = useState<{ projectId: string; status: ProjectChatStatus } | null>(null)
+  const followedProjectId = useRef(activeProjectId)
+  const projectListRef = useRef<HTMLDivElement>(null)
+  const projectChatsRef = useRef<HTMLDivElement>(null)
+  const projectReveal = useRef<{ projectId: string; top: number; sessionId?: string | null } | null>(null)
   const projectChatsId = useId()
   const showProjects = view !== 'chats'
   const showPersonalChats = view !== 'projects'
@@ -330,6 +337,13 @@ export function SessionSelector({
   const [searchQuery, setSearchQuery] = useUrlSearchState('chat', view === 'projects' ? 'projectsQ' : 'q')
   const [statusFilter, setStatusFilter] = useState<'all' | 'unread' | 'running' | 'attention'>('all')
   const revealUnreadProjects = statusFilter === 'unread'
+  const getProjectChatStatus = (session: ProjectSession): ProjectChatStatus | null => {
+    const loopStatus = readChatLoop(session.metadata)?.status
+    if (approvalSessionIds?.has(session.id) || questionSessionIds?.has(session.id) || loopStatus === 'waiting') return 'waiting'
+    if (streamingSessionIds?.has(session.id) || loopStatus === 'running') return 'running'
+    if (parseSessionChatError(session.metadata) || loopStatus === 'error') return 'error'
+    return isSessionUnread(session) ? 'unread' : null
+  }
   const isRunning = useCallback((session: ProjectSession) => {
     const loopStatus = readChatLoop(session.metadata)?.status
     return !approvalSessionIds?.has(session.id) && !questionSessionIds?.has(session.id)
@@ -838,22 +852,72 @@ export function SessionSelector({
 
   const projectSessionOrderKey = `sessions:${expandedProject?.id}`
   const projectSessionOrder = normalizedSearchQuery ? undefined : manualOrder[projectSessionOrderKey]
-  const expandedProjectSessions = (searchMatchesProject ? fullExpandedProject : undefined)?.sessions ?? expandedProject?.sessions ?? []
+  const activeProjectChatStatus = projectChatFilter?.projectId === expandedProject?.id ? projectChatFilter?.status : undefined
+  const showProjectChatBranchesExpanded = showChatBranchesExpanded || !!activeProjectChatStatus
+  const expandedProjectSessions = (searchMatchesProject || activeProjectChatStatus ? fullExpandedProject : undefined)?.sessions ?? expandedProject?.sessions ?? []
   const projectSessionsByCreation = [...expandedProjectSessions].sort(newestChatFirst)
   const orderedProjectSessions = orderSidebarItems(projectSessionsByCreation, projectSessionOrder)
   const orderedProjectSessionIds = orderedProjectSessions.filter((session) => chatPriorityTime(session) === null).map((session) => session.id)
   if (expandedProject) sessionOrderIdsRef.current.set(projectSessionOrderKey, orderedProjectSessionIds)
-  const filteredProjectSessions = orderedProjectSessions.filter((session) => matchesStatus(session) && (
-    !normalizedSearchQuery || searchMatchesProject || !!onSearch || [session.name, session.projectPath].some((term) => term?.toLowerCase().includes(normalizedSearchQuery))
-  ))
+  const filteredProjectSessions = orderedProjectSessions.filter((session) => {
+    if (activeProjectChatStatus) return getProjectChatStatus(session) === activeProjectChatStatus
+    return matchesStatus(session) && (
+      !normalizedSearchQuery || searchMatchesProject || !!onSearch || [session.name, session.projectPath].some((term) => term?.toLowerCase().includes(normalizedSearchQuery))
+    )
+  })
   const projectSessionLimit = (expandedProject && visibleSessionsByProject[expandedProject.id]) ?? PROJECT_SESSIONS_PAGE_SIZE
   const { rows: recentProjectSessions, hasOlder: hasOlderProjectSessions } = sessionSidebarBranches(
     filteredProjectSessions,
     normalizedSearchQuery ? undefined : projectSessionLimit,
     projectSessionOrder,
-    showChatBranchesExpanded ? undefined : collapsedChats,
+    showProjectChatBranchesExpanded ? undefined : collapsedChats,
     chatPriorityTime,
   )
+  const getProjectRow = useCallback((projectId: string) => (
+    projectListRef.current?.querySelector(`[data-dnd-key="${CSS.escape(`project:${projectId}`)}"]`)
+  ), [])
+
+  const prepareProjectReveal = useCallback((projectId: string, sessionId?: string | null) => {
+    const list = projectListRef.current
+    const row = getProjectRow(projectId)?.getBoundingClientRect()
+    const top = list && row ? row.top - list.getBoundingClientRect().top : 0
+    const rowInView = list && row && top >= 0 && top + row.height <= list.clientHeight
+    projectReveal.current = { projectId, top: rowInView ? top : 0, sessionId }
+  }, [getProjectRow])
+
+  useLayoutEffect(() => {
+    // Capture the incoming row while the outgoing project's chats still occupy space.
+    if (activeProjectId !== followedProjectId.current) {
+      followedProjectId.current = activeProjectId
+      if (activeProjectId) {
+        prepareProjectReveal(activeProjectId, activeSessionId)
+        setProjectChatFilter((current) => current?.projectId === activeProjectId ? current : null)
+        if (activeProjectId !== expandedProjectId) {
+          setExpandedProjectId(activeProjectId)
+          return
+        }
+      } else {
+        projectReveal.current = null
+      }
+    }
+
+    const reveal = projectReveal.current
+    const list = projectListRef.current
+    const chats = projectChatsRef.current
+    if (!reveal || reveal.projectId !== expandedProject?.id || !list || !chats) return
+    const row = getProjectRow(reveal.projectId)?.getBoundingClientRect()
+    if (!row || list.clientHeight === 0) return
+    projectReveal.current = null
+
+    const selected = reveal.sessionId && chats.querySelector(`[data-dnd-key="${CSS.escape(`session:${reveal.sessionId}`)}"]`)
+    const firstChat = chats.querySelector('[data-dnd-key^="session:"]')
+    const target = selected || firstChat || chats
+    // Keep the header in place when possible and make room for the selected or first chat.
+    const requiredHeight = target.getBoundingClientRect().bottom - row.top
+    const top = Math.min(reveal.top, list.clientHeight - requiredHeight)
+    list.scrollTop += row.top - list.getBoundingClientRect().top - top
+  }, [activeProjectId, activeSessionId, expandedProject?.id, expandedProjectId, getProjectRow, loading, prepareProjectReveal])
+
   function showOlderProjectSessions() {
     if (!expandedProject || !hasOlderProjectSessions) return
     const projectId = expandedProject.id
@@ -882,7 +946,10 @@ export function SessionSelector({
         <input
           type="search"
           value={searchQuery}
-          onChange={(event) => setSearchQuery(event.target.value)}
+          onChange={(event) => {
+            setProjectChatFilter(null)
+            setSearchQuery(event.target.value)
+          }}
           placeholder="Search"
           aria-label={searchLabel}
           className="h-full min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-xs leading-normal outline-none placeholder:text-muted-foreground"
@@ -896,7 +963,7 @@ export function SessionSelector({
           ] as const).map(([value, label, Icon]) => (
             <Tooltip key={value}>
               <TooltipTrigger asChild>
-                <button type="button" aria-label={label} aria-pressed={statusFilter === value} onClick={() => setStatusFilter(value)} className={`grid shrink-0 place-items-center rounded-md ${isMobile ? 'size-10' : 'size-7'} ${statusFilter === value ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-muted'}`}>
+                <button type="button" aria-label={label} aria-pressed={statusFilter === value} onClick={() => { setProjectChatFilter(null); setStatusFilter(value) }} className={`grid shrink-0 place-items-center rounded-md ${isMobile ? 'size-10' : 'size-7'} ${statusFilter === value ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-muted'}`}>
                   <Icon className="h-3.5 w-3.5" />
                 </button>
               </TooltipTrigger>
@@ -985,7 +1052,7 @@ export function SessionSelector({
                   className="flex min-h-0 flex-col"
                   style={showPersonalChats ? { flex: `0 1 ${splitRatio * 100}%` } : { flex: '1 1 auto' }}
                 >
-                  <ScrollArea className="min-h-0 flex-1">
+                  <ScrollArea ref={projectListRef} className="min-h-0 flex-1">
                     <div className="space-y-0.5 px-1.5 pb-1.5">
                   {!normalizedSearchQuery && projects.length === 0 && (!showPersonalChats || personalSessions.length === 0) && (
                     <p className="text-xs text-muted-foreground text-center py-4">
@@ -1036,21 +1103,26 @@ export function SessionSelector({
                     return getProjectReorderPosition(source, project, isFolder, event.currentTarget.getBoundingClientRect(), event.clientY)
                   }
                   touchTargetsRef.current.set(`project:${project.id}`, { kind: 'project', id: project.id, parentId: project.parentId ?? null, isFolder })
-                  const toggleProjectChats = () => {
-                    setExpandedProjectId(isExpanded ? null : project.id)
+                  const openProjectChats = () => {
+                    if (!isExpanded) prepareProjectReveal(project.id)
+                    setExpandedProjectId(project.id)
                     if (!isExpanded && !projects.some((item) => item.id === project.id)) void onLoadProject?.(project.id)
                   }
+                  const toggleProjectChats = () => {
+                    setProjectChatFilter(null)
+                    if (isExpanded) {
+                      projectReveal.current = null
+                      setExpandedProjectId(null)
+                    } else openProjectChats()
+                  }
                   const fullProject = normalizedSearchQuery && onSearch ? projects.find((item) => item.id === project.id) : project
+                  const selectedStatus = isExpanded ? activeProjectChatStatus : undefined
                   const counts = { waiting: 0, running: 0, error: 0, unread: 0 }
                   for (const session of fullProject?.sessions ?? project.sessions) {
-                    const loopStatus = readChatLoop(session.metadata)?.status
-                    // A chat blocked on an approval, a question or a loop answer
-                    // needs the user, so it counts there and nowhere else.
-                    if (approvalSessionIds?.has(session.id) || questionSessionIds?.has(session.id) || loopStatus === 'waiting') counts.waiting++
-                    else if (streamingSessionIds?.has(session.id) || loopStatus === 'running') counts.running++
-                    else if (parseSessionChatError(session.metadata) || loopStatus === 'error') counts.error++
-                    else if (isSessionUnread(session)) counts.unread++
+                    const status = getProjectChatStatus(session)
+                    if (status) counts[status]++
                   }
+                  const visibleStatuses = PROJECT_CHAT_STATUSES.filter(([status]) => counts[status] > 0 || status === selectedStatus)
                   return (
                     <div key={project.id} style={{ marginLeft: depth * FOLDER_INDENT_PX }}>
                     <div
@@ -1249,25 +1321,38 @@ export function SessionSelector({
                         )}
                       </button>
                       <div className="flex shrink-0 items-center gap-0.5">
-                        <div className="flex items-center gap-1 tabular-nums" role="group" aria-label="Chat counts">
-                          {([
-                            ['Waiting', counts.waiting, 'text-amber-500 bg-amber-500/15', 'border-solid', 'motion-safe:animate-pulse'],
-                            ['Running', counts.running, 'text-primary', 'border-r-transparent', 'motion-safe:animate-spin'],
-                            ['Unread', counts.unread, 'text-foreground bg-foreground/10', 'border-solid', ''],
-                            ['Error', counts.error, 'text-destructive', 'border-dashed', ''],
-                          ] as const).map(([label, count, color, ring, animation]) => (
-                            <TooltipHint key={label} content={`${label} chats: ${count}`}>
-                              <span
-                                role="img"
-                                aria-label={`${label} chats: ${count}`}
-                                className={`relative grid shrink-0 place-items-center rounded-full text-[0.5625rem] font-semibold leading-none ${count > 99 ? 'size-6' : 'size-5'} ${count ? color : 'text-muted-foreground'}`}
-                              >
-                                <span aria-hidden="true" className={`pointer-events-none absolute inset-0 rounded-full border-[1.5px] border-current ${ring} ${count ? animation : 'opacity-55'}`} />
-                                <CenteredBadgeText text={count} aria-hidden />
-                              </span>
-                            </TooltipHint>
-                          ))}
-                        </div>
+                        {visibleStatuses.length > 0 && (
+                          <div className="flex items-center" role="group" aria-label="Chat counts">
+                            {visibleStatuses.map(([status, label, color, ring, animation]) => {
+                              const count = counts[status]
+                              const isSelected = selectedStatus === status
+                              return (
+                                <TooltipHint key={status} content={`${label} chats: ${count}`}>
+                                  <button
+                                    type="button"
+                                    aria-label={`${label} chats: ${count}`}
+                                    aria-pressed={isSelected}
+                                    aria-controls={isExpanded ? projectChatsId : undefined}
+                                    className={`grid !min-w-0 shrink-0 place-items-center rounded-md focus-visible:outline focus-visible:outline-1 focus-visible:outline-primary ${isMobile ? 'h-10 w-7' : 'h-6 w-6'} ${isSelected ? 'bg-accent ring-1 ring-inset ring-primary' : 'hover:bg-accent'}`}
+                                    onClick={(event) => {
+                                      event.stopPropagation()
+                                      if (consumedByProjectMenu()) return
+                                      setProjectChatFilter(isSelected ? null : { projectId: project.id, status })
+                                      openProjectChats()
+                                    }}
+                                  >
+                                    <span aria-hidden="true" className={`pointer-events-none relative grid place-items-center overflow-hidden rounded-full text-[0.5625rem] font-semibold leading-none ${count > 99 ? 'size-6' : 'size-5'} ${color}`}>
+                                      <span className={`absolute inset-0 rounded-full border-[1.5px] border-current ${ring} ${animation}`} />
+                                      <span key={count} className="grid place-items-center motion-safe:animate-[jait-chat-count-enter_var(--motion-overlay)_var(--motion-ease-out)]">
+                                        <CenteredBadgeText text={count} />
+                                      </span>
+                                    </span>
+                                  </button>
+                                </TooltipHint>
+                              )
+                            })}
+                          </div>
+                        )}
                         {onNewChatInProject && (
                           <TooltipHint content="New chat">
                             <Button variant="ghost" size="icon" aria-label={`New chat in ${project.title || (isFolder ? 'folder' : 'project')}`}
@@ -1454,10 +1539,10 @@ export function SessionSelector({
                       </div>
                     </div>
                     {isExpanded && (
-                      <div id={projectChatsId} role="region" aria-label={`Chats in ${projectTitle}`} className="ms-3 space-y-0.5 py-1">
+                      <div ref={projectChatsRef} id={projectChatsId} role="region" aria-label={`Chats in ${projectTitle}`} className="ms-3 space-y-0.5 py-1">
                         {recentProjectSessions.length === 0 && (
                           <p className="px-2 py-4 text-center text-xs text-muted-foreground">
-                            {normalizedSearchQuery || statusFilter !== 'all' ? 'No matching chats.' : 'No chats yet.'}
+                            {showProjectChatBranchesExpanded ? 'No matching chats.' : 'No chats yet.'}
                           </p>
                         )}
                         {recentProjectSessions.map(({ session, depth, hasChildren }) => {
@@ -1472,7 +1557,7 @@ export function SessionSelector({
                               session={session}
                               branchDepth={depth}
                               branchCollapsed={collapsedChats.has(session.id)}
-                              onToggleBranch={hasChildren && !showChatBranchesExpanded ? () => toggleChatBranch(session.id) : undefined}
+                              onToggleBranch={hasChildren && !showProjectChatBranchesExpanded ? () => toggleChatBranch(session.id) : undefined}
                               isActive={isActiveSession}
                               isStreaming={isStreaming}
                               isWaitingForApproval={approvalSessionIds?.has(session.id)}

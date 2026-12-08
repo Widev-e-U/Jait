@@ -72,16 +72,17 @@ test('floating desktop recorder keeps the main app usable and saves live edits',
     }
     if (pathname.endsWith('/test')) return route.fulfill({ json: ['Parakeet', 'Nemotron', 'Obsidian'].map(service => ({ service, ok: true })) })
     if (pathname.endsWith('/preview')) {
-      const { audio, mimeType } = route.request().postDataJSON()
+      const { audio, mimeType, identifySpeaker } = route.request().postDataJSON()
       expect(mimeType).toBe('audio/wav')
       const wav = Buffer.from(audio, 'base64')
       expect(wav.subarray(0, 4).toString()).toBe('RIFF')
       if (receivedFullClip) return route.fulfill({ json: [] })
       const seconds = wav.readUInt32LE(40) / (2 * 16000)
       if (seconds < 8) return route.fulfill({ json: [{ start: 0, text: seconds < 2 ? 'Let’s ship' : 'Let’s ship the dashboard' }] })
+      expect(identifySpeaker).toBe(true)
       receivedFullClip = true
       return route.fulfill({ json: [
-        { start: 0, text: 'Let’s ship the dashboard on Friday. I’ll update the release notes.' },
+        { start: 0, speaker: 'Jakob', text: 'Let’s ship the dashboard on Friday. I’ll update the release notes.' },
         { start: 5, text: 'Can you also include the mobile screenshots?' },
       ] })
     }
@@ -144,7 +145,7 @@ test('floating desktop recorder keeps the main app usable and saves live edits',
   const firstLine = dialog.getByRole('textbox', { name: 'Transcript at 00:00:00', exact: true })
   await expect(firstLine).toHaveValue(/ship the dashboard/, { timeout: 16_000 })
   await expect(draft).toHaveCount(0)
-  await dialog.getByLabel('Speaker at 00:00:00').fill('Jakob')
+  await expect(dialog.getByLabel('Speaker at 00:00:00')).toHaveValue('Jakob')
   await firstLine.fill('Let’s ship the dashboard on Thursday. I’ll update the release notes.')
   await firstLine.evaluate((field: HTMLTextAreaElement) => {
     const splitAt = field.value.indexOf('I’ll')
@@ -242,10 +243,16 @@ test('Android foreground recorder shows speech and preserves edits on a narrow s
 test('a long transcript scrolls inside the floating recorder', async ({ page }) => {
   await page.setViewportSize({ width: 620, height: 480 })
   await page.addInitScript(() => {
-    window.jaitMeetingWindow = { send: async () => {}, startDrag: async () => {} }
+    window.jaitMeetingWindow = {
+      send: async message => {
+        if ((message as { type: string }).type === 'ready') document.body.dataset.meetingWindowReady = 'true'
+      },
+      startDrag: async () => {},
+    }
   })
   await page.goto('/src/e2e-fixtures/index.html')
   await page.evaluate(() => import('/src/e2e-fixtures/meeting-recording.tsx'))
+  await expect(page.locator('body')).toHaveAttribute('data-meeting-window-ready', 'true')
   const rows = [
     ['Maya', 'The team has finished the dashboard accessibility pass.'],
     ['Jakob', 'Let’s include the mobile screenshots in the release notes.'],
@@ -260,7 +267,8 @@ test('a long transcript scrolls inside the floating recorder', async ({ page }) 
     window.dispatchEvent(new CustomEvent('jait:meeting-window', { detail: {
       type: 'state', dark: false, state: {
         configured: true, phase: 'recording', seconds: 332,
-        transcript: { lines, queued: 0, hasGap: false }, job: null, pending: false, error: '', saving: false, review: '',
+        transcript: { lines, queued: 0, hasGap: false }, suggestedSpeakerLabels: [],
+        job: null, pending: false, error: '', saving: false, review: '',
       },
     } }))
   }, lines)
@@ -281,4 +289,161 @@ test('a long transcript scrolls inside the floating recorder', async ({ page }) 
   await publish(rows)
   await expect(region.getByRole('textbox', { name: 'Transcript at 00:05:15', exact: true })).toHaveCount(1)
   expect((await position()).top).toBe(0)
+})
+
+test('keeps summary model configuration in meeting settings', async ({ page }) => {
+  const ultra = 'nvidia/nemotron-3-ultra'
+  await page.route('**/api/meeting-recordings/**', async route => {
+    const request = route.request()
+    if (request.url().endsWith('/summary-models')) return route.fulfill({ json: [ultra] })
+    if (request.url().endsWith('/settings')) {
+      if (request.method() === 'PUT') {
+        expect(request.postDataJSON()).toMatchObject({ nemotronModel: ultra })
+        expect(request.postDataJSON()).not.toHaveProperty('dictationVoiceLabel')
+        return route.fulfill({ json: { ...setup, nemotronModel: ultra, dictationVoiceLabel: 'Jakob' } })
+      }
+      return route.fulfill({ json: { ...setup, dictationVoiceLabel: 'Jakob' } })
+    }
+    return route.fulfill({ json: null })
+  })
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => import('/src/e2e-fixtures/meeting-recording.tsx'))
+  await page.getByRole('button', { name: 'Load models' }).click()
+  await expect(page.getByRole('region', { name: 'Voice profile', exact: true })).toHaveCount(0)
+  const model = page.getByRole('combobox', { name: 'Nemotron model', exact: true })
+  await expect(model).toHaveAttribute('list', 'meeting-summary-models')
+  await expect(page.locator('#meeting-summary-models option')).toHaveAttribute('value', ultra)
+  await model.fill(ultra)
+  await page.getByRole('button', { name: 'Save meeting settings' }).click()
+  await expect(page.getByText('Meeting settings saved.')).toBeVisible()
+})
+
+test('manages the voice profile in Memory biometric data', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 900 })
+  let settings = { ...setup, dictationVoiceLabel: '', voiceProfileSamples: 0 }
+  await page.addInitScript(() => localStorage.setItem('jait-auth-token', 'fixture-token'))
+  await page.route('**/api/auth/me', route => route.fulfill({ json: { id: 'meeting-fixture', username: 'Jakob' } }))
+  await page.route('**/api/auth/settings', route => route.fulfill({ json: {} }))
+  await page.route('**/api/reminders?**', route => route.fulfill({ json: { reminders: [], projects: [], threads: [] } }))
+  await page.route('**/api/secrets', route => route.fulfill({ json: { secrets: [] } }))
+  await page.route('**/api/meeting-recordings/**', async route => {
+    const request = route.request()
+    if (request.url().endsWith('/speaker-profiles')) return route.fulfill({ json: [] })
+    if (request.url().endsWith('/settings')) {
+      if (request.method() === 'PATCH') {
+        const { dictationVoiceLabel } = request.postDataJSON()
+        expect(request.postDataJSON()).toEqual({ dictationVoiceLabel })
+        settings.dictationVoiceLabel = dictationVoiceLabel
+      }
+      return route.fulfill({ json: settings })
+    }
+    return route.fulfill({ json: null })
+  })
+  async function openBiometricData() {
+    await page.goto('/src/e2e-fixtures/index.html?memory')
+    await page.evaluate(() => import('/src/e2e-fixtures/meeting-recording.tsx'))
+    await page.getByRole('tab', { name: 'Biometric data' }).click()
+  }
+  await openBiometricData()
+  const profile = page.getByRole('region', { name: 'Voice profile', exact: true })
+  const name = profile.getByRole('textbox', { name: 'Your speaker name' })
+  const save = profile.getByRole('button', { name: 'Save voice profile' })
+  await expect(profile.getByText('Off', { exact: true })).toBeVisible()
+  await expect(save).toBeDisabled()
+  await name.fill('Jakob')
+  await name.press('Enter')
+  await expect(profile.getByText(/0 of 3 dictations accepted/)).toBeVisible()
+  settings.voiceProfileSamples = 3
+  await profile.getByRole('button', { name: 'Refresh progress' }).click()
+  await expect(profile.getByText(/Ready · 3 accepted dictations/)).toBeVisible()
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/memory-voice-profile.png'), animations: 'disabled' })
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 })
+    await openBiometricData()
+    await expect(profile.getByRole('button', { name: 'Remove voice profile' })).toBeInViewport()
+    expect(await profile.evaluate(element => element.scrollWidth)).toBeLessThanOrEqual((await profile.boundingBox())!.width)
+  }
+  await profile.getByRole('button', { name: 'Remove voice profile' }).click()
+  await expect(profile.getByText('Off', { exact: true })).toBeVisible()
+  await expect(name).toHaveValue('')
+})
+
+test('asks for a meeting speaker name when returning to Jait', async ({ page }) => {
+  const id = 'a28ea1ce-f7a1-4efb-acae-c296974a285d'
+  let enabled = false
+  let profiles: { id: string; name: string | null; recordedAt: string; start: number }[] = []
+  await page.addInitScript(() => localStorage.setItem('jait-auth-token', 'fixture-token'))
+  await page.route('**/api/auth/me', route => route.fulfill({ json: { id: 'meeting-fixture', username: 'Jakob' } }))
+  await page.route('**/api/auth/settings', route => route.fulfill({ json: {} }))
+  await page.route('**/api/reminders?**', route => route.fulfill({ json: { reminders: [], projects: [], threads: [] } }))
+  await page.route('**/api/meeting-recordings/**', route => {
+    const request = route.request()
+    const routePath = new URL(request.url()).pathname
+    if (routePath.endsWith('/collection')) enabled = request.postDataJSON().enabled
+    if (routePath.endsWith('/settings') || routePath.endsWith('/collection')) {
+      return route.fulfill({ json: { ...setup, learnMeetingVoices: enabled, dictationVoiceLabel: 'Jakob', voiceProfileSamples: 4 } })
+    }
+    if (routePath.endsWith('/speaker-profiles')) return route.fulfill({ json: profiles })
+    if (routePath.endsWith('/sample')) {
+      const wav = Buffer.alloc(128_044)
+      wav.write('RIFF', 0)
+      wav.writeUInt32LE(wav.length - 8, 4)
+      wav.write('WAVEfmt ', 8)
+      wav.writeUInt32LE(16, 16)
+      wav.writeUInt16LE(1, 20)
+      wav.writeUInt16LE(1, 22)
+      wav.writeUInt32LE(16_000, 24)
+      wav.writeUInt32LE(32_000, 28)
+      wav.writeUInt16LE(2, 32)
+      wav.writeUInt16LE(16, 34)
+      wav.write('data', 36)
+      wav.writeUInt32LE(wav.length - 44, 40)
+      return route.fulfill({ contentType: 'audio/wav', body: wav })
+    }
+    if (routePath.endsWith(id)) {
+      if (request.method() === 'DELETE') profiles = []
+      if (request.method() === 'PATCH') profiles[0]!.name = request.postDataJSON().name
+      return route.fulfill({ json: { ok: true } })
+    }
+    return route.fulfill({ json: null })
+  })
+
+  async function openFixture(memory = false) {
+    await page.goto(`/src/e2e-fixtures/index.html${memory ? '?memory' : ''}`)
+    await page.evaluate(() => import('/src/e2e-fixtures/meeting-recording.tsx'))
+    if (memory) await page.getByRole('tab', { name: 'Biometric data' }).click()
+  }
+
+  await page.setViewportSize({ width: 1180, height: 900 })
+  await openFixture(true)
+  await page.getByRole('button', { name: 'Turn on collection' }).click()
+  await expect(page.getByRole('button', { name: 'Turn off collection' })).toBeVisible()
+  profiles = [{ id, name: null, recordedAt: '2026-12-08T10:00:00.000Z', start: 153 }]
+  await openFixture()
+  const dialog = page.getByRole('dialog', { name: 'Who is speaking?' })
+  await dialog.getByRole('button', { name: 'Load audio excerpt' }).click()
+  const audio = dialog.locator('audio')
+  await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.duration)).toBe(4)
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-voice-name-prompt.png'), animations: 'disabled' })
+  await dialog.getByRole('button', { name: 'Later', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(dialog).toHaveCount(0)
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 780 })
+    await openFixture()
+    await expect(dialog).toBeVisible()
+    expect(await dialog.evaluate(element => element.scrollWidth)).toBeLessThanOrEqual((await dialog.boundingBox())!.width)
+    await expect(dialog.getByRole('button', { name: 'Later', exact: true })).toBeInViewport()
+  }
+  await dialog.getByRole('textbox', { name: 'Speaker name' }).fill('Maya')
+  await dialog.getByRole('button', { name: 'Save name' }).click()
+  await expect(dialog).toHaveCount(0)
+  await page.setViewportSize({ width: 1180, height: 900 })
+  await openFixture(true)
+  const region = page.getByRole('region', { name: 'Meeting voice profiles' })
+  await expect(region.getByRole('textbox', { name: 'Speaker name' })).toHaveValue('Maya')
+  await region.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/memory-meeting-voice-profiles.png'), animations: 'disabled' })
+  await region.getByRole('button', { name: 'Delete profile' }).click()
+  await expect(region.getByRole('textbox', { name: 'Speaker name' })).toHaveCount(0)
 })

@@ -207,7 +207,8 @@ public class AgentOverlayPlugin extends Plugin {
         ChatNotifications.show(getContext(), id, title, call.getString("body", ""), replaceId,
             link, call.getString("scope", NotificationNavigation.scope(getContext())),
             call.getString("sessionId", ""), "completion".equals(call.getString("kind", "")),
-            call.getString("markReadLink", null), groupSender, call.getString("groupSenderId"), call.getLong("timestamp", 0L));
+            call.getString("markReadLink", null), groupSender, call.getString("groupSenderId"), call.getLong("timestamp", 0L),
+            call.getObject("receipt") != null, call.getString("agentAvatar"));
         boolean messenger = MessengerNotification.isMessage(cardId, link);
         if (!messenger && link.startsWith("/messenger?")) {
             ChatNotifications.attachAvatar(getContext(), cardId, id, NotificationAvatar.fallback(title));

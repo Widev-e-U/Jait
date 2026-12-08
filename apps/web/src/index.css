@@ -723,7 +723,7 @@ html.is-dragging-row-resize {
 
 /* Keep the message rail in the gutter of the centered 896px transcript column. */
 .chat-conversation-viewport {
-  --chat-message-rail-width: 42px;
+  --chat-message-rail-width: 58px;
   container-type: inline-size;
 }
 .chat-message-rail { display: none; }
@@ -773,19 +773,19 @@ html.is-dragging-row-resize {
 .chat-message-rail-tick:hover + button + button > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:has(+ button + button:focus-visible) > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:focus-visible + button + button > span {
-  width: 27px;
+  width: 31px;
   background: hsl(var(--chat-rail-marker) / 0.9);
 }
 .chat-message-rail-tick:has(+ button:hover) > span,
 .chat-message-rail-tick:hover + button > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:has(+ button:focus-visible) > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:focus-visible + button > span {
-  width: 30px;
+  width: 40px;
   background: hsl(var(--chat-rail-marker) / 0.95);
 }
 .chat-message-rail-tick:hover > span,
 .chat-message-rail-scroll:not(:has(> button:hover)) > button:focus-visible > span {
-  width: 34px;
+  width: 50px;
   background: hsl(var(--chat-rail-marker));
 }
 .chat-message-rail-tick:focus-visible {
@@ -838,6 +838,11 @@ html.is-dragging-row-resize {
 .theme-switching *::before,
 .theme-switching *::after {
   transition: none !important;
+}
+
+@keyframes jait-chat-count-enter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes jait-overlay-enter {

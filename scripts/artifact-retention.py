@@ -174,6 +174,27 @@ def eligible(path, cutoff, active):
     return True, 'expired generated output'
 
 
+def reap_candidate(path, cutoff, active, apply):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(f'keep (managed build active): {path}')
+            return False
+        ok, reason = eligible(path, cutoff, active)
+        if not ok:
+            if reason != 'recent content':
+                print(f'keep ({reason}): {path}')
+            return False
+        print(f'{"remove" if apply else "would remove"}: {path}')
+        if apply:
+            shutil.rmtree(path)
+        return True
+    finally:
+        os.close(fd)
+
+
 def cleanup(root, days, apply=False):
     root = root.resolve(strict=True)
     lock_path = root / '.retention.lock'
@@ -183,7 +204,7 @@ def cleanup(root, days, apply=False):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            print('skip: managed build or cleanup active')
+            print('skip: legacy managed build or cleanup active')
             return []
         # Complete discovery before deleting anything. Never follow symlink ancestors.
         found = list(candidates(root))
@@ -195,7 +216,7 @@ def cleanup(root, days, apply=False):
             if path.stat().st_dev != root.stat().st_dev:
                 print(f'keep (mount): {path}')
                 continue
-            # Managed builds hold the lock; refresh legacy process visibility.
+            # Refresh activity for processes outside the managed runner.
             if apply and time.monotonic() - last_activity_check >= 1:
                 active = process_paths()
                 last_activity_check = time.monotonic()
@@ -203,14 +224,8 @@ def cleanup(root, days, apply=False):
                    if parent == root or root in parent.parents):
                 print(f'keep (.keep): {path}')
                 continue
-            ok, reason = eligible(path, cutoff, active)
-            if ok:
-                print(f'{"remove" if apply else "would remove"}: {path}')
-                if apply:
-                    shutil.rmtree(path)
+            if reap_candidate(path, cutoff, active, apply):
                 removed.append(path)
-            elif reason != 'recent content':
-                print(f'keep ({reason}): {path}')
         print(f'{len(removed)} expired generated directories; {"applied" if apply else "dry run"}')
         return removed
 
@@ -227,16 +242,25 @@ def run(root, name, command):
         area = root / 'disposable' / f'{name}-{uuid.uuid4()}'
         for directory in ('tmp', 'cargo-target'):
             (area / directory).mkdir(parents=True)
+        # Publish the directory and its lock together under the root lock.
+        fd = os.open(area, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH)
+        except BaseException:
+            os.close(fd)
+            raise
+    try:
         env = dict(os.environ, JAIT_DISPOSABLE_DIR=str(area), TMPDIR=str(area / 'tmp'),
                    TEMP=str(area / 'tmp'), TMP=str(area / 'tmp'),
                    CARGO_TARGET_DIR=str(area / 'cargo-target'))
         print(f'Disposable output: {area}', flush=True)
-        # Inherit the shared lock into children: orphaned builds stay protected.
-        os.set_inheritable(lock.fileno(), True)
+        # Inherit the directory lock so children can outlive the wrapper safely.
         try:
-            return subprocess.call(command, env=env, pass_fds=(lock.fileno(),))
+            return subprocess.call(command, env=env, pass_fds=(fd,))
         finally:
             os.utime(area, None)  # retention begins when the command finishes
+    finally:
+        os.close(fd)
 
 
 def main():

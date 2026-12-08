@@ -1,5 +1,6 @@
 import { registerTestUser } from './helpers/agent-user'
 import { test, expect } from '@playwright/test'
+import path from 'node:path'
 
 test('tool cards omit page shortcuts and still display catalog results', async ({ page }) => {
   await page.goto('/capability-catalog.html')
@@ -17,6 +18,17 @@ test('tool cards omit page shortcuts and still display catalog results', async (
   await external.getByRole('button').first().click()
   await expect(external.getByTestId('jait-catalog-result')).toBeVisible()
   await expect(page.getByTestId('tool-page-links')).toHaveCount(0)
+})
+
+test('catalog recommendations open the built-in feature or its setup', async ({ page }) => {
+  await page.goto('/capability-catalog.html')
+  const card = page.getByTestId('recommendations')
+  await card.getByRole('button').first().click()
+  await card.getByRole('button', { name: 'Open Team Chats' }).click()
+  await expect(page.getByTestId('destination')).toHaveText('/?panel=team-chats')
+  await card.getByRole('button', { name: 'Connect a mailbox' }).click()
+  await expect(page.getByTestId('destination')).toHaveText('/settings?tab=email')
+  await card.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/integration-chat-recommendations.png'), animations: 'disabled' })
 })
 
 test('agents explicitly render Jait change links that navigate on click', async ({ page }) => {
@@ -58,6 +70,9 @@ test('live gateway exposes the catalog and page navigation preserves destination
   const payload = JSON.parse(text.slice(text.indexOf('{')))
   const data = payload.data ?? payload
   expect(data.pages.map((entry: { id: string }) => entry.id)).toContain('agents')
+  expect(data.pages.find((entry: { id: string }) => entry.id === 'email')).toMatchObject({
+    availability: 'needs-setup', setup: { href: '/settings?tab=email' },
+  })
   // The overview stays compact (id/title/link/toolCount); features and their
   // available tool refs require an explicit pageId lookup.
   const agentsResponse = await request.post(`${api}/mcp`, {

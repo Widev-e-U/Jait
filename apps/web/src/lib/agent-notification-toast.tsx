@@ -5,21 +5,12 @@ import { normalizePersonaAvatar } from '@/lib/persona-agents'
 import { openNotification } from './notification-navigation'
 import './agent-notification-toast.css'
 
-/**
- * In-app identity toast.
- *
- * No OS transport in this repo can carry a per-agent image (see
- * `NOTIFICATION_PLATFORM_MATRIX` in `@jait/shared`), so the in-app toast is the
- * surface that shows *who* finished the turn: the originating agent's avatar
- * plus its name and role, drawn with the same `AgentAvatar` component the rest
- * of the app uses. A payload without identity never reaches this builder — the
- * caller keeps the plain toast path, so existing notification text is
- * unchanged.
- */
+/** In-app toast using the same avatar as the agent's profile. */
 export interface AgentIdentityToastNotification extends NotificationContext {
   id: string
   title: string
   body: string
+  onOpen?: () => void
   level?: 'info' | 'success' | 'warning' | 'error'
 }
 
@@ -37,7 +28,10 @@ function agentInitial(name: string): string {
 
 export function buildAgentIdentityToast(notif: AgentIdentityToastNotification): ReactElement {
   const name = notif.agentName?.trim() ?? ''
-  const role = notif.agentRole?.trim() ?? ''
+  const senderIsTitle = Boolean(name && notif.title === name)
+  const senderPrefix = `${name} · `
+  const title = name && notif.title.startsWith(senderPrefix) ? notif.title.slice(senderPrefix.length) : notif.title
+  const role = senderIsTitle ? '' : (notif.agentRole?.trim() ?? '')
   const avatar = notif.agentAvatar?.trim() ?? ''
   const initial = agentInitial(name || role)
   // The same sanitizer the OS activation path uses: an unsafe or unknown target
@@ -60,13 +54,13 @@ export function buildAgentIdentityToast(notif: AgentIdentityToastNotification): 
       <div className="agent-identity-toast-content">
         {name ? <div className="agent-identity-toast-name">{name}</div> : null}
         {role ? <div className="agent-identity-toast-role">{role}</div> : null}
-        <div className="agent-identity-toast-title">{notif.title}</div>
+        {!senderIsTitle ? <div className="agent-identity-toast-title">{title}</div> : null}
         {notif.body ? <div className="agent-identity-toast-body">{notif.body}</div> : null}
         {link ? (
           <button
             type="button"
             className="agent-identity-toast-action"
-            onClick={() => openNotification({ id, link })}
+            onClick={notif.onOpen ?? (() => openNotification({ id, link }))}
           >
             Open
           </button>

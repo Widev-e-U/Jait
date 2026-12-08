@@ -4,9 +4,9 @@ Jait can build a local structural knowledge graph for any local project and expo
 
 ## Runtime setup
 
-Graphify is a required Jait runtime dependency. A normal `@jait/gateway` install provisions the pinned `graphifyy` release in an isolated virtual environment under `~/.jait/runtime/graphify/`. Gateway startup validates the runtime and installs or upgrades it automatically when needed.
+Gateway startup provisions the pinned `graphifyy` release in an isolated virtual environment under `~/.jait/runtime/graphify/`. Code graph requests that need Graphify wait for provisioning to finish. Running `jait node` connects to an existing gateway and does not provision Graphify on the node.
 
-The host must provide Python 3.10 or newer with `venv` and `pip`. Run `jait doctor` to diagnose provisioning failures.
+To use Code Graph, install Python 3.10 or newer with `venv` and `pip` on the gateway host. Run `jait doctor` to diagnose provisioning failures.
 
 Set `JAIT_GRAPHIFY_COMMAND` to use a validated external Graphify executable instead. Set `JAIT_GRAPHIFY_PYTHON` when Jait should create the managed environment with a non-default Python executable.
 

@@ -136,6 +136,7 @@ export function fetchStateBatched(
       const allKeys = [...e.keys].join(',')
       fetch(`${API_URL}/api/${entityType}/${entityId}/state?keys=${encodeURIComponent(allKeys)}`, {
         headers: authHeaders(e.token),
+        signal: AbortSignal.timeout(15_000),
       })
         .then(res => (res.ok ? res.json() : null))
         .then((data: Record<string, unknown> | null) => {

@@ -63,7 +63,14 @@ public class JaitMessagingService extends FirebaseMessagingService {
     public void onMessageReceived(RemoteMessage message) {
         String type = message.getData().get("type");
         if ("chat.notification-read".equals(type)) {
-            ChatNotifications.clear(this, message.getData().get("replaceId"), message.getData().get("id"));
+            String id = message.getData().get("id");
+            ChatNotifications.clear(this, message.getData().get("replaceId"), id);
+            if (id != null && (id.startsWith("question:") || id.startsWith("consent:"))) {
+                String requestId = id.substring(id.indexOf(':') + 1);
+                ((NotificationManager) getSystemService(NOTIFICATION_SERVICE))
+                    .cancel(AgentPromptActivity.notificationId(requestId));
+                WearBridge.relayDismiss(this, requestId);
+            }
             return;
         }
         if ("chat.completed".equals(type)) {
@@ -78,7 +85,8 @@ public class JaitMessagingService extends FirebaseMessagingService {
                     message.getData().get("title"), message.getData().get("body"),
                     replaceId, message.getData().get("link"),
                     NotificationNavigation.scope(this), message.getData().getOrDefault("sessionId", ""), true, null,
-                    groupSender, message.getData().get("groupSenderId"), notificationTimestamp(message.getData().get("timestamp")));
+                    groupSender, message.getData().get("groupSenderId"), notificationTimestamp(message.getData().get("timestamp")),
+                    "true".equals(message.getData().get("synchronized")), message.getData().get("agentAvatar"));
                 NotificationImage.fetchAvatarNow(this, cardId, id, roomId, eventId);
                 if (groupSender != null && !groupSender.isEmpty()) {
                     NotificationImage.fetchRoomAvatarNow(this, cardId, id, roomId, eventId);
@@ -134,7 +142,7 @@ public class JaitMessagingService extends FirebaseMessagingService {
      */
     private void showAttention(JSONObject item) {
         String requestId = item.optString("requestId", "");
-        if (requestId.isEmpty()) return;
+        if (requestId.isEmpty() || ChatNotifications.wasCleared(this, item.optString("key"))) return;
 
         WearBridge.relayAttention(this, item);
 
@@ -223,7 +231,12 @@ public class JaitMessagingService extends FirebaseMessagingService {
         createChannel();
         int notificationId = AgentPromptActivity.notificationId(requestId);
         String link = "/chat?sessionId=" + android.net.Uri.encode(item.optString("sessionId", ""));
-        Intent chatIntent = NotificationNavigation.intent(this, item.optString("key", requestId), link, NotificationNavigation.scope(this));
+        String id = item.optString("key");
+        String scope = NotificationNavigation.scope(this);
+        Intent chatIntent = NotificationNavigation.intent(this, id, link, scope).putExtra("notificationId", id);
+        Intent dismissed = new Intent(this, ChatNotificationDismissReceiver.class)
+            .setData(android.net.Uri.parse("jait-notification://dismiss/" + android.net.Uri.encode(id)))
+            .putExtra("notificationId", id).putExtra("scope", scope);
         Intent contentIntent = chatIntent;
         PendingIntent pendingIntent = PendingIntent.getActivity(
             this, notificationId, contentIntent,
@@ -241,6 +254,8 @@ public class JaitMessagingService extends FirebaseMessagingService {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(pendingIntent)
+            .setDeleteIntent(PendingIntent.getBroadcast(this, 0, dismissed,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE))
             .setAutoCancel(true)
             .setLocalOnly(true)
             .setTimeoutAfter(300_000L);

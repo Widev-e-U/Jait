@@ -39,6 +39,7 @@ import { detectPlatform, initDeviceId } from '@/lib/device-id'
 import {
   revokeSystemNotification,
   getVisibleNotificationSession,
+  NOTIFICATION_READ_EVENT,
   setNativeNotificationsEnabled,
   triggerSystemNotification,
   type SystemNotificationInput,
@@ -366,7 +367,11 @@ export function useUICommands(opts: UseUICommandsOptions) {
         replaceId: notif.replaceId ?? notif.id, read: false,
       })
     }
-    await triggerSystemNotification({ ...notif, includeToast: notif.includeToast ?? notif.kind !== 'completion' })
+    await triggerSystemNotification({
+      ...notif,
+      independentOfAttention: true,
+      includeToast: notif.includeToast ?? notif.kind !== 'completion',
+    })
     if (notif.sessionId) notificationSyncRef.current?.afterShow(notif.id, notif.sessionId)
   }, [])
 
@@ -491,10 +496,23 @@ export function useUICommands(opts: UseUICommandsOptions) {
         // reads those fields, and the gateway sends them on completion.
         void handleGatewayNotification(msg.payload as SystemNotificationInput)
       } else if (msg.type === 'notification.cleared') {
-        notificationSyncRef.current?.receive(msg.payload)
+        const state = msg.payload as { id?: string; sessionId?: string }
+        if (state?.id && state.sessionId === '') void revokeSystemNotification(state.id, state.id)
+        else notificationSyncRef.current?.receive(state)
       } else if (msg.type === 'notification.snapshot') {
-        const states = (msg.payload as { notifications?: unknown[] })?.notifications
-        if (Array.isArray(states)) for (const state of states) notificationSyncRef.current?.receive(state)
+        const snapshot = msg.payload as {
+          notifications?: unknown[]
+          deliveries?: { id: string; notification?: SystemNotificationInput }[]
+        }
+        if (Array.isArray(snapshot?.notifications)) {
+          for (const state of snapshot.notifications) notificationSyncRef.current?.receive(state)
+        }
+        if (Array.isArray(snapshot?.deliveries)) {
+          for (const delivery of [...snapshot.deliveries].reverse()) {
+            if (delivery.notification) void handleGatewayNotification(delivery.notification)
+            else void revokeSystemNotification(delivery.id, delivery.id)
+          }
+        }
       } else if (msg.type === 'attention.raised') {
         // The gateway decides which surface owns the OS notification for this
         // machine. When Desktop is connected it takes the toast and this tab
@@ -1081,6 +1099,14 @@ export function useUICommands(opts: UseUICommandsOptions) {
     }
 
     const readVisibleNotification = () => notificationSyncRef.current?.readVisible()
+    const reportNotificationRead = (event: Event) => {
+      const { id, sessionId } = (event as CustomEvent<{ id: string; sessionId?: string }>).detail
+      const message = JSON.stringify({ type: 'notification.read', sessionId, payload: { id } })
+      const ws = wsRef.current
+      if (ws?.readyState === WebSocket.OPEN) ws.send(message)
+      else if (!outgoingQueueRef.current.includes(message)) outgoingQueueRef.current.push(message)
+    }
+    window.addEventListener(NOTIFICATION_READ_EVENT, reportNotificationRead)
     window.addEventListener('jait:notification-visibility', readVisibleNotification)
     connect()
     if (typeof document !== 'undefined') {
@@ -1138,6 +1164,7 @@ export function useUICommands(opts: UseUICommandsOptions) {
     return () => {
       mountedRef.current = false
       notificationSyncRef.current?.reset()
+      window.removeEventListener(NOTIFICATION_READ_EVENT, reportNotificationRead)
       window.removeEventListener('jait:notification-visibility', readVisibleNotification)
       clearReconnectTimer()
       if (typeof document !== 'undefined') {

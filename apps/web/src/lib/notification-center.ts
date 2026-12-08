@@ -10,9 +10,11 @@ export interface NotificationEntry {
   level: 'info' | 'success' | 'warning' | 'error'
   link?: string
   markReadLink?: string
+  receipt?: { id: string; sessionId?: string }
   kind?: 'completion' | 'attention'
   source?: NotificationSource
   agentName?: string
+  agentAvatar?: string
   createdAt: number
 }
 

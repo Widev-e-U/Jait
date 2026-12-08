@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import fcntl
 import importlib.util
 import json
 import os
@@ -170,7 +171,17 @@ class RetentionTests(unittest.TestCase):
         self.age()
         self.assertEqual(len(r.cleanup(self.root, 7, True)), 1)
 
-    def test_managed_runner_exports_paths_and_holds_lock(self):
+    def test_legacy_root_lock_still_blocks_cleanup(self):
+        expired = self.file('disposable/expired/output')
+        self.age()
+        with (self.root / '.retention.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            with patch.object(r, 'process_paths', side_effect=AssertionError('lock should skip')):
+                self.assertEqual(r.cleanup(self.root, 7, True), [])
+        self.assertTrue(expired.exists())
+
+    def test_managed_runner_locks_only_its_own_output(self):
+        expired = self.file('disposable/expired/output')
         ready = self.root / 'ready.json'
         code = ('import os,json,time; from pathlib import Path; '
                 'Path(os.environ["RETENTION_TEST_READY"]).write_text(json.dumps('
@@ -187,8 +198,13 @@ class RetentionTests(unittest.TestCase):
             self.assertTrue(Path(env['CARGO_TARGET_DIR']).is_relative_to(self.root / 'disposable'))
             self.assertTrue(Path(env['TMPDIR']).is_dir())
             self.age()
-            with patch.object(r, 'process_paths', side_effect=AssertionError('lock should skip')):
-                self.assertEqual(r.cleanup(self.root, 7, True), [])
+            # The worker must keep its lock after the wrapper exits.
+            child.terminate()
+            child.wait(timeout=5)
+            with patch.object(r, 'process_paths', return_value=set()):
+                self.assertEqual(r.cleanup(self.root, 7, True), [expired.parent])
+            self.assertFalse(expired.exists())
+            self.assertTrue(Path(env['JAIT_DISPOSABLE_DIR']).is_dir())
         finally:
             import signal
             os.killpg(child.pid, signal.SIGTERM)

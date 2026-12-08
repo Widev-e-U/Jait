@@ -90,6 +90,52 @@ for (const mobile of [false, true]) {
   })
 }
 
+for (const mobile of [false, true]) {
+  test(`${mobile ? 'mobile' : 'desktop'} navigation follows integration connections`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 1000 })
+    await page.context().addCookies([{ name: 'jait_token', value: token, url: API_URL, httpOnly: true, sameSite: 'Lax' }])
+    await page.addInitScript(({ token, api }) => {
+      localStorage.setItem('jait-auth-token', token)
+      sessionStorage.setItem('jait-auth-token', token)
+      localStorage.setItem('jait-gateway-url', api)
+    }, { token, api: API_URL })
+    let connected = false
+    await page.route('**/api/email/accounts', route => route.fulfill({ json: {
+      accounts: connected ? [{ id: 'mailbox', provider: 'imap', email: 'demo@example.com' }] : [],
+    } }))
+    await page.route('**/api/calendar/accounts', route => route.fulfill({ json: { accounts: [] } }))
+    await page.goto('/agents')
+    await expect(page.getByRole('button', { name: 'New agent' })).toBeVisible({ timeout: 30_000 })
+    if (mobile) await page.getByRole('button', { name: 'Open menu' }).click()
+    const nav = mobile ? page.getByRole('dialog', { name: 'Navigation' }) : page.getByRole('navigation', { name: 'Main navigation' })
+    const mail = nav.getByRole('button', { name: 'Email', exact: true })
+    await expect(nav.getByRole('button', { name: 'Chat', exact: true })).toBeVisible()
+    await expect(mail).toHaveCount(0)
+    await expect(nav.getByRole('button', { name: 'Calendar', exact: true })).toHaveCount(0)
+    await expect(nav.getByRole('button', { name: 'Messenger', exact: true })).toHaveCount(0)
+    await page.screenshot({ path: path.join(shotsDir, `integration-navigation-${mobile ? 'mobile' : 'desktop'}-unconnected.png`), animations: 'disabled' })
+
+    connected = true
+    await page.evaluate(() => window.dispatchEvent(new Event('jait:integration-accounts-changed')))
+    await expect(mail).toBeVisible()
+    await page.screenshot({ path: path.join(shotsDir, `integration-navigation-${mobile ? 'mobile' : 'desktop'}-connected.png`), animations: 'disabled' })
+    connected = false
+    await page.evaluate(() => window.dispatchEvent(new Event('jait:integration-accounts-changed')))
+    await expect(mail).toHaveCount(0)
+
+    if (mobile) await nav.getByRole('button', { name: 'Close menu' }).click()
+    await page.getByRole('button', { name: 'Account menu' }).click()
+    await page.getByRole('menuitem', { name: 'Catalogue', exact: true }).click()
+    const modal = page.getByRole('dialog', { name: 'Catalogue' })
+    await modal.getByRole('combobox', { name: 'Catalogue page' }).click()
+    await page.getByRole('option', { name: 'Email', exact: true }).click()
+    await expect(modal.getByRole('button', { name: 'Connect a mailbox' })).toBeVisible()
+    await modal.getByRole('button', { name: 'Connect a mailbox' }).click()
+    await expect(page).toHaveURL(/\/settings\?tab=email/)
+  })
+}
+
 test('catalogue refresh includes newly registered tools and reports loading failures', async ({ page }) => {
   await page.addInitScript(({ token, api }) => {
     localStorage.setItem('jait-auth-token', token)

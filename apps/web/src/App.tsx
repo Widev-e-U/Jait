@@ -1,3 +1,4 @@
+import { MeetingVoiceProfilesProvider } from '@/components/reminders/MeetingVoiceProfiles'
 import { MeetingRecordingSurface } from '@/components/meetings/MeetingRecordingWindow'
 import { MeetingRecordingContext, useMeetingRecording } from '@/hooks/useMeetingRecording'
 import { handleMessengerNotification } from '@/lib/messenger/notification-actions'
@@ -132,7 +133,7 @@ import { shouldAutoTitleSession } from '@/lib/session-title'
 import { agentsApi, type AgentThread, type ProviderId, type RuntimeMode, type ThreadStatus } from '@/lib/agents-api'
 import { updateModeProviderSelection, type ModeProviderSelection } from '@/lib/mode-provider-selection'
 import { gitApi, useGitChangeCounts } from '@/lib/git-service'
-import { triggerSystemNotification, revokeSystemNotification, setVisibleNotificationSession } from '@/lib/system-notifications'
+import { revokeSystemNotification, setVisibleNotificationSession, acknowledgeSystemNotification } from '@/lib/system-notifications'
 import { enrichChangedFilesWithDiffCounts } from '@/lib/project-path'
 import {
   mergeAttachmentsIntoSegments
@@ -354,8 +355,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const { chatMeasuredWidth, setChatPanelElement } = useChatPanelMeasure()
   const [chatMode, setChatMode] = useState<ChatMode>('agent')
   const [chatResponseStyle, setChatResponseStyle] = useState<ResponseStyle>('normal')
-  const [sendTarget, setSendTarget] = useState<SendTarget>('agent')
-  const [chatPersonaAgentId, setChatPersonaAgentId] = useState<string | undefined>()
+  const [selectedSendTarget, setSendTarget] = useState<SendTarget>('agent')
   const [providerSelection, setProviderSelection] = useState<ModeProviderSelection>({
     developer: 'jait',
     manager: 'jait',
@@ -446,6 +446,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const roomDrafts = useRef(new Map<string, string>())
   const agentChatRequest = useRef(0)
   const [agentChatRevision, setAgentChatRevision] = useState(0)
+  const [openedAgentChat, setOpenedAgentChat] = useState<{ token: string | null; sessionId: string; agentId: string }>()
   const [teamChatDirectory, setTeamChatDirectory] = useState<{ token: string; rooms: TeamRoom[] }>()
   const openTeamChats = () => {
     agentChatRequest.current++
@@ -725,9 +726,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     setInputSegments(next.segments)
   }, [activeSessionId, inputSegments, inputValueRef, setInputSegments, setInputValue])
   fetchProjectsRef.current = fetchProjects
+  // A team room opens in the primary chat panel, so reveal it like a chat switch.
   useEffect(() => {
     setPrimaryChatPanelHidden(false)
-  }, [activeSessionId])
+  }, [activeSessionId, activeTeamRoomId])
 
   // "Open with Jait" on a folder: adopt the project that already owns that
   // directory, or create one, and select it. Gated on the token because the
@@ -810,7 +812,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     () => projects.find((project) => project.id === activeProjectId) ?? null,
     [projects, activeProjectId]
   )
-  useEffect(() => { setChatPersonaAgentId(undefined) }, [token])
   const tokenRef = useRef(token)
   tokenRef.current = token
   const { skills: availableSkills, refresh: refreshSkills } = useSkills(token)
@@ -830,6 +831,16 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       ?? null,
     [activeSessionId, activeProjectRecord, personalSessions]
   )
+  // Owner-wide stop switch. Server-backed: the banner reflects a broadcast, so
+  // every device agrees and a reload cannot show a stale "running".
+  const agentControl = useAgentControl({ token, enabled: !!token, profileRefreshKey: `${currentView}:${agentChatRevision}` })
+  const openedAgentId = openedAgentChat?.token === token && openedAgentChat?.sessionId === activeSessionId
+    ? openedAgentChat.agentId : undefined
+  const activeChatAgent = activeSessionId
+    ? agentControl.members.find(agent => agent.chatSessionId === activeSessionId || agent.id === openedAgentId)
+    : undefined
+  const chatPersonaAgentId = activeChatAgent?.id
+  const sendTarget = activeChatAgent ? 'agent' : selectedSendTarget
   const waitForProjectHydration = useCallback(async () => {
     const deadline = Date.now() + 1500
     while (Date.now() < deadline) {
@@ -1098,6 +1109,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const activeFullStateKey = activeSessionId && token ? `${activeSessionId}:${token}` : null
   const [hydratedFullStateKey, setHydratedFullStateKey] = useState<string | null>(null)
   const wsFullStateHydrated = activeFullStateKey !== null && hydratedFullStateKey === activeFullStateKey
+  const [hydratedChatSelectionKey, setHydratedChatSelectionKey] = useState<string | null>(null)
+  const chatSelectionHydrated = activeFullStateKey !== null && hydratedChatSelectionKey === activeFullStateKey
+  const chatSelectionEditedKeyRef = useRef<string | null>(null)
   const developerChatProviderLoadingRef = useRef(false)
   const suppressedUiSyncKeysRef = useRef<Set<string>>(new Set())
 
@@ -1122,6 +1136,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   // Reset the flag on session switch so the next full-state push takes effect
   useEffect(() => {
     wsFullStateReceivedRef.current = false
+    chatSelectionEditedKeyRef.current = null
+    setHydratedChatSelectionKey((current) => (current === activeFullStateKey ? current : null))
     setHydratedFullStateKey((current) => (current === activeFullStateKey ? current : null))
   }, [activeFullStateKey])
 
@@ -1142,7 +1158,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const lastChatNotificationSignalRef = useRef(0)
   const chatNotificationSessionRef = useRef<string | null>(activeSessionId)
   const suppressNextChatNotificationRef = useRef(false)
-  const threadQueueSeenRef = useRef<Record<string, boolean>>({})
   const pendingThreadCompletionRef = useRef<Record<string, AgentThread>>({})
   const previousThreadStatusesRef = useRef<Record<string, ThreadStatus>>({})
 
@@ -1248,9 +1263,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       activeThreadIds.add(thread.id)
       nextStatuses[thread.id] = thread.status
       const queueLength = managerMessageQueues[thread.id]?.length ?? 0
-      if (queueLength > 0) {
-        threadQueueSeenRef.current[thread.id] = true
-      }
 
       const previousStatus = previousThreadStatusesRef.current[thread.id]
       if (previousStatus === 'running' && thread.status !== 'running') {
@@ -1261,10 +1273,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
       if (pendingThreadCompletionRef.current[thread.id] && queueLength === 0) {
         const completedThread = pendingThreadCompletionRef.current[thread.id]
-        const queueFinished = threadQueueSeenRef.current[thread.id] === true
 
         delete pendingThreadCompletionRef.current[thread.id]
-        delete threadQueueSeenRef.current[thread.id]
 
         if (completedThread.status === 'interrupted') {
           continue
@@ -1272,28 +1282,12 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
         setSourceControlRefreshSignal((prev) => prev + 1)
 
-        const title = queueFinished ? 'Queued thread finished' : 'Thread finished'
-        const body = completedThread.status === 'completed'
-          ? `"${completedThread.title}" completed.`
-          : `"${completedThread.title}" ended with status ${completedThread.status}.`
-
-        void triggerSystemNotification({
-          id: `thread-complete:${thread.id}:${completedThread.updatedAt}`,
-          replaceId: `thread-complete:${thread.id}`,
-          link: `/chat?threadId=${encodeURIComponent(thread.id)}`,
-          title,
-          body,
-          level: completedThread.status === 'completed' ? 'success' : 'warning',
-          includeToast: false,
-        })
-
         void announceThreadResult(completedThread)
       }
     }
 
     for (const threadId of Object.keys(previousThreadStatusesRef.current)) {
       if (activeThreadIds.has(threadId)) continue
-      delete threadQueueSeenRef.current[threadId]
       delete pendingThreadCompletionRef.current[threadId]
     }
 
@@ -1389,13 +1383,13 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const [, setSavedChatResponseStyle, loadingChatResponseStyle] = useBackendState<ResponseStyle>('sessions',
     activeSessionId, 'chat.responseStyle', token
   )
-  const [, setSavedChatProvider, loadingChatProvider, applySavedChatProvider] = useBackendState<ProviderId>('sessions',
+  const [savedChatProvider, setSavedChatProvider, loadingChatProvider, applySavedChatProvider] = useBackendState<ProviderId>('sessions',
     activeSessionId, 'chat.provider', token
   )
-  const [, setSavedChatReasoningEffort, loadingChatReasoningEffort, applySavedChatReasoningEffort] = useBackendState<SessionReasoningEffort>('sessions',
+  const [savedChatReasoningEffort, setSavedChatReasoningEffort, loadingChatReasoningEffort, applySavedChatReasoningEffort] = useBackendState<SessionReasoningEffort>('sessions',
     activeSessionId, 'chat.reasoningEffort', token
   )
-  const [, setSavedCliModels, loadingCliModels, applySavedCliModels] = useBackendState<Partial<Record<CliProviderId, string | null>>>('sessions',
+  const [savedCliModels, setSavedCliModels, loadingCliModels, applySavedCliModels] = useBackendState<Partial<Record<CliProviderId, string | null>>>('sessions',
     activeSessionId, 'chat.cliModels', token
   )
   const [, setSavedChatView, loadingChatView] = useBackendState<ViewMode>('sessions',
@@ -2000,6 +1994,53 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }
   }, [activeSessionId, token, setTodoList, addChangedFile, setChangedFiles, setMessageQueueState, routePreviewToProject, closeProjectPreview, isMobile, suppressNextUiSync, applySavedProviderRuntimeMode, activeProject?.nodeId, activeProject?.surfaceId, activeProject?.projectRoot],)
 
+  const restoreChatSelection = useCallback((
+    savedProvider: ProviderId | null,
+    savedEffort: SessionReasoningEffort | null | undefined,
+    sessionModels: Partial<Record<CliProviderId, string | null>> | null,
+  ) => {
+    const restoredChatProvider = savedProvider ?? chatProvider
+    setChatProvider(restoredChatProvider)
+    const fallbackReasoningEffort = readProjectReasoningEffortSelection(activeProjectId, restoredChatProvider)
+      ?? (restoredChatProvider === 'jait' ? settings.reasoning_effort ?? null : null)
+    setChatReasoningEffort(savedEffort !== undefined ? savedEffort : fallbackReasoningEffort)
+
+    const cachedProjectModels = readProjectModelSelections(activeProjectId)
+    if (sessionModels && Object.keys(sessionModels).length > 0) {
+      // This chat's own saved model selections are authoritative for THIS
+      // chat. Open it and the provider/model you last used here is restored —
+      // not whatever another chat or a manual pick elsewhere stamped into the
+      // shared project cache. Merge the project cache in only for providers
+      // this chat never pinned, so "remember my last model per provider"
+      // still works for fresh chats, without clobbering this one's selection.
+      const merged: Partial<Record<CliProviderId, string | null>> = {
+        ...cachedProjectModels,
+        ...sessionModels,
+      }
+      setCliModelsByProvider(merged)
+      writeProjectModelSelections(activeProjectId, merged)
+    } else if (cachedProjectModels) {
+      setCliModelsByProvider(cachedProjectModels as Partial<Record<CliProviderId, string | null>>)
+    } else if (sessionModels) {
+      setCliModelsByProvider(sessionModels)
+      writeProjectModelSelections(activeProjectId, sessionModels)
+    } else {
+      const migrated = loadLegacyCliModelsByProvider(restoredChatProvider)
+      setCliModelsByProvider(migrated)
+      writeProjectModelSelections(activeProjectId, migrated)
+    }
+    setHydratedChatSelectionKey(activeFullStateKey)
+  }, [activeFullStateKey, activeProjectId, chatProvider, setChatProvider, settings.reasoning_effort])
+
+  // REST already fetches these preferences. Restore from it when the session
+  // WebSocket is delayed so the picker can become usable independently.
+  useEffect(() => {
+    if (!activeFullStateKey || wsFullStateReceivedRef.current || chatSelectionHydrated
+      || loadingChatProvider || loadingCliModels || loadingChatReasoningEffort) return
+    restoreChatSelection(savedChatProvider, savedChatReasoningEffort ?? undefined, savedCliModels)
+  }, [activeFullStateKey, chatSelectionHydrated, loadingChatProvider, loadingCliModels, loadingChatReasoningEffort,
+    savedChatProvider, savedChatReasoningEffort, savedCliModels, restoreChatSelection])
+
   // ── Full state hydration from backend (authoritative, pushed on subscribe) ──
   // This is called when the WebSocket delivers the initial full-state push.
   // It contains ALL session-scoped state AND project-scoped state (in the
@@ -2015,13 +2056,20 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   //   3. Backend: session keys are automatically included.  Project keys
   //      are automatically included via `_project` in index.ts.
   const handleFullState = useCallback((state: Record<string, unknown>) => {
+    // A delayed initial packet may have been captured before an edit made
+    // through the REST-hydrated picker. Keep that edit on the first arrival.
+    const keepEditedChatSelection = !wsFullStateReceivedRef.current && activeFullStateKey !== null
+      && chatSelectionEditedKeyRef.current === activeFullStateKey
     wsFullStateReceivedRef.current = true
     setHydratedFullStateKey(activeFullStateKey)
-    if (activeSessionId && token) {
-      const { _project, ...sessionState } = state
-      primeStateCache('sessions', activeSessionId, token, sessionState)
+    const { _project, ...sessionState } = state
+    if (keepEditedChatSelection) {
+      delete sessionState['chat.provider']
+      delete sessionState['chat.reasoningEffort']
+      delete sessionState['chat.cliModels']
     }
-    for (const key of Object.keys(state)) suppressNextUiSync(key)
+    if (activeSessionId && token) primeStateCache('sessions', activeSessionId, token, sessionState)
+    for (const key of Object.keys(sessionState)) suppressNextUiSync(key)
 
     // ── Session-scoped state ──────────────────────────────────────
 
@@ -2053,57 +2101,18 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       applySavedProviderRuntimeMode(cprm)
     }
 
-    const cp = state['chat.provider']
-    const savedChatProviderValue = typeof cp === 'string' && cp.trim() ? (cp as ProviderId) : null
-    applySavedChatProvider(savedChatProviderValue)
-    const restoredChatProvider = savedChatProviderValue ?? chatProvider
-    // Apply the chat's own saved provider unconditionally (a no-op when equal).
-    // Comparing against `chatProvider` here could skip the restore when an
-    // earlier effect in the same switch had already replaced it with the
-    // global default, and the sync effect would then persist that default
-    // onto this chat.
-    setChatProvider(restoredChatProvider)
-
-    const sessionReasoningEffort = Object.prototype.hasOwnProperty.call(state, 'chat.reasoningEffort')
-      ? normalizeSessionReasoningEffort(state['chat.reasoningEffort'])
-      : undefined
-    applySavedChatReasoningEffort(sessionReasoningEffort ?? null)
-    const fallbackReasoningEffort = readProjectReasoningEffortSelection(
-      activeProjectId,
-      restoredChatProvider
-    ) ?? (restoredChatProvider === 'jait' ? ( settings?.reasoning_effort ?? null) : null)
-    setChatReasoningEffort(
-      sessionReasoningEffort !== undefined ? sessionReasoningEffort : fallbackReasoningEffort
-    )
-
-    const ccm = state['chat.cliModels']
-    const sessionModels = ccm && typeof ccm === 'object' && !Array.isArray(ccm)
-      ? ( ccm as Partial<Record<CliProviderId, string | null>>)
-      : null
-    applySavedCliModels(sessionModels)
-    const cachedProjectModels = readProjectModelSelections(activeProjectId)
-    if (sessionModels && Object.keys(sessionModels).length > 0) {
-      // This chat's own saved model selections are authoritative for THIS
-      // chat. Open it and the provider/model you last used here is restored —
-      // not whatever another chat or a manual pick elsewhere stamped into the
-      // shared project cache. Merge the project cache in only for providers
-      // this chat never pinned, so "remember my last model per provider"
-      // still works for fresh chats, without clobbering this one's selection.
-      const merged: Partial<Record<CliProviderId, string | null>> = {
-        ...cachedProjectModels,
-        ...sessionModels,
-      }
-      setCliModelsByProvider(merged)
-      writeProjectModelSelections(activeProjectId, merged)
-    } else if (cachedProjectModels) {
-      setCliModelsByProvider(cachedProjectModels as Partial<Record<CliProviderId, string | null>>)
-    } else if (sessionModels) {
-      setCliModelsByProvider(sessionModels)
-      writeProjectModelSelections(activeProjectId, sessionModels)
-    } else {
-      const migrated = loadLegacyCliModelsByProvider(chatProvider)
-      setCliModelsByProvider(migrated)
-      writeProjectModelSelections(activeProjectId, migrated)
+    if (!keepEditedChatSelection) {
+      const cp = state['chat.provider']
+      const savedProvider = typeof cp === 'string' && cp.trim() ? cp as ProviderId : null
+      const savedEffort = normalizeSessionReasoningEffort(state['chat.reasoningEffort'])
+      const ccm = state['chat.cliModels']
+      const sessionModels = ccm && typeof ccm === 'object' && !Array.isArray(ccm)
+        ? ccm as Partial<Record<CliProviderId, string | null>>
+        : null
+      applySavedChatProvider(savedProvider)
+      applySavedChatReasoningEffort(savedEffort ?? null)
+      applySavedCliModels(sessionModels)
+      restoreChatSelection(savedProvider, savedEffort, sessionModels)
     }
 
     // The running message snapshot and this WebSocket packet race on reload.
@@ -2146,7 +2155,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     if (wsEnvelope?.id && wsEnvelope.state && token) {
       primeStateCache('projects', wsEnvelope.id, token, wsEnvelope.state)
     }
-  }, [activeFullStateKey, activeSessionId, token, activeProjectId, setTodoList, setChangedFiles, setMessageQueueState, chatProvider, isLoading, settings?.reasoning_effort, suppressNextUiSync, applySavedProviderRuntimeMode, applySavedChatProvider, applySavedChatReasoningEffort, applySavedCliModels],)
+  }, [activeFullStateKey, activeSessionId, token, activeProjectId, setTodoList, setChangedFiles, setMessageQueueState, isLoading, restoreChatSelection, suppressNextUiSync, applySavedProviderRuntimeMode, applySavedChatProvider, applySavedChatReasoningEffort, applySavedCliModels],)
 
   const loadArchitectureDiagramForProject = useCallback((projectRoot: string, signal?: AbortSignal) => {
     return fetch(`${API_URL}/api/architecture?projectRoot=${encodeURIComponent(projectRoot)}`, {
@@ -2162,9 +2171,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       })
   }, [token],)
 
-  // Owner-wide stop switch. Server-backed: the banner reflects a broadcast, so
-  // every device agrees and a reload cannot show a stale "running".
-  const agentControl = useAgentControl({ token, enabled: !!token, profileRefreshKey: `${currentView}:${agentChatRevision}` })
   const teamActivityEntries = useTeamActivity(currentView === 'chat' && Boolean(token), automation.threads, agentControl.members)
 
   const { sendUIState, sendArchitectureRenderResult, deviceNameSetup, submitDeviceName } = useUICommands({
@@ -2487,6 +2493,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
   const handleChatProviderChange = useCallback((provider: ProviderId) => {
     if (developerChatProviderLoadingRef.current) return
+    chatSelectionEditedKeyRef.current = activeFullStateKey
     setChatProvider(provider)
     const savedReasoningEffort = readProjectReasoningEffortSelection(activeProjectId, provider)
     setChatReasoningEffort(
@@ -2498,7 +2505,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     if (token) {
       void updateSettings({ chat_provider: provider as ChatProvider })
     }
-  }, [activeProjectId, setChatProvider, settings?.reasoning_effort, token, updateSettings],)
+  }, [activeFullStateKey, activeProjectId, setChatProvider, settings?.reasoning_effort, token, updateSettings],)
 
   const handleManagerProviderChange = useCallback((provider: ProviderId) => {
     setManagerProvider(provider)
@@ -2538,9 +2545,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
   const handleChatReasoningEffortChange = useCallback((reasoningEffort: SessionReasoningEffort | null) => {
     if (developerChatProviderLoadingRef.current) return
+    chatSelectionEditedKeyRef.current = activeFullStateKey
     setChatReasoningEffort(reasoningEffort)
     saveProjectReasoningEffortSelection(activeProjectId, chatProvider, reasoningEffort)
-  }, [activeProjectId, chatProvider],)
+  }, [activeFullStateKey, activeProjectId, chatProvider],)
 
   const handleManagerProviderRuntimeModeChange = useCallback((runtimeMode: RuntimeMode) => {
     setManagerProviderRuntimeMode(runtimeMode)
@@ -2551,12 +2559,13 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
   const handleCliModelChange = useCallback((model: string | null) => {
     if (developerChatProviderLoadingRef.current) return
+    chatSelectionEditedKeyRef.current = activeFullStateKey
     setCliModelsByProvider((current) => ({
       ...current,
       [chatProvider]: model,
     }))
     saveProjectModelSelection(activeProjectId, chatProvider, model)
-  }, [activeProjectId, chatProvider],)
+  }, [activeFullStateKey, activeProjectId, chatProvider],)
 
   const handleManagerCliModelChange = useCallback((model: string | null) => {
     setCliModelsByProvider((current) => ({
@@ -2567,7 +2576,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
   const prevCliModelsPayloadRef = useRef<string | null>(null)
   useEffect(() => {
-    if (activeSessionId && token && (!wsFullStateReceivedRef.current || loadingCliModels)) return
+    if (activeSessionId && token && (loadingCliModels || (!wsFullStateReceivedRef.current && chatSelectionEditedKeyRef.current !== activeFullStateKey))) return
     // Persist a model selection for every provider the user has picked one
     // for — not just a hardcoded subset. A fixed allow-list here silently
     // drops the selection (and it "resets to default" every reload) for any
@@ -2586,13 +2595,13 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     prevCliModelsPayloadRef.current = serialized
     writeProjectModelSelections(activeProjectId, payload ?? {})
     if (!activeSessionId) return
-    setSavedCliModels(payload)
+    setSavedCliModels(payload, { immediate: !wsFullStateReceivedRef.current })
     if (consumeSuppressedUiSync('chat.cliModels')) return
     sendUIState('chat.cliModels', payload, activeSessionId)
 
     localStorage.removeItem('cliModelsByProvider')
     localStorage.removeItem('cliModel')
-  }, [activeProjectId, cliModelsByProvider, activeSessionId, loadingCliModels, sendUIState, setSavedCliModels, token, consumeSuppressedUiSync])
+  }, [activeFullStateKey, activeProjectId, cliModelsByProvider, activeSessionId, loadingCliModels, sendUIState, setSavedCliModels, token, consumeSuppressedUiSync])
 
   // ── Pin the chosen provider to this chat ──────────────────────────
   // Mirrors the chat.cliModels persistence above: each session remembers its
@@ -2601,27 +2610,27 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const prevChatProviderPayloadRef = useRef<string | null>(null)
   useEffect(() => {
     if (!activeSessionId) return
-    if (token && (!wsFullStateReceivedRef.current || loadingChatProvider)) return
+    if (token && (loadingChatProvider || (!wsFullStateReceivedRef.current && chatSelectionEditedKeyRef.current !== activeFullStateKey))) return
     const serialized = getSessionSelectionSyncKey(activeSessionId, chatProvider)
     if (serialized === prevChatProviderPayloadRef.current) return
     prevChatProviderPayloadRef.current = serialized
-    setSavedChatProvider(chatProvider)
+    setSavedChatProvider(chatProvider, { immediate: !wsFullStateReceivedRef.current })
     if (consumeSuppressedUiSync('chat.provider')) return
     sendUIState('chat.provider', chatProvider, activeSessionId)
-  }, [chatProvider, activeSessionId, loadingChatProvider, sendUIState, setSavedChatProvider, token, consumeSuppressedUiSync])
+  }, [activeFullStateKey, chatProvider, activeSessionId, loadingChatProvider, sendUIState, setSavedChatProvider, token, consumeSuppressedUiSync])
 
   const prevChatReasoningEffortPayloadRef = useRef<string | null>(null)
   useEffect(() => {
     if (!activeSessionId) return
-    if (token && (!wsFullStateReceivedRef.current || loadingChatReasoningEffort)) return
+    if (token && (loadingChatReasoningEffort || (!wsFullStateReceivedRef.current && chatSelectionEditedKeyRef.current !== activeFullStateKey))) return
     const serialized = getSessionSelectionSyncKey(activeSessionId, chatReasoningEffort)
     if (serialized === prevChatReasoningEffortPayloadRef.current) return
     prevChatReasoningEffortPayloadRef.current = serialized
-    setSavedChatReasoningEffort(chatReasoningEffort)
+    setSavedChatReasoningEffort(chatReasoningEffort, { immediate: !wsFullStateReceivedRef.current })
     if (!consumeSuppressedUiSync('chat.reasoningEffort')) {
       sendUIState('chat.reasoningEffort', chatReasoningEffort, activeSessionId)
     }
-  }, [activeSessionId, chatReasoningEffort, consumeSuppressedUiSync, loadingChatReasoningEffort, sendUIState, setSavedChatReasoningEffort, token])
+  }, [activeFullStateKey, activeSessionId, chatReasoningEffort, consumeSuppressedUiSync, loadingChatReasoningEffort, sendUIState, setSavedChatReasoningEffort, token])
 
   useEffect(() => {
     if (
@@ -2651,7 +2660,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const prevChatSelectionPayloadRef = useRef<string | null>(null)
   useEffect(() => {
     if (!activeSessionId || !token) return
-    if (!wsFullStateReceivedRef.current || loadingChatProvider || loadingCliModels || loadingChatReasoningEffort) return
+    if (loadingChatProvider || loadingCliModels || loadingChatReasoningEffort) return
+    if (!wsFullStateReceivedRef.current && chatSelectionEditedKeyRef.current !== activeFullStateKey) return
     const model = cliModelsByProvider[chatProvider] ?? null
     const payload = JSON.stringify({ sessionId: activeSessionId, provider: chatProvider, model, reasoningEffort: chatReasoningEffort, })
     if (payload === prevChatSelectionPayloadRef.current) return
@@ -2661,7 +2671,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       model,
       reasoningEffort: chatReasoningEffort,
     })
-  }, [activeSessionId, token, loadingChatProvider, loadingCliModels, loadingChatReasoningEffort, chatProvider, cliModelsByProvider, chatReasoningEffort, updateSessionChatSelection])
+  }, [activeFullStateKey, activeSessionId, token, loadingChatProvider, loadingCliModels, loadingChatReasoningEffort, chatProvider, cliModelsByProvider, chatReasoningEffort, updateSessionChatSelection])
 
   // ── Restore the Jait provider's selected model across new chats ──
   // The model picked in the provider/model selector is persisted to the user
@@ -2963,11 +2973,11 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }
   }, [projects, loadProject, startChatDraft, switchProject, switchSession, isMobile, handleAvailableFilesForMentionChange, settings?.chat_provider, settings?.selected_model, suppressNextUiSync],)
 
-  const handleSelectPersonalSession = useCallback(async (sessionId: string) => {
+  const handleSelectPersonalSession = useCallback(async (sessionId: string, isCurrent?: () => boolean) => {
     setPrimaryChatPanelHidden(false)
     const knownSession = personalSessions.find((session) => session.id === sessionId)
     const session = knownSession ?? ( await loadSession(sessionId))
-    if (!session || session.projectId) return
+    if (!session || session.projectId || isCurrent?.() === false) return
     if (isMobile) handleMobileChatClick()
     setParallelChats((current) => closeSecondaryChatPanel(current, sessionId))
     switchSession(null, sessionId)
@@ -3069,6 +3079,12 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     let disposed = false
     const accept = (activation: import('@jait/shared').NotificationActivation) => { if (!disposed) openNotification(activation) }
     const removeDesktop = desktop?.onNotificationOpen?.(accept)
+    const removeDismissed = desktop?.onNotificationDismissed?.(({ receipt, scope }) => {
+      const gateway = (API_URL || window.location.origin).replace(/\/$/, '')
+      if (!disposed && receipt?.id && scope?.replace(/\/$/, '') === gateway) {
+        acknowledgeSystemNotification(receipt.id, receipt.sessionId ?? undefined)
+      }
+    })
     const androidNotifications = watchAndroidNotifications(android, accept)
     const read = () => {
       void Promise.resolve().then(() => desktop?.getPendingNotification?.()).then((r) => { if (r?.activation) accept(r.activation) }).catch(() => {})
@@ -3076,7 +3092,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }
     read()
     window.addEventListener('focus', read)
-    return () => { disposed = true; removeDesktop?.(); androidNotifications.dispose(); window.removeEventListener('focus', read) }
+    return () => { disposed = true; removeDesktop?.(); removeDismissed?.(); androidNotifications.dispose(); window.removeEventListener('focus', read) }
   }, [])
 
   useEffect(() => {
@@ -3101,6 +3117,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       const url = new URL(link, window.location.origin)
       const sessionId = url.searchParams.get('sessionId')
       const threadId = url.searchParams.get('threadId')
+      if (activation.receipt) acknowledgeSystemNotification(activation.receipt.id, activation.receipt.sessionId ?? undefined)
       if (sessionId) {
         const session = await loadSession(sessionId)
         if (!session) { toast.error('Chat unavailable. Reconnect and tap the notification again.'); return false }
@@ -3138,9 +3155,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       if (request !== agentChatRequest.current) return
       setTeamRoom('')
       setChatPanel('')
+      setOpenedAgentChat({ token, sessionId, agentId })
       setAgentChatRevision(revision => revision + 1)
       if (projectId) await handleSelectProjectSession(projectId, sessionId)
-      else await handleSelectPersonalSession(sessionId)
+      else await handleSelectPersonalSession(sessionId, () => request === agentChatRequest.current)
     } catch (error) {
       if (request === agentChatRequest.current) toast.error(error instanceof Error ? error.message : 'Could not open agent chat')
     }
@@ -3161,12 +3179,14 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       agents={agentControl.members}
       rooms={teamChatDirectory && teamChatDirectory.token === token ? teamChatDirectory.rooms : []}
       query={query}
-      activeSessionId={activeSessionId}
+      activeAgentId={chatPersonaAgentId}
       activeRoomId={activeTeamRoomId}
       onSelectAgent={id => { void openAgentChat(id) }}
       onSelectRoom={id => {
         openTeamChats()
         setTeamRoom(id)
+        // Same as picking a chat: leave any full-screen mobile panel for the conversation.
+        if (isMobile) handleMobileChatClick()
       }}
     />
   )
@@ -3178,6 +3198,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
   const handleOpenSecretChat = useCallback(async (sessionId: string) => {
     setCurrentView('chat')
+    closeTeamChats()
     setChatCollapsed(false)
     setShowMobileToolbar(false)
     if (isMobile) {
@@ -3207,6 +3228,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       switchSession(null, session.id)
     }
   }, [
+    closeTeamChats,
     handleSelectProjectSession,
     handleSwitchProject,
     isMobile,
@@ -4035,6 +4057,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       enqueueMessage({
         content: promptText,
         displayContent,
+        personaAgentId: chatPersonaAgentId,
         mode: outboundMode,
         provider: chatProvider,
         runtimeMode: chatProviderRuntimeMode,
@@ -4048,7 +4071,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       setInputValue('')
       setInputSegments(undefined)
     },
-    [chatMode, chatProvider, chatProviderRuntimeMode, chatReasoningEffort, chatResponseStyle, cliModel, enqueueMessage, preparePromptSubmission, sendTarget, setInputValue],
+    [chatMode, chatPersonaAgentId, chatProvider, chatProviderRuntimeMode, chatReasoningEffort, chatResponseStyle, cliModel, enqueueMessage, preparePromptSubmission, sendTarget, setInputValue],
   )
 
   // Enter while streaming: steer the running agent with the composer content
@@ -4067,6 +4090,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
           enqueueMessage({
             content: promptText,
             displayContent,
+            personaAgentId: chatPersonaAgentId,
             mode: sendTarget === 'swarm' ? 'swarm' : chatMode,
             provider: chatProvider,
             runtimeMode: chatProviderRuntimeMode,
@@ -4137,7 +4161,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         }
       })()
     },
-    [activeSessionId, chatMode, chatProvider, chatProviderRuntimeMode, chatReasoningEffort, chatResponseStyle, cliModel, enqueueMessage, enqueuePendingSteer, discardPendingSteer, isLoading, preparePromptSubmission, sendTarget, setInputValue, setInputSegments, token],
+    [activeSessionId, chatMode, chatPersonaAgentId, chatProvider, chatProviderRuntimeMode, chatReasoningEffort, chatResponseStyle, cliModel, enqueueMessage, enqueuePendingSteer, discardPendingSteer, isLoading, preparePromptSubmission, sendTarget, setInputValue, setInputSegments, token],
   )
 
   // Fork button in the composer while streaming: fork the running session and
@@ -4213,7 +4237,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     if (isLoading || messageQueue.length > 0) {
       enqueueMessage({
         content: promptText,
-        personaAgentId: sendTarget === 'agent' ? chatPersonaAgentId : undefined,
+        personaAgentId: chatPersonaAgentId,
         displayContent: prepared?.displayContent || promptText,
         mode: outboundMode,
         provider: chatProvider,
@@ -4232,7 +4256,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
     sendMessage(promptText, {
       token,
-      personaAgentId: sendTarget === 'agent' ? chatPersonaAgentId : undefined,
+      personaAgentId: chatPersonaAgentId,
       sessionId: sid,
       createSession: sid ? undefined : async (beforeActivate) => {
         const session = await createSession(undefined, undefined, { beforeActivate, runtimeMode: chatProviderRuntimeMode })
@@ -4920,8 +4944,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   )
 
   const handleStartNewChat = useCallback(() => {
+    closeTeamChats()
     startChatDraft(activeProjectId)
-  }, [activeProjectId, startChatDraft])
+  }, [activeProjectId, closeTeamChats, startChatDraft])
 
   const forkInProgress = useRef(false)
   const handleForkCurrentChat = useCallback(async () => {
@@ -5106,10 +5131,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     projectsLoading,
     activeSessionId,
     token,
-    wsFullStateHydrated,
-    loadingChatProvider,
-    loadingCliModels,
-    loadingChatReasoningEffort,
+    chatSelectionHydrated,
   })
   developerChatProviderLoadingRef.current = developerChatProviderLoading
   const developerChatHydrating = developerChatSubmitLoading && messages.length === 0
@@ -5231,9 +5253,11 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     },
   })
   const primaryChatPanelCollapsed = chatCollapsed || primaryChatPanelHidden
+  // An open team room owns the primary panel; keeping the previous chat marked
+  // open would also make the sidebar ignore clicks that switch back to it.
   const openChatSessionIds = useMemo(
-    () => getOpenChatSessionIds(!primaryChatPanelHidden, activeSessionId, parallelChats),
-    [activeSessionId, parallelChats, primaryChatPanelHidden],
+    () => getOpenChatSessionIds(!primaryChatPanelHidden && !activeTeamRoomId, activeSessionId, parallelChats),
+    [activeSessionId, activeTeamRoomId, parallelChats, primaryChatPanelHidden],
   )
 
   const visibleChatPanelCount = getVisibleChatPanelCount(!primaryChatPanelHidden, parallelChats.length)
@@ -5269,7 +5293,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
           provider={chatProvider}
           model={cliModel}
           compact={compactDeveloperComposer}
-          disableSendTargetSelector={developerChatUiState.disableSendTargetSelector}
+          disableSendTargetSelector={Boolean(chatPersonaAgentId) || developerChatUiState.disableSendTargetSelector}
           remainingPrompts={remainingPrompts}
           showDebugPanel={showDebugPanel}
           onToggleDebug={() => setShowDebugPanel((d) => !d)}
@@ -5457,6 +5481,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
 
   return (
     <MeetingRecordingContext.Provider value={meetingRecording}>
+    <MeetingVoiceProfilesProvider userId={isAuthenticated ? user?.id : undefined}
+      canPrompt={!requiresAuthGate && !showNodePermissionsGate && !showFirstProjectSetup}>
     <ScreenShareProvider value={screenShare}>
     <UnreadChatCountContext.Provider value={unreadChatCount}>
     <TooltipProvider>
@@ -5501,7 +5527,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
               </div>
             )}
             {/* Reserve header space before manager banners and toolbars, so their actions remain reachable. */}
-            {isMobile && (currentView === 'threads' || currentView === 'agents' || showTeamChats || compactManagerToolbar) && (
+            {isMobile && (currentView === 'threads' || currentView === 'agents' || showTeamChatDirectory || compactManagerToolbar
+              || (activeTeamRoomId && !showMobileProjectFullscreen && !showMobileTerminalFullscreen)) && (
               <div className="h-14 shrink-0" aria-hidden="true" />
             )}
             {isMobile && <AppHeader
@@ -5771,7 +5798,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                 </div>
               )}
               <div data-browser-workspace className={showTeamChatDirectory ? 'hidden' : `relative flex flex-1 min-h-0 overflow-hidden ${isMobile ? 'flex-col' : ''}`}>
-                <div className={isMobile ? 'contents' : chatCollapsed && !activeTeamRoomId ? 'relative flex min-h-0 flex-1 min-w-0' : 'relative flex min-h-0 shrink-0'}>
+                <div className={isMobile ? 'contents' : chatCollapsed ? 'relative flex min-h-0 flex-1 min-w-0' : 'relative flex min-h-0 shrink-0'}>
                   {viewMode === 'developer' && (
                     <DeveloperSidebars
                       onOpenTeamChats={openTeamChats}
@@ -5873,7 +5900,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                     />
                   )}
 
-                  <div className={activeTeamRoomId ? 'hidden' : 'contents'}>
                   <DeveloperWorkspacePanes
                     activeProject={activeProject}
                     activeProjectId={activeProjectId}
@@ -5962,26 +5988,30 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                     onSidebarWidthChange={handleDeveloperSidebarWidthChange}
                     onLayoutSizeChange={handleProjectLayoutSizeChange}
                   />
-                  </div>
                 </div>
 
-                {activeTeamRoomId && (
-                  <TeamRoomView
-                    key={activeTeamRoomId}
-                    roomId={activeTeamRoomId}
-                    onBack={closeTeamChats}
-                    backLabel="Back to chat"
-                    initialInput={roomDrafts.current.get(activeTeamRoomId) ?? ''}
-                    onInputChange={text => roomDrafts.current.set(activeTeamRoomId, text)}
-                  />
-                )}
-                <div className={activeTeamRoomId ? 'hidden' : 'contents'}>
                 {!showMobileProjectFullscreen &&
                   !showMobileTerminalFullscreen &&
                   (<>
+                      {/* A team room is one of the chats: it takes the primary chat panel's
+                          place beside the workspace panes and parallel chats. */}
+                      {activeTeamRoomId && (
+                        <div data-team-room-panel className="relative flex min-h-0 min-w-0 flex-col overflow-hidden" style={developerChatPanelStyle}>
+                          <TeamRoomView
+                            key={activeTeamRoomId}
+                            roomId={activeTeamRoomId}
+                            showBack={false}
+                            onBack={closeTeamChats}
+                            initialInput={roomDrafts.current.get(activeTeamRoomId) ?? ''}
+                            onInputChange={text => roomDrafts.current.set(activeTeamRoomId, text)}
+                          />
+                        </div>
+                      )}
+                      <div className={activeTeamRoomId ? 'hidden' : 'contents'}>
                       <DeveloperChatWorkspace
                         teamActivity={isMobile ? null : teamActivity}
                         readOnly={isReadOnlyChatSession(activeSessionRecord)}
+                        chatAgent={activeChatAgent}
                         newChatContext={
                           <NewChatContextSelector
                             projects={projects}
@@ -6125,6 +6155,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         onUpdateQueueItem={handleUpdateQueueItem}
                         onVoiceInput={handleVoiceInput}
                       />
+                      </div>
                       {parallelChats.map((parallelChat, panelIndex) => {
                         const panelProject = projects.find((project) => project.id === parallelChat.session.projectId)
                         return (
@@ -6156,7 +6187,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       })}
                     </>
                   )}
-                </div>
               </div>
               </>
             )}
@@ -6189,9 +6219,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                   }
                   setCurrentView(view)
                 }}
-                contextualItems={currentView === 'threads' ? threadSidebarItems : currentView === 'chat' ? [
-                  { id: 'team-chats', label: 'Team Chats', icon: MessagesSquare, active: showTeamChats, onSelect: openTeamChats },
-                ] : undefined}
+                contextualItems={currentView === 'threads' ? threadSidebarItems : undefined}
                 contextualPanel={repositoriesPanel}
                 sessionSelector={
                   <ErrorBoundary name="Project sidebar" variant="section" className="h-full" resetKeys={[activeProjectId, activeSessionId, projects.length, personalSessions.length]}>
@@ -6200,6 +6228,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       personalSessions={sidebarPersonalSessions}
                       activeProjectId={activeProjectId}
                       activeSessionId={activeSessionId}
+                      openSessionIds={openChatSessionIds}
                       isMobile
                       renderAgentChats={renderAgentChats}
                       loading={projectsLoading}
@@ -6359,6 +6388,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     </TooltipProvider>
     </UnreadChatCountContext.Provider>
     </ScreenShareProvider>
+    </MeetingVoiceProfilesProvider>
     </MeetingRecordingContext.Provider>
   )
 }

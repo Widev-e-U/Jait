@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { ChatLoop } from '@jait/shared'
 import { describe, expect, it } from 'vitest'
 import { LoopGoalCard } from './loop-goal-card'
+import { TeamGoalCard, teamGoalAsLoop } from '@/components/manager/team-room'
 
 const loop: ChatLoop = {
   id: 'goal', goal: 'Finish migration', criteria: ['All checks pass'], status: 'error',
@@ -37,6 +38,27 @@ describe('stopped goal visibility', () => {
   })
 })
 
+
+describe('team goals', () => {
+  const teamGoal = { description: 'Ship #264', criteria: ['Issue closed', 'Board updated', 'Merged'], status: 'active' as const, evidence: ['closed in abc'] }
+  const renderTeam = (goal: Parameters<typeof teamGoalAsLoop>[1]) => renderToStaticMarkup(createElement(TeamGoalCard, { roomId: 'room', goal, mobile: false }))
+
+  it('treats criteria as milestones, completed up to the first criterion without evidence', () => {
+    const loop = teamGoalAsLoop('room', teamGoal)
+    expect(loop.criteria).toEqual(teamGoal.criteria)
+    expect(loop.completedMilestones).toBe(1)
+    expect(teamGoalAsLoop('room', { ...teamGoal, status: 'completed' }).completedMilestones).toBe(3)
+  })
+  it('shows the team status and evidence without loop controls', () => {
+    const html = renderTeam({ ...teamGoal, status: 'blocked' })
+    expect(html).toContain('aria-label="Team goal"')
+    expect(html).toContain('1/3')
+    expect(html).toContain('blocked')
+    expect(html).toContain('closed in abc')
+    expect(html).not.toContain('goal loop')
+    expect(html).not.toContain('turns')
+  })
+})
 
 describe('goal progress diagnostics', () => {
   it('shows repeated checkpoint warnings and measured timings', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { summarizeUsage } from "./usage.js";
+import { summarizeUsage, TurnUsageAccumulator } from "./usage.js";
 
 describe("summarizeUsage", () => {
   it("aggregates cache counters and estimates only when every round is known", () => {
@@ -10,5 +10,17 @@ describe("summarizeUsage", () => {
     expect(incomplete?.cachedPromptTokens).toBeUndefined();
     expect(incomplete?.cacheWriteTokens).toBeUndefined();
     expect(incomplete?.cost).toBeUndefined();
+  });
+});
+
+describe("TurnUsageAccumulator", () => {
+  it("ignores all-zero turn reports without overwriting positive usage or dropping zero-output turns", () => {
+    const accumulator = new TurnUsageAccumulator();
+    const empty = { scope: "turn", inputTokens: 0, outputTokens: 0 } as const;
+    accumulator.add(empty);
+    expect(accumulator.metrics(1)).toBeUndefined();
+    accumulator.add({ ...empty, inputTokens: 12 });
+    accumulator.add(empty);
+    expect(accumulator.metrics(1)).toMatchObject({ totalTokens: 12, completionTokens: 0, tokenUsageEstimated: false });
   });
 });

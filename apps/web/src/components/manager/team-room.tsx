@@ -1,13 +1,11 @@
 import { jaitDestinationHref } from '@jait/shared'
 import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
 import { MessageText } from '@/components/ui/message-text'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react'
-import { useVirtualizer } from '@tanstack/react-virtual'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { teamMessageDeliveryState, type AgentRuntimeState, type TeamDelivery, type TeamRoomMessage } from '@jait/shared'
 import { DeliveryIndicator } from '@/components/chat/delivery-indicator'
-import { ArrowDown, ArrowLeft, ExternalLink, MoreHorizontal } from 'lucide-react'
+import { ChevronDown, ExternalLink } from 'lucide-react'
 import { teamChatApi, type TeamRoomSnapshot } from '@/lib/team-chat-api'
-import { Button } from '@/components/ui/button'
 import { PromptInput, type PromptInputHandle } from '@/components/chat/prompt-input'
 import type { ChatAttachment } from '@/hooks/useChat'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
@@ -18,7 +16,13 @@ import { segmentTeamMentions, type TeamMentionMember } from '@/lib/team-mentions
 import { agentsApi } from '@/lib/agents-api'
 import { agentLiveStatePresentation, aggregateAgentLiveState } from '@/lib/agent-live-state'
 import { agentRuntimeState } from '@/lib/agent-runtime'
-import { useStickToBottom } from '@/components/chat/use-stick-to-bottom'
+import { Conversation } from '@/components/chat/conversation'
+import { ConversationBubble, ConversationMessageText } from '@/components/chat/conversation-bubble'
+import { ConversationHeader } from '@/components/chat/conversation-header'
+import { ConversationComposer } from '@/components/chat/chat-composer-surface'
+import { LoopGoalCard } from '@/components/chat/loop-goal-card'
+import { useIsMobile } from '@/hooks/useIsMobile'
+import type { ChatLoop } from '@jait/shared'
 
 function deliveryRuntimeState(delivery: TeamDelivery): AgentRuntimeState {
   if (delivery.status === 'cancelled') return 'interrupted'
@@ -33,12 +37,12 @@ export function TeamMessageAvatar({ message }: { message: TeamRoomMessage }) {
 }
 export function TeamMessageBody({ content, members }: { content: string; members: readonly TeamMentionMember[] }) {
   const segments = segmentTeamMentions(content, members)
-  return <p className="mt-1 whitespace-pre-wrap break-words text-sm">{segments.map((segment, index) => segment.kind === 'text'
+  return <ConversationMessageText>{segments.map((segment, index) => segment.kind === 'text'
     ? <span key={index}><MessageText>{segment.text}</MessageText></span>
     : <span key={index} className="inline-flex items-center gap-1 align-baseline" data-testid="team-mention">
         <AgentAvatar avatar={segment.member.avatar || 'Nova'} className="h-4 w-4 shrink-0" />
         <span className="font-medium text-primary">{segment.text}</span>
-      </span>)}</p>
+      </span>)}</ConversationMessageText>
 }
 
 const TEAM_PAGE_SIZE = 10
@@ -55,31 +59,25 @@ function mergeLatestPage(prev: TeamRoomSnapshot | null, next: TeamRoomSnapshot):
     deliveries: [...prev.deliveries.filter(delivery => olderIds.has(delivery.messageId)), ...next.deliveries] }
 }
 
-const expandedRoomGoals = new Map<string, boolean>()
-const roomGoalStorageKey = (roomId: string) => 'jait:team-goal:' + roomId
+type TeamGoal = NonNullable<TeamRoomSnapshot['room']['goal']>
+const TRANSCRIPT_MAX_WIDTH_PX = 896 // Shared transcript content column, max-w-4xl.
+const TRANSCRIPT_PADDING_PX = 16 // Shared desktop transcript inset.
 
-function isRoomGoalExpanded(roomId: string) {
-  try {
-    const saved = sessionStorage.getItem(roomGoalStorageKey(roomId))
-    if (saved !== null) return saved === 'true'
-  } catch { /* Keep room state in memory when browser storage is unavailable. */ }
-  return expandedRoomGoals.get(roomId) ?? false
+/** Present a team goal through the loop chat goal card: criteria are its milestones. */
+export function teamGoalAsLoop(roomId: string, goal: TeamGoal): ChatLoop {
+  const evidence = goal.evidence ?? []
+  const firstOpen = goal.criteria.findIndex((_, index) => !evidence[index])
+  return {
+    id: 'team-goal:' + roomId, goal: goal.description, criteria: goal.criteria,
+    completedMilestones: goal.status === 'completed' ? goal.criteria.length : firstOpen < 0 ? goal.criteria.length : firstOpen,
+    status: goal.status === 'completed' ? 'completed' : goal.status === 'active' ? 'running' : 'paused',
+    iteration: 0, revision: 0, checkedIteration: -1, summary: '', nextMessage: '', evidence, updatedAt: '',
+  }
 }
 
-export function TeamGoalPanel({ roomId, goal }: { roomId: string; goal: NonNullable<TeamRoomSnapshot['room']['goal']> }) {
-  const [expanded, setExpanded] = useState(() => isRoomGoalExpanded(roomId))
-  return <details open={expanded} onToggle={event => {
-    const next = event.currentTarget.open
-    expandedRoomGoals.set(roomId, next)
-    try { sessionStorage.setItem(roomGoalStorageKey(roomId), String(next)) } catch { /* In-memory fallback above. */ }
-    setExpanded(next)
-  }} className="shrink-0 border-b bg-muted/30 text-xs">
-    <summary className="min-h-11 cursor-pointer content-center px-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">Goal · {goal.status}<span className="ml-2 font-normal text-muted-foreground">{goal.criteria.length} criteria</span></summary>
-    <div data-testid="team-goal-content" className="max-h-32 overflow-y-auto overscroll-contain px-3 pb-3 sm:max-h-40">
-      <p className="whitespace-pre-wrap break-words">{goal.description}</p>
-      <ul className="mt-2 list-disc space-y-1 break-words pl-4 text-muted-foreground">{goal.criteria.map((criterion, index) => <li key={index}>{criterion}{goal.evidence?.[index] && <span> — {goal.evidence[index]}</span>}</li>)}</ul>
-    </div>
-  </details>
+export function TeamGoalCard({ roomId, goal, mobile }: { roomId: string; goal: TeamGoal; mobile: boolean }) {
+  return <LoopGoalCard key={roomId} sessionId={'team-room:' + roomId} loop={teamGoalAsLoop(roomId, goal)} mobile={mobile}
+    horizontalMilestones statusLabel={goal.status} showEvidence ariaLabel="Team goal" />
 }
 
 export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false, initialInput = '', onInputChange, onRuntimeChange, backLabel = 'Back to agents', showBack = true }: {
@@ -103,8 +101,8 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [listError, setListError] = useState<string | null>(null)
-  const { scrollRef, contentRef, isAtBottom, onScroll, scrollToBottom } = useStickToBottom()
   const messages = snapshot?.messages
+  const messageContents = useMemo(() => messages?.map(message => message.content), [messages])
   const messageById = useMemo(() => new Map(messages?.map(message => [message.id, message])), [messages])
   const deliveriesByMessage = useMemo(() => {
     const grouped = new Map<string, NonNullable<TeamRoomSnapshot['deliveries']>>()
@@ -115,15 +113,6 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
     }
     return grouped
   }, [snapshot?.deliveries])
-  const virtualizer = useVirtualizer({
-    count: messages?.length ?? 0,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => 140,
-    getItemKey: index => messages?.[index]?.id ?? index,
-    overscan: 5,
-    gap: 20,
-    scrollMargin: 16,
-  })
   const retryKey = useRef<{ content: string; signature: string; key: string } | null>(null)
 
   useEffect(() => {
@@ -173,36 +162,27 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
       catch (error) { if (active) { setMemberStates(new Map()); setListError(error instanceof Error ? error.message : 'Could not load conversation') } }
       finally { if (active) timer = setTimeout(() => { void refresh() }, 2000) }
     }
-    setSnapshot(null); setMemberStates(new Map()); setDecisionMessage(null)
+    setSnapshot(null); setMemberStates(new Map()); setDecisionMessage(null); setListError(null)
     setInput(initialInput); setError(null); retryKey.current = null
     void refresh()
     return () => { active = false; clearTimeout(timer) }
   }, [roomId])
   const [loadingOlder, setLoadingOlder] = useState(false)
   const loadingOlderRef = useRef(false)
+  const [historyFailed, setHistoryFailed] = useState(false)
   const loadOlder = async () => {
     const first = snapshot?.messages[0]
     if (!first || !snapshot.hasMore || loadingOlderRef.current) return
-    loadingOlderRef.current = true; setLoadingOlder(true)
+    loadingOlderRef.current = true; setLoadingOlder(true); setHistoryFailed(false)
     try {
       const page = await teamChatApi.get(roomId, { limit: TEAM_PAGE_SIZE, before: first.id })
       setSnapshot(prev => {
         if (!prev || prev.room.id !== roomId || prev.messages[0]?.id !== first.id) return prev
         return { ...prev, messages: [...page.messages, ...prev.messages], hasMore: page.hasMore, deliveries: [...page.deliveries.filter(delivery => page.messages.some(message => message.id === delivery.messageId)), ...prev.deliveries] }
       })
-      // Keep the previously-first message in view after prepending.
-      requestAnimationFrame(() => virtualizer.scrollToIndex(page.messages.length, { align: 'start' }))
-    } catch (error) { setListError(error instanceof Error ? error.message : 'Could not load older messages') }
+    } catch { setHistoryFailed(true) }
     finally { loadingOlderRef.current = false; setLoadingOlder(false) }
   }
-  const handleScroll = (event: UIEvent<HTMLDivElement>) => {
-    onScroll(event)
-    if (event.currentTarget.scrollTop < 120) void loadOlder()
-  }
-  const loadedRoomId = snapshot?.room.id
-  useLayoutEffect(() => {
-    if (loadedRoomId) scrollToBottom('auto')
-  }, [loadedRoomId, scrollToBottom])
   const send = async (attachments: ChatAttachment[] = []) => {
     if ((!input.trim() && !attachments.length) || sending) return
     const content = input.trim() || 'Please review the attached files.'
@@ -224,45 +204,67 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
   const identity = snapshot?.room.id === roomId
     ? { ...snapshot.room, members: snapshot.members }
     : initialIdentity?.id === roomId ? initialIdentity : undefined
+  const mobile = useIsMobile()
+  const transcriptAreaRef = useRef<HTMLDivElement>(null)
+  const [transcriptAreaWidth, setTranscriptAreaWidth] = useState(0)
+  useLayoutEffect(() => {
+    const area = transcriptAreaRef.current
+    if (!area) return
+    const measure = () => setTranscriptAreaWidth(area.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(area)
+    return () => observer.disconnect()
+  }, [])
+  // Like loop chats: float the goal in the left gutter when the centered
+  // transcript leaves room, otherwise dock it above the conversation.
+  const goalGutterWidth = (transcriptAreaWidth - 2 * TRANSCRIPT_PADDING_PX - TRANSCRIPT_MAX_WIDTH_PX) / 2
+  const goalInGutter = !mobile && goalGutterWidth >= 136
+  const goal = snapshot?.room.goal ? <TeamGoalCard roomId={roomId} goal={snapshot.room.goal} mobile={mobile} /> : null
   return <div className="flex min-h-0 flex-1 flex-col">
-    {!embedded && <header className="flex shrink-0 items-center gap-3 border-b px-4 py-3">
-      {showBack && <Button size="icon" variant="ghost" onClick={onBack} aria-label={backLabel}><ArrowLeft className="h-4 w-4" /></Button>}
-      {identity ? <TeamAvatar members={identity.members} memberStates={memberStates} />
-        : <span role="img" aria-label="Loading team members" className="h-12 w-12 shrink-0 rounded-full bg-muted" />}
-      <div className="min-w-0"><h1 className="section-title truncate">{identity?.name ?? 'Team conversation'}</h1>
-        <p className="truncate text-xs text-muted-foreground">{identity?.members.map(member => {
-          const state = memberStates.get(member.id)
-          return state && state !== 'idle' ? `${member.name} · ${agentLiveStatePresentation(state).label}` : member.name
-        }).join(', ')}</p></div>
+    {!embedded && <ConversationHeader
+      compact
+      back={showBack ? { label: backLabel, onClick: onBack } : undefined}
+      title={identity?.name ?? 'Team conversation'}
+      avatar={identity ? <TeamAvatar members={identity.members} memberStates={memberStates} size={32} />
+        : <span role="img" aria-label="Loading team members" className="h-8 w-8 shrink-0 rounded-full bg-muted" />}
+      subtitle={identity?.members.length ? <span className="truncate">{identity.members.map(member => {
+        const state = memberStates.get(member.id)
+        return state && state !== 'idle' ? `${member.name} · ${agentLiveStatePresentation(state).label}` : member.name
+      }).join(', ')}</span> : undefined}
+    >
       <CopyDestinationLink href={jaitDestinationHref('agents.team', { teamRoom: roomId })} label="Copy team link" />
-    </header>}
-    {snapshot?.room.goal && <TeamGoalPanel key={roomId} roomId={roomId} goal={snapshot.room.goal} />}
-    <div className="relative min-h-0 flex-1">
-    <div ref={scrollRef} onScroll={handleScroll} className="h-full overflow-y-auto overscroll-contain p-4" aria-label="Team conversation" role="log" aria-live="polite">
-      <div ref={contentRef} className="min-h-full">
-      {snapshot?.hasMore && <div className="mx-auto mb-3 max-w-3xl text-center">
-        <Button variant="ghost" size="sm" disabled={loadingOlder} onClick={() => { void loadOlder() }}>{loadingOlder ? 'Loading older messages…' : 'Load older messages'}</Button>
-      </div>}
-      {listError && <p role="alert" className="text-sm text-destructive">{listError}</p>}
-      {snapshot && snapshot.messages.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">Tell the team what you want to accomplish. The team will route your message to the right agent.</p>}
-      <div className="relative mx-auto max-w-3xl" style={{ height: virtualizer.getTotalSize() }}>{snapshot && virtualizer.getVirtualItems().map(row => {
-        const message = snapshot.messages[row.index]
-        if (!message) return null
-        const decision = message.routingDecision ?? messageById.get(message.parentMessageId ?? '')?.routingDecision
-        const deliveries = deliveriesByMessage.get(message.id) ?? []
-        return <article key={row.key} ref={virtualizer.measureElement} data-index={row.index} style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${row.start - 16}px)` }} className="flex items-start gap-3" data-testid="team-message">
-          <TeamMessageAvatar message={message} />
-          <div className="min-w-0 flex-1 rounded-lg bg-muted/50 px-3 py-2">
-            <div className="flex flex-wrap items-baseline gap-2"><strong className="text-sm">{message.sender.name}</strong>
-              <time className="text-[10px] text-muted-foreground" dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
-              {message.sender.kind === 'user' && <DeliveryIndicator state={teamMessageDeliveryState(deliveries)} testId="team-delivery-state" />}
-              {message.kind !== 'discussion' && <span className="text-[10px] text-muted-foreground">{message.kind}</span>}
-              <DropdownMenu><DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="ml-auto h-6 w-6" aria-label={`Message actions for ${message.sender.name}`}><MoreHorizontal className="h-4 w-4" /></Button>
-              </DropdownMenuTrigger><DropdownMenuContent align="end">
+    </ConversationHeader>}
+    {goal && !goalInGutter && <div data-testid="team-goal-overlay" className="relative z-10 mx-2 mt-2 flex max-h-[40%] min-h-0 shrink-0 flex-col">{goal}</div>}
+    <div ref={transcriptAreaRef} className="relative flex min-h-0 flex-1 flex-col">
+      {goal && goalInGutter && <div data-testid="team-goal-overlay" className="pointer-events-none absolute left-2 top-2 z-10 flex max-h-[calc(100%-1rem)] min-h-0 flex-col"
+        style={{ width: Math.min(goalGutterWidth, 240) }}>{goal}</div>}
+      {listError && <p role="alert" className="px-3 py-2 text-sm text-destructive">{listError}</p>}
+      {messages?.length === 0 && <p className="px-3 py-10 text-center text-sm text-muted-foreground">Tell the team what you want to accomplish. The team will route your message to the right agent.</p>}
+      <Conversation key={roomId} variant="messenger" mobile={mobile} logLabel="Team conversation"
+        loading={!snapshot && !listError} messageContents={messageContents}
+        hasMore={snapshot?.hasMore} onLoadMore={() => { void loadOlder() }}
+        historyRequest={loadingOlder ? 'earlier' : undefined} historyError={historyFailed ? 'earlier' : undefined}
+      >
+        {snapshot?.messages.map(message => {
+          const decision = message.routingDecision ?? messageById.get(message.parentMessageId ?? '')?.routingDecision
+          const deliveries = deliveriesByMessage.get(message.id) ?? []
+          const own = message.sender.kind === 'user'
+          return <ConversationBubble
+            key={message.id} messageId={message.id} sender={message.sender.name} own={own} showOwnSender
+            timestamp={Date.parse(message.createdAt)} avatar={<TeamMessageAvatar message={message} />}
+            articleProps={{ 'data-testid': 'team-message', className: 'pb-3' }}
+            headerStatus={message.kind !== 'discussion' && <span>{message.kind}</span>}
+            headerActions={<DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className="rounded p-0.5 text-muted-foreground/70 transition hover:bg-background/60 hover:text-muted-foreground" aria-label={`Message actions for ${message.sender.name}`}><ChevronDown className="size-icon-sm" aria-hidden="true" /></button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={() => setDecisionMessage({ ...message, routingDecision: decision })}>View routing decision</DropdownMenuItem>
-              </DropdownMenuContent></DropdownMenu>
-            </div>
+              </DropdownMenuContent>
+            </DropdownMenu>}
+            delivery={own && <DeliveryIndicator state={teamMessageDeliveryState(deliveries)} testId="team-delivery-state" />}
+          >
             <TeamMessageBody content={message.content} members={snapshot.members} />
             {message.attachments?.map((attachment, index) => <p key={index} className="mt-1 text-xs text-muted-foreground">📎 {attachment.name}</p>)}
             {message.recipientIds.length > 0 && <p className="mt-2 text-xs text-muted-foreground">To: {message.recipientIds.map(id => snapshot.members.find(member => member.id === id)?.name ?? id).join(', ')}</p>}
@@ -273,15 +275,9 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
               <span className={delivery.status === 'failed' || delivery.status === 'interrupted' ? 'text-destructive' : 'text-muted-foreground'}>{delivery.status}</span>
               {delivery.error && <span className="text-destructive">{delivery.error}</span>}
             </div>)}
-          </div>
-        </article>
-      })}</div>
-      </div>
-    </div>
-    {!isAtBottom && <Button variant="secondary" size="icon" className="absolute bottom-3 right-4 h-11 w-11 rounded-full shadow-md"
-      aria-label="Jump to latest messages" onClick={() => scrollToBottom(window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth')}>
-      <ArrowDown className="h-5 w-5" />
-    </Button>}
+          </ConversationBubble>
+        })}
+      </Conversation>
     </div>
     <Dialog open={!!decisionMessage} onOpenChange={open => { if (!open) setDecisionMessage(null) }}>
       <DialogContent className="max-h-[80vh] overflow-y-auto">
@@ -298,13 +294,11 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
         </div> : <p className="text-sm text-muted-foreground">No routing decision was recorded for this message. It may predate decision history, have explicitly addressed recipients, or be a passive team update.</p>}
       </DialogContent>
     </Dialog>
-    <div className="shrink-0 border-t p-3">
-      <div className="mx-auto max-w-3xl space-y-2">
-        <PromptInput key={roomId} ref={composer} draftStateKey={`team-room:${roomId}`} value={input} onChange={changeInput} onSubmit={(_files, attachments) => { void send(attachments) }}
-          disabled={!snapshot || sending} submitLoading={sending} placeholder="Message the team…" showSendTargetSelector={false} />
-        {!embedded && <p className="text-xs text-muted-foreground">The team chooses who responds based on roles and conversation context.</p>}
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      </div>
-    </div>
+    <ConversationComposer>
+      <PromptInput key={roomId} ref={composer} layout="compact" draftStateKey={`team-room:${roomId}`} value={input} onChange={changeInput} onSubmit={(_files, attachments) => { void send(attachments) }}
+        disabled={!snapshot || sending} submitLoading={sending} placeholder="Message the team…" showSendTargetSelector={false} />
+      {!embedded && <p className="mt-2 text-xs text-muted-foreground">The team chooses who responds based on roles and conversation context.</p>}
+      {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
+    </ConversationComposer>
   </div>
 }

@@ -88,6 +88,31 @@ describe('Notification image retrieval', () => {
     const sender = await service.notificationAvatar('test', '!room:test', '$message');
     expect(await sharp(sender).metadata()).toMatchObject({ format: 'jpeg', width: 40 });
   });
+  it('recovers the group sender photo when cached and current member avatars are stale', async () => {
+    const { service, c, room, message } = setup();
+    const sharp = (await import('sharp')).default;
+    const senderPhoto = await sharp({ create: { width: 40, height: 40, channels: 3, background: 'green' } }).png().toBuffer();
+    room.summary.avatarUrl = 'mxc://test/group';
+    room.states = [{ type: 'm.room.member', state_key: '@bob:test', content: { avatar_url: 'mxc://test/stale' } }] as any;
+    room.events.push(message('$message', '@bob:test'));
+    const requests: string[] = [];
+    c.client.doRequest.mockImplementation(async (_method, url) => {
+      requests.push(url);
+      if (url === '/_matrix/client/v3/rooms/!room%3Atest/state/m.room.member/%40bob%3Atest') return { avatar_url: 'mxc://test/stale' };
+      if (url === '/_matrix/client/v3/profile/%40bob%3Atest/avatar_url') return { avatar_url: 'mxc://test/bob' };
+      if (url === '/_matrix/client/v1/media/download/test/bob') return senderPhoto;
+      throw new Error('Matrix media unavailable');
+    });
+
+    const avatar = await service.notificationAvatar('test', '!room:test', '$message');
+    expect(await sharp(avatar).metadata()).toMatchObject({ format: 'jpeg', width: 40 });
+    expect(requests).toEqual([
+      '/_matrix/client/v1/media/download/test/stale',
+      '/_matrix/client/v3/rooms/!room%3Atest/state/m.room.member/%40bob%3Atest',
+      '/_matrix/client/v3/profile/%40bob%3Atest/avatar_url',
+      '/_matrix/client/v1/media/download/test/bob',
+    ]);
+  });
   it('returns a bounded JPEG only for an image in the owner’s visible joined room', async () => {
     const { service, c, room, message } = setup();
     const sharp = (await import('sharp')).default;

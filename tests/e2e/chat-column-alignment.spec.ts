@@ -28,7 +28,12 @@ async function openAlignmentFixture(page: Page) {
 for (const viewport of viewports) {
   test(`message edges align with the composer at ${viewport.name}`, async ({ page }) => {
     await page.setViewportSize({ width: viewport.width, height: viewport.height })
-    await openAlignmentFixture(page)
+    const editor = await openAlignmentFixture(page)
+    const userText = page.locator(USER_BUBBLE_SELECTOR).getByText('A right aligned user message', { exact: true })
+    const assistantText = page.locator(MESSAGE_SELECTOR).first().getByText('Assistant message aligned with the composer.', { exact: true })
+    const fontSize = await userText.evaluate(element => getComputedStyle(element).fontSize)
+    await expect(editor).toHaveCSS('font-size', fontSize)
+    await expect(assistantText).toHaveCSS('font-size', fontSize)
 
     const rail = page.getByRole('navigation', { name: 'Chat message navigation' })
     if (viewport.width >= 980) await expect(rail).toBeVisible()
@@ -97,10 +102,10 @@ test('message rail previews user prompts and jumps across virtualized history', 
     lines.map(line => getComputedStyle(line).width),
   )
   const messageFontSize = await page.locator('[data-conversation-scroll]').getByText('A right aligned user message').evaluate(element => getComputedStyle(element).fontSize)
-  const restingWidth = '18px'
-  const outerWidth = '23px'
-  const innerWidth = '28px'
-  const activeWidth = '34px'
+  const restingWidth = '24px'
+  const outerWidth = '31px'
+  const innerWidth = '40px'
+  const activeWidth = '50px'
   const restingWidths = Array(8).fill(restingWidth)
   await expect.poll(tickWidths).toEqual(restingWidths)
 

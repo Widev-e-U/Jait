@@ -36,7 +36,6 @@ use crate::{
             ACCOUNT_LABEL_CONFLICT, AccountAdapterFactory, AccountDefinition, AccountHomeLease,
             AccountLaunch, ProviderAccountService,
         },
-        provider_quota_fetchers::CodexRateLimitOptions,
         provider_usage::ProviderUsageService,
         subscription_usage_fetchers::{UsageTransport, native_transport},
         usage_refresh_cache::{RefreshOptions, UsageRefreshCache},
@@ -461,60 +460,59 @@ impl UsageStore for DbUsageStore {
         let refreshes = self.refreshes.clone();
         let nodes = self.nodes.clone();
         Box::pin(async move {
-            let rows: Vec<Value> = accounts
+            let mut rows: Vec<Value> = accounts
                 .list(user.clone())
                 .await?
                 .into_iter()
                 .map(record)
                 .collect();
-            let ids: Vec<String> = rows
-                .iter()
-                .filter_map(|row| row["id"].as_str().map(str::to_owned))
-                .collect();
-            let refreshed = if mode == RefreshMode::Cached {
-                None
-            } else {
+            let mut refreshed = UsageRefreshResult::default();
+            if mode != RefreshMode::Cached {
                 let fingerprint =
                     Sha256::digest(serde_json::to_vec(&rows).map_err(|e| e.to_string())?);
                 let key = format!("{user}:{fingerprint:x}");
-                let (accounts, user, usage) = (accounts.clone(), user.clone(), usage.clone());
-                let ids_empty = ids.is_empty();
-                Some(
-                    refreshes
-                        .run(
-                            &key,
-                            move || async move {
-                                let errors = if ids_empty {
-                                    BTreeMap::new()
-                                } else {
-                                    let cancel = ProcessCancellation::default();
-                                    let codex = CodexRateLimitOptions::default();
-                                    // Currently only descriptor-relative OpenCode Go HTTP reads
-                                    // perform I/O here. Bound the total time across accounts.
-                                    tokio::time::timeout(
-                                        Duration::from_secs(30),
-                                        accounts.refresh_usage(
-                                            user, &usage, &codex, &transport, &cancel,
-                                        ),
-                                    )
-                                    .await
-                                    .map_err(|_| "Provider usage refresh timed out")??
-                                };
-                                Ok(UsageRefreshResult {
-                                    errors,
-                                    generated_at: chrono::Utc::now()
-                                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                                })
-                            },
-                            RefreshOptions {
-                                force: mode == RefreshMode::Force,
-                                ..RefreshOptions::default()
-                            },
-                        )
-                        .await
-                        .map_err(|error| error.as_str().to_owned())?,
-                )
-            };
+                let (refresh_accounts, refresh_user, refresh_usage) =
+                    (accounts.clone(), user.clone(), usage.clone());
+                let force = mode == RefreshMode::Force;
+                refreshed = refreshes
+                    .run(
+                        &key,
+                        move || async move {
+                            let errors = tokio::time::timeout(
+                                Duration::from_secs(30),
+                                refresh_accounts.refresh_usage(
+                                    refresh_user,
+                                    &refresh_usage,
+                                    &transport,
+                                    force,
+                                ),
+                            )
+                            .await
+                            .map_err(|_| "Provider usage refresh timed out")??;
+                            Ok(UsageRefreshResult {
+                                errors,
+                                generated_at: chrono::Utc::now()
+                                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                            })
+                        },
+                        RefreshOptions {
+                            force,
+                            ..RefreshOptions::default()
+                        },
+                    )
+                    .await
+                    .map_err(|error| error.as_str().to_owned())?;
+                rows = accounts
+                    .list(user.clone())
+                    .await?
+                    .into_iter()
+                    .map(record)
+                    .collect();
+            }
+            let ids = rows
+                .iter()
+                .filter_map(|row| row["id"].as_str().map(str::to_owned))
+                .collect();
             let node_ids = rows
                 .iter()
                 .filter_map(|row| row["nodeId"].as_str())
@@ -523,11 +521,10 @@ impl UsageStore for DbUsageStore {
                 .collect();
             let node_names = nodes.owned_node_names(user.clone(), node_ids).await?;
             let quotas = usage.list_for_user(user, ids).await?;
-            let refreshed = refreshed.unwrap_or_else(|| UsageRefreshResult {
-                generated_at: chrono::Utc::now()
-                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                ..UsageRefreshResult::default()
-            });
+            if mode == RefreshMode::Cached {
+                refreshed.generated_at =
+                    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            }
             Ok(crate::services::usage_summary::summarize_provider_usage(
                 &rows,
                 &quotas,

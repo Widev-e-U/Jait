@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { loadConfig } from '../config.js'
 import { ProviderRegistry } from '../providers/registry.js'
 import { signAuthToken } from '../security/http-auth.js'
+import { ProviderUpdateService } from '../services/provider-updates.js'
 import { registerProviderRoutes } from './providers.js'
 
 /**
@@ -77,7 +78,10 @@ const GATEWAY_ACCOUNT = {
   updatedAt: new Date().toISOString(),
 }
 
-async function buildApp(proxyProviderOp = vi.fn(async () => [] as unknown)) {
+async function buildApp(
+  proxyProviderOp = vi.fn(async () => [] as unknown),
+  providerUpdateService?: ProviderUpdateService,
+) {
   const config = { ...loadConfig(), jwtSecret: 'provider-node-scope-test', logLevel: 'silent' }
   const token = await signAuthToken(USER, config.jwtSecret)
 
@@ -108,6 +112,7 @@ async function buildApp(proxyProviderOp = vi.fn(async () => [] as unknown)) {
   registerProviderRoutes(app, config, {
     providerRegistry: registry,
     providerAccountService: providerAccountService as never,
+    providerUpdateService,
     ws: ws as never,
   })
 
@@ -142,6 +147,73 @@ describe('provider listing', () => {
     expect(remoteProviders[0].providers).toContain('codex-windows')
 
     await app.close()
+  })
+
+  it('lists providers while local and remote version checks are pending, then includes their results', async () => {
+    const remoteUpdate = {
+      currentVersion: '1.0.0',
+      latestVersion: '1.1.0',
+      updateAvailable: true,
+      checkedAt: '2026-09-23T12:00:00.000Z',
+    }
+    let completeRemoteUpdate!: (value: typeof remoteUpdate) => void
+    const remoteUpdatePending = new Promise<typeof remoteUpdate>((resolve) => { completeRemoteUpdate = resolve })
+    let completeRegistryVersion!: (value: string) => void
+    const registryVersionPending = new Promise<string>((resolve) => { completeRegistryVersion = resolve })
+    const providerUpdates = new ProviderUpdateService({
+      execFile: async () => ({ stdout: '1.0.0', stderr: '' }),
+      fetchImpl: async () => Response.json({ version: await registryVersionPending }),
+    })
+    const proxyProviderOp = vi.fn(async (_nodeId: string, op: string) => {
+      if (op === 'update-status') return remoteUpdatePending
+      return { authenticated: true, login: true, logout: true, deviceCode: true }
+    })
+    const { app, headers } = await buildApp(proxyProviderOp as never, providerUpdates)
+
+    try {
+      for (const url of ['/api/providers', '/api/providers?fresh=1']) {
+        const response = await app.inject({ method: 'GET', url, headers })
+        expect(response.statusCode).toBe(200)
+        expect(response.json().providers).toEqual(expect.arrayContaining([
+          expect.objectContaining({ id: 'codex-gateway', available: true }),
+          expect.objectContaining({ id: 'codex-windows', available: true }),
+        ]))
+      }
+      expect(proxyProviderOp.mock.calls.filter(([, operation]) => operation === 'update-status')).toHaveLength(1)
+
+      completeRemoteUpdate(remoteUpdate)
+      completeRegistryVersion('1.2.0')
+      await providerUpdates.getStatus('codex')
+
+      const response = await app.inject({ method: 'GET', url: '/api/providers', headers })
+      expect(response.json().providers).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'codex-gateway', update: expect.objectContaining({ latestVersion: '1.2.0', updateAvailable: true }) }),
+        expect.objectContaining({ id: 'codex-windows', update: remoteUpdate }),
+      ]))
+    } finally {
+      completeRemoteUpdate(remoteUpdate)
+      completeRegistryVersion('1.2.0')
+      await app.close()
+    }
+  })
+
+  it('keeps gateway providers available when a remote auth probe times out', async () => {
+    const proxyProviderOp = vi.fn(async () => { throw new Error('Remote auth probe timed out') })
+    const { app, headers } = await buildApp(proxyProviderOp as never)
+
+    try {
+      const response = await app.inject({ method: 'GET', url: '/api/providers?fresh=1', headers })
+      expect(response.statusCode).toBe(200)
+      expect(response.json().providers).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'codex-gateway', available: true }),
+        expect.objectContaining({ id: 'codex-windows', available: false, unavailableReason: 'Remote auth probe timed out' }),
+      ]))
+      expect(proxyProviderOp).toHaveBeenCalledWith(
+        'windows-node', 'auth-status', { providerId: 'codex-windows', providerType: 'codex' }, 8_000,
+      )
+    } finally {
+      await app.close()
+    }
   })
 
   it('marks a device account unavailable with a reason when it is not signed in', async () => {

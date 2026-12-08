@@ -88,6 +88,7 @@ type PromptChipReference =
 interface PromptInputProps {
   /** Personal messaging keeps the editor, shortcuts and attachments without AI/project controls. */
   variant?: 'assistant' | 'messenger'
+  layout?: 'compact' | 'standard'
   messengerService?: string
   /** Optional direct file transport, e.g. encrypted Matrix uploads (never the AI attachment path). */
   onFilesSelected?: (files: File[]) => void
@@ -1033,6 +1034,7 @@ function ComposerSendSplitButton({
 
 export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(function PromptInput({
   variant = 'assistant',
+  layout = variant === 'messenger' ? 'compact' : 'standard',
   messengerService,
   onFilesSelected,
   maxPastedImageBytes,
@@ -1101,7 +1103,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const savedSelectionRef = useRef<Range | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const isMobile = useIsMobile()
-  const isMessenger = variant === 'messenger'
+  const compactLayout = layout === 'compact'
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false)
   const emojiToggleRef = useRef<HTMLButtonElement>(null)
   const [compactFooterControls, setCompactFooterControls] = useState(false)
@@ -2512,7 +2514,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         type="button"
         size="icon"
         variant="ghost"
-        className={cn('shrink-0 rounded-lg', isMessenger && 'h-9 w-9 rounded-full text-muted-foreground hover:text-foreground [&_svg]:size-[22px]')}
+        className={cn('shrink-0 rounded-lg', compactLayout && 'h-9 w-9 rounded-full text-muted-foreground hover:text-foreground [&_svg]:size-[22px]')}
         disabled={composerDisabled}
         onClick={() => fileInputRef.current?.click()}
         aria-label="Attach files"
@@ -2565,25 +2567,27 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   )
 
   const dictateButton = onVoiceInput && !voiceRecording && !voiceTranscribing ? (
-    <TooltipHint side="bottom" content={isMessenger ? 'Dictate with your configured speech-to-text provider' : 'Voice input'}>
+    <TooltipHint side="bottom" content={compactLayout ? 'Dictate with your configured speech-to-text provider' : 'Voice input'}>
       <Button
         type="button"
         size="icon"
         variant="ghost"
-        className={cn('shrink-0 rounded-lg', isMessenger && 'h-9 w-9 rounded-full text-muted-foreground hover:text-foreground [&_svg]:size-[22px]')}
+        className={cn('shrink-0 rounded-lg', compactLayout && 'h-9 w-9 rounded-full text-muted-foreground hover:text-foreground [&_svg]:size-[22px]')}
         disabled={composerDisabled}
         onClick={onVoiceInput}
-        aria-label={isMessenger ? 'Dictate' : 'Voice input'}
+        aria-label={compactLayout ? 'Dictate' : 'Voice input'}
       >
         <Mic aria-hidden="true" />
       </Button>
     </TooltipHint>
   ) : null
 
-  const sendButtonClass = cn('shrink-0', isMessenger ? 'h-9 w-9 rounded-full' : 'rounded-lg')
+  const sendButtonClass = cn('shrink-0', compactLayout ? 'h-9 w-9 rounded-full' : 'rounded-lg')
 
   const sending = isLoading && sendTarget !== 'thread'
+  const hasAttachmentMicAndSend = Boolean(dictateButton) && !sending && !footerTrailingContent
   const showVoiceSend = Boolean(onVoiceSend) && (voiceRecording || voiceTranscribing)
+  const showTranscriptionInSendButton = isMobile && voiceTranscribing && showVoiceSend
   const showStreamingSend = !submitEmpty && hasStreamingSendAction
   const stopButton = onStop ? (
     <TooltipHint side="bottom" content="Stop generating">
@@ -2596,7 +2600,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         aria-label="Stop generating"
       >
         <span className="relative inline-flex size-5 items-center justify-center" aria-hidden="true">
-          <Loader2 className="absolute inset-0 !size-5 text-muted-foreground motion-safe:animate-spin" />
+          {!showTranscriptionInSendButton && <Loader2 className="absolute inset-0 !size-5 text-muted-foreground motion-safe:animate-spin" />}
           <Square className="!size-2 fill-current" />
         </span>
       </Button>
@@ -2604,7 +2608,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   ) : null
 
   const sendRegion = showVoiceSend ? (
-    <TooltipHint side="bottom" content={voiceRecording ? 'Stop recording and send' : 'Transcribing'}>
+    <TooltipHint side="bottom" content={showTranscriptionInSendButton ? undefined : voiceRecording ? 'Stop recording and send' : 'Transcribing'}>
       <Button
         type="button"
         size="icon"
@@ -2613,7 +2617,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         aria-label={voiceRecording ? 'Stop recording and send' : 'Transcribing dictation'}
         onClick={handleVoiceSend}
       >
-        {voiceTranscribing ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" aria-hidden="true" />}
+        {voiceTranscribing ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" /> : <ArrowUp className="h-4 w-4" aria-hidden="true" />}
       </Button>
     </TooltipHint>
   ) : sending ? (
@@ -2649,17 +2653,17 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     </TooltipHint>
   )
 
-  // Messenger: the mic stays in the trailing controls. While nothing is typed it takes
+  // In the compact layout, the mic stays in the trailing controls. When the draft is empty it takes
   // the send slot; send appears beside it once there is text, a chip reference, or an attachment.
-  const showComposerMic = isMessenger && Boolean(onVoiceInput) && !voiceRecording && !voiceTranscribing && !isLoading
+  const showComposerMic = compactLayout && Boolean(onVoiceInput) && !voiceRecording && !voiceTranscribing && !isLoading
   const showComposerSend = !(showComposerMic && submitEmpty)
 
   const composerTrailingControls = (
     <>
       {voiceRecording && onVoiceStop && (
         <div className="flex min-w-0 items-center gap-2">
-          {!isMobile && !isMessenger && <span className="shrink-0 text-xs font-medium text-foreground/80">Listening...</span>}
-          <VoiceLevelMeter levels={voiceLevels} compact={isMobile || isMessenger} />
+          {!isMobile && !compactLayout && <span className="shrink-0 text-xs font-medium text-foreground/80">Listening...</span>}
+          <VoiceLevelMeter levels={voiceLevels} compact={isMobile || compactLayout} />
           <Button
             type="button"
             size="sm"
@@ -2669,20 +2673,21 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
             aria-label="Finish dictation"
           >
             <MicOff className={cn('h-3.5 w-3.5', !isMobile && 'mr-1')} />
-            {!isMobile && !isMessenger && 'Done'}
+            {!isMobile && !compactLayout && 'Done'}
           </Button>
         </div>
       )}
-      {voiceTranscribing && (
-        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          {!isMessenger && 'Transcribing...'}
-        </div>
-      )}
-      {!isMessenger && footerTrailingContent}
+      <div role="status" className={voiceTranscribing && !showTranscriptionInSendButton ? 'flex items-center gap-1.5 text-xs text-muted-foreground' : 'sr-only'}>
+        {voiceTranscribing && (
+          <>
+            {!showTranscriptionInSendButton && <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden="true" />}
+            <span className={cn((isMobile || compactLayout) && 'sr-only')}>Transcribing...</span>
+          </>
+        )}
+      </div>
+      {!compactLayout && footerTrailingContent}
       {sending && (showVoiceSend || showStreamingSend) && stopButton}
-      {/* Messenger attach sits on the trailing edge, just ahead of the mic and send. */}
-      {isMessenger && attachButton}
+      {compactLayout && attachButton}
       {showComposerMic && dictateButton}
       {showComposerSend && sendRegion}
     </>
@@ -2698,7 +2703,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         merged
           ? 'bg-transparent'
           : cn(
-              isMessenger ? 'rounded-[26px]' : 'rounded-2xl',
+              compactLayout ? 'rounded-[26px]' : 'rounded-2xl',
               'border bg-background dark:bg-card focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-inset focus-within:ring-primary/20',
             ),
         !merged && dragging && 'ring-2 ring-primary/30 border-primary/40',
@@ -2769,10 +2774,10 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
           'relative',
           // 8px/12px here plus the 1px box border and the `px-2` editable keeps
           // the typed text on the transcript's 16px/20px gutter.
-          isMessenger ? 'flex items-end gap-0.5 py-1 pl-1 pr-1.5' : 'px-2 pt-3 pb-1.5 sm:px-3',
+          compactLayout ? 'flex items-end gap-0.5 py-1 pl-1 pr-1.5' : 'px-2 pt-3 pb-1.5 sm:px-3',
         )}
       >
-        {isMessenger && (
+        {compactLayout && (
           <div className="flex shrink-0 items-center pb-0.5">
             {emojiButton}
           </div>
@@ -2782,7 +2787,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
             <div
               className={cn(
                 'pointer-events-none absolute select-none text-muted-foreground leading-relaxed [font-size:0.9rem]',
-                isMessenger ? 'top-2 left-1.5' : 'top-2 left-2',
+                compactLayout ? 'top-2 left-1.5' : 'top-2 left-2',
               )}
             >
               {placeholder}
@@ -2811,7 +2816,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
             }}
             className={cn(
               'overflow-y-auto leading-relaxed outline-none text-foreground [font-size:0.9rem]',
-              isMessenger
+              compactLayout
                 ? 'min-h-[36px] max-h-[140px] py-2 px-1.5'
                 : 'min-h-[40px] max-h-[200px] py-2 px-2',
               'whitespace-pre-wrap break-words',
@@ -2821,7 +2826,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
           />
           <DelegatedTooltip containerRef={editableRef} side="bottom" />
         </div>
-        {isMessenger && (
+        {compactLayout && (
           <div className={cn(
             'flex shrink-0 items-center justify-end gap-0.5 pb-0.5',
             voiceRecording ? 'max-w-[70%]' : 'max-w-[60%]',
@@ -2933,7 +2938,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         </PopoverContent>
       </Popover>
 
-      {!isMessenger && (
+      {!compactLayout && (
         <div className="flex min-w-0 items-center gap-2 px-3 pb-2.5 pt-0.5 sm:items-start">
           {hasFooterLeftContent && (
             <div className="min-w-0 flex-1">
@@ -3001,15 +3006,21 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
               )}
             </div>
           )}
-          <div className={cn('flex shrink-0 items-center gap-1.5', isMessenger && 'gap-0.5', !isMessenger && hasFooterLeftContent ? 'pl-1' : 'ml-auto')}>
-            {attachButton}
-            {isMessenger && emojiButton}
-            {!isMessenger && dictateButton}
+          <div className={cn(
+            'flex shrink-0 items-center',
+            // Measure from the ghost icons to the filled send button, whose edge extends past its icon.
+            hasAttachmentMicAndSend ? 'gap-[15px] sm:[@media(pointer:fine)]:gap-[11px]' : 'gap-1.5',
+            hasFooterLeftContent ? 'pl-1' : 'ml-auto',
+          )}>
+            <div className={cn('flex items-center', !hasAttachmentMicAndSend && 'gap-1.5')}>
+              {attachButton}
+              {dictateButton}
+            </div>
             {composerTrailingControls}
           </div>
         </div>
       )}
-      {isMessenger && showKeyboard && !composerDisabled && (
+      {compactLayout && showKeyboard && !composerDisabled && (
         <div
           role="region"
           aria-label="Emoji picker"

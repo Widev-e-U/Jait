@@ -86,14 +86,13 @@ describe('notification platform support matrix', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('admits a per-agent icon on the in-app DOM surface only', () => {
+  it('identifies clients that supply a profile icon to the notification surface', () => {
     const withAgentIcon = NOTIFICATION_PLATFORM_MATRIX.filter((platform) => platform.agentIcon).map((p) => p.id);
-    expect(withAgentIcon).toEqual(['in-app-toast']);
-    expect(notificationPlatformSupportsAgentIcon('in-app-toast')).toBe(true);
-    expect(notificationPlatformSupportsAgentIcon('browser-notification-api')).toBe(false);
+    expect(withAgentIcon).toEqual([
+      'in-app-toast', 'browser-notification-api', 'desktop-shell-linux',
+      'desktop-shell-windows', 'android-agent-overlay', 'fcm-push',
+    ]);
     expect(notificationPlatformSupportsAgentIcon('desktop-shell-macos')).toBe(false);
-    expect(notificationPlatformSupportsAgentIcon('desktop-shell-windows')).toBe(false);
-    expect(notificationPlatformSupportsAgentIcon('fcm-push')).toBe(false);
   });
 
   it('requires the in-app fallback on every surface that cannot draw the agent, and on unknown surfaces', () => {

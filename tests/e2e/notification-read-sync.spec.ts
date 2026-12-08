@@ -34,9 +34,11 @@ test('opening the notified chat acknowledges its exact completion over the live 
   let socket: WebSocketRoute | undefined
   await page.routeWebSocket(/ws:\/\/.*\?token=.*surface=/, route => {
     socket = route
+    const gateway = route.connectToServer()
     route.onMessage(raw => {
       const message = JSON.parse(String(raw))
       sent.push(message)
+      gateway.send(raw)
       if (message.type === 'resource.subscribe' && message.payload.resource === 'root:/chat-notifications') {
         route.send(JSON.stringify({ type: 'notification.snapshot', payload: { notifications: [] } }))
       }
@@ -73,4 +75,70 @@ test('opening the notified chat acknowledges its exact completion over the live 
   socket!.send(JSON.stringify({ type: 'notification.cleared', sessionId: state.sessionId, payload: { ...state, read: true } }))
   await expect.poll(() => page.evaluate(() => (window as unknown as { notificationCancels: unknown[] }).notificationCancels))
     .toContainEqual({ id: state.replaceId, eventId: state.id })
+
+  const james = {
+    id: `james-${Date.now()}`, name: 'James', avatar: 'Nova', role: 'Persönlicher Assistent',
+    providerId: 'jait', persona: 'Hilf Jakob bei seinen Briefings.', requiresApproval: true, paused: false,
+    schedule: { kind: 'adaptive', rules: '' },
+    repositoryIds: [], skillIds: [], allowedTools: [], notificationChannels: [], notificationEvents: [],
+  }
+  expect((await request.put(`${API_URL}/api/persona-agents/${james.id}`, { headers, data: james })).ok()).toBeTruthy()
+  const directChat = await request.post(`${API_URL}/api/persona-agents/${james.id}/chat`, { headers })
+  expect(directChat.ok()).toBeTruthy()
+  const { sessionId: directChatId } = await directChat.json()
+  const notice = {
+    id: 'user-notification:e2e', synchronized: true, title: james.name,
+    body: 'Um 10 Uhr besprechen wir die offenen Punkte. Für den Termin um 14 Uhr liegen die Unterlagen bereit. Bis morgen steht noch eine Freigabe aus.',
+    agentName: james.name, agentRole: james.role, agentAvatar: james.avatar,
+    link: `/chat?sessionId=${directChatId}`,
+  }
+  const sourceThreadId = 'briefing-fixture'
+  await page.route(`**/api/sessions/${directChatId}/messages?limit=*`, route => route.fulfill({ json: {
+    sessionId: directChatId, total: 1, hasMore: false, streaming: false, seq: 0,
+    messages: [{ id: 'briefing-fixture-message', role: 'assistant', content: notice.body, persona: { ...james, sourceThreadId } }],
+  } }))
+  socket!.send(JSON.stringify({ type: 'notification', payload: notice }))
+  const toast = page.locator('[data-sonner-toast]').filter({ hasText: notice.title })
+  await expect(toast).toBeVisible()
+  await expect(toast.getByText('James', { exact: true })).toHaveCount(1)
+  await expect(toast.getByText(notice.body, { exact: true })).toBeVisible()
+  await expect(toast.getByText(notice.agentRole)).toHaveCount(0)
+  await expect(toast.locator('[data-agent-avatar="Nova"] svg')).toBeVisible()
+  if (process.env.JAIT_NOTIFICATION_REVIEW_SHOT) {
+    await toast.screenshot({ path: process.env.JAIT_NOTIFICATION_REVIEW_SHOT, animations: 'disabled' })
+  }
+  await toast.getByRole('button', { name: 'Open' }).click()
+  await expect.poll(() => sent.some(message => message.type === 'notification.read'
+    && !message.sessionId && message.payload?.id === notice.id)).toBe(true)
+  socket!.send(JSON.stringify({ type: 'notification.cleared', payload: {
+    id: notice.id, replaceId: notice.id, sessionId: '', read: true,
+  } }))
+  await expect.poll(() => page.evaluate(() => (window as unknown as { notificationCancels: unknown[] }).notificationCancels))
+    .toContainEqual({ id: notice.id, eventId: notice.id })
+  await expect(toast).toBeHidden()
+  await expect(page).toHaveURL(new RegExp(`sessionId=${directChatId}`))
+  await expect(page.locator('[data-conversation-scroll]').getByText(notice.body, { exact: true })).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('link', { name: 'Open James’s work thread' })).toHaveAttribute('href', `/threads?threadId=${sourceThreadId}`)
+  const composer = page.locator('[contenteditable="true"]').first()
+  await expect(composer).toBeEditable()
+  if (process.env.JAIT_BRIEFING_CHAT_REVIEW_SHOT) {
+    await page.screenshot({ path: process.env.JAIT_BRIEFING_CHAT_REVIEW_SHOT, animations: 'disabled' })
+  }
+  await page.route('**/api/chat', route => route.fulfill({ status: 409, json: { error: 'Test request received' } }))
+  const followUp = page.waitForRequest(request => request.method() === 'POST' && request.url() === `${API_URL}/api/chat`)
+  await composer.fill('Welche Freigabe steht noch aus?')
+  await composer.press('Enter')
+  expect((await followUp).postDataJSON()).toMatchObject({ sessionId: directChatId, content: 'Welche Freigabe steht noch aus?' })
+
+  const dismissible = { ...notice, id: 'user-notification:e2e-dismiss', body: 'Ein kurzes Update' }
+  socket!.send(JSON.stringify({ type: 'notification', payload: dismissible }))
+  const dismissibleToast = page.locator('[data-sonner-toast]').filter({ hasText: dismissible.body })
+  await dismissibleToast.getByRole('button', { name: 'Close toast' }).click()
+  await expect.poll(() => sent.some(message => message.type === 'notification.read'
+    && !message.sessionId && message.payload?.id === dismissible.id)).toBe(true)
+  await expect(dismissibleToast).toBeHidden()
+
+  // A stale delivery can arrive from a transport already in flight at dismissal.
+  socket!.send(JSON.stringify({ type: 'notification', payload: notice }))
+  await expect(toast).toBeHidden()
 })

@@ -11,6 +11,8 @@ import { isAgentHaltedError } from "./agent-control.js";
 import { intersectTeamTools, normalizeProjectPathForScope, publicTeamMessage, readTeamHandoffAuthority, sessionTeamHandoffAuthority,
   teamProfileToolScope, type TeamHandoffAuthority } from "./team-handoff-authority.js";
 
+export const THREAD_BRIEFING_MESSAGE_PREFIX = "thread-briefing:";
+
 export function teamRoot(agentId: string, agents: PersonaAgentProfile[]): string {
   const byId = new Map(agents.map(agent => [agent.id, agent]));
   let current = byId.get(agentId);
@@ -104,23 +106,50 @@ export class TeamChatService {
   openProfileChat(userId: string, agentId: string) {
     return this.db.transaction(tx => {
       const profile = this.profileById(userId, agentId);
-      if (!profile) return undefined;
-      const existing = typeof profile.chatSessionId === "string"
-        ? this.sessions.getById(profile.chatSessionId, userId) : undefined;
-      if (existing && existing.status === "active") return existing;
+      return profile && this.getOrCreateProfileChat(userId, profile, tx);
+    });
+  }
+  private getOrCreateProfileChat(userId: string, profile: PersonaAgentProfile, tx: Pick<JaitDB, "insert">) {
+    const existing = typeof profile.chatSessionId === "string"
+      ? this.sessions.getById(profile.chatSessionId, userId) : undefined;
+    if (existing && existing.status === "active") return existing;
 
-      const session = this.sessions.create({
-        userId, name: `Chat with ${profile.name}`, runtimeMode: "supervised", metadata: { chatPersonaAgentId: profile.id },
-      }, tx);
-      const legacyChatThreadIds = Array.isArray(profile.legacyChatThreadIds)
-        ? profile.legacyChatThreadIds.filter((id): id is string => typeof id === "string") : [];
-      if (typeof profile.chatThreadId === "string" && !legacyChatThreadIds.includes(profile.chatThreadId)) {
-        legacyChatThreadIds.push(profile.chatThreadId);
+    const session = this.sessions.create({
+      userId, name: `Chat with ${profile.name}`, runtimeMode: "supervised", metadata: { chatPersonaAgentId: profile.id },
+    }, tx);
+    const legacyChatThreadIds = Array.isArray(profile.legacyChatThreadIds)
+      ? profile.legacyChatThreadIds.filter((id): id is string => typeof id === "string") : [];
+    if (typeof profile.chatThreadId === "string" && !legacyChatThreadIds.includes(profile.chatThreadId)) {
+      legacyChatThreadIds.push(profile.chatThreadId);
+    }
+    this.profiles.savePersonaAgent(userId, {
+      ...profile, chatSessionId: session.id, legacyChatThreadIds,
+    });
+    return session;
+  }
+  deliverThreadBriefing(userId: string, threadId: string, notificationId: string, content: string) {
+    return this.db.transaction(tx => {
+      const thread = this.threadById(userId, threadId);
+      if (!thread?.personaAgentId) return;
+      const profile = this.profileById(userId, thread.personaAgentId);
+      if (!profile) return;
+      const id = THREAD_BRIEFING_MESSAGE_PREFIX + notificationId;
+      const previous = tx.select().from(messages).where(eq(messages.id, id)).get();
+      if (previous) {
+        const session = this.sessions.getById(previous.sessionId, userId);
+        return session && { session, content: previous.content };
       }
-      this.profiles.savePersonaAgent(userId, {
-        ...profile, chatSessionId: session.id, legacyChatThreadIds,
-      });
-      return session;
+      const session = this.getOrCreateProfileChat(userId, profile, tx);
+      const persona: ChatPersona = {
+        id: profile.id, name: profile.name, avatar: profile.avatar, role: profile.role,
+        providerId: profile.providerId, model: profile.model, sourceThreadId: thread.id,
+      };
+      const createdAt = new Date().toISOString();
+      const reply = { id, content, persona };
+      tx.insert(messages).values({ id, sessionId: session.id, role: "assistant", content,
+        persona: JSON.stringify(persona), createdAt }).run();
+      this.sessions.touch(session.id);
+      return { session: this.sessions.getById(session.id, userId)!, content, reply };
     });
   }
   profileById(userId: string, id: string) { return this.agent(id, userId); }

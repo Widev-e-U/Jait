@@ -1,6 +1,7 @@
 import { scrollBehavior } from '@/lib/motion'
+import { ConversationBubble, ConversationMessageText } from '@/components/chat/conversation-bubble'
 import { MessageText } from '@/components/ui/message-text'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithRef } from 'react'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { createPortal } from 'react-dom'
 import { ChevronDown, ChevronLeft, ChevronRight, Forward, Play, Reply, Search, Smile } from 'lucide-react'
@@ -19,13 +20,6 @@ import { CenteredEmoji } from './centered-emoji'
 import { ForwardDialog } from './messenger-forward-dialog'
 import { useMessenger } from './messenger-provider'
 import { TooltipHint } from '@/components/ui/tooltip'
-
-export function MessengerMessageTime({ timestamp }: { timestamp: number }) {
-  const date = new Date(timestamp)
-  return <TooltipHint content={date.toLocaleString()}>
-    <time dateTime={date.toISOString()}>{date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
-  </TooltipHint>
-}
 
 type MessengerAttachmentData = NonNullable<MessengerMessage['attachment']>
 
@@ -238,7 +232,6 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
   /** Profile picture of the run's sender, when the conversation exposes one. */
   avatar?: { name: string; mxcUrl?: string; presence?: MessengerPresence }
 }) {
-  const channel = variant === 'channel'
   const { store } = useMessenger()
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState(message.body)
@@ -281,22 +274,12 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
   const standaloneImage = isStandaloneImage(message)
   /** A body made only of a short emoji run gets the jumbo treatment. */
   const emojiOnly = !albumTile && !standaloneImage && !editing && isStandaloneEmoji(message.body)
-  const wide = standaloneImage || emojiOnly
-  const showTimestamp = !albumTile && groupStart
-  const showSenderName = showTimestamp && (!message.own || channel)
-  const showHeader = showTimestamp || message.edited || message.pending || message.failed
+  const hasStatus = message.edited || message.pending || message.failed
   const optionsVisibility = !albumTile && !groupStart
     ? 'pointer-events-none opacity-0 [@media(hover:hover)]:group-hover/message:pointer-events-auto [@media(hover:hover)]:group-hover/message:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100'
-    : albumTile && !showHeader
+    : albumTile && !hasStatus
       ? 'bg-background/80 disabled:opacity-40 [@media(hover:hover)]:opacity-0 group-hover/message:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100'
       : 'disabled:opacity-40'
-  /** Direct chats get a gutter; only the bubble that opens a run fills it. */
-  const showAvatar = !albumTile && !channel && !message.own
-  const corner = channel
-    ? 'rounded-lg'
-    : 'rounded-xl'
-      + (groupStart ? (message.own ? ' rounded-tr-sm' : ' rounded-tl-sm') : '')
-      + (groupEnd ? (message.own ? ' rounded-br-sm' : ' rounded-bl-sm') : '')
   const react = (emoji: string) => { if (store.react) void run(() => store.react!(roomId, message.id, emoji)) }
   const startEditing = () => {
     setEditWidth(bubbleFrame.current?.getBoundingClientRect().width ?? null)
@@ -329,141 +312,93 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
 
   const hasReactions = !!message.reactions?.length
 
-  return <article
-    ref={root}
-    data-message-id={message.id}
-    aria-label={(message.own ? 'Your message' : 'Message from ' + message.sender)}
-    className={'group/message flex min-w-0 gap-1.5 [-webkit-touch-callout:none] ' + (!channel && message.own ? 'justify-end' : 'justify-start')}
-  >
-    {showAvatar && <div data-avatar-gutter className="w-9 shrink-0 select-none pt-0.5">
-      {groupStart && <MessengerPeerAvatar
-        name={avatar?.name ?? message.sender}
-        presence={avatar?.presence ?? 'unknown'}
-        {...(avatar?.mxcUrl ? { mxcUrl: avatar.mxcUrl } : {})}
-      />}
-    </div>}
-    <div
-      ref={bubbleFrame}
-      onPointerEnter={event => {
-        if (!isMobile || event.pointerType !== 'mouse' || unavailable || editing) return
-        const bounds = event.currentTarget.getBoundingClientRect()
-        hoverTimer.current = window.setTimeout(() => { setPosition({ x: bounds.left, y: bounds.bottom + 4 }); hoverTimer.current = null }, 600)
-      }}
-      onPointerLeave={() => { if (hoverTimer.current !== null) { window.clearTimeout(hoverTimer.current); hoverTimer.current = null } }}
-      onPointerDown={event => {
-        if (hoverTimer.current !== null) { window.clearTimeout(hoverTimer.current); hoverTimer.current = null }
-        held.current = false
-        if (event.pointerType === 'mouse' || unavailable || editing || (event.target as HTMLElement).closest('button:not([aria-label^="Open image "]), a, textarea, input')) return
-        swipeStart.current = { x: event.clientX, y: event.clientY }
-        swipeFeedback.current = false
+  const frameProps: ComponentPropsWithRef<'div'> = {
+    ref: bubbleFrame,
+    onPointerEnter: event => {
+      if (!isMobile || event.pointerType !== 'mouse' || unavailable || editing) return
+      const bounds = event.currentTarget.getBoundingClientRect()
+      hoverTimer.current = window.setTimeout(() => { setPosition({ x: bounds.left, y: bounds.bottom + 4 }); hoverTimer.current = null }, 600)
+    },
+    onPointerLeave: () => { if (hoverTimer.current !== null) { window.clearTimeout(hoverTimer.current); hoverTimer.current = null } },
+    onPointerDown: event => {
+      if (hoverTimer.current !== null) { window.clearTimeout(hoverTimer.current); hoverTimer.current = null }
+      held.current = false
+      if (event.pointerType === 'mouse' || unavailable || editing || (event.target as HTMLElement).closest('button:not([aria-label^="Open image "]), a, textarea, input')) return
+      swipeStart.current = { x: event.clientX, y: event.clientY }
+      swipeFeedback.current = false
+      clearLongPress()
+      const point = { x: event.clientX, y: event.clientY }
+      touchStart.current = point
+      const isTouch = event.pointerType === 'touch'
+      longPress.current = window.setTimeout(() => {
         clearLongPress()
-        const point = { x: event.clientX, y: event.clientY }
-        touchStart.current = point
-        const isTouch = event.pointerType === 'touch'
-        longPress.current = window.setTimeout(() => {
-          clearLongPress()
-          held.current = true
-          swipeStart.current = null
-          setPosition(point)
-          if (isTouch) navigator.vibrate?.(MESSAGE_HAPTIC_MS)
-        }, LONG_PRESS_MS)
-      }}
-      onPointerMove={event => {
-        const start = touchStart.current
-        if (start && (Math.abs(event.clientX - start.x) > 8 || Math.abs(event.clientY - start.y) > 8)) clearLongPress()
-        const swipe = swipeStart.current
-        if (!swipe || !onReply || message.own || unavailable) return
-        const dx = event.clientX - swipe.x
-        const dy = Math.abs(event.clientY - swipe.y)
-        if (dy > 8 && dy >= Math.abs(dx)) { swipeStart.current = null; setSwipeOffset(0); return }
-        if (dx > 0 && dx > dy) {
-          setSwipeOffset(Math.min(dx * 0.55, 48))
-          if (dx >= 60 && !swipeFeedback.current) {
-            swipeFeedback.current = true
-            navigator.vibrate?.(MESSAGE_HAPTIC_MS)
-          }
-        } else setSwipeOffset(0)
-      }}
-      onPointerUp={event => {
-        const start = swipeStart.current
+        held.current = true
         swipeStart.current = null
-        setSwipeOffset(0)
-        clearLongPress()
-        if (start && onReply && !message.own && !unavailable && event.clientX - start.x >= 60 && Math.abs(event.clientY - start.y) < (event.clientX - start.x)) {
-          held.current = true
-          onReply(message)
+        setPosition(point)
+        if (isTouch) navigator.vibrate?.(MESSAGE_HAPTIC_MS)
+      }, LONG_PRESS_MS)
+    },
+    onPointerMove: event => {
+      const start = touchStart.current
+      if (start && (Math.abs(event.clientX - start.x) > 8 || Math.abs(event.clientY - start.y) > 8)) clearLongPress()
+      const swipe = swipeStart.current
+      if (!swipe || !onReply || message.own || unavailable) return
+      const dx = event.clientX - swipe.x
+      const dy = Math.abs(event.clientY - swipe.y)
+      if (dy > 8 && dy >= Math.abs(dx)) { swipeStart.current = null; setSwipeOffset(0); return }
+      if (dx > 0 && dx > dy) {
+        setSwipeOffset(Math.min(dx * 0.55, 48))
+        if (dx >= 60 && !swipeFeedback.current) {
+          swipeFeedback.current = true
+          navigator.vibrate?.(MESSAGE_HAPTIC_MS)
         }
-      }}
-      onPointerCancel={() => { swipeStart.current = null; setSwipeOffset(0); clearLongPress() }}
-      onClickCapture={event => { if (held.current) { event.preventDefault(); event.stopPropagation(); held.current = false } }}
-      onContextMenu={event => {
-        if (unavailable || !store.react || editing || (event.target as HTMLElement).closest('button:not([aria-label^="Open image "]), a, textarea, input')) return
-        event.preventDefault()
-        // The finger hold owns menu timing, even if the browser fires a context menu first.
-        if (longPress.current !== null || held.current) return
-        setPosition({ x: event.clientX, y: event.clientY })
-      }}
-      style={{ transform: `translateX(${swipeOffset}px)`, transition: swipeOffset ? 'none' : 'transform 180ms ease-out', width: editing && editWidth ? editWidth : undefined }}
-      className={'relative grid grid-cols-[minmax(0,1fr)_auto] [touch-action:pan-y] ' + (message.own ? 'gap-x-1 ' : '') + (editing ? 'min-w-44 ' : 'min-w-0 ') + (albumTile ? 'w-full max-w-full' : wide
-      ? (channel ? 'max-w-[92%] sm:max-w-[86%]' : 'max-w-[92%] sm:max-w-[420px]')
-      : (channel ? 'max-w-[92%] sm:max-w-[86%]' : 'max-w-[88%] sm:max-w-[74%]'))}>
-      <div className={showHeader
-        ? 'col-start-1 flex min-w-0 items-baseline justify-end gap-x-1.5 text-[11px] leading-4 text-muted-foreground'
-        : 'absolute z-10 ' + (albumTile ? 'right-0.5 top-0.5' : channel ? 'left-full top-0 ml-0.5' : 'right-full top-0 mr-0.5')}>
-        {showSenderName && <p className="mr-auto min-w-0 truncate font-semibold text-primary">{message.sender}</p>}
-        <div className="flex flex-wrap items-center justify-end gap-x-1.5">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button type="button" disabled={unavailable} aria-label="Message options" className={'rounded p-0.5 text-muted-foreground/70 transition hover:bg-background/60 hover:text-muted-foreground '
-                + '[@media(pointer:coarse)]:sr-only [@media(pointer:coarse)]:focus-visible:not-sr-only '
-                + optionsVisibility}><ChevronDown className="h-3.5 w-3.5" /></button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (replyingFromMenu.current) { event.preventDefault(); replyingFromMenu.current = false } }}><DropdownMenuItem onSelect={() => void run(() => navigator.clipboard.writeText(message.body))}>Copy text</DropdownMenuItem>
-              {onReply && !message.own && !message.unableToDecrypt && <DropdownMenuItem onSelect={() => { replyingFromMenu.current = true; onReply(message) }}><Reply className="mr-2 h-4 w-4" />Reply</DropdownMenuItem>}
-              <DropdownMenuItem onSelect={() => setForwardOpen(true)}><Forward className="mr-2 h-4 w-4" />Forward</DropdownMenuItem>
-              {store.react && <DropdownMenuItem onSelect={() => setPickerOpen(true)}><Smile className="mr-2 h-4 w-4" />React…</DropdownMenuItem>}
-              {store.edit && message.own && !message.attachment && <DropdownMenuItem onSelect={startEditing}>Edit message</DropdownMenuItem>}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          {message.edited && <span>Edited</span>}
-          {message.pending && <span>Sending…</span>}
-          {message.failed && <span className="text-destructive">Not sent</span>}
-          {showTimestamp && <MessengerMessageTime timestamp={message.timestamp} />}
-        </div>
-      </div>
-      <div
-        data-messenger-bubble
-        data-message-style={variant}
-        data-standalone={standaloneImage ? 'image' : emojiOnly ? 'emoji' : undefined}
-        className={'relative col-start-1 row-start-2 min-w-0 select-text transition-colors ' +
-          (emojiOnly
-            ? 'border-transparent bg-transparent px-1 py-1'
-            : standaloneImage || albumTile
-              ? 'p-0.5 ' + corner + (channel ? ' border border-transparent' : ' border shadow-sm ' + (message.own ? 'border-primary/20 bg-primary/10' : 'border-border bg-muted'))
-              : 'px-2.5 py-1.5 ' + corner + (channel
-                ? ' border ' + (message.own ? 'border-primary/15 bg-primary/10' : 'border-transparent hover:bg-muted/40')
-                : ' shadow-sm border ' + (message.own ? 'border-primary/20 bg-primary/10' : 'border-border bg-muted')))
-          }
-      >
-        {message.replyTo && <button
-          type="button"
-          data-reply-quote
-          aria-label={'Jump to replied message from ' + message.replyTo.sender}
-          onClick={() => document.querySelector('[data-message-id="' + CSS.escape(message.replyTo!.id) + '"]')?.scrollIntoView({ block: 'center', behavior: scrollBehavior() })}
-          className="mb-1 block w-full min-w-0 rounded-md border-l-2 border-primary bg-background/50 px-2 py-1 text-left"
-        >
-          <span className="block truncate text-[11px] font-semibold leading-4 text-primary">{message.replyTo.sender}</span>
-          <span className="line-clamp-2 break-words text-xs leading-4 text-muted-foreground">{message.replyTo.body || 'Attachment'}</span>
-        </button>}
-        {editing ? <form className="space-y-2" onSubmit={event => { event.preventDefault(); if (text.trim()) void run(async () => { await store.edit!(roomId, message.id, text); setEditing(false) }) }}>
-          <textarea autoFocus aria-label="Edit message" className="min-h-24 w-full resize-y rounded-md border bg-background p-2 text-sm" maxLength={10000} value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Escape' && !busy) setEditing(false) }} />
-          <div className="flex gap-2"><Button size="sm" type="submit" disabled={busy || !text.trim()}>Save</Button><Button size="sm" variant="ghost" type="button" disabled={busy} onClick={() => setEditing(false)}>Cancel</Button></div>
-        </form> : standaloneImage || albumTile ? null : <p className={'whitespace-pre-wrap break-words [overflow-wrap:anywhere] ' + (emojiOnly ? 'text-5xl leading-tight' : 'text-sm leading-[1.35]') + ' ' + (message.unableToDecrypt ? 'italic text-muted-foreground' : '')}><MessageText>{message.linkedBody ?? message.body}</MessageText></p>}
-        {message.attachment && <MessengerAttachment key={message.attachment.url} attachment={message.attachment} large={standaloneImage} moreAttachments={moreAttachments} {...(onOpenAttachment ? { onOpen: onOpenAttachment } : {})} />}
-      </div>
-      {message.own && <div className="col-start-2 row-start-2 mb-0.5 flex items-center self-end">
-        {message.pending ? <DeliveryIndicator state="sending" /> : message.failed ? <DeliveryIndicator state="failed" /> : <MessageReadStatus inline readers={message.readBy ?? []} bridgeStatus={message.bridgeStatus} />}
-      </div>}
+      } else setSwipeOffset(0)
+    },
+    onPointerUp: event => {
+      const start = swipeStart.current
+      swipeStart.current = null
+      setSwipeOffset(0)
+      clearLongPress()
+      if (start && onReply && !message.own && !unavailable && event.clientX - start.x >= 60 && Math.abs(event.clientY - start.y) < (event.clientX - start.x)) {
+        held.current = true
+        onReply(message)
+      }
+    },
+    onPointerCancel: () => { swipeStart.current = null; setSwipeOffset(0); clearLongPress() },
+    onClickCapture: event => { if (held.current) { event.preventDefault(); event.stopPropagation(); held.current = false } },
+    onContextMenu: event => {
+      if (unavailable || !store.react || editing || (event.target as HTMLElement).closest('button:not([aria-label^="Open image "]), a, textarea, input')) return
+      event.preventDefault()
+      // The finger hold owns menu timing, even if the browser fires a context menu first.
+      if (longPress.current !== null || held.current) return
+      setPosition({ x: event.clientX, y: event.clientY })
+    },
+    style: { transform: `translateX(${swipeOffset}px)`, transition: swipeOffset ? 'none' : 'transform 180ms ease-out', width: editing && editWidth ? editWidth : undefined },
+  }
+  const actions = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" disabled={unavailable} aria-label="Message options" className={'rounded p-0.5 text-muted-foreground/70 transition hover:bg-background/60 hover:text-muted-foreground '
+          + '[@media(pointer:coarse)]:sr-only [@media(pointer:coarse)]:focus-visible:not-sr-only '
+          + optionsVisibility}><ChevronDown className="h-3.5 w-3.5" /></button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (replyingFromMenu.current) { event.preventDefault(); replyingFromMenu.current = false } }}><DropdownMenuItem onSelect={() => void run(() => navigator.clipboard.writeText(message.body))}>Copy text</DropdownMenuItem>
+        {onReply && !message.own && !message.unableToDecrypt && <DropdownMenuItem onSelect={() => { replyingFromMenu.current = true; onReply(message) }}><Reply className="mr-2 h-4 w-4" />Reply</DropdownMenuItem>}
+        <DropdownMenuItem onSelect={() => setForwardOpen(true)}><Forward className="mr-2 h-4 w-4" />Forward</DropdownMenuItem>
+        {store.react && <DropdownMenuItem onSelect={() => setPickerOpen(true)}><Smile className="mr-2 h-4 w-4" />React…</DropdownMenuItem>}
+        {store.edit && message.own && !message.attachment && <DropdownMenuItem onSelect={startEditing}>Edit message</DropdownMenuItem>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+  const status = hasStatus && <>
+    {message.edited && <span>Edited</span>}
+    {message.pending && <span>Sending…</span>}
+    {message.failed && <span className="text-destructive">Not sent</span>}
+  </>
+  const delivery = message.own && (message.pending ? <DeliveryIndicator state="sending" />
+    : message.failed ? <DeliveryIndicator state="failed" />
+      : <MessageReadStatus inline readers={message.readBy ?? []} bridgeStatus={message.bridgeStatus} />)
+  const afterBubble = <>
       {hasReactions && <div
         data-reaction-pills
         className={'relative z-10 col-start-1 flex max-w-full flex-wrap items-center gap-1 ' +
@@ -510,6 +445,31 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
       />}
       <EmojiPickerDialog open={pickerOpen} onOpenChange={setPickerOpen} onSelect={react} />
       <ForwardDialog open={forwardOpen} onOpenChange={setForwardOpen} message={message} roomId={roomId} />
-    </div>
-  </article>
+  </>
+
+  return <ConversationBubble
+    messageId={message.id} sender={message.sender} own={message.own} timestamp={message.timestamp}
+    variant={variant} groupStart={groupStart} groupEnd={groupEnd} albumTile={albumTile} editing={editing}
+    standalone={standaloneImage ? 'image' : emojiOnly ? 'emoji' : undefined}
+    avatar={<MessengerPeerAvatar name={avatar?.name ?? message.sender} presence={avatar?.presence ?? 'unknown'}
+      mxcUrl={avatar?.mxcUrl} />}
+    headerActions={actions} headerStatus={status} delivery={delivery} afterBubble={afterBubble}
+    articleProps={{ ref: root }} frameProps={frameProps}
+  >
+    {message.replyTo && <button
+      type="button"
+      data-reply-quote
+      aria-label={'Jump to replied message from ' + message.replyTo.sender}
+      onClick={() => document.querySelector('[data-message-id="' + CSS.escape(message.replyTo!.id) + '"]')?.scrollIntoView({ block: 'center', behavior: scrollBehavior() })}
+      className="mb-1 block w-full min-w-0 rounded-md border-l-2 border-primary bg-background/50 px-2 py-1 text-left"
+    >
+      <span className="block truncate text-[11px] font-semibold leading-4 text-primary">{message.replyTo.sender}</span>
+      <span className="line-clamp-2 break-words text-xs leading-4 text-muted-foreground">{message.replyTo.body || 'Attachment'}</span>
+    </button>}
+    {editing ? <form className="space-y-2" onSubmit={event => { event.preventDefault(); if (text.trim()) void run(async () => { await store.edit!(roomId, message.id, text); setEditing(false) }) }}>
+      <textarea autoFocus aria-label="Edit message" className="min-h-24 w-full resize-y rounded-md border bg-background p-2 text-sm" maxLength={10000} value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Escape' && !busy) setEditing(false) }} />
+      <div className="flex gap-2"><Button size="sm" type="submit" disabled={busy || !text.trim()}>Save</Button><Button size="sm" variant="ghost" type="button" disabled={busy} onClick={() => setEditing(false)}>Cancel</Button></div>
+    </form> : standaloneImage || albumTile ? null : <ConversationMessageText emojiOnly={emojiOnly} muted={message.unableToDecrypt}><MessageText>{message.linkedBody ?? message.body}</MessageText></ConversationMessageText>}
+    {message.attachment && <MessengerAttachment key={message.attachment.url} attachment={message.attachment} large={standaloneImage} moreAttachments={moreAttachments} {...(onOpenAttachment ? { onOpen: onOpenAttachment } : {})} />}
+  </ConversationBubble>
 }

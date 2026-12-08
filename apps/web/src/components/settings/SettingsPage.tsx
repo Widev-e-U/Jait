@@ -20,6 +20,7 @@ import { SkillSettings } from './SkillSettings'
 import { ChannelSettings } from './ChannelSettings'
 import { EmailSettings } from './EmailSettings'
 import { CalendarSettings } from './CalendarSettings'
+import { ChatUsageCard } from './ChatUsageCard'
 import { UsageSettings } from './UsageSettings'
 import { NodesPermissionsTab } from './NodesPermissionsTab'
 import { KeyboardShortcutSettings } from './KeyboardShortcutSettings'
@@ -1371,6 +1372,7 @@ export function SettingsPage({
     'android permissions microphone notifications calendar display over other apps full-screen alarms reminders install updates',
   )
   const showChatAccessSection = matchesSearch('default chat access mode full access supervised approvals runtime new chat')
+  const showChatUsageSection = matchesSearch('chat usage statistics token consumption estimated cost average graph history month year')
   const showChatBehaviorSection = matchesSearch(
     'chat streaming behavior default action steer queue thread interrupt while agent running busy message submit enter',
   )
@@ -1381,7 +1383,7 @@ export function SettingsPage({
   const tabHasMatch = (tab: SettingsTab): boolean => {
     switch (tab) {
       case 'general':
-        return showAndroidPermissionsSection || showUpdateSection || showWatchSection || showThemeSection || showDesktopSection || showGatewaySection || showArchiveSection || showProjectArchiveSection || showChatAccessSection || showChatBehaviorSection
+        return showAndroidPermissionsSection || showUpdateSection || showWatchSection || showThemeSection || showDesktopSection || showGatewaySection || showArchiveSection || showProjectArchiveSection || showChatAccessSection || showChatBehaviorSection || showChatUsageSection
       case 'voice':
         return showVoiceSection || showMeetingSection
       case 'api':
@@ -1777,6 +1779,8 @@ const providerAccountsCard = (
               )}
             </Card>
           )}
+
+          {showChatUsageSection && <ChatUsageCard token={token} title={highlight('Chat usage')} />}
 
           {showWatchSection && (
             <Card className="space-y-4 p-5">

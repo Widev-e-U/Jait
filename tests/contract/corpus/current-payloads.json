@@ -416,7 +416,8 @@
       "enabled": 0,
       "last_run_at": "scheduled_jobs:last_run_at:α🙂",
       "created_at": "2026-10-19T00:00:00.000Z",
-      "updated_at": "2026-10-19T00:00:00.000Z"
+      "updated_at": "2026-10-19T00:00:00.000Z",
+      "approval_digest": "scheduled_jobs:approval_digest:α🙂"
     },
     "security_artifacts": {
       "id": "security_artifacts:id:α🙂",

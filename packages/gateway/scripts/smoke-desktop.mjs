@@ -1,6 +1,6 @@
 /** Runs the packaged runtime, not the developer's Node or workspace modules. */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { hasExited, terminateChild } from './smoke-process.mjs';
 import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
@@ -71,6 +71,19 @@ async function removeTemporary() {
   }
 }
 try {
+  const jait = join(dirname(entry), 'jait.mjs');
+  const nodeHelp = execFileSync(runtime, [jait, 'node', '--help'], {
+    cwd: temporary, encoding: 'utf8', windowsHide: true, timeout: 30_000,
+  });
+  assert.match(nodeHelp, /\bUsage:\s+jait node\b/);
+  const nodeWithoutGateway = spawnSync(runtime, [jait, 'node'], {
+    cwd: temporary, encoding: 'utf8', windowsHide: true, timeout: 30_000,
+    env: { ...process.env, JAIT_STATE_DIR: join(temporary, 'node-state'), JAIT_PRIMARY_GATEWAY: '', JAIT_PRIMARY_TOKEN: '' },
+  });
+  assert.ifError(nodeWithoutGateway.error);
+  assert.match(nodeWithoutGateway.stderr, /Pass a gateway URL/);
+  assert.equal(nodeWithoutGateway.status, 1);
+
   // Validate the two native dependencies through the packaged Node and modules.
   const nativeCheck = join(temporary, 'native-check.cjs');
   writeFileSync(nativeCheck, `

@@ -46,7 +46,7 @@ export class TurnUsageAccumulator {
 
   add(usage: ModelUsage): void {
     if (usage.scope === "turn") {
-      this.turns.set(usage.id ?? "turn", usage);
+      if (usage.inputTokens + usage.outputTokens > 0) this.turns.set(usage.id ?? "turn", usage);
       return;
     }
     const previous = this.previous;
@@ -79,6 +79,7 @@ export class TurnUsageAccumulator {
     const values = this.turns.size ? [...this.turns.values()] : this.accumulated ? [this.accumulated] : [];
     if (!values.length) return;
     const total = this.sum(values);
+    if (total.inputTokens + total.outputTokens === 0) return;
     return { durationMs, promptTokens: total.inputTokens, completionTokens: total.outputTokens,
       totalTokens: total.inputTokens + total.outputTokens, tokenUsageEstimated: false,
       ...(total.cachedInputTokens === undefined ? {} : { cachedPromptTokens: total.cachedInputTokens }),

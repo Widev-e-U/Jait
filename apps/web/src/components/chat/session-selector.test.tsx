@@ -58,8 +58,7 @@ describe('SessionSelector', () => {
     expect(markup.match(/aria-label="Waiting for approval"/g)).toHaveLength(1)
     // The approval chat counts as waiting for the user, not as running or unread.
     expect(markup).toContain('aria-label="Waiting chats: 1"')
-    expect(markup).toContain('aria-label="Running chats: 0"')
-    expect(markup).toContain('aria-label="Unread chats: 0"')
+    expect(markup).not.toMatch(/aria-label="(?:Running|Unread|Error) chats: 0"/)
   })
 
   it('counts chats with a question or a waiting loop as waiting for the user', () => {

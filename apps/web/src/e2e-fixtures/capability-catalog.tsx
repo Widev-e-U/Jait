@@ -19,6 +19,13 @@ function Fixture() {
     <h1>Jait capability catalog</h1>
     <output data-testid="destination">{destination}</output>
     <section data-testid="catalog"><ToolCallCard call={call('catalog', 'jait.catalog', data)} /></section>
+    <section data-testid="recommendations"><ToolCallCard call={call('recommendations', 'jait.catalog', {
+      pages: [],
+      recommendations: [
+        { pageId: 'chat', featureId: 'team_chat', availability: 'available' },
+        { pageId: 'email', featureId: 'mail', availability: 'needs-setup' },
+      ],
+    })} /></section>
     <section data-testid="profile"><ToolCallCard call={call('profile', 'mcp__jait__agent_profiles', { agent: { id: 'worker', name: 'Developer' } })} /></section>
     <section data-testid="external-catalog"><ToolCallCard call={call('external', 'functions.mcp__jait_core__jait_catalog', { content: [{ type: 'text', text: 'Catalog\n' + JSON.stringify(data) }] })} /></section>
     <section data-testid="explicit-link"><ToolCallCard call={call('link', 'jait.link', { kind: 'jait-link', href: '/agents', label: 'View the updated team' })} /></section>

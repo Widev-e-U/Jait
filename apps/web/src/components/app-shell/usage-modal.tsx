@@ -5,7 +5,7 @@ import { subscribeGatewayEvents } from '@/lib/gateway-events'
 import type { OllamaUsageSetup } from '@jait/shared'
 import { OllamaUsageSetupPanel } from './ollama-usage-setup'
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
-import { RefreshCw } from 'lucide-react'
+import { Loader2, RefreshCw } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { getAuthToken } from '@/lib/auth-token'
 import { getApiUrl } from '@/lib/gateway-url'
@@ -220,7 +220,10 @@ function ProfileUsage({ profile, retry, loading }: { profile: UsageProfile; retr
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h3 className="font-medium">{profile.profileLabel}</h3>
+          <h3 className="flex items-center gap-2 font-medium">
+            {profile.profileLabel}
+            {loading && <Loader2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />}
+          </h3>
           <p className="text-sm text-muted-foreground">
             {profile.providerLabel} · {profile.locationLabel === 'Remote profile' ? (profile.nodeName ?? profile.locationLabel) : profile.locationLabel}
           </p>
@@ -514,6 +517,7 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
                           type="button"
                           key={profile.id}
                           aria-pressed={active}
+                          aria-busy={refreshing || undefined}
                           onClick={() => setSelectedProfiles(previous => ({ ...previous, [id]: profile.id }))}
                           className={`flex items-center gap-2 rounded-lg border p-2.5 text-left transition-colors ${
                             active ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
@@ -524,7 +528,14 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
                             <span className="block truncate text-sm font-medium">{profile.providerLabel}</span>
                             <span className="block truncate text-xs text-muted-foreground">{profile.profileLabel}</span>
                           </span>
-                          {exhausted ? (
+                          {/* Every profile refreshes at once, so each tile shows its own spinner. */}
+                          {refreshing ? (
+                            <Loader2
+                              aria-hidden="true"
+                              data-testid="usage-profile-spinner"
+                              className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground"
+                            />
+                          ) : exhausted ? (
                             <span className="shrink-0 rounded-full bg-red-500/10 px-1.5 py-0.5 text-xs font-medium text-red-600 dark:text-red-400">
                               Full
                             </span>
@@ -540,8 +551,13 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
 
                   <ProfileUsage key={selected.id} profile={selected} retry={load} loading={busy} />
 
-                  <p className="text-[11px] text-muted-foreground">
-                    {refreshing ? 'Refreshing live limits…' : <>Last checked {formatDateTime(summary?.generatedAt ?? null)}</>}
+                  <p aria-live="polite" className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                    {refreshing ? (
+                      <>
+                        <Loader2 aria-hidden="true" className="h-3 w-3 shrink-0 animate-spin" />
+                        Refreshing all providers…
+                      </>
+                    ) : <>Last checked {formatDateTime(summary?.generatedAt ?? null)}</>}
                   </p>
                 </TabsContent>
               )

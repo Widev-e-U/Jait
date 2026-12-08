@@ -3,7 +3,9 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMeetingRecordingApi } from "../../../api-client/src/meeting-recordings.js";
 import { migrateDatabase, openDatabase, type SqliteDatabase } from "../db/connection.js";
-import { meetingEndpoint } from "../meetings/endpoints.js";
+import { readMeetingConfiguration, saveMeetingConfiguration } from "../meetings/configuration.js";
+import { learnFromDictation } from "../meetings/voice-profile.js";
+import { MeetingEndpoints, meetingEndpoint } from "../meetings/endpoints.js";
 import { signAuthToken } from "../security/http-auth.js";
 import { UserSecretService } from "../services/user-secrets.js";
 import { UserService } from "../services/users.js";
@@ -30,9 +32,9 @@ describe("meeting recording routes", () => {
   const client = (token = ownerToken) => createMeetingRecordingApi(async (path, init) => {
     const headers = new Headers(init?.headers);
     if (token) headers.set("Authorization", `Bearer ${token}`);
-    const method = init?.method as "GET" | "POST" | "PUT" | "DELETE";
+    const method = init?.method as "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
     const result = await app.inject({ method, url: path, headers: Object.fromEntries(headers), payload: init?.body as string | undefined });
-    return new Response(result.body, { status: result.statusCode });
+    return new Response(result.rawPayload, { status: result.statusCode });
   });
 
   beforeEach(async () => {
@@ -64,8 +66,121 @@ describe("meeting recording routes", () => {
     const saved = await client().saveSettings(settings);
     expect(saved).toMatchObject({ configured: true, hasObsidianToken: true });
     expect(saved).not.toHaveProperty("obsidianToken");
-    const { obsidianToken, ...rest } = settings;
+    const { obsidianToken: _obsidianToken, ...rest } = settings;
     expect(await client().saveSettings(rest)).toMatchObject({ hasObsidianToken: true });
+  });
+
+  it("discovers the saved summary endpoint and applies the private profile only on requested previews", async () => {
+    const model = "nvidia/nemotron-3-ultra";
+    const api = client();
+    await expect(api.saveVoiceProfile("Jakob")).rejects.toThrow("Save a Parakeet URL");
+    await api.saveSettings({ ...settings, nemotronModel: model });
+    await expect(client(guestToken).saveVoiceProfile("Jakob")).rejects.toThrow("gateway owner");
+    await expect(api.saveVoiceProfile("Jakob:")).rejects.toThrow("Invalid speaker name");
+    const result = await api.saveVoiceProfile("Jakob");
+    expect(result).toMatchObject({ configured: true, dictationVoiceLabel: "Jakob", voiceProfileSamples: 0 });
+    expect(result).not.toHaveProperty("voiceProfile");
+    const owner = users.findByUsername("meeting-owner")!;
+    const configuration = readMeetingConfiguration(secrets, owner.id);
+    const vector = Array.from({ length: 16 }, (_, index) => Number(index === 0));
+    configuration.voiceProfile = [1, 2, 3].reduce((profile, byte) =>
+      learnFromDictation(profile, { model: "a".repeat(64), vector }, Buffer.from([byte])), configuration.voiceProfile!);
+    saveMeetingConfiguration(secrets, owner.id, configuration);
+    expect(await api.saveVoiceProfile(" Jakob ")).toMatchObject({
+      configured: true, dictationVoiceLabel: "Jakob", nemotronModel: model, voiceProfileSamples: 3,
+    });
+    const external = vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/models")) return Response.json({ data: [{ id: model }] });
+      if (url.endsWith("/chat/completions")) {
+        expect(JSON.parse(String(init.body))).toMatchObject({ model, stream: false });
+        return Response.json({ choices: [{ message: { content: "## Zusammenfassung\n\nJakob stimmt zu." } }] });
+      }
+      return Response.json({ segments: [{ start: 0, text: "Ja.", ownerMatch: true }, { start: 5, text: "Nein." }] });
+    });
+    vi.stubGlobal("fetch", external);
+    await expect(client(guestToken).summaryModels()).rejects.toThrow("gateway owner");
+    expect(await api.summaryModels()).toEqual([model]);
+    expect(await api.preview("AQID", "audio/wav")).toEqual([{ start: 0, text: "Ja." }, { start: 5, text: "Nein." }]);
+    expect(await api.preview("AQID", "audio/wav", true)).toEqual([
+      { start: 0, text: "Ja.", speaker: "Jakob" }, { start: 5, text: "Nein." },
+    ]);
+    expect(external).toHaveBeenLastCalledWith(expect.stringMatching(/\/transcribe$/), expect.objectContaining({
+      headers: expect.objectContaining({ "x-jait-speaker-reference": expect.any(String) }),
+    }));
+    const endpoints = new MeetingEndpoints(configuration);
+    const transcript = await endpoints.transcribe(Buffer.from([1, 2, 3]), "audio/wav");
+    expect(transcript).toBe("[00:00:00] Jakob: Ja.\n[00:00:05] Nein.");
+    expect(await endpoints.summarize(transcript)).toContain("Jakob stimmt zu.");
+    await api.saveVoiceProfile("");
+    expect(await api.settings()).toMatchObject({ configured: true, nemotronModel: model });
+    expect(readMeetingConfiguration(secrets, owner.id).voiceProfile).toBeUndefined();
+    expect((await api.preview("AQID", "audio/wav", true))[0]).not.toHaveProperty("speaker");
+  });
+
+  it("collects only clearly different voices and removes the sample after naming", async () => {
+    const api = client();
+    const owner = users.findByUsername("meeting-owner")!;
+    await api.saveSettings({ ...settings, dictationVoiceLabel: "Jakob" });
+    await expect(api.setMeetingVoiceCollection(true)).rejects.toThrow("Train your own voice profile");
+    const configuration = readMeetingConfiguration(secrets, owner.id);
+    function vector(axis: number) {
+      return Array.from({ length: 16 }, (_, index) => Number(index === axis));
+    }
+    const model = "a".repeat(64);
+    let profile = configuration.voiceProfile!;
+    for (const sample of ["one", "two", "three"]) {
+      profile = learnFromDictation(profile, { model, vector: vector(0) }, Buffer.from(sample));
+    }
+    saveMeetingConfiguration(secrets, owner.id, { ...configuration, voiceProfile: profile });
+    await expect(api.setMeetingVoiceCollection(true)).resolves.toMatchObject({ learnMeetingVoices: true, configured: true });
+    await expect(client(guestToken).voiceProfiles()).rejects.toThrow("gateway owner");
+    const pcm = Buffer.alloc(128_000).toString("base64");
+    const guest = { model, vector: vector(1) };
+    const self = { model, vector: vector(0) };
+    const external = vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/speaker-candidates")) {
+        expect(init.headers).toMatchObject({ "x-jait-speaker-model": model });
+        expect(init.body).toEqual(Buffer.from([1, 2, 3]));
+        return Response.json([
+          { embeddings: [self, self], pcm, start: 5 },
+          { embeddings: [guest], pcm, start: 10 },
+          { embeddings: [guest, self], pcm, start: 15 },
+          { embeddings: [guest, guest], pcm, start: 20 },
+          { embeddings: [guest, guest], pcm, start: 30 },
+        ]);
+      }
+      if (url.endsWith("/chat/completions")) return Response.json({ choices: [{ message: { content: "Summary" } }] });
+      return new Response(null, { status: 204 });
+    });
+    vi.stubGlobal("fetch", external);
+    const startedAt = "2026-11-27T08:15:30.000Z";
+    async function record() {
+      const id = randomUUID();
+      await api.create({ id, startedAt, totalBytes: 3, mimeType: "audio/wav" });
+      await api.append(id, 0, "AQID");
+      await api.submit(id, { complete: true, transcript: "Meeting", autoSave: true });
+      await vi.waitFor(async () => expect(await api.latest()).toMatchObject({ id, stage: "complete" }));
+      expect(sqlite.prepare("SELECT audio FROM meeting_recording_chunks WHERE recording_id = ?").get(id)).toBeUndefined();
+    }
+    await record();
+    const voices = await api.voiceProfiles();
+    expect(voices).toEqual([{ id: expect.any(String), name: null, recordedAt: startedAt, start: 20 }]);
+    const id = voices[0]!.id;
+    const clip = await api.voiceSample(id);
+    const wav = Buffer.from(await clip.arrayBuffer());
+    expect(wav.length).toBe(128_044);
+    expect(wav.subarray(0, 4).toString()).toBe("RIFF");
+    await expect(client(guestToken).voiceSample(id)).rejects.toThrow("gateway owner");
+    await api.nameVoice(id, "Maya");
+    await expect(api.voiceSample(id)).rejects.toThrow("Voice sample not found");
+    await record();
+    expect(await api.voiceProfiles()).toEqual([{ id, name: "Maya", recordedAt: startedAt, start: 20 }]);
+    await api.deleteVoice(id);
+    expect(await api.voiceProfiles()).toEqual([]);
+    await api.setMeetingVoiceCollection(false);
+    await record();
+    expect(await api.voiceProfiles()).toEqual([]);
+    expect(external.mock.calls.filter(([url]) => url.endsWith("/speaker-candidates"))).toHaveLength(2);
   });
 
   it("resumes chunk upload after restart and retries a failed vault write without reprocessing", async () => {

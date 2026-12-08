@@ -113,7 +113,11 @@ export class ConsentAwareExecutor {
     const activeChannel = toolName === "channel.send" ? parseChannelSessionId(context.sessionId) : null;
     const destination = toolName === "channel.send" ? resolveChannelTarget(args, context) : null;
     const sendsOutsideChannel = destination && (!activeChannel || destination.channelId !== activeChannel.channelId || destination.conversationId !== activeChannel.conversationId);
-    const requiresActionApproval = toolName === "email_send" || toolName === "browser.eval" || Boolean(sendsOutsideChannel);
+    const isFullAccess = context.runtimeMode === "full-access";
+    const changesDefaultAccess = settingsWrite && Object.hasOwn(args, "defaultChatRuntimeMode");
+    const requiresActionApproval = changesDefaultAccess || (!isFullAccess && (
+      toolName === "email_send" || toolName === "browser.eval" || Boolean(sendsOutsideChannel)
+    ));
 
     if (settingsWrite && (!context.userId || (context.requestedBy === "mcp-client" && !context.settingsAccess))) {
       return { ok: false, message: "Settings require an authenticated account or a managed Jait chat." };
@@ -129,11 +133,9 @@ export class ConsentAwareExecutor {
       : this.buildSummary(toolName, input);
     const preview = destination ? { ...this.buildPreview(toolName, input), ...destination } : this.buildPreview(toolName, input);
 
-    const isFullAccess = context.runtimeMode === "full-access";
-
     // ── Dry-run mode: return plan without executing ──
     if (options.dryRun) {
-      const needsConsent = requiresActionApproval || (!(settingsWrite && isFullAccess) && requiresConsent(permission, trustLevel, this.sessionApprovals));
+      const needsConsent = requiresActionApproval || (!isFullAccess && requiresConsent(permission, trustLevel, this.sessionApprovals));
       return {
         ok: true,
         message: "Dry-run: showing plan without executing",
@@ -205,11 +207,11 @@ export class ConsentAwareExecutor {
     const consentSessionId = context.consentSessionId ?? context.sessionId;
     const approveAllEnabled = !context.supervisedTeamHandoff
       && this.consentManager.isApproveAllEnabledForSession(consentSessionId);
-    if (sendsOutsideChannel && typeof args.prompt === "string" && args.prompt.trim()) {
+    if (requiresActionApproval && sendsOutsideChannel && typeof args.prompt === "string" && args.prompt.trim()) {
       return { ok: false, message: "Use a fixed message when sending to another conversation so the exact text can be approved" };
     }
 
-    // Explicit action reviews also apply in full-access and approve-all sessions.
+    // Changes to the default chat access require a fresh decision even in full access.
     if (!requiresActionApproval && (isFullAccess || !needsConsent || (!settingsWrite && !irreversibleReason && approveAllEnabled))) {
       const result = await this.runTool(toolName, input, context);
 

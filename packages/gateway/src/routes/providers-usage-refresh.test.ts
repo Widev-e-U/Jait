@@ -32,7 +32,12 @@ function quota(overrides: Partial<ProviderUsageSnapshot>): ProviderUsageSnapshot
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-async function setup(reads: ProviderUsageSnapshot[][], providerType = "codex", nodeId = "gateway") {
+async function setup(
+  reads: ProviderUsageSnapshot[][],
+  providerType = "codex",
+  nodeId = "gateway",
+  apiKeys: Record<string, string> = {},
+) {
   const config = loadConfig();
   const token = await signAuthToken({ id: "user-1", username: "test" }, config.jwtSecret);
   let readIndex = 0;
@@ -40,18 +45,13 @@ async function setup(reads: ProviderUsageSnapshot[][], providerType = "codex", n
   // happens first, then the local read used to rebuild the response.
   const listForUser = vi.fn(() => reads[Math.min(readIndex++, reads.length - 1)] ?? []);
   const proxyProviderOp = vi.fn(async () => ({ rateLimits: {} }));
-  const refreshUsage = vi.fn(async (_userId: string, options: {
-    readRemoteUsage: (record: typeof account) => Promise<unknown>;
-  }) => {
-    if (nodeId !== "gateway") await options.readRemoteUsage({ ...account, providerType, nodeId });
-    return {};
-  });
+  const refreshUsage = vi.fn(async (_userId: string, _options: { force?: boolean }): Promise<Record<string, string>> => ({}));
   const app = Fastify({ logger: false });
   registerProviderRoutes(app, config, {
     providerRegistry: new ProviderRegistry(),
     providerAccountService: { list: () => [{ ...account, providerType, nodeId }], refreshUsage } as never,
-    providerUsageService: { listForUser, recordUsage: vi.fn() } as never,
-    userService: { getSettings: () => ({ apiKeys: {} }) } as never,
+    providerUsageService: { listForUser, recordUsage: vi.fn(), recordOpenCodeGoUsage: vi.fn() } as never,
+    userService: { getSettings: () => ({ apiKeys }) } as never,
     ws: {
       getFsNodes: () => [{ id: "windows", providers: ["codex"] }],
       getNodeRegistry: () => ({ nodes: [{ id: "windows", name: "Windows PC" }] }),
@@ -103,26 +103,45 @@ describe("subscription usage summary refresh", () => {
     } finally { await app.close(); }
   });
 
-  it("shares the manual cooldown across requests", async () => {
+  it("runs a live refresh every time Refresh is pressed", async () => {
     const { app, request, refreshUsage } = await setup([[quota({})]]);
     try {
       await request("force");
       await request("force");
-      expect(refreshUsage).toHaveBeenCalledTimes(1);
-    } finally { await app.close(); }
-  });
-  it("routes an authenticated refresh to the profile's owning node", async () => {
-    const { app, request, proxyProviderOp } = await setup([[quota({})]], "codex", "windows");
-    try {
-      await request("0");
-      expect(proxyProviderOp).not.toHaveBeenCalled();
-      const response = await request("force");
-      expect(response.statusCode).toBe(200);
-      expect(proxyProviderOp).toHaveBeenCalledExactlyOnceWith("windows", "read-usage", {
-        providerId: account.id, providerType: "codex",
-      }, 25_000);
-      expect(response.json().profiles[0]).toMatchObject({ nodeId: "windows", nodeName: "Windows PC" });
+      expect(refreshUsage).toHaveBeenCalledTimes(2);
+      expect(refreshUsage).toHaveBeenLastCalledWith("user-1", { force: true });
     } finally { await app.close(); }
   });
 
+  it("does not ask remote devices for usage and keeps their device name", async () => {
+    const { app, request, proxyProviderOp } = await setup([[quota({})]], "codex", "windows");
+    try {
+      const response = await request("force");
+      expect(response.statusCode).toBe(200);
+      expect(proxyProviderOp).not.toHaveBeenCalled();
+      expect(response.json().profiles[0]).toMatchObject({ nodeId: "windows", nodeName: "Windows PC", error: null });
+    } finally { await app.close(); }
+  });
+
+  it("refreshes provider accounts and Jait backends at the same time", async () => {
+    let backendStarted!: () => void;
+    const backendRequest = new Promise<void>((resolve) => { backendStarted = resolve; });
+    const window = { status: "ok", percent: 10, resetsAt: "2026-10-09T12:00:00Z" };
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      backendStarted();
+      return Response.json({ usage: { rolling: window, weekly: window, monthly: window } });
+    }));
+    const { app, request, refreshUsage } = await setup([[quota({})]], "codex", "gateway", { OPENCODE_GO_API_KEY: "go-key" });
+    // The account refresh can only finish after the backend refresh has started.
+    refreshUsage.mockImplementation(() => Promise.race([
+      backendRequest.then(() => ({ [account.id]: "Codex usage request timed out" })),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("backend refresh waited for accounts")), 1_000)),
+    ]));
+    try {
+      const response = await request("force");
+      expect(response.statusCode).toBe(200);
+      expect(response.json().profiles.map((profile: { id: string; error: string | null }) => [profile.id, profile.error]))
+        .toEqual([[account.id, "Codex usage request timed out"], ["jait-backend:user-1:opencode-go", null]]);
+    } finally { await app.close(); }
+  });
 });

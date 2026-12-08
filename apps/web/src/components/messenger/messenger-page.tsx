@@ -2,11 +2,11 @@ import { toast } from 'sonner'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { automaticReadAllowed } from '@/lib/messenger/notification-actions'
 import { forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type FormEvent, type ReactNode } from 'react'
-import { ArrowLeft, ChevronDown, Loader2, LockKeyhole, MessageCircle, MoreHorizontal, Reply, X } from 'lucide-react'
+import { ChevronDown, Loader2, LockKeyhole, MessageCircle, MoreHorizontal, Reply, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Conversation } from '@/components/chat/conversation'
-import { AlbumViewer, MessengerBubble, MessengerMessageTime } from './messenger-message'
+import { AlbumViewer, MessengerBubble } from './messenger-message'
 import { MessengerStatusView } from './messenger-status-view'
 import { MessengerOptions } from './messenger-options'
 import { dayDividerLabel, needsDayDivider } from '@/lib/messenger/dates'
@@ -19,7 +19,9 @@ import { ALBUM_PREVIEW_SIZE, imageMessageGroups } from '@/lib/messenger/image-gr
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { useConfirmDialog } from '@/components/ui/confirm-dialog'
 import { PromptInput, type PromptInputHandle } from '@/components/chat/prompt-input'
-import { ChatComposerSurface } from '@/components/chat/chat-composer-surface'
+import { ConversationComposer } from '@/components/chat/chat-composer-surface'
+import { ConversationHeader } from '@/components/chat/conversation-header'
+import { ConversationMessageTime } from '@/components/chat/conversation-bubble'
 import { useVoiceRecording } from '@/hooks/useVoiceRecording'
 import type { SttProvider } from '@/hooks/useAuth'
 import { appendTranscript } from '@/lib/transcript-merge'
@@ -594,7 +596,18 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
         </MessengerConversationList>
         <main onPointerDown={() => { if (roomId && room && !statusRoom && document.hasFocus()) void store.markRead(roomId).catch(() => {}) }} onKeyDown={() => { if (roomId && room && !statusRoom && document.hasFocus()) void store.markRead(roomId).catch(() => {}) }} className={(roomId ? 'flex ' : 'hidden md:flex ') + 'relative min-h-0 min-w-0 flex-1 flex-col'}>
           {!room ? <div className="m-auto max-w-sm space-y-2 p-6 text-center text-muted-foreground"><MessageCircle className="mx-auto size-6 text-primary" /><h2 className="section-title text-foreground">Your personal inbox</h2><p className="text-sm">{roomId ? 'Waiting for this conversation to sync. Use Back to choose another.' : 'Choose a conversation to read and reply as yourself.'}</p>{roomId && <Button variant="outline" size="sm" onClick={() => selectRoom(null)}>Back to conversations</Button>}</div> : <>
-            <div className="flex h-14 shrink-0 items-center gap-3 border-b px-3"><Button variant="ghost" size="icon" className="md:hidden" onClick={() => selectRoom(null)} aria-label="Back to conversations"><ArrowLeft className="h-4 w-4" /></Button><MessengerPeerAvatar name={room.peer?.name || room.name} mxcUrl={room.peer?.avatarUrl ?? room.avatarUrl} presence={room.peer?.presence} /><div className="min-w-0 flex-1"><h2 className="section-title truncate">{room.kind === 'channel' ? '#' + room.name : room.name}</h2><p className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">{hasServiceLogo(room.service) && <ServiceLogo service={room.service} className="size-3 shrink-0" />}<span className="truncate">{room.kind === 'channel' ? [room.team, room.service].filter(Boolean).join(' · ') : [presenceLabel(room.peer?.presence, room.peer?.lastActiveAgo), room.service, room.network].filter(Boolean).join(' · ')}</span></p></div>{roomMenu(room, 'Conversation options')}{room.encrypted && <TooltipHint content="Encrypted Matrix room"><span><LockKeyhole className="h-4 w-4 text-muted-foreground" aria-label="Encrypted room" /></span></TooltipHint>}</div>
+            <ConversationHeader
+              back={{ label: 'Back to conversations', onClick: () => selectRoom(null), className: 'md:hidden' }}
+              title={room.kind === 'channel' ? '#' + room.name : room.name}
+              avatar={<MessengerPeerAvatar name={room.peer?.name || room.name} mxcUrl={room.peer?.avatarUrl ?? room.avatarUrl} presence={room.peer?.presence} />}
+              subtitle={<>
+                {hasServiceLogo(room.service) && <ServiceLogo service={room.service} className="size-3 shrink-0" />}
+                <span className="truncate">{room.kind === 'channel' ? [room.team, room.service].filter(Boolean).join(' · ') : [presenceLabel(room.peer?.presence, room.peer?.lastActiveAgo), room.service, room.network].filter(Boolean).join(' · ')}</span>
+              </>}
+            >
+              {roomMenu(room, 'Conversation options')}
+              {room.encrypted && <TooltipHint content="Encrypted Matrix room"><span><LockKeyhole className="h-4 w-4 text-muted-foreground" aria-label="Encrypted room" /></span></TooltipHint>}
+            </ConversationHeader>
             {room.kind === 'channel' && room.topic && <p data-channel-topic className="truncate border-b bg-muted/30 px-3 py-1 text-xs text-muted-foreground">{room.topic}</p>}
             {search && <div role="status" className="flex shrink-0 items-center gap-2 border-b bg-muted/40 px-3 py-1 text-xs text-muted-foreground"><span className="truncate">Showing {messages.length} matching {messages.length === 1 ? 'message' : 'messages'}</span><button type="button" className="ml-auto shrink-0 underline" onClick={() => setSearch('')}>Clear search</button></div>}
             {room.membership === 'invite' ? <div className="m-auto space-y-4 p-6 text-center"><p>You have been invited to this conversation.</p><div className="flex justify-center gap-2"><Button disabled={!ready || busy} onClick={() => void act(() => store.join(room.id))}>Accept invitation</Button><Button variant="outline" disabled={!ready || busy} onClick={() => void act(() => store.leave(room.id))}>Decline</Button></div></div> : statusRoom ? <MessengerStatusView key={room.id} messages={messages} hasEarlier={!!snapshot.hasEarlier && ready} loadingEarlier={loadingHistory} onLoadEarlier={() => void loadEarlier()} /> : <>
@@ -623,7 +636,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
                         <div data-image-group={album ? 'true' : undefined} className={album ? 'w-[min(92%,420px)] min-w-0' : ''}>
                           {album && groupStart && <div className="mb-0.5 flex min-w-0 items-baseline justify-end gap-1.5 text-[11px] leading-4 text-muted-foreground">
                             {(!message.own || room.kind === 'channel') && <p className="mr-auto min-w-0 truncate font-semibold text-primary">{message.sender}</p>}
-                            <MessengerMessageTime timestamp={message.timestamp} />
+                            <ConversationMessageTime timestamp={message.timestamp} />
                           </div>}
                           <div className={album ? 'relative grid grid-cols-2 gap-1' : ''}>
                             {preview.map((item, offset) => <MessengerBubble
@@ -664,66 +677,64 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
               {loadingHistory && <p role="status" className="pointer-events-none absolute inset-x-0 top-2 z-10 mx-auto w-fit rounded-full border bg-background/95 px-3 py-1 text-xs text-muted-foreground shadow-sm">Loading earlier messages…</p>}
               </div>
               {snapshot.historyLimited && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">10,000 events loaded. Open WhatsApp for older history.</p>}
-              <ChatComposerSurface className="shrink-0 px-3 pb-3">
-                <div data-messenger-composer className="relative mx-auto max-w-4xl">
-                  {!!snapshot.typing?.length && <MessengerTypingIndicator
-                    className="pointer-events-none absolute inset-x-0 bottom-full mb-1 text-muted-foreground"
-                    label={`${snapshot.typing.join(', ')} ${snapshot.typing.length === 1 ? 'is' : 'are'} typing`}
-                  />}
-                  {replies[room.id] && <div data-reply-preview className="mb-1.5 flex items-center gap-2 rounded-lg border-l-2 border-primary bg-muted px-3 py-1.5">
-                    <Reply className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-semibold text-primary">Replying to {replies[room.id]!.sender}</p>
-                      <p className="truncate text-xs text-muted-foreground">{replies[room.id]!.body || 'Attachment'}</p>
-                    </div>
-                    <Button type="button" variant="ghost" size="icon" className="h-6 w-6 shrink-0" aria-label="Cancel reply" onClick={() => setReplies(current => { const { [room.id]: _cancelled, ...rest } = current; return rest })}><X className="h-3.5 w-3.5" /></Button>
-                  </div>}
-                  {!!staged[room.id]?.length && <div data-staged-files className="mb-1.5 rounded-lg border bg-muted/40 p-2">
-                    <div className="flex flex-wrap gap-2">
-                      {staged[room.id]!.map((file, index) => <StagedFile key={index} file={file} onRemove={() => unstageFile(room.id, file)} />)}
-                    </div>
-                    <div className="mt-2 flex items-center justify-between gap-2">
-                      <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                        <input type="checkbox" checked={viewOnce} onChange={event => setViewOnce(event.target.checked)} />
-                        View once
-                      </label>
-                      <Button type="button" size="sm" disabled={!ready} onClick={() => sendStaged(room.id)}>Send{staged[room.id]!.length > 1 ? ` ${staged[room.id]!.length} files` : ''}</Button>
-                    </div>
-                    <p className="mt-1 text-xs text-muted-foreground">Text typed below is sent as the caption.</p>
-                  </div>}
-                  <MessengerComposer
-                    key={room.id}
-                    ref={composerRef}
-                    variant="messenger"
-                    messengerService={room.service}
-                    initialDraft={drafts.current[room.id] ?? ''}
-                    initialSegments={draftSegments.current[room.id]}
-                    onDraftChange={(value, segments) => {
-                      drafts.current[room.id] = value
-                      draftSegments.current[room.id] = segments
-                    }}
-                    maxPastedImageBytes={MAX_ATTACHMENT_BYTES}
-                    onSubmit={send}
-                    clearOnSubmit={false}
-                    disabled={!ready || busy}
-                    submitLoading={busy}
-                    placeholder="Write a message…"
-                    onVoiceInput={dictate}
-                    onVoiceStop={() => void stopRecordingAndTranscribe()}
-                    voiceRecording={voiceRecording}
-                    voiceTranscribing={voiceTranscribing}
-                    voiceLevels={voiceLevels}
-                    onFilesSelected={files => {
-                      if (!ready || busy) return
-                      if (files.some(file => file.size > MAX_ATTACHMENT_BYTES)) {
-                        toast.error('Attachment exceeds 20 MB.')
-                        return
-                      }
-                      stageFiles(room.id, files)
-                    }}
-                  />
-                </div>
-              </ChatComposerSurface>
+              <ConversationComposer>
+                {!!snapshot.typing?.length && <MessengerTypingIndicator
+                  className="pointer-events-none absolute inset-x-0 bottom-full mb-1 text-muted-foreground"
+                  label={`${snapshot.typing.join(', ')} ${snapshot.typing.length === 1 ? 'is' : 'are'} typing`}
+                />}
+                {replies[room.id] && <div data-reply-preview className="mb-1.5 flex items-center gap-2 rounded-lg border-l-2 border-primary bg-muted px-3 py-1.5">
+                  <Reply className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-semibold text-primary">Replying to {replies[room.id]!.sender}</p>
+                    <p className="truncate text-xs text-muted-foreground">{replies[room.id]!.body || 'Attachment'}</p>
+                  </div>
+                  <Button type="button" variant="ghost" size="icon" className="h-6 w-6 shrink-0" aria-label="Cancel reply" onClick={() => setReplies(current => { const { [room.id]: _cancelled, ...rest } = current; return rest })}><X className="h-3.5 w-3.5" /></Button>
+                </div>}
+                {!!staged[room.id]?.length && <div data-staged-files className="mb-1.5 rounded-lg border bg-muted/40 p-2">
+                  <div className="flex flex-wrap gap-2">
+                    {staged[room.id]!.map((file, index) => <StagedFile key={index} file={file} onRemove={() => unstageFile(room.id, file)} />)}
+                  </div>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                      <input type="checkbox" checked={viewOnce} onChange={event => setViewOnce(event.target.checked)} />
+                      View once
+                    </label>
+                    <Button type="button" size="sm" disabled={!ready} onClick={() => sendStaged(room.id)}>Send{staged[room.id]!.length > 1 ? ` ${staged[room.id]!.length} files` : ''}</Button>
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">Text typed below is sent as the caption.</p>
+                </div>}
+                <MessengerComposer
+                  key={room.id}
+                  ref={composerRef}
+                  variant="messenger"
+                  messengerService={room.service}
+                  initialDraft={drafts.current[room.id] ?? ''}
+                  initialSegments={draftSegments.current[room.id]}
+                  onDraftChange={(value, segments) => {
+                    drafts.current[room.id] = value
+                    draftSegments.current[room.id] = segments
+                  }}
+                  maxPastedImageBytes={MAX_ATTACHMENT_BYTES}
+                  onSubmit={send}
+                  clearOnSubmit={false}
+                  disabled={!ready || busy}
+                  submitLoading={busy}
+                  placeholder="Write a message…"
+                  onVoiceInput={dictate}
+                  onVoiceStop={() => void stopRecordingAndTranscribe()}
+                  voiceRecording={voiceRecording}
+                  voiceTranscribing={voiceTranscribing}
+                  voiceLevels={voiceLevels}
+                  onFilesSelected={files => {
+                    if (!ready || busy) return
+                    if (files.some(file => file.size > MAX_ATTACHMENT_BYTES)) {
+                      toast.error('Attachment exceeds 20 MB.')
+                      return
+                    }
+                    stageFiles(room.id, files)
+                  }}
+                />
+              </ConversationComposer>
             </>}
           </>}
         </main>

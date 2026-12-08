@@ -6,7 +6,7 @@
       "type": "architecture.render-result",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1044
+        "line": 1076
       },
       "status": "unreviewed"
     },
@@ -14,7 +14,7 @@
       "type": "authenticate",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 470
+        "line": 509
       },
       "status": "unreviewed"
     },
@@ -22,7 +22,7 @@
       "type": "consent.approve",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 916
+        "line": 948
       },
       "status": "unreviewed"
     },
@@ -30,7 +30,7 @@
       "type": "consent.reject",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 923
+        "line": 955
       },
       "status": "unreviewed"
     },
@@ -38,7 +38,7 @@
       "type": "fs.browse-response",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1157
+        "line": 1189
       },
       "status": "unreviewed"
     },
@@ -46,7 +46,7 @@
       "type": "fs.op-response",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1306
+        "line": 1338
       },
       "status": "unreviewed"
     },
@@ -54,7 +54,7 @@
       "type": "fs.register-node",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1066
+        "line": 1098
       },
       "status": "unreviewed"
     },
@@ -62,7 +62,7 @@
       "type": "fs.roots-response",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1184
+        "line": 1216
       },
       "status": "unreviewed"
     },
@@ -70,7 +70,7 @@
       "type": "messenger.register",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1024
+        "line": 1056
       },
       "status": "unreviewed"
     },
@@ -78,7 +78,7 @@
       "type": "messenger.result",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1037
+        "line": 1069
       },
       "status": "unreviewed"
     },
@@ -86,7 +86,7 @@
       "type": "node.hello",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 700
+        "line": 732
       },
       "status": "unreviewed"
     },
@@ -94,7 +94,7 @@
       "type": "node.update-response",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1293
+        "line": 1325
       },
       "status": "unreviewed"
     },
@@ -102,7 +102,7 @@
       "type": "nodes.forget",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 818
+        "line": 850
       },
       "status": "unreviewed"
     },
@@ -110,7 +110,7 @@
       "type": "nodes.get",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 765
+        "line": 797
       },
       "status": "unreviewed"
     },
@@ -118,7 +118,7 @@
       "type": "nodes.list",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 747
+        "line": 779
       },
       "status": "unreviewed"
     },
@@ -126,7 +126,7 @@
       "type": "nodes.update-permissions",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 794
+        "line": 826
       },
       "status": "unreviewed"
     },
@@ -134,7 +134,7 @@
       "type": "notification.read",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 485
+        "line": 524
       },
       "status": "unreviewed"
     },
@@ -142,7 +142,7 @@
       "type": "provider.event",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1144
+        "line": 1176
       },
       "status": "unreviewed"
     },
@@ -150,7 +150,7 @@
       "type": "provider.op-response",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1124
+        "line": 1156
       },
       "status": "unreviewed"
     },
@@ -158,7 +158,7 @@
       "type": "resource.subscribe",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 546
+        "line": 578
       },
       "status": "unreviewed"
     },
@@ -166,7 +166,7 @@
       "type": "resource.unsubscribe",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 697
+        "line": 729
       },
       "status": "unreviewed"
     },
@@ -174,7 +174,7 @@
       "type": "screen-share:answer",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 941
+        "line": 973
       },
       "status": "unreviewed"
     },
@@ -182,7 +182,7 @@
       "type": "screen-share:ice-candidate",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 950
+        "line": 982
       },
       "status": "unreviewed"
     },
@@ -190,7 +190,7 @@
       "type": "screen-share:offer",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 932
+        "line": 964
       },
       "status": "unreviewed"
     },
@@ -198,7 +198,7 @@
       "type": "screen-share:start-request",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 959
+        "line": 991
       },
       "status": "unreviewed"
     },
@@ -206,7 +206,7 @@
       "type": "screen-share:stop-request",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 997
+        "line": 1029
       },
       "status": "unreviewed"
     },
@@ -214,7 +214,7 @@
       "type": "subscribe",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 507
+        "line": 539
       },
       "status": "unreviewed"
     },
@@ -222,7 +222,7 @@
       "type": "terminal.exit",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1284
+        "line": 1316
       },
       "status": "unreviewed"
     },
@@ -230,7 +230,7 @@
       "type": "terminal.input",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 898
+        "line": 930
       },
       "status": "unreviewed"
     },
@@ -238,7 +238,7 @@
       "type": "terminal.op-response",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1256
+        "line": 1288
       },
       "status": "unreviewed"
     },
@@ -246,7 +246,7 @@
       "type": "terminal.output",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1276
+        "line": 1308
       },
       "status": "unreviewed"
     },
@@ -254,7 +254,7 @@
       "type": "terminal.resize",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 907
+        "line": 939
       },
       "status": "unreviewed"
     },
@@ -262,7 +262,7 @@
       "type": "terminal.subscribe",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 839
+        "line": 871
       },
       "status": "unreviewed"
     },
@@ -270,7 +270,7 @@
       "type": "terminal.unsubscribe",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 893
+        "line": 925
       },
       "status": "unreviewed"
     },
@@ -278,7 +278,7 @@
       "type": "tool.background-complete",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1233
+        "line": 1265
       },
       "status": "unreviewed"
     },
@@ -286,7 +286,7 @@
       "type": "tool.op-output",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1240
+        "line": 1272
       },
       "status": "unreviewed"
     },
@@ -294,7 +294,7 @@
       "type": "tool.op-response",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1210
+        "line": 1242
       },
       "status": "unreviewed"
     },
@@ -302,7 +302,7 @@
       "type": "ui.state",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1003
+        "line": 1035
       },
       "status": "unreviewed"
     }
@@ -312,55 +312,7 @@
       "type": "notification",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 139
-      },
-      "status": "unreviewed"
-    },
-    {
-      "type": "session.created",
-      "node": {
-        "file": "packages/gateway/src/ws.ts",
-        "line": 314
-      },
-      "status": "unreviewed"
-    },
-    {
-      "type": "error",
-      "node": {
-        "file": "packages/gateway/src/ws.ts",
-        "line": 335
-      },
-      "status": "unreviewed"
-    },
-    {
-      "type": "error",
-      "node": {
-        "file": "packages/gateway/src/ws.ts",
-        "line": 405
-      },
-      "status": "unreviewed"
-    },
-    {
-      "type": "error",
-      "node": {
-        "file": "packages/gateway/src/ws.ts",
-        "line": 423
-      },
-      "status": "unreviewed"
-    },
-    {
-      "type": "nodes.permissions.saved",
-      "node": {
-        "file": "packages/gateway/src/ws.ts",
-        "line": 429
-      },
-      "status": "unreviewed"
-    },
-    {
-      "type": "session.created",
-      "node": {
-        "file": "packages/gateway/src/ws.ts",
-        "line": 476
+        "line": 137
       },
       "status": "unreviewed"
     },
@@ -368,23 +320,23 @@
       "type": "notification.cleared",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 502
+        "line": 153
       },
       "status": "unreviewed"
     },
     {
-      "type": "error",
+      "type": "notification.cleared",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 510
+        "line": 164
       },
       "status": "unreviewed"
     },
     {
-      "type": "error",
+      "type": "notification",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 524
+        "line": 177
       },
       "status": "unreviewed"
     },
@@ -392,7 +344,7 @@
       "type": "session.created",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 535
+        "line": 353
       },
       "status": "unreviewed"
     },
@@ -400,7 +352,71 @@
       "type": "error",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 549
+        "line": 374
+      },
+      "status": "unreviewed"
+    },
+    {
+      "type": "error",
+      "node": {
+        "file": "packages/gateway/src/ws.ts",
+        "line": 444
+      },
+      "status": "unreviewed"
+    },
+    {
+      "type": "error",
+      "node": {
+        "file": "packages/gateway/src/ws.ts",
+        "line": 462
+      },
+      "status": "unreviewed"
+    },
+    {
+      "type": "nodes.permissions.saved",
+      "node": {
+        "file": "packages/gateway/src/ws.ts",
+        "line": 468
+      },
+      "status": "unreviewed"
+    },
+    {
+      "type": "session.created",
+      "node": {
+        "file": "packages/gateway/src/ws.ts",
+        "line": 515
+      },
+      "status": "unreviewed"
+    },
+    {
+      "type": "error",
+      "node": {
+        "file": "packages/gateway/src/ws.ts",
+        "line": 542
+      },
+      "status": "unreviewed"
+    },
+    {
+      "type": "error",
+      "node": {
+        "file": "packages/gateway/src/ws.ts",
+        "line": 556
+      },
+      "status": "unreviewed"
+    },
+    {
+      "type": "session.created",
+      "node": {
+        "file": "packages/gateway/src/ws.ts",
+        "line": 567
+      },
+      "status": "unreviewed"
+    },
+    {
+      "type": "error",
+      "node": {
+        "file": "packages/gateway/src/ws.ts",
+        "line": 581
       },
       "status": "unreviewed"
     },
@@ -408,7 +424,7 @@
       "type": "notification.snapshot",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 561
+        "line": 593
       },
       "status": "unreviewed"
     },
@@ -416,7 +432,7 @@
       "type": "error",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 574
+        "line": 606
       },
       "status": "unreviewed"
     },
@@ -424,7 +440,7 @@
       "type": "thread.updated",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 582
+        "line": 614
       },
       "status": "unreviewed"
     },
@@ -432,7 +448,7 @@
       "type": "consent.pending-snapshot",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 594
+        "line": 626
       },
       "status": "unreviewed"
     },
@@ -440,7 +456,7 @@
       "type": "agent.halted",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 604
+        "line": 636
       },
       "status": "unreviewed"
     },
@@ -448,7 +464,7 @@
       "type": "user-question.pending-snapshot",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 614
+        "line": 646
       },
       "status": "unreviewed"
     },
@@ -456,7 +472,7 @@
       "type": "session-wait.snapshot",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 626
+        "line": 658
       },
       "status": "unreviewed"
     },
@@ -464,7 +480,7 @@
       "type": "error",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 637
+        "line": 669
       },
       "status": "unreviewed"
     },
@@ -472,7 +488,7 @@
       "type": "session.streaming-snapshot",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 645
+        "line": 677
       },
       "status": "unreviewed"
     },
@@ -480,7 +496,7 @@
       "type": "error",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 655
+        "line": 687
       },
       "status": "unreviewed"
     },
@@ -488,7 +504,7 @@
       "type": "surface.registry",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 663
+        "line": 695
       },
       "status": "unreviewed"
     },
@@ -496,7 +512,7 @@
       "type": "error",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 674
+        "line": 706
       },
       "status": "unreviewed"
     },
@@ -504,7 +520,7 @@
       "type": "browser.updated",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 682
+        "line": 714
       },
       "status": "unreviewed"
     },
@@ -512,7 +528,7 @@
       "type": "error",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 690
+        "line": 722
       },
       "status": "unreviewed"
     },
@@ -520,7 +536,7 @@
       "type": "error",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 703
+        "line": 735
       },
       "status": "unreviewed"
     },
@@ -528,36 +544,12 @@
       "type": "error",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 713
+        "line": 745
       },
       "status": "unreviewed"
     },
     {
       "type": "node.credential",
-      "node": {
-        "file": "packages/gateway/src/ws.ts",
-        "line": 736
-      },
-      "status": "unreviewed"
-    },
-    {
-      "type": "error",
-      "node": {
-        "file": "packages/gateway/src/ws.ts",
-        "line": 750
-      },
-      "status": "unreviewed"
-    },
-    {
-      "type": "nodes.permissions",
-      "node": {
-        "file": "packages/gateway/src/ws.ts",
-        "line": 758
-      },
-      "status": "unreviewed"
-    },
-    {
-      "type": "error",
       "node": {
         "file": "packages/gateway/src/ws.ts",
         "line": 768
@@ -568,7 +560,7 @@
       "type": "error",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 778
+        "line": 782
       },
       "status": "unreviewed"
     },
@@ -576,7 +568,7 @@
       "type": "nodes.permissions",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 787
+        "line": 790
       },
       "status": "unreviewed"
     },
@@ -584,7 +576,31 @@
       "type": "error",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 842
+        "line": 800
+      },
+      "status": "unreviewed"
+    },
+    {
+      "type": "error",
+      "node": {
+        "file": "packages/gateway/src/ws.ts",
+        "line": 810
+      },
+      "status": "unreviewed"
+    },
+    {
+      "type": "nodes.permissions",
+      "node": {
+        "file": "packages/gateway/src/ws.ts",
+        "line": 819
+      },
+      "status": "unreviewed"
+    },
+    {
+      "type": "error",
+      "node": {
+        "file": "packages/gateway/src/ws.ts",
+        "line": 874
       },
       "status": "unreviewed"
     },
@@ -592,7 +608,7 @@
       "type": "surface.connected",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 864
+        "line": 896
       },
       "status": "unreviewed"
     },
@@ -600,7 +616,7 @@
       "type": "surface.connected",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 875
+        "line": 907
       },
       "status": "unreviewed"
     },
@@ -608,7 +624,7 @@
       "type": "terminal.output",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 879
+        "line": 911
       },
       "status": "unreviewed"
     },
@@ -616,7 +632,7 @@
       "type": "screen-share:start-error",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 979
+        "line": 1011
       },
       "status": "unreviewed"
     },
@@ -624,7 +640,7 @@
       "type": "screen-share:start-request",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 987
+        "line": 1019
       },
       "status": "unreviewed"
     },
@@ -632,7 +648,7 @@
       "type": "error",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1016
+        "line": 1048
       },
       "status": "unreviewed"
     },
@@ -640,7 +656,7 @@
       "type": "messenger.request",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1031
+        "line": 1063
       },
       "status": "unreviewed"
     },
@@ -648,7 +664,7 @@
       "type": "fs.node-registered",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1110
+        "line": 1142
       },
       "status": "unreviewed"
     },
@@ -656,7 +672,7 @@
       "type": "error",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1329
+        "line": 1361
       },
       "status": "unreviewed"
     },
@@ -664,7 +680,7 @@
       "type": "ui.command",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1415
+        "line": 1447
       },
       "status": "unreviewed"
     },
@@ -672,7 +688,7 @@
       "type": "terminal.execution",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1470
+        "line": 1502
       },
       "status": "unreviewed"
     },
@@ -680,7 +696,7 @@
       "type": "surface.connected",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1490
+        "line": 1522
       },
       "status": "unreviewed"
     },
@@ -688,7 +704,7 @@
       "type": "terminal.output",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1493
+        "line": 1525
       },
       "status": "unreviewed"
     },
@@ -696,7 +712,7 @@
       "type": "node.registration",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1519
+        "line": 1551
       },
       "status": "unreviewed"
     },
@@ -704,7 +720,7 @@
       "type": "error",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1547
+        "line": 1579
       },
       "status": "unreviewed"
     },
@@ -712,7 +728,7 @@
       "type": "screen-share:state-update",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1662
+        "line": 1694
       },
       "status": "unreviewed"
     },
@@ -720,7 +736,7 @@
       "type": "screen-share:control-handoff",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1675
+        "line": 1707
       },
       "status": "unreviewed"
     },
@@ -728,7 +744,7 @@
       "type": "screen-share:start-request",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1751
+        "line": 1783
       },
       "status": "unreviewed"
     },
@@ -736,7 +752,7 @@
       "type": "fs.node-disconnected",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1767
+        "line": 1799
       },
       "status": "unreviewed"
     },
@@ -744,7 +760,7 @@
       "type": "node.update-request",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1845
+        "line": 1877
       },
       "status": "unreviewed"
     },
@@ -752,7 +768,7 @@
       "type": "fs.browse-request",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1869
+        "line": 1901
       },
       "status": "unreviewed"
     },
@@ -760,7 +776,7 @@
       "type": "fs.roots-request",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1902
+        "line": 1934
       },
       "status": "unreviewed"
     },
@@ -768,7 +784,7 @@
       "type": "fs.op-request",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 1934
+        "line": 1966
       },
       "status": "unreviewed"
     },
@@ -776,7 +792,7 @@
       "type": "terminal.op-request",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 2026
+        "line": 2058
       },
       "status": "unreviewed"
     },
@@ -784,7 +800,7 @@
       "type": "terminal.op-request",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 2049
+        "line": 2081
       },
       "status": "unreviewed"
     },
@@ -792,7 +808,7 @@
       "type": "tool.op-request",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 2094
+        "line": 2126
       },
       "status": "unreviewed"
     },
@@ -800,7 +816,7 @@
       "type": "provider.op-request",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 2212
+        "line": 2244
       },
       "status": "unreviewed"
     },
@@ -808,7 +824,7 @@
       "type": "node.registry",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 2230
+        "line": 2262
       },
       "status": "unreviewed"
     },
@@ -816,7 +832,7 @@
       "type": "node.updated",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 2239
+        "line": 2271
       },
       "status": "unreviewed"
     },
@@ -824,7 +840,7 @@
       "type": "nodes.permissions",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 2286
+        "line": 2318
       },
       "status": "unreviewed"
     },
@@ -832,7 +848,7 @@
       "type": "node.disconnected",
       "node": {
         "file": "packages/gateway/src/ws.ts",
-        "line": 2317
+        "line": 2349
       },
       "status": "unreviewed"
     }
@@ -842,7 +858,7 @@
       "expression": "primaryLink.start",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 182
+        "line": 184
       },
       "status": "unreviewed"
     },
@@ -850,7 +866,7 @@
       "expression": "emailService.startInboxRefresh",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 235
+        "line": 240
       },
       "status": "unreviewed"
     },
@@ -858,7 +874,7 @@
       "expression": "scheduler.start",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 966
+        "line": 1006
       },
       "status": "unreviewed"
     },
@@ -866,7 +882,7 @@
       "expression": "threadReviewSync.start",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 967
+        "line": 1007
       },
       "status": "unreviewed"
     },
@@ -874,7 +890,7 @@
       "expression": "ws.start",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 1645
+        "line": 1704
       },
       "status": "unreviewed"
     },
@@ -882,7 +898,7 @@
       "expression": "ws.start",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 1656
+        "line": 1715
       },
       "status": "unreviewed"
     },
@@ -890,7 +906,7 @@
       "expression": "databaseRetention.start",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 1667
+        "line": 1726
       },
       "status": "unreviewed"
     },
@@ -898,7 +914,7 @@
       "expression": "diskJanitor.start",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 1668
+        "line": 1727
       },
       "status": "unreviewed"
     },
@@ -906,7 +922,7 @@
       "expression": "jaitProvider.startSandboxMaintenance",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 1672
+        "line": 1731
       },
       "status": "unreviewed"
     },
@@ -914,7 +930,7 @@
       "expression": "channelManager.startEnabled",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 1682
+        "line": 1741
       },
       "status": "unreviewed"
     },
@@ -922,7 +938,7 @@
       "expression": "primaryLink.start",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 1694
+        "line": 1753
       },
       "status": "unreviewed"
     },
@@ -930,7 +946,7 @@
       "expression": "previewUrlTimer = setInterval",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 352
+        "line": 359
       },
       "status": "unreviewed"
     },
@@ -938,7 +954,7 @@
       "expression": "terminalReaperInterval = setInterval",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 1699
+        "line": 1758
       },
       "status": "unreviewed"
     },
@@ -946,7 +962,7 @@
       "expression": "browserReaperInterval = setInterval",
       "node": {
         "file": "packages/gateway/src/index.ts",
-        "line": 1764
+        "line": 1823
       },
       "status": "unreviewed"
     }
@@ -955,10 +971,10 @@
   "wsEvidence": "Only literal cases in the main hub dispatch are candidates; outbound events and other sockets are not inventoried. Status requires review.",
   "testEvidence": "Source and test references are review leads only, not proof of mounting, absence, execution, or parity; all route statuses require review.",
   "summary": {
-    "total": 381,
-    "unreviewed": 381,
+    "total": 383,
+    "unreviewed": 383,
     "rustSourceMatches": 338,
-    "withoutRustSourceMatch": 43,
+    "withoutRustSourceMatch": 45,
     "percentNativeTested": null,
     "rustOnlyRoutes": 84,
     "clientPathsWithoutNodeRoute": 8,
@@ -1969,7 +1985,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 4000
+        "line": 4004
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -2000,7 +2016,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 3855
+        "line": 3859
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -2013,6 +2029,20 @@
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"
       ],
+      "clients": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/chat/usage",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/chat.ts",
+        "line": 6581
+      },
+      "rust": null,
+      "rustDispatchCandidate": null,
+      "binaryTests": [],
+      "inProcessTests": [],
       "clients": []
     },
     {
@@ -3793,7 +3823,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/messenger.ts",
-        "line": 228
+        "line": 230
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
@@ -3815,7 +3845,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/messenger.ts",
-        "line": 194
+        "line": 196
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
@@ -3837,7 +3867,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/messenger.ts",
-        "line": 204
+        "line": 206
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
@@ -3859,7 +3889,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/messenger.ts",
-        "line": 180
+        "line": 182
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
@@ -3880,7 +3910,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/messenger.ts",
-        "line": 173
+        "line": 175
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
@@ -3901,7 +3931,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/messenger.ts",
-        "line": 147
+        "line": 149
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
@@ -3922,7 +3952,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/messenger.ts",
-        "line": 154
+        "line": 156
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
@@ -3943,7 +3973,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/messenger.ts",
-        "line": 107
+        "line": 109
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
@@ -3964,7 +3994,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/messenger.ts",
-        "line": 115
+        "line": 117
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
@@ -3985,7 +4015,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/messenger.ts",
-        "line": 323
+        "line": 325
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
@@ -4004,7 +4034,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/messenger.ts",
-        "line": 247
+        "line": 249
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
@@ -4023,7 +4053,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/messenger.ts",
-        "line": 298
+        "line": 300
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
@@ -4042,7 +4072,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/messenger.ts",
-        "line": 270
+        "line": 272
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
@@ -4061,7 +4091,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/messenger.ts",
-        "line": 285
+        "line": 287
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
@@ -4082,7 +4112,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/messenger.ts",
-        "line": 121
+        "line": 123
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
@@ -4103,7 +4133,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/messenger.ts",
-        "line": 127
+        "line": 129
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
@@ -4124,7 +4154,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/messenger.ts",
-        "line": 235
+        "line": 237
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
@@ -4163,7 +4193,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mobile.ts",
-        "line": 179
+        "line": 192
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
@@ -4185,7 +4215,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mobile.ts",
-        "line": 191
+        "line": 204
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
@@ -4207,7 +4237,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mobile.ts",
-        "line": 173
+        "line": 186
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
@@ -4228,7 +4258,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mobile.ts",
-        "line": 75
+        "line": 76
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
@@ -4250,7 +4280,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mobile.ts",
-        "line": 66
+        "line": 67
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
@@ -4272,7 +4302,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mobile.ts",
-        "line": 38
+        "line": 39
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
@@ -4294,7 +4324,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mobile.ts",
-        "line": 27
+        "line": 28
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
@@ -4310,12 +4340,26 @@
       "clients": []
     },
     {
+      "method": "POST",
+      "path": "/api/mobile/notifications/read",
+      "status": "unreviewed",
+      "node": {
+        "file": "packages/gateway/src/routes/mobile.ts",
+        "line": 78
+      },
+      "rust": null,
+      "rustDispatchCandidate": null,
+      "binaryTests": [],
+      "inProcessTests": [],
+      "clients": []
+    },
+    {
       "method": "GET",
       "path": "/api/mobile/os-tool/sessions",
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mobile.ts",
-        "line": 166
+        "line": 179
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
@@ -4334,7 +4378,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mobile.ts",
-        "line": 77
+        "line": 90
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
@@ -4353,7 +4397,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mobile.ts",
-        "line": 83
+        "line": 96
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
@@ -4372,7 +4416,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mobile.ts",
-        "line": 93
+        "line": 106
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
@@ -4391,7 +4435,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mobile.ts",
-        "line": 124
+        "line": 137
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
@@ -4410,7 +4454,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/mobile.ts",
-        "line": 135
+        "line": 148
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/mobile.rs",
@@ -4625,7 +4669,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/server.ts",
-        "line": 283
+        "line": 284
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/node_credentials.rs",
@@ -4648,7 +4692,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/server.ts",
-        "line": 275
+        "line": 276
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/node_credentials.rs",
@@ -5809,7 +5853,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 147
+        "line": 159
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -5832,7 +5876,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 439
+        "line": 433
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -5855,7 +5899,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 506
+        "line": 500
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -5877,7 +5921,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 488
+        "line": 482
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -5899,7 +5943,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 468
+        "line": 462
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -5919,7 +5963,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 157
+        "line": 169
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -5941,7 +5985,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 372
+        "line": 366
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -5960,7 +6004,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 420
+        "line": 414
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -5981,7 +6025,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 396
+        "line": 390
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -6002,7 +6046,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 337
+        "line": 331
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -6024,7 +6068,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 538
+        "line": 532
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -6051,7 +6095,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 728
+        "line": 715
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -6070,7 +6114,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 753
+        "line": 740
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -6087,7 +6131,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 774
+        "line": 761
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -6106,7 +6150,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 675
+        "line": 662
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -6125,7 +6169,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 995
+        "line": 982
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -6145,7 +6189,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 642
+        "line": 626
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -6165,7 +6209,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 888
+        "line": 875
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -6184,7 +6228,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 984
+        "line": 971
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -6203,7 +6247,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/providers.ts",
-        "line": 808
+        "line": 795
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/providers.rs",
@@ -7066,7 +7110,9 @@
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"
       ],
-      "clients": []
+      "clients": [
+        "cli"
+      ]
     },
     {
       "method": "GET",
@@ -7093,7 +7139,9 @@
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"
       ],
-      "clients": []
+      "clients": [
+        "cli"
+      ]
     },
     {
       "method": "PATCH",
@@ -7120,7 +7168,9 @@
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"
       ],
-      "clients": []
+      "clients": [
+        "cli"
+      ]
     },
     {
       "method": "POST",
@@ -7128,7 +7178,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6262
+        "line": 6275
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7173,7 +7223,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6287
+        "line": 6300
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7193,7 +7243,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6969
+        "line": 6991
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7214,7 +7264,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6523
+        "line": 6536
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7256,7 +7306,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 3089
+        "line": 3092
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7277,7 +7327,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 3096
+        "line": 3099
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7298,7 +7348,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 3107
+        "line": 3110
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7317,7 +7367,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6597
+        "line": 6619
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7340,7 +7390,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6675
+        "line": 6697
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7385,7 +7435,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 7325
+        "line": 7347
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7406,7 +7456,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 7357
+        "line": 7379
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7427,7 +7477,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 7488
+        "line": 7510
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7448,7 +7498,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6343
+        "line": 6356
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7470,7 +7520,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 7184
+        "line": 7206
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7491,7 +7541,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6575
+        "line": 6597
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7532,7 +7582,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6779
+        "line": 6801
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7600,7 +7650,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 7265
+        "line": 7287
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7621,7 +7671,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6834
+        "line": 6856
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7641,7 +7691,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6733
+        "line": 6755
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7662,7 +7712,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 7088
+        "line": 7110
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7727,7 +7777,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/chat.ts",
-        "line": 6568
+        "line": 6590
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/chat.rs",
@@ -7783,6 +7833,7 @@
         "packages/gateway-rust/tests/application_mounts.rs"
       ],
       "clients": [
+        "cli",
         "web"
       ]
     },
@@ -8758,7 +8809,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/voice.ts",
-        "line": 52
+        "line": 53
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/voice.rs",
@@ -8779,7 +8830,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/voice.ts",
-        "line": 60
+        "line": 61
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/voice.rs",
@@ -8800,7 +8851,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/voice.ts",
-        "line": 65
+        "line": 66
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/voice.rs",
@@ -8821,7 +8872,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/voice.ts",
-        "line": 39
+        "line": 40
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/voice.rs",
@@ -8840,7 +8891,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/voice.ts",
-        "line": 78
+        "line": 79
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/voice.rs",
@@ -8861,7 +8912,7 @@
       "status": "unreviewed",
       "node": {
         "file": "packages/gateway/src/routes/voice.ts",
-        "line": 23
+        "line": 24
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/voice.rs",

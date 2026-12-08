@@ -3,6 +3,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { updateMeetingSpeakers, useMeetingSpeakers } from '@/lib/meeting-speakers'
+import { VoiceProfile } from './VoiceProfile'
+import { MeetingVoiceProfiles } from './MeetingVoiceProfiles'
 
 export function BiometricData({ userId }: { userId: string }) {
   const { self, participants } = useMeetingSpeakers(userId)
@@ -24,14 +26,16 @@ export function BiometricData({ userId }: { userId: string }) {
     <section className="space-y-5" aria-labelledby="biometric-data-heading">
       <div>
         <h2 id="biometric-data-heading" className="text-lg font-semibold">Biometric data</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Speaker labels are saved on this device. Automatic voice recognition is unavailable.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Manage voice recognition and saved meeting speaker labels.</p>
       </div>
+      <VoiceProfile />
+      <MeetingVoiceProfiles />
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <form className="space-y-3 rounded-lg border p-4" onSubmit={event => {
         event.preventDefault()
         if (update(current => ({ ...current, self: draft ?? self }))) setDraft(undefined)
       }}>
-        <Label htmlFor="meeting-self-label">Your speaker label</Label>
+        <Label htmlFor="meeting-self-label">Your speaker label on this device</Label>
         <div className="flex flex-wrap gap-2">
           <Input id="meeting-self-label" className="w-full sm:max-w-xs" maxLength={80} value={draft ?? self} onChange={event => setDraft(event.target.value)} />
           <Button type="submit" disabled={draft === undefined || draft.trim() === self}>Save label</Button>

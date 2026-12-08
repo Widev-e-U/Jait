@@ -10,6 +10,22 @@
 - Follow [ConsentAwareExecutor](../../packages/gateway/src/security/consent-executor.ts), [ConsentManager](../../packages/gateway/src/security/consent-manager.ts), and the [consent routes](../../packages/gateway/src/routes/consent.ts) when changing execution policy or interactive approvals.
 - If the change alters which calls wait for consent, check how the original call resumes or cancels and where the effect executes. Start with the [executor tests](../../packages/gateway/src/security/consent-executor.test.ts) and [consent workflow tests](../../packages/gateway/src/routes/consent-workflow.test.ts).
 
+### Chat approval across reconnects
+
+In **Projects & Chats**, the waiting-for-approval indicators for a background chat and its project should remain visible while an approval is pending, including after reload. Both should clear when the last request resolves and stay clear after another reload.
+
+- The [gateway WebSocket test](../../packages/gateway/src/ws.test.ts) checks that the pending approval snapshot contains only requests for sessions the caller can access and that a new subscription returns an empty snapshot once the requests are gone.
+- The [Playwright test](../../tests/e2e/chat-approval-indicator.spec.ts) drives the sidebar through approval events and reloads. It injects approval state over the app's WebSocket and covers the rendered indicators. Use the gateway test to verify who can receive the actual snapshot.
+
+Run the relevant checks from the repository root. See [Contributing](../../CONTRIBUTING.md) for setup.
+
+```bash
+bun run test packages/gateway/src/ws.test.ts -t 'returns pending approval IDs only for accessible sessions and clears on reconnect'
+env -u FRONTEND_URL -u API_URL node tests/e2e/scripts/run-isolated.mjs bun run test:e2e chat-approval-indicator.spec.ts --project=chromium
+```
+
+The browser runner prints the artifact directory for the run under `.jait/artifacts/playwright-shards/`. For a regression fix, record the failing assertion and the result of rerunning the same assertion after the fix.
+
 ## Tracked terminal commands
 
 - [Terminal behavior](../terminal-execution.md) defines the user-facing contract. Start with `createJaitTerminalTool` and `createTerminalRunTool` in [terminal-tools.ts](../../packages/gateway/src/tools/terminal-tools.ts). The defaults and bounds for `yieldTimeMs` are in [command-wait.ts](../../packages/gateway/src/lib/command-wait.ts).

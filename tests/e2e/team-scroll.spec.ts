@@ -30,7 +30,7 @@ test('team conversation follows content growth, lets readers detach, and resumes
   await page.waitForTimeout(2500)
   expect(await page.getByTestId('team-message').count()).toBeLessThan(50)
   expect(Math.abs((await log.evaluate(el => el.scrollTop)) - readingTop)).toBeLessThan(5)
-  const jump = page.getByRole('button', { name: 'Jump to latest messages' })
+  const jump = page.getByRole('button', { name: 'Scroll to latest message' })
   await expect(jump).toBeVisible()
   await jump.click()
   await expect.poll(distance).toBeLessThan(5)

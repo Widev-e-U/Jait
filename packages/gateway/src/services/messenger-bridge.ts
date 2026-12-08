@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { messengerCommandSchema, type MessengerCommand, type MessengerRequest, type MessengerToolResponse } from "@jait/shared";
+import { messengerCommandSchema, type JaitAvailability, type MessengerCommand, type MessengerRequest, type MessengerToolResponse } from "@jait/shared";
 
 interface BrowserClient {
   userId: string;
@@ -11,6 +11,9 @@ interface BrowserClient {
 export class MessengerBridge {
   private gatewayHandler?: (owner: string, command: MessengerCommand, signal?: AbortSignal) => Promise<MessengerToolResponse>;
   setGatewayHandler(handler: typeof this.gatewayHandler) { this.gatewayHandler = handler; }
+  private availability?: (owner: string) => JaitAvailability;
+  setAvailability(handler: typeof this.availability) { this.availability = handler; }
+  getAvailability(owner: string): JaitAvailability { return this.availability?.(owner) ?? "unknown"; }
   private clients = new Map<string, BrowserClient>();
   private pending = new Map<string, { clientId: string; finish: (result: MessengerToolResponse) => void }>();
 

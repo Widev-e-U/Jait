@@ -2,23 +2,28 @@ import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../config.js";
 import { signAuthToken } from "../security/http-auth.js";
+import { newVoiceProfile, type VoiceProfile } from "../meetings/voice-profile.js";
 import { registerVoiceRoutes } from "./voice.js";
 
-async function setup(parakeetUrl: string) {
+async function setup(parakeetUrl: string, voiceProfile?: VoiceProfile) {
   const app = Fastify();
   const config = { ...loadConfig(), jwtSecret: "test-secret-for-chat-dictation", whisperUrl: "http://localhost:8178" };
   const users = {
     isOwner: (id: string) => id === "owner",
     getSettings: () => ({ sttProvider: "whisper", apiKeys: {} }),
   };
-  const secrets = { getValue: vi.fn(() => JSON.stringify({ parakeetUrl })) };
+  let saved = JSON.stringify({ parakeetUrl, voiceProfile });
+  const secrets = {
+    getValue: vi.fn(() => saved),
+    save: vi.fn(({ value }: { value: string }) => { saved = value; }),
+  };
   const voice = { transcribeViaWhisper: vi.fn(async () => "Whisper transcript"), transcribe: vi.fn() };
   registerVoiceRoutes(app, voice as any, {} as any, config, users as any, secrets as any);
-  const send = async (id?: string, chatDictation = true) => app.inject({
+  const send = async (id?: string, chatDictation = true, audioBase64 = "AQID") => app.inject({
     method: "POST",
     url: "/api/voice/transcribe-audio",
     headers: id ? { authorization: `Bearer ${await signAuthToken({ id, username: id }, config.jwtSecret)}` } : {},
-    payload: { audioBase64: "AQID", chatDictation },
+    payload: { audioBase64, chatDictation },
   });
   return { app, send, voice, secrets };
 }
@@ -41,6 +46,42 @@ describe("chat dictation", () => {
         method: "POST", redirect: "error", headers: { "content-type": "audio/wav" }, body: Buffer.from([1, 2, 3]),
       }));
       expect(voice.transcribeViaWhisper).toHaveBeenCalledTimes(2);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("learns from new owner dictations and rejects duplicate or conflicting samples", async () => {
+    const { app, send, secrets } = await setup("http://localhost:18170", newVoiceProfile("Jakob"));
+    const model = "a".repeat(64);
+    const vector = Array.from({ length: 16 }, (_, index) => Number(index === 0));
+    const transcribe = vi.fn(async (_url: string, init: RequestInit) => {
+      expect(init.headers).toMatchObject({ "x-jait-speaker-enroll": "1" });
+      const sample = Buffer.from(init.body as Buffer)[0] === 4 ? vector.map(value => -value) : vector;
+      return Response.json({ segments: [{ start: 0, text: "Mein Diktat" }], embedding: { model, vector: sample } });
+    });
+    vi.stubGlobal("fetch", transcribe);
+    try {
+      for (const sample of ["AQID", "AQID", "AgID", "AwID", "BAID"]) {
+        expect((await send("owner", true, sample)).json()).toEqual({ text: "Mein Diktat" });
+      }
+      expect(secrets.save).toHaveBeenCalledTimes(3);
+      expect(JSON.parse(secrets.getValue()).voiceProfile).toMatchObject({ samples: 3, label: "Jakob", model });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("does not restore a profile disabled during transcription", async () => {
+    const { app, send, secrets } = await setup("http://localhost:18170", newVoiceProfile("Jakob"));
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      secrets.getValue.mockReturnValueOnce(JSON.stringify({ parakeetUrl: "http://localhost:18170" }));
+      return Response.json({ segments: [{ start: 0, text: "Mein Diktat" }],
+        embedding: { model: "a".repeat(64), vector: Array(16).fill(1) } });
+    }));
+    try {
+      expect((await send("owner")).json()).toEqual({ text: "Mein Diktat" });
+      expect(secrets.save).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }

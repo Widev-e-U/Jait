@@ -5,6 +5,11 @@ use crate::{
     execution::process_runner::ProcessCancellation,
     providers::registry::{ProviderAdapter, ProviderRegistry},
     runtime::blocking::BlockingLane,
+    services::{
+        provider_usage::ProviderUsageService,
+        subscription_usage_fetchers::{UsageTransport, fetch_open_code_go_usage},
+        usage_refresh_cache::{RefreshOptions, UsageRefreshCache},
+    },
     text::js_trim,
 };
 use chrono::{SecondsFormat, Utc};
@@ -12,9 +17,10 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, RwLock},
+    time::Duration,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -100,6 +106,7 @@ pub struct ProviderAccountService {
     files: BlockingLane,
     factory: Arc<dyn AccountAdapterFactory>,
     lifecycle: Arc<tokio::sync::Mutex<()>>,
+    usage_refreshes: Arc<UsageRefreshCache<()>>,
     homes: Arc<RwLock<HashMap<String, Arc<PrivateHome>>>>,
     // None: fenced, not moved; Some: pinned quarantine, including partial cleanup.
     deleting: Arc<RwLock<HashMap<String, Option<Arc<PrivateHome>>>>>,
@@ -287,6 +294,7 @@ impl ProviderAccountService {
             files,
             factory,
             lifecycle: Arc::new(tokio::sync::Mutex::new(())),
+            usage_refreshes: Arc::default(),
             homes: Default::default(),
             deleting: Default::default(),
         })
@@ -943,99 +951,105 @@ impl ProviderAccountService {
             .await?;
         Ok(true)
     }
-    /// Refresh only local account homes. Probes run sequentially and are never
-    /// retried. Cancellation stops new probes; an already-started bounded probe
-    /// is allowed to settle/reap before returning, and its snapshot is discarded.
+    /// Keep provider backoff independent of the summary's account-list fingerprint.
     pub async fn refresh_usage(
         &self,
         user: String,
-        usage: &super::provider_usage::ProviderUsageService,
-        codex: &super::provider_quota_fetchers::CodexRateLimitOptions,
-        transport: &super::subscription_usage_fetchers::UsageTransport,
-        cancel: &crate::execution::process_runner::ProcessCancellation,
-    ) -> Result<std::collections::BTreeMap<String, String>, String> {
-        let _guard = self
-            .lifecycle
-            .try_lock()
-            .map_err(|_| "Provider accounts are busy")?;
-        if codex.timeout_ms == 0 || codex.timeout_ms > 30_000 {
-            return Err("Invalid quota probe deadline".into());
-        }
-        let mut errors = std::collections::BTreeMap::new();
-        for account in self.list(user).await? {
-            if cancel.is_cancelled() {
-                return Err("Usage refresh cancelled".into());
-            }
-            if account.node_id != "gateway"
-                || !matches!(account.provider_type.as_str(), "codex" | "opencode")
-            {
-                continue;
-            }
-            let result: Result<(), String> = async {
-                let home = self.private_home(&account.id).await?;
-                if cancel.is_cancelled() {
-                    return Err("Usage refresh cancelled".into());
-                }
-
-                if account.provider_type == "codex" {
-                    // The canonical probe only accepts a pathname and spawns a
-                    // child after this check. It needs a pinned-home API first.
-                    Err("Codex quota probe requires a descriptor-bound account home".into())
-                } else {
-                    let key = self
-                        .files
-                        .run(move || home.read_go())
-                        .await
-                        .map_err(|_| "Account filesystem worker unavailable")?;
-                    if cancel.is_cancelled() {
-                        return Err("Usage refresh cancelled".into());
-                    }
-                    match key {
-                        Ok(Some(key)) => {
-                            // Enforce the deadline even for an injected transport.
-                            let response = tokio::time::timeout(
-                                std::time::Duration::from_secs(10),
-                                super::subscription_usage_fetchers::fetch_open_code_go_usage(
-                                    transport, &key,
-                                ),
-                            )
-                            .await
-                            .map_err(|_| "OpenCode Go usage refresh timed out".to_string())
-                            .and_then(|r| r);
-                            if cancel.is_cancelled() {
-                                return Err("Usage refresh cancelled".into());
-                            }
-                            match response {
-                                Ok(response) => {
-                                    usage
-                                        .record_opencode_go_usage(account.id.clone(), response)
-                                        .await
-                                }
-                                Err(_) => Err("OpenCode Go usage refresh failed".into()),
-                            }
+        usage: &ProviderUsageService,
+        transport: &UsageTransport,
+        force: bool,
+    ) -> Result<BTreeMap<String, String>, String> {
+        let accounts = self.list(user).await?;
+        let refreshes = accounts.into_iter().filter(|account| {
+            account.node_id == "gateway"
+                && matches!(account.provider_type.as_str(), "codex" | "opencode")
+        });
+        let results = futures_util::future::join_all(refreshes.map(|account| async move {
+            let id = account.id.clone();
+            // Include the account binding so restored records cannot share refreshes across owners.
+            let key = json!([
+                account.id,
+                account.user_id,
+                account.provider_type,
+                account.node_id,
+                account.created_at,
+            ])
+            .to_string();
+            let service = self.clone();
+            let usage = usage.clone();
+            let transport = transport.clone();
+            let result = self
+                .usage_refreshes
+                .run(
+                    &key,
+                    move || async move {
+                        if account.provider_type == "codex" {
+                            // The path-only probe cannot safely launch into a private home.
+                            return Err("Codex usage refresh failed".into());
                         }
-                        Ok(None) => Ok(()),
-                        Err(_) => Err("OpenCode Go credentials could not be read".into()),
-                    }
-                }
-            }
-            .await;
-            if cancel.is_cancelled() {
-                return Err("Usage refresh cancelled".into());
-            }
-            if result.is_err() {
-                errors.insert(
-                    account.id,
-                    if account.provider_type == "codex" {
-                        "Codex usage refresh failed"
-                    } else {
-                        "OpenCode Go usage refresh failed"
-                    }
-                    .into(),
-                );
-            }
+                        service
+                            .refresh_open_code_go(&account, &usage, &transport)
+                            .await
+                            .map_err(|_| "OpenCode Go usage refresh failed".into())
+                    },
+                    RefreshOptions {
+                        force,
+                        ..RefreshOptions::default()
+                    },
+                )
+                .await;
+            result.err().map(|error| (id, error.as_str().to_owned()))
+        }))
+        .await;
+        Ok(results.into_iter().flatten().collect())
+    }
+
+    async fn refresh_open_code_go(
+        &self,
+        account: &ProviderAccountRecord,
+        usage: &ProviderUsageService,
+        transport: &UsageTransport,
+    ) -> Result<(), String> {
+        let home = self.private_home(&account.id).await?;
+        let key = self
+            .files
+            .run(move || home.read_go())
+            .await
+            .map_err(|_| "Account filesystem worker unavailable")??;
+        let Some(key) = key else {
+            return Ok(());
+        };
+        let response = tokio::time::timeout(
+            Duration::from_secs(10),
+            fetch_open_code_go_usage(transport, &key),
+        )
+        .await
+        .map_err(|_| "OpenCode Go usage refresh timed out")??;
+
+        // The SQLite quota table has no account foreign key. Serialize the
+        // binding check and write with account deletion, after provider I/O.
+        let _guard = tokio::time::timeout(Duration::from_secs(10), self.lifecycle.lock())
+            .await
+            .map_err(|_| "Provider accounts are busy")?;
+        if self
+            .get(account.id.clone(), account.user_id.clone())
+            .await?
+            .is_none_or(|current| {
+                current.node_id != account.node_id
+                    || current.provider_type != account.provider_type
+                    || current.created_at != account.created_at
+            })
+            || self
+                .deleting
+                .read()
+                .map_err(|_| "Account storage unavailable")?
+                .contains_key(&account.id)
+        {
+            return Ok(());
         }
-        Ok(errors)
+        usage
+            .record_opencode_go_usage(account.id.clone(), response)
+            .await
     }
 }
 
@@ -2173,6 +2187,139 @@ mod private_storage {
             );
             assert!(!f.home().exists());
             assert!(!f.0.join("accounts/.deleting-account-1").exists());
+            db.shutdown().await.unwrap();
+        }
+        #[cfg(target_os = "linux")]
+        async fn usage_refresh_service(
+            f: &Fixture,
+        ) -> (ProviderAccountService, DatabaseWorker, ProviderUsageService) {
+            let (service, db) = cleanup_service(f, Arc::new(CleanupFactory::default()));
+            service
+                .private_home("account-1")
+                .await
+                .unwrap()
+                .write_go("fixture-key")
+                .unwrap();
+            db.run(|db| {
+                db.execute_batch(
+                    "CREATE TABLE provider_usage (
+                    account_id TEXT, rate_limit_type TEXT, provider_type TEXT, status TEXT,
+                    utilization REAL, resets_at TEXT, is_using_overage INTEGER, raw_json TEXT,
+                    updated_at TEXT, UNIQUE(account_id,rate_limit_type));",
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+            let usage = ProviderUsageService::new(db.clone(), None);
+            (service, db, usage)
+        }
+        #[cfg(target_os = "linux")]
+        fn open_code_go_usage_response()
+        -> crate::services::subscription_usage_fetchers::UsageResponse {
+            use crate::services::subscription_usage_fetchers::UsageResponse;
+
+            let window = json!({"status": "ok", "percent": 12, "resetsAt": "2026-10-09T12:00:00Z"});
+            let body = json!({"usage": {"rolling": window, "weekly": window, "monthly": window}});
+            UsageResponse::with_chunks(200, vec![body.to_string().into_bytes()])
+        }
+        #[cfg(target_os = "linux")]
+        #[tokio::test]
+        async fn usage_refresh_reuses_fresh_accounts_when_account_list_changes() {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+
+            let f = Fixture::new();
+            let (service, db, usage) = usage_refresh_service(&f).await;
+            let requests = Arc::new(AtomicUsize::new(0));
+            let transport: UsageTransport = Arc::new({
+                let requests = requests.clone();
+                move |_| {
+                    requests.fetch_add(1, Ordering::SeqCst);
+                    Box::pin(async { Ok(open_code_go_usage_response()) })
+                }
+            });
+            assert!(
+                service
+                    .refresh_usage("owner".into(), &usage, &transport, false)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(requests.load(Ordering::SeqCst), 1);
+
+            db.run(|db| {
+                db.execute("INSERT INTO provider_accounts VALUES('account-2','owner','opencode','gateway','Second','now','now')", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+            service
+                .private_home("account-2")
+                .await
+                .unwrap()
+                .write_go("other-fixture-key")
+                .unwrap();
+            assert!(
+                service
+                    .refresh_usage("owner".into(), &usage, &transport, false)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(requests.load(Ordering::SeqCst), 2);
+            assert_eq!(
+                usage
+                    .list_for_user("owner".into(), vec!["account-1".into(), "account-2".into()])
+                    .await
+                    .unwrap()
+                    .len(),
+                6
+            );
+            db.shutdown().await.unwrap();
+        }
+        #[cfg(target_os = "linux")]
+        #[tokio::test]
+        async fn usage_refresh_does_not_restore_quota_after_account_deletion() {
+            let f = Fixture::new();
+            let (service, db, usage) = usage_refresh_service(&f).await;
+            let requested = Arc::new(tokio::sync::Notify::new());
+            let release = Arc::new(tokio::sync::Notify::new());
+            let transport: UsageTransport = Arc::new({
+                let requested = requested.clone();
+                let release = release.clone();
+                move |_| {
+                    let release = release.clone();
+                    requested.notify_one();
+                    Box::pin(async move {
+                        release.notified().await;
+                        Ok(open_code_go_usage_response())
+                    })
+                }
+            });
+            let refresh_service = service.clone();
+            let refresh = tokio::spawn(async move {
+                refresh_service
+                    .refresh_usage("owner".into(), &usage, &transport, false)
+                    .await
+            });
+            tokio::time::timeout(Duration::from_secs(3), requested.notified())
+                .await
+                .unwrap();
+            assert!(
+                service
+                    .delete("account-1".into(), "owner".into())
+                    .await
+                    .unwrap()
+            );
+            release.notify_one();
+            assert!(refresh.await.unwrap().unwrap().is_empty());
+            let count: i64 = db
+                .run(|db| {
+                    Ok(db.query_row("SELECT count(*) FROM provider_usage", [], |row| row.get(0))?)
+                })
+                .await
+                .unwrap();
+            assert_eq!(count, 0);
             db.shutdown().await.unwrap();
         }
         #[cfg(target_os = "linux")]

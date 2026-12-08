@@ -40,6 +40,42 @@ describe("live Jait capability catalog", () => {
     expect(all.pages).toHaveLength(JAIT_PAGE_IDS.length);
     expect(all.matches).toEqual([]);
   });
+  it("ranks the user’s goal ahead of unrelated tool descriptions", async () => {
+    const registry = new ToolRegistry();
+    registry.register(stub("team.chat"));
+    registry.register(stub("agent.profiles"));
+    registry.register({ ...stub("desktop.unrelated"), page: "chat", description: "Mit meinem Team tratschen" });
+    const result = await createJaitCatalogTool(registry).execute({ query: "Ich will mit meinem Team tratschen." }, context);
+    expect(result.data).toMatchObject({
+      recommendations: [expect.objectContaining({ featureId: "team_chat", href: "/?panel=team-chats", availability: "available" })],
+      matches: [expect.objectContaining({ name: "team.chat" })],
+    });
+  });
+
+  it("offers setup links and excludes tool schemas until the account is connected and allowed", async () => {
+    const registry = new ToolRegistry();
+    registry.register(stub("email_list"));
+    const catalog = createJaitCatalogTool(registry, ({ userId }) => ({
+      disabledTools: new Set(userId === "restricted" ? ["email_list"] : []),
+      integrationAvailability: { email: userId === "owner" ? "needs-setup" : "available", meetingRecording: "needs-setup" },
+    }));
+    const query = { query: "E-Mails lesen" };
+    expect((await catalog.execute(query, context)).data).toMatchObject({
+      recommendations: [expect.objectContaining({ availability: "needs-setup", setup: expect.objectContaining({ href: "/settings?tab=email" }), availableToolRefs: [] })],
+      matches: [],
+    });
+    expect((await catalog.execute(query, { ...context, userId: "connected" })).data).toMatchObject({
+      matches: [expect.objectContaining({ name: "email_list" })],
+    });
+    expect((await catalog.execute(query, { ...context, userId: "restricted" })).data).toMatchObject({
+      recommendations: [expect.objectContaining({ availability: "restricted", availableToolRefs: [] })],
+      matches: [],
+    });
+    expect((await catalog.execute({ query: "Meeting aufnehmen" }, context)).data).toMatchObject({
+      recommendations: [expect.objectContaining({ featureId: "meeting_recording", setup: expect.objectContaining({ href: "/settings?tab=voice&q=Parakeet" }) })],
+      matches: [],
+    });
+  });
   it("does not advertise hidden core tools to MCP and attaches trusted page links to results", async () => {
     const registry = new ToolRegistry();
     registry.register({ ...stub("edit", "filesystem"), tier: "core" });

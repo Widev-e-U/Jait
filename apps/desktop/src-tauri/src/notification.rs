@@ -9,7 +9,11 @@ pub fn activation_from_arg(arg: &str) -> Option<Value> {
     let link = params.get("link")?;
     if !link.starts_with('/') || link.starts_with("//") || link.contains('\\') || link.chars().any(char::is_control) { return None; }
     let id = params.get("id")?;
-    Some(json!({ "id": id, "link": link, "scope": params.get("scope") }))
+    let mut activation = json!({ "id": id, "link": link, "scope": params.get("scope") });
+    if let Some(event_id) = params.get("eventId") {
+        activation["receipt"] = json!({ "id": event_id, "sessionId": params.get("sessionId") });
+    }
+    Some(activation)
 }
 
 pub fn activation_uri(payload: &Value) -> String {
@@ -18,6 +22,12 @@ pub fn activation_uri(payload: &Value) -> String {
         .append_pair("id", payload.get("replaceId").or_else(|| payload.get("id")).and_then(Value::as_str).unwrap_or("jait"))
         .append_pair("link", payload.get("link").and_then(Value::as_str).unwrap_or("/chat"))
         .append_pair("scope", payload.get("scope").and_then(Value::as_str).unwrap_or(""));
+    if let Some(id) = payload.pointer("/receipt/id").and_then(Value::as_str) {
+        url.query_pairs_mut().append_pair("eventId", id);
+        if let Some(session_id) = payload.pointer("/receipt/sessionId").and_then(Value::as_str) {
+            url.query_pairs_mut().append_pair("sessionId", session_id);
+        }
+    }
     url.to_string()
 }
 
@@ -88,8 +98,18 @@ pub fn toast_tag(id: &str) -> String {
 }
 
 #[cfg(all(windows, feature = "shell"))]
-pub fn show(app_id: &str, payload: &Value) -> Result<(), String> {
-    use windows::{core::HSTRING, Data::Xml::Dom::XmlDocument, UI::Notifications::{ToastNotification, ToastNotificationManager}};
+type PostedToasts = std::collections::VecDeque<(String, String, windows::UI::Notifications::ToastNotification)>;
+
+// Keep WinRT subscriptions alive while toasts are in Action Center.
+#[cfg(all(windows, feature = "shell"))]
+static POSTED_TOASTS: parking_lot::Mutex<PostedToasts> = parking_lot::const_mutex(std::collections::VecDeque::new());
+
+#[cfg(all(windows, feature = "shell"))]
+pub fn show(app_id: &str, payload: &Value, on_dismiss: impl Fn(Value) + Send + 'static) -> Result<(), String> {
+    use windows::{
+        core::HSTRING, Data::Xml::Dom::XmlDocument, Foundation::TypedEventHandler,
+        UI::Notifications::{ToastDismissalReason, ToastDismissedEventArgs, ToastNotification, ToastNotificationManager},
+    };
     let run = || -> windows::core::Result<()> {
         let doc = XmlDocument::new()?;
         doc.LoadXml(&HSTRING::from(toast_xml(payload)))?;
@@ -97,15 +117,35 @@ pub fn show(app_id: &str, payload: &Value) -> Result<(), String> {
         let id = payload.get("replaceId").or_else(|| payload.get("id")).and_then(Value::as_str).unwrap_or("jait");
         toast.SetTag(&HSTRING::from(toast_tag(id)))?;
         toast.SetGroup(&HSTRING::from("jait"))?;
-        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(app_id))?.Show(&toast)
+        if let Some(receipt) = payload.get("receipt") {
+            let event = json!({ "receipt": receipt, "scope": payload.get("scope") });
+            toast.Dismissed(&TypedEventHandler::<ToastNotification, ToastDismissedEventArgs>::new(move |_, args| {
+                if args.as_ref().and_then(|args| args.Reason().ok()) == Some(ToastDismissalReason::UserCanceled) {
+                    on_dismiss(event.clone());
+                }
+                Ok(())
+            }))?;
+        }
+        let event_id = payload.get("id").and_then(Value::as_str).unwrap_or(id);
+        let mut posted = POSTED_TOASTS.lock();
+        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(app_id))?.Show(&toast)?;
+        posted.retain(|(card, _, _)| card != id);
+        posted.push_back((id.to_owned(), event_id.to_owned(), toast));
+        if posted.len() > 512 { posted.pop_front(); }
+        Ok(())
     };
     run().map_err(|e| e.to_string())
 }
 
 #[cfg(all(windows, feature = "shell"))]
-pub fn remove(app_id: &str, id: &str) -> Result<(), String> {
+pub fn remove(app_id: &str, id: &str, event_id: Option<&str>) -> Result<(), String> {
     use windows::{core::HSTRING, UI::Notifications::ToastNotificationManager};
     let run = || -> windows::core::Result<()> {
+        let mut posted = POSTED_TOASTS.lock();
+        if let Some(event_id) = event_id {
+            if posted.iter().any(|(card, current, _)| card == id && current != event_id) { return Ok(()); }
+        }
+        posted.retain(|(card, _, _)| card != id);
         ToastNotificationManager::History()?.RemoveGroupedTagWithId(&HSTRING::from(toast_tag(id)), &HSTRING::from("jait"), &HSTRING::from(app_id))
     };
     run().map_err(|e| e.to_string())
@@ -121,6 +161,13 @@ mod tests {
         assert_eq!(a["id"], "chat:1");
         assert_eq!(a["link"], p["link"]);
         assert_eq!(a["scope"], p["scope"]);
+    }
+    #[test]
+    fn activation_preserves_the_receipt_separately_from_the_card() {
+        let payload = json!({"id":"event", "replaceId":"card", "link":"/chat?sessionId=s", "receipt": {"id":"event", "sessionId":"s"}});
+        let activation = activation_from_arg(&activation_uri(&payload)).unwrap();
+        assert_eq!(activation["id"], "card");
+        assert_eq!(activation["receipt"], payload["receipt"]);
     }
     #[test]
     fn read_action_preserves_exact_target_and_scope() {

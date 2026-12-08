@@ -111,6 +111,8 @@ export interface AttentionSink {
 export interface AttentionServiceOptions {
   /** Resolves the owning user for a session, for push targeting. */
   resolveUserId?: (sessionId: string) => string | null;
+  trackNotification?: (userId: string, id: string) => boolean;
+  readNotification?: (userId: string, id: string) => void;
 }
 
 /** Consent actions fit the three-button Android notification row. */
@@ -157,7 +159,7 @@ export class AttentionService {
   private readonly sinks: AttentionSink[] = [];
   private readonly resolveUserId?: (sessionId: string) => string | null;
 
-  constructor(private readonly ws: WsControlPlane, options: AttentionServiceOptions = {}) {
+  constructor(private readonly ws: WsControlPlane, private readonly options: AttentionServiceOptions = {}) {
     this.resolveUserId = options.resolveUserId;
   }
 
@@ -197,6 +199,7 @@ export class AttentionService {
       createdAt: input.createdAt ?? new Date().toISOString(),
     };
     this.open.set(key, item);
+    if (item.userId && this.options.trackNotification?.(item.userId, key) === false) return item;
 
     const liveSurfaces = this.ws.liveSurfaces(item.userId);
     this.ws.broadcastBySurface(item.userId, (surface) => ({
@@ -224,6 +227,7 @@ export class AttentionService {
     const item = this.open.get(key);
     if (!item) return null;
     this.open.delete(key);
+    if (item.userId) this.options.readNotification?.(item.userId, key);
 
     const event: AttentionCleared = {
       key,

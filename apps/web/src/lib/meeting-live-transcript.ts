@@ -110,11 +110,11 @@ export class LiveMeetingTranscript {
         try {
           const audio = await audioBase64(clip.audio)
           if (!this.active || !this.owns()) return
-          const speech = await meetingRecordingApi.preview(audio, clip.mimeType)
+          const speech = await meetingRecordingApi.preview(audio, clip.mimeType, clip.final)
           if (!this.active || !this.owns()) return
           if (clip.final) {
             const lines = [...this.snapshot.lines, ...speech.map(segment => ({
-              id: crypto.randomUUID(), start: segment.start + clip.offset, speaker: '', text: segment.text,
+              id: crypto.randomUUID(), start: segment.start + clip.offset, speaker: segment.speaker ?? '', text: segment.text,
             }))]
             if (formatLines(lines).length > MEETING_LIVE_DRAFT_MAX_LENGTH) this.markGap()
             else this.snapshot = { ...this.snapshot, lines }

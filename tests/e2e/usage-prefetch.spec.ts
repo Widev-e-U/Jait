@@ -95,3 +95,58 @@ test('switches duplicate Codex profiles by device and shows the weekly-only plan
   await dialog.getByRole('tab', { name: 'Gateway' }).click()
   await expect(dialog.getByRole('button', { name: 'Claude Code Work' })).toHaveAttribute('aria-pressed', 'true')
 })
+
+test('Refresh reloads every provider at once with a spinner on each, every time', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 })
+  const rounds = [[0.2, 0.3, 0.1, 0.4], [0.45, 0.6, 0.15, 0.5], [0.5, 0.65, 0.2, 0.55]]
+  const summary = (round: number) => {
+    const updatedAt = new Date().toISOString()
+    const profile = (index: number, id: string, providerType: string, providerLabel: string, profileLabel: string, nodeId = 'gateway') => ({
+      id, providerType, providerLabel, profileLabel, nodeId, nodeName: nodeId === 'gateway' ? 'Gateway' : 'Windows PC',
+      locationLabel: nodeId === 'gateway' ? 'Gateway profile' : 'Remote profile', planType: null, error: null,
+      quotas: [{ accountId: id, providerType, rateLimitType: 'five_hour', utilization: rounds[round][index], updatedAt, models: [], credits: null }],
+    })
+    return { generatedAt: updatedAt, profiles: [
+      profile(0, 'codex', 'codex', 'Codex', 'Privat'),
+      profile(1, 'claude', 'claude-code', 'Claude Code', 'Work'),
+      profile(2, 'go', 'opencode-go', 'OpenCode Go', 'Go'),
+      profile(3, 'codex-pc', 'codex', 'Codex', 'PC', 'windows'),
+    ] }
+  }
+  const held: Array<() => Promise<void>> = []
+  let forced = 0
+  await page.route('**/api/provider-usage/summary*', route => {
+    if (new URL(route.request().url()).searchParams.get('refresh') !== 'force') return route.fulfill({ json: summary(0) })
+    const round = ++forced
+    held.push(() => route.fulfill({ json: summary(round) }))
+  })
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => import('/src/e2e-fixtures/usage-prefetch.tsx'))
+  await page.getByRole('button', { name: 'Show usage' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText('20% used', { exact: true })).toBeVisible()
+  await expect(dialog.getByTestId('usage-profile-spinner')).toHaveCount(0)
+
+  const refresh = dialog.getByRole('button', { name: 'Refresh', exact: true })
+  await refresh.click()
+  await expect(dialog.getByRole('button', { name: 'Refreshing…' })).toBeDisabled()
+  // Every profile on the device reloads together, each with its own spinner.
+  await expect(dialog.getByTestId('usage-profile-spinner')).toHaveCount(3)
+  await expect(dialog.getByText('Refreshing all providers…', { exact: true })).toBeVisible()
+  expect(forced).toBe(1)
+  await dialog.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/usage-refresh-spinners.png'), animations: 'disabled' })
+
+  await held.shift()!()
+  await expect(dialog.getByText('45% used', { exact: true })).toBeVisible()
+  await expect(dialog.getByTestId('usage-profile-spinner')).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'Claude Code Work 60%' })).toBeVisible()
+  await dialog.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/usage-refresh-done.png'), animations: 'disabled' })
+
+  // A second press asks for another live refresh instead of replaying the last answer.
+  await refresh.click()
+  await expect.poll(() => forced).toBe(2)
+  await expect(dialog.getByTestId('usage-profile-spinner')).toHaveCount(3)
+  await held.shift()!()
+  await expect(dialog.getByText('50% used', { exact: true })).toBeVisible()
+  await expect(refresh).toBeEnabled()
+})

@@ -23,6 +23,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@earendil-works/pi-tui": "1.8.0",
     "commander": "^13.1.0"
   },
   "devDependencies": {

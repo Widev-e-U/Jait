@@ -291,6 +291,8 @@ export async function dispatch(call: any): Promise<unknown> {
       // The route registers an incoming-message handler on the service; it does not
       // change any HTTP response, so the fake accepts it without recording a request.
       onIncoming(_handler?:unknown){}
+      // Same for the change-notification handler: it only feeds live UI refreshes.
+      onChange(_handler?:unknown){}
       async stop(){record('stop');}
       async resume(owner:string){record('resume',owner);}
       snapshot(owner:string,room?:string|null){record('snapshot',owner,room??null);return{owner,room:room??null};}

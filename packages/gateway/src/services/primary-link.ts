@@ -17,7 +17,7 @@ import { getStateDirectory } from "../state-directory.js";
 
 import { WebSocket } from "ws";
 import { readFile, writeFile, mkdir, readdir, stat as fsStat, access } from "node:fs/promises";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { homedir, hostname, platform } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
@@ -42,6 +42,7 @@ const { version: APP_VERSION } = createRequire(import.meta.url)("../../package.j
 /** Tail of a background command's output reported back to the gateway. */
 const BACKGROUND_MAX_OUTPUT_CHARS = 4000;
 const BACKGROUND_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
+const NODE_REGISTRATION_TIMEOUT_MS = 15_000;
 
 /** Directories to hide from browse listings (mirror of routes/filesystem.ts) */
 const HIDDEN = new Set([
@@ -60,6 +61,8 @@ export interface PrimaryLinkOptions {
   updatePort?: number;
   /** Optional bearer token (JWT) for the primary's WS auth. */
   primaryToken?: string;
+  /** Require a scoped credential and acknowledgement before serving node operations. */
+  requirePairing?: boolean;
   /** Display name for this node (defaults to hostname). */
   nodeName?: string;
   /** Optional provider list to advertise (e.g. detected CLIs). */
@@ -95,19 +98,22 @@ function detectPlatform(): FsPlatform {
 }
 
 /** Stable per-machine node id, persisted under ~/.jait/node-id. */
-function getNodeId(): string {
+function getNodeId(requirePersistence: boolean): string {
+  const idPath = join(getStateDirectory(), "node-id");
   try {
-    const idPath = join(getStateDirectory(), "node-id");
-    if (existsSync(idPath)) {
-      const existing = readFileSync(idPath, "utf-8").trim();
+    mkdirSync(dirname(idPath), { recursive: true, mode: 0o700 });
+    try {
+      const id = `node-${randomUUID()}`;
+      writeFileSync(idPath, id, { mode: 0o600, flag: "wx" });
+      return id;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const existing = readFileSync(idPath, "utf8").trim();
       if (existing) return existing;
+      throw new Error("Node identity file is empty");
     }
-    const id = `node-${randomUUID()}`;
-    mkdir(dirname(idPath), { recursive: true }).catch(() => {});
-    writeFileSync(idPath, id, "utf-8");
-    return id;
   } catch {
-    // Fall back to a hostname-derived id if persistence fails.
+    if (requirePersistence) throw new Error("Could not load or save the local node identity.");
     return `node-${hostname()}`;
   }
 }
@@ -258,21 +264,68 @@ export class PrimaryLink {
   private reconnectDelay = 1000;
   private readonly maxReconnectDelay = 30_000;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private registrationTimer?: ReturnType<typeof setTimeout>;
   private readonly terminalSessions = new Map<string, TerminalSurface>();
-  private readonly nodeId = getNodeId();
+  private readonly nodeId: string;
+  private bootstrapToken?: string;
+  private startup?: { ready: () => void; fail: (message: string) => void };
+
   private get credentialPath(): string {
     const key = createHash("sha256").update(this.opts.primaryGateway).digest("hex").slice(0, 24);
     return join(getStateDirectory(), "node-pairings", key + ".json");
   }
-  private pairedToken(): string | undefined {
+
+  private storedCredential(): string | undefined {
     try {
       const saved = JSON.parse(readFileSync(this.credentialPath, "utf8"));
-      if (saved.nodeId === this.nodeId && typeof saved.credential === "string") return saved.credential;
+      if (saved.nodeId === this.nodeId && typeof saved.credential === "string"
+        && (!this.opts.requirePairing || saved.credential.startsWith("jait-node-"))) {
+        return saved.credential;
+      }
     } catch { /* initial pairing */ }
-    return this.opts.primaryToken;
+    return undefined;
   }
 
-  constructor(private readonly opts: PrimaryLinkOptions) {}
+  private saveCredential(credential: string): void {
+    const path = this.credentialPath;
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    const pending = `${path}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(pending, JSON.stringify({ nodeId: this.nodeId, credential }), { mode: 0o600, flag: "wx" });
+      renameSync(pending, path);
+    } finally {
+      rmSync(pending, { force: true });
+    }
+  }
+
+  constructor(private readonly opts: PrimaryLinkOptions) {
+    this.nodeId = getNodeId(opts.requirePairing === true);
+  }
+
+  hasStoredCredential(): boolean {
+    return Boolean(this.storedCredential());
+  }
+
+  startPaired(token?: string): Promise<void> {
+    if (this.stopped || this.ws) {
+      return Promise.reject(new Error("This node connection has already started or stopped."));
+    }
+    this.bootstrapToken = token;
+    return new Promise((resolve, reject) => {
+      this.startup = {
+        ready: () => {
+          this.startup = undefined;
+          resolve();
+        },
+        fail: (message) => {
+          this.startup = undefined;
+          this.stop();
+          reject(new Error(message));
+        },
+      };
+      this.start();
+    });
+  }
 
   start(): void {
     if (this.stopped) return;
@@ -281,7 +334,10 @@ export class PrimaryLink {
 
   stop(): void {
     this.stopped = true;
+    this.bootstrapToken = undefined;
+    this.startup?.fail("Node setup was interrupted.");
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    clearTimeout(this.registrationTimer);
     for (const terminal of this.terminalSessions.values()) {
       terminal.stop({ reason: "primary link stopped" }).catch(() => {});
     }
@@ -291,23 +347,31 @@ export class PrimaryLink {
   }
 
   private connect(): void {
-    const url = toWsUrl(this.opts.primaryGateway, this.pairedToken());
+    const paired = this.opts.requirePairing === true;
+    const token = paired
+      ? this.bootstrapToken ?? this.storedCredential()
+      : this.storedCredential() ?? this.opts.primaryToken;
+    const url = toWsUrl(this.opts.primaryGateway, paired ? undefined : token);
     const display = url.replace(/token=[^&]+/, "token=***");
     console.log(`[primary-link] connecting to primary gateway ${display} as node ${this.nodeId}`);
 
     let ws: WebSocket;
     try {
-      ws = new WebSocket(url);
-    } catch (err) {
-      console.error(`[primary-link] failed to open WS: ${err instanceof Error ? err.message : String(err)}`);
-      this.scheduleReconnect();
+      ws = paired && token
+        ? new WebSocket(url, { headers: { Authorization: `Bearer ${token}` }, handshakeTimeout: 10_000 })
+        : new WebSocket(url);
+    } catch {
+      if (this.startup) this.startup.fail("Could not open a connection to the gateway.");
+      else this.scheduleReconnect();
       return;
     }
     this.ws = ws;
 
-    ws.on("open", () => {
-      this.reconnectDelay = 1000;
-      console.log(`[primary-link] connected — registering fs node`);
+    let registering = false;
+    let registered = false;
+    let issuedCredential: string | undefined;
+    const register = () => {
+      registering = true;
       const nodeName = this.opts.nodeName?.trim() || hostname();
       const platform = detectPlatform();
       const providers = this.opts.providers ?? [];
@@ -325,6 +389,7 @@ export class PrimaryLink {
             providers,
             surfaces: ["filesystem", "terminal"],
             tools: [...NODE_TOOLS],
+            ...(paired ? { interactiveTerminal: true } : {}),
             screenShare: false,
             voice: false,
             preview: false,
@@ -339,8 +404,30 @@ export class PrimaryLink {
           name: nodeName,
           platform,
           providers,
+          ...(paired ? { confirmRegistration: true } : {}),
         },
       });
+    };
+    const failRegistration = (message: string) => {
+      clearTimeout(this.registrationTimer);
+      if (this.startup) this.startup.fail(message);
+      else {
+        console.error(`[primary-link] ${message}`);
+        ws.close();
+      }
+    };
+
+    if (paired) {
+      this.registrationTimer = setTimeout(() => {
+        failRegistration("Timed out waiting for the gateway to register this node.");
+      }, NODE_REGISTRATION_TIMEOUT_MS);
+    }
+
+    ws.on("open", () => {
+      if (!paired) {
+        this.reconnectDelay = 1000;
+        register();
+      }
     });
 
     ws.on("message", (raw) => {
@@ -350,23 +437,74 @@ export class PrimaryLink {
       } catch {
         return;
       }
-      if (msg.type === "node.credential" && msg.payload?.nodeId === this.nodeId && typeof msg.payload.credential === "string") {
-        void mkdir(dirname(this.credentialPath), { recursive: true, mode: 0o700 }).then(() => {
-          writeFileSync(this.credentialPath, JSON.stringify(msg.payload), { mode: 0o600 });
-        }).catch(() => console.error("[primary-link] Could not persist paired credential"));
+      if (ws !== this.ws || !msg || this.stopped) return;
+      if (paired && !registering && msg.type === "session.created") {
+        if (msg.payload?.["authenticated"] === true) register();
+        else failRegistration("Gateway authorization failed. Run `jait node --pair` to sign in again.");
+        return;
+      }
+      if (msg.type === "node.credential" && msg.payload?.["nodeId"] === this.nodeId) {
+        const credential = msg.payload["credential"];
+        if (typeof credential !== "string" || !credential.startsWith("jait-node-") || !registering) return;
+        if (paired) {
+          if (!registered) issuedCredential = credential;
+        } else {
+          try {
+            this.saveCredential(credential);
+          } catch {
+            console.error("[primary-link] Could not persist paired credential");
+          }
+        }
+        return;
+      }
+      if (paired && !registered) {
+        const errorCode = msg.type === "error" ? msg.payload?.["code"] : undefined;
+        if (errorCode === "UNAUTHORIZED") {
+          failRegistration("Gateway authorization failed. Run `jait node --pair` to sign in again.");
+        } else if (errorCode === "NODE_FORBIDDEN") {
+          failRegistration("This gateway account cannot register the saved node identity.");
+        } else if (registering && msg.type === "node.registration" && msg.payload?.["id"] === this.nodeId) {
+          if (msg.payload["ok"] !== true) {
+            failRegistration("The gateway refused to register this node. Check its name and gateway permissions.");
+          } else if (!issuedCredential && !token?.startsWith("jait-node-")) {
+            failRegistration("The gateway did not issue a node credential. Check the gateway version and pair again.");
+          } else {
+            if (issuedCredential) {
+              try {
+                this.saveCredential(issuedCredential);
+              } catch {
+                failRegistration("Could not save this node's credential locally.");
+                return;
+              }
+            }
+            clearTimeout(this.registrationTimer);
+            registered = true;
+            this.bootstrapToken = undefined;
+            this.reconnectDelay = 1000;
+            this.startup?.ready();
+            console.log("[primary-link] node registered with gateway");
+          }
+        }
         return;
       }
       void this.handleMessage(msg);
     });
 
     ws.on("close", () => {
-      if (this.stopped) return;
+      if (this.stopped || ws !== this.ws) return;
+      clearTimeout(this.registrationTimer);
+      if (this.startup) {
+        this.startup.fail("The connection closed before the gateway registered this node.");
+        return;
+      }
       console.log(`[primary-link] disconnected from primary — will reconnect`);
       this.scheduleReconnect();
     });
 
-    ws.on("error", (err) => {
-      console.error(`[primary-link] socket error: ${err instanceof Error ? err.message : String(err)}`);
+    ws.on("error", () => {
+      if (this.stopped || ws !== this.ws) return;
+      if (this.startup) this.startup.fail("Could not connect to the gateway. Check the URL and TLS certificate.");
+      else console.error("[primary-link] gateway socket error");
       // 'close' will follow and trigger reconnect.
     });
   }

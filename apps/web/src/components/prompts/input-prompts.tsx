@@ -594,6 +594,7 @@ export function useUserQuestionPrompt({
       }
       await triggerSystemNotification({
         id: attentionKey('question', request.id),
+        synchronized: true,
         link: chatNotificationLink(request.sessionId),
         title: request.title,
         body: request.questions[0]?.question ?? 'Jait needs your input.',
@@ -610,6 +611,7 @@ export function useUserQuestionPrompt({
     }
     await triggerSystemNotification({
       id: attentionKey('question', request.id),
+      synchronized: true,
       link: chatNotificationLink(request.sessionId),
       title: request.title,
       body: request.questions[0]?.question ?? 'Jait needs your input.',
@@ -652,6 +654,7 @@ export function useUserQuestionPrompt({
           }) && !hasAndroidUserQuestionPresenter()) {
             void triggerSystemNotification({
               id: attentionKey('question', request.id),
+              synchronized: true,
               link: chatNotificationLink(request.sessionId),
               title: request.title,
               body: request.questions[0]?.question ?? 'Jait needs your input.',

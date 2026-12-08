@@ -112,17 +112,11 @@ describe('getDeveloperChatProviderLoading', () => {
     projectsLoading: false,
     activeSessionId: 'session-1',
     token: 'token-1',
-    wsFullStateHydrated: true,
-    loadingChatProvider: false,
-    loadingCliModels: false,
-    loadingChatReasoningEffort: false,
+    chatSelectionHydrated: true,
   }
 
-  it('stays loading until full session state and saved provider preferences arrive', () => {
-    expect(getDeveloperChatProviderLoading({ ...readyInput, wsFullStateHydrated: false })).toBe(true)
-    expect(getDeveloperChatProviderLoading({ ...readyInput, loadingChatProvider: true })).toBe(true)
-    expect(getDeveloperChatProviderLoading({ ...readyInput, loadingCliModels: true })).toBe(true)
-    expect(getDeveloperChatProviderLoading({ ...readyInput, loadingChatReasoningEffort: true })).toBe(true)
+  it('stays loading until the saved provider selection is applied', () => {
+    expect(getDeveloperChatProviderLoading({ ...readyInput, chatSelectionHydrated: false })).toBe(true)
     expect(getDeveloperChatProviderLoading(readyInput)).toBe(false)
   })
 
@@ -135,8 +129,7 @@ describe('getDeveloperChatProviderLoading', () => {
     expect(getDeveloperChatProviderLoading({
       ...readyInput,
       activeSessionId: null,
-      wsFullStateHydrated: false,
-      loadingChatProvider: true,
+      chatSelectionHydrated: false,
     })).toBe(false)
   })
 
@@ -144,7 +137,7 @@ describe('getDeveloperChatProviderLoading', () => {
     expect(getDeveloperChatProviderLoading({
       ...readyInput,
       viewMode: 'manager',
-      wsFullStateHydrated: false,
+      chatSelectionHydrated: false,
     })).toBe(false)
     expect(getDeveloperChatProviderLoading({
       ...readyInput,

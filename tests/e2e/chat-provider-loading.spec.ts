@@ -68,13 +68,14 @@ test('locks the provider selector with a spinner until the opened chat provider 
 
   // Hold the chat's saved state (WS full-state + REST state fetch) until we
   // inspect the loading spinner and verify selection is blocked.
-  let holdFirstLoad = true
+  let holdStateFetch = true
+  let holdFullState = true
   let pendingFullStateSend: (() => void) | null = null
   let resolveStateFetch!: () => void
   const stateFetchGate = new Promise<void>((resolve) => { resolveStateFetch = resolve })
 
   await page.route(`**/api/sessions/${sessionId}/state*`, async (route) => {
-    if (route.request().method() === 'GET' && holdFirstLoad) {
+    if (route.request().method() === 'GET' && holdStateFetch) {
       await stateFetchGate
     }
     await route.continue()
@@ -90,7 +91,7 @@ test('locks the provider selector with a spinner until the opened chat provider 
       } catch {
         // pass through non-JSON frames unchanged
       }
-      if (holdFirstLoad && event?.type === 'ui.full-state' && event.sessionId === sessionId) {
+      if (holdFullState && event?.type === 'ui.full-state' && event.sessionId === sessionId) {
         pendingFullStateSend = () => socket.send(raw)
         return
       }
@@ -98,7 +99,29 @@ test('locks the provider selector with a spinner until the opened chat provider 
     })
   })
 
+  let transcriptRequested = false
+  let releaseTranscript!: () => void
+  const transcriptGate = new Promise<void>(resolve => { releaseTranscript = resolve })
+  await page.route(/\/developer-chat-transcript[.-]/, async route => {
+    transcriptRequested = true
+    await transcriptGate
+    await route.continue()
+  })
+
   await page.goto(`/chat?sessionId=${sessionId}`)
+
+  await expect.poll(() => transcriptRequested, { timeout: 40_000 }).toBe(true)
+  const moduleLoading = page.getByRole('status').filter({ hasText: /^Loading chat…$/ })
+  await expect(moduleLoading).toBeVisible({ timeout: 15_000 })
+  const startupDock = page.locator('[data-chat-composer-dock]')
+  await expect(startupDock).toBeVisible()
+  const mobileNav = page.getByRole('navigation', { name: 'Mobile navigation' })
+  await expect(mobileNav).toBeVisible()
+  const { y, height } = (await startupDock.boundingBox())!
+  const startupBottom = y + height
+  expect(Math.abs((await mobileNav.boundingBox())!.y - startupBottom)).toBeLessThanOrEqual(1)
+  releaseTranscript()
+  await expect(moduleLoading).toBeHidden()
 
   const loadingButton = page.getByRole('button', { name: 'Loading provider', exact: true })
   await expect(loadingButton).toBeVisible({ timeout: 15_000 })
@@ -121,19 +144,33 @@ test('locks the provider selector with a spinner until the opened chat provider 
   await expect(latestReply).toBeHidden()
   await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-provider-loading-spinner.png') })
 
-  // Release the saved session state and verify the chat's provider loads in.
-  holdFirstLoad = false
+  // Session REST state alone is enough to enable and populate the picker.
+  holdStateFetch = false
   resolveStateFetch()
-  pendingFullStateSend?.()
-  pendingFullStateSend = null
 
   const loadedProvider = page.getByRole('button', { name: /^Provider Codex test, model GPT-5\.4/ })
   await expect(loadedProvider).toBeVisible({ timeout: 15_000 })
   await expect(loadedProvider).toBeEnabled()
   await expect(loadingButton).toHaveCount(0)
 
+  const picker = page.getByRole('listbox', { name: 'Providers' })
+  await loadedProvider.click()
+  await picker.getByRole('option', { name: 'Jait', exact: true }).click({ timeout: 5_000 })
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  const jaitProvider = page.getByRole('button', { name: /^Provider Jait,/ })
+  await expect(jaitProvider).toBeVisible()
+
+  // The earlier WS snapshot still contains Codex. The local edit must win.
+  holdFullState = false
+  pendingFullStateSend?.()
+  pendingFullStateSend = null
   const dock = page.locator('[data-chat-composer-dock]')
   await expect(dock.getByText('All tasks completed')).toBeVisible()
+  await expect(jaitProvider).toBeVisible()
+  await jaitProvider.click()
+  await picker.getByRole('option', { name: /Codex test$/ }).click({ timeout: 5_000 })
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(loadedProvider).toBeVisible()
   await expect(latestReply).toBeVisible()
   const positions = await latestReply.evaluate(async (reply) => {
     const row = reply.closest('[data-conv-key]')!

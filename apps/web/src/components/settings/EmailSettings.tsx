@@ -1,3 +1,4 @@
+import { notifyIntegrationAccountsChanged } from '@/lib/integration-events'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -92,12 +93,14 @@ export function EmailSettings({ token }: { token: string | null }) {
       finish()
       if (event.data.ok) {
         toast.success('Mailbox connected')
+        notifyIntegrationAccountsChanged()
         void loadAccounts()
       }
     }
     const timer = window.setInterval(() => {
       if (popup.closed) {
         finish()
+        notifyIntegrationAccountsChanged()
         void loadAccounts()
       }
     }, 1000)
@@ -150,7 +153,7 @@ export function EmailSettings({ token }: { token: string | null }) {
   return (
     <div className="space-y-6">
       {accountsError && <p role="alert" className="text-sm">Could not load email accounts. <Button type="button" size="sm" variant="outline" onClick={() => { void loadAccounts() }}>Retry</Button></p>}
-      {accounts ? <EmailAccountManager accounts={accounts} providers={providers} connecting={connecting} onConnect={provider => { void connect(provider) }} onChanged={loadAccounts} />
+      {accounts ? <EmailAccountManager accounts={accounts} providers={providers} connecting={connecting} onConnect={provider => { void connect(provider) }} onChanged={() => { notifyIntegrationAccountsChanged(); return loadAccounts() }} />
         : token && !accountsError && <p role="status" className="text-sm text-muted-foreground">Loading email accounts…</p>}
       <h2 className="text-lg font-semibold">OAuth app credentials</h2>
       <p className="text-sm text-muted-foreground">

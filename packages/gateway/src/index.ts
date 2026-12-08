@@ -18,11 +18,13 @@ import { SessionStateService } from "./services/session-state.js";
 import { ProjectStateService } from "./services/project-state.js";
 import { AuditWriter } from "./services/audit.js";
 import { SurfaceRegistry, TerminalSurfaceFactory, FileSystemSurfaceFactory, RemoteFileSystemSurfaceFactory, BrowserSurfaceFactory, BrowserSurface, RemoteTerminalSurface } from "./surfaces/index.js";
-import { attentionKey, getPersonalChatNodeId, mergeSavedProjectLayout, resolveProjectPanelOpen, type SurfaceRegistrySnapshot } from "@jait/shared";
+import { attentionKey, getPersonalChatNodeId, mergeSavedProjectLayout, notificationAgentContext, notificationTitleWithAgent, resolveProjectPanelOpen, type SurfaceRegistrySnapshot } from "@jait/shared";
+import { threadCompletionNotificationId } from "./tools/user-notify-tool.js";
 import { shouldSyncProjectSurfaceUi } from "./surfaces/project-ui-sync.js";
 import { createToolRegistry, type ToolRegistryDeps } from "./tools/index.js";
 import { findRegisteredMcpToolName } from "./tools/mcp-tool-names.js";
-import { notifySessionsOfGatewayRestart, syncActiveCliRuntimeMode } from "./routes/chat.js";
+import { TeamChatService } from "./services/team-chat.js";
+import { notifySessionsOfGatewayRestart, publishInvitedReply, syncActiveCliRuntimeMode } from "./routes/chat.js";
 import { resolveThreadSelectionDefaults } from "./services/thread-defaults.js";
 import { SETTINGS_UPDATE } from "./tools/settings-tools.js";
 import { createRemoteToolExecutor, resolveCallNodeTarget, resolveRemoteNodeForSession } from "./tools/remote-executor.js";
@@ -220,6 +222,9 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   const databaseRetention = new DatabaseRetentionService(sqlite);
 
   const repoService = new RepositoryService(db);
+  const teamChat = new TeamChatService(db, sessionService, threadService, (userId, agent) => {
+    return agent.repositoryIds.map(id => repoService.getById(id)).find(repo => repo?.userId === userId)?.localPath;
+  });
   const gitService = new GitService();
   const planService = new PlanService(db);
   const repoProposalService = new RepoProposalService(db);
@@ -294,6 +299,8 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   // any device revokes the notification on all the others.
   const attention = new AttentionService(ws, {
     resolveUserId: (sessionId) => sessionService.getById(sessionId)?.userId ?? null,
+    trackNotification: (userId, id) => ws.trackNotification(userId, id),
+    readNotification: (userId, id) => ws.readNotification(userId, id),
   });
   attention.addSink({
     raised: (item) => mobilePush.sendAttention(item),
@@ -943,6 +950,39 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       }),
     secretInputService,
     userQuestionService,
+    userNotify: {
+      destination(context, userId) {
+        const thread = threadService.getById(context.threadId ?? context.sessionId);
+        if (thread?.userId === userId) {
+          const agent = thread.personaAgentId ? threadService.getPersonaAgent(thread.personaAgentId, userId) : null;
+          const startedAt = thread.status === "running" ? threadService.getRunStartedAt(thread.id) : null;
+          return {
+            link: `/threads?threadId=${encodeURIComponent(thread.id)}`,
+            agent: agent ?? undefined,
+            threadId: thread.id,
+            completionId: startedAt ? threadCompletionNotificationId(thread.id, startedAt) : undefined,
+          };
+        }
+        const session = sessionService.getById(context.sessionId, userId);
+        if (!session || session.status === "deleted") return null;
+        const agent = threadService.listPersonaAgents(userId).find(profile => profile.chatSessionId === session.id);
+        return { link: `/chat?sessionId=${encodeURIComponent(session.id)}`, agent };
+      },
+      deliverToChat(userId, threadId, notificationId, content) {
+        const delivery = teamChat.deliverThreadBriefing(userId, threadId, notificationId, content);
+        if (!delivery) return;
+        const { session, reply } = delivery;
+        if (reply) {
+          publishInvitedReply(session.id, reply);
+          ws.broadcastToUser(userId, {
+            type: "chat.updated", sessionId: session.id, timestamp: session.lastActiveAt,
+            payload: { session, projectId: session.projectId, transcriptUpdated: true },
+          });
+        }
+        return { sessionId: session.id, content: delivery.content };
+      },
+      publish: (userId, notification) => ws.publishUserNotification(userId, notification),
+    },
   };
   Object.assign(toolDeps, lateToolDeps);
   toolRegistry = createToolRegistry(surfaceRegistry, toolDeps);
@@ -1313,6 +1353,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     db,
     sqlite,
     sessionService,
+    teamChat,
     userService,
     audit,
     surfaceRegistry,
@@ -1436,6 +1477,24 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   ws.canAccessSession = (sid, userId) => {
     const session = userId ? sessionService.getById(sid, userId) : null;
     return Boolean(session && session.status !== "deleted");
+  };
+  threadService.onFinished = (thread) => {
+    if (!thread.userId) return;
+    const agent = thread.personaAgentId ? threadService.getPersonaAgent(thread.personaAgentId, thread.userId) : null;
+    const completed = thread.status === "completed";
+    const blocked = thread.status === "blocked";
+    const startedAt = completed ? threadService.getRunStartedAt(thread.id) : null;
+    ws.publishUserNotification(thread.userId, {
+      id: threadCompletionNotificationId(thread.id, startedAt ?? thread.updatedAt),
+      synchronized: true, kind: "completion", includeToast: true,
+      link: `/threads?threadId=${encodeURIComponent(thread.id)}`,
+      title: notificationTitleWithAgent(completed ? "Thread finished" : blocked ? "Thread blocked" : "Thread failed", agent),
+      body: thread.title.slice(0, 200), level: completed ? "success" : "warning",
+      ...notificationAgentContext(agent),
+    });
+  };
+  ws.onUserNotification = (userId, notification) => {
+    void mobilePush.sendChatCompleted(userId, notification).catch(() => { /* best effort */ });
   };
   ws.onChatNotificationRead = (state, userId) => {
     void mobilePush.sendChatNotificationRead(userId, state).catch(() => { /* best effort */ });

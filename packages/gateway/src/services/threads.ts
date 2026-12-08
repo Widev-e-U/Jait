@@ -92,6 +92,7 @@ function hydrateThreadRow(row: ThreadRowRecord | undefined): ThreadRow | undefin
 // ── Service ──────────────────────────────────────────────────────────
 
 export class ThreadService {
+  onFinished?: (thread: ThreadRow) => void;
   /** Shares the durable owner halt with HTTP, MCP and scheduler execution. */
   readonly agentControl: AgentControlService;
   private pendingContextFlows = new Map<string, { summary: string; payload?: unknown }>();
@@ -273,6 +274,8 @@ export class ThreadService {
 
   update(id: string, params: UpdateThreadParams): ThreadRow | undefined {
     const now = new Date().toISOString();
+    const notify = this.onFinished && (params.status === "completed" || params.status === "error" || params.status === "blocked")
+      && this.getById(id)?.status === "running";
     const updates: Partial<typeof agentThreads.$inferInsert> & { updatedAt: string } = { updatedAt: now };
     if (params.title !== undefined) updates.title = params.title;
     if (params.personaAgentId !== undefined) updates.personaAgentId = params.personaAgentId;
@@ -304,7 +307,14 @@ export class ThreadService {
       .set(updates)
       .where(eq(agentThreads.id, id))
       .run();
-    return this.getById(id);
+    const thread = this.getById(id);
+    // Team deliveries report their own authoritative result after saving it.
+    if (thread && notify && !this.db.select({ id: teamDeliveries.id }).from(teamDeliveries)
+      .where(eq(teamDeliveries.sessionId, id)).limit(1).get()) {
+      try { this.onFinished?.(thread); }
+      catch (error) { console.warn("[threads] could not notify owner of thread completion", error); }
+    }
+    return thread;
   }
 
   delete(id: string): void {

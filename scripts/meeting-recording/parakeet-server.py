@@ -1,6 +1,7 @@
 """Loopback-only Parakeet TDT v3 audio adapter for the Jait gateway."""
 import argparse
 import json
+import logging
 import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -9,33 +10,65 @@ from subprocess import run, SubprocessError
 import numpy as np
 import sherpa_onnx
 
-SAMPLE_RATE = 16000
+from speaker_profile import MAX_ENROLL_SECONDS, SAMPLE_RATE, SpeakerProfile
+
 WINDOW_SECONDS = 25
 MAX_SECONDS = 7200
 MAX_BYTES = 96 * 1024 * 1024
 
 
-def segments(recognizer, audio):
+def transcription_ranges(samples, speakers, reference):
+    start = 0
+    if reference is not None:
+        try:
+            matches = speakers.matches(samples, reference)
+        except (RuntimeError, ValueError):
+            logging.warning("Speaker matching failed for a transcription window")
+            matches = []
+        for match_start, match_end in matches:
+            if match_start > start:
+                yield start, match_start, False
+            yield match_start, match_end, True
+            start = match_end
+    if start < len(samples):
+        yield start, len(samples), False
+
+
+def segments(recognizer, audio, speakers=None, reference=None):
     window = WINDOW_SECONDS * SAMPLE_RATE
     for offset in range(0, len(audio), window):
         samples = audio[offset:offset + window].astype(np.float32) / 32768
-        if not np.any(np.abs(samples) > 0.001):
-            continue
-        stream = recognizer.create_stream()
-        stream.accept_waveform(SAMPLE_RATE, samples)
-        recognizer.decode_stream(stream)
-        result = stream.result
-        if result.text.strip():
-            start = result.timestamps[0] if len(result.timestamps) else 0
-            yield {"start": offset / SAMPLE_RATE + max(0, float(start)), "text": result.text.strip()}
-
+        for start, end, match in transcription_ranges(samples, speakers, reference):
+            part = samples[start:end]
+            if not np.any(np.abs(part) > 0.001):
+                continue
+            stream = recognizer.create_stream()
+            stream.accept_waveform(SAMPLE_RATE, part)
+            recognizer.decode_stream(stream)
+            result = stream.result
+            if result.text.strip():
+                first_token = result.timestamps[0] if len(result.timestamps) else 0
+                segment = {"start": (offset + start) / SAMPLE_RATE + max(0, float(first_token)),
+                           "text": result.text.strip()}
+                if match:
+                    segment["ownerMatch"] = True
+                yield segment
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-dir", type=Path, required=True)
     parser.add_argument("--port", type=int, default=18170)
     parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--speaker-model", type=Path)
+    parser.add_argument("--speaker-segmentation-model", type=Path)
+    parser.add_argument("--speaker-match-threshold", type=float, default=0.75)
     args = parser.parse_args()
+    if bool(args.speaker_model) != bool(args.speaker_segmentation_model):
+        parser.error("--speaker-model and --speaker-segmentation-model must be supplied together")
+    if not 0 < args.speaker_match_threshold <= 1:
+        parser.error("--speaker-match-threshold must be in (0, 1]")
+    speakers = SpeakerProfile(args.speaker_model, args.speaker_segmentation_model, args.threads,
+                              args.speaker_match_threshold) if args.speaker_model else None
     recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
         encoder=str(args.model_dir / "encoder.int8.onnx"), decoder=str(args.model_dir / "decoder.int8.onnx"),
         joiner=str(args.model_dir / "joiner.int8.onnx"), tokens=str(args.model_dir / "tokens.txt"),
@@ -57,12 +90,15 @@ def main():
 
         def do_GET(self):
             if self.path == "/health":
-                self.respond(200, {"ready": True})
+                health = {"ready": True}
+                if speakers is not None:
+                    health["speakerModel"] = speakers.model_id
+                self.respond(200, health)
             else:
                 self.send_error(404)
 
         def do_POST(self):
-            if self.path != "/transcribe":
+            if self.path not in ("/transcribe", "/speaker-candidates"):
                 self.send_error(404)
                 return
             try:
@@ -90,7 +126,28 @@ def main():
                 if len(pcm) > MAX_SECONDS * SAMPLE_RATE * 2:
                     self.send_error(413)
                     return
-                self.respond(200, {"segments": list(segments(recognizer, np.frombuffer(pcm, dtype="<i2")))})
+                audio = np.frombuffer(pcm, dtype="<i2")
+                reference = None
+                if speakers is not None:
+                    reference = speakers.reference(self.headers.get("X-Jait-Speaker-Model"),
+                                                   self.headers.get("X-Jait-Speaker-Reference"))
+                if self.path == "/speaker-candidates":
+                    try:
+                        candidates = speakers.guests(audio, reference) if reference is not None else []
+                    except (RuntimeError, ValueError):
+                        logging.warning("Could not extract meeting speaker candidates")
+                        candidates = []
+                    self.respond(200, candidates)
+                    return
+                result = {"segments": list(segments(recognizer, audio, speakers, reference))}
+                if speakers is not None and result["segments"] and self.headers.get("X-Jait-Speaker-Enroll") == "1":
+                    try:
+                        embedding = speakers.enroll(audio[:MAX_ENROLL_SECONDS * SAMPLE_RATE].astype(np.float32) / 32768)
+                        if embedding is not None:
+                            result["embedding"] = embedding
+                    except (RuntimeError, ValueError):
+                        logging.warning("Could not extract a dictation embedding")
+                self.respond(200, result)
             except (ValueError, SubprocessError):
                 self.send_error(422, "Unable to decode recording")
             except (TimeoutError, BrokenPipeError, ConnectionResetError):

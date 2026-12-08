@@ -5,6 +5,8 @@
  *
  * Usage:
  *   jait                     Start the gateway with defaults
+ *   jait node [gateway-url]  Connect this computer as a headless node
+ *   jait chat                Chat in the terminal
  *   jait start               Start the gateway in the background
  *   jait stop                Stop the background gateway
  *   jait status              Check if the gateway is running
@@ -76,6 +78,8 @@ function printHelp() {
        jait <command> [options]
 
 Commands:
+  node [gateway-url] Connect this computer as a headless node
+  chat               Chat in the terminal
   start              Start the supervised daemon (Linux systemd)
   stop               Stop the background gateway
   status             Check if the gateway is running
@@ -940,6 +944,32 @@ function parseSubcommandFlags(startIdx) {
 }
 
 // Cross-platform top-level commands
+if (args[0] === "chat") {
+  try {
+    const { createChatCommand } = await import("../dist/terminal-chat.js");
+    await createChatCommand().name("jait chat").parseAsync(args.slice(1), { from: "user" });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    console.error(`jait: ${message}`);
+    process.exitCode = 1;
+  }
+  // Wait for buffered replies and status output before leaving the gateway launcher.
+  await Promise.all([process.stdout, process.stderr].map((stream) => new Promise((resolve) => stream.write("", resolve))));
+  process.exit();
+}
+
+if (args[0] === "node") {
+  try {
+    const { connectNode } = await import("./node-connect.mjs");
+    await connectNode(args.slice(1));
+    process.exit(0);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`Node connection failed: ${message}`);
+    process.exit(1);
+  }
+}
+
 if (args[0] === "status") {
   parseSubcommandFlags(1);
   await cmdStatus(flags.port);

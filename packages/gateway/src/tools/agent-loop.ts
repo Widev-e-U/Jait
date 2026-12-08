@@ -3871,25 +3871,32 @@ export async function runAgentLoop(
       // Attach metrics to the round now that streaming is complete
       const durationMs = Date.now() - llmStartTime;
       const metrics: RoundMetrics = { requestCount: 1, durationMs, ...(prefixComparison.changes ? { cachePrefixChanges: prefixComparison.changes } : {}) };
-      if (parsed.usage) {
-        metrics.promptTokens = parsed.usage.prompt_tokens;
-        metrics.cachedPromptTokens = parsed.usage.cached_tokens;
-        metrics.cacheWriteTokens = parsed.usage.cache_write_tokens;
-        metrics.completionTokens = parsed.usage.completion_tokens;
-        metrics.totalTokens = parsed.usage.total_tokens;
-        if (llm.tokenPrices && parsed.usage.cached_tokens !== undefined && parsed.usage.cache_write_tokens !== undefined) {
-          metrics.cost = priceTokenUsage({ inputTokens: parsed.usage.prompt_tokens, cachedInputTokens: parsed.usage.cached_tokens,
-            cacheWriteTokens: parsed.usage.cache_write_tokens, outputTokens: parsed.usage.completion_tokens }, llm.tokenPrices);
+      const usage = parsed.usage && parsed.usage.prompt_tokens + parsed.usage.completion_tokens > 0 ? parsed.usage : undefined;
+      if (usage) {
+        metrics.promptTokens = usage.prompt_tokens;
+        metrics.cachedPromptTokens = usage.cached_tokens;
+        metrics.cacheWriteTokens = usage.cache_write_tokens;
+        metrics.completionTokens = usage.completion_tokens;
+        metrics.totalTokens = usage.total_tokens > 0 ? usage.total_tokens : usage.prompt_tokens + usage.completion_tokens;
+        if (llm.tokenPrices && usage.cached_tokens !== undefined && usage.cache_write_tokens !== undefined) {
+          metrics.cost = priceTokenUsage({ inputTokens: usage.prompt_tokens, cachedInputTokens: usage.cached_tokens,
+            cacheWriteTokens: usage.cache_write_tokens, outputTokens: usage.completion_tokens }, llm.tokenPrices);
         }
 
-        if (parsed.usage.completion_tokens > 0 && durationMs > 0) {
-          metrics.tokensPerSecond = Math.round((parsed.usage.completion_tokens / (durationMs / 1000)) * 10) / 10;
+        if (usage.completion_tokens > 0 && durationMs > 0) {
+          metrics.tokensPerSecond = Math.round((usage.completion_tokens / (durationMs / 1000)) * 10) / 10;
         }
-      } else {
-        // Estimate completion tokens from text length when provider doesn't report usage
-        const estimatedCompletionTokens = estimateTokens(contentText + thinkingText);
-        if (estimatedCompletionTokens > 0 && durationMs > 0) {
+      } else if (!streamInterrupted || contentText || thinkingText || toolCalls.length > 0) {
+        const estimatedPromptTokens = roundContextUsage?.total ?? computeContextUsage(requestHistory, roundToolSchemas, contextWindow).total;
+        const estimatedCompletionTokens = estimateTokens(contentText + thinkingText)
+          + (toolCalls.length ? estimateTokens(JSON.stringify(toolCalls)) : 0);
+        if (estimatedPromptTokens + estimatedCompletionTokens > 0) {
+          metrics.promptTokens = estimatedPromptTokens;
           metrics.completionTokens = estimatedCompletionTokens;
+          metrics.totalTokens = estimatedPromptTokens + estimatedCompletionTokens;
+          metrics.tokenUsageEstimated = true;
+        }
+        if (estimatedCompletionTokens > 0 && durationMs > 0) {
           metrics.tokensPerSecond = Math.round((estimatedCompletionTokens / (durationMs / 1000)) * 10) / 10;
         }
       }
@@ -3897,8 +3904,8 @@ export async function runAgentLoop(
         metrics.contextUsage = roundContextUsage;
         metrics.contextAccounting = estimateAnchoredContext(requestHistory, roundIdentity, usageAnchor, roundContextUsage.total);
       }
-      if (parsed.usage) {
-        usageAnchor = captureUsageAnchor(requestHistory, roundIdentity, parsed.usage.prompt_tokens, parsed.usage.completion_tokens);
+      if (usage) {
+        usageAnchor = captureUsageAnchor(requestHistory, roundIdentity, usage.prompt_tokens, usage.completion_tokens);
         saveContextState(contextScope, { anchor: usageAnchor, lastAttempt: lastCompactAttempt });
       }
 

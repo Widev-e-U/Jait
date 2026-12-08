@@ -1,6 +1,6 @@
 {
   "name": "@jait/gateway",
-  "version": "0.1.992",
+  "version": "0.1.993",
   "description": "Jait AI gateway — local-first AI coding agent with terminal, filesystem, and browser control",
   "author": "JakobWl",
   "type": "module",
@@ -19,12 +19,11 @@
   "scripts": {
     "prebuild": "bun run --filter @jait/web build && bun run bundle-web",
     "bundle-web": "node scripts/bundle-web.mjs",
-    "build": "node scripts/embed-shell-integration.mjs && tsc && node scripts/copy-shell-integration.mjs && node scripts/bundle-messenger-runtime.mjs",
+    "build": "node scripts/embed-shell-integration.mjs && tsc && bun build --target=node --format=esm ../cli/src/commands/chat.ts --outfile dist/terminal-chat.js && node scripts/copy-shell-integration.mjs && node scripts/bundle-messenger-runtime.mjs",
     "copy-assets": "node scripts/copy-shell-integration.mjs",
     "embed-shell-integration": "node scripts/embed-shell-integration.mjs",
     "dev": "bun run --filter @jait/web build && bun --watch src/index.ts",
     "start": "node ./bin/jait.mjs",
-    "postinstall": "node ./bin/install-runtime.mjs",
     "typecheck": "tsc --noEmit"
   },
   "keywords": [
