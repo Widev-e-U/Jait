@@ -1,26 +1,26 @@
 {
   "summary": {
-    "httpTotal": 476,
-    "native-tested": 476,
+    "httpTotal": 485,
+    "native-tested": 485,
     "nativeRouteReferencePct": 100,
-    "nativeTested": 669,
-    "nativeTestedDenominator": 669,
+    "nativeTested": 678,
+    "nativeTestedDenominator": 678,
     "nativeTestedPct": 100,
     "wsTotal": 157,
     "wsUpgrades": 6,
     "wsInbound": 46,
     "wsOutboundCandidates": 105,
     "wsWithoutDirectionalRustReference": 8,
-    "clientPathCandidates": 277,
+    "clientPathCandidates": 278,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 24,
-    "clientRequestCalls": 418,
-    "clientNonLiteralRequestCalls": 97,
+    "clientRequestCalls": 430,
+    "clientNonLiteralRequestCalls": 103,
     "clientReviewedRequestSites": 81,
     "backgroundServices": 36,
     "backgroundServicesMissing": 0,
     "httpRustStatus": {
-      "native-tested": 476,
+      "native-tested": 485,
       "native-untested": 0,
       "missing": 0
     },
@@ -255,12 +255,29 @@
         "routes/meeting-recordings.ts"
       ],
       "status": "native-tested",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/meeting_recordings.rs",
       "binaryTests": [
         {
           "file": "tests/binary_plans_routes.rs",
           "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/meeting-recordings/speaker-profiles/:id",
+      "nodeFiles": [
+        "routes/meeting-recordings.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/meeting_recordings/participant_voices.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_voice_routes.rs",
+          "name": "voice_routes_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -1043,6 +1060,23 @@
     },
     {
       "method": "GET",
+      "path": "/api/chat/usage",
+      "nodeFiles": [
+        "routes/chat.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/chat_usage.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_chat_session_routes.rs",
+          "name": "chat_usage_reports_owner_history_from_retained_context_flow"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
       "path": "/api/code-graph",
       "nodeFiles": [
         "routes/code-graph.ts"
@@ -1612,7 +1646,7 @@
         "routes/meeting-recordings.ts"
       ],
       "status": "native-tested",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/meeting_recordings.rs",
       "binaryTests": [
         {
@@ -1630,6 +1664,57 @@
       ],
       "status": "native-tested",
       "testPathReference": true,
+      "rustFile": "routes/meeting_recordings.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_settings_and_live_preview_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/speaker-profiles",
+      "nodeFiles": [
+        "routes/meeting-recordings.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/meeting_recordings/participant_voices.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_voice_routes.rs",
+          "name": "voice_routes_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/speaker-profiles/:id/sample",
+      "nodeFiles": [
+        "routes/meeting-recordings.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/meeting_recordings/participant_voices.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_voice_routes.rs",
+          "name": "voice_routes_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/summary-models",
+      "nodeFiles": [
+        "routes/meeting-recordings.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": false,
       "rustFile": "routes/meeting_recordings.rs",
       "binaryTests": [
         {
@@ -3973,6 +4058,40 @@
     },
     {
       "method": "PATCH",
+      "path": "/api/meeting-recordings/settings",
+      "nodeFiles": [
+        "routes/meeting-recordings.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/meeting_recordings.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_dictation_label_persists_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/meeting-recordings/speaker-profiles/:id",
+      "nodeFiles": [
+        "routes/meeting-recordings.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/meeting_recordings/participant_voices.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_voice_routes.rs",
+          "name": "voice_routes_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/plans/:id",
       "nodeFiles": [
         "routes/plans.ts"
@@ -5395,7 +5514,7 @@
         "routes/meeting-recordings.ts"
       ],
       "status": "native-tested",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/meeting_recordings.rs",
       "binaryTests": [
         {
@@ -5412,7 +5531,7 @@
         "routes/meeting-recordings.ts"
       ],
       "status": "native-tested",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/meeting_recordings.rs",
       "binaryTests": [
         {
@@ -5429,7 +5548,7 @@
         "routes/meeting-recordings.ts"
       ],
       "status": "native-tested",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/meeting_recordings.rs",
       "binaryTests": [
         {
@@ -5446,7 +5565,7 @@
         "routes/meeting-recordings.ts"
       ],
       "status": "native-tested",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/meeting_recordings.rs",
       "binaryTests": [
         {
@@ -5463,7 +5582,7 @@
         "routes/meeting-recordings.ts"
       ],
       "status": "native-tested",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/meeting_recordings.rs",
       "binaryTests": [
         {
@@ -5707,6 +5826,23 @@
         {
           "file": "tests/binary_mobile_routes.rs",
           "name": "push_devices_and_routines_are_owner_scoped_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/mobile/notifications/read",
+      "nodeFiles": [
+        "routes/mobile.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/mobile.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_mobile_routes.rs",
+          "name": "mobile_routes_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -8244,7 +8380,7 @@
         "routes/meeting-recordings.ts"
       ],
       "status": "native-tested",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/meeting_recordings.rs",
       "binaryTests": [
         {
@@ -8267,6 +8403,23 @@
         {
           "file": "tests/binary_plans_routes.rs",
           "name": "meeting_settings_and_live_preview_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/meeting-recordings/speaker-profiles/collection",
+      "nodeFiles": [
+        "routes/meeting-recordings.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": false,
+      "rustFile": "routes/meeting_recordings/participant_voices.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_voice_routes.rs",
+          "name": "voice_routes_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -10601,8 +10754,8 @@
       "name": "primaryLink",
       "kind": "service",
       "nodeSites": [
-        "index.ts:182 primaryLink.start",
-        "index.ts:1694 primaryLink.start"
+        "index.ts:184 primaryLink.start",
+        "index.ts:1753 primaryLink.start"
       ],
       "rustKeywordHint": true,
       "rustFile": "main.rs",
@@ -10619,7 +10772,7 @@
       "name": "threadRestartRecovery",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:216 threadService.queueRestartRecovery"
+        "index.ts:218 threadService.queueRestartRecovery"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -10636,7 +10789,7 @@
       "name": "emailInboxRefresh",
       "kind": "service",
       "nodeSites": [
-        "index.ts:235 emailService.startInboxRefresh",
+        "index.ts:240 emailService.startInboxRefresh",
         "services/email/service.ts:75 setInterval"
       ],
       "rustKeywordHint": true,
@@ -10654,7 +10807,7 @@
       "name": "projectWatcher",
       "kind": "service",
       "nodeSites": [
-        "index.ts:395 projectWatcher.watch"
+        "index.ts:402 projectWatcher.watch"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -10671,7 +10824,7 @@
       "name": "scheduler",
       "kind": "service",
       "nodeSites": [
-        "index.ts:966 scheduler.start",
+        "index.ts:1006 scheduler.start",
         "scheduler/service.ts:305 setInterval"
       ],
       "rustKeywordHint": true,
@@ -10689,7 +10842,7 @@
       "name": "meetingJobs",
       "kind": "service",
       "nodeSites": [
-        "routes/meeting-recordings.ts:44 jobs.start"
+        "routes/meeting-recordings.ts:37 jobs.start"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -10706,7 +10859,7 @@
       "name": "planRunRecovery",
       "kind": "boot-task",
       "nodeSites": [
-        "server.ts:462 orchestration.recoverAfterRestart"
+        "server.ts:463 orchestration.recoverAfterRestart"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -10740,7 +10893,7 @@
       "name": "chatLoopRecovery",
       "kind": "service",
       "nodeSites": [
-        "routes/chat.ts:3074 wakeLoop"
+        "routes/chat.ts:3077 wakeLoop"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -10757,7 +10910,7 @@
       "name": "threadReviewSync",
       "kind": "service",
       "nodeSites": [
-        "index.ts:967 threadReviewSync.start",
+        "index.ts:1007 threadReviewSync.start",
         "services/thread-review-sync.ts:37 setInterval"
       ],
       "rustKeywordHint": true,
@@ -10775,8 +10928,8 @@
       "name": "wsHub",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1645 ws.start",
-        "ws.ts:273 setInterval"
+        "index.ts:1704 ws.start",
+        "ws.ts:312 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -10793,7 +10946,7 @@
       "name": "databaseRetention",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1667 databaseRetention.start",
+        "index.ts:1726 databaseRetention.start",
         "services/database-retention.ts:623 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -10815,7 +10968,7 @@
       "name": "diskJanitor",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1668 diskJanitor.start",
+        "index.ts:1727 diskJanitor.start",
         "services/disk-janitor.ts:291 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -10833,7 +10986,7 @@
       "name": "sandboxMaintenance",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1672 jaitProvider.startSandboxMaintenance",
+        "index.ts:1731 jaitProvider.startSandboxMaintenance",
         "providers/jait-provider.ts:196 setInterval"
       ],
       "rustKeywordHint": true,
@@ -10851,7 +11004,7 @@
       "name": "channelAutoStart",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1682 channelManager.startEnabled"
+        "index.ts:1741 channelManager.startEnabled"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -10868,7 +11021,7 @@
       "name": "mcpConfiguredConnections",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1280 mcpManager.connectAll"
+        "index.ts:1320 mcpManager.connectAll"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -10885,7 +11038,7 @@
       "name": "pluginBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1237 pluginManager.syncAndLoad"
+        "index.ts:1277 pluginManager.syncAndLoad"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -10902,7 +11055,7 @@
       "name": "graphifyBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1663 ensureGraphifyRuntime"
+        "index.ts:1722 ensureGraphifyRuntime"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -10919,7 +11072,7 @@
       "name": "previewBrowserUrlRefresh",
       "kind": "service",
       "nodeSites": [
-        "index.ts:352 setInterval"
+        "index.ts:359 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/preview_mount.rs",
@@ -10936,7 +11089,7 @@
       "name": "terminalReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1699 setInterval"
+        "index.ts:1758 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -10953,7 +11106,7 @@
       "name": "browserReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1764 setInterval"
+        "index.ts:1823 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -10970,7 +11123,7 @@
       "name": "messengerBridgeStatusProbe",
       "kind": "service",
       "nodeSites": [
-        "server.ts:311 setInterval"
+        "server.ts:312 setInterval"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -11056,7 +11209,7 @@
       "kind": "service",
       "nodeSites": [
         "services/messenger-service.ts:916 setTimeout",
-        "routes/messenger.ts:102 messenger.restore"
+        "routes/messenger.ts:103 messenger.restore"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11176,7 +11329,7 @@
       "name": "browserSandboxBootCleanup",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1673 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1732 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -11228,7 +11381,7 @@
     {
       "key": "meetings/endpoints.ts|MeetingEndpoints.json",
       "sites": [
-        "meetings/endpoints.ts:55 while (true)"
+        "meetings/endpoints.ts:57 while (true)"
       ],
       "reason": "per-request response reader with a byte limit and cleanup"
     },
@@ -11242,7 +11395,7 @@
     {
       "key": "routes/providers.ts|watchProviderLogin.check",
       "sites": [
-        "routes/providers.ts:721 setTimeout"
+        "routes/providers.ts:708 setTimeout"
       ],
       "reason": "polls a single provider login until authenticated or the ten-minute deadline"
     },
@@ -11270,14 +11423,14 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:4744 setInterval",
-        "routes/chat.ts:6814 setInterval",
-        "routes/chat.ts:6928 setInterval",
-        "routes/chat.ts:6936 setInterval",
-        "routes/chat.ts:7024 setInterval",
-        "routes/chat.ts:7058 setInterval",
-        "routes/chat.ts:7136 setInterval",
-        "routes/chat.ts:7152 setInterval"
+        "routes/chat.ts:4748 setInterval",
+        "routes/chat.ts:6836 setInterval",
+        "routes/chat.ts:6950 setInterval",
+        "routes/chat.ts:6958 setInterval",
+        "routes/chat.ts:7046 setInterval",
+        "routes/chat.ts:7080 setInterval",
+        "routes/chat.ts:7158 setInterval",
+        "routes/chat.ts:7174 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
@@ -11313,7 +11466,7 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5544 while (!streamAbort.signal.aborted && !sessionError)"
+        "routes/chat.ts:5557 while (!streamAbort.signal.aborted && !sessionError)"
       ],
       "reason": "bridge for one SSE response, cancelled on disconnect"
     },
@@ -11334,7 +11487,7 @@
     {
       "key": "index.ts|listenWithRetryOnConflict",
       "sites": [
-        "index.ts:158 for (;;)"
+        "index.ts:160 for (;;)"
       ],
       "reason": "startup bind retry, bounded by maxWaitMs"
     },
@@ -11411,7 +11564,7 @@
     {
       "key": "index.ts|main.reapBrowserResources",
       "sites": [
-        "index.ts:1751 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1810 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "reason": "work already counted by the browser reaper timer"
     }
@@ -11429,6 +11582,7 @@
         "DELETE /api/calendar/accounts/:id",
         "DELETE /api/email/accounts/:id",
         "DELETE /api/meeting-recordings/jobs/:id",
+        "DELETE /api/meeting-recordings/speaker-profiles/:id",
         "DELETE /api/mobile/push-devices/:deviceId",
         "DELETE /api/preview/devtools/:grantId",
         "DELETE /api/security/checks/:id",
@@ -11453,6 +11607,7 @@
         "GET /api/voice/state/:sessionId",
         "PATCH /api/assistants/profiles/:id",
         "PATCH /api/email/accounts/:id",
+        "PATCH /api/meeting-recordings/speaker-profiles/:id",
         "PATCH /api/voice/state/:sessionId",
         "POST /api/email/config/:provider",
         "POST /api/screen-share/control/:operation",
@@ -11472,6 +11627,7 @@
         "DELETE /api/calendar/accounts/:id",
         "DELETE /api/email/accounts/:id",
         "DELETE /api/meeting-recordings/jobs/:id",
+        "DELETE /api/meeting-recordings/speaker-profiles/:id",
         "DELETE /api/mobile/push-devices/:deviceId",
         "DELETE /api/preview/devtools/:grantId",
         "DELETE /api/security/checks/:id",
@@ -11496,6 +11652,7 @@
         "GET /api/voice/state/:sessionId",
         "PATCH /api/assistants/profiles/:id",
         "PATCH /api/email/accounts/:id",
+        "PATCH /api/meeting-recordings/speaker-profiles/:id",
         "PATCH /api/projects/:id/state",
         "PATCH /api/sessions/:id/state",
         "PATCH /api/voice/state/:sessionId",
@@ -11861,6 +12018,16 @@
       "serverPathReference": true,
       "serverRoutes": [
         "POST /api/chat/prewarm"
+      ]
+    },
+    {
+      "path": "/api/chat/usage",
+      "files": [
+        "packages/api-client/src/client.ts"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "GET /api/chat/usage"
       ]
     },
     {
@@ -13836,7 +14003,8 @@
         "apps/web/src/App.tsx",
         "apps/web/src/components/chat/prompt-input.tsx",
         "apps/web/src/hooks/usePersonalChatNode.ts",
-        "apps/web/src/hooks/useProjects.ts"
+        "apps/web/src/hooks/useProjects.ts",
+        "packages/cli/src/lib/chat-gateway.ts"
       ],
       "serverPathReference": true,
       "serverRoutes": [
@@ -14113,7 +14281,8 @@
         "apps/web/src/components/app-shell/catalogue-graph.tsx",
         "apps/web/src/components/automation/ThreadSkillPicker.tsx",
         "apps/web/src/components/settings/SkillSettings.tsx",
-        "apps/web/src/hooks/useSkills.ts"
+        "apps/web/src/hooks/useSkills.ts",
+        "packages/cli/src/lib/chat-gateway.ts"
       ],
       "serverPathReference": true,
       "serverRoutes": [
@@ -14844,8 +15013,8 @@
     },
     {
       "key": "packages/api-client/src/meeting-recordings.ts|createMeetingRecordingApi",
-      "count": 11,
-      "reason": "request adds /api/meeting-recordings to settings, preview, and recording job paths"
+      "count": 17,
+      "reason": "request adds /api/meeting-recordings to speaker profile, settings, preview, and recording job paths"
     },
     {
       "key": "packages/cli/src/commands/resources.ts|runCronList",
@@ -14858,9 +15027,9 @@
       "reason": "GET ${baseUrl}/surfaces from the gateway root; the Node gateway serves no /surfaces route (see the report)"
     },
     {
-      "key": "packages/cli/src/lib/chat-gateway.ts|ChatGateway.post",
+      "key": "packages/cli/src/lib/chat-gateway.ts|ChatGateway.request",
       "count": 1,
-      "reason": "request helper resolves /api/sessions, /api/chat/cancel, or /api/chat against the configured gateway origin"
+      "reason": "request resolves the session, skill list, chat, or cancellation path supplied by callers in this file against the configured gateway origin"
     },
     {
       "key": "packages/cli/src/lib/doctor.ts|checkPort",

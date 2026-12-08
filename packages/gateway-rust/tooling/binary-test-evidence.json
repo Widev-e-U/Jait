@@ -2,6 +2,96 @@
   "version": 1,
   "http": [
     {
+      "method": "GET",
+      "path": "/api/chat/usage",
+      "tests": [
+        {
+          "file": "tests/binary_chat_session_routes.rs",
+          "name": "chat_usage_reports_owner_history_from_retained_context_flow"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/mobile/notifications/read",
+      "tests": [
+        {
+          "file": "tests/binary_mobile_routes.rs",
+          "name": "mobile_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/summary-models",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_settings_and_live_preview_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/meeting-recordings/settings",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_dictation_label_persists_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/speaker-profiles",
+      "tests": [
+        {
+          "file": "tests/binary_voice_routes.rs",
+          "name": "voice_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/meeting-recordings/speaker-profiles/collection",
+      "tests": [
+        {
+          "file": "tests/binary_voice_routes.rs",
+          "name": "voice_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/speaker-profiles/:id/sample",
+      "tests": [
+        {
+          "file": "tests/binary_voice_routes.rs",
+          "name": "voice_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/meeting-recordings/speaker-profiles/:id",
+      "tests": [
+        {
+          "file": "tests/binary_voice_routes.rs",
+          "name": "voice_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/meeting-recordings/speaker-profiles/:id",
+      "tests": [
+        {
+          "file": "tests/binary_voice_routes.rs",
+          "name": "voice_routes_through_the_binary"
+        }
+      ]
+    },
+    {
       "method": "POST",
       "path": "/api/jait-todos/{}/work",
       "tests": [

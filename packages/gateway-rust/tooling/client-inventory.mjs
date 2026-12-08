@@ -203,10 +203,10 @@ export const CLIENT_REQUEST_SITES = [
   { key: "packages/api-client/src/client.ts|JaitClient", count: 1, reason: "forwards the API client meeting recording paths to the configured gateway" },
   { key: "packages/api-client/src/client.ts|JaitClient.assessmentRequest", count: 1, reason: "helper; callers pass literal /api/security paths in this file" },
   { key: "packages/api-client/src/client.ts|JaitClient.health", count: 1, reason: "health probe (${baseUrl}/health)" },
-  { key: "packages/api-client/src/meeting-recordings.ts|createMeetingRecordingApi", count: 11, reason: "request adds /api/meeting-recordings to settings, preview, and recording job paths" },
+  { key: "packages/api-client/src/meeting-recordings.ts|createMeetingRecordingApi", count: 17, reason: "request adds /api/meeting-recordings to speaker profile, settings, preview, and recording job paths" },
   { key: "packages/cli/src/commands/resources.ts|runCronList", count: 1, reason: "GET ${baseUrl}/jobs from the gateway root; the Node gateway serves no /jobs route (see the report)" },
   { key: "packages/cli/src/commands/resources.ts|runSurfacesList", count: 1, reason: "GET ${baseUrl}/surfaces from the gateway root; the Node gateway serves no /surfaces route (see the report)" },
-  { key: "packages/cli/src/lib/chat-gateway.ts|ChatGateway.post", count: 1, reason: "request helper resolves /api/sessions, /api/chat/cancel, or /api/chat against the configured gateway origin" },
+  { key: "packages/cli/src/lib/chat-gateway.ts|ChatGateway.request", count: 1, reason: "request resolves the session, skill list, chat, or cancellation path supplied by callers in this file against the configured gateway origin" },
   { key: "packages/cli/src/lib/doctor.ts|checkPort", count: 1, reason: "health probe of the local gateway port (/health)" },
   { key: "packages/cli/src/lib/http.ts|getJson", count: 1, reason: "helper; callers in resources.ts build the URL, and this file's fetch(url) is the only send" },
 ];
