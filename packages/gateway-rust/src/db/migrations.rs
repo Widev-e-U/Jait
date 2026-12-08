@@ -398,7 +398,12 @@ mod ordering_tests {
             )
             .unwrap();
         assert_eq!(root, "/repo");
-        assert_eq!(schema_version(&db), 85);
+        let latest = migration_inventory()
+            .into_iter()
+            .map(|(id, _)| id)
+            .max()
+            .unwrap();
+        assert_eq!(schema_version(&db), latest);
         super::super::migrate_database(&db).unwrap();
         let count: u32 = db
             .query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0))

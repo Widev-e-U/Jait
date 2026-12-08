@@ -1,4 +1,6 @@
-use jait_gateway::db::{apply_migrations_through, migrate_database, schema_version};
+use jait_gateway::db::{
+    apply_migrations_through, migrate_database, migration_inventory, schema_version,
+};
 use rusqlite::{Connection, params};
 
 #[test]
@@ -20,7 +22,12 @@ fn meeting_migrations_preserve_pending_uploads_and_add_review_fields() {
     for _ in 0..2 {
         migrate_database(&db).unwrap();
     }
-    assert_eq!(schema_version(&db), 85);
+    let latest = migration_inventory()
+        .into_iter()
+        .map(|(id, _)| id)
+        .max()
+        .unwrap();
+    assert_eq!(schema_version(&db), latest);
     let fields = db.query_row("SELECT live_edits, auto_save, data.audio FROM meeting_recordings AS job
         JOIN meeting_recording_chunks AS data ON job.id = data.recording_id WHERE job.id = 'pending'",
         [], |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, bool>(1)?, row.get::<_, Vec<u8>>(2)?))).unwrap();
