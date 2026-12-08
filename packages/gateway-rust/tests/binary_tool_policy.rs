@@ -1006,6 +1006,112 @@ async fn jait_catalog_reports_mounted_tools_and_exact_destinations_over_http_and
 }
 
 #[tokio::test]
+async fn tools_list_groups_visible_tools_over_http_and_mcp() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let registered: Value = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = registered["access_token"].as_str().unwrap();
+    let session: Value = client
+        .post(url("/api/sessions"))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    client
+        .patch(url("/api/auth/settings"))
+        .bearer_auth(token)
+        .json(&json!({"disabled_tools":["file.read", "jait.link"]}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let direct: Value = client
+        .post(url("/api/tools/execute"))
+        .bearer_auth(token)
+        .json(&json!({"tool":"tools.list", "sessionId":session["id"],
+            "input":{"category":"filesystem"}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(direct["ok"], true, "{direct}");
+    assert_eq!(direct["data"]["categories"], json!(["filesystem"]));
+    let catalogue = direct["data"]["catalogue"].as_str().unwrap();
+    assert!(catalogue.contains("**file.list**"), "{direct}");
+    assert!(!catalogue.contains("**file.read**"), "{direct}");
+    assert!(!catalogue.contains("**tools.list**"), "{direct}");
+
+    let mcp = |method: &str, params: Value| {
+        client
+            .post(url("/mcp"))
+            .bearer_auth(token)
+            .header("x-jait-session-id", session["id"].as_str().unwrap())
+            .json(&json!({"jsonrpc":"2.0", "id":1, "method":method, "params":params}))
+    };
+    let advertised: Value = mcp("tools/list", json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        advertised["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "tools_list"),
+        "{advertised}"
+    );
+    let invoked: Value = mcp("tools/call", json!({"name":"tools_list", "arguments":{}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(invoked["result"]["isError"], false, "{invoked}");
+    let result: Value =
+        serde_json::from_str(invoked["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let catalogue = result["data"]["catalogue"].as_str().unwrap();
+    assert!(catalogue.contains("**tools.list**"), "{result}");
+    assert!(catalogue.contains("**jait.catalog**"), "{result}");
+    assert!(!catalogue.contains("**jait.link**"), "{result}");
+    assert!(catalogue.contains("**file.write**"), "{result}");
+    assert!(!catalogue.contains("**file.read**"), "{result}");
+}
+
+#[tokio::test]
 async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()
@@ -1050,7 +1156,8 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "file.write",
             "jait.catalog",
             "jait.link",
-            "terminal.run"
+            "terminal.run",
+            "tools.list",
         ],
         "{catalogue}"
     );

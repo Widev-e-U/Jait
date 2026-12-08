@@ -30,6 +30,7 @@ use crate::{
             FileTool, create_file_list_tool, create_file_patch_tool, create_file_read_tool,
             create_file_stat_tool, create_file_write_tool, metadata,
         },
+        meta_tools,
         registry::{ExecutePort, RegistryContext, RegistryResult, ToolRegistry},
         registry_authority::RegistryAuthority,
         registry_owner::{RegistryOwner, consent_delegate},
@@ -332,6 +333,7 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
         stat,
         crate::tools::links::metadata().clone(),
         catalog::metadata().clone(),
+        meta_tools::list_metadata().clone(),
     ])
 }
 
@@ -457,6 +459,7 @@ pub(crate) fn project_tools_with_terminals(
         turn_tool(&stat_definition, "file.stat"),
         turn_tool(crate::tools::links::metadata(), "jait.link"),
         turn_tool(catalog::metadata(), "jait.catalog"),
+        turn_tool(meta_tools::list_metadata(), "tools.list"),
     ];
     let question_context = crate::tools::user_ask::AskContext {
         session_id: session_id.to_owned(),
@@ -469,6 +472,7 @@ pub(crate) fn project_tools_with_terminals(
     turn_tools
         .retain(|tool| !crate::tools::tool_names::is_tool_disabled(&tool.name, &disabled_tools));
     let catalog_disabled = disabled_tools.clone();
+    let list_disabled = disabled_tools.clone();
     let terminal_definition_for_registry = terminal_definition.clone();
     let (handle_tx, handle_rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
@@ -561,6 +565,23 @@ pub(crate) fn project_tools_with_terminals(
                 }
                 let registry = Rc::new_cyclic(
                     |registry_ref: &std::rc::Weak<ToolRegistry<RegistryAuthority>>| {
+                        let list_registry = registry_ref.clone();
+                        registry.register(
+                            meta_tools::list_metadata().clone(),
+                            Rc::new(move |_definition, input, ctx| {
+                                let registry =
+                                    list_registry.upgrade().expect("registry owns tools.list");
+                                let mcp =
+                                    ctx.capabilities.execution().origin == ExecutionOrigin::Mcp;
+                                let result = meta_tools::list_registered(
+                                    &registry,
+                                    &list_disabled,
+                                    &input.value(),
+                                    mcp,
+                                );
+                                Box::pin(async move { Ok(result) })
+                            }),
+                        );
                         let registry_ref = registry_ref.clone();
                         registry.register(
                             catalog::metadata().clone(),
@@ -636,6 +657,12 @@ pub(crate) fn project_tools_with_terminals(
                     ConsentLevel::None,
                     Risk::Low,
                     "List a directory inside the project",
+                ),
+                permission(
+                    "tools.list",
+                    ConsentLevel::None,
+                    Risk::Low,
+                    "List available tools by category",
                 ),
                 permission(
                     "jait.catalog",

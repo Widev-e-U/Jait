@@ -41,7 +41,7 @@ use serde_json::{Map, Value, json};
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, Command},
-    sync::{Notify, mpsc, oneshot, watch},
+    sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch},
 };
 
 use crate::{
@@ -1776,6 +1776,13 @@ use crate::providers::provider_isolation::{
     AgentIsolationKind, resolve_agent_spawn_spec, stop_agent_scope, unique_scope_key,
 };
 
+/// Notifications and callbacks from the same stdout reader share a queue so
+/// callbacks cannot overtake preceding updates (or vice versa).
+pub enum AcpTransportEvent {
+    Update(AcpEvent),
+    Callback(AcpCallback, OwnedSemaphorePermit),
+}
+
 /// A live ACP child process plus its request plumbing.
 pub struct AcpTransport {
     provider_type: String,
@@ -1786,8 +1793,8 @@ pub struct AcpTransport {
     closed: watch::Sender<bool>,
     next_id: i64,
     cancel: CancelToken,
-    events: mpsc::Sender<AcpEvent>,
-    callbacks: Option<mpsc::Receiver<AcpCallback>>,
+    #[cfg(test)]
+    events: mpsc::Sender<AcpTransportEvent>,
     /// Aborted on drop so inherited pipe handles cannot leave detached readers.
     _reader: tokio::task::JoinHandle<()>,
     _stderr: tokio::task::JoinHandle<()>,
@@ -1893,7 +1900,7 @@ impl AcpTransport {
         config: &AcpProviderConfig,
         cwd: &str,
         env: &BTreeMap<String, String>,
-    ) -> Result<(Self, mpsc::Receiver<AcpEvent>, CancelToken), TransportError> {
+    ) -> Result<(Self, mpsc::Receiver<AcpTransportEvent>, CancelToken), TransportError> {
         let scope_key = unique_scope_key(&config.provider_type);
         let spawn_spec = resolve_agent_spawn_spec(
             &config.command,
@@ -1965,7 +1972,7 @@ impl AcpTransport {
         let reader_writer = writer.clone();
         // Never await a full callback queue in the stdout reader: that would
         // prevent it from processing replies and deadlock in-flight requests.
-        let (callback_tx, callback_rx) = mpsc::channel(32);
+        let callback_slots = Arc::new(Semaphore::new(32));
 
         let reader_pending = Arc::clone(&pending);
         let reader_closed = closed.clone();
@@ -1991,23 +1998,25 @@ impl AcpTransport {
                                 // Routed by the provider layer, which owns the
                                 // per-session mapper.
                                 if reader_events
-                                    .try_send(AcpEvent::Provider(ProviderEvent::Activity {
-                                        session_id: params
-                                            .get("sessionId")
-                                            .and_then(Value::as_str)
-                                            .unwrap_or_default()
-                                            .to_string(),
-                                        kind: "session/update".to_string(),
-                                        summary: "session/update".to_string(),
-                                        payload: params,
-                                    }))
+                                    .try_send(AcpTransportEvent::Update(AcpEvent::Provider(
+                                        ProviderEvent::Activity {
+                                            session_id: params
+                                                .get("sessionId")
+                                                .and_then(Value::as_str)
+                                                .unwrap_or_default()
+                                                .to_string(),
+                                            kind: "session/update".to_string(),
+                                            summary: "session/update".to_string(),
+                                            payload: params,
+                                        },
+                                    )))
                                     .is_err()
                                 {
                                     if let Some(slot) = overload_slot.take() {
-                                        slot.send(AcpEvent::Provider(ProviderEvent::SessionError {
+                                        slot.send(AcpTransportEvent::Update(AcpEvent::Provider(ProviderEvent::SessionError {
                                             session_id: String::new(),
                                             error: "ACP event receiver unavailable or capacity exceeded".into(),
-                                        }));
+                                        })));
                                     }
                                     break;
                                 }
@@ -2021,14 +2030,25 @@ impl AcpTransport {
                                 writer: reader_writer.clone(),
                                 replied: false,
                             };
-                            if callback_tx.try_send(callback).is_err() {
+                            let queued = Arc::clone(&callback_slots)
+                                .try_acquire_owned()
+                                .ok()
+                                .is_some_and(|permit| {
+                                    reader_events
+                                        .try_send(AcpTransportEvent::Callback(callback, permit))
+                                        .is_ok()
+                                });
+                            if !queued {
                                 // Overload or a lost owner makes further progress
                                 // impossible; closing wakes every pending request.
                                 if let Some(slot) = overload_slot.take() {
-                                    slot.send(AcpEvent::Provider(ProviderEvent::SessionError {
-                                        session_id: String::new(),
-                                        error: "ACP callback receiver unavailable or full".into(),
-                                    }));
+                                    slot.send(AcpTransportEvent::Update(AcpEvent::Provider(
+                                        ProviderEvent::SessionError {
+                                            session_id: String::new(),
+                                            error: "ACP callback receiver unavailable or full"
+                                                .into(),
+                                        },
+                                    )));
                                 }
                                 break;
                             }
@@ -2036,19 +2056,21 @@ impl AcpTransport {
                         Ok(None) => {}
                         Err(error) => {
                             if reader_events
-                                .try_send(AcpEvent::Provider(ProviderEvent::SessionError {
-                                    session_id: String::new(),
-                                    error,
-                                }))
+                                .try_send(AcpTransportEvent::Update(AcpEvent::Provider(
+                                    ProviderEvent::SessionError {
+                                        session_id: String::new(),
+                                        error,
+                                    },
+                                )))
                                 .is_err()
                             {
                                 if let Some(slot) = overload_slot.take() {
-                                    slot.send(AcpEvent::Provider(ProviderEvent::SessionError {
+                                    slot.send(AcpTransportEvent::Update(AcpEvent::Provider(ProviderEvent::SessionError {
                                         session_id: String::new(),
                                         error:
                                             "ACP event receiver unavailable or capacity exceeded"
                                                 .into(),
-                                    }));
+                                    })));
                                 }
                                 break;
                             }
@@ -2059,10 +2081,12 @@ impl AcpTransport {
                         if !reader_cancel.is_cancelled()
                             && let Some(slot) = overload_slot.take()
                         {
-                            slot.send(AcpEvent::Provider(ProviderEvent::SessionError {
-                                session_id: String::new(),
-                                error: format!("ACP stdout read failed: {error}"),
-                            }));
+                            slot.send(AcpTransportEvent::Update(AcpEvent::Provider(
+                                ProviderEvent::SessionError {
+                                    session_id: String::new(),
+                                    error: format!("ACP stdout read failed: {error}"),
+                                },
+                            )));
                         }
                         break;
                     }
@@ -2106,7 +2130,7 @@ impl AcpTransport {
                         biased;
                         _ = stderr_cancel.cancelled() => break,
                         _ = stderr_closed.wait_for(|closed| *closed) => break,
-                        result = stderr_events.send(event) => if result.is_err() { break; },
+                        result = stderr_events.send(AcpTransportEvent::Update(event)) => if result.is_err() { break; },
                     }
                 }
             }
@@ -2122,24 +2146,14 @@ impl AcpTransport {
                 closed,
                 next_id: 0,
                 cancel: cancel.clone(),
+                #[cfg(test)]
                 events: event_tx,
-                callbacks: Some(callback_rx),
                 _reader: reader,
                 _stderr: stderr_task,
             },
             event_rx,
             cancel,
         ))
-    }
-
-    /// Take the single callback receiver before starting an in-flight request.
-    /// The session owner is responsible for routing and resolving callbacks.
-    pub fn take_callbacks(&mut self) -> Option<mpsc::Receiver<AcpCallback>> {
-        self.callbacks.take()
-    }
-
-    pub fn event_sender(&self) -> mpsc::Sender<AcpEvent> {
-        self.events.clone()
     }
 
     /// Obtain a separate control path before borrowing the transport for a turn.
@@ -2323,12 +2337,30 @@ enum OwnerControl {
     },
 }
 
+fn emit_owner_update(
+    mapper: &mut SessionUpdateMapper,
+    gateway_session_id: &str,
+    acp_session_id: &str,
+    turn_id: &str,
+    tx: &mpsc::Sender<AcpOwnedEvent>,
+    event: AcpEvent,
+) -> Result<(), &'static str> {
+    for event in mapper.route_transport_event(gateway_session_id, acp_session_id, event)? {
+        tx.try_send(AcpOwnedEvent {
+            turn_id: turn_id.to_string(),
+            event: AcpOwnerEvent::Update(event),
+        })
+        .map_err(|_| "ACP owner event capacity exceeded or receiver closed")?;
+    }
+    Ok(())
+}
+
 impl AcpSessionOwner {
     /// Start one prompt on an initialized transport and established ACP session.
     /// Event consumers must keep up; overflow terminates the turn and child.
     pub fn start(
         transport: AcpTransport,
-        transport_events: mpsc::Receiver<AcpEvent>,
+        transport_events: mpsc::Receiver<AcpTransportEvent>,
         gateway_session_id: String,
         acp_session_id: String,
         turn_id: String,
@@ -2348,7 +2380,7 @@ impl AcpSessionOwner {
     /// Bind the turn's cancellation signal to callback dispatch as well as the caller.
     pub fn start_cancellable(
         mut transport: AcpTransport,
-        mut transport_events: mpsc::Receiver<AcpEvent>,
+        mut transport_events: mpsc::Receiver<AcpTransportEvent>,
         gateway_session_id: String,
         acp_session_id: String,
         turn_id: String,
@@ -2360,9 +2392,6 @@ impl AcpSessionOwner {
         }
         let mut approvals =
             AcpApprovalOwner::new(gateway_session_id.clone(), acp_session_id.clone())?;
-        let mut callbacks = transport
-            .take_callbacks()
-            .ok_or("ACP callback receiver already taken")?;
         let control = transport.control_handle();
         let (controls, mut control_rx) = mpsc::channel(32);
         let (event_tx, event_rx) = mpsc::channel(64);
@@ -2383,34 +2412,28 @@ impl AcpSessionOwner {
                         _ = cancellation.wait_cancelled() => break Err("ACP turn cancelled".to_string()),
                         _ = task_stop.cancelled() => break Err("ACP owner stopped".to_string()),
                         event = transport_events.recv() => {
-                            let Some(event) = event else { break Err("ACP event stream closed".into()); };
-                            match mapper.route_transport_event(&gateway_session_id, &acp_session_id, event) {
-                                Ok(events) => {
-                                    let mut overflow = false;
-                                    for event in events {
-                                        if event_tx.try_send(AcpOwnedEvent { turn_id: turn_id.clone(), event: AcpOwnerEvent::Update(event) }).is_err() {
-                                            overflow = true;
-                                            break;
+                            match event {
+                                Some(AcpTransportEvent::Update(event)) => {
+                                    if let Err(error) = emit_owner_update(
+                                        &mut mapper, &gateway_session_id, &acp_session_id, &turn_id, &event_tx, event,
+                                    ) {
+                                        break Err(error.into());
+                                    }
+                                }
+                                Some(AcpTransportEvent::Callback(callback, permit)) => {
+                                    drop(permit);
+                                    match tokio::time::timeout(Duration::from_secs(1), approvals.admit(callback)).await {
+                                        Ok(Ok(Some(event))) => {
+                                            if event_tx.try_send(AcpOwnedEvent { turn_id: turn_id.clone(), event: AcpOwnerEvent::Approval(event) }).is_err() {
+                                                break Err("ACP owner event capacity exceeded or receiver closed".into());
+                                            }
                                         }
-                                    }
-                                    if overflow {
-                                        break Err("ACP owner event capacity exceeded or receiver closed".into());
-                                    }
-                                }
-                                Err(error) => break Err(error.into()),
-                            }
-                        }
-                        callback = callbacks.recv() => {
-                            let Some(callback) = callback else { break Err("ACP callback stream closed".into()); };
-                            match tokio::time::timeout(Duration::from_secs(1), approvals.admit(callback)).await {
-                                Ok(Ok(Some(event))) => {
-                                    if event_tx.try_send(AcpOwnedEvent { turn_id: turn_id.clone(), event: AcpOwnerEvent::Approval(event) }).is_err() {
-                                        break Err("ACP owner event capacity exceeded or receiver closed".into());
+                                        Ok(Ok(None)) => {}
+                                        Ok(Err(error)) => break Err(error.to_string()),
+                                        Err(_) => break Err("ACP callback reply timed out".into()),
                                     }
                                 }
-                                Ok(Ok(None)) => {}
-                                Ok(Err(error)) => break Err(error.to_string()),
-                                Err(_) => break Err("ACP callback reply timed out".into()),
+                                None => break Err("ACP event stream closed".into()),
                             }
                         }
                         command = control_rx.recv() => {
@@ -2442,26 +2465,23 @@ impl AcpSessionOwner {
                         result = &mut prompt_request => {
                             // The reader queues notifications before delivering a later
                             // response. Drain that queue before publishing settlement.
-                            let mut failure = None;
-                            let mut drained = 0;
-                            while let Ok(event) = transport_events.try_recv() {
-                                drained += 1;
-                                if drained > 64 {
-                                    failure = Some("ACP owner settlement event limit exceeded".to_string());
+                            let mut settled = result.map_err(|error| error.to_string());
+                            for drained in 0..=64 {
+                                let Ok(event) = transport_events.try_recv() else { break; };
+                                if drained == 64 {
+                                    settled = Err("ACP owner settlement event limit exceeded".into());
                                     break;
                                 }
-                                match mapper.route_transport_event(&gateway_session_id, &acp_session_id, event) {
-                                    Ok(events) => for event in events {
-                                        if event_tx.try_send(AcpOwnedEvent { turn_id: turn_id.clone(), event: AcpOwnerEvent::Update(event) }).is_err() {
-                                            failure = Some("ACP owner event capacity exceeded or receiver closed".to_string());
-                                            break;
-                                        }
-                                    },
-                                    Err(error) => failure = Some(error.to_string()),
+                                if let AcpTransportEvent::Update(event) = event
+                                    && let Err(error) = emit_owner_update(
+                                        &mut mapper, &gateway_session_id, &acp_session_id, &turn_id, &event_tx, event,
+                                    )
+                                {
+                                    settled = Err(error.into());
+                                    break;
                                 }
-                                if failure.is_some() { break; }
                             }
-                            break match failure { Some(error) => Err(error), None => result.map_err(|error| error.to_string()) };
+                            break settled;
                         }
                     }
                 }
@@ -2884,6 +2904,9 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        let AcpTransportEvent::Update(first) = first else {
+            panic!("expected update")
+        };
         assert!(
             mapper
                 .route_transport_event("gateway", "agent", first)
@@ -2894,6 +2917,9 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        let AcpTransportEvent::Update(second) = second else {
+            panic!("expected update")
+        };
         let mapped = mapper
             .route_transport_event("gateway", "agent", second)
             .unwrap();
@@ -2958,7 +2984,7 @@ mod tests {
                 .expect("oversized frame left request pending");
         assert!(matches!(result, Err(TransportError::Io(_))));
         assert!(
-            matches!(events.recv().await, Some(AcpEvent::Provider(ProviderEvent::SessionError { error, .. })) if error.contains("frame exceeds 4 MiB"))
+            matches!(events.recv().await, Some(AcpTransportEvent::Update(AcpEvent::Provider(ProviderEvent::SessionError { error, .. }))) if error.contains("frame exceeds 4 MiB"))
         );
         transport.shutdown().await;
     }
@@ -2983,13 +3009,22 @@ mod tests {
         for _ in 0..64 {
             assert!(matches!(
                 events.recv().await,
-                Some(AcpEvent::Provider(ProviderEvent::Activity { .. }))
+                Some(AcpTransportEvent::Update(AcpEvent::Provider(
+                    ProviderEvent::Activity { .. }
+                )))
             ));
         }
         assert!(
-            matches!(events.recv().await, Some(AcpEvent::Provider(ProviderEvent::SessionError { error, .. })) if error.contains("capacity exceeded"))
+            matches!(events.recv().await, Some(AcpTransportEvent::Update(AcpEvent::Provider(ProviderEvent::SessionError { error, .. }))) if error.contains("capacity exceeded"))
         );
         transport.shutdown().await;
+    }
+
+    async fn recv_callback(events: &mut mpsc::Receiver<AcpTransportEvent>) -> AcpCallback {
+        let Some(AcpTransportEvent::Callback(callback, _)) = events.recv().await else {
+            panic!("expected callback");
+        };
+        callback
     }
 
     #[tokio::test]
@@ -3002,18 +3037,23 @@ mod tests {
             provider_type: "test".into(),
             execution_node_id: None,
         };
-        let (mut transport, _events, _) =
+        let (mut transport, mut events, _) =
             AcpTransport::spawn(&config, ".", &BTreeMap::new()).unwrap();
-        let mut callbacks = transport.take_callbacks().unwrap();
+
         let task = tokio::spawn(async move {
             let result = transport.request("test", json!({})).await;
             transport.shutdown().await;
             result
         });
-        let callback = tokio::time::timeout(Duration::from_secs(3), callbacks.recv())
+        for _ in 0..63 {
+            assert!(matches!(
+                events.recv().await,
+                Some(AcpTransportEvent::Update(_))
+            ));
+        }
+        let callback = tokio::time::timeout(Duration::from_secs(3), recv_callback(&mut events))
             .await
-            .expect("callback blocked by events")
-            .unwrap();
+            .expect("callback blocked by events");
         callback.respond(Ok(json!({}))).await.unwrap();
         assert_eq!(
             tokio::time::timeout(Duration::from_secs(3), task)
@@ -3043,14 +3083,14 @@ mod tests {
             .expect("oversized stderr blocked")
             .unwrap();
         assert!(
-            matches!(first, AcpEvent::Provider(ProviderEvent::Activity { summary, .. }) if summary.len() == ACP_MAX_STDERR_LINE_BYTES + " [stderr line truncated]".len() && summary.ends_with(" [stderr line truncated]"))
+            matches!(first, AcpTransportEvent::Update(AcpEvent::Provider(ProviderEvent::Activity { summary, .. })) if summary.len() == ACP_MAX_STDERR_LINE_BYTES + " [stderr line truncated]".len() && summary.ends_with(" [stderr line truncated]"))
         );
         let second = tokio::time::timeout(Duration::from_secs(5), events.recv())
             .await
             .expect("following stderr line blocked")
             .unwrap();
         assert!(
-            matches!(second, AcpEvent::Provider(ProviderEvent::Activity { summary, .. }) if summary == "after")
+            matches!(second, AcpTransportEvent::Update(AcpEvent::Provider(ProviderEvent::Activity { summary, .. })) if summary == "after")
         );
         transport.shutdown().await;
     }
@@ -3230,13 +3270,13 @@ mod tests {
             args: vec!["-c".into(), r#"IFS= read -r request; printf '%s\n' '{"jsonrpc":"2.0","id":"cb","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{"title":"Run"},"options":[{"optionId":"yes","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}'; IFS= read -r reply; printf '{"jsonrpc":"2.0","id":1,"result":%s}\n' "$reply"; sleep 1"#.into()],
             provider_type: "test".into(), execution_node_id: None,
         };
-        let (mut transport, _events, _cancel) =
+        let (mut transport, mut events, _cancel) =
             AcpTransport::spawn(&config, ".", &BTreeMap::new()).unwrap();
-        let mut callbacks = transport.take_callbacks().unwrap();
+
         let handler = tokio::spawn(async move {
             let mut owner = AcpApprovalOwner::new("gateway".into(), "agent".into()).unwrap();
             let event = owner
-                .admit(callbacks.recv().await.unwrap())
+                .admit(recv_callback(&mut events).await)
                 .await
                 .unwrap()
                 .unwrap();
@@ -3272,13 +3312,13 @@ mod tests {
             args: vec!["-c".into(), r#"IFS= read -r request; printf '%s\n' '{"jsonrpc":"2.0","id":"cb","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{},"options":[{"optionId":"always","kind":"allow_always"}]}}'; IFS= read -r reply; printf '{"jsonrpc":"2.0","id":1,"result":%s}\n' "$reply"; sleep 1"#.into()],
             provider_type: "test".into(), execution_node_id: None,
         };
-        let (mut transport, _events, _cancel) =
+        let (mut transport, mut events, _cancel) =
             AcpTransport::spawn(&config, ".", &BTreeMap::new()).unwrap();
-        let mut callbacks = transport.take_callbacks().unwrap();
+
         let handler = tokio::spawn(async move {
             let mut owner = AcpApprovalOwner::new("gateway".into(), "agent".into()).unwrap();
             let event = owner
-                .admit(callbacks.recv().await.unwrap())
+                .admit(recv_callback(&mut events).await)
                 .await
                 .unwrap()
                 .unwrap();
@@ -3313,14 +3353,14 @@ mod tests {
             args: vec!["-c".into(), r#"IFS= read -r request; printf '%s\n' '{"jsonrpc":"2.0","id":"a","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{},"options":[{"optionId":"yes","kind":"allow_once"}]}}'; sleep 5"#.into()],
             provider_type: "test".into(), execution_node_id: None,
         };
-        let (mut transport, _events, _cancel) =
+        let (mut transport, mut events, _cancel) =
             AcpTransport::spawn(&config, ".", &BTreeMap::new()).unwrap();
-        let mut callbacks = transport.take_callbacks().unwrap();
+
         let handler = tokio::spawn(async move {
             let mut owner = AcpApprovalOwner::new("gateway".into(), "agent".into()).unwrap();
             assert!(
                 owner
-                    .admit(callbacks.recv().await.unwrap())
+                    .admit(recv_callback(&mut events).await)
                     .await
                     .unwrap()
                     .is_some()
@@ -3414,15 +3454,15 @@ mod tests {
             args: vec!["-c".into(), r#"IFS= read -r request; printf '%s\n' '{"jsonrpc":"2.0","id":"a","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{},"options":[{"optionId":"yes","kind":"allow_once"}]}}' '{"jsonrpc":"2.0","id":"b","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{},"options":[{"optionId":"yes","kind":"allow_once"}]}}'; IFS= read -r first; IFS= read -r second; printf '{"jsonrpc":"2.0","id":1,"result":[%s,%s]}\n' "$first" "$second"; sleep 1"#.into()],
             provider_type: "test".into(), execution_node_id: None,
         };
-        let (mut transport, _events, _cancel) =
+        let (mut transport, mut events, _cancel) =
             AcpTransport::spawn(&config, ".", &BTreeMap::new()).unwrap();
-        let mut callbacks = transport.take_callbacks().unwrap();
+
         let handler = tokio::spawn(async move {
             let mut owner = AcpApprovalOwner::new("gateway".into(), "agent".into()).unwrap();
             for _ in 0..2 {
                 assert!(
                     owner
-                        .admit(callbacks.recv().await.unwrap())
+                        .admit(recv_callback(&mut events).await)
                         .await
                         .unwrap()
                         .is_some()
@@ -3480,12 +3520,11 @@ mod tests {
             args: vec!["-c".into(), r#"IFS= read -r request; printf '%s\n' '{"jsonrpc":"2.0","id":"cb","method":"session/request_permission","params":{"sessionId":"s"}}'; IFS= read -r reply; printf '{"jsonrpc":"2.0","id":1,"result":%s}\n' "$reply"; sleep 1"#.into()],
             provider_type: "test".into(), execution_node_id: None,
         };
-        let (mut transport, _events, _cancel) =
+        let (mut transport, mut events, _cancel) =
             AcpTransport::spawn(&config, ".", &BTreeMap::new()).unwrap();
-        let mut callbacks = transport.take_callbacks().unwrap();
-        assert!(transport.take_callbacks().is_none());
+
         let handler = tokio::spawn(async move {
-            let callback = callbacks.recv().await.unwrap();
+            let callback = recv_callback(&mut events).await;
             assert_eq!(callback.method, "session/request_permission");
             assert_eq!(callback.params["sessionId"], "s");
             callback
@@ -3514,14 +3553,13 @@ mod tests {
                 args: vec!["-c".into(), r#"IFS= read -r request; i=0; while [ "$i" -lt 33 ]; do printf '%s\n' '{"jsonrpc":"2.0","id":"cb","method":"session/request_permission","params":{}}'; i=$((i+1)); done; sleep 2"#.into()],
                 provider_type: "test".into(), execution_node_id: None,
             };
-            let (mut transport, _events, _cancel) =
+            let (mut transport, events, _cancel) =
                 AcpTransport::spawn(&config, ".", &BTreeMap::new()).unwrap();
-            let callbacks = transport.take_callbacks().unwrap();
-            let retained_callbacks = if receiver_lost {
-                drop(callbacks);
+            let retained_events = if receiver_lost {
+                drop(events);
                 None
             } else {
-                Some(callbacks)
+                Some(events)
             };
             let result = tokio::time::timeout(
                 Duration::from_secs(1),
@@ -3532,7 +3570,7 @@ mod tests {
             assert!(result.is_err());
             assert!(*transport.closed.borrow());
             assert!(transport.pending.lock().unwrap().waiters.is_empty());
-            drop(retained_callbacks);
+            drop(retained_events);
             transport.shutdown().await;
         }
     }

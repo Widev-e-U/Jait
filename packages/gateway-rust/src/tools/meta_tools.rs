@@ -18,6 +18,10 @@ pub fn metadata() -> &'static Value {
     });
     &DATA
 }
+pub(crate) fn list_metadata() -> &'static Value {
+    &metadata()[0]
+}
+
 #[derive(Clone)]
 pub struct DiscoveryMatch {
     pub tool: Value,
@@ -106,8 +110,31 @@ pub fn list(registry: &dyn DiscoveryRegistry, input: &Value, context: &Value) ->
             .map(|t| text(t, "name"))
             .collect::<HashSet<_>>()
     });
-    let tools = registry
-        .list_info()
+    format_list(registry.list_info(), visible, input)
+}
+
+pub(crate) fn list_registered<C: Clone>(
+    registry: &ToolRegistry<C>,
+    disabled: &HashSet<String>,
+    input: &Value,
+    mcp: bool,
+) -> MemoryToolResult {
+    let visible = mcp.then(|| {
+        registry
+            .list_for_mcp(disabled)
+            .iter()
+            .map(|tool| text(&tool.definition, "name"))
+            .collect()
+    });
+    format_list(registry.list_info_filtered(disabled), visible, input)
+}
+
+fn format_list(
+    tools: Vec<Value>,
+    visible: Option<HashSet<String>>,
+    input: &Value,
+) -> MemoryToolResult {
+    let tools = tools
         .into_iter()
         .filter(|t| {
             visible

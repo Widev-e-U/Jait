@@ -20,7 +20,7 @@ use tokio::{
 
 use super::{
     acp_provider::{
-        AUTH_STATUS_TTL_MS, AcpEvent, AcpProvider, AcpProviderConfig, AcpTransport,
+        AUTH_STATUS_TTL_MS, AcpProvider, AcpProviderConfig, AcpTransport, AcpTransportEvent,
         PROTOCOL_VERSION, STRIPPED_ENV_VARS, acp_probe_timeout_ms, build_child_env,
         probe_timeout_message, with_timeout,
     },
@@ -371,7 +371,7 @@ impl AcpAdapter {
     /// Spawns the agent and completes `initialize`, keeping the transport for further requests.
     async fn spawn_initialized(
         &self,
-    ) -> Result<(AcpTransport, mpsc::Receiver<AcpEvent>, Value), String> {
+    ) -> Result<(AcpTransport, mpsc::Receiver<AcpTransportEvent>, Value), String> {
         self.provider.ensure_local()?;
         let inherited: BTreeMap<String, String> = std::env::vars().collect();
         let env = build_child_env(&inherited, &[], STRIPPED_ENV_VARS);
