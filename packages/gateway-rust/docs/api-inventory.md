@@ -20,7 +20,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "clientPathCandidates": 277,
   "clientOnlyRoutes": 4,
   "rustOnlyRoutes": 24,
-  "clientRequestCalls": 423,
+  "clientRequestCalls": 418,
   "clientNonLiteralRequestCalls": 97,
   "clientReviewedRequestSites": 81,
   "backgroundServices": 36,
@@ -569,7 +569,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 
 - `meetings/endpoints.ts|MeetingEndpoints.json` — meetings/endpoints.ts:55 while (true) — per-request response reader with a byte limit and cleanup
 - `routes/plan-runs-crash.fixture.ts|(top level)` — routes/plan-runs-crash.fixture.ts:40 setInterval — test-only child process stays alive until the restart regression kills it
-- `routes/providers.ts|watchProviderLogin.check` — routes/providers.ts:726 setTimeout — polls a single provider login until authenticated or the ten-minute deadline
+- `routes/providers.ts|watchProviderLogin.check` — routes/providers.ts:721 setTimeout — polls a single provider login until authenticated or the ten-minute deadline
 - `services/messenger-service.ts|Connection.scheduleTypingExpiry` — services/messenger-service.ts:827 setTimeout — clears ephemeral typing indicators as they expire while a connection is active
 - `channels/telegram/connector.ts|TelegramConnector.startTyping` — channels/telegram/connector.ts:578 setInterval — typing indicator while one chat reply is pending
 - `routes/browser-devtools.ts|registerBrowserDevToolsRoutes.upgrade` — routes/browser-devtools.ts:133 setInterval — validity check on one devtools transport, cleared with that transport
@@ -815,7 +815,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/sessions` — GET /api/sessions, POST /api/sessions — apps/web/src/components/manager/agents-page.tsx, apps/web/src/e2e-fixtures/project-selection-refresh.tsx, apps/web/src/e2e-fixtures/session-selector-show-more.tsx, apps/web/src/hooks/useProjects.ts, apps/web/src/repro/use-chat-resume-repro.tsx, packages/cli/src/lib/chat-gateway.ts
 - `/api/sessions/:id/events` — GET /api/sessions/:sessionId/events — apps/web/src/lib/session-event-subscription.ts
 - `/api/sessions/:id/runtime` — GET /api/sessions/:sessionId/runtime — apps/web/src/lib/agent-activity-chip.ts, apps/web/src/lib/agent-activity-source.ts
-- `/api/sessions/{}` — DELETE /api/sessions/:id, GET /api/sessions/:id, GET /api/sessions/last-active, GET /api/sessions/streaming, GET /api/sessions/unread-count, PATCH /api/sessions/:id — apps/web/src/App.tsx, apps/web/src/components/chat/prompt-input.tsx, apps/web/src/hooks/usePersonalChatNode.ts, apps/web/src/hooks/useProjects.ts, packages/cli/src/lib/chat-gateway.ts
+- `/api/sessions/{}` — DELETE /api/sessions/:id, GET /api/sessions/:id, GET /api/sessions/last-active, GET /api/sessions/streaming, GET /api/sessions/unread-count, PATCH /api/sessions/:id — apps/web/src/App.tsx, apps/web/src/components/chat/prompt-input.tsx, apps/web/src/hooks/usePersonalChatNode.ts, apps/web/src/hooks/useProjects.ts
 - `/api/sessions/{}/approve` — POST /api/sessions/:sessionId/approve — apps/web/src/hooks/useChat.ts
 - `/api/sessions/{}/archive` — POST /api/sessions/:id/archive — apps/web/src/hooks/useProjects.ts
 - `/api/sessions/{}/cancel` — POST /api/sessions/:sessionId/cancel — apps/web/src/App.tsx, apps/web/src/hooks/useChat.ts, apps/web/src/lib/agents-api.ts
@@ -841,7 +841,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/sessions/latency-repro-session/events` — GET /api/sessions/:sessionId/events — apps/web/src/repro/chat-stream-latency-repro.tsx
 - `/api/sessions/latency-repro-session/messages` — GET /api/sessions/:sessionId/messages — apps/web/src/repro/chat-stream-latency-repro.tsx
 - `/api/sessions/unread-count` — DELETE /api/sessions/:id, GET /api/sessions/:id, GET /api/sessions/unread-count, PATCH /api/sessions/:id — apps/web/src/hooks/useUnreadChatCount.ts
-- `/api/skills` — GET /api/skills — apps/web/src/components/app-shell/catalogue-graph.tsx, apps/web/src/components/automation/ThreadSkillPicker.tsx, apps/web/src/components/settings/SkillSettings.tsx, apps/web/src/hooks/useSkills.ts, packages/cli/src/lib/chat-gateway.ts
+- `/api/skills` — GET /api/skills — apps/web/src/components/app-shell/catalogue-graph.tsx, apps/web/src/components/automation/ThreadSkillPicker.tsx, apps/web/src/components/settings/SkillSettings.tsx, apps/web/src/hooks/useSkills.ts
 - `/api/skills/{}` — PATCH /api/skills/:id — apps/web/src/components/settings/SkillSettings.tsx
 - `/api/skills/{}/install-tool` — POST /api/skills/:id/install-tool — apps/web/src/components/settings/SkillSettings.tsx
 - `/api/store/packages` — GET /api/store/packages — apps/web/src/components/settings/ExtensionSettings.tsx
@@ -958,7 +958,7 @@ Each request call (fetch, apiFetch, request, this.request, getJson) whose path i
 - `packages/api-client/src/meeting-recordings.ts|createMeetingRecordingApi` (11) — request adds /api/meeting-recordings to settings, preview, and recording job paths
 - `packages/cli/src/commands/resources.ts|runCronList` (1) — GET ${baseUrl}/jobs from the gateway root; the Node gateway serves no /jobs route (see the report)
 - `packages/cli/src/commands/resources.ts|runSurfacesList` (1) — GET ${baseUrl}/surfaces from the gateway root; the Node gateway serves no /surfaces route (see the report)
-- `packages/cli/src/lib/chat-gateway.ts|ChatGateway.request` (1) — Authenticated wrapper for POST /api/sessions, POST /api/chat, POST /api/chat/cancel, GET /api/sessions/:id and GET /api/skills against the configured gateway origin
+- `packages/cli/src/lib/chat-gateway.ts|ChatGateway.post` (1) — request helper resolves /api/sessions, /api/chat/cancel, or /api/chat against the configured gateway origin
 - `packages/cli/src/lib/doctor.ts|checkPort` (1) — health probe of the local gateway port (/health)
 - `packages/cli/src/lib/http.ts|getJson` (1) — helper; callers in resources.ts build the URL, and this file's fetch(url) is the only send
 
