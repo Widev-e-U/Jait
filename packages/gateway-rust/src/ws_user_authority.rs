@@ -198,6 +198,25 @@ impl WsUserAuthority {
 
     /// Check current ownership through the same sessions table used by HTTP routes.
     pub async fn session_owned(&self, user_id: &str, session_id: &str) -> bool {
+        self.check_session(user_id, session_id, |db, user, session| {
+            Ok(crate::services::sessions::SessionService::new(db)
+                .get(session, Some(user))?
+                .is_some())
+        })
+        .await
+    }
+
+    pub(crate) async fn can_access_chat(&self, user_id: &str, session_id: &str) -> bool {
+        self.check_session(user_id, session_id, chat_accessible)
+            .await
+    }
+
+    async fn check_session(
+        &self,
+        user_id: &str,
+        session_id: &str,
+        lookup: fn(&rusqlite::Connection, &str, &str) -> rusqlite::Result<bool>,
+    ) -> bool {
         if user_id.is_empty() || session_id.is_empty() || self.timeout.is_zero() {
             return false;
         }
@@ -206,11 +225,8 @@ impl WsUserAuthority {
         matches!(
             tokio::time::timeout(
                 self.timeout,
-                self.database.run(move |db| {
-                    Ok(crate::services::sessions::SessionService::new(db)
-                        .get(&session_id, Some(&user_id))?
-                        .is_some())
-                })
+                self.database
+                    .run(move |db| Ok(lookup(db, &user_id, &session_id)?))
             )
             .await,
             Ok(Ok(true))

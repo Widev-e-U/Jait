@@ -136,9 +136,20 @@ and the current preview generation are bound in the runtime.
 [Reference live-view launcher](../packages/gateway/src/services/live-view-manager.ts#L74) ·
 [Native HTTP snapshot transport](../packages/gateway-rust/src/runtime/preview_mount.rs#L404).
 
-The replacement must check current session ownership and derive the subscriber
-scope from an authenticated, bound user socket. Before applying each sample,
-verify that the browser and preview still match the generation sampled. Extend
+The Rust hub can check refresh admission for the preview owner and session. It
+requires a live, authenticated user socket bound to that session, excludes
+paired nodes, rejects deleted chats, and rechecks the same connection and
+subscription generation after looking up chat access. TypeScript uses the
+subscription to admit the refresh and publishes through its ordinary
+session-authorized fan-out. The Rust preview publisher also reaches authorized
+owner sockets on other chats.
+[Reference admission](../packages/gateway/src/ws.ts#L1382) ·
+[Reference refresh and publication](../packages/gateway/src/index.ts#L342) ·
+[Native hub](../packages/gateway-rust/src/ws.rs) ·
+[Native preview publisher](../packages/gateway-rust/src/runtime/preview_mount.rs#L616).
+
+Before applying each sample, verify that the browser and preview still match the
+generation sampled and the session remains accessible. Extend
 the composed preview lifecycle test with a gateway-owned browser metrics fixture
 that supplies the initial URL and changes it during a sampled navigation, without
 calling `/api/preview/navigate`. Assert that the existing authenticated `subscribe`

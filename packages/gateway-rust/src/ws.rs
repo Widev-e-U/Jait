@@ -1441,6 +1441,55 @@ impl WsHub {
             .unwrap_or(false)
     }
 
+    /// Admit a preview URL refresh only while the owner has a live socket bound to the chat.
+    /// Preview publications still use the ordinary owner-scoped fan-out.
+    pub async fn has_session_subscriber(&self, user_id: &str, session_id: &str) -> bool {
+        let Some(authority) = &self.config.session_authority else {
+            return false;
+        };
+        let candidates: Vec<_> = {
+            let inner = self.inner.lock().expect("hub state");
+            inner
+                .clients
+                .values()
+                .filter(|client| {
+                    client.node.is_none()
+                        && !client.outbound.is_closed()
+                        && Self::credential_current(client)
+                        && client.user_id.as_deref() == Some(user_id)
+                        && client.session_id.as_deref() == Some(session_id)
+                })
+                .map(|client| {
+                    (
+                        client.id.clone(),
+                        client.outbound.clone(),
+                        DeliveryScope::Session {
+                            user_id: user_id.to_owned(),
+                            session_id: session_id.to_owned(),
+                            generation: client.generation,
+                        },
+                    )
+                })
+                .collect()
+        };
+        if candidates.is_empty() || !authority.can_access_chat(user_id, session_id).await {
+            return false;
+        }
+        candidates.into_iter().any(|(id, sender, scope)| {
+            if !self.authorized(&scope) {
+                return false;
+            }
+            // The lookup can outlive a disconnect, session switch or reauthentication.
+            let inner = self.inner.lock().expect("hub state");
+            inner.clients.get(&id).is_some_and(|client| {
+                client.node.is_none()
+                    && !client.outbound.is_closed()
+                    && client.outbound.same_channel(&sender)
+                    && Self::matches_scope(client, &scope)
+            })
+        })
+    }
+
     pub fn subscriptions(&self, client_id: &str) -> Vec<String> {
         let inner = self.inner.lock().expect("hub state");
         let mut list: Vec<String> = inner
@@ -5711,6 +5760,143 @@ mod tests {
             !hub.may_deliver_with_session_authority("member-client", &queued.scope)
                 .await
         );
+    }
+
+    #[tokio::test]
+    async fn preview_refresh_requires_a_live_authorized_session_subscriber() {
+        use crate::db::worker::DatabaseWorker;
+        use crate::services::node_credentials::NodeIdentity;
+        use crate::ws_user_authority::WsUserAuthority;
+        use std::num::NonZeroU16;
+
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id TEXT, project_id TEXT,
+                    name TEXT, project_path TEXT, created_at TEXT, last_active_at TEXT,
+                    viewed_at TEXT, status TEXT, metadata TEXT, shared_with_project INTEGER DEFAULT 0);
+                 INSERT INTO sessions VALUES
+                    ('chat', 'alice', NULL, 'chat', NULL, 'now', 'now', NULL, 'active', NULL, 0);",
+            )
+            .unwrap();
+        let db = DatabaseWorker::new(connection, NonZeroU16::new(4).unwrap()).unwrap();
+        let hub = WsHub::new(WsHubConfig {
+            session_authority: Some(Arc::new(WsUserAuthority::new(
+                db.clone(),
+                Duration::from_secs(2),
+            ))),
+            ..Default::default()
+        });
+        let connect = |server_id: &str, user_id: &str| {
+            let (sender, receiver) = mpsc::channel(8);
+            hub.register(server_id, "unknown", sender);
+            hub.authenticate_client(
+                server_id,
+                WsIdentity {
+                    user_id: user_id.into(),
+                    session_id: None,
+                    expires_at: u64::MAX,
+                },
+            );
+            receiver
+        };
+        let mut standby = connect("standby", "alice");
+        let mut subscriber = connect("subscriber", "alice");
+        let mut foreign = connect("foreign", "bob");
+        assert!(!hub.has_session_subscriber("alice", "chat").await);
+        assert!(
+            !hub.bind_browser_subscription("foreign", Some("chat"), None)
+                .await
+        );
+        assert!(
+            hub.bind_browser_subscription("subscriber", Some("chat"), None)
+                .await
+        );
+        assert!(hub.has_session_subscriber("alice", "chat").await);
+        assert!(!hub.has_session_subscriber("bob", "chat").await);
+        assert!(!hub.has_session_subscriber("alice", "other").await);
+
+        // The refresh gate needs a subscription, while publication reaches the owner's other tab.
+        assert_eq!(
+            hub.broadcast_to_user_session("alice", "chat", "preview.session", json!({})),
+            2
+        );
+        for (client, receiver) in [("subscriber", &mut subscriber), ("standby", &mut standby)] {
+            let message = receiver.try_recv().unwrap();
+            assert_eq!(message.value["type"], "preview.session");
+            assert!(
+                hub.may_deliver_with_session_authority(client, &message.scope)
+                    .await
+            );
+        }
+        assert!(foreign.try_recv().is_err());
+
+        {
+            let mut inner = hub.inner.lock().unwrap();
+            let client = inner.clients.get_mut("subscriber").unwrap();
+            client.node = Some((
+                "credential".into(),
+                NodeIdentity {
+                    node_id: "node".into(),
+                    user_id: "alice".into(),
+                },
+            ));
+        }
+        assert!(!hub.has_session_subscriber("alice", "chat").await);
+        {
+            let mut inner = hub.inner.lock().unwrap();
+            let client = inner.clients.get_mut("subscriber").unwrap();
+            client.node = None;
+            client.expires_at = 0;
+        }
+        assert!(!hub.has_session_subscriber("alice", "chat").await);
+        hub.inner
+            .lock()
+            .unwrap()
+            .clients
+            .get_mut("subscriber")
+            .unwrap()
+            .expires_at = u64::MAX;
+
+        // Replacing a connection can reuse its ID and generation while the DB lookup is pending.
+        let (worker_started, started) = oneshot::channel();
+        let (release_worker, release) = std::sync::mpsc::channel();
+        let blocked = tokio::spawn({
+            let db = db.clone();
+            async move {
+                db.run(move |_| {
+                    let _ = worker_started.send(());
+                    release.recv()?;
+                    Ok(())
+                })
+                .await
+            }
+        });
+        started.await.unwrap();
+        let mut pending = std::pin::pin!(hub.has_session_subscriber("alice", "chat"));
+        assert!(futures_util::poll!(&mut pending).is_pending());
+        let replacement = connect("subscriber", "alice");
+        assert!(hub.bind_session("subscriber", "chat"));
+        release_worker.send(()).unwrap();
+        blocked.await.unwrap().unwrap();
+        assert!(!pending.await);
+        assert!(hub.has_session_subscriber("alice", "chat").await);
+
+        db.run(|db| {
+            db.execute("UPDATE sessions SET status='deleted' WHERE id='chat'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(!hub.has_session_subscriber("alice", "chat").await);
+        db.run(|db| {
+            db.execute("UPDATE sessions SET status='active' WHERE id='chat'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        drop(replacement);
+        assert!(!hub.has_session_subscriber("alice", "chat").await);
     }
 
     #[tokio::test]
