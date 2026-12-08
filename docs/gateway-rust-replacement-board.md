@@ -82,10 +82,29 @@ legacy HTTP snapshot and global CDP paths untouched.
 [Owner subscription](../packages/gateway-rust/src/ws.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_session_routes.rs).
 
-The managed browser currently opens `about:blank`. Initial navigation to the
-admitted origin, browser controls and the remaining optional performance
-metrics still need composition. The binary fixture supplies page transitions
-through a fake Docker engine. A live `recovery-v3` browser run remains open.
+The managed browser starts with a blank app window. After verifying the running
+container's isolation, the gateway sends the current generation's admitted URL
+through the private pipe. It waits for the main document's `DOMContentLoaded`
+event for that navigation before publishing the viewer. Startup samples the
+initial URL and title when available. Navigation failure prevents the viewer
+from being published and triggers cleanup of the browser and origin. The
+binary fixture checks startup navigation and later page transitions through a
+fake Docker engine. A standalone Rust run with the real `recovery-v3` image
+loaded the admitted path and query before readiness, returned a rendered frame
+through the signed RFB WebSocket, and accepted stop (execution
+`01a2556a-87c8-7085-a74d-421467e9dd55`). Cleanup confirmed removal of the test
+preview containers and temporary image alias (execution
+`01a2556b-1688-7ec2-8dd0-b403e8a01df8`). All three composed Rust preview
+regressions passed on the startup snapshot (execution
+`01a25588-3d2d-737d-8f69-80c99f4b17a0`). The isolated-lease unit run timed
+out while compiling under the terminal memory limit (execution
+`01a25575-2e45-70b0-b660-f851e3ae0c7b`). A separate watcher also timed out
+while waiting for the original compiler (execution
+`01a2558a-76c0-70b2-be84-3adddd5f38d3`). All five original isolated-lease
+unit cases passed in a focused harness that compiled the frozen sandbox modules
+and linked the existing gateway library (`01a255d8-da76-79e3-891a-dde8637ffc8f`).
+The full gateway unit build remains pending. Startup landed in `fe0fd949`.
+Optional performance metrics remain open.
 [Isolated entrypoint](../packages/gateway-rust/src/security/sandbox_managed_preview.sh) ·
 [Reference browser metrics](../packages/gateway/src/surfaces/browser.ts).
 
@@ -144,9 +163,10 @@ The Rust browser lease can ask the shared database worker to recheck its bound
 owner and active local chat with a bounded lookup. The check shares the
 session and node rules used for local preview process launch. It rejects
 paired-node selection and denies reads after archival, reassignment, deletion,
-or database shutdown. The browser authority still needs to be bound to the
-managed generation and lease in the live gateway mount.
+or database shutdown. The standalone preview mount binds this authority to
+the current generation and checks it before and after startup navigation.
 [Local preview authority](../packages/gateway-rust/src/runtime/preview_authority.rs) ·
+[Generation authority](../packages/gateway-rust/src/runtime/preview_managed.rs) ·
 [Reference route ownership](../packages/gateway/src/routes/preview.ts).
 
 Managed preview navigation in the reference checks the initial local or private
@@ -163,6 +183,50 @@ and the current preview generation are bound in the runtime.
 [Reference live-view launcher](../packages/gateway/src/services/live-view-manager.ts#L74) ·
 [Native HTTP snapshot transport](../packages/gateway-rust/src/runtime/preview_mount.rs#L404).
 
+TypeScript browser tools select the visible browser by its surface ID and chat
+session before attaching it to a preview. Restart keeps that surface ID and the
+sharing choice, and idle relinking respects an active user takeover. The Rust
+surface registry is mounted for terminal lifecycle events and accepts browser
+factories. The standalone runtime has no registered browser driver. The Rust
+reopen route currently publishes an HTTP snapshot. Its optional configured
+DevTools target and live-view port are process-level settings and do not establish
+ownership of a live browser surface. Session-bound driver startup, restart,
+sharing and relinking still need composed evidence.
+[Reference browser selection](../packages/gateway/src/tools/browser-tools.ts#L187) ·
+[Reference preview lifecycle](../packages/gateway/src/services/preview.ts#L337) ·
+[Native driver interface](../packages/gateway-rust/src/surfaces/browser.rs) ·
+[Standalone composition](../packages/gateway-rust/src/runtime/application.rs) ·
+[Native reopen route implementation](../packages/gateway-rust/src/runtime/preview_mount.rs).
+
+The snapshot handoff increment (`b16248e7`) starts a reopened snapshot under user
+control and keeps the browser ID and viewer across sharing changes. Repeating
+the same choice leaves the timestamp and grant valid. Sharing with the agent
+rejects new DevTools grants with `409`, invalidates issued grants, and closes
+idle DevTools WebSockets. Taking control again requires a fresh grant. Four
+composed Batch 3 tests covered the handoff and existing preview routes. Three
+managed preview regressions, formatting, and strict Clippy for the library and
+both integration test targets passed on the same frozen Rust source
+(`01a255c9-a6c7-79fe-b225-a9ade8c6b3a3`). All 22 reference preview service and
+DevTools route tests passed (`01a255ca-0296-7b4c-9510-94752cb6e9da`).
+The configured DevTools bridge still serves the snapshot compatibility path.
+Agent-owned driver startup and command dispatch need separate runtime wiring.
+[Reference preview control](../packages/gateway/src/services/preview.ts#L473) ·
+[Reference DevTools transport](../packages/gateway/src/routes/browser-devtools.ts#L111) ·
+[Composed DevTools test](../packages/gateway-rust/tests/binary_coverage_100_batch3.rs).
+
+Concurrent restarts of the same owned preview share one consent request and one
+replacement generation. The last waiting request cancels an unfinished restart
+when it disconnects. Owner stop or an explicit replacement also cancels it.
+The composed tests exercised overlapping restart requests for both managed
+Chromium and process-only previews. All three preview regressions, formatting
+and scoped strict Clippy passed (`01a255d4-a6bb-75fa-991b-d7be502332f7`). An owner
+stop also cancels pending snapshot reopens. Four composed Batch 3 tests covered
+the upstream connection closing, foreign owner denial and a successful fresh
+reopen (`01a255b9-bdbb-78d9-b5fa-9820aeff59d8`). These changes landed in
+`4f34e224` and `512de0ea`, respectively.
+[Reference restart](../packages/gateway/src/services/preview.ts#L337) ·
+[Composed preview lifecycle](../packages/gateway-rust/tests/binary_session_routes.rs).
+
 The Unix socket relay shares the local launch URL policy and forwards to one
 numeric loopback socket selected by the gateway. It checks the current preview
 authority before creating the socket, before and after each upstream connection,
@@ -176,11 +240,15 @@ for HMR only after validating both sides of the upgrade. Regression fixtures
 cover body and query preservation, network-free rejection of mismatched or
 ambiguous authority, a failed upgrade, and revocation of a live HMR tunnel.
 TypeScript managed navigation also admits private-network destinations. The
-isolated relay currently admits a single HTTP loopback origin. Managed
-navigation still requires separate browser control endpoints, a generation-bound
-lease and a verified HTTPS transport. The existing HTTP snapshot path keeps its
-original endpoint lookup and TLS verification. The preview host exposes the
-probe's connected peer only when it matches the exact launch address list and
+isolated relay currently admits a single HTTP loopback origin. Startup and
+same-origin navigation, reload and history use the private control pipe and
+recheck the current lease. The composed history test covers a cancelled
+request during a partial CDP frame and verifies controls recover on the same
+viewer (`01a255ab-e7f0-7254-9e73-b45d27e5d439`). The controls landed in
+`826b4977`, `0843e1d1` and `12c0b925`. Isolated HTTPS transport remains open.
+The HTTP snapshot path keeps its original endpoint lookup and TLS verification.
+The preview host exposes the probe's connected peer only when it matches the
+exact launch address list and
 the requested generation is still ready with an active process and unexpired
 grant. A missing or unapproved peer yields no relay destination.
 [HTTP authority policy](../packages/gateway-rust/src/runtime/preview_origin_http.rs) ·
@@ -253,8 +321,8 @@ because the raw RFB socket stays inside the container. The web preview panels
 use the viewer URL and the existing signed grant. The gateway revokes the
 lease on replacement, stop, archival and shutdown, and waits for pending
 Docker cleanup during graceful shutdown. The binary fixture exercises the
-signed RFB path and the lifecycle against a fake local engine. A composed run
-with the live `recovery-v3` image and Chromium still needs evidence.
+signed RFB path and the lifecycle against a fake local engine. The standalone
+Chromium run above confirms startup and rendered RFB output with `recovery-v3`.
 [Preview mount](../packages/gateway-rust/src/runtime/preview_mount.rs) ·
 [Project preview panel](../apps/web/src/components/project/project-panel.tsx) ·
 [Binary fixture](../packages/gateway-rust/tests/binary_session_routes.rs).
@@ -266,8 +334,9 @@ private empty context and a separate Docker config directory. The process pool
 serializes builds and bounds client output and runtime. On caller cancellation,
 the retained task reaps the Docker client before removing its workspace. The
 fake engine checks the exact request, exit status, cancellation and subsequent
-reuse. Composition still needs to supply an authorized build port, and a real
-`recovery-v3` image build has yet to be verified.
+reuse. A standalone Docker build of the embedded browser image succeeded
+(execution `01a25567-14d8-756f-84a5-8d0d349846fd`). Composition still needs to
+supply an authorized build port.
 [Local Docker adapter and tests](../packages/gateway-rust/src/runtime/preview_docker.rs) ·
 [Isolated lease and RFB authority](../packages/gateway-rust/src/security/sandbox_manager_preview_isolated.rs) ·
 [Generation-bound managed lease](../packages/gateway-rust/src/runtime/preview_managed.rs).
