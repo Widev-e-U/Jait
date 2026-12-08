@@ -37,6 +37,8 @@ pub mod preview_authority;
 #[cfg(unix)]
 pub mod preview_docker;
 pub mod preview_mount;
+#[cfg(unix)]
+pub mod preview_origin_relay;
 pub mod primary_link;
 mod project_watch;
 mod repository_generation;

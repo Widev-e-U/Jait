@@ -155,6 +155,19 @@ and the current preview generation are bound in the runtime.
 [Reference live-view launcher](../packages/gateway/src/services/live-view-manager.ts#L74) ·
 [Native HTTP snapshot transport](../packages/gateway-rust/src/runtime/preview_mount.rs#L404).
 
+The Unix socket relay shares the local launch URL policy and forwards to one
+numeric loopback socket selected by the gateway. It checks the current preview
+authority before creating the socket, before and after each upstream connection,
+and periodically while streams are open. Revocation or relay shutdown closes
+the listener and its streams. An isolated Docker fixture used a read-only mount
+of the single socket to exchange bytes with a synthetic origin from another
+nonroot UID with only container loopback available. The relay transports bytes.
+Managed browser composition still needs to enforce HTTP authority and keep
+browser control endpoints outside the preview page's network namespace before
+navigation can use it.
+[Local origin relay and tests](../packages/gateway-rust/src/runtime/preview_origin_relay.rs) ·
+[Local launch policy](../packages/gateway-rust/src/runtime/preview_authority.rs).
+
 The Rust hub can check refresh admission for the preview owner and session. It
 requires a live, authenticated user socket bound to that session, excludes
 paired nodes, rejects deleted chats, and rechecks the same connection and

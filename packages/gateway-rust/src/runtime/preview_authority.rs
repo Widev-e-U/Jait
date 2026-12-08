@@ -1,5 +1,5 @@
 //! One explicit consent decision authorizes one local preview launch.
-use super::blocking::BlockingLane;
+use super::{blocking::BlockingLane, preview_origin_relay::loopback_destinations};
 use crate::{
     db::{
         identifiers::uuidv7,
@@ -29,13 +29,11 @@ use std::{
     fs,
     future::Future,
     io,
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
-use url::Host;
 
 const PROMPT_TIMEOUT_MS: f64 = 25_000.0;
 const SESSION_LOOKUP_TIMEOUT: Duration = Duration::from_secs(1);
@@ -360,7 +358,7 @@ where
         let consent = consent.clone();
         let check_scope = check_scope.clone();
         Box::pin(async move {
-            let addresses = loopback_destinations(&launch)?;
+            let addresses = loopback_destinations(&launch.url, launch.port)?;
             if launch.command.is_empty()
                 || launch.command.len() > MAX_COMMAND_BYTES
                 || launch.command.contains('\0')
@@ -469,28 +467,6 @@ fn directory_identity(root: &Path) -> io::Result<(u64, u64)> {
         ));
     }
     Ok((metadata.dev(), metadata.ino()))
-}
-
-fn loopback_destinations(launch: &PreviewLaunch) -> Result<Vec<SocketAddr>, String> {
-    let url = &launch.url;
-    let port = launch.port;
-    let denied = || "Preview requires a loopback URL on the selected port".to_owned();
-    if !matches!(url.scheme(), "http" | "https")
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.port_or_known_default() != Some(port)
-    {
-        return Err(denied());
-    }
-    Ok(match url.host() {
-        Some(Host::Ipv4(ip)) if ip.is_loopback() => vec![SocketAddr::from((ip, port))],
-        Some(Host::Ipv6(ip)) if ip.is_loopback() => vec![SocketAddr::from((ip, port))],
-        Some(Host::Domain("localhost")) => vec![
-            SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
-            SocketAddr::from((Ipv6Addr::LOCALHOST, port)),
-        ],
-        _ => return Err(denied()),
-    })
 }
 
 #[cfg(test)]
@@ -715,26 +691,6 @@ mod tests {
         }
         database.shutdown().await.unwrap();
         assert!(authority.authorize_start().await.is_err());
-    }
-
-    #[test]
-    fn readiness_destination_is_loopback_on_the_selected_port() {
-        let mut launch = launch(PathBuf::from("/project"));
-        assert_eq!(loopback_destinations(&launch).unwrap().len(), 2);
-        for destination in ["http://127.0.0.1:4321/", "http://[::1]:4321/"] {
-            launch.url = Url::parse(destination).unwrap();
-            assert_eq!(loopback_destinations(&launch).unwrap().len(), 1);
-        }
-        for destination in [
-            "http://127.0.0.1:4322/",
-            "http://user:pass@127.0.0.1:4321/",
-            "http://0.0.0.0:4321/",
-            "http://[::ffff:127.0.0.1]:4321/",
-            "http://localhost.example:4321/",
-        ] {
-            launch.url = Url::parse(destination).unwrap();
-            assert!(loopback_destinations(&launch).is_err(), "{destination}");
-        }
     }
 
     async fn pending_request(
