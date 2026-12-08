@@ -9,7 +9,8 @@
     {"name": "terminal.run", "tests": [{"file": "tests/binary_thread_turns.rs", "name": "chat_terminal_run_uses_a_session_terminal_and_announces_executions_through_the_binary"}]},
     {"name": "jait.catalog", "tests": [{"file": "tests/binary_tool_policy.rs", "name": "jait_catalog_reports_mounted_tools_and_exact_destinations_over_http_and_mcp"}]},
     {"name": "jait.link", "tests": [{"file": "tests/binary_tool_policy.rs", "name": "jait_link_renders_scoped_destinations_over_http_and_mcp"}]},
-    {"name": "tools.list", "tests": [{"file": "tests/binary_tool_policy.rs", "name": "tools_list_groups_visible_tools_over_http_and_mcp"}]},
+    {"name": "tools.list", "tests": [{"file": "tests/binary_tool_policy.rs", "name": "tool_discovery_respects_visibility_over_http_and_mcp"}]},
+    {"name": "tools.search", "tests": [{"file": "tests/binary_tool_policy.rs", "name": "tool_discovery_respects_visibility_over_http_and_mcp"}]},
     {"name": "user.ask", "tests": [{"file": "tests/binary_thread_turns.rs", "name": "user_question_frames_are_owner_scoped_through_the_binary"}]}
   ],
   "http": [

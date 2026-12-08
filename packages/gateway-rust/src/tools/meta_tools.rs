@@ -21,6 +21,9 @@ pub fn metadata() -> &'static Value {
 pub(crate) fn list_metadata() -> &'static Value {
     &metadata()[0]
 }
+pub(crate) fn search_metadata() -> &'static Value {
+    &metadata()[1]
+}
 
 #[derive(Clone)]
 pub struct DiscoveryMatch {
@@ -187,22 +190,54 @@ pub async fn search(
     context: &Value,
 ) -> Result<MemoryToolResult, HostError> {
     let query = input["query"].as_str().expect("validated discovery query");
-    let limit = input["limit"]
-        .as_f64()
-        .unwrap_or(3.0)
-        .floor()
-        .clamp(1.0, 20.0);
+    let limit = search_limit(input);
     let candidates = (context["requestedBy"] == "mcp-client").then(|| registry.list_for_mcp());
     let ranked = registry
         .rank(query, candidates, limit, context.get("apiKeys"))
         .await?;
+    Ok(format_search(query, &ranked))
+}
+
+pub(crate) fn search_registered<C: Clone>(
+    registry: &ToolRegistry<C>,
+    disabled: &HashSet<String>,
+    input: &Value,
+    mcp: bool,
+) -> MemoryToolResult {
+    let query = input["query"].as_str().expect("validated discovery query");
+    let options = SearchOptions {
+        candidates: mcp.then(|| registry.list_for_mcp(disabled)),
+        limit: Some(search_limit(input)),
+        disabled_tools: disabled.clone(),
+    };
+    let ranked = registry
+        .rank_search(query, &options)
+        .into_iter()
+        .map(|matched| DiscoveryMatch {
+            tool: matched.tool.definition.clone(),
+            score: matched.score.get(),
+            matched_terms: matched.matched_terms.clone(),
+        })
+        .collect::<Vec<_>>();
+    format_search(query, &ranked)
+}
+
+fn search_limit(input: &Value) -> f64 {
+    input["limit"]
+        .as_f64()
+        .unwrap_or(3.0)
+        .floor()
+        .clamp(1.0, 20.0)
+}
+
+fn format_search(query: &str, ranked: &[DiscoveryMatch]) -> MemoryToolResult {
     if ranked.is_empty() {
-        return Ok(result(
+        return result(
             Utf16Text::from(format!(
                 "No tools found matching \"{query}\". Try broader keywords or use tools.list to see all available tools."
             )),
             json!({"matches":[]}),
-        ));
+        );
     }
     // Math.round chooses the greater integer at ties, including negatives.
     // Adding 0.5 first changes values just below a tie through f64 rounding.
@@ -236,8 +271,8 @@ pub async fn search(
             )
         })
         .collect::<Vec<_>>();
-    Ok(result(
+    result(
         summarize_with_preview(&units(&summary), &previews, None),
         json!({"matches":schemas}),
-    ))
+    )
 }

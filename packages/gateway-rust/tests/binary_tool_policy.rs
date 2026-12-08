@@ -1006,7 +1006,7 @@ async fn jait_catalog_reports_mounted_tools_and_exact_destinations_over_http_and
 }
 
 #[tokio::test]
-async fn tools_list_groups_visible_tools_over_http_and_mcp() {
+async fn tool_discovery_respects_visibility_over_http_and_mcp() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
@@ -1067,6 +1067,29 @@ async fn tools_list_groups_visible_tools_over_http_and_mcp() {
     assert!(!catalogue.contains("**file.read**"), "{direct}");
     assert!(!catalogue.contains("**tools.list**"), "{direct}");
 
+    let direct_search: Value = client
+        .post(url("/api/tools/execute"))
+        .bearer_auth(token)
+        .json(&json!({"tool":"tools.search", "sessionId":session["id"],
+            "input":{"query":"file stat", "limit":1}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(direct_search["ok"], true, "{direct_search}");
+    let matches = direct_search["data"]["matches"].as_array().unwrap();
+    assert_eq!(matches.len(), 1, "{direct_search}");
+    assert_eq!(matches[0]["name"], "file.stat", "{direct_search}");
+    assert_eq!(matches[0]["openai_name"], "file_stat", "{direct_search}");
+    assert_eq!(
+        matches[0]["parameters"]["type"], "object",
+        "{direct_search}"
+    );
+
     let mcp = |method: &str, params: Value| {
         client
             .post(url("/mcp"))
@@ -1109,6 +1132,31 @@ async fn tools_list_groups_visible_tools_over_http_and_mcp() {
     assert!(!catalogue.contains("**jait.link**"), "{result}");
     assert!(catalogue.contains("**file.write**"), "{result}");
     assert!(!catalogue.contains("**file.read**"), "{result}");
+
+    let searched: Value = mcp(
+        "tools/call",
+        json!({"name":"tools_search", "arguments":{"query":"file read", "limit":20}}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(searched["result"]["isError"], false, "{searched}");
+    let result: Value =
+        serde_json::from_str(searched["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let matches = result["data"]["matches"].as_array().unwrap();
+    assert!(
+        matches.iter().any(|tool| tool["name"] == "file.list"),
+        "{result}"
+    );
+    assert!(
+        matches.iter().all(|tool| tool["name"] != "file.read"),
+        "{result}"
+    );
 }
 
 #[tokio::test]
@@ -1158,6 +1206,7 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "jait.link",
             "terminal.run",
             "tools.list",
+            "tools.search",
         ],
         "{catalogue}"
     );

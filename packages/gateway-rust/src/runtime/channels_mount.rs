@@ -1450,7 +1450,7 @@ impl ProjectMcpTools {
                 let name = d["name"].as_str().unwrap_or_default();
                 let risk = match name {
                     "file.read" | "file.list" | "file.stat" | "jait.link" | "jait.catalog"
-                    | "tools.list" => "read",
+                    | "tools.list" | "tools.search" => "read",
                     "terminal.run" => "execute",
                     _ => "write",
                 };

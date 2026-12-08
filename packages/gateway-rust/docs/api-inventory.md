@@ -9,9 +9,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "httpTotal": 470,
   "native-tested": 470,
   "nativeRouteReferencePct": 100,
-  "nativeTested": 663,
+  "nativeTested": 664,
   "nativeTestedDenominator": 847,
-  "nativeTestedPct": 78.28,
+  "nativeTestedPct": 78.39,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -42,11 +42,11 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   },
   "toolsTotal": 194,
   "toolRustStatus": {
-    "native-tested": 10,
+    "native-tested": 11,
     "native-untested": 0,
-    "missing": 184
+    "missing": 183
   },
-  "toolsWithUnwiredRustReference": 171,
+  "toolsWithUnwiredRustReference": 170,
   "toolsAbsentInRust": 13
 }
 ```
@@ -756,8 +756,8 @@ The Node snapshot records the names createToolRegistry registers with every opti
 | `terminal.stream` | missing | rust-reference-unwired |  |
 | `thread.control` | missing | rust-reference-unwired |  |
 | `todo` | missing | rust-reference-unwired |  |
-| `tools.list` | native-tested | native-tested | `tests/binary_tool_policy.rs::tools_list_groups_visible_tools_over_http_and_mcp` |
-| `tools.search` | missing | rust-reference-unwired |  |
+| `tools.list` | native-tested | native-tested | `tests/binary_tool_policy.rs::tool_discovery_respects_visibility_over_http_and_mcp` |
+| `tools.search` | native-tested | native-tested | `tests/binary_tool_policy.rs::tool_discovery_respects_visibility_over_http_and_mcp` |
 | `user.ask` | native-tested | native-tested | `tests/binary_thread_turns.rs::user_question_frames_are_owner_scoped_through_the_binary` |
 | `voice.speak` | missing | rust-reference-unwired |  |
 | `web` | missing | rust-reference-unwired |  |
