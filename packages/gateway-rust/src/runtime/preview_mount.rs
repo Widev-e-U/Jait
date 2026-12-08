@@ -939,6 +939,7 @@ mod unix_impl {
                                     let _ = guard.host.stop(&session_id).await;
                                     return Err(PreviewFailure::Failed);
                                 }
+                                let updated_at = now_iso();
                                 let viewer = match launch {
                                     Some(mut lease)
                                         if lease.is_open()
@@ -956,11 +957,16 @@ mod unix_impl {
                                             lease.rfb_access(),
                                             lease.metrics(),
                                         );
+                                        let metrics =
+                                            lease.take_initial_page().map(|page| SampledPage {
+                                                page,
+                                                sampled_at: updated_at.clone(),
+                                            });
                                         ManagedViewer::Ready {
                                             lease: Box::new(lease),
                                             handle,
-                                            started_at: now_iso(),
-                                            metrics: None,
+                                            started_at: updated_at.clone(),
+                                            metrics,
                                         }
                                     }
                                     _ => {
@@ -983,7 +989,7 @@ mod unix_impl {
                                 };
                                 if let Some(meta) = guard.meta.get_mut(&session_id) {
                                     meta.managed_viewer = Some(viewer);
-                                    meta.updated_at = now_iso();
+                                    meta.updated_at = updated_at;
                                 }
                             }
                             let browser = runtime.get_browser(&owner_id, &session_id);

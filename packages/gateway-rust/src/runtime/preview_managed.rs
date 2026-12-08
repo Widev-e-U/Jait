@@ -63,6 +63,7 @@ pub struct ManagedPreviewLease {
     registration: Option<ManagedLiveViewRegistration>,
     rfb_access: PreviewRfbAccess,
     metrics: ManagedPreviewMetrics,
+    initial_page: Option<PreviewPageMetrics>,
     close: oneshot::Sender<()>,
     supervisor: oneshot::Receiver<Result<()>>,
 }
@@ -94,6 +95,7 @@ impl ManagedPreviewLease {
             .start_isolated(authority.clone(), relay.socket_path(), url)
             .await?;
         let rfb_access = browser.rfb_access();
+        let initial_page = browser.take_initial_page();
         let (close, closed) = oneshot::channel();
         let (finished, supervisor) = oneshot::channel();
         let (metrics, mut requests) = mpsc::channel::<MetricsReply>(1);
@@ -124,6 +126,7 @@ impl ManagedPreviewLease {
             registration: None,
             rfb_access,
             metrics: ManagedPreviewMetrics(metrics),
+            initial_page,
             close,
             supervisor,
         })
@@ -131,6 +134,10 @@ impl ManagedPreviewLease {
 
     pub fn rfb_access(&self) -> PreviewRfbAccess {
         self.rfb_access.clone()
+    }
+
+    pub(super) fn take_initial_page(&mut self) -> Option<PreviewPageMetrics> {
+        self.initial_page.take()
     }
 
     pub(super) fn metrics(&self) -> ManagedPreviewMetrics {

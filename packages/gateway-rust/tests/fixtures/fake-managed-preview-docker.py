@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import socket
 import sys
+from urllib.parse import urlsplit
 
 config_flag, config, host_flag, host, command, *args = sys.argv[1:]
 assert (config_flag, host_flag, host) == ('--config', '--host', 'unix:///run/jait-preview-fixture.sock')
@@ -24,6 +25,11 @@ def receive_cdp_message():
         if char == b'\x00':
             return json.loads(message)
         message.extend(char)
+
+
+def send_cdp(message):
+    sys.stdout.buffer.write(json.dumps(message).encode() + b'\x00')
+    sys.stdout.buffer.flush()
 
 
 if command == 'create':
@@ -66,38 +72,85 @@ elif command == 'start':
     assert args[:2] == ['--attach', '--interactive']
     state = report_file(args[2])
     report = json.loads(state.read_text())
-    # The isolated browser can reach the admitted origin through the sole bind.
-    with socket.socket(socket.AF_UNIX) as relay:
-        relay.settimeout(3)
-        relay.connect(report['mounts'][0]['Source'])
-        port = report['config']['Cmd'][-1]
-        relay.sendall(f'GET /fixture HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n'.encode())
-        with relay.makefile('rb') as response:
-            assert b'preview-ok:/fixture' in response.read(4096)
+    port = report['config']['Cmd'][-1]
+    location = f'http://127.0.0.1:{port}/'
+    current_url = 'about:blank'
+    attached = False
+    lifecycle = False
+    sample = 0
     report['running'] = True
     state.write_text(json.dumps(report))
     while (request := receive_cdp_message()) is not None:
-        if request['method'] == 'Browser.getVersion':
+        method = request['method']
+        params = request.get('params', {})
+        session = request.get('sessionId')
+        event = None
+        if method == 'Browser.getVersion':
             result = {'protocolVersion': '1.3'}
+        elif method == 'Target.attachToTarget':
+            assert params == {'targetId': 'preview-page', 'flatten': True}
+            assert not attached
+            attached = True
+            result = {'sessionId': 'preview-session'}
+        elif method == 'Page.enable':
+            assert attached and session == 'preview-session'
+            result = {}
+        elif method == 'Page.setLifecycleEventsEnabled':
+            assert attached and session == 'preview-session' and params == {'enabled': True}
+            lifecycle = True
+            result = {}
+        elif method == 'Page.navigate':
+            assert attached and lifecycle and session == 'preview-session'
+            current_url = params['url']
+            assert current_url == location + 'fixture?startup=1'
+            target = urlsplit(current_url)
+            # The approved request travels through the browser's sole origin relay.
+            with socket.socket(socket.AF_UNIX) as relay:
+                relay.settimeout(3)
+                relay.connect(report['mounts'][0]['Source'])
+                relay.sendall(f'GET {target.path}?{target.query} HTTP/1.1\r\nHost: {target.netloc}\r\nConnection: close\r\n\r\n'.encode())
+                with relay.makefile('rb') as response:
+                    assert b'preview-ok:/fixture?startup=1' in response.read(4096)
+            result = {'frameId': 'main-frame', 'loaderId': 'startup-loader'}
+            event = {'method': 'Page.lifecycleEvent', 'sessionId': session, 'params': {
+                'frameId': 'main-frame', 'loaderId': 'startup-loader', 'name': 'DOMContentLoaded',
+            }}
+            send_cdp({**event, 'params': {**event['params'], 'loaderId': 'old-loader'}})
+            marker = Path.cwd().parent / 'startup-navigation'
+            if not marker.exists():
+                marker.touch()
+                send_cdp(event)
+                event = None
+        elif method == 'Target.detachFromTarget':
+            assert attached and params == {'sessionId': 'preview-session'}
+            attached = False
+            result = {}
         else:
-            assert request['method'] == 'Target.getTargets'
-            with Path.cwd().parent.joinpath('metrics-requests').open('a') as log:
-                log.write(f"{request['id']}\n")
-            sample = request['id']
-            location = f'http://127.0.0.1:{port}/'
-            url, title = {
-                2: (location, 'Fixture'),
-                3: (location, 'Same URL, new title'),
-                4: ('file:///private/fixture.html', 'Internal'),
-                5: (location + 'popup', 'Ambiguous'),
-            }.get(sample, (location + 'next#history', 'Next page'))
-            pages = [{'type': 'page', 'url': url, 'title': title}, {'type': 'worker'}]
-            if sample == 5:
-                pages.append({'type': 'page', 'url': location, 'title': 'Original'})
+            assert method == 'Target.getTargets'
+            if current_url == 'about:blank':
+                url, title = current_url, ''
+            elif sample == 0:
+                url, title = current_url, 'Startup page'
+                sample += 1
+            else:
+                with Path.cwd().parent.joinpath('metrics-requests').open('a') as log:
+                    log.write(f'{sample}\n')
+                url, title = {
+                    1: (current_url, 'Same URL, new title'),
+                    2: ('file:///private/fixture.html', 'Internal'),
+                    3: (location + 'popup', 'Ambiguous'),
+                }.get(sample, (location + 'next#history', 'Next page'))
+                sample += 1
+            pages = [{'type': 'page', 'targetId': 'preview-page', 'url': url, 'title': title}, {'type': 'worker'}]
+            if sample == 4:
+                pages.append({'type': 'page', 'url': current_url, 'title': 'Original'})
             result = {'targetInfos': pages}
         response = {'id': request['id'], 'result': result}
-        sys.stdout.buffer.write(json.dumps(response).encode() + b'\x00')
-        sys.stdout.buffer.flush()
+        if session is not None:
+            response['sessionId'] = session
+        send_cdp(response)
+        if event is not None:
+            send_cdp(event)
 elif command == 'exec':
     assert args[:3] == ['--interactive', '--user', '65534:65534']
     assert args[4:] == ['/usr/bin/socat', '-t', '1', 'STDIO', 'UNIX-CONNECT:/tmp/jait-preview-control/rfb.sock']

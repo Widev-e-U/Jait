@@ -1050,7 +1050,9 @@ server.listen(port, "127.0.0.1", () => {
         panic!("no preview.start consent request appeared");
     };
 
+    let startup_url = format!("http://127.0.0.1:{free_port}/fixture?startup=1");
     let start = |session_id: &str| {
+        let target = managed.then(|| startup_url.clone());
         let owner = owner.clone();
         let base = gateway.base.clone();
         let client = client.clone();
@@ -1059,7 +1061,7 @@ server.listen(port, "127.0.0.1", () => {
             let response = client
                 .post(format!("{base}/api/preview/start"))
                 .bearer_auth(&owner)
-                .json(&json!({"sessionId": session_id, "command": "node server.mjs", "port": free_port}))
+                .json(&json!({"sessionId": session_id, "command": "node server.mjs", "port": free_port, "target": target}))
                 .send();
             let (response, ()) = tokio::join!(
                 response,
@@ -1079,6 +1081,10 @@ server.listen(port, "127.0.0.1", () => {
     let mut viewer = None;
     let mut viewer_socket = None;
     if managed {
+        let metrics = &started["session"]["metrics"];
+        assert_eq!(metrics["url"], startup_url);
+        assert_eq!(metrics["title"], "Startup page");
+        assert_eq!(metrics["sampledAt"], started["session"]["updatedAt"]);
         let remote = &started["session"]["remoteBrowser"];
         let handle = remote["novncPort"].as_u64().unwrap();
         assert!((65536..(1 << 53)).contains(&handle));
@@ -1143,6 +1149,9 @@ server.listen(port, "127.0.0.1", () => {
             && event["type"] == "preview.session"
             && event["payload"]["session"]["status"] == "ready"
         {
+            if managed {
+                assert_eq!(event["payload"]["session"]["metrics"]["url"], startup_url);
+            }
             saw_preview_ready = true;
             break;
         }
@@ -1171,39 +1180,37 @@ server.listen(port, "127.0.0.1", () => {
         );
 
         ws_stream.send(subscription).await.unwrap();
-        let expected = [
-            (format!("http://127.0.0.1:{free_port}/"), "Fixture"),
-            (
-                format!("http://127.0.0.1:{free_port}/next#history"),
-                "Next page",
-            ),
-        ];
-        for (url, title) in &expected {
-            let metrics = tokio::time::timeout(Duration::from_secs(14), async {
-                while let Some(message) = ws_stream.next().await {
-                    if let Message::Text(text) = message.unwrap() {
-                        let event: Value = serde_json::from_str(&text).unwrap();
-                        let session = &event["payload"]["session"];
-                        if event["type"] == "preview.session" && session["metrics"].is_object() {
-                            assert_eq!(session["updatedAt"], session["metrics"]["sampledAt"]);
-                            return session["metrics"].clone();
+        let metrics = tokio::time::timeout(Duration::from_secs(14), async {
+            while let Some(message) = ws_stream.next().await {
+                if let Message::Text(text) = message.unwrap() {
+                    let event: Value = serde_json::from_str(&text).unwrap();
+                    let session = &event["payload"]["session"];
+                    if event["type"] == "preview.session" && session["metrics"].is_object() {
+                        let metrics = &session["metrics"];
+                        if metrics["url"] == startup_url {
+                            // Subscription and process events may repeat the startup sample.
+                            assert_eq!(metrics["title"], "Startup page");
+                            continue;
                         }
+                        assert_eq!(session["updatedAt"], metrics["sampledAt"]);
+                        return metrics.clone();
                     }
                 }
-                panic!("preview update socket closed");
-            })
-            .await
-            .expect("browser URL update");
-            assert_eq!(metrics["url"], *url);
-            assert_eq!(metrics["title"], *title);
-        }
-        assert_eq!(std::fs::read_to_string(&log).unwrap(), "2\n3\n4\n5\n6\n");
+            }
+            panic!("preview update socket closed");
+        })
+        .await
+        .expect("browser URL update");
+        let next_url = format!("http://127.0.0.1:{free_port}/next#history");
+        assert_eq!(metrics["url"], next_url);
+        assert_eq!(metrics["title"], "Next page");
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "1\n2\n3\n4\n");
         ws_stream
             .send(Message::Text(r#"{"type":"subscribe"}"#.into()))
             .await
             .unwrap();
         tokio::time::sleep(Duration::from_millis(3300)).await;
-        assert_eq!(std::fs::read_to_string(&log).unwrap(), "2\n3\n4\n5\n6\n");
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "1\n2\n3\n4\n");
         // Drain the foreign socket's initial messages and rejected subscription.
         while let Ok(Some(message)) =
             tokio::time::timeout(Duration::from_millis(100), foreign.next()).await
@@ -1224,7 +1231,7 @@ server.listen(port, "127.0.0.1", () => {
             .json()
             .await
             .unwrap();
-        assert_eq!(state["session"]["metrics"]["url"], expected[1].0);
+        assert_eq!(state["session"]["metrics"]["url"], next_url);
     }
 
     // GET /api/preview/session/:sessionId and /api/preview/logs/:sessionId
@@ -1355,7 +1362,17 @@ server.listen(port, "127.0.0.1", () => {
         .await
         .unwrap();
     assert_eq!(restart_resp["session"]["status"], "ready");
-    assert!(restart_resp["session"]["metrics"].is_null());
+    let restart_metrics = &restart_resp["session"]["metrics"];
+    if managed {
+        assert_eq!(restart_metrics["url"], startup_url);
+        assert_eq!(restart_metrics["title"], "Startup page");
+        assert_eq!(
+            restart_metrics["sampledAt"],
+            restart_resp["session"]["updatedAt"]
+        );
+    } else {
+        assert!(restart_metrics.is_null());
+    }
     if let Some(old) = viewer {
         assert_ne!(
             started["session"]["remoteBrowser"]["novncPort"],

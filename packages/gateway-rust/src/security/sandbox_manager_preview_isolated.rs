@@ -28,6 +28,7 @@ pub struct PreviewPageMetrics {
 
 pub trait PreviewPipeControl: Send {
     fn probe(&mut self) -> BoxFuture<'_, Result<()>>;
+    fn navigate<'a>(&'a mut self, url: &'a Url) -> BoxFuture<'a, Result<()>>;
     fn page_metrics(&mut self) -> BoxFuture<'_, Result<Option<PreviewPageMetrics>>>;
 }
 
@@ -36,12 +37,17 @@ pub struct IsolatedPreviewBrowser {
     rfb_access: PreviewRfbAccess,
     // Drop the attached client before submitting container removal.
     control: Box<dyn PreviewPipeControl>,
+    initial_page: Option<PreviewPageMetrics>,
     container: PreviewContainer,
 }
 
 impl IsolatedPreviewBrowser {
     pub fn rfb_access(&self) -> PreviewRfbAccess {
         self.rfb_access.clone()
+    }
+
+    pub(crate) fn take_initial_page(&mut self) -> Option<PreviewPageMetrics> {
+        self.initial_page.take()
     }
 
     pub(crate) async fn page_metrics(&mut self) -> Result<Option<PreviewPageMetrics>> {
@@ -134,6 +140,7 @@ impl PreviewBrowserLauncher {
 struct IsolatedLaunch {
     source: String,
     image: &'static str,
+    origin: Url,
     command: [String; 5],
 }
 
@@ -165,6 +172,7 @@ impl IsolatedLaunch {
         Ok(Self {
             source: source.into(),
             image,
+            origin: origin.clone(),
             command: [
                 "-c".into(),
                 SCRIPT.into(),
@@ -247,6 +255,16 @@ async fn start(
     }
     verify_isolation(&docker, &launch, id, &name, &attempt, true).await?;
     authorize_start(authority.as_ref(), send).await?;
+    let initial_page = tokio::select! {
+        biased;
+        _ = send.closed() => return Err(error("Preview browser startup cancelled")),
+        result = async {
+            control.navigate(&launch.origin).await?;
+            Ok::<_, crate::tools::core_io::HostError>(control.page_metrics().await.ok().flatten()
+                .filter(|page| super::cdp::can_publish_url(&page.url) && page.url != "about:blank"))
+        } => result?,
+    };
+    authorize_start(authority.as_ref(), send).await?;
     let (rfb_lifetime, lifetime) = watch::channel(());
     let rfb_access = PreviewRfbAccess {
         host: docker.host.clone(),
@@ -258,6 +276,7 @@ async fn start(
         rfb_lifetime,
         rfb_access,
         control,
+        initial_page,
         container,
     })
 }
@@ -441,6 +460,7 @@ mod tests {
         attached: AtomicUsize,
         probing: Arc<Notify>,
         block_probe: bool,
+        fail_navigation: bool,
         wrong_label: bool,
         wrong_id: bool,
         publish_port: bool,
@@ -498,7 +518,11 @@ mod tests {
             if self.connect_network_after_start {
                 report["networks"] = json!({"bridge": {}});
             }
-            Ok(Box::new(Probe(self.probing.clone(), self.block_probe)))
+            Ok(Box::new(Probe(
+                self.probing.clone(),
+                self.block_probe,
+                self.fail_navigation,
+            )))
         }
 
         fn supervise_preview(&self, task: BoxFuture<'static, Result<()>>) {
@@ -506,7 +530,7 @@ mod tests {
         }
     }
 
-    struct Probe(Arc<Notify>, bool);
+    struct Probe(Arc<Notify>, bool, bool);
 
     impl PreviewPipeControl for Probe {
         fn probe(&mut self) -> BoxFuture<'_, Result<()>> {
@@ -514,6 +538,16 @@ mod tests {
                 self.0.notify_one();
                 if self.1 {
                     pending().await
+                }
+                Ok(())
+            })
+        }
+
+        fn navigate<'a>(&'a mut self, url: &'a Url) -> BoxFuture<'a, Result<()>> {
+            Box::pin(async move {
+                assert_eq!(url.as_str(), "http://[::1]:8000/home");
+                if self.2 {
+                    return Err(error("Startup navigation failed"));
                 }
                 Ok(())
             })
@@ -531,6 +565,7 @@ mod tests {
         let launch = IsolatedLaunch {
             source: "/state/relay/origin.sock".into(),
             image: SandboxKind::Browser.image(),
+            origin: Url::parse("http://[::1]:8000/home").unwrap(),
             command: [
                 "-c".into(),
                 SCRIPT.into(),
@@ -553,7 +588,7 @@ mod tests {
     async fn releases_the_verified_lease_by_exact_id() {
         let (engine, launcher, launch) = fixture(Engine::default());
         let lease = launcher
-            .launch_isolated(Arc::new(Authority(AtomicUsize::new(3))), launch)
+            .launch_isolated(Arc::new(Authority(AtomicUsize::new(4))), launch)
             .await
             .unwrap();
         assert_eq!(engine.attached.load(Ordering::SeqCst), 1);
@@ -590,7 +625,7 @@ mod tests {
             let (engine, launcher, launch) = fixture(engine);
             assert!(
                 launcher
-                    .launch_isolated(Arc::new(Authority(AtomicUsize::new(3))), launch)
+                    .launch_isolated(Arc::new(Authority(AtomicUsize::new(4))), launch)
                     .await
                     .is_err()
             );
@@ -605,7 +640,8 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_isolation_drift_and_revoked_authority() {
-        for (checks, drift, attaches) in [(1, false, 0), (2, false, 1), (3, true, 1)] {
+        for (checks, drift, attaches) in [(1, false, 0), (2, false, 1), (3, false, 1), (4, true, 1)]
+        {
             let (engine, launcher, launch) = fixture(Engine {
                 connect_network_after_start: drift,
                 ..Engine::default()
@@ -622,6 +658,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn failed_navigation_releases_the_container_before_exposing_a_lease() {
+        let (engine, launcher, launch) = fixture(Engine {
+            fail_navigation: true,
+            ..Engine::default()
+        });
+        assert!(
+            launcher
+                .launch_isolated(Arc::new(Authority(AtomicUsize::new(4))), launch)
+                .await
+                .is_err()
+        );
+        assert_removed(&engine).await;
+    }
+
+    #[tokio::test]
     async fn cancels_an_attached_start_and_releases_the_container() {
         let (engine, launcher, launch) = fixture(Engine {
             block_probe: true,
@@ -629,7 +680,7 @@ mod tests {
         });
         let start = tokio::spawn(async move {
             launcher
-                .launch_isolated(Arc::new(Authority(AtomicUsize::new(3))), launch)
+                .launch_isolated(Arc::new(Authority(AtomicUsize::new(4))), launch)
                 .await
         });
         timeout(Duration::from_secs(2), engine.probing.notified())

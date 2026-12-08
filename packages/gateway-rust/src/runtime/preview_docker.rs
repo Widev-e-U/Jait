@@ -16,6 +16,7 @@ use crate::{
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::{
+    collections::VecDeque,
     fs,
     num::NonZeroU16,
     os::unix::fs::DirBuilderExt,
@@ -34,6 +35,7 @@ use tokio::{
 const MAX_BUFFER: usize = 256 * 1024;
 const MAX_COMMAND_MS: u64 = 30_000;
 const CDP_TIMEOUT: Duration = Duration::from_millis(2_500);
+const NAVIGATION_TIMEOUT: Duration = Duration::from_secs(30);
 const RFB_START_TIMEOUT: Duration = Duration::from_secs(3);
 const RFB_STOP_TIMEOUT: Duration = Duration::from_secs(2);
 const RFB_STREAM_BUFFER: usize = 32 * 1024;
@@ -369,7 +371,9 @@ struct PreviewCdpIo {
 
 impl PreviewCdpPipe {
     pub async fn probe(&mut self) -> Result<(), HostError> {
-        let response = self.request("Browser.getVersion").await?;
+        let response = self
+            .request(json!({"method": "Browser.getVersion"}))
+            .await?;
         if response["protocolVersion"]
             .as_str()
             .is_some_and(|version| !version.is_empty())
@@ -381,18 +385,69 @@ impl PreviewCdpPipe {
         }
     }
 
-    async fn read_page_metrics(&mut self) -> Result<Option<PreviewPageMetrics>, HostError> {
-        let response = self.request("Target.getTargets").await?;
-        let targets = response["targetInfos"]
-            .as_array()
-            .ok_or_else(|| cdp_error("invalid target list"))?;
-        let mut pages = targets.iter().filter(|target| target["type"] == "page");
-        let Some(page) = pages.next() else {
-            return Ok(None);
+    async fn navigate(&mut self, url: &url::Url) -> Result<(), HostError> {
+        let target = timeout(CDP_TIMEOUT, async {
+            loop {
+                let page = self.single_page().await?;
+                if page.is_object() {
+                    return Ok::<_, HostError>(page);
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .map_err(|_| cdp_error("startup page is unavailable"))??;
+        let target_id = target["targetId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| cdp_error("startup page is unavailable"))?;
+        let attached = self.request(json!({
+            "method": "Target.attachToTarget", "params": {"targetId": target_id, "flatten": true}
+        })).await?;
+        let session = attached["sessionId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| cdp_error("startup page attachment is unavailable"))?;
+        self.request(json!({"method": "Page.enable", "sessionId": session}))
+            .await?;
+        self.request(json!({
+            "method": "Page.setLifecycleEventsEnabled", "sessionId": session,
+            "params": {"enabled": true}
+        }))
+        .await?;
+
+        let mut io = self.take_io()?;
+        self.id += 1;
+        timeout(NAVIGATION_TIMEOUT, io.navigate(self.id, session, url))
+            .await
+            .map_err(|_| cdp_error("startup navigation timed out"))??;
+        self.io = Some(io);
+        self.request(json!({
+            "method": "Target.detachFromTarget", "params": {"sessionId": session}
+        }))
+        .await?;
+        Ok(())
+    }
+
+    async fn single_page(&mut self) -> Result<Value, HostError> {
+        let mut response = self.request(json!({"method": "Target.getTargets"})).await?;
+        let Some(targets) = response
+            .get_mut("targetInfos")
+            .and_then(Value::as_array_mut)
+        else {
+            return Err(cdp_error("invalid target list"));
         };
-        if pages.next().is_some() {
-            return Ok(None);
+        let mut pages = std::mem::take(targets)
+            .into_iter()
+            .filter(|target| target["type"] == "page");
+        match (pages.next(), pages.next()) {
+            (Some(page), None) => Ok(page),
+            _ => Ok(Value::Null),
         }
+    }
+
+    async fn read_page_metrics(&mut self) -> Result<Option<PreviewPageMetrics>, HostError> {
+        let page = self.single_page().await?;
         Ok(page["url"]
             .as_str()
             .zip(page["title"].as_str())
@@ -402,43 +457,95 @@ impl PreviewCdpPipe {
             }))
     }
 
-    async fn request(&mut self, method: &'static str) -> Result<Value, HostError> {
-        // A cancelled or failed request may have written a partial frame or
-        // left a response unread. Close that pipe instead of reusing it.
-        let mut io = self.io.take().ok_or_else(|| cdp_error("pipe is closed"))?;
+    fn take_io(&mut self) -> Result<PreviewCdpIo, HostError> {
+        // A request interrupted after writing may leave an unread response.
+        self.io.take().ok_or_else(|| cdp_error("pipe is closed"))
+    }
+
+    async fn request(&mut self, request: Value) -> Result<Value, HostError> {
+        let mut io = self.take_io()?;
         self.id += 1;
-        let id = self.id;
-        let response = timeout(CDP_TIMEOUT, async {
-            let mut request = json!({"id": id, "method": method}).to_string().into_bytes();
-            request.push(0);
-            io.input
-                .write_all(&request)
-                .await
-                .map_err(|_| cdp_error("pipe write failed"))?;
-            loop {
-                let mut message = io.read_frame().await?;
-                if message.get("id").is_none() && message["method"].is_string() {
-                    continue;
-                }
-                if message["id"].as_u64() == Some(id)
-                    && message.get("error").is_none()
-                    && let Some(result) = message
-                        .as_object_mut()
-                        .and_then(|object| object.remove("result"))
-                {
-                    return Ok(result);
-                }
-                return Err(cdp_error("invalid command response"));
-            }
-        })
-        .await
-        .map_err(|_| cdp_error("request timed out"))??;
+        let response = timeout(CDP_TIMEOUT, io.exchange(self.id, request, |_| {}))
+            .await
+            .map_err(|_| cdp_error("request timed out"))??;
         self.io = Some(io);
         Ok(response)
     }
 }
 
 impl PreviewCdpIo {
+    async fn navigate(&mut self, id: u64, session: &str, url: &url::Url) -> Result<(), HostError> {
+        // The lifecycle event can arrive before the navigate response identifies its loader.
+        let mut loaded = VecDeque::new();
+        let result = self
+            .exchange(
+                id,
+                json!({
+                    "method": "Page.navigate", "sessionId": session, "params": {"url": url.as_str()}
+                }),
+                |event| {
+                    if let Some(load) = dom_ready(&event, session) {
+                        if loaded.len() == 128 {
+                            loaded.pop_front();
+                        }
+                        loaded.push_back((load.0.to_owned(), load.1.to_owned()));
+                    }
+                },
+            )
+            .await?;
+        let Some((frame, loader)) = result["frameId"].as_str().zip(result["loaderId"].as_str())
+        else {
+            return Err(cdp_error("startup navigation did not create a document"));
+        };
+        if result.get("errorText").is_some() || result["isDownload"] == true {
+            return Err(cdp_error("startup navigation failed"));
+        }
+        if loaded
+            .iter()
+            .any(|(f, l)| (f.as_str(), l.as_str()) == (frame, loader))
+        {
+            return Ok(());
+        }
+        loop {
+            let event = self.read_frame().await?;
+            if dom_ready(&event, session) == Some((frame, loader)) {
+                return Ok(());
+            }
+        }
+    }
+
+    async fn exchange(
+        &mut self,
+        id: u64,
+        mut request: Value,
+        mut on_event: impl FnMut(Value) + Send,
+    ) -> Result<Value, HostError> {
+        request["id"] = id.into();
+        let mut wire = request.to_string().into_bytes();
+        wire.push(0);
+        self.input
+            .write_all(&wire)
+            .await
+            .map_err(|_| cdp_error("pipe write failed"))?;
+        loop {
+            let mut message = self.read_frame().await?;
+            if message.get("id").is_none() && message["method"].is_string() {
+                on_event(message);
+                continue;
+            }
+            if message["id"].as_u64() == Some(id)
+                && message["sessionId"] == request["sessionId"]
+                && message.get("error").is_none()
+                && let Some(result) = message
+                    .as_object_mut()
+                    .and_then(|object| object.remove("result"))
+            {
+                return Ok(result);
+            }
+            return Err(cdp_error("invalid command response"));
+        }
+    }
+
     async fn read_frame(&mut self) -> Result<Value, HostError> {
         let mut bytes = Vec::new();
         loop {
@@ -464,6 +571,17 @@ impl PreviewCdpIo {
     }
 }
 
+fn dom_ready<'a>(event: &'a Value, session: &str) -> Option<(&'a str, &'a str)> {
+    let params = &event["params"];
+    if event["sessionId"] != session
+        || event["method"] != "Page.lifecycleEvent"
+        || params["name"] != "DOMContentLoaded"
+    {
+        return None;
+    }
+    params["frameId"].as_str().zip(params["loaderId"].as_str())
+}
+
 fn cdp_error(message: &str) -> HostError {
     HostError::Error(format!("Preview CDP: {message}"))
 }
@@ -475,6 +593,10 @@ fn path_error(error: std::io::Error) -> HostError {
 impl PreviewPipeControl for PreviewCdpPipe {
     fn probe(&mut self) -> BoxFuture<'_, Result<(), HostError>> {
         Box::pin(PreviewCdpPipe::probe(self))
+    }
+
+    fn navigate<'a>(&'a mut self, url: &'a url::Url) -> BoxFuture<'a, Result<(), HostError>> {
+        Box::pin(PreviewCdpPipe::navigate(self, url))
     }
 
     fn page_metrics(&mut self) -> BoxFuture<'_, Result<Option<PreviewPageMetrics>, HostError>> {
