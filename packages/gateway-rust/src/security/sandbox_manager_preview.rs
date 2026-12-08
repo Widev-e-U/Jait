@@ -20,7 +20,7 @@ pub use cdp::{PreviewBrowserProbe, PreviewCdpTarget};
 #[path = "sandbox_manager_preview_isolated.rs"]
 mod isolated;
 #[cfg(unix)]
-pub use isolated::{IsolatedPreviewBrowser, PreviewPipeControl};
+pub use isolated::{IsolatedPreviewBrowser, PreviewPipeControl, PreviewRfbAccess};
 
 const ATTEMPT_LABEL: &str = "dev.jait.preview-attempt";
 const PUBLISHED_PORTS: [u16; 3] = [6080, 5900, 9223];
@@ -52,6 +52,15 @@ pub trait PreviewDockerHost: Send + Sync + 'static {
         Err(error(
             "Preview Docker host does not support attached startup",
         ))
+    }
+
+    #[cfg(unix)]
+    fn open_preview_rfb(
+        &self,
+        _id: &str,
+        _lifetime: watch::Receiver<()>,
+    ) -> BoxFuture<'static, Result<tokio::io::DuplexStream>> {
+        Box::pin(async { Err(error("Preview Docker host does not support private RFB")) })
     }
 
     fn supervise_preview(&self, task: BoxFuture<'static, Result<()>>);

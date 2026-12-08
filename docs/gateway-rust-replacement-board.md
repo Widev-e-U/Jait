@@ -190,8 +190,9 @@ and serves RFB on a private Unix socket. It disables both IPv4 and IPv6 RFB TCP
 listeners and restarts x11vnc on failure. A synthetic Docker run using the
 reference's `stagehand-v4` image exercised HTTP and HMR through the relay, IPv4
 and IPv6 listener scope, RFB reconnect and recovery, and exact-container cleanup
-before and after startup. Authenticated live-view and URL sampling still need to bind
-these transports to the owned Docker lease and current preview generation.
+before and after startup. The browser lease now binds RFB access to the
+verified container and the current preview generation. Mounting authenticated
+live-view and connecting CDP URL sampling to the lease remain open.
 [Isolated browser entrypoint](../packages/gateway-rust/src/security/sandbox_managed_preview.sh) ·
 [Reference browser image](../packages/gateway/src/security/sandbox-manager.ts).
 
@@ -202,9 +203,21 @@ probe checks the matching `Browser.getVersion` reply and closes the connection
 on cancellation, timeout, or invalid framing. A fake engine exercised fragmented
 frames, interleaved events, oversized and truncated replies, and client reaping.
 An isolated Chromium container returned two version replies through this
-adapter. The preview launcher still needs to verify isolated container metadata
-before using the adapter and retain the separate container cleanup lease.
-[Attached Docker adapter and tests](../packages/gateway-rust/src/runtime/preview_docker.rs).
+adapter. The isolated launcher verifies metadata before startup and after CDP
+readiness. The managed lease stops the browser when the preview origin loses
+authority.
+
+Private RFB uses a fixed non-TTY Docker exec command directed at the Unix socket
+inside the verified container. The gateway checks current authority before and
+after opening the stream, bounds connection count and greeting time, and reaps
+the Docker client on disconnect or lease closure. The isolated Chromium fixture
+exchanged the RFB greeting and security types, then observed EOF and exact-ID
+container removal after the owning chat was archived. The fixture used the
+cached `stagehand-v4` image. Preparing `recovery-v3` and mounting the RFB stream
+on the authenticated live-view routes still need verification.
+[Local Docker adapter and tests](../packages/gateway-rust/src/runtime/preview_docker.rs) ·
+[Isolated lease and RFB authority](../packages/gateway-rust/src/security/sandbox_manager_preview_isolated.rs) ·
+[Generation-bound managed lease](../packages/gateway-rust/src/runtime/preview_managed.rs).
 
 The Rust hub can check refresh admission for the preview owner and session. It
 requires a live, authenticated user socket bound to that session, excludes

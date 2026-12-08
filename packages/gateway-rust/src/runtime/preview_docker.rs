@@ -17,8 +17,8 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::{ChildStdin, ChildStdout, Command},
+    io::{self, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream},
+    process::{Child, ChildStdin, ChildStdout, Command},
     sync::{Semaphore, oneshot, watch},
     time::timeout,
 };
@@ -26,6 +26,9 @@ use tokio::{
 const MAX_BUFFER: usize = 256 * 1024;
 const MAX_COMMAND_MS: u64 = 30_000;
 const CDP_TIMEOUT: Duration = Duration::from_millis(2_500);
+const RFB_START_TIMEOUT: Duration = Duration::from_secs(3);
+const RFB_STOP_TIMEOUT: Duration = Duration::from_secs(2);
+const RFB_STREAM_BUFFER: usize = 32 * 1024;
 
 struct DockerWorkdir(PathBuf);
 
@@ -48,6 +51,7 @@ pub struct LocalPreviewDockerHost {
     workdir: Arc<DockerWorkdir>,
     endpoint: String,
     commands: Arc<Semaphore>,
+    rfb_streams: Arc<Semaphore>,
     pending: watch::Sender<usize>,
 }
 
@@ -82,6 +86,7 @@ impl LocalPreviewDockerHost {
             workdir: Arc::new(DockerWorkdir(workdir)),
             endpoint,
             commands: Arc::new(Semaphore::new(4)),
+            rfb_streams: Arc::new(Semaphore::new(16)),
             pending: watch::Sender::new(0),
         })
     }
@@ -95,23 +100,9 @@ impl LocalPreviewDockerHost {
                 "Invalid preview Docker container ID".into(),
             ));
         }
-        let mut child = Command::new(&self.executable)
-            .env_clear()
-            .current_dir(&self.workdir.0)
-            .arg("--config")
-            .arg(&self.workdir.0)
-            .args([
-                "--host",
-                &self.endpoint,
-                "start",
-                "--attach",
-                "--interactive",
-                id,
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
+        let mut child = self
+            .pipe_command()
+            .args(["start", "--attach", "--interactive", id])
             .spawn()
             .map_err(|error| HostError::Error(format!("Preview Docker attached start: {error}")))?;
         let (lease, closed) = oneshot::channel();
@@ -135,6 +126,59 @@ impl LocalPreviewDockerHost {
         })
     }
 
+    fn pipe_command(&self) -> Command {
+        let mut command = Command::new(&self.executable);
+        command
+            .env_clear()
+            .current_dir(&self.workdir.0)
+            .arg("--config")
+            .arg(&self.workdir.0)
+            .args(["--host", &self.endpoint])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        command
+    }
+
+    fn open_rfb(
+        &self,
+        id: &str,
+        lifetime: watch::Receiver<()>,
+    ) -> Result<oneshot::Receiver<Result<DuplexStream, HostError>>, HostError> {
+        if !is_full_container_id(id) || lifetime.has_changed().is_err() {
+            return Err(rfb_error("invalid or closed lease"));
+        }
+        let permit = self
+            .rfb_streams
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| rfb_error("connection capacity reached"))?;
+        let child = self
+            .pipe_command()
+            .args([
+                "exec",
+                "--interactive",
+                "--user",
+                "65534:65534",
+                id,
+                "/usr/bin/socat",
+                "-t",
+                "1",
+                "STDIO",
+                "UNIX-CONNECT:/tmp/jait-preview-control/rfb.sock",
+            ])
+            .spawn()
+            .map_err(|error| rfb_error(format!("Docker exec: {error}")))?;
+        let (ready, receive) = oneshot::channel();
+        let workdir = self.workdir.clone();
+        self.supervise_preview(Box::pin(async move {
+            let (_permit, _workdir) = (permit, workdir);
+            relay_rfb(child, lifetime, ready).await
+        }));
+        Ok(receive)
+    }
+
     /// After closing launch admission, quiescing callers and releasing their
     /// leases, wait for retained launches and any teardown they submit.
     pub async fn drain(&self) {
@@ -144,6 +188,54 @@ impl LocalPreviewDockerHost {
             .wait_for(|pending| *pending == 0)
             .await;
     }
+}
+
+async fn relay_rfb(
+    mut child: Child,
+    mut lifetime: watch::Receiver<()>,
+    mut ready: oneshot::Sender<Result<DuplexStream, HostError>>,
+) -> Result<(), HostError> {
+    let mut input = child.stdin.take().expect("piped preview Docker stdin");
+    let mut output = child.stdout.take().expect("piped preview Docker stdout");
+    let mut greeting = [0; 12];
+    let result = tokio::select! {
+        biased;
+        _ = lifetime.changed() => Err(rfb_error("lease closed")),
+        _ = ready.closed() => Err(rfb_error("connection cancelled")),
+        result = timeout(RFB_START_TIMEOUT, output.read_exact(&mut greeting)) => match result {
+            Ok(Ok(_)) if matches!(&greeting, b"RFB 003.003\n" | b"RFB 003.007\n" | b"RFB 003.008\n") => Ok(()),
+            Ok(_) => Err(rfb_error("invalid or missing protocol greeting")),
+            Err(_) => Err(rfb_error("connection timed out")),
+        },
+    };
+    if let Err(error) = result {
+        let _ = ready.send(Err(error));
+    } else {
+        let (client, mut bridge) = io::duplex(RFB_STREAM_BUFFER);
+        // The greeting fits in the fresh buffer. Replay it for the client.
+        bridge.write_all(&greeting).await.expect("open RFB buffer");
+        if ready.send(Ok(client)).is_ok() {
+            let (mut client_input, mut client_output) = io::split(bridge);
+            tokio::select! {
+                biased;
+                _ = lifetime.changed() => {},
+                _ = io::copy(&mut client_input, &mut input) => {},
+                _ = io::copy(&mut output, &mut client_output) => {},
+            }
+        }
+    }
+    // Give socat time to handle stdin EOF before reaping the Docker client.
+    drop(input);
+    drop(output);
+    match timeout(RFB_STOP_TIMEOUT, child.wait()).await {
+        Ok(result) => result.map(|_| ()),
+        Err(_) => child.kill().await,
+    }
+    .map_err(|error| rfb_error(format!("Docker client cleanup: {error}")))
+}
+
+fn rfb_error(message: impl std::fmt::Display) -> HostError {
+    HostError::Error(format!("Preview RFB: {message}"))
 }
 
 /// A single serialized connection to Chromium's private debugging pipe.
@@ -242,6 +334,15 @@ impl PreviewDockerHost for LocalPreviewDockerHost {
         Ok(Box::new(self.start_attached(id)?))
     }
 
+    fn open_preview_rfb(
+        &self,
+        id: &str,
+        lifetime: watch::Receiver<()>,
+    ) -> BoxFuture<'static, Result<DuplexStream, HostError>> {
+        let result = self.open_rfb(id, lifetime);
+        Box::pin(async move { result?.await.map_err(|_| rfb_error("supervisor closed"))? })
+    }
+
     fn run_docker(
         &self,
         args: Vec<String>,
@@ -319,60 +420,17 @@ mod tests {
                 .join(".jait/artifacts/disposable")
                 .join(format!("preview-docker-test-{}", uuid::Uuid::new_v4()));
             fs::create_dir_all(&root).unwrap();
-            let executable = root.join("fake docker");
-            fs::write(
-                &executable,
-                r#"#!/bin/bash
-set -eu
-[ "$1" = '--config' ]
-[ "$2" = "$(pwd -P)" ]
-[ ! -e config.json ]
-[ "$3" = '--host' ]
-[ "$4" = 'unix:///run/jait preview/docker.sock' ]
-[ -z "${DOCKER_HOST+x}${DOCKER_CONTEXT+x}${DOCKER_CONFIG+x}${HOME+x}${HTTPS_PROXY+x}" ]
-if [[ "$5" == start && "$#" == 8 ]]; then
-    [[ "$6" == --attach && "$7" == --interactive ]]
-    printf '%s' "$$" > child.pid
-    /usr/bin/head -c 262145 /dev/zero >&2
-    IFS= read -r -d '' request
-    [[ "$request" == '{"id":1,"method":"Browser.getVersion"}' ]]
-    case "$8" in
-        a*)
-            printf '%s\0%s' '{"method":"Target.targetCreated","params":{}}' '{"id":1,"res'
-            /bin/sleep 0.02
-            printf '%s\0' 'ult":{"protocolVersion":"1.3"}}'
-            IFS= read -r -d '' request
-            [[ "$request" == '{"id":2,"method":"Browser.getVersion"}' ]]
-            printf '%s\0' '{"id":2,"result":{"protocolVersion":"1.3"}}'
-            # Keep the fake attached client open until the lease closes stdin.
-            if IFS= read -r -d '' request; then exit 69; fi
-            ;;
-        b*) /usr/bin/head -c 262145 /dev/zero | /usr/bin/tr '\000' 'x' ;;
-        c*) printf '%s\0' '{"id":2,"result":{"protocolVersion":"1.3"}}' ;;
-        d*) printf '%s' '{"id":1' ;;
-        e*) exec /bin/sleep 30 ;;
-        *) exit 70 ;;
-    esac
-    exit 0
-fi
-if read -r line; then exit 67; fi
-case "$5" in
-    inspect) printf '%s' "$6" ;;
-    create) /usr/bin/head -c 262145 /dev/zero ;;
-    start) exec /bin/sleep 30 ;;
-    rm) printf 'No such container\n' >&2; exit 1 ;;
-    *) exit 68 ;;
-esac
-"#,
-            )
-            .unwrap();
-            fs::set_permissions(executable, fs::Permissions::from_mode(0o700)).unwrap();
             Self(root)
         }
 
         fn host(&self) -> LocalPreviewDockerHost {
-            LocalPreviewDockerHost::new(&self.0.join("fake docker"), &self.0, Path::new(SOCKET))
-                .unwrap()
+            LocalPreviewDockerHost::new(
+                &Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/fake-preview-docker.sh"),
+                &self.0,
+                Path::new(SOCKET),
+            )
+            .unwrap()
         }
     }
 
@@ -508,6 +566,73 @@ esac
         assert_eq!(pipe.probe().await, Err(cdp_error("request timed out")));
         assert_eq!(pipe.probe().await, Err(cdp_error("pipe is closed")));
         timeout(Duration::from_secs(2), host.drain()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn rfb_relays_binary_data_and_closes_at_lease_end() {
+        let fixture = Fixture::new();
+        let host = fixture.host();
+        let (lease, lifetime) = watch::channel(());
+        let mut client = host
+            .open_preview_rfb(CONTAINER_ID, lifetime.clone())
+            .await
+            .unwrap();
+        let mut greeting = [0; 12];
+        client.read_exact(&mut greeting).await.unwrap();
+        assert_eq!(&greeting, b"RFB 003.008\n");
+        client.write_all(&greeting).await.unwrap();
+        let mut security = [0; 2];
+        client.read_exact(&mut security).await.unwrap();
+        assert_eq!(security, [1, 1]);
+        drop(lease);
+        assert_eq!(
+            timeout(Duration::from_secs(2), client.read(&mut greeting))
+                .await
+                .unwrap()
+                .unwrap(),
+            0
+        );
+        timeout(Duration::from_secs(3), host.drain()).await.unwrap();
+        assert_eq!(
+            host.open_preview_rfb(CONTAINER_ID, lifetime)
+                .await
+                .unwrap_err(),
+            rfb_error("invalid or closed lease")
+        );
+    }
+
+    #[tokio::test]
+    async fn rfb_rejects_bad_ids_and_greetings_and_bounds_pending_clients() {
+        let fixture = Fixture::new();
+        let mut host = fixture.host();
+        host.rfb_streams = Arc::new(Semaphore::new(1));
+        let (_lease, lifetime) = watch::channel(());
+        assert_eq!(
+            host.open_preview_rfb("preview-name", lifetime.clone())
+                .await
+                .unwrap_err(),
+            rfb_error("invalid or closed lease")
+        );
+        assert_eq!(
+            host.open_preview_rfb(&"b".repeat(64), lifetime.clone())
+                .await
+                .unwrap_err(),
+            rfb_error("invalid or missing protocol greeting")
+        );
+        timeout(Duration::from_secs(3), host.drain()).await.unwrap();
+
+        let pending = host.open_preview_rfb(&"c".repeat(64), lifetime.clone());
+        assert_eq!(
+            host.open_preview_rfb(CONTAINER_ID, lifetime.clone())
+                .await
+                .unwrap_err(),
+            rfb_error("connection capacity reached")
+        );
+        drop(pending);
+        timeout(Duration::from_secs(3), host.drain()).await.unwrap();
+        let client = host.open_preview_rfb(CONTAINER_ID, lifetime).await.unwrap();
+        drop(client);
+        timeout(Duration::from_secs(3), host.drain()).await.unwrap();
     }
 
     #[tokio::test]

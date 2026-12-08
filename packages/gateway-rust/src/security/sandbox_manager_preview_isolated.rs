@@ -1,5 +1,5 @@
-//! The managed browser uses the relay mount for origin traffic and an attached
-//! non-TTY pipe for CDP. The engine is local and owned by the gateway.
+//! The isolated browser uses a relay for origin traffic, an attached pipe for
+//! CDP, and a private Unix socket for RFB. The engine is gateway-owned and local.
 use super::{
     ContainerInspect, PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewContainer, Result,
     SandboxKind, authorize_start, create_args, error,
@@ -8,7 +8,10 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::HashMap, fs, os::unix::fs::FileTypeExt, path::Path, sync::Arc};
-use tokio::sync::oneshot;
+use tokio::{
+    io::DuplexStream,
+    sync::{oneshot, watch},
+};
 use url::{Host, Url};
 
 const UID: &str = "65534:65534";
@@ -23,16 +26,53 @@ pub trait PreviewPipeControl: Send {
 }
 
 pub struct IsolatedPreviewBrowser {
+    rfb_lifetime: watch::Sender<()>,
+    rfb_access: PreviewRfbAccess,
     // Drop the attached client before submitting container removal.
     control: Box<dyn PreviewPipeControl>,
     container: PreviewContainer,
 }
 
 impl IsolatedPreviewBrowser {
+    pub fn rfb_access(&self) -> PreviewRfbAccess {
+        self.rfb_access.clone()
+    }
+
     pub async fn stop(self) -> Result<()> {
+        drop(self.rfb_lifetime);
         drop(self.control);
         self.container.stop().await
     }
+}
+
+/// Capabilities cloned from a verified lease expire with the owning browser.
+#[derive(Clone)]
+pub struct PreviewRfbAccess {
+    host: Arc<dyn super::PreviewDockerHost>,
+    id: String,
+    authority: Arc<dyn PreviewBrowserAuthority>,
+    lifetime: watch::Receiver<()>,
+}
+
+impl PreviewRfbAccess {
+    pub async fn open(&self) -> Result<DuplexStream> {
+        require_rfb_lease(&self.lifetime)?;
+        self.authority.authorize_start().await?;
+        let stream = self
+            .host
+            .open_preview_rfb(&self.id, self.lifetime.clone())
+            .await?;
+        self.authority.authorize_start().await?;
+        require_rfb_lease(&self.lifetime)?;
+        Ok(stream)
+    }
+}
+
+fn require_rfb_lease(lifetime: &watch::Receiver<()>) -> Result<()> {
+    lifetime
+        .has_changed()
+        .map_err(|_| error("Preview browser lease has closed"))?;
+    Ok(())
 }
 
 impl PreviewBrowserLauncher {
@@ -186,7 +226,19 @@ async fn start(
     }
     verify_isolation(&docker, &launch, id, &name, &attempt, true).await?;
     authorize_start(authority.as_ref(), send).await?;
-    Ok(IsolatedPreviewBrowser { control, container })
+    let (rfb_lifetime, lifetime) = watch::channel(());
+    let rfb_access = PreviewRfbAccess {
+        host: docker.host.clone(),
+        id: id.to_owned(),
+        authority,
+        lifetime,
+    };
+    Ok(IsolatedPreviewBrowser {
+        rfb_lifetime,
+        rfb_access,
+        control,
+        container,
+    })
 }
 
 async fn verify_isolation(

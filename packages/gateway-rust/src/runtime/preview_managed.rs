@@ -4,7 +4,9 @@ use super::{
 };
 use crate::{
     db::worker::DatabaseWorker,
-    security::sandbox_manager::{PreviewBrowserAuthority, PreviewBrowserLauncher},
+    security::sandbox_manager::{
+        PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewRfbAccess,
+    },
     services::preview_host::ReadyPreviewOrigin,
     tools::core_io::HostError,
 };
@@ -37,6 +39,7 @@ fn require_current(origin: &ReadyPreviewOrigin) -> Result<()> {
 }
 
 pub struct ManagedPreviewLease {
+    rfb_access: PreviewRfbAccess,
     close: oneshot::Sender<()>,
     supervisor: JoinHandle<Result<()>>,
 }
@@ -65,6 +68,7 @@ impl ManagedPreviewLease {
         let browser = launcher
             .start_isolated(authority.clone(), relay.socket_path(), url)
             .await?;
+        let rfb_access = browser.rfb_access();
         let (close, closed) = oneshot::channel();
         let supervisor = tokio::spawn(async move {
             tokio::select! {
@@ -73,7 +77,15 @@ impl ManagedPreviewLease {
             }
             browser.stop().await
         });
-        Ok(Self { close, supervisor })
+        Ok(Self {
+            rfb_access,
+            close,
+            supervisor,
+        })
+    }
+
+    pub fn rfb_access(&self) -> PreviewRfbAccess {
+        self.rfb_access.clone()
     }
 
     pub async fn stop(self) -> Result<()> {
