@@ -50,6 +50,15 @@ describe("codex reset credit route", () => {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ outcome: "reset" });
       expect(consumeCodexResetCredit).toHaveBeenCalledWith("codex-1", "user-1", { idempotencyKey: "abc", creditId: null });
+      const idempotencyKey = "🚀".repeat(63);
+      const creditId = "🧪".repeat(128);
+      const wrappedKey = `\uFEFF${idempotencyKey} `;
+      expect((await post({ idempotencyKey: `${wrappedKey}x`, creditId })).statusCode).toBe(400);
+      expect((await post({ idempotencyKey: wrappedKey, creditId: `${creditId}x` })).statusCode).toBe(400);
+      expect((await post({ idempotencyKey: "\uFEFF ", creditId })).statusCode).toBe(400);
+      expect((await post({ idempotencyKey: wrappedKey, creditId })).statusCode).toBe(200);
+      expect(consumeCodexResetCredit).toHaveBeenCalledTimes(2);
+      expect(consumeCodexResetCredit).toHaveBeenLastCalledWith("codex-1", "user-1", { idempotencyKey, creditId });
     } finally { await app.close(); }
   });
 

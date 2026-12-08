@@ -1079,21 +1079,19 @@ async fn codex_reset_credit(
         Err(response) => return *response,
     };
     let idempotency_key = match payload.get("idempotencyKey").and_then(Value::as_str) {
-        Some(raw) if !raw.trim().is_empty() && raw.len() <= 128 => raw.trim().to_owned(),
+        Some(raw) if raw.encode_utf16().count() <= 128 => crate::text::js_trim(raw),
         _ => return fail(400, "An idempotency key is required."),
     };
+    if idempotency_key.is_empty() {
+        return fail(400, "An idempotency key is required.");
+    }
     let credit_id = match payload.get("creditId") {
         None | Some(Value::Null) => None,
-        Some(Value::String(value)) if value.len() <= 256 => Some(value.clone()),
+        Some(Value::String(value)) if value.encode_utf16().count() <= 256 => Some(value.as_str()),
         _ => return fail(400, "Invalid reset credit."),
     };
     match directory
-        .consume_codex_reset_credit(
-            &account_id,
-            &user.id,
-            &idempotency_key,
-            credit_id.as_deref(),
-        )
+        .consume_codex_reset_credit(&account_id, &user.id, idempotency_key, credit_id)
         .await
     {
         Ok(outcome) => ok_json(json!({ "outcome": outcome })),

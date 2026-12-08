@@ -200,7 +200,13 @@ while IFS= read -r line; do
       printf '{"id":1,"result":{"serverInfo":{"name":"stub"}}}\n'
       ;;
     *'"method":"account/rateLimitResetCredit/consume"'*)
-      printf '{"id":2,"result":{"outcome":"reset"}}\n'
+      printf '%s\n' "$line" > "${CODEX_HOME}/reset-credit-input"
+      case "$line" in
+        *'"creditId":"upstream-fail"'*)
+          printf '{"id":2,"error":{"code":-32000,"message":"Codex temporarily unavailable"}}\n'
+          ;;
+        *) printf '{"id":2,"result":{"outcome":"reset"}}\n' ;;
+      esac
       exit 0
       ;;
   esac
@@ -377,16 +383,44 @@ done
         .unwrap();
     assert_eq!(wrong_type_reset.status(), 404);
 
-    let reset_ok = client
-        .post(format!(
-            "{}/api/provider-usage/codex/{codex_id}/reset-credit",
-            gateway.base
-        ))
-        .bearer_auth(&owner)
-        .json(&json!({ "idempotencyKey": "k-1", "creditId": "credit-42" }))
-        .send()
-        .await
-        .unwrap();
+    let reset_url = format!(
+        "{}/api/provider-usage/codex/{codex_id}/reset-credit",
+        gateway.base
+    );
+    let reset = |idempotency_key: &str, credit_id: &str| {
+        client
+            .post(&reset_url)
+            .bearer_auth(&owner)
+            .json(&json!({ "idempotencyKey": idempotency_key, "creditId": credit_id }))
+    };
+    let idempotency_key = "🚀".repeat(63);
+    let credit_id = "🧪".repeat(128);
+    let wrapped_key = format!("\u{feff}{idempotency_key} ");
+    assert_eq!(
+        reset(&format!("{wrapped_key}x"), &credit_id)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    assert_eq!(
+        reset(&wrapped_key, &format!("{credit_id}x"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    assert_eq!(
+        reset("\u{feff} ", &credit_id)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    let reset_ok = reset(&wrapped_key, &credit_id).send().await.unwrap();
     assert_eq!(reset_ok.status(), 200);
     assert_eq!(
         reset_ok.json::<Value>().await.unwrap(),
@@ -398,6 +432,20 @@ done
         .join(&codex_id)
         .join("reset-credit-marker");
     assert!(marker.is_file(), "expected isolated CODEX_HOME marker");
+    let native_request: Value = serde_json::from_slice(
+        &std::fs::read(marker.with_file_name("reset-credit-input")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        native_request["params"],
+        json!({"idempotencyKey": idempotency_key, "creditId": credit_id})
+    );
+    let upstream_error = reset("retry", "upstream-fail").send().await.unwrap();
+    assert_eq!(upstream_error.status(), 502);
+    assert_eq!(
+        upstream_error.json::<Value>().await.unwrap(),
+        json!({"error": "Codex temporarily unavailable"})
+    );
 
     // 5. Delete accounts: enforces ownership, quiesces, cleans up home, and removes rows
     let unowned_delete = client
