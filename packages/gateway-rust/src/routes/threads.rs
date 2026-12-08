@@ -20,7 +20,7 @@
 //! handler on PR-state changes; that path is reproduced here.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::extract::{Path, Request, State};
@@ -37,6 +37,7 @@ use crate::routes::auth::{self, AuthState};
 use crate::security::consent_manager::ConsentManager;
 use crate::services::thread_activity::ThreadText;
 use crate::services::thread_recovery::get_recovery;
+use crate::ws::{FilesystemRequestError, WsHub};
 
 type Res<T> = Result<T, Box<Response>>;
 
@@ -94,6 +95,7 @@ pub struct ThreadRoutes {
     events: Option<ThreadEventSink>,
     lifecycle: Option<ThreadLifecycleSink>,
     cancel_turn: Option<TurnCancel>,
+    ws_hub: Option<Arc<Mutex<Option<Arc<WsHub>>>>>,
     pr_runner: Option<ThreadPrRunner>,
 }
 
@@ -107,6 +109,7 @@ impl ThreadRoutes {
             events: None,
             lifecycle: None,
             cancel_turn: None,
+            ws_hub: None,
             pr_runner: None,
         }
     }
@@ -120,6 +123,7 @@ impl ThreadRoutes {
             events: None,
             lifecycle: None,
             cancel_turn: None,
+            ws_hub: None,
             pr_runner: None,
         }
     }
@@ -142,7 +146,7 @@ impl ThreadRoutes {
         self
     }
 
-    /// Broadcasts `thread.status` when a thread is stopped, so every socket sees the interruption.
+    /// Supplies a status observer when an owner-scoped lifecycle sink is absent.
     pub fn with_thread_events(mut self, events: ThreadEventSink) -> Self {
         self.events = Some(events);
         self
@@ -157,6 +161,11 @@ impl ThreadRoutes {
     /// Cancels the owner's active native turn when its thread is stopped.
     pub fn with_turn_cancel(mut self, cancel: TurnCancel) -> Self {
         self.cancel_turn = Some(cancel);
+        self
+    }
+
+    pub(crate) fn with_ws_hub(mut self, hub: Arc<Mutex<Option<Arc<WsHub>>>>) -> Self {
+        self.ws_hub = Some(hub);
         self
     }
 
@@ -1391,27 +1400,80 @@ async fn stop_thread(
         Ok(thread) => thread,
         Err(response) => return response,
     };
-    if thread["providerSessionId"].is_string() {
-        return json_response(
-            409,
-            json!({"error":"STOP_FAILED","details":"Provider session control is unavailable in this gateway"}),
-        );
-    }
     let owner = thread["userId"].as_str().unwrap_or_default().to_owned();
     let chat_session = thread["sessionId"].as_str().map(str::to_owned);
-    // The interrupted state is written before the native turn is cancelled, so the turn's own
-    // outcome cannot be recorded in between. Every socket then hears the same status.
+    let provider_session = thread["providerSessionId"]
+        .as_str()
+        .filter(|id| !id.is_empty());
+    if let Some(session) = provider_session {
+        let node = thread["executionNodeId"]
+            .as_str()
+            .filter(|node| *node != "gateway" && !node.is_empty());
+        let hub = state
+            .ws_hub
+            .as_ref()
+            .and_then(|slot| slot.lock().ok()?.clone());
+        let (Some(hub), Some(node)) = (hub, node) else {
+            return json_response(
+                409,
+                json!({"error":"STOP_FAILED","details":"Provider session control is unavailable in this gateway"}),
+            );
+        };
+        let result = hub
+            .request_provider_op(&owner, node, "stop-session", json!({"sessionId": session}))
+            .await;
+        let failure = match result {
+            Ok(value) if value["stopped"] == false => Some(format!(
+                "Remote session {session} is no longer tracked on device {node}"
+            )),
+            Ok(_) => None,
+            Err(FilesystemRequestError::Permission) => {
+                Some(format!("permission_denied: node {node} not granted agent"))
+            }
+            Err(FilesystemRequestError::Busy) => {
+                Some("Remote provider operation queue is full".to_owned())
+            }
+            Err(FilesystemRequestError::Unavailable) => Some(format!("Unknown node: {node}")),
+            Err(error) => Some(error.message(node)),
+        };
+        if let Some(details) = failure {
+            return json_response(502, json!({"error":"STOP_FAILED","details":details}));
+        }
+    }
+    // Fence the commit against a replacement provider session while the node was answering.
+    // The local turn observes interrupted status before its cancellation is signalled.
     let lookup = id.clone();
+    let owner_lookup = owner.clone();
     let payload = match run(&state, move |conn| {
-        crate::services::thread_recovery::mark_interrupted(conn, &lookup, &now_iso())?;
-        thread_status_event(conn, &lookup, "interrupted", None)
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        let Some(current) = select_owned_thread(&tx, &lookup, &owner_lookup)? else {
+            return Ok(None);
+        };
+        if ["sessionId", "providerSessionId", "executionNodeId"]
+            .iter()
+            .any(|&field| current[field] != thread[field])
+        {
+            return Ok(None);
+        }
+        crate::services::thread_recovery::mark_interrupted(&tx, &lookup, &now_iso())?;
+        let payload = thread_status_event(&tx, &lookup, "interrupted", None)?;
+        tx.commit()?;
+        Ok(Some(payload))
     })
     .await
     {
-        Ok(payload) => payload,
+        Ok(Some(payload)) => payload,
+        Ok(None) => {
+            return json_response(
+                409,
+                json!({"error":"STOP_FAILED","details":"Thread session changed while stopping"}),
+            );
+        }
         Err(response) => return *response,
     };
-    if let Some(events) = &state.events {
+    if let Some(lifecycle) = &state.lifecycle {
+        lifecycle(&owner, "thread.status", payload);
+    } else if let Some(events) = &state.events {
         events("thread.status", payload);
     }
     if let (Some(cancel), Some(session)) = (&state.cancel_turn, chat_session)

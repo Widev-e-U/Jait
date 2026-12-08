@@ -5082,7 +5082,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 165
+        "line": 174
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5106,7 +5106,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 166
+        "line": 175
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5131,7 +5131,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 166
+        "line": 175
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8526,7 +8526,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 170
+        "line": 179
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8558,7 +8558,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 170
+        "line": 179
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8590,7 +8590,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 171
+        "line": 180
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8614,7 +8614,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 171
+        "line": 180
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8638,7 +8638,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 171
+        "line": 180
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8662,7 +8662,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 179
+        "line": 188
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8707,7 +8707,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 177
+        "line": 186
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8730,7 +8730,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 176
+        "line": 185
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8774,7 +8774,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 178
+        "line": 187
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8866,12 +8866,13 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/threads.rs",
-        "line": 175
+        "line": 184
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_thread_routes.rs",
-        "packages/gateway-rust/tests/binary_thread_turns.rs"
+        "packages/gateway-rust/tests/binary_thread_turns.rs",
+        "packages/gateway-rust/tests/binary_ws_remote_ops.rs"
       ],
       "inProcessTests": [
         "packages/gateway-rust/tests/application_mounts.rs"

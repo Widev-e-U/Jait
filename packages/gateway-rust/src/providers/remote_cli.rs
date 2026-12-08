@@ -18,6 +18,7 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+pub(crate) const STOP_SESSION_TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) const SEND_TURN_TIMEOUT: Duration = Duration::from_secs(1830);
 
 pub type OperationFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
@@ -437,7 +438,7 @@ impl RemoteCliProvider {
                 &self.node_id,
                 "stop-session",
                 json!({"sessionId":id}),
-                Duration::from_secs(15),
+                STOP_SESSION_TIMEOUT,
             )
             .await?;
         if result.get("stopped") == Some(&Value::Bool(false)) {

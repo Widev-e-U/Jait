@@ -2577,6 +2577,18 @@ composed-binary plan test checks the owner receives the event and another user
 does not. Plan task generation still requires a production generator binding;
 this event wiring does not establish generation or overall plan parity.
 
+## Thread stop event audience during migration
+
+The TypeScript stop route broadcasts `thread.status` with the full thread row and
+an empty session ID, which lets authenticated clients receive it across accounts.
+The composed Rust stop route delivers that payload to the thread owner. The
+[web listener](../apps/web/src/hooks/useAutomation.ts) inserts a received row
+into the local thread list, and the thread GET route already requires ownership.
+The [paired-node regression](../packages/gateway-rust/tests/binary_ws_remote_ops.rs)
+checks delivery to the owner and isolation from a second account. It also checks
+that a stop acknowledgement for an old provider session cannot clear a replacement
+binding. This covers stops for persisted remote sessions with an execution node.
+
 ## Paired-node credential limitation
 
 The Rust composition mounts the node credential issuance and revocation HTTP

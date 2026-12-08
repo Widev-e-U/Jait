@@ -627,6 +627,72 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         assert_eq!(body["result"]["turnId"], "remote-turn-1");
     }
 
+    let thread_id = "remote-thread-with-provider-session";
+    let stop_url = format!("{}/api/threads/{thread_id}/stop", gw.base);
+    let foreign_stop = http
+        .post(&stop_url)
+        .bearer_auth(&foreign_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(foreign_stop.status().as_u16(), 404);
+
+    let binding = || {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        conn.query_row(
+            "SELECT status, provider_session_id FROM agent_threads WHERE id = ?1",
+            [thread_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        )
+        .unwrap()
+    };
+    for (session, stopped, replacement, expected) in [
+        ("remote-provider-session", false, None, 502),
+        (
+            "remote-provider-session",
+            true,
+            Some("replacement-session"),
+            409,
+        ),
+        ("replacement-session", true, None, 200),
+    ] {
+        let stop = tokio::spawn(http.post(&stop_url).bearer_auth(&owner_token).send());
+        let frame = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+        let payload = &frame["payload"];
+        assert_eq!(payload["op"], "stop-session");
+        assert_eq!(payload["sessionId"], session);
+        assert_eq!(binding(), ("idle".into(), Some(session.into())));
+        if let Some(replacement) = replacement {
+            let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+            conn.execute(
+                "UPDATE agent_threads SET provider_session_id = ?1 WHERE id = ?2",
+                rusqlite::params![replacement, thread_id],
+            )
+            .unwrap();
+        }
+        ws_send(
+            &mut paired_ws,
+            json!({
+                "type": "provider.op-response",
+                "payload": {"requestId": payload["requestId"], "result": {"stopped": stopped}},
+            }),
+        )
+        .await;
+        let response = stop.await.unwrap().unwrap();
+        assert_eq!(response.status().as_u16(), expected);
+        if expected == 200 {
+            assert_eq!(binding(), ("interrupted".into(), None));
+            let event = ws_wait_type(&mut owner_ws, "thread.status").await;
+            assert_eq!(event["payload"]["threadId"], thread_id);
+            assert_eq!(event["payload"]["status"], "interrupted");
+        } else {
+            assert_eq!(
+                binding(),
+                ("idle".into(), Some(replacement.unwrap_or(session).into()))
+            );
+        }
+    }
+
     // Drain any unrelated initial node events on foreign_ws and verify none of owner's private relay frames leaked.
     while let Ok(Some(Ok(Message::Text(text)))) =
         tokio::time::timeout(Duration::from_millis(200), foreign_ws.next()).await
@@ -641,6 +707,7 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
                     | "tool.output"
                     | "tool.result"
                     | "session.event"
+                    | "thread.status"
             ),
             "private remote node frame leaked to foreign client: {frame}"
         );

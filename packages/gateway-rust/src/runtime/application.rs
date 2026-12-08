@@ -1462,7 +1462,6 @@ impl Application {
                         registry.is_visible_to(provider, user)
                     })
                 })
-                .with_thread_events(thread_events.clone())
                 .with_consent(consent.clone())
                 .with_persona_node_provider_check({
                     let nodes = nodes.clone();
@@ -1481,6 +1480,7 @@ impl Application {
                 })
                 .with_thread_lifecycle(owner_events)
                 .with_turn_cancel(turn_cancel.clone())
+                .with_ws_hub(ws_hub.clone())
                 .with_pr_runner({
                     let git_routes = git_routes.clone();
                     Arc::new(move |owner, cwd, commit_message, base_branch, expected_branch| {
