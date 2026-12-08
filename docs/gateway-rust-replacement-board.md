@@ -65,8 +65,8 @@ the owned local session and secret-safe state before and after the request. The
 route returns `{screenshot: null, suppressed: true}` in secret-safe mode, which
 the panel handles. An HTTP-only snapshot returns `null`. The configured legacy
 CDP endpoint grants no screenshot authority. Responses retain the route's 2 MiB
-JSON cap, and the capture-specific CDP reply cap is 4 MiB. Managed DOM inspection
-and agent-owned browser capture remain open.
+JSON cap, and the capture-specific CDP reply cap is 4 MiB. Agent-owned browser
+capture remains open.
 [TypeScript screenshot service](../packages/gateway/src/services/preview.ts#L649) ·
 [Preview panel screenshot consumer](../apps/web/src/components/chat/dev-preview-panel.tsx#L387) ·
 [Native Chromium pipe](../packages/gateway-rust/src/runtime/preview_docker.rs).
@@ -79,6 +79,33 @@ larger than the ordinary CDP frame limit, owner denial and secret-safe mode both
 before capture and when enabled during capture. A separate real Chromium pipe
 probe rendered a synthetic, loopback-only page to PNG and verified that the
 main frame and document loader stayed stable (`01a255eb-98e1-7fd8-8f8b-e7e9f0cdf115`).
+
+## Managed preview inspection
+
+The owned managed Chromium preview now supplies the reference inspection fields,
+including the DOM snapshot, optional selector diagnosis, and base64 screenshot.
+It uses a fixed script in an isolated world on the main frame and passes the
+selector as an argument. The confined browser lease checks the admitted origin,
+frame and document loader. The gateway rechecks the owner, current generation,
+and secret-safe state before returning capture data. The bounded collector
+uses main-frame CSS selectors and omits form control values. Managed browser
+console and network events still lack live transport. The HTTP-only preview
+retains its legacy snapshot response, exercised by the Batch 3 binary test.
+[TypeScript inspection service](../packages/gateway/src/services/preview.ts#L673) ·
+[Web client secret-safe state](../apps/web/src/components/chat/dev-preview-panel.tsx#L408) ·
+[Composed managed preview test](../packages/gateway-rust/tests/binary_session_routes.rs) ·
+[Batch 3 fallback test](../packages/gateway-rust/tests/binary_coverage_100_batch3.rs).
+
+The eight inspection files committed in `a5ab0c18` match the frozen source used
+for seven passing composed tests and scoped strict Clippy
+(`01a255f9-6f00-781f-9cb8-98e9c983738c`). The test fixture independently verifies
+the sampled metrics URL and the URL reported by the committed frame, selector
+results, owner denial, and suppression when secret-safe mode activates during
+inspection. A real Chromium probe verified fragment URL handling, focus,
+dialogs, selector diagnosis, and omission of password values
+(`01a255f5-01e4-7694-9a80-a7f90d874923`). The 24 focused reference tests passed
+(`01a255f5-9ce1-7195-9e61-7a6c4cace501`), and the committed inventory is current
+(`01a255fd-2467-7002-bc0c-4ce7479e726e`).
 
 ## Preview browser URL refresh
 
