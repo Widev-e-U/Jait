@@ -777,13 +777,11 @@ mod unix_impl {
             &self,
             owner_id: &str,
             session_id: &str,
-            record: BrowserSessionRecord,
+            mut record: BrowserSessionRecord,
             expected_revision: Option<u64>,
         ) -> Result<Value, PreviewFailure> {
             let owner_handle = self.owner(owner_id).await?;
             let mut guard = owner_handle.lock().await;
-            let next_intervention = record.intervention.clone();
-            let browser_json = record.browser_json();
             let previous_intervention = {
                 let mut map = self.browsers.lock().unwrap_or_else(|e| e.into_inner());
                 let current = map.get(session_id);
@@ -797,14 +795,33 @@ mod unix_impl {
                 {
                     return Ok(Value::Null);
                 }
+                guard.sync_session(session_id);
+                if expected_revision.is_none() {
+                    // Another Reopen may have completed while this request fetched the page.
+                    let session = guard.session_json(session_id, current);
+                    if session["status"] == "ready" {
+                        return Ok(session);
+                    }
+                    if let Some(browser) = current {
+                        record.revision = browser.revision + 1;
+                        record.created_at.clone_from(&browser.created_at);
+                        if let Some(old_port) = browser.live_view_port
+                            && Some(old_port) != record.live_view_port
+                        {
+                            self.live_view_ports.unregister(owner_id, old_port);
+                        }
+                    }
+                    if let Some(port) = record.live_view_port {
+                        self.live_view_ports.register(owner_id, port);
+                    }
+                }
                 map.insert(session_id.to_owned(), record.clone())
                     .and_then(|browser| browser.intervention)
             };
-            guard.sync_session(session_id);
             let session_json = guard.session_json(session_id, Some(&record));
             self.broadcast(owner_id, session_id, session_json.clone());
-            self.broadcast_browser_session(owner_id, session_id, browser_json);
-            if let Some(intervention) = next_intervention {
+            self.broadcast_browser_session(owner_id, session_id, record.browser_json());
+            if let Some(intervention) = record.intervention {
                 self.broadcast_browser_intervention(owner_id, session_id, intervention);
             } else if let Some(mut prev) = previous_intervention {
                 prev["status"] = json!("resolved");
@@ -906,22 +923,27 @@ mod unix_impl {
                     Ok(PreviewReply::Value(session))
                 }
                 PreviewOperation::Reopen { url, project_path } => {
+                    if !url.split_once("://").is_some_and(|(scheme, _)| {
+                        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+                    }) {
+                        return Err(PreviewFailure::InvalidDestination);
+                    }
                     let validated = validate_browser_url(&url)
                         .map_err(|_| PreviewFailure::InvalidDestination)?;
+                    let owner_handle = self.owner(&call.owner_id).await?;
+                    {
+                        let mut guard = owner_handle.lock().await;
+                        guard.sync_session(&call.session_id);
+                        let browser = self.get_browser(&call.owner_id, &call.session_id);
+                        let session = guard.session_json(&call.session_id, browser.as_ref());
+                        if session["status"] == "ready" {
+                            return Ok(PreviewReply::Value(session));
+                        }
+                    }
                     let snap = fetch_page(&validated)
                         .await
                         .map_err(|_| PreviewFailure::Failed)?;
                     let cdp = resolve_configured_cdp().await;
-                    let live_port = configured_live_view_port();
-                    let prev = self.get_browser(&call.owner_id, &call.session_id);
-                    if let Some(old_port) = prev.as_ref().and_then(|p| p.live_view_port)
-                        && Some(old_port) != live_port
-                    {
-                        self.live_view_ports.unregister(&call.owner_id, old_port);
-                    }
-                    if let Some(port) = live_port {
-                        self.live_view_ports.register(&call.owner_id, port);
-                    }
                     let now = now_iso();
                     let browser_id = format!("browser-{}", uuid::Uuid::new_v4());
                     let intervention = snap.intervention_reason.map(|reason| {
@@ -940,7 +962,7 @@ mod unix_impl {
                         session_id: call.session_id.clone(),
                         project_root: project_path,
                         browser_id,
-                        revision: prev.as_ref().map(|p| p.revision + 1).unwrap_or(1),
+                        revision: 1,
                         history: vec![validated],
                         history_index: 0,
                         title: snap.title,
@@ -949,12 +971,9 @@ mod unix_impl {
                         status_code: snap.status_code,
                         cdp_endpoint: cdp.as_ref().map(|(e, _)| e.clone()),
                         cdp_target_id: cdp.as_ref().map(|(_, t)| t.clone()),
-                        live_view_port: live_port,
+                        live_view_port: configured_live_view_port(),
                         intervention,
-                        created_at: prev
-                            .as_ref()
-                            .map(|p| p.created_at.clone())
-                            .unwrap_or_else(|| now.clone()),
+                        created_at: now.clone(),
                         updated_at: now,
                     };
                     let session = self

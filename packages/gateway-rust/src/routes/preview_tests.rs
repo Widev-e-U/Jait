@@ -50,6 +50,19 @@ async fn backend_is_explicit_and_suppression_has_no_content() {
             .status(),
         503
     );
+    assert_eq!(
+        state
+            .invoke(call(
+                "owner",
+                PreviewOperation::Reopen {
+                    url: "http://127.0.0.1:3000".into(),
+                    project_path: None,
+                },
+            ))
+            .await
+            .status(),
+        503
+    );
     let state = state.with_port(Arc::new(|call, _| {
         Box::pin(async move {
             assert!(matches!(call.operation, PreviewOperation::Inspect { .. }));

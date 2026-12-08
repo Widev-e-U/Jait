@@ -1,11 +1,10 @@
-//! Black-box checks for `POST /api/preview/reopen` through the composed binary.
-//! No browser backend is attached, so an owned, valid request must fail closed with 503.
+//! Black-box checks for `POST /api/preview/reopen` through the mounted application.
 use jait_gateway::config::GatewayConfig;
 use jait_gateway::runtime::application::{Application, ApplicationConfig};
 use std::time::Duration;
 
-#[tokio::test]
-async fn reopen_is_auth_gated_validated_owner_scoped_and_fails_closed_without_backend() {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reopen_is_auth_gated_validated_and_owner_scoped() {
     let dir = std::env::temp_dir().join(format!("jait-reopen-{}", uuid::Uuid::new_v4()));
     let project = dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
@@ -139,6 +138,18 @@ async fn reopen_is_auth_gated_validated_owner_scoped_and_fails_closed_without_ba
         post(Some(&other), good.clone()).await.unwrap().status(),
         404
     );
+    #[cfg(unix)]
+    assert_eq!(
+        post(
+            Some(&token),
+            serde_json::json!({"sessionId": sid, "url": "about:blank"})
+        )
+        .await
+        .unwrap()
+        .status(),
+        400
+    );
+    #[cfg(not(unix))]
     assert_eq!(post(Some(&token), good).await.unwrap().status(), 503);
 
     stop.send(()).unwrap();

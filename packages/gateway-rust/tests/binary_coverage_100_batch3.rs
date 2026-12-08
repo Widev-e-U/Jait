@@ -563,7 +563,7 @@ async fn delayed_browser_navigation_cannot_restore_a_stopped_or_replaced_preview
     let replacement_url = format!("http://127.0.0.1:{page_port}/page2");
 
     for replace in [false, true] {
-        post(
+        let initial = post(
             "reopen",
             json!({"sessionId": session_id, "url": initial_url}),
         )
@@ -571,7 +571,34 @@ async fn delayed_browser_navigation_cannot_restore_a_stopped_or_replaced_preview
         .await
         .unwrap()
         .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
         .unwrap();
+        let reused = post(
+            "reopen",
+            json!({"sessionId": session_id, "url": replacement_url}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+        assert_eq!(reused, initial);
+        assert_eq!(
+            post(
+                "reopen",
+                json!({"sessionId": session_id, "url": "about:blank"})
+            )
+            .send()
+            .await
+            .unwrap()
+            .status(),
+            400
+        );
         let pending_page = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let pending_url = format!("http://{}/", pending_page.local_addr().unwrap());
         let request = post(
@@ -585,8 +612,19 @@ async fn delayed_browser_navigation_cannot_restore_a_stopped_or_replaced_preview
             .unwrap();
         assert!(socket.read(&mut [0; 1024]).await.unwrap() > 0);
 
+        let stopped = post("stop", json!({"sessionId": session_id}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(stopped["ok"], true);
+
         let replacement = if replace {
-            post(
+            let session = post(
                 "reopen",
                 json!({"sessionId": session_id, "url": replacement_url}),
             )
@@ -597,19 +635,14 @@ async fn delayed_browser_navigation_cannot_restore_a_stopped_or_replaced_preview
             .unwrap()
             .json::<Value>()
             .await
-            .unwrap()["session"]
-                .clone()
+            .unwrap();
+            assert_ne!(
+                session["session"]["browserId"],
+                initial["session"]["browserId"]
+            );
+            assert_eq!(session["session"]["url"], replacement_url);
+            session["session"].clone()
         } else {
-            let stopped = post("stop", json!({"sessionId": session_id}))
-                .send()
-                .await
-                .unwrap()
-                .error_for_status()
-                .unwrap()
-                .json::<Value>()
-                .await
-                .unwrap();
-            assert_eq!(stopped["ok"], true);
             Value::Null
         };
         socket
