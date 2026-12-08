@@ -215,10 +215,14 @@ impl WsHub {
         session_id: &str,
         payload: Value,
     ) -> Result<Value, FilesystemRequestError> {
-        let timeout = if kind == RemoteOpKind::Provider && payload["op"] == "update" {
-            Duration::from_millis(crate::services::provider_updates::UPDATE_TIMEOUT_MS)
-        } else {
-            REMOTE_OP_TIMEOUT
+        let timeout = match (kind, payload["op"].as_str()) {
+            (RemoteOpKind::Provider, Some("update")) => {
+                Duration::from_millis(crate::services::provider_updates::UPDATE_TIMEOUT_MS)
+            }
+            (RemoteOpKind::Provider, Some("send-turn")) => {
+                crate::providers::remote_cli::SEND_TURN_TIMEOUT
+            }
+            _ => REMOTE_OP_TIMEOUT,
         };
         self.request_paired_remote_op_with_timeout(
             user, node, kind, capability, session_id, payload, timeout,

@@ -551,64 +551,81 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
     assert_eq!(bg_done["payload"]["backgroundId"], "bg-job-9");
     assert_eq!(bg_done["payload"]["output"], "background done");
 
-    // 5. Remote provider op: seed owned remote thread, POST /api/threads/:id/turns ->
-    //    provider.op-request -> provider.event -> provider.op-response.
-    let thread_id = "remote-thread-1";
-    {
-        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
-        let now = "2026-12-06T10:00:00Z";
-        conn.execute(
-            "INSERT INTO agent_threads (id, user_id, title, provider_id, session_id, status, execution_node_id, created_at, updated_at)
-             VALUES (?1, ?2, 'Remote Thread', 'claude', ?3, 'idle', 'remote-node-1', ?4, ?4)",
-            rusqlite::params![thread_id, &owner_id, &session_id, now],
-        )
-        .unwrap();
-    }
-    let http_prov = http.clone();
-    let base_prov = gw.base.clone();
-    let tok_prov = owner_token.clone();
-    let prov_req = tokio::spawn(async move {
-        http_prov
-            .post(format!("{base_prov}/api/threads/{thread_id}/send"))
-            .bearer_auth(&tok_prov)
-            .json(&json!({ "message": "hello remote provider" }))
+    let remote_threads = [
+        ("legacy-remote-thread", None),
+        (
+            "remote-thread-with-provider-session",
+            Some("remote-provider-session"),
+        ),
+    ];
+    for (thread_id, provider_session) in remote_threads {
+        {
+            let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+            let now = "2026-12-06T10:00:00Z";
+            conn.execute(
+                "INSERT INTO agent_threads (id, user_id, title, provider_id, session_id, provider_session_id,
+                    status, execution_node_id, created_at, updated_at)
+                 VALUES (?1, ?2, 'Remote Thread', 'claude', ?3, ?4, 'idle', 'remote-node-1', ?5, ?5)",
+                rusqlite::params![thread_id, &owner_id, &session_id, provider_session, now],
+            )
+            .unwrap();
+        }
+        let send_url = format!("{}/api/threads/{thread_id}/send", gw.base);
+        let foreign = http
+            .post(&send_url)
+            .bearer_auth(&foreign_token)
+            .json(&json!({"message": "Foreign turn"}))
             .send()
             .await
-            .unwrap()
-    });
-    let prov_op = ws_wait_type(&mut paired_ws, "provider.op-request").await;
-    assert_eq!(prov_op["payload"]["op"], "send-turn");
-    let prov_req_id = prov_op["payload"]["requestId"].as_str().unwrap().to_owned();
-    ws_send(
-        &mut paired_ws,
-        json!({
-            "type": "provider.event",
-            "payload": {
-                "sessionId": session_id,
-                "event": { "type": "token", "text": "remote-reply" }
-            }
-        }),
-    )
-    .await;
-    let prov_evt = ws_wait_type(&mut owner_ws, "session.event").await;
-    assert_eq!(prov_evt["payload"]["event"]["text"], "remote-reply");
-    ws_send(
-        &mut paired_ws,
-        json!({
-            "type": "provider.op-response",
-            "payload": {
-                "requestId": prov_req_id,
-                "result": { "turnId": "remote-turn-1" }
-            }
-        }),
-    )
-    .await;
-    let prov_res = prov_req.await.unwrap();
-    assert_eq!(prov_res.status().as_u16(), 200);
-    let prov_body: Value = prov_res.json().await.unwrap();
-    assert_eq!(prov_body["ok"], true);
-    assert_eq!(prov_body["remote"], true);
-    assert_eq!(prov_body["result"]["turnId"], "remote-turn-1");
+            .unwrap();
+        assert_eq!(foreign.status().as_u16(), 404);
+
+        let image = "data:image/png;base64,AA==";
+        let request = http
+            .post(&send_url)
+            .bearer_auth(&owner_token)
+            .json(&json!({"message": "hello remote provider", "attachments": [image]}));
+        let pending = tokio::spawn(async move { request.send().await.unwrap() });
+        let remote_session = provider_session.unwrap_or(&session_id);
+        let operation = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+        let payload = &operation["payload"];
+        assert_eq!(payload["op"], "send-turn");
+        assert_eq!(payload["sessionId"], remote_session);
+        assert_eq!(payload["providerThreadId"], remote_session);
+        assert_eq!(payload["attachments"], json!([image]));
+        ws_send(
+            &mut paired_ws,
+            json!({
+                "type": "provider.event",
+                "payload": {
+                    "sessionId": remote_session,
+                    "event": { "type": "token", "text": "remote-reply" }
+                }
+            }),
+        )
+        .await;
+        let event = ws_wait_type(&mut owner_ws, "session.event").await;
+        assert_eq!(event["payload"]["sessionId"], remote_session);
+        assert_eq!(event["payload"]["event"]["text"], "remote-reply");
+        ws_send(
+            &mut paired_ws,
+            json!({
+                "type": "provider.op-response",
+                "payload": {
+                    "requestId": payload["requestId"],
+                    "result": { "turnId": "remote-turn-1" }
+                }
+            }),
+        )
+        .await;
+        let result = pending.await.unwrap();
+        assert_eq!(result.status().as_u16(), 200);
+        let body: Value = result.json().await.unwrap();
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["remote"], true);
+        assert_eq!(body["sessionId"], remote_session);
+        assert_eq!(body["result"]["turnId"], "remote-turn-1");
+    }
 
     // Drain any unrelated initial node events on foreign_ws and verify none of owner's private relay frames leaked.
     while let Ok(Some(Ok(Message::Text(text)))) =

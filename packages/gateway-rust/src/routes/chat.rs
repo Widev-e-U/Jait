@@ -2129,7 +2129,8 @@ async fn admit_thread_turn(
             use rusqlite::OptionalExtension;
             Ok::<_, DbError>(
                 db.query_row(
-                    "SELECT session_id, status, pr_state, provider_id, model, reasoning_effort, execution_node_id \
+                    "SELECT session_id, status, pr_state, provider_id, model, reasoning_effort, \
+                     execution_node_id, provider_session_id \
                      FROM agent_threads WHERE id = ?1 AND user_id = ?2",
                     rusqlite::params![lookup, owner],
                     |row| {
@@ -2146,6 +2147,7 @@ async fn admit_thread_turn(
                                 response_style: None,
                             },
                             row.get::<_, Option<String>>(6)?,
+                            row.get::<_, Option<String>>(7)?,
                         ))
                     },
                 )
@@ -2153,7 +2155,7 @@ async fn admit_thread_turn(
             )
         })
         .await;
-    let (session_id, status, pr_state, selection, execution_node) = match row {
+    let (session_id, status, pr_state, selection, execution_node, provider_session_id) = match row {
         Ok(Some(row)) => row,
         Ok(None) => return response(404, json!({"error":"Thread not found"})),
         Err(_) => return auth::internal_error(),
@@ -2182,24 +2184,28 @@ async fn admit_thread_turn(
         return *error;
     }
     if let Some(node) = execution_node.as_deref().filter(|node| *node != "gateway") {
+        let remote_session_id = provider_session_id.as_deref().or(session_id.as_deref());
         if let (Some(hub), Some(session_id)) = (
             state
                 .ws_hub
                 .as_ref()
                 .and_then(|slot| slot.lock().ok().and_then(|g| g.clone())),
-            session_id.as_deref().filter(|s| valid_session(s)),
+            remote_session_id.filter(|s| valid_session(s)),
         ) {
+            let mut params = json!({
+                "threadId": id,
+                "sessionId": session_id,
+                "providerThreadId": session_id,
+                "message": message,
+            });
+            if let Some(attachments) = body["attachments"].as_array() {
+                let images: Vec<&str> = attachments.iter().filter_map(Value::as_str).collect();
+                if !images.is_empty() {
+                    params["attachments"] = json!(images);
+                }
+            }
             return match hub
-                .request_provider_op(
-                    &user.id,
-                    node,
-                    "send-turn",
-                    json!({
-                        "threadId": id,
-                        "sessionId": session_id,
-                        "message": message,
-                    }),
-                )
+                .request_provider_op(&user.id, node, "send-turn", params)
                 .await
             {
                 Ok(result) => response(

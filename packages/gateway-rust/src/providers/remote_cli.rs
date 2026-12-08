@@ -18,6 +18,8 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+pub(crate) const SEND_TURN_TIMEOUT: Duration = Duration::from_secs(1830);
+
 pub type OperationFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
 pub type RemoteEventHandler = Arc<dyn Fn(&str, Value) + Send + Sync>;
 pub type Unsubscribe = Box<dyn FnOnce() + Send + Sync>;
@@ -413,12 +415,7 @@ impl RemoteCliProvider {
         }
         let result = self
             .transport
-            .operation(
-                &self.node_id,
-                "send-turn",
-                params,
-                Duration::from_secs(1830),
-            )
+            .operation(&self.node_id, "send-turn", params, SEND_TURN_TIMEOUT)
             .await?;
         if result.get("completed").is_some_and(truthy) {
             let pending = self.state.lock().unwrap().completions.remove(&key);
