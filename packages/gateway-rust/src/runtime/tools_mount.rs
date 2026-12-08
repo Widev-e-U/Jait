@@ -30,6 +30,7 @@ struct ToolsState {
     project_root: PathBuf,
     ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
     terminals: Option<crate::runtime::chat_terminal::ChatTerminals>,
+    calendar: Option<std::sync::Arc<crate::tools::calendar::CalendarTools>>,
 }
 
 pub fn tools_routes(
@@ -38,6 +39,7 @@ pub fn tools_routes(
     project_root: PathBuf,
     ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
     terminals: Option<crate::runtime::chat_terminal::ChatTerminals>,
+    calendar: Option<std::sync::Arc<crate::tools::calendar::CalendarTools>>,
 ) -> Router {
     Router::new()
         .route("/api/tools", get(list_tools))
@@ -48,6 +50,7 @@ pub fn tools_routes(
             project_root,
             ws_hub,
             terminals,
+            calendar,
         })
 }
 
@@ -65,10 +68,12 @@ pub fn scheduled_tool_executor(
     consent: ConsentManager,
     project_root: PathBuf,
     cancellation: ProcessCancellation,
+    calendar: Option<std::sync::Arc<crate::tools::calendar::CalendarTools>>,
 ) -> crate::scheduler::service::ExecuteTool {
     std::sync::Arc::new(move |execution: Value| {
         let (auth, consent, gateway_root) = (auth.clone(), consent.clone(), project_root.clone());
         let cancellation = cancellation.clone();
+        let calendar = calendar.clone();
         Box::pin(async move {
             if cancellation.is_cancelled() {
                 return Ok(json!({"ok":false,"message":"Cancelled"}));
@@ -140,12 +145,14 @@ pub fn scheduled_tool_executor(
             if !root.is_absolute() {
                 return Err("Scheduled session project root is invalid".into());
             }
-            let (_, mut executor) = chat_tools::project_tools_with_policy(
+            let (_, mut executor) = chat_tools::project_tools_with_services(
                 &user_id,
                 &session_id,
                 consent,
                 None,
                 disabled.into_iter().collect(),
+                None,
+                calendar,
             )?;
             chat_tools::enforce_session_authority(&mut executor, auth, gateway_root);
             let context = ToolExecutionContext {
@@ -336,13 +343,14 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
         Ok(disabled_tools) => disabled_tools.into_iter().collect(),
         Err(_) => return auth::internal_error(),
     };
-    let (_, mut executor) = match chat_tools::project_tools_with_terminals(
+    let (_, mut executor) = match chat_tools::project_tools_with_services(
         &user.id,
         &session_id,
         state.consent.clone(),
         None,
         disabled_tools,
         state.terminals.clone(),
+        state.calendar.clone(),
     ) {
         Ok(pair) => pair,
         Err(_) => return auth::internal_error(),
@@ -400,6 +408,7 @@ mod scheduler_owner_tests {
             ConsentManager::default(),
             root.clone(),
             ProcessCancellation::default(),
+            None,
         );
         let result = execute(json!({
             "userId":"removed-owner","sessionId":"orphan","toolName":"file.write",

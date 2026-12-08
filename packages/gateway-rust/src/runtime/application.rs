@@ -938,6 +938,12 @@ impl Application {
         })
         .await??;
         auth.cors_origin = config.cors_origin;
+        let calendar = Arc::new(CalendarService::new(
+            auth.worker(),
+            crate::services::user_secrets::UserSecretService::new(&secrets_key),
+            crate::services::calendar::native_transport().map_err(ApplicationError::from)?,
+        ));
+        let calendar_tools = Arc::new(crate::tools::calendar::CalendarTools::new(calendar.clone()));
         // The settings page lists the tools this gateway can really run, the same set `/api/tools` offers.
         auth.tools = Some(
             super::chat_tools::project_tool_definitions()
@@ -1111,6 +1117,7 @@ impl Application {
                 .with_acp(super::chat_settings::SettingsChatFactory::acp_from_env())
                 .with_registered_acp(provider_registry.clone(), acp_definitions.clone())
                 .with_questions(questions.clone())
+                .with_calendar(calendar_tools.clone())
                 // Only Unix builds attach a local terminal runtime to the routes.
                 .with_terminals(chat_terminals.clone()),
             ) as Arc<dyn ChatFactory>),
@@ -1318,6 +1325,7 @@ impl Application {
                 consent.clone(),
                 config.project_root.clone(),
                 scheduler_stop.clone(),
+                Some(calendar_tools.clone()),
             ),
         );
         scheduler_options.on_executed = Some({
@@ -1380,6 +1388,7 @@ impl Application {
                 config.project_root.clone(),
                 ws_hub.clone(),
                 chat_terminals,
+                Some(calendar_tools.clone()),
             ))
             .merge(projects.router())
             .merge(project_collection.router())
@@ -1672,6 +1681,7 @@ impl Application {
                     &auth,
                     consent.clone(),
                     config.project_root.clone(),
+                    Some(calendar_tools),
                 )
                 .map_err(std::io::Error::other)?,
             );
@@ -1811,12 +1821,7 @@ impl Application {
             .merge(
                 CalendarRoutes {
                     auth: auth.clone(),
-                    calendar: Arc::new(CalendarService::new(
-                        auth.worker(),
-                        crate::services::user_secrets::UserSecretService::new(&secrets_key),
-                        crate::services::calendar::native_transport()
-                            .map_err(ApplicationError::from)?,
-                    )),
+                    calendar,
                     public_base: None,
                 }
                 .router(),

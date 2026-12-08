@@ -11,21 +11,21 @@ health only. The application also needs an explicit `JAIT_RUST_DB`, `JWT_SECRET`
 loopback-only unless `JAIT_RUST_ALLOW_NON_LOOPBACK=1` is set (default off). No dotenv or host state is discovered.
 `tooling/smoke/start.sh` starts the binary on its own, beside a mock OpenAI-compatible model, for browser runs.
 
-**Inventory** (`node tooling/api-inventory.mjs --check`): 663 of 847 entries are native and tested (78.28%).
+**Inventory** (`node tooling/api-inventory.mjs --check`): 665 of 847 entries are native and tested (78.51%).
 
 | Area | Native and tested | Native, untested | Missing |
 |---|---|---|---|
 | HTTP routes | 469 | 0 | 1 |
 | WebSocket messages and upgrades | 149 | 0 | 0 |
 | Background services | 34 | 0 | 0 |
-| Agent tools (Node registry: 194) | 11 | 0 | 183 |
+| Agent tools (Node registry: 194) | 13 | 0 | 181 |
 
 **Agent tools.** Chat and thread turns compose `file.read`, `file.write`, `file.list`, `file.patch`, `file.stat`,
-`terminal.run`, `jait.catalog`, `jait.link`, `tools.list`, `tools.search`, and `user.ask`. `/api/tools` and the gateway MCP server expose the project
-tools and navigation tools. `jait.catalog` reports the mounted tools and exact destinations for the caller.
+`terminal.run`, `jait.catalog`, `jait.link`, `tools.list`, `tools.search`, `calendar_list`, `calendar_events`, and `user.ask`.
+`/api/tools` and the gateway MCP server use the same calendar service and check account ownership. `jait.catalog` reports the mounted tools and exact destinations for the caller.
 `jait.link` validates those destinations and renders internal links. `tools.list` groups available tools. `tools.search` ranks available schemas locally. System One reranking still needs production wiring.
 `file.stat` gets metadata for paths beneath the local project root and rejects symlinks. Node registers 194 tools.
-For 170 of the 183 missing tools, Rust source or embedded metadata names the tool, but the production tool registry
+For 168 of the 181 missing tools, Rust source or embedded metadata names the tool, but the production tool registry
 has no handler. Some have implementations under `tools/`. Others appear only in catalog or chat-mode metadata,
 including the email draft, folder, rule and attachment tools. Rust source has no references to the remaining 13,
 which include the browser workflow, observe, eval, extract, network and task tools and `homeassistant.assist`.

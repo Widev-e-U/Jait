@@ -4,9 +4,9 @@
     "native-tested": 469,
     "mounted-incomplete": 1,
     "nativeRouteReferencePct": 99.8,
-    "nativeTested": 663,
+    "nativeTested": 665,
     "nativeTestedDenominator": 847,
-    "nativeTestedPct": 78.28,
+    "nativeTestedPct": 78.51,
     "wsTotal": 149,
     "wsUpgrades": 6,
     "wsInbound": 46,
@@ -37,11 +37,11 @@
     },
     "toolsTotal": 194,
     "toolRustStatus": {
-      "native-tested": 11,
+      "native-tested": 13,
       "native-untested": 0,
-      "missing": 183
+      "missing": 181
     },
-    "toolsWithUnwiredRustReference": 170,
+    "toolsWithUnwiredRustReference": 168,
     "toolsAbsentInRust": 13
   },
   "http": [
@@ -11165,15 +11165,25 @@
     },
     {
       "name": "calendar_events",
-      "status": "rust-reference-unwired",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_calendar_routes.rs",
+          "name": "calendar_routes_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "calendar_list",
-      "status": "rust-reference-unwired",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_calendar_routes.rs",
+          "name": "calendar_routes_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "chat.attachment.list",

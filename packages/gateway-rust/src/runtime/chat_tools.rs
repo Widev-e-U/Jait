@@ -294,6 +294,19 @@ fn execute_port(tool: Rc<FileTool<Ctx>>) -> ExecutePort<RegistryAuthority> {
     })
 }
 
+fn calendar_definitions() -> &'static [Value] {
+    crate::tools::calendar::metadata()
+        .as_array()
+        .expect("calendar tool definitions must be an array")
+}
+
+fn calendar_definition(name: &str) -> &'static Value {
+    calendar_definitions()
+        .iter()
+        .find(|definition| definition["name"] == name)
+        .expect("embedded calendar tool definition")
+}
+
 fn rendered_result(out: Value) -> RegistryResult {
     RegistryResult {
         ok: out["ok"].clone(),
@@ -335,7 +348,10 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
         catalog::metadata().clone(),
         meta_tools::list_metadata().clone(),
         meta_tools::search_metadata().clone(),
-    ])
+    ]
+    .into_iter()
+    .chain(calendar_definitions().iter().cloned())
+    .collect())
 }
 
 /// Recheck session and project authority after consent, immediately before dispatch.
@@ -412,24 +428,26 @@ pub fn project_tools_with_policy(
     questions: Option<crate::services::input_requests::UserQuestionService>,
     disabled_tools: HashSet<String>,
 ) -> Result<(Vec<TurnTool>, Arc<ConsentAwareExecutor>), String> {
-    project_tools_with_terminals(
+    project_tools_with_services(
         user_id,
         session_id,
         consent,
         questions,
         disabled_tools,
         None,
+        None,
     )
 }
 
-/// The project tools, with `terminal.run` in the session's terminal when `terminals` is set.
-pub(crate) fn project_tools_with_terminals(
+/// The project tools and the services that back their registered effects.
+pub(crate) fn project_tools_with_services(
     user_id: &str,
     session_id: &str,
     consent: ConsentManager,
     questions: Option<crate::services::input_requests::UserQuestionService>,
     disabled_tools: HashSet<String>,
     terminals: Option<super::chat_terminal::ChatTerminals>,
+    calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
 ) -> Result<(Vec<TurnTool>, Arc<ConsentAwareExecutor>), String> {
     let read_definition = metadata("read")
         .ok_or("file.read definition missing")?
@@ -463,6 +481,12 @@ pub(crate) fn project_tools_with_terminals(
         turn_tool(meta_tools::list_metadata(), "tools.list"),
         turn_tool(meta_tools::search_metadata(), "tools.search"),
     ];
+    if calendar.is_some() {
+        turn_tools.extend([
+            turn_tool(calendar_definition("calendar_list"), "calendar_list"),
+            turn_tool(calendar_definition("calendar_events"), "calendar_events"),
+        ]);
+    }
     let question_context = crate::tools::user_ask::AskContext {
         session_id: session_id.to_owned(),
         user_id: Some(user_id.to_owned()),
@@ -538,6 +562,26 @@ pub(crate) fn project_tools_with_terminals(
                         Box::pin(async move { Ok(rendered_result(out)) })
                     }),
                 );
+                if let Some(calendar) = calendar {
+                    for definition in calendar_definitions() {
+                        let calendar = calendar.clone();
+                        registry.register(
+                            definition.clone(),
+                            Rc::new(move |definition, input, ctx| {
+                                let calendar = calendar.clone();
+                                let name =
+                                    definition["name"].as_str().unwrap_or_default().to_owned();
+                                let input = input.value();
+                                let owner = ctx.capabilities.execution().user_id.clone();
+                                Box::pin(async move {
+                                    let result =
+                                        calendar.execute(&name, &input, Some(&owner)).await;
+                                    Ok(rendered_result(result))
+                                })
+                            }),
+                        );
+                    }
+                }
                 if let Some(questions) = questions {
                     registry.register(
                         crate::tools::user_ask::metadata().clone(),

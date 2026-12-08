@@ -54,6 +54,7 @@ pub struct SettingsChatFactory {
     providers: Option<ProviderRegistry>,
     acp_definitions: Vec<AcpDefinition>,
     terminals: Option<super::chat_terminal::ChatTerminals>,
+    calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
 }
 
 impl SettingsChatFactory {
@@ -64,6 +65,14 @@ impl SettingsChatFactory {
         terminals: Option<super::chat_terminal::ChatTerminals>,
     ) -> Self {
         self.terminals = terminals;
+        self
+    }
+
+    pub(crate) fn with_calendar(
+        mut self,
+        calendar: Arc<crate::tools::calendar::CalendarTools>,
+    ) -> Self {
+        self.calendar = Some(calendar);
         self
     }
 
@@ -78,6 +87,7 @@ impl SettingsChatFactory {
             providers: None,
             acp_definitions: Vec::new(),
             terminals: None,
+            calendar: None,
         }
     }
 
@@ -140,13 +150,14 @@ impl SettingsChatFactory {
             .map(std::path::PathBuf::from)
             .filter(|p| p.is_absolute())
             .unwrap_or_else(|| self.project_root.clone());
-        let (tools, mut executor) = super::chat_tools::project_tools_with_terminals(
+        let (tools, mut executor) = super::chat_tools::project_tools_with_services(
             &user.id,
             &session.id,
             self.consent.clone(),
             self.questions.clone(),
             disabled_tools,
             self.terminals.clone(),
+            self.calendar.clone(),
         )?;
         super::chat_tools::enforce_session_authority(
             &mut executor,
@@ -287,13 +298,14 @@ impl ChatFactory for SettingsChatFactory {
                     PrepareError::from(error)
                 }
             })?;
-            let (tools, mut executor) = super::chat_tools::project_tools_with_terminals(
+            let (tools, mut executor) = super::chat_tools::project_tools_with_services(
                 &user.id,
                 &session.id,
                 self.consent.clone(),
                 self.questions.clone(),
                 disabled_tools,
                 self.terminals.clone(),
+                self.calendar.clone(),
             )?;
             super::chat_tools::enforce_session_authority(
                 &mut executor,

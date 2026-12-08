@@ -1197,6 +1197,8 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
     assert_eq!(
         names,
         [
+            "calendar_events",
+            "calendar_list",
             "file.list",
             "file.patch",
             "file.read",

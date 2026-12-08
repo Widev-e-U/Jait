@@ -10,9 +10,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "native-tested": 469,
   "mounted-incomplete": 1,
   "nativeRouteReferencePct": 99.8,
-  "nativeTested": 663,
+  "nativeTested": 665,
   "nativeTestedDenominator": 847,
-  "nativeTestedPct": 78.28,
+  "nativeTestedPct": 78.51,
   "wsTotal": 149,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -43,11 +43,11 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   },
   "toolsTotal": 194,
   "toolRustStatus": {
-    "native-tested": 11,
+    "native-tested": 13,
     "native-untested": 0,
-    "missing": 183
+    "missing": 181
   },
-  "toolsWithUnwiredRustReference": 170,
+  "toolsWithUnwiredRustReference": 168,
   "toolsAbsentInRust": 13
 }
 ```
@@ -607,8 +607,8 @@ The Node snapshot records the names createToolRegistry registers with every opti
 | `browser.workflow.run` | missing | absent |  |
 | `browser.workflow.runs` | missing | absent |  |
 | `browser.workflow.save` | missing | absent |  |
-| `calendar_events` | missing | rust-reference-unwired |  |
-| `calendar_list` | missing | rust-reference-unwired |  |
+| `calendar_events` | native-tested | native-tested | `tests/binary_calendar_routes.rs::calendar_routes_through_the_binary` |
+| `calendar_list` | native-tested | native-tested | `tests/binary_calendar_routes.rs::calendar_routes_through_the_binary` |
 | `chat.attachment.list` | missing | rust-reference-unwired |  |
 | `chat.attachment.read` | missing | rust-reference-unwired |  |
 | `chat.attachment.save` | missing | rust-reference-unwired |  |

@@ -1419,6 +1419,7 @@ struct ProjectMcpTools {
     auth: crate::routes::auth::AuthState,
     consent: crate::security::consent_manager::ConsentManager,
     descriptors: Vec<crate::routes::mcp_server::McpToolDescriptor>,
+    calendar: Option<std::sync::Arc<crate::tools::calendar::CalendarTools>>,
 }
 
 impl ProjectMcpTools {
@@ -1443,6 +1444,7 @@ impl ProjectMcpTools {
         auth: crate::routes::auth::AuthState,
         consent: crate::security::consent_manager::ConsentManager,
         project_root: std::path::PathBuf,
+        calendar: Option<std::sync::Arc<crate::tools::calendar::CalendarTools>>,
     ) -> Result<Self, String> {
         let descriptors = super::chat_tools::project_tool_definitions()?
             .iter()
@@ -1450,7 +1452,7 @@ impl ProjectMcpTools {
                 let name = d["name"].as_str().unwrap_or_default();
                 let risk = match name {
                     "file.read" | "file.list" | "file.stat" | "jait.link" | "jait.catalog"
-                    | "tools.list" | "tools.search" => "read",
+                    | "tools.list" | "tools.search" | "calendar_list" | "calendar_events" => "read",
                     "terminal.run" => "execute",
                     _ => "write",
                 };
@@ -1470,6 +1472,7 @@ impl ProjectMcpTools {
             auth,
             consent,
             descriptors,
+            calendar,
         })
     }
 }
@@ -1539,12 +1542,14 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 return Err("Session project root is invalid".into());
             }
             let disabled_tools = self.disabled_tools(&user_id).await?;
-            let (_, mut executor) = super::chat_tools::project_tools_with_policy(
+            let (_, mut executor) = super::chat_tools::project_tools_with_services(
                 &user_id,
                 &session_id,
                 self.consent.clone(),
                 None,
                 disabled_tools,
+                None,
+                self.calendar.clone(),
             )?;
             super::chat_tools::enforce_session_authority(
                 &mut executor,
@@ -1583,6 +1588,7 @@ pub fn mcp_routes(
     auth: &crate::routes::auth::AuthState,
     consent: crate::security::consent_manager::ConsentManager,
     project_root: std::path::PathBuf,
+    calendar: Option<std::sync::Arc<crate::tools::calendar::CalendarTools>>,
 ) -> Result<axum::Router, String> {
     Ok(crate::routes::mcp_server::router(
         crate::routes::mcp_server::McpRoutes::new()
@@ -1590,6 +1596,7 @@ pub fn mcp_routes(
                 auth.clone(),
                 consent,
                 project_root.clone(),
+                calendar,
             )?))
             .with_auth(std::sync::Arc::new(McpBearerAuth {
                 auth: auth.clone(),
