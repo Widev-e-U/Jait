@@ -716,6 +716,10 @@ pub async fn configured_from_env(
             .unwrap_or("https://api.elevenlabs.io/v1/speech-to-text");
         add(endpoint, Credential::ElevenLabs(key.clone()), false).await;
     }
+    if let (Some(base), Some(token)) = (&config.wyoming_base_url, &config.wyoming_token) {
+        let endpoint = super::wyoming_stt_endpoint(base, config.wyoming_entity.as_deref());
+        add(&endpoint, Credential::Bearer(token.clone()), true).await;
+    }
     if grants.is_empty() {
         return None;
     }

@@ -87,6 +87,9 @@ pub struct VoiceRouteConfig {
     pub elevenlabs_stt_model: Option<String>,
     pub elevenlabs_language_code: Option<String>,
     pub elevenlabs_stt_url: Option<String>,
+    pub wyoming_base_url: Option<String>,
+    pub wyoming_token: Option<String>,
+    pub wyoming_entity: Option<String>,
 }
 
 fn env_non_empty(name: &str) -> Option<String> {
@@ -108,6 +111,9 @@ impl VoiceRouteConfig {
             elevenlabs_stt_model: env_non_empty("ELEVENLABS_STT_MODEL"),
             elevenlabs_language_code: env_non_empty("ELEVENLABS_LANGUAGE_CODE"),
             elevenlabs_stt_url: env_non_empty("ELEVENLABS_STT_URL"),
+            wyoming_base_url: env_non_empty("HA_URL"),
+            wyoming_token: env_non_empty("HA_TOKEN"),
+            wyoming_entity: env_non_empty("HA_STT_ENTITY"),
             whisper_url: env_non_empty("WHISPER_URL"),
             stt_prompt: env_non_empty("STT_PROMPT"),
         }
@@ -1054,14 +1060,7 @@ mod tests {
     fn config(whisper: Option<&str>) -> VoiceRouteConfig {
         VoiceRouteConfig {
             whisper_url: whisper.map(str::to_string),
-            stt_prompt: None,
-            openai_api_key: None,
-            openai_base_url: None,
-            openai_transcribe_model: None,
-            elevenlabs_api_key: None,
-            elevenlabs_stt_model: None,
-            elevenlabs_language_code: None,
-            elevenlabs_stt_url: None,
+            ..VoiceRouteConfig::default()
         }
     }
 

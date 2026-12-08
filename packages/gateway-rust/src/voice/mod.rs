@@ -285,6 +285,16 @@ pub enum SttProvider<'a> {
         entity: Option<&'a str>,
     },
 }
+pub(crate) fn wyoming_stt_endpoint(base: &str, entity: Option<&str>) -> String {
+    format!(
+        "{}/api/stt/{}",
+        base.trim_end_matches('/'),
+        entity
+            .filter(|entity| !entity.is_empty())
+            .unwrap_or("stt.faster_whisper")
+    )
+}
+
 pub fn transcription_request(
     provider: SttProvider<'_>,
     audio_base64: &str,
@@ -356,13 +366,7 @@ pub fn transcription_request(
             token,
             entity,
         } => {
-            request.url = format!(
-                "{}/api/stt/{}",
-                base.trim_end_matches('/'),
-                entity
-                    .filter(|e| !e.is_empty())
-                    .unwrap_or("stt.faster_whisper")
-            );
+            request.url = wyoming_stt_endpoint(base, entity);
             request.wyoming = true;
             request.headers = vec![
                 ("Authorization".into(), format!("Bearer {token}")),
