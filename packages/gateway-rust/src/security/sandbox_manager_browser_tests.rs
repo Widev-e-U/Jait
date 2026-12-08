@@ -2,6 +2,7 @@ use super::*;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
+    path::Path,
     sync::{
         Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -50,7 +51,12 @@ impl HostFixture {
 }
 impl Host for HostFixture {
     fn run(&self, argv: Vec<String>, timeout_ms: u64) -> BoxFuture<'static, Result<RunnerResult>> {
-        self.event(&argv[1]);
+        let operation = if argv[1] == "--host" {
+            &argv[3]
+        } else {
+            &argv[1]
+        };
+        self.event(operation);
         self.calls.lock().unwrap().push(json!([argv, timeout_ms]));
         let delay = (argv[1] == "run" && self.run_delayed.load(Ordering::SeqCst))
             || self.delay_call.load(Ordering::SeqCst) == self.calls.lock().unwrap().len();
@@ -61,6 +67,22 @@ impl Host for HostFixture {
             .unwrap()
             .pop_front()
             .unwrap_or(json!({}));
+        let mut output = value["output"].as_str().unwrap_or_default().to_owned();
+        if let Some(inspection) = value.get("previewInspection") {
+            let calls = self.calls.lock().unwrap();
+            let create = calls[0][0].as_array().unwrap();
+            let pos = create.iter().position(|arg| arg == "--name").unwrap();
+            let name = create[pos + 1].as_str().unwrap();
+            let attempt = create
+                .iter()
+                .filter_map(Value::as_str)
+                .find_map(|arg| arg.strip_prefix("dev.jait.preview-attempt="))
+                .unwrap();
+            output = inspection
+                .to_string()
+                .replace("$name", name)
+                .replace("$attempt", attempt);
+        }
         Box::pin(async move {
             if delay {
                 release.notified().await;
@@ -69,13 +91,7 @@ impl Host for HostFixture {
                 return Err(error(e));
             }
             Ok(RunnerResult {
-                output: Utf16Text(
-                    value["output"]
-                        .as_str()
-                        .unwrap_or("")
-                        .encode_utf16()
-                        .collect(),
-                ),
+                output: Utf16Text(output.encode_utf16().collect()),
                 exit_code: value.get("exitCode").map_or(Some(0.0), Value::as_f64),
                 timed_out: value["timedOut"].as_bool().unwrap_or(false),
             })
@@ -410,7 +426,7 @@ async fn browser_start_retry_delay_and_ipv6_target_encoding() {
     *host.probe_replies.lock().unwrap() = VecDeque::from([false, false, true]);
     let before = tokio::time::Instant::now();
     SandboxManager::wait_browser_ready(
-        host.as_ref(),
+        |target, timeout| BrowserStartupAuthority::probe(host.as_ref(), target, timeout),
         BrowserProbe::Http("http://[::1]:6081/vnc_lite.html".into()),
     )
     .await
@@ -808,4 +824,238 @@ async fn lifecycle_cleanup_does_not_admit_removals_after_duration_budget() {
     assert_eq!(report.removed, ["jait-browser-sb-first"]);
     assert_eq!(report.deferred, ["jait-browser-sb-second"]);
     assert_eq!(host.calls.lock().unwrap().len(), 2);
+}
+
+impl PreviewBrowserAuthority for HostFixture {
+    fn authorize_start(&self) -> Result<()> {
+        BrowserStartupAuthority::authorize_launch(
+            self,
+            &Invocation {
+                argv: vec![],
+                container_name: String::new(),
+            },
+        )
+    }
+
+    fn probe(&self, target: BrowserProbe, timeout_ms: u64) -> BoxFuture<'static, Result<bool>> {
+        BrowserStartupAuthority::probe(self, target, timeout_ms)
+    }
+}
+
+const PREVIEW_ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const PREVIEW_SOCKET: &str = "/run/jait-test/docker.sock";
+
+fn preview_inspection(attempt: &str, host_ip: &str) -> Value {
+    json!({"previewInspection": {
+        "id": PREVIEW_ID, "name": "/$name", "attempt": attempt,
+        "ports": {
+            "6080/tcp": [{"HostIp": host_ip, "HostPort": "16080"}],
+            "5900/tcp": [{"HostIp": "127.0.0.1", "HostPort": "15900"}],
+            "9223/tcp": [{"HostIp": "127.0.0.1", "HostPort": "19223"}]
+        }
+    }})
+}
+
+#[tokio::test]
+async fn preview_browser_lease_publishes_only_loopback_and_removes_by_id() {
+    let host = Arc::new(HostFixture::default());
+    host.replies.lock().unwrap().extend([
+        json!({"output": format!("{PREVIEW_ID}\n")}),
+        json!({}),
+        preview_inspection("$attempt", "127.0.0.1"),
+        json!({}),
+    ]);
+    let lease = host
+        .manager()
+        .start_preview_browser(Path::new(PREVIEW_SOCKET), host.clone())
+        .await
+        .unwrap();
+    assert_eq!(lease.novnc_port.get(), 16080);
+    assert_eq!(lease.vnc_port.get(), 15900);
+    assert_eq!(lease.cdp_port.get(), 19223);
+    assert_eq!(
+        host.probes
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|event| event[0]["http"].clone())
+            .collect::<Vec<_>>(),
+        vec![
+            json!("http://127.0.0.1:16080/vnc_lite.html"),
+            json!("http://127.0.0.1:19223/json/version"),
+        ]
+    );
+    lease.stop().await.unwrap();
+    let calls = host.calls.lock().unwrap();
+    let create = calls[0][0].as_array().unwrap();
+    let name = create[7].as_str().unwrap();
+    let attempt = name.strip_prefix("jait-preview-browser-").unwrap();
+    assert_eq!(attempt.len(), 32);
+    assert_eq!(
+        calls[0],
+        json!([
+            [
+                "docker",
+                "--host",
+                "unix:///run/jait-test/docker.sock",
+                "create",
+                "--rm",
+                "--pull=never",
+                "--name",
+                name,
+                "--label",
+                "dev.jait.kind=preview-browser",
+                "--label",
+                format!("dev.jait.preview-attempt={attempt}"),
+                "--publish",
+                "127.0.0.1::6080/tcp",
+                "--publish",
+                "127.0.0.1::5900/tcp",
+                "--publish",
+                "127.0.0.1::9223/tcp",
+                SandboxKind::Browser.image()
+            ],
+            30000
+        ])
+    );
+    assert_eq!(
+        calls[1][0].as_array().unwrap()[3..],
+        [json!("start"), json!(PREVIEW_ID)]
+    );
+    assert_eq!(calls[2][0][8], PREVIEW_ID);
+    assert_eq!(
+        calls[3][0].as_array().unwrap()[3..],
+        [json!("rm"), json!("-f"), json!(PREVIEW_ID)]
+    );
+    assert_eq!(calls.len(), 4);
+}
+
+#[tokio::test]
+async fn preview_browser_lease_recovers_partial_create_and_preserves_collision() {
+    for (attempt, expected_removal) in [("$attempt", true), ("other-attempt", false)] {
+        let host = Arc::new(HostFixture::default());
+        host.replies.lock().unwrap().extend([
+            json!({"exitCode": null, "timedOut": true, "output": "create reply lost"}),
+            preview_inspection(attempt, "127.0.0.1"),
+            json!({}),
+        ]);
+        let failed = host
+            .manager()
+            .start_preview_browser(Path::new(PREVIEW_SOCKET), host.clone())
+            .await;
+        assert_eq!(failed.err(), Some(error("create reply lost")));
+        host.drain().await;
+        let calls = host.calls.lock().unwrap();
+        assert_eq!(calls[1][0][8], calls[0][0][7]);
+        assert_eq!(calls.len(), if expected_removal { 3 } else { 2 });
+        if expected_removal {
+            assert_eq!(
+                calls[2][0].as_array().unwrap()[3..],
+                [json!("rm"), json!("-f"), json!(PREVIEW_ID)]
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn preview_browser_lease_rejects_wildcard_ports_and_cleans_failed_start() {
+    for startup_fails in [false, true] {
+        let host = Arc::new(HostFixture::default());
+        let (start, next) = if startup_fails {
+            (json!({"error": "start communication failed"}), json!({}))
+        } else {
+            (json!({}), preview_inspection("$attempt", "0.0.0.0"))
+        };
+        host.replies.lock().unwrap().extend([
+            json!({"output": PREVIEW_ID}),
+            start,
+            next,
+            json!({}),
+        ]);
+        let failed = host
+            .manager()
+            .start_preview_browser(Path::new(PREVIEW_SOCKET), host.clone())
+            .await;
+        assert!(failed.is_err());
+        host.drain().await;
+        let calls = host.calls.lock().unwrap();
+        assert_eq!(
+            calls.last().unwrap()[0].as_array().unwrap()[3..],
+            [json!("rm"), json!("-f"), json!(PREVIEW_ID)]
+        );
+        assert!(host.probes.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn preview_browser_lease_cleans_up_after_caller_cancellation() {
+    for during_create in [true, false] {
+        let host = Arc::new(HostFixture::default());
+        host.delay_call
+            .store(if during_create { 1 } else { 0 }, Ordering::SeqCst);
+        host.probe_pending.store(!during_create, Ordering::SeqCst);
+        host.replies.lock().unwrap().extend([
+            json!({"output": PREVIEW_ID}),
+            json!({}),
+            preview_inspection("$attempt", "127.0.0.1"),
+            json!({}),
+        ]);
+        let waiter_host = host.clone();
+        let waiter = tokio::spawn(async move {
+            waiter_host
+                .manager()
+                .start_preview_browser(Path::new(PREVIEW_SOCKET), waiter_host)
+                .await
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                let reached = if during_create {
+                    !host.calls.lock().unwrap().is_empty()
+                } else {
+                    !host.probes.lock().unwrap().is_empty()
+                };
+                if reached {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        waiter.abort();
+        assert!(waiter.await.is_err());
+        if during_create {
+            host.release.notify_one();
+        }
+        host.drain().await;
+        let calls = host.calls.lock().unwrap();
+        assert_eq!(calls.len(), if during_create { 2 } else { 4 });
+        assert_eq!(
+            calls.last().unwrap()[0].as_array().unwrap()[3..],
+            [json!("rm"), json!("-f"), json!(PREVIEW_ID)]
+        );
+        assert_eq!(
+            host.probe_drops.load(Ordering::SeqCst),
+            usize::from(!during_create)
+        );
+    }
+}
+
+#[tokio::test]
+async fn preview_browser_lease_requires_authority_and_a_local_socket() {
+    let host = Arc::new(HostFixture::default());
+    assert!(
+        host.manager()
+            .start_preview_browser(Path::new("tcp://127.0.0.1:2375"), host.clone())
+            .await
+            .is_err()
+    );
+    host.deny_launch.store(true, Ordering::SeqCst);
+    assert!(
+        host.manager()
+            .start_preview_browser(Path::new(PREVIEW_SOCKET), host.clone())
+            .await
+            .is_err()
+    );
+    assert!(host.calls.lock().unwrap().is_empty());
 }

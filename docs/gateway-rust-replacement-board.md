@@ -78,6 +78,20 @@ standalone runtime owns the browser and the target it samples.
 [Rust preview mount](../packages/gateway-rust/src/runtime/preview_mount.rs) ·
 [Sandbox browser lease](../packages/gateway-rust/src/security/sandbox_manager.rs#L248).
 
+The native preview lease creates the sandbox with Docker before starting it.
+It uses the prepared native browser image and asks the local engine to allocate
+IPv4 loopback noVNC, VNC, and CDP ports. The reference container live-view path
+also disables the project mount and returns these three ports. The native lease
+validates the reported bindings before probing readiness. A failed create
+can reclaim an observed container only when its attempt label matches. A
+cancelled waiter leaves teardown to the supervisor, which removes the full
+container ID. The executable adapter, session wiring, Chromium network policy,
+and reconciliation of a stopped container that appears after failed-create
+inspection are open. This lease does not count as preview URL refresh coverage.
+[Reference live-view launcher](../packages/gateway/src/services/live-view-manager.ts#L74) ·
+[Native preview lease](../packages/gateway-rust/src/security/sandbox_manager_preview.rs) ·
+[Engine fixture](../packages/gateway-rust/src/security/sandbox_manager_browser_tests.rs).
+
 The replacement must check current session ownership and derive the subscriber
 scope from an authenticated, bound user socket. Before applying each sample,
 verify that the browser and preview still match the generation sampled. Verify

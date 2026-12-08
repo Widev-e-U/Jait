@@ -11,6 +11,10 @@ use tokio::sync::oneshot;
 mod lifecycle;
 pub use lifecycle::*;
 
+#[path = "sandbox_manager_preview.rs"]
+mod preview;
+pub use preview::{OwnedPreviewBrowser, PreviewBrowserAuthority};
+
 type Result<T> = std::result::Result<T, HostError>;
 fn error(message: impl Into<String>) -> HostError {
     HostError::Error(message.into())
@@ -516,18 +520,18 @@ impl SandboxManager {
                     };
                     let novnc_url = endpoint(inputs.novnc_port.get(), "/vnc_lite.html");
                     Self::wait_browser_ready(
-                        authority.as_ref(),
+                        |target, timeout| authority.probe(target, timeout),
                         BrowserProbe::Http(novnc_url.clone()),
                     )
                     .await?;
                     if let Some(port) = inputs.cdp_port.filter(|_| wait_for_cdp) {
                         Self::wait_browser_ready(
-                            authority.as_ref(),
+                            |target, timeout| authority.probe(target, timeout),
                             BrowserProbe::Tcp(std::net::SocketAddr::new(host, port.get())),
                         )
                         .await?;
                         Self::wait_browser_ready(
-                            authority.as_ref(),
+                            |target, timeout| authority.probe(target, timeout),
                             BrowserProbe::Http(endpoint(port.get(), "/json/version")),
                         )
                         .await?;
@@ -605,7 +609,7 @@ impl SandboxManager {
         Ok(())
     }
     async fn wait_browser_ready(
-        authority: &dyn BrowserStartupAuthority,
+        probe: impl Fn(BrowserProbe, u64) -> BoxFuture<'static, Result<bool>>,
         target: BrowserProbe,
     ) -> Result<()> {
         use tokio::time::{Duration, Instant, sleep, timeout_at};
@@ -615,11 +619,7 @@ impl SandboxManager {
             let until = deadline.min(now + Duration::from_millis(5_000));
             let attempt = until.saturating_duration_since(now);
             if matches!(
-                timeout_at(
-                    until,
-                    authority.probe(target.clone(), attempt.as_millis() as u64)
-                )
-                .await,
+                timeout_at(until, probe(target.clone(), attempt.as_millis() as u64)).await,
                 Ok(Ok(true))
             ) {
                 return Ok(());
