@@ -222,11 +222,13 @@ ID as part of the path, so the noVNC URL and the `live:<id>` token scope keep
 their existing shapes. A managed handle resolves only to the same lease and
 cannot resolve to the loopback proxy. Managed upgrades relay binary frames,
 reuse gateway origin and connection limits, and close when the browser lease
-or WebSocket transport shuts down. Focus and direct live-view grant requests
-use the same registry. Focused fixtures cover owner isolation, expiration,
-legacy port lookup, binary exchange and rejection of text frames. The composed
-managed launch, noVNC viewer grant and authenticated upgrade still need
-end-to-end verification.
+or WebSocket transport shuts down. Focus and live-view grant requests use the
+same registry. The noVNC viewer grant rewrites the selected socket path in a
+same-origin viewer URL, preserving query and fragment settings for both viewer
+variants. Focused fixtures cover owner isolation, expiration, legacy port
+lookup, binary exchange, rejection of text frames and viewer URL rewriting.
+The composed managed launch and authenticated viewer flow still need end-to-end
+verification.
 [Web client path validation](../apps/web/src/components/chat/chat-browser-view.tsx) ·
 [Live-view lookup](../packages/gateway-rust/src/routes/preview_proxy.rs) ·
 [WebSocket relay](../packages/gateway-rust/src/runtime/ws_transport.rs).

@@ -500,6 +500,71 @@ fn rewrite_text(body: &str, content_type: &str, prefix: &str, proxied_path: &str
     rewritten
 }
 
+struct LiveViewViewer {
+    query: Vec<(String, String)>,
+    fragment: Vec<(String, String)>,
+    path_in_query: bool,
+    handle: String,
+}
+
+impl LiveViewViewer {
+    fn parse(url: &url::Url) -> Option<Self> {
+        if !url.path().starts_with("/noVNC/") {
+            return None;
+        }
+        fn parameters(value: Option<&str>) -> Vec<(String, String)> {
+            url::form_urlencoded::parse(value.unwrap_or_default().as_bytes())
+                .into_owned()
+                .collect()
+        }
+        let query = parameters(url.query());
+        let fragment = parameters(url.fragment());
+        let query_path = query.iter().find(|(key, _)| key == "path");
+        let (_, path) = query_path.or_else(|| fragment.iter().find(|(key, _)| key == "path"))?;
+        let path = path.strip_prefix('/').unwrap_or(path);
+        let handle = path
+            .strip_prefix("api/live-view/")?
+            .strip_suffix("/websockify")?;
+        if handle.is_empty() || !handle.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let handle = handle.to_owned();
+        let path_in_query = query_path.is_some();
+        Some(Self {
+            query,
+            fragment,
+            path_in_query,
+            handle,
+        })
+    }
+
+    fn with_grant(mut self, mut url: url::Url, token: &str) -> url::Url {
+        let params = if self.path_in_query {
+            &mut self.query
+        } else {
+            &mut self.fragment
+        };
+        let mut replaced = false;
+        params.retain_mut(|(key, value)| {
+            if key != "path" {
+                return true;
+            }
+            if replaced {
+                return false;
+            }
+            *value = format!("preview/{token}/live/{}/websockify", self.handle);
+            replaced = true;
+            true
+        });
+        let fragment = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(self.fragment)
+            .finish();
+        url.query_pairs_mut().clear().extend_pairs(self.query);
+        url.set_fragment((!fragment.is_empty()).then_some(fragment.as_str()));
+        url
+    }
+}
+
 /// `POST /api/preview/access`: exchange a same-origin preview source for a token URL.
 async fn access(State(s): State<PreviewProxyRoutes>, headers: HeaderMap, body: Bytes) -> Response {
     let user = match auth::require_user(&s.auth, &headers).await {
@@ -534,6 +599,16 @@ async fn access(State(s): State<PreviewProxyRoutes>, headers: HeaderMap, body: B
         || !matches!(url.scheme(), "http" | "https")
     {
         return auth::response(400, json!({"error":"Preview must belong to this gateway"}));
+    }
+    if let Some(viewer) = LiveViewViewer::parse(&url) {
+        if s.live_ports.live_target(&user.id, &viewer.handle).is_none() {
+            return auth::response(404, json!({"error":"Preview not found"}));
+        }
+        let resource = format!("live:{}", viewer.handle);
+        let Ok(token) = sign_preview_token(&user.id, &resource, &s.auth.signing_secret()) else {
+            return auth::internal_error();
+        };
+        return auth::response(200, json!({"url":viewer.with_grant(url, &token).as_str()}));
     }
     static PROXY: OnceLock<Regex> = OnceLock::new();
     static FILE: OnceLock<Regex> = OnceLock::new();
@@ -608,6 +683,27 @@ mod tests {
         assert!(!r.allows("a", 3001));
         r.unregister("a", 3000);
         assert!(!r.allows("a", 3000));
+    }
+
+    #[test]
+    fn viewer_grants_rewrite_the_selected_path_and_keep_viewer_options() {
+        let query = url::Url::parse("https://example.test/noVNC/vnc_lite.html?autoconnect=1&path=%2Fapi%2Flive-view%2F123456789%2Fwebsockify&path=ignored#resize=scale").unwrap();
+        let viewer = LiveViewViewer::parse(&query).unwrap();
+        assert_eq!(viewer.handle, "123456789");
+        assert_eq!(
+            viewer.with_grant(query, "signed").as_str(),
+            "https://example.test/noVNC/vnc_lite.html?autoconnect=1&path=preview%2Fsigned%2Flive%2F123456789%2Fwebsockify#resize=scale"
+        );
+
+        let fragment = url::Url::parse("https://example.test/noVNC/vnc.html?resize=remote#path=api/live-view/6080/websockify&shared=1").unwrap();
+        let viewer = LiveViewViewer::parse(&fragment).unwrap();
+        assert_eq!(
+            viewer.with_grant(fragment, "signed").as_str(),
+            "https://example.test/noVNC/vnc.html?resize=remote#path=preview%2Fsigned%2Flive%2F6080%2Fwebsockify&shared=1"
+        );
+
+        let external = url::Url::parse("https://example.test/noVNC/vnc.html?path=wss://elsewhere/api/live-view/6080/websockify").unwrap();
+        assert!(LiveViewViewer::parse(&external).is_none());
     }
 
     #[test]
