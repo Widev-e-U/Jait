@@ -172,6 +172,7 @@ mod unix_impl {
 
     enum ManagedPageRequest<'a> {
         Navigate(&'a str),
+        History(HistoryDirection),
         Reload,
     }
 
@@ -1202,6 +1203,11 @@ mod unix_impl {
                     }
                     ManagedPageChange::Navigate(url)
                 }
+                ManagedPageRequest::History(direction) => ManagedPageChange::History {
+                    direction,
+                    origin: origin.url().origin(),
+                    cancel: cancel.clone(),
+                },
                 ManagedPageRequest::Reload => ManagedPageChange::Reload,
             };
             let _publication = tokio::select! {
@@ -1536,6 +1542,17 @@ mod unix_impl {
                     Ok(PreviewReply::Value(session))
                 }
                 PreviewOperation::History { direction } => {
+                    if let Some(session) = self
+                        .change_managed_page(
+                            &call.owner_id,
+                            &call.session_id,
+                            ManagedPageRequest::History(direction),
+                            &cancel,
+                        )
+                        .await?
+                    {
+                        return Ok(PreviewReply::Value(session));
+                    }
                     let Some(mut record) = self.get_browser(&call.owner_id, &call.session_id)
                     else {
                         return Ok(PreviewReply::Value(Value::Null));

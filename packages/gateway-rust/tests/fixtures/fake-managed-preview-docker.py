@@ -6,6 +6,7 @@ from pathlib import Path
 import select
 import socket
 import sys
+import time
 from urllib.parse import urlsplit
 
 config_flag, config, host_flag, host, command, *args = sys.argv[1:]
@@ -75,6 +76,14 @@ elif command == 'start':
     report = json.loads(state.read_text())
     port = report['config']['Cmd'][-1]
     location = f'http://127.0.0.1:{port}/'
+    startup = location + 'fixture?startup=1'
+    history = [
+        'about:blank', startup, location + 'redirect', startup + '#visible',
+        startup + '#noise', startup + '#noise', startup + '#anchor', 'http://127.0.0.1:1/',
+    ]
+    history_index = 0
+    history_moves = []
+    partial_history_event = b''
     current_url = 'about:blank'
     attached = False
     lifecycle = False
@@ -89,6 +98,7 @@ elif command == 'start':
         params = request.get('params', {})
         session = request.get('sessionId')
         event = None
+        bounce = None
         if method == 'Browser.getVersion':
             result = {'protocolVersion': '1.3'}
         elif method == 'Target.attachToTarget':
@@ -132,6 +142,7 @@ elif command == 'start':
                 assert current_url == location + 'fixture?startup=1#anchor'
                 assert urlsplit(current_url)._replace(fragment='') == previous
                 controlled = True
+                history_index = 6
                 result = {'frameId': 'main-frame'}
         elif method == 'Page.getFrameTree':
             assert attached and lifecycle and session == 'preview-session'
@@ -148,8 +159,58 @@ elif command == 'start':
             send_cdp({**event, 'params': {**event['params'], 'frameId': 'child-frame'}})
             reloaded = True
             result = {}
+        elif method == 'Page.getNavigationHistory':
+            assert attached and lifecycle and session == 'preview-session'
+            assert current_url == history[history_index]
+            result = {'currentIndex': history_index, 'entries': [
+                {'id': index, 'url': url} for index, url in enumerate(history)
+            ]}
+        elif method == 'Runtime.evaluate':
+            assert attached and lifecycle and session == 'preview-session'
+            assert params['returnByValue'] and params['expression'].startswith('[performance.timeOrigin,')
+            result = {'result': {'value': [1, 'Reloaded page', 0, 0 if history_index == 1 else 100, 30]}}
+        elif method == 'Page.navigateToHistoryEntry':
+            assert attached and lifecycle and session == 'preview-session'
+            target = params['entryId']
+            history_moves.append((history_index, target))
+            expected = [(6, 5), (5, 3), (3, 2), (3, 1), (1, 2), (1, 3), (3, 4), (3, 2), (3, 1)]
+            assert history_moves == expected[:len(history_moves)]
+            if target == 4:
+                # Acknowledge the command and stop just before a complete commit event.
+                send_cdp({'id': request['id'], 'sessionId': session, 'result': {}})
+                partial_history_event = json.dumps({
+                    'method': 'Page.navigatedWithinDocument', 'sessionId': session, 'params': {
+                        'frameId': 'child-frame', 'url': history[target],
+                    },
+                }).encode() + b'\0'
+                sys.stdout.buffer.write(partial_history_event[:30])
+                sys.stdout.buffer.flush()
+                Path.cwd().parent.joinpath('history-command-pending').touch()
+                continue
+            previous = history_index
+            history_index = target
+            current_url = history[target]
+            result = {}
+            if target == 2:
+                loader = f'redirect-loader-{len(history_moves)}'
+                send_cdp({'method': 'Page.frameNavigated', 'sessionId': session, 'params': {'frame': {
+                    'id': 'main-frame', 'url': current_url, 'loaderId': loader,
+                }}})
+                event = {'method': 'Page.lifecycleEvent', 'sessionId': session, 'params': {
+                    'frameId': 'main-frame', 'loaderId': loader, 'name': 'DOMContentLoaded',
+                }}
+                bounce = previous
+            else:
+                event = {'method': 'Page.navigatedWithinDocument', 'sessionId': session, 'params': {
+                    'frameId': 'main-frame', 'url': current_url,
+                }}
+                send_cdp({**event, 'params': {**event['params'], 'frameId': 'child-frame'}})
         elif method == 'Target.detachFromTarget':
             assert attached and params == {'sessionId': 'preview-session'}
+            if partial_history_event:
+                sys.stdout.buffer.write(partial_history_event[30:])
+                sys.stdout.buffer.flush()
+                partial_history_event = b''
             attached = False
             result = {}
         else:
@@ -182,6 +243,18 @@ elif command == 'start':
             if method == 'Page.reload':
                 assert not select.select([sys.stdin], [], [], 0.15)[0], 'reload detached before the main document was ready'
             send_cdp(event)
+        if bounce is not None:
+            time.sleep(0.05)
+            history_index = bounce
+            current_url = history[bounce]
+            # Cached document restores have no new DOMContentLoaded event.
+            url, _, fragment = current_url.partition('#')
+            send_cdp({'method': 'Page.frameNavigated', 'sessionId': session, 'params': {
+                'type': 'BackForwardCacheRestore', 'frame': {
+                    'id': 'main-frame', 'loaderId': 'reload-loader', 'url': url,
+                    'urlFragment': f'#{fragment}' if fragment else '',
+                },
+            }})
 elif command == 'exec':
     assert args[:3] == ['--interactive', '--user', '65534:65534']
     assert args[4:] == ['/usr/bin/socat', '-t', '1', 'STDIO', 'UNIX-CONNECT:/tmp/jait-preview-control/rfb.sock']

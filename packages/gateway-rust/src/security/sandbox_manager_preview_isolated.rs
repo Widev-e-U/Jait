@@ -4,6 +4,7 @@ use super::{
     ContainerInspect, PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewContainer, Result,
     SandboxKind, authorize_start, create_args, error,
 };
+use crate::{execution::process_runner::ProcessCancellation, routes::preview::HistoryDirection};
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::Value;
@@ -35,6 +36,15 @@ pub trait PreviewPipeControl: Send {
     fn reload(&mut self) -> BoxFuture<'_, Result<()>> {
         Box::pin(async { Err(error("Preview browser reload is unavailable")) })
     }
+    fn history<'a>(
+        &'a mut self,
+        _direction: HistoryDirection,
+        _origin: &'a url::Origin,
+        _authority: &'a dyn PreviewBrowserAuthority,
+        _cancel: &'a ProcessCancellation,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(error("Preview browser history is unavailable")) })
+    }
     fn page_metrics(&mut self) -> BoxFuture<'_, Result<Option<PreviewPageMetrics>>>;
 }
 
@@ -65,6 +75,27 @@ impl IsolatedPreviewBrowser {
     pub(crate) async fn reload(&mut self) -> Result<Option<PreviewPageMetrics>> {
         self.rfb_access.authority.authorize_start().await?;
         self.control.reload().await?;
+        self.page_metrics().await
+    }
+
+    pub(crate) async fn history(
+        &mut self,
+        direction: HistoryDirection,
+        origin: &url::Origin,
+        cancel: &ProcessCancellation,
+    ) -> Result<Option<PreviewPageMetrics>> {
+        self.rfb_access.authority.authorize_start().await?;
+        self.control
+            .history(
+                direction,
+                origin,
+                self.rfb_access.authority.as_ref(),
+                cancel,
+            )
+            .await?;
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
         self.page_metrics().await
     }
 

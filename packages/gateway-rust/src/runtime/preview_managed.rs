@@ -5,7 +5,11 @@ use super::{
 };
 use crate::{
     db::worker::DatabaseWorker,
-    routes::preview_proxy::{ManagedLiveViewRegistration, PreviewPortRegistry},
+    execution::process_runner::ProcessCancellation,
+    routes::{
+        preview::HistoryDirection,
+        preview_proxy::{ManagedLiveViewRegistration, PreviewPortRegistry},
+    },
     security::sandbox_manager::{
         PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewDockerHost, PreviewPageMetrics,
         PreviewRfbAccess,
@@ -51,6 +55,11 @@ enum BrowserRequest {
 
 pub(super) enum ManagedPageChange {
     Navigate(Url),
+    History {
+        direction: HistoryDirection,
+        origin: url::Origin,
+        cancel: ProcessCancellation,
+    },
     Reload,
 }
 
@@ -140,6 +149,11 @@ impl ManagedPreviewLease {
                                 ManagedPageChange::Navigate(url) => {
                                     browser.navigate_page(&url).await
                                 }
+                                ManagedPageChange::History {
+                                    direction,
+                                    origin,
+                                    cancel,
+                                } => browser.history(direction, &origin, &cancel).await,
                                 ManagedPageChange::Reload => browser.reload().await,
                             };
                             let _ = reply.send(result);

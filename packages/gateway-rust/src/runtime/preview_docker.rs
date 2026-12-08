@@ -3,12 +3,13 @@ use super::command::{CommandSpec, run_command};
 use crate::{
     contracts::bounded_json::Utf16Text,
     execution::process_runner::{ProcessCancellation, ProcessPool, ProcessRequest},
+    routes::preview::HistoryDirection,
     security::{
         sandbox_background_process::RunnerResult,
         sandbox_manager::{
-            BrowserImageAuthority, BrowserImageBuild, ContainerRuntime, PreviewDockerHost,
-            PreviewPageMetrics, PreviewPipeControl, SandboxKind, docker_socket_endpoint,
-            is_full_container_id,
+            BrowserImageAuthority, BrowserImageBuild, ContainerRuntime, PreviewBrowserAuthority,
+            PreviewDockerHost, PreviewPageMetrics, PreviewPipeControl, SandboxKind,
+            docker_socket_endpoint, is_full_container_id,
         },
     },
     tools::core_io::HostError,
@@ -16,7 +17,7 @@ use crate::{
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     fs,
     num::NonZeroU16,
     os::unix::fs::DirBuilderExt,
@@ -36,6 +37,9 @@ const MAX_BUFFER: usize = 256 * 1024;
 const MAX_COMMAND_MS: u64 = 30_000;
 const CDP_TIMEOUT: Duration = Duration::from_millis(2_500);
 const NAVIGATION_TIMEOUT: Duration = Duration::from_secs(30);
+const HISTORY_BOUNCE_WINDOW: Duration = Duration::from_millis(400);
+const HISTORY_VIEW: &str = "[performance.timeOrigin, document.title, Math.round(scrollX), \
+    Math.round(scrollY), document.body?.innerText.length ?? 0]";
 const RFB_START_TIMEOUT: Duration = Duration::from_secs(3);
 const RFB_STOP_TIMEOUT: Duration = Duration::from_secs(2);
 const RFB_STREAM_BUFFER: usize = 32 * 1024;
@@ -121,6 +125,7 @@ impl LocalPreviewDockerHost {
         let io = PreviewCdpIo {
             input: child.stdin.take().expect("piped preview Docker stdin"),
             output: BufReader::new(child.stdout.take().expect("piped preview Docker stdout")),
+            frame: Vec::new(),
             _lease: lease,
         };
         let workdir = self.workdir.clone();
@@ -366,6 +371,8 @@ pub struct PreviewCdpPipe {
 struct PreviewCdpIo {
     input: ChildStdin,
     output: BufReader<ChildStdout>,
+    // A bounded event wait can end between chunks of a frame.
+    frame: Vec<u8>,
     _lease: oneshot::Sender<()>,
 }
 
@@ -465,6 +472,37 @@ impl PreviewCdpPipe {
         )
         .await
         .map_err(|_| cdp_error("reload timed out"))??;
+        self.io = Some(io);
+        self.detach_page(&session).await
+    }
+
+    async fn history(
+        &mut self,
+        direction: HistoryDirection,
+        origin: &url::Origin,
+        authority: &dyn PreviewBrowserAuthority,
+        cancel: &ProcessCancellation,
+    ) -> Result<(), HostError> {
+        let session = self.attach_page().await?;
+        let tree = self
+            .request(json!({"method": "Page.getFrameTree", "sessionId": session}))
+            .await?;
+        let Some(frame) = tree["frameTree"]["frame"]["id"].as_str() else {
+            self.detach_page(&session).await?;
+            return Err(cdp_error("history could not identify the main document"));
+        };
+        let mut io = self.take_io()?;
+        let mut history = PreviewHistory {
+            io: &mut io,
+            id: &mut self.id,
+            session: &session,
+            frame,
+            page: HistoryPage::default(),
+            cancel,
+        };
+        timeout(NAVIGATION_TIMEOUT, history.go(direction, origin, authority))
+            .await
+            .map_err(|_| cdp_error("history navigation timed out"))??;
         self.io = Some(io);
         self.detach_page(&session).await
     }
@@ -630,7 +668,6 @@ impl PreviewCdpIo {
     }
 
     async fn read_frame(&mut self) -> Result<Value, HostError> {
-        let mut bytes = Vec::new();
         loop {
             let chunk = self
                 .output
@@ -642,15 +679,223 @@ impl PreviewCdpIo {
             }
             let end = chunk.iter().position(|byte| *byte == 0);
             let length = end.unwrap_or(chunk.len());
-            if length > MAX_BUFFER - bytes.len() {
+            if length > MAX_BUFFER - self.frame.len() {
                 return Err(cdp_error("frame exceeds the byte limit"));
             }
-            bytes.extend_from_slice(&chunk[..length]);
+            self.frame.extend_from_slice(&chunk[..length]);
             self.output.consume(length + usize::from(end.is_some()));
             if end.is_some() {
-                return serde_json::from_slice(&bytes).map_err(|_| cdp_error("malformed frame"));
+                let message = serde_json::from_slice(&self.frame);
+                self.frame.clear();
+                return message.map_err(|_| cdp_error("malformed frame"));
             }
         }
+    }
+}
+
+struct PreviewHistory<'a> {
+    io: &'a mut PreviewCdpIo,
+    id: &'a mut u64,
+    session: &'a str,
+    frame: &'a str,
+    page: HistoryPage,
+    cancel: &'a ProcessCancellation,
+}
+
+#[derive(Default)]
+struct HistoryPage {
+    url: String,
+    commits: usize,
+    loading: Option<String>,
+}
+
+impl HistoryPage {
+    fn observe(&mut self, session: &str, frame: &str, event: &Value) {
+        if event["sessionId"] != session {
+            return;
+        }
+        let params = &event["params"];
+        let url = match event["method"].as_str() {
+            Some("Page.frameNavigated") if params["frame"]["id"] == frame => {
+                let document = &params["frame"];
+                self.loading = if params["type"] == "BackForwardCacheRestore" {
+                    None
+                } else {
+                    document["loaderId"].as_str().map(str::to_owned)
+                };
+                document["url"].as_str().map(|url| {
+                    let fragment = document["urlFragment"].as_str().unwrap_or_default();
+                    format!("{url}{fragment}")
+                })
+            }
+            Some("Page.navigatedWithinDocument") if params["frameId"] == frame => {
+                params["url"].as_str().map(str::to_owned)
+            }
+            _ => {
+                if dom_ready(event, session).is_some_and(|(loaded_frame, loader)| {
+                    loaded_frame == frame && self.loading.as_deref() == Some(loader)
+                }) {
+                    self.loading = None;
+                }
+                None
+            }
+        };
+        if let Some(url) = url.filter(|url| *url != self.url) {
+            self.url = url;
+            self.commits += 1;
+        }
+    }
+}
+
+impl PreviewHistory<'_> {
+    async fn go(
+        &mut self,
+        direction: HistoryDirection,
+        origin: &url::Origin,
+        authority: &dyn PreviewBrowserAuthority,
+    ) -> Result<(), HostError> {
+        let step = match direction {
+            HistoryDirection::Back => -1,
+            HistoryDirection::Forward => 1,
+        };
+        let mut skipped = HashSet::new();
+        for _ in 0..8 {
+            if self.cancel.is_cancelled() {
+                return Ok(());
+            }
+            let history = self.command("Page.getNavigationHistory", json!({})).await?;
+            let (Some(entries), Some(index)) = (
+                history["entries"].as_array(),
+                history["currentIndex"]
+                    .as_u64()
+                    .and_then(|index| usize::try_from(index).ok()),
+            ) else {
+                return Err(cdp_error("invalid history response"));
+            };
+            let Some(current_url) = entries.get(index).and_then(|entry| entry["url"].as_str())
+            else {
+                return Err(cdp_error("invalid current history entry"));
+            };
+            let mut candidates = std::iter::successors(index.checked_add_signed(step), |index| {
+                index.checked_add_signed(step)
+            })
+            .map_while(|index| entries.get(index));
+            let Some(entry) = candidates.find(|entry| {
+                entry["url"] != current_url
+                    && !entry["id"].as_i64().is_some_and(|id| skipped.contains(&id))
+            }) else {
+                return Ok(());
+            };
+            let Some((entry_id, target)) = entry["id"].as_i64().zip(entry["url"].as_str()) else {
+                return Err(cdp_error("invalid history entry"));
+            };
+            // Avoid leaving the admitted preview through history or entering the blank start page.
+            if !url::Url::parse(target).is_ok_and(|url| {
+                url.origin() == *origin && url.username().is_empty() && url.password().is_none()
+            }) {
+                return Ok(());
+            }
+
+            let before = self.view().await?;
+            authority.authorize_start().await?;
+            if self.cancel.is_cancelled() {
+                return Ok(());
+            }
+            self.page.url = current_url.to_owned();
+            let previous = self.page.commits;
+            self.command("Page.navigateToHistoryEntry", json!({"entryId": entry_id}))
+                .await?;
+            if !self
+                .until(|page| page.commits > previous && page.loading.is_none())
+                .await?
+            {
+                return Ok(());
+            }
+
+            let landed = previous + 1;
+            if self.page.commits == landed
+                && let Some(before) = before
+                && self
+                    .view()
+                    .await?
+                    .is_some_and(|after| after[0] == before[0])
+            {
+                tokio::select! {
+                    biased;
+                    () = self.cancel.wait_cancelled() => return Ok(()),
+                    () = tokio::time::sleep(Duration::from_millis(150)) => {},
+                }
+                if self.view().await?.as_ref() == Some(&before) && self.page.commits == landed {
+                    skipped.insert(entry_id);
+                    continue;
+                }
+            }
+            for _ in 0..5 {
+                let observed = self.page.commits;
+                match timeout(
+                    HISTORY_BOUNCE_WINDOW,
+                    self.until(|page| page.commits > observed),
+                )
+                .await
+                {
+                    Ok(Ok(true)) => {}
+                    Ok(Ok(false)) => return Ok(()),
+                    Ok(Err(error)) => return Err(error),
+                    Err(_) => break,
+                }
+                if !self.until(|page| page.loading.is_none()).await? {
+                    return Ok(());
+                }
+            }
+            if self.page.commits == landed {
+                return Ok(());
+            }
+            skipped.insert(entry_id);
+        }
+        Ok(())
+    }
+
+    async fn view(&mut self) -> Result<Option<Value>, HostError> {
+        let result = self
+            .command(
+                "Runtime.evaluate",
+                json!({
+                    "expression": HISTORY_VIEW, "returnByValue": true,
+                }),
+            )
+            .await?;
+        Ok(result["result"]["value"]
+            .as_array()
+            .filter(|view| view.len() == 5 && view[0].is_number())
+            .map(|view| Value::Array(view.clone())))
+    }
+
+    async fn command(&mut self, method: &str, params: Value) -> Result<Value, HostError> {
+        *self.id += 1;
+        timeout(
+            CDP_TIMEOUT,
+            self.io.exchange(
+                *self.id,
+                json!({"method": method, "sessionId": self.session, "params": params}),
+                |event| self.page.observe(self.session, self.frame, &event),
+            ),
+        )
+        .await
+        .map_err(|_| cdp_error("history request timed out"))?
+    }
+
+    // A reply has already been consumed when we wait for events. The frame
+    // buffer survives interruption, so the actor can still detach cleanly.
+    async fn until(&mut self, condition: impl Fn(&HistoryPage) -> bool) -> Result<bool, HostError> {
+        while !condition(&self.page) {
+            let event = tokio::select! {
+                biased;
+                () = self.cancel.wait_cancelled() => return Ok(false),
+                event = self.io.read_frame() => event?,
+            };
+            self.page.observe(self.session, self.frame, &event);
+        }
+        Ok(!self.cancel.is_cancelled())
     }
 }
 
@@ -688,6 +933,18 @@ impl PreviewPipeControl for PreviewCdpPipe {
 
     fn reload(&mut self) -> BoxFuture<'_, Result<(), HostError>> {
         Box::pin(PreviewCdpPipe::reload(self))
+    }
+
+    fn history<'a>(
+        &'a mut self,
+        direction: HistoryDirection,
+        origin: &'a url::Origin,
+        authority: &'a dyn PreviewBrowserAuthority,
+        cancel: &'a ProcessCancellation,
+    ) -> BoxFuture<'a, Result<(), HostError>> {
+        Box::pin(PreviewCdpPipe::history(
+            self, direction, origin, authority, cancel,
+        ))
     }
 
     fn page_metrics(&mut self) -> BoxFuture<'_, Result<Option<PreviewPageMetrics>, HostError>> {

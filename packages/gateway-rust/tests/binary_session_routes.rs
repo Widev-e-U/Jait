@@ -1284,6 +1284,67 @@ server.listen(port, "127.0.0.1", () => {
             reloaded["session"]["remoteBrowser"],
             started["session"]["remoteBrowser"]
         );
+
+        let history = |token: &str, direction: &str| {
+            client
+                .post(format!("{}/api/preview/history", gateway.base))
+                .bearer_auth(token)
+                .json(&json!({"sessionId": session_id, "direction": direction}))
+                .send()
+        };
+        assert_eq!(history(&other, "back").await.unwrap().status(), 404);
+        let visible_anchor = format!("{startup_url}#visible");
+        // Forward at the approved-origin boundary, then back past silent entries,
+        // duplicates and a redirect. Another back at startup leaves about:blank unused.
+        for (direction, expected) in [
+            ("forward", anchored.as_str()),
+            ("back", startup_url.as_str()),
+            ("back", startup_url.as_str()),
+            ("forward", visible_anchor.as_str()),
+        ] {
+            let response = history(&owner, direction).await.unwrap();
+            let status = response.status();
+            let body = response.text().await.unwrap();
+            assert!(status.is_success(), "history {direction}: {status} {body}");
+            let result: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(result["session"]["metrics"]["url"], expected);
+            assert_eq!(
+                result["session"]["remoteBrowser"],
+                started["session"]["remoteBrowser"]
+            );
+        }
+
+        let pending_marker = gateway.directory.join("history-command-pending");
+        {
+            let pending = history(&owner, "forward");
+            tokio::pin!(pending);
+            let entered_cdp = async {
+                while !pending_marker.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            };
+            tokio::select! {
+                response = &mut pending => panic!("stalled history returned early: {response:?}"),
+                entered = tokio::time::timeout(Duration::from_secs(3), entered_cdp) => {
+                    entered.expect("history entered the CDP event wait");
+                }
+            }
+        }
+        let recovered: Value =
+            tokio::time::timeout(Duration::from_secs(5), history(&owner, "back"))
+                .await
+                .expect("cancelled history released the browser control")
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+        assert_eq!(recovered["session"]["metrics"]["url"], startup_url);
+        assert_eq!(
+            recovered["session"]["remoteBrowser"],
+            started["session"]["remoteBrowser"]
+        );
     }
 
     // GET /api/preview/session/:sessionId and /api/preview/logs/:sessionId
