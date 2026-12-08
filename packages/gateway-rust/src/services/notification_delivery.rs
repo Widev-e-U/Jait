@@ -1,17 +1,15 @@
 //! User notification receipts share the reference gateway's persisted ledger.
 use super::json_state::SessionStateService;
 use rusqlite::Connection;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 const KEY: &str = "notification.delivery";
 const TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
-pub(crate) fn read(db: &Connection, user: &str, id: &str) -> rusqlite::Result<bool> {
-    let store = SessionStateService::new(db);
-    let scope = format!("notifications:{user}");
-    let mut stored = store.get(&scope, Some(&[KEY.into()]))?;
-    let Some(deliveries) = stored.get_mut(KEY).and_then(Value::as_array_mut) else {
-        return Ok(false);
+fn list(store: &SessionStateService<'_>, scope: &str) -> rusqlite::Result<Vec<Value>> {
+    let mut stored = store.get(scope, Some(&[KEY.into()]))?;
+    let Some(Value::Array(mut deliveries)) = stored.remove(KEY) else {
+        return Ok(Vec::new());
     };
     let cutoff = chrono::Utc::now().timestamp_millis() - TTL_MS;
     deliveries.retain(|entry| {
@@ -19,6 +17,22 @@ pub(crate) fn read(db: &Connection, user: &str, id: &str) -> rusqlite::Result<bo
             .as_i64()
             .is_some_and(|time| time >= cutoff)
     });
+    Ok(deliveries)
+}
+
+pub(crate) fn visible(db: &Connection, user: &str) -> rusqlite::Result<Vec<Value>> {
+    let mut deliveries = list(
+        &SessionStateService::new(db),
+        &format!("notifications:{user}"),
+    )?;
+    deliveries.retain(|entry| entry["external"].as_bool() != Some(true));
+    Ok(deliveries)
+}
+
+pub(crate) fn read(db: &Connection, user: &str, id: &str) -> rusqlite::Result<bool> {
+    let store = SessionStateService::new(db);
+    let scope = format!("notifications:{user}");
+    let mut deliveries = list(&store, &scope)?;
     let Some(entry) = deliveries
         .iter_mut()
         .find(|entry| entry["id"].as_str() == Some(id))
@@ -35,7 +49,10 @@ pub(crate) fn read(db: &Connection, user: &str, id: &str) -> rusqlite::Result<bo
     if !(unread || external) {
         return Ok(false);
     }
-    store.set(&scope, &stored)?;
+    store.set(
+        &scope,
+        &Map::from_iter([(KEY.into(), Value::Array(deliveries))]),
+    )?;
     Ok(true)
 }
 

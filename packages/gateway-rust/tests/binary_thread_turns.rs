@@ -2551,7 +2551,10 @@ async fn completed_chat_turn_notifies_and_notification_read_clears_it_through_th
         json!({"type":"resource.subscribe","payload":{"resource":"root:/chat-notifications"}});
     ws.send(snapshot_request.clone()).await;
     let empty = ws.until("notification.snapshot", WAIT).await.unwrap();
-    assert_eq!(empty["payload"], json!({"notifications": []}));
+    assert_eq!(
+        empty["payload"],
+        json!({"notifications": [], "deliveries": []})
+    );
 
     let (status, events) = chat_send(&client, &base, &owner, &session, "follow up please").await;
     assert_eq!(status, 200, "{events:?}");
@@ -2597,13 +2600,19 @@ async fn completed_chat_turn_notifies_and_notification_read_clears_it_through_th
     ws.send(snapshot_request.clone()).await;
     let snapshot = ws.until("notification.snapshot", WAIT).await.unwrap();
     assert_eq!(snapshot["sessionId"], "");
-    assert_eq!(snapshot["payload"], json!({"notifications": [unread]}));
+    assert_eq!(
+        snapshot["payload"],
+        json!({"notifications": [unread], "deliveries": []})
+    );
     stranger_ws.send(snapshot_request.clone()).await;
     let foreign = stranger_ws
         .until("notification.snapshot", WAIT)
         .await
         .unwrap();
-    assert_eq!(foreign["payload"], json!({"notifications": []}));
+    assert_eq!(
+        foreign["payload"],
+        json!({"notifications": [], "deliveries": []})
+    );
 
     // Another user cannot clear it, and a malformed request is refused.
     stranger_ws
@@ -2649,7 +2658,10 @@ async fn completed_chat_turn_notifies_and_notification_read_clears_it_through_th
     let mut fresh = WsClient::connect(&base, &owner).await;
     fresh.send(snapshot_request).await;
     let snapshot = fresh.until("notification.snapshot", WAIT).await.unwrap();
-    assert_eq!(snapshot["payload"], json!({"notifications": [read]}));
+    assert_eq!(
+        snapshot["payload"],
+        json!({"notifications": [read], "deliveries": []})
+    );
     model_task.abort();
 }
 

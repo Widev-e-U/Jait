@@ -3621,8 +3621,7 @@ fn send_to_identity(
     }
 }
 
-/// `resource.subscribe` of `root:/chat-notifications`: the user's completion-notification
-/// read states for chats they can still open (`ws.ts` `notification.snapshot`).
+/// Replay the owner's notification read states and unscoped deliveries upon subscription.
 async fn send_chat_notification_snapshot(
     hub: &WsHub,
     client_id: &str,
@@ -3632,10 +3631,11 @@ async fn send_chat_notification_snapshot(
         return;
     };
     // A failed lookup sends nothing rather than an empty list that would clear the client.
-    let Some(notifications) = authority.chat_notifications(&user).await else {
+    let Some(snapshot) = authority.notification_snapshot(&user).await else {
         return;
     };
-    let session_ids = notifications
+    let session_ids = snapshot
+        .notifications
         .iter()
         .filter_map(|state| state["sessionId"].as_str().map(str::to_owned))
         .collect();
@@ -3647,7 +3647,7 @@ async fn send_chat_notification_snapshot(
         envelope(
             "notification.snapshot",
             Some(""),
-            json!({ "notifications": notifications }),
+            json!({ "notifications": snapshot.notifications, "deliveries": snapshot.deliveries }),
         ),
         DeliveryScope::OwnerSessions {
             user_id: user.clone(),

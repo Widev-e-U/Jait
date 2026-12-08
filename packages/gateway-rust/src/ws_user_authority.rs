@@ -18,6 +18,11 @@ pub struct WsUserAuthority {
     timeout: Duration,
 }
 
+pub(crate) struct NotificationSnapshot {
+    pub notifications: Vec<serde_json::Value>,
+    pub deliveries: Vec<serde_json::Value>,
+}
+
 impl WsUserAuthority {
     /// Use an existing worker and an explicit deadline for each check.
     pub fn new(database: DatabaseWorker, timeout: Duration) -> Self {
@@ -118,11 +123,10 @@ impl WsUserAuthority {
         .ok()?
     }
 
-    /// The owner's completion-notification read states, for the
-    /// `root:/chat-notifications` snapshot. As in the reference, a state is listed
-    /// only while its chat is still accessible: owned by `user` and not deleted.
+    /// The owner's notification snapshot for `root:/chat-notifications`.
+    /// A chat state is listed only while the owner can still open that chat.
     /// `None` when the lookup fails or exceeds the deadline.
-    pub(crate) async fn chat_notifications(&self, user: &str) -> Option<Vec<serde_json::Value>> {
+    pub(crate) async fn notification_snapshot(&self, user: &str) -> Option<NotificationSnapshot> {
         if user.is_empty() || self.timeout.is_zero() {
             return None;
         }
@@ -143,7 +147,11 @@ impl WsUserAuthority {
                         visible.push(state);
                     }
                 }
-                Ok(visible)
+                let deliveries = crate::services::notification_delivery::visible(db, &user)?;
+                Ok(NotificationSnapshot {
+                    notifications: visible,
+                    deliveries,
+                })
             }),
         )
         .await

@@ -192,7 +192,45 @@ async fn mobile_routes_through_the_binary() {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
     let ws_url = format!("{}/ws", gateway.base.replacen("http://", "ws://", 1));
-    let mut request = ws_url.into_client_request().unwrap();
+    let snapshot = |token: &str| {
+        let mut request = ws_url.as_str().into_client_request().unwrap();
+        request
+            .headers_mut()
+            .insert("Authorization", format!("Bearer {token}").parse().unwrap());
+        async move {
+            let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+            socket
+                .send(Message::Text(
+                    json!({"type":"resource.subscribe","payload":{"resource":"root:/chat-notifications"}})
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let message = socket.next().await.unwrap().unwrap();
+                    if let Message::Text(text) = message {
+                        let event: Value = serde_json::from_str(&text).unwrap();
+                        if event["type"] == "notification.snapshot" {
+                            break event["payload"].clone();
+                        }
+                    }
+                }
+            })
+            .await
+            .expect("notification snapshot timed out")
+        }
+    };
+    assert_eq!(
+        snapshot(&other).await,
+        json!({"notifications":[],"deliveries":[]})
+    );
+    assert_eq!(
+        snapshot(&owner).await,
+        json!({"notifications":[],"deliveries":[deliveries[1]]})
+    );
+    let mut request = ws_url.as_str().into_client_request().unwrap();
     request
         .headers_mut()
         .insert("Authorization", format!("Bearer {owner}").parse().unwrap());
@@ -253,6 +291,10 @@ async fn mobile_routes_through_the_binary() {
         json!([cleared[0], {"id":"thread:newer","createdAt":now}])
     );
     drop(socket);
+    assert_eq!(
+        snapshot(&owner).await,
+        json!({"notifications":[],"deliveries":[cleared[0],{"id":"thread:newer","createdAt":now}]})
+    );
     drop(db);
 
     let mut ids = Vec::new();
