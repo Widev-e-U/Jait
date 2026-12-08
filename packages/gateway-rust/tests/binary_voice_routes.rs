@@ -16,6 +16,10 @@ struct Gateway {
 
 impl Gateway {
     fn start() -> Self {
+        Self::start_with_env([])
+    }
+
+    fn start_with_env<'a>(env: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/binary-voice-routes-tests")
             .join(uuid::Uuid::new_v4().to_string());
@@ -30,6 +34,7 @@ impl Gateway {
             .env("JAIT_RUST_PROJECT_ROOT", &directory)
             .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
             .env("JWT_SECRET", "isolated-repos-secret")
+            .envs(env)
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
@@ -378,6 +383,111 @@ async fn voice_routes_through_the_binary() {
         )
     );
     speech.abort();
+}
+
+#[tokio::test]
+async fn wyoming_requires_matching_operator_destination_and_credential() {
+    use axum::{Json, Router, body::Bytes, http::HeaderMap, response::IntoResponse, routing::post};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ha_url = format!("http://{}/", listener.local_addr().unwrap());
+    let upstream = Router::new().route(
+        "/api/stt/stt.configured",
+        post(|headers: HeaderMap, audio: Bytes| async move {
+            assert_eq!(headers["authorization"], "Bearer fixture-ha-token");
+            assert_eq!(headers["content-type"], "audio/wav");
+            assert_eq!(
+                headers["x-speech-content"],
+                "language=de, format=wav, codec=pcm, bit_rate=16, sample_rate=16000, channel=1"
+            );
+            match audio.as_ref() {
+                [0, 0, 0] => {
+                    Json(json!({"result":"success","text":"fixture transcript"})).into_response()
+                }
+                [1, 1, 1] => axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                _ => panic!("unexpected Wyoming upload"),
+            }
+        }),
+    );
+    let upstream = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    let gateway = Gateway::start_with_env([
+        ("HA_URL", ha_url.as_str()),
+        ("HA_TOKEN", "fixture-ha-token"),
+        ("HA_STT_ENTITY", "stt.configured"),
+    ]);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let response = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let registration = response.json::<Value>().await.unwrap();
+    let token = registration["access_token"].as_str().unwrap();
+    let transcribe = |audio: &str| {
+        client
+            .post(format!("{}/api/voice/transcribe-audio", gateway.base))
+            .bearer_auth(token)
+            .json(&json!({"provider":"wyoming","audioBase64":audio}))
+            .send()
+    };
+    assert_eq!(transcribe("AAAA").await.unwrap().status(), 400);
+    let save_settings = |ha_token: &str, entity: &str| {
+        client
+            .patch(format!("{}/api/auth/settings", gateway.base))
+            .bearer_auth(token)
+            .json(&json!({"api_keys":{"HA_URL":ha_url,"HA_TOKEN":ha_token,"HA_STT_ENTITY":entity}}))
+            .send()
+    };
+    for (ha_token, entity, detail) in [
+        (
+            "other-token",
+            "stt.configured",
+            "STT credential differs from configured authority",
+        ),
+        (
+            "fixture-ha-token",
+            "stt.other",
+            "STT endpoint has no destination grant",
+        ),
+    ] {
+        assert_eq!(save_settings(ha_token, entity).await.unwrap().status(), 200);
+        let response = transcribe("AAAA").await.unwrap();
+        assert_eq!(response.status(), 502);
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            json!({
+                "error":"TRANSCRIPTION_FAILED", "details":detail,
+            })
+        );
+    }
+    assert_eq!(
+        save_settings("fixture-ha-token", "stt.configured")
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let response = transcribe("AAAA").await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"text":"fixture transcript"})
+    );
+    let response = transcribe("AQEB").await.unwrap();
+    assert_eq!(response.status(), 502);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({
+            "error":"TRANSCRIPTION_FAILED", "details":"No text returned from Wyoming STT",
+        })
+    );
+    upstream.abort();
 }
 
 #[tokio::test]

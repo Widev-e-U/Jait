@@ -8813,7 +8813,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/voice.rs",
-        "line": 416
+        "line": 422
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8834,7 +8834,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/voice.rs",
-        "line": 418
+        "line": 424
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8855,7 +8855,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/voice.rs",
-        "line": 418
+        "line": 424
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8876,7 +8876,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/voice.rs",
-        "line": 415
+        "line": 421
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8895,7 +8895,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/voice.rs",
-        "line": 422
+        "line": 428
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -8916,7 +8916,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/voice.rs",
-        "line": 417
+        "line": 423
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
