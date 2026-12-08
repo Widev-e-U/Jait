@@ -507,7 +507,18 @@ impl MobilePushService {
                     .into(),
             );
         }
-        for key in ["link", "replaceId", "sessionId"] {
+        if notification.get("synchronized").and_then(Value::as_bool) == Some(true) {
+            data.insert("synchronized".into(), "true".into());
+        }
+        for key in [
+            "link",
+            "replaceId",
+            "sessionId",
+            "agentId",
+            "agentName",
+            "agentRole",
+            "agentAvatar",
+        ] {
             if let Some(value) = notification
                 .get(key)
                 .and_then(Value::as_str)

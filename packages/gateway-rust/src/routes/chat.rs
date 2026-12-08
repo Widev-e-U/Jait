@@ -230,6 +230,7 @@ pub struct ChatRoutes {
     pub(crate) project_activity: Option<crate::services::projects::ProjectActivitySink>,
     /// Publishes the completion notification of a chat turn that finished normally.
     pub(crate) completion: Option<crate::runtime::chat_completion::CompletionSink>,
+    pub(crate) thread_completion: Option<crate::runtime::chat_completion::UserNotificationSink>,
     pub(crate) consent: Option<crate::security::consent_manager::ConsentManager>,
     pub(crate) consent_claim: Option<super::consent::ConsentClaim>,
     pub(crate) ws_hub: Option<Arc<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>>,
@@ -297,6 +298,7 @@ impl ChatRoutes {
             session_events: None,
             project_activity: None,
             completion: None,
+            thread_completion: None,
             consent: None,
             consent_claim: None,
             ws_hub: None,
@@ -1790,6 +1792,7 @@ struct ThreadStatusUpdate {
     status: Value,
     message: Option<Value>,
     terminal_activity: Option<Value>,
+    notification: Option<Value>,
 }
 
 enum ThreadStatusGuard {
@@ -1855,6 +1858,11 @@ async fn write_thread_status(
         {
             return Ok(None);
         }
+        let notify = super::threads::can_notify_thread_finish(&transaction, &id, &owner, status)
+            .unwrap_or_else(|error| {
+                eprintln!("Could not determine whether to notify the owner of thread completion: {error}");
+                false
+            });
         let predicate = if matches!(guard, ThreadStatusGuard::Finish) {
             " AND status IS NOT 'interrupted'"
         } else {
@@ -1905,9 +1913,18 @@ async fn write_thread_status(
             crate::services::thread_activity::append_activity(&transaction, &id, kind, summary, None)
         })
         .transpose()?;
-        let status = thread_status_event(&transaction, &id, status, error.as_deref())?;
+        let status_event = thread_status_event(&transaction, &id, status, error.as_deref())?;
+        let notification = if notify {
+            super::threads::record_thread_finish(&transaction, &id, &owner, &status_event["thread"], status)
+                .unwrap_or_else(|error| {
+                    eprintln!("Could not store the owner's thread completion notification: {error}");
+                    None
+                })
+        } else {
+            None
+        };
         transaction.commit()?;
-        Ok::<_, DbError>(Some(ThreadStatusUpdate { status, message: activity, terminal_activity }))
+        Ok::<_, DbError>(Some(ThreadStatusUpdate { status: status_event, message: activity, terminal_activity, notification }))
     })
     .await
     .map_err(|_| ())
@@ -2376,6 +2393,7 @@ async fn admit_thread_turn(
     let manager = state.manager.clone();
     let auth_state = state.auth.clone();
     let thread_events = state.thread_events.clone();
+    let thread_completion = state.thread_completion.clone();
     let user_events = state.user_events.clone();
     let thread_id = id.clone();
     tokio::spawn(async move {
@@ -2471,6 +2489,9 @@ async fn admit_thread_turn(
             }
             if let Some(events) = thread_events {
                 events("thread.status", update.status);
+            }
+            if let (Some(deliver), Some(notification)) = (thread_completion, update.notification) {
+                deliver(&context.user_id, notification);
             }
         }
         drop(sender);

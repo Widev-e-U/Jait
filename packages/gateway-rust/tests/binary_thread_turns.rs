@@ -1627,6 +1627,10 @@ async fn thread_stop_during_consent_broadcasts_interrupted_and_a_stale_approval_
         )
         .await
     {
+        assert_ne!(
+            later["type"], "notification",
+            "stopped run sent a completion"
+        );
         if later["type"] == "thread.status" {
             assert!(
                 !matches!(
@@ -2559,6 +2563,99 @@ async fn busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binar
         }),
         "the queued message must reach the model"
     );
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn thread_completion_notification_survives_reconnect_and_is_owned_by_the_runner() {
+    let (model_base, model_task) = serve_model(Model::default()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    configure_model(&client, base, &owner, &model_base).await;
+    let (thread, _) = new_thread(&client, base, &owner, &gateway.directory).await;
+    let stranger = register_stranger(&client, base, &owner).await;
+    let mut socket = WsClient::connect(base, &owner).await;
+    let mut stranger_socket = WsClient::connect(base, &stranger).await;
+    let subscribe =
+        json!({"type":"resource.subscribe","payload":{"resource":"root:/chat-notifications"}});
+    let mut previous_id = None;
+
+    for _ in 0..2 {
+        let (status, body) = post_json(
+            &client,
+            base,
+            &owner,
+            &format!("/api/threads/{thread}/start"),
+            json!({"message":"follow up please"}),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let activities = socket.activities_before_status(&thread, "completed").await;
+        let started_at = activities
+            .iter()
+            .find(|activity| activity["activity"]["payload"]["role"] == "user")
+            .expect("a new run must append a user activity")["activity"]["createdAt"]
+            .as_str()
+            .unwrap();
+        let id = format!("thread-complete:{thread}:{started_at}");
+        assert_ne!(previous_id.as_deref(), Some(id.as_str()));
+        let live = socket.until("notification", WAIT).await.unwrap();
+        let expected = json!({
+            "id": id, "synchronized": true, "kind": "completion", "includeToast": true,
+            "link": format!("/threads?threadId={thread}"), "title": "Thread finished",
+            "body": "thread turn", "level": "success",
+        });
+        assert_eq!(live["sessionId"], "");
+        assert_eq!(live["payload"], expected);
+        assert!(
+            stranger_socket
+                .until("notification", Duration::from_millis(250))
+                .await
+                .is_none()
+        );
+
+        let mut reconnected = WsClient::connect(base, &owner).await;
+        let read = json!({"type":"notification.read","payload":{"id":id}});
+        stranger_socket.send(read.clone()).await;
+        stranger_socket.send(subscribe.clone()).await;
+        let stranger_snapshot = stranger_socket
+            .until("notification.snapshot", WAIT)
+            .await
+            .unwrap();
+        assert_eq!(stranger_snapshot["payload"]["deliveries"], json!([]));
+        reconnected.send(subscribe.clone()).await;
+        let snapshot = reconnected
+            .until("notification.snapshot", WAIT)
+            .await
+            .unwrap();
+        let deliveries = snapshot["payload"]["deliveries"].as_array().unwrap();
+        assert_eq!(
+            deliveries.iter().filter(|entry| entry["id"] == id).count(),
+            1
+        );
+        assert_eq!(deliveries[0]["notification"], expected);
+
+        reconnected.send(read).await;
+        let cleared = socket.until("notification.cleared", WAIT).await.unwrap();
+        assert_eq!(
+            cleared["payload"],
+            json!({"id":id,"sessionId":"","replaceId":id,"read":true})
+        );
+        reconnected.send(subscribe.clone()).await;
+        let snapshot = reconnected
+            .until("notification.snapshot", WAIT)
+            .await
+            .unwrap();
+        assert_eq!(snapshot["payload"]["deliveries"][0]["id"], id);
+        assert!(
+            snapshot["payload"]["deliveries"][0]
+                .get("notification")
+                .is_none()
+        );
+        previous_id = Some(id);
+    }
     model_task.abort();
 }
 

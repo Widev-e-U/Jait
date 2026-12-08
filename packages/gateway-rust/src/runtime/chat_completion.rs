@@ -175,6 +175,34 @@ pub(crate) fn completion_sink(
     })
 }
 
+pub(crate) type UserNotificationSink = Arc<dyn Fn(&str, Value) + Send + Sync>;
+
+/// Deliver a persisted user notification to the owner's sockets and phones.
+pub(crate) fn user_notification_sink(
+    hub: Arc<Mutex<Option<Arc<WsHub>>>>,
+    push: Option<Arc<MobilePushService>>,
+) -> UserNotificationSink {
+    Arc::new(move |owner, notification| {
+        if let Some(hub) = hub.lock().ok().and_then(|slot| slot.clone()) {
+            hub.broadcast_user_event(
+                owner,
+                json!({
+                    "type": "notification",
+                    "sessionId": "",
+                    "timestamp": crate::security::protocols::now_iso8601(),
+                    "payload": notification,
+                }),
+            );
+        }
+        if let (Some(push), Value::Object(notification)) = (push.clone(), notification) {
+            let owner = owner.to_owned();
+            tokio::spawn(async move {
+                let _ = push.send_chat_completed(&owner, &notification).await;
+            });
+        }
+    })
+}
+
 /// Dismiss a read completion notification on the user's phones (`onChatNotificationRead`).
 pub(crate) fn read_sink(push: Arc<MobilePushService>) -> Arc<dyn Fn(String, Value) + Send + Sync> {
     Arc::new(move |user: String, state: Value| {

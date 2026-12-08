@@ -570,6 +570,112 @@ fn run_started_at(conn: &Connection, thread_id: &str) -> rusqlite::Result<Option
     .optional()
 }
 
+/// Check the pre-update row so retries and stopped runs cannot publish a completion.
+pub(crate) fn can_notify_thread_finish(
+    conn: &Connection,
+    id: &str,
+    owner: &str,
+    status: &str,
+) -> rusqlite::Result<bool> {
+    if owner.is_empty() || !matches!(status, "completed" | "blocked" | "error") {
+        return Ok(false);
+    }
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_threads t
+         WHERE t.id = ?1 AND t.user_id = ?2 AND t.status = 'running'
+           AND NOT EXISTS (SELECT 1 FROM team_room_deliveries d WHERE d.session_id = t.id))",
+        params![id, owner],
+        |row| row.get(0),
+    )
+}
+
+pub(crate) fn record_thread_finish(
+    conn: &Connection,
+    id: &str,
+    owner: &str,
+    thread: &Value,
+    status: &str,
+) -> rusqlite::Result<Option<Value>> {
+    let reason = match status {
+        "completed" => "Thread finished",
+        "blocked" => "Thread blocked",
+        _ => "Thread failed",
+    };
+    let started_at = if status == "completed" {
+        run_started_at(conn, id)?
+    } else {
+        None
+    };
+    let run = started_at
+        .as_deref()
+        .or_else(|| thread["updatedAt"].as_str())
+        .unwrap_or_default();
+    let notification_id = format!("thread-complete:{id}:{run}");
+    let body = String::from_utf16_lossy(
+        &thread["title"]
+            .as_str()
+            .unwrap_or_default()
+            .encode_utf16()
+            .take(200)
+            .collect::<Vec<_>>(),
+    );
+    let thread_link = crate::services::primary_link::encode_uri_component(id);
+    let mut notification = json!({
+        "id": notification_id, "synchronized": true, "kind": "completion", "includeToast": true,
+        "link": format!("/threads?threadId={thread_link}"),
+        "title": reason, "body": body,
+        "level": if status == "completed" { "success" } else { "warning" },
+    });
+    if let Some(persona) = thread["personaAgentId"].as_str()
+        && let Some(agent) = select_persona_agent(conn, persona, owner)?
+    {
+        if let Some(id) = agent["id"].as_str() {
+            let id = id
+                .split(|c: char| c.is_ascii_control())
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !id.trim().is_empty() {
+                notification["agentId"] = json!(id.trim());
+            }
+        }
+        for (field, key) in [
+            ("name", "agentName"),
+            ("role", "agentRole"),
+            ("avatar", "agentAvatar"),
+        ] {
+            let Some(label) = agent[field].as_str() else {
+                continue;
+            };
+            let label = label.replace(|c: char| c.is_ascii_control(), " ");
+            let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !label.is_empty() {
+                let label = if label.encode_utf16().count() > 64 {
+                    format!(
+                        "{}…",
+                        String::from_utf16_lossy(
+                            &label.encode_utf16().take(63).collect::<Vec<_>>()
+                        )
+                    )
+                } else {
+                    label
+                };
+                notification[key] = json!(label);
+                if field == "name" {
+                    notification["title"] = json!(format!("{label} · {reason}"));
+                }
+            }
+        }
+    }
+    Ok(crate::services::notification_delivery::publish(
+        conn,
+        owner,
+        &notification_id,
+        &notification,
+    )?
+    .then_some(notification))
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ThreadRuntime {
