@@ -29,6 +29,9 @@ pub struct PreviewPageMetrics {
 pub trait PreviewPipeControl: Send {
     fn probe(&mut self) -> BoxFuture<'_, Result<()>>;
     fn navigate<'a>(&'a mut self, url: &'a Url) -> BoxFuture<'a, Result<()>>;
+    fn navigate_page<'a>(&'a mut self, url: &'a Url) -> BoxFuture<'a, Result<()>> {
+        self.navigate(url)
+    }
     fn page_metrics(&mut self) -> BoxFuture<'_, Result<Option<PreviewPageMetrics>>>;
 }
 
@@ -48,6 +51,12 @@ impl IsolatedPreviewBrowser {
 
     pub(crate) fn take_initial_page(&mut self) -> Option<PreviewPageMetrics> {
         self.initial_page.take()
+    }
+
+    pub(crate) async fn navigate_page(&mut self, url: &Url) -> Result<Option<PreviewPageMetrics>> {
+        self.rfb_access.authority.authorize_start().await?;
+        self.control.navigate_page(url).await?;
+        self.page_metrics().await
     }
 
     pub(crate) async fn page_metrics(&mut self) -> Result<Option<PreviewPageMetrics>> {

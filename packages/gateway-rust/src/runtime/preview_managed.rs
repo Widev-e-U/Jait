@@ -15,7 +15,8 @@ use crate::{
 };
 use futures_util::future::BoxFuture;
 use std::{path::Path, sync::Arc, time::Duration};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Mutex, mpsc, oneshot};
+use url::Url;
 
 type Result<T> = std::result::Result<T, HostError>;
 
@@ -43,18 +44,39 @@ fn require_current(origin: &ReadyPreviewOrigin) -> Result<()> {
 
 type MetricsReply = oneshot::Sender<Result<Option<PreviewPageMetrics>>>;
 
+enum BrowserRequest {
+    Metrics(MetricsReply),
+    Navigate(Url, MetricsReply),
+}
+
 #[derive(Clone)]
-pub(super) struct ManagedPreviewMetrics(mpsc::Sender<MetricsReply>);
+pub(super) struct ManagedPreviewMetrics {
+    requests: mpsc::Sender<BrowserRequest>,
+    // Keep requests ordered through publication of their results.
+    pub publication: Arc<Mutex<()>>,
+}
 
 impl ManagedPreviewMetrics {
     pub async fn read(&self) -> Option<PreviewPageMetrics> {
         let (reply, result) = oneshot::channel();
-        self.0.try_send(reply).ok()?;
+        self.requests
+            .try_send(BrowserRequest::Metrics(reply))
+            .ok()?;
         tokio::time::timeout(Duration::from_millis(2_500), result)
             .await
             .ok()?
             .ok()?
             .ok()?
+    }
+
+    pub async fn navigate(&self, url: Url) -> Result<Option<PreviewPageMetrics>> {
+        let closed = || HostError::Error("Preview browser lease has closed".into());
+        let (reply, result) = oneshot::channel();
+        self.requests
+            .send(BrowserRequest::Navigate(url, reply))
+            .await
+            .map_err(|_| closed())?;
+        result.await.map_err(|_| closed())?
     }
 }
 
@@ -98,14 +120,20 @@ impl ManagedPreviewLease {
         let initial_page = browser.take_initial_page();
         let (close, closed) = oneshot::channel();
         let (finished, supervisor) = oneshot::channel();
-        let (metrics, mut requests) = mpsc::channel::<MetricsReply>(1);
+        let (metrics, mut requests) = mpsc::channel::<BrowserRequest>(1);
         docker.supervise_preview(Box::pin(async move {
-            let serve_metrics = async {
-                while let Some(mut reply) = requests.recv().await {
-                    tokio::select! {
-                        biased;
-                        () = reply.closed() => {},
-                        result = browser.page_metrics() => { let _ = reply.send(result); }
+            let serve_requests = async {
+                while let Some(request) = requests.recv().await {
+                    // Finish any exchange already written to the pipe before
+                    // processing the next request, even if the caller leaves.
+                    match request {
+                        BrowserRequest::Metrics(reply) if !reply.is_closed() => {
+                            let _ = reply.send(browser.page_metrics().await);
+                        }
+                        BrowserRequest::Navigate(url, reply) if !reply.is_closed() => {
+                            let _ = reply.send(browser.navigate_page(&url).await);
+                        }
+                        _ => {}
                     }
                 }
             };
@@ -113,7 +141,7 @@ impl ManagedPreviewLease {
                 biased;
                 () = relay.closed() => {},
                 _ = closed => relay.stop().await,
-                () = serve_metrics => relay.stop().await,
+                () = serve_requests => relay.stop().await,
             }
             drop(requests);
             match finished.send(browser.stop().await) {
@@ -125,7 +153,10 @@ impl ManagedPreviewLease {
             owner,
             registration: None,
             rfb_access,
-            metrics: ManagedPreviewMetrics(metrics),
+            metrics: ManagedPreviewMetrics {
+                requests: metrics,
+                publication: Arc::new(Mutex::new(())),
+            },
             initial_page,
             close,
             supervisor,

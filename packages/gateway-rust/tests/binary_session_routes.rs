@@ -1232,6 +1232,36 @@ server.listen(port, "127.0.0.1", () => {
             .await
             .unwrap();
         assert_eq!(state["session"]["metrics"]["url"], next_url);
+
+        let anchored = format!("{startup_url}#anchor");
+        let navigate = |token: &str, url: &str| {
+            client
+                .post(format!("{}/api/preview/navigate", gateway.base))
+                .bearer_auth(token)
+                .json(&json!({"sessionId": session_id, "url": url}))
+                .send()
+        };
+        assert_eq!(navigate(&other, &anchored).await.unwrap().status(), 404);
+        assert_eq!(
+            navigate(&owner, "http://127.0.0.1:1/")
+                .await
+                .unwrap()
+                .status(),
+            400
+        );
+        let navigated: Value = navigate(&owner, &anchored)
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(navigated["session"]["metrics"]["url"], anchored);
+        assert_eq!(
+            navigated["session"]["remoteBrowser"],
+            started["session"]["remoteBrowser"]
+        );
     }
 
     // GET /api/preview/session/:sessionId and /api/preview/logs/:sessionId

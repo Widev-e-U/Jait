@@ -385,7 +385,7 @@ impl PreviewCdpPipe {
         }
     }
 
-    async fn navigate(&mut self, url: &url::Url) -> Result<(), HostError> {
+    async fn navigate(&mut self, url: &url::Url, require_document: bool) -> Result<(), HostError> {
         let target = timeout(CDP_TIMEOUT, async {
             loop {
                 let page = self.single_page().await?;
@@ -418,15 +418,22 @@ impl PreviewCdpPipe {
 
         let mut io = self.take_io()?;
         self.id += 1;
-        timeout(NAVIGATION_TIMEOUT, io.navigate(self.id, session, url))
-            .await
-            .map_err(|_| cdp_error("startup navigation timed out"))??;
+        let navigated = timeout(
+            NAVIGATION_TIMEOUT,
+            io.navigate(self.id, session, url, require_document),
+        )
+        .await
+        .map_err(|_| cdp_error("navigation timed out"))??;
         self.io = Some(io);
         self.request(json!({
             "method": "Target.detachFromTarget", "params": {"sessionId": session}
         }))
         .await?;
-        Ok(())
+        if navigated {
+            Ok(())
+        } else {
+            Err(cdp_error("navigation failed"))
+        }
     }
 
     async fn single_page(&mut self) -> Result<Value, HostError> {
@@ -474,7 +481,13 @@ impl PreviewCdpPipe {
 }
 
 impl PreviewCdpIo {
-    async fn navigate(&mut self, id: u64, session: &str, url: &url::Url) -> Result<(), HostError> {
+    async fn navigate(
+        &mut self,
+        id: u64,
+        session: &str,
+        url: &url::Url,
+        require_document: bool,
+    ) -> Result<bool, HostError> {
         // The lifecycle event can arrive before the navigate response identifies its loader.
         let mut loaded = VecDeque::new();
         let result = self
@@ -493,23 +506,31 @@ impl PreviewCdpIo {
                 },
             )
             .await?;
-        let Some((frame, loader)) = result["frameId"].as_str().zip(result["loaderId"].as_str())
-        else {
-            return Err(cdp_error("startup navigation did not create a document"));
-        };
         if result.get("errorText").is_some() || result["isDownload"] == true {
-            return Err(cdp_error("startup navigation failed"));
+            return Ok(false);
         }
+        let frame = result["frameId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| cdp_error("navigation response lacks a frame"))?;
+        let Some(loader) = result.get("loaderId") else {
+            // Chromium omits the loader ID for same-document navigation.
+            return Ok(!require_document);
+        };
+        let loader = loader
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| cdp_error("navigation response has an invalid loader"))?;
         if loaded
             .iter()
             .any(|(f, l)| (f.as_str(), l.as_str()) == (frame, loader))
         {
-            return Ok(());
+            return Ok(true);
         }
         loop {
             let event = self.read_frame().await?;
             if dom_ready(&event, session) == Some((frame, loader)) {
-                return Ok(());
+                return Ok(true);
             }
         }
     }
@@ -596,7 +617,11 @@ impl PreviewPipeControl for PreviewCdpPipe {
     }
 
     fn navigate<'a>(&'a mut self, url: &'a url::Url) -> BoxFuture<'a, Result<(), HostError>> {
-        Box::pin(PreviewCdpPipe::navigate(self, url))
+        Box::pin(PreviewCdpPipe::navigate(self, url, true))
+    }
+
+    fn navigate_page<'a>(&'a mut self, url: &'a url::Url) -> BoxFuture<'a, Result<(), HostError>> {
+        Box::pin(PreviewCdpPipe::navigate(self, url, false))
     }
 
     fn page_metrics(&mut self) -> BoxFuture<'_, Result<Option<PreviewPageMetrics>, HostError>> {

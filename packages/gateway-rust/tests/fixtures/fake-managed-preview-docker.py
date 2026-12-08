@@ -78,6 +78,7 @@ elif command == 'start':
     attached = False
     lifecycle = False
     sample = 0
+    controlled = False
     report['running'] = True
     state.write_text(json.dumps(report))
     while (request := receive_cdp_message()) is not None:
@@ -101,26 +102,34 @@ elif command == 'start':
             result = {}
         elif method == 'Page.navigate':
             assert attached and lifecycle and session == 'preview-session'
-            current_url = params['url']
-            assert current_url == location + 'fixture?startup=1'
-            target = urlsplit(current_url)
-            # The approved request travels through the browser's sole origin relay.
-            with socket.socket(socket.AF_UNIX) as relay:
-                relay.settimeout(3)
-                relay.connect(report['mounts'][0]['Source'])
-                relay.sendall(f'GET {target.path}?{target.query} HTTP/1.1\r\nHost: {target.netloc}\r\nConnection: close\r\n\r\n'.encode())
-                with relay.makefile('rb') as response:
-                    assert b'preview-ok:/fixture?startup=1' in response.read(4096)
-            result = {'frameId': 'main-frame', 'loaderId': 'startup-loader'}
-            event = {'method': 'Page.lifecycleEvent', 'sessionId': session, 'params': {
-                'frameId': 'main-frame', 'loaderId': 'startup-loader', 'name': 'DOMContentLoaded',
-            }}
-            send_cdp({**event, 'params': {**event['params'], 'loaderId': 'old-loader'}})
-            marker = Path.cwd().parent / 'startup-navigation'
-            if not marker.exists():
-                marker.touch()
-                send_cdp(event)
-                event = None
+            if current_url == 'about:blank':
+                current_url = params['url']
+                assert current_url == location + 'fixture?startup=1'
+                target = urlsplit(current_url)
+                # The approved request travels through the browser's sole origin relay.
+                with socket.socket(socket.AF_UNIX) as relay:
+                    relay.settimeout(3)
+                    relay.connect(report['mounts'][0]['Source'])
+                    relay.sendall(f'GET {target.path}?{target.query} HTTP/1.1\r\nHost: {target.netloc}\r\nConnection: close\r\n\r\n'.encode())
+                    with relay.makefile('rb') as response:
+                        assert b'preview-ok:/fixture?startup=1' in response.read(4096)
+                result = {'frameId': 'main-frame', 'loaderId': 'startup-loader'}
+                event = {'method': 'Page.lifecycleEvent', 'sessionId': session, 'params': {
+                    'frameId': 'main-frame', 'loaderId': 'startup-loader', 'name': 'DOMContentLoaded',
+                }}
+                send_cdp({**event, 'params': {**event['params'], 'loaderId': 'old-loader'}})
+                marker = Path.cwd().parent / 'startup-navigation'
+                if not marker.exists():
+                    marker.touch()
+                    send_cdp(event)
+                    event = None
+            else:
+                previous = urlsplit(current_url)
+                current_url = params['url']
+                assert current_url == location + 'fixture?startup=1#anchor'
+                assert urlsplit(current_url)._replace(fragment='') == previous
+                controlled = True
+                result = {'frameId': 'main-frame'}
         elif method == 'Target.detachFromTarget':
             assert attached and params == {'sessionId': 'preview-session'}
             attached = False
@@ -129,6 +138,8 @@ elif command == 'start':
             assert method == 'Target.getTargets'
             if current_url == 'about:blank':
                 url, title = current_url, ''
+            elif controlled:
+                url, title = current_url, 'Startup page'
             elif sample == 0:
                 url, title = current_url, 'Startup page'
                 sample += 1

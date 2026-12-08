@@ -1108,6 +1108,9 @@ mod unix_impl {
             if !hub.has_session_subscriber(&owner_id, session_id).await {
                 return;
             }
+            let Ok(_publication) = sampler.publication.try_lock() else {
+                return;
+            };
             let Some(page) = sampler.read().await else {
                 return;
             };
@@ -1135,6 +1138,106 @@ mod unix_impl {
             meta.updated_at = sampled_at.clone();
             *metrics = Some(SampledPage { page, sampled_at });
             self.broadcast(&owner_id, session_id, owner.session_json(session_id, None));
+        }
+
+        async fn navigate_managed(
+            &self,
+            owner_id: &str,
+            session_id: &str,
+            target: &str,
+            cancel: &ProcessCancellation,
+        ) -> Result<Option<Value>, PreviewFailure> {
+            let Some(owner) = self.owners.lock().await.get(owner_id).cloned() else {
+                return Ok(None);
+            };
+            let (origin, handle, browser) = {
+                let owner = owner.lock().await;
+                let Some(viewer) = owner
+                    .meta
+                    .get(session_id)
+                    .and_then(|m| m.managed_viewer.as_ref())
+                else {
+                    return Ok(None);
+                };
+                let ManagedViewer::Ready { lease, handle, .. } = viewer else {
+                    return Ok(Some(Value::Null));
+                };
+                let Some(origin) = owner
+                    .host
+                    .state(session_id)
+                    .and_then(|state| owner.host.ready_origin(session_id, state.generation))
+                else {
+                    return Ok(Some(Value::Null));
+                };
+                if !lease.is_open() {
+                    return Ok(Some(Value::Null));
+                }
+                (origin, *handle, lease.metrics())
+            };
+
+            let url = url::Url::parse(target)
+                .ok()
+                .filter(|url| {
+                    matches!(url.scheme(), "http" | "https")
+                        && url.username().is_empty()
+                        && url.password().is_none()
+                        && !target.chars().any(char::is_control)
+                })
+                .ok_or_else(|| {
+                    PreviewFailure::NavigateMessage(
+                        "Enter an HTTP or HTTPS URL without credentials.".into(),
+                    )
+                })?;
+            if url.origin() != origin.url().origin() {
+                return Err(PreviewFailure::NavigateMessage(
+                    "This preview only supports its approved local origin.".into(),
+                ));
+            }
+            let _publication = tokio::select! {
+                biased;
+                () = cancel.wait_cancelled() => return Ok(Some(Value::Null)),
+                guard = browser.publication.lock() => guard,
+            };
+            if !origin.is_current() {
+                return Ok(Some(Value::Null));
+            }
+            let result = tokio::select! {
+                biased;
+                () = cancel.wait_cancelled() => return Ok(Some(Value::Null)),
+                result = browser.navigate(url) => result,
+            };
+            let mut owner = owner.lock().await;
+            let Some(meta) = owner.meta.get_mut(session_id) else {
+                return Ok(Some(Value::Null));
+            };
+            let Some(ManagedViewer::Ready {
+                lease,
+                handle: current,
+                metrics,
+                ..
+            }) = &mut meta.managed_viewer
+            else {
+                return Ok(Some(Value::Null));
+            };
+            if *current != handle
+                || !lease.is_open()
+                || !origin.is_current()
+                || cancel.is_cancelled()
+            {
+                return Ok(Some(Value::Null));
+            }
+            let Some(page) = result.map_err(|_| PreviewFailure::Failed)? else {
+                return Err(PreviewFailure::Failed);
+            };
+            if !url::Url::parse(&page.url).is_ok_and(|url| url.origin() == origin.url().origin()) {
+                return Err(PreviewFailure::Failed);
+            }
+            let sampled_at = now_iso();
+            meta.updated_at = sampled_at.clone();
+            *metrics = Some(SampledPage { page, sampled_at });
+            let session = owner.session_json(session_id, None);
+            self.broadcast(owner_id, session_id, session.clone());
+            Ok(Some(session))
         }
 
         pub(crate) async fn shutdown(&self) {
@@ -1369,6 +1472,12 @@ mod unix_impl {
                     Ok(PreviewReply::Value(session))
                 }
                 PreviewOperation::Navigate { url } => {
+                    if let Some(session) = self
+                        .navigate_managed(&call.owner_id, &call.session_id, &url, &cancel)
+                        .await?
+                    {
+                        return Ok(PreviewReply::Value(session));
+                    }
                     let Some(mut record) = self.get_browser(&call.owner_id, &call.session_id)
                     else {
                         return Ok(PreviewReply::Value(Value::Null));
