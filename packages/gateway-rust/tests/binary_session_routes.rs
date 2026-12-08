@@ -1291,6 +1291,13 @@ server.listen(port, "127.0.0.1", () => {
                 "URL: {startup_url}\nTitle: Fixture page\nActive element: button - Save draft - #save-draft\nDialogs: (none)\n\nText:\nManage drafts"
             )
         );
+        let page_attachments = gateway.directory.join("page-attachments");
+        assert_eq!(
+            std::fs::read_to_string(&page_attachments).unwrap(),
+            "attached\n"
+        );
+        // Chromium can detach while the same target continues to be discoverable.
+        std::fs::write(gateway.directory.join("detach-preview-target"), "").unwrap();
         let unmatched_selector = r#"[data-testid="missing draft"]"#;
         let missing: Value = inspect(&owner, unmatched_selector)
             .await
@@ -1457,6 +1464,11 @@ server.listen(port, "127.0.0.1", () => {
             );
         }
 
+        let page_attachments = gateway.directory.join("page-attachments");
+        assert_eq!(
+            std::fs::read_to_string(&page_attachments).unwrap(),
+            "attached\nattached\n"
+        );
         let pending_marker = gateway.directory.join("history-command-pending");
         {
             let pending = history(&owner, "forward");
@@ -1484,6 +1496,10 @@ server.listen(port, "127.0.0.1", () => {
                 .await
                 .unwrap();
         assert_eq!(recovered["session"]["metrics"]["url"], startup_url);
+        assert_eq!(
+            std::fs::read_to_string(page_attachments).unwrap(),
+            "attached\nattached\nattached\n"
+        );
         assert_eq!(
             recovered["session"]["remoteBrowser"],
             started["session"]["remoteBrowser"]

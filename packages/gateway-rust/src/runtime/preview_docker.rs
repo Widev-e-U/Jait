@@ -129,6 +129,7 @@ impl LocalPreviewDockerHost {
             output: BufReader::new(child.stdout.take().expect("piped preview Docker stdout")),
             frame: Vec::new(),
             frame_state: CdpFrameState::Command,
+            page: None,
             _lease: lease,
         };
         let workdir = self.workdir.clone();
@@ -377,7 +378,13 @@ struct PreviewCdpIo {
     // A bounded event wait can end between chunks of a frame.
     frame: Vec<u8>,
     frame_state: CdpFrameState,
+    page: Option<CdpPageAttachment>,
     _lease: oneshot::Sender<()>,
+}
+
+struct CdpPageAttachment {
+    target_id: String,
+    session_id: String,
 }
 
 enum CdpFrameState {
@@ -418,6 +425,14 @@ impl PreviewCdpPipe {
             .as_str()
             .filter(|id| !id.is_empty())
             .ok_or_else(|| cdp_error("startup page is unavailable"))?;
+        let io = self
+            .io
+            .as_ref()
+            .ok_or_else(|| cdp_error("pipe is closed"))?;
+        if let Some(page) = io.page.as_ref().filter(|page| page.target_id == target_id) {
+            return Ok(page.session_id.clone());
+        }
+        self.detach_page().await?;
         let attached = self.request(json!({
             "method": "Target.attachToTarget", "params": {"targetId": target_id, "flatten": true}
         })).await?;
@@ -425,6 +440,10 @@ impl PreviewCdpPipe {
             .as_str()
             .filter(|id| !id.is_empty())
             .ok_or_else(|| cdp_error("startup page attachment is unavailable"))?;
+        self.io.as_mut().expect("successful CDP request").page = Some(CdpPageAttachment {
+            target_id: target_id.to_owned(),
+            session_id: session.to_owned(),
+        });
         self.request(json!({"method": "Page.enable", "sessionId": session}))
             .await?;
         self.request(json!({
@@ -432,14 +451,24 @@ impl PreviewCdpPipe {
             "params": {"enabled": true}
         }))
         .await?;
-        Ok(session.to_owned())
+        self.io
+            .as_ref()
+            .and_then(|io| io.page.as_ref())
+            .map(|page| page.session_id.clone())
+            .ok_or_else(|| cdp_error("startup page detached during initialization"))
     }
 
-    async fn detach_page(&mut self, session: &str) -> Result<(), HostError> {
-        self.request(json!({
-            "method": "Target.detachFromTarget", "params": {"sessionId": session}
-        }))
-        .await?;
+    async fn detach_page(&mut self) -> Result<(), HostError> {
+        let io = self
+            .io
+            .as_mut()
+            .ok_or_else(|| cdp_error("pipe is closed"))?;
+        if let Some(page) = io.page.take() {
+            self.request(json!({
+                "method": "Target.detachFromTarget", "params": {"sessionId": page.session_id}
+            }))
+            .await?;
+        }
         Ok(())
     }
 
@@ -454,7 +483,6 @@ impl PreviewCdpPipe {
         .await
         .map_err(|_| cdp_error("navigation timed out"))??;
         self.io = Some(io);
-        self.detach_page(&session).await?;
         if navigated {
             Ok(())
         } else {
@@ -471,7 +499,6 @@ impl PreviewCdpPipe {
             .await?;
         let main = &tree["frameTree"]["frame"];
         let Some((frame, loader)) = main["id"].as_str().zip(main["loaderId"].as_str()) else {
-            self.detach_page(&session).await?;
             return Err(cdp_error("reload could not identify the main document"));
         };
         let mut io = self.take_io()?;
@@ -483,7 +510,7 @@ impl PreviewCdpPipe {
         .await
         .map_err(|_| cdp_error("reload timed out"))??;
         self.io = Some(io);
-        self.detach_page(&session).await
+        Ok(())
     }
 
     async fn history(
@@ -498,7 +525,6 @@ impl PreviewCdpPipe {
             .request(json!({"method": "Page.getFrameTree", "sessionId": session}))
             .await?;
         let Some(frame) = tree["frameTree"]["frame"]["id"].as_str() else {
-            self.detach_page(&session).await?;
             return Err(cdp_error("history could not identify the main document"));
         };
         let mut io = self.take_io()?;
@@ -514,16 +540,17 @@ impl PreviewCdpPipe {
             .await
             .map_err(|_| cdp_error("history navigation timed out"))??;
         self.io = Some(io);
-        self.detach_page(&session).await
+        if cancel.is_cancelled() {
+            // Cancelled history may leave a partially read lifecycle event.
+            // Detach through the same reader before accepting another action.
+            self.detach_page().await?;
+        }
+        Ok(())
     }
 
     async fn screenshot(&mut self, origin: &url::Origin) -> Result<Option<String>, HostError> {
         let session = self.attach_page().await?;
-        let capture = self.capture_page(origin, &session).await;
-        let detached = self.detach_page(&session).await;
-        let data = capture?;
-        detached?;
-        Ok(data)
+        self.capture_page(origin, &session).await
     }
 
     async fn capture_page(
@@ -582,10 +609,7 @@ impl PreviewCdpPipe {
         let session = self.attach_page().await?;
         let inspection = self
             .inspect_page(origin, selector, authority, &session)
-            .await;
-        let detached = self.detach_page(&session).await;
-        let inspection = inspection?;
-        detached?;
+            .await?;
         authority.authorize_capture().await?;
         Ok(inspection)
     }
@@ -760,7 +784,7 @@ impl PreviewCdpIo {
             return Ok(true);
         }
         loop {
-            let event = self.read_frame().await?;
+            let event = self.read_event().await?;
             if dom_ready(&event, session) == Some((frame, loader)) {
                 return Ok(true);
             }
@@ -791,7 +815,7 @@ impl PreviewCdpIo {
         )
         .await?;
         while !ready {
-            ready = document_ready(&self.read_frame().await?);
+            ready = document_ready(&self.read_event().await?);
         }
         Ok(())
     }
@@ -822,7 +846,7 @@ impl PreviewCdpIo {
             .map_err(|_| cdp_error("pipe write failed"))?;
         loop {
             let mut message = self.read_frame_bounded(limit).await?;
-            if message.get("id").is_none() && message["method"].is_string() {
+            if is_cdp_event(&message) {
                 on_event(message);
                 continue;
             }
@@ -839,8 +863,12 @@ impl PreviewCdpIo {
         }
     }
 
-    async fn read_frame(&mut self) -> Result<Value, HostError> {
-        self.read_frame_bounded(MAX_BUFFER).await
+    async fn read_event(&mut self) -> Result<Value, HostError> {
+        let event = self.read_frame_bounded(MAX_BUFFER).await?;
+        if !is_cdp_event(&event) {
+            return Err(cdp_error("unexpected message while waiting for an event"));
+        }
+        Ok(event)
     }
 
     async fn read_frame_bounded(&mut self, limit: usize) -> Result<Value, HostError> {
@@ -893,10 +921,18 @@ impl PreviewCdpIo {
                 let message = serde_json::from_slice::<Value>(&self.frame);
                 self.frame.clear();
                 let message = message.map_err(|_| cdp_error("malformed frame"))?;
-                if matches!(state, CdpFrameState::Idle)
-                    && (message.get("id").is_some() || !message["method"].is_string())
-                {
+                if matches!(state, CdpFrameState::Idle) && !is_cdp_event(&message) {
                     return Err(cdp_error("unexpected idle message"));
+                }
+                if is_cdp_event(&message)
+                    && message.get("sessionId").is_none()
+                    && message["method"] == "Target.detachedFromTarget"
+                    && self
+                        .page
+                        .as_ref()
+                        .is_some_and(|page| message["params"]["sessionId"] == page.session_id)
+                {
+                    self.page = None;
                 }
                 return Ok(Some(message));
             }
@@ -1102,12 +1138,16 @@ impl PreviewHistory<'_> {
             let event = tokio::select! {
                 biased;
                 () = self.cancel.wait_cancelled() => return Ok(false),
-                event = self.io.read_frame() => event?,
+                event = self.io.read_event() => event?,
             };
             self.page.observe(self.session, self.frame, &event);
         }
         Ok(!self.cancel.is_cancelled())
     }
+}
+
+fn is_cdp_event(message: &Value) -> bool {
+    message.get("id").is_none() && message["method"].is_string()
 }
 
 fn dom_ready<'a>(event: &'a Value, session: &str) -> Option<(&'a str, &'a str)> {
@@ -1475,6 +1515,22 @@ mod tests {
             assert_eq!(pipe.probe().await, Err(cdp_error("pipe is closed")));
         }
         timeout(Duration::from_secs(2), host.drain()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn attached_pipe_rejects_replies_in_post_response_event_waits() {
+        let fixture = Fixture::new();
+        let host = fixture.host();
+        let mut pipe = host.start_attached(&"f".repeat(64)).unwrap();
+        pipe.probe().await.unwrap();
+
+        let mut io = pipe.take_io().unwrap();
+        let event = io.read_event().await.unwrap();
+        assert_eq!(dom_ready(&event, "page"), Some(("main", "document")));
+        assert_eq!(
+            io.read_event().await,
+            Err(cdp_error("unexpected message while waiting for an event"))
+        );
     }
 
     #[tokio::test]

@@ -67,6 +67,11 @@ if [[ "$5" == start && "$#" == 8 ]]; then
         c*) printf '%s\0' '{"id":2,"result":{"protocolVersion":"1.3"}}' ;;
         d*) printf '%s' '{"id":1' ;;
         e*) exec /bin/sleep 30 ;;
+        f*)
+            printf '%s\0' '{"id":1,"result":{"protocolVersion":"1.3"}}'
+            printf '%s\0' '{"sessionId":"page","method":"Page.lifecycleEvent","params":{"name":"DOMContentLoaded","frameId":"main","loaderId":"document"}}'
+            printf '%s\0' '{"id":1,"sessionId":"page","method":"Page.lifecycleEvent","params":{"name":"DOMContentLoaded","frameId":"main","loaderId":"other"}}'
+            ;;
         *) exit 70 ;;
     esac
     exit 0

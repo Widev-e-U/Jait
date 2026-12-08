@@ -127,6 +127,8 @@ elif command == 'start':
             assert params == {'targetId': 'preview-page', 'flatten': True}
             assert not attached
             attached = True
+            with Path.cwd().parent.joinpath("page-attachments").open("a") as log:
+                log.write("attached\n")
             result = {'sessionId': 'preview-session'}
         elif method == 'Page.enable':
             assert attached and session == 'preview-session'
@@ -281,6 +283,12 @@ elif command == 'start':
             result = {}
         else:
             assert method == 'Target.getTargets'
+            detach = Path.cwd().parent / 'detach-preview-target'
+            if attached and detach.exists():
+                detach.unlink()
+                attached = False
+                lifecycle = False
+                send_cdp({'method': 'Target.detachedFromTarget', 'params': {'sessionId': 'preview-session'}})
             if current_url == 'about:blank':
                 url, title = current_url, ''
             elif controlled:
