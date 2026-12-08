@@ -4,7 +4,7 @@ use crate::security::sandbox_manager::BrowserProbe;
 use serde::Deserialize;
 use std::{num::NonZeroU16, sync::OnceLock, time::Duration};
 
-const DISCOVERY_TIMEOUT: Duration = Duration::from_millis(2_500);
+pub(super) const QUERY_TIMEOUT: Duration = Duration::from_millis(2_500);
 const TARGET_LIST_LIMIT: usize = 64 * 1024;
 
 /// Constructed only from Docker-verified preview ports and fixed readiness paths.
@@ -53,6 +53,7 @@ impl From<PreviewBrowserProbe> for BrowserProbe {
 #[derive(Debug, PartialEq, Eq)]
 pub struct PreviewCdpTarget {
     port: NonZeroU16,
+    container_id: String,
     id: String,
 }
 
@@ -64,6 +65,18 @@ impl PreviewCdpTarget {
     pub fn websocket_url(&self) -> String {
         format!("ws://127.0.0.1:{}/devtools/page/{}", self.port, self.id)
     }
+
+    pub(super) fn belongs_to(&self, port: NonZeroU16, container_id: &str) -> bool {
+        self.port == port && self.container_id == container_id
+    }
+
+    pub(super) async fn current_url(&self) -> Result<Option<String>> {
+        let page = load_page(self.port).await?;
+        if page.id != self.id {
+            return Err(error("Preview CDP page was replaced"));
+        }
+        Ok(page.url.filter(|url| can_publish_url(url)))
+    }
 }
 
 #[derive(Deserialize)]
@@ -71,13 +84,24 @@ struct Target {
     #[serde(rename = "type")]
     kind: String,
     id: String,
+    url: Option<String>,
 }
 
-pub(super) async fn discover(port: NonZeroU16) -> Result<PreviewCdpTarget> {
-    let request_failed = |_| error("Preview CDP target discovery request failed");
+pub(super) async fn discover(port: NonZeroU16, container_id: &str) -> Result<PreviewCdpTarget> {
+    let page = load_page(port).await?;
+    // Derive the socket destination without using any URLs in the response.
+    Ok(PreviewCdpTarget {
+        port,
+        container_id: container_id.to_owned(),
+        id: page.id,
+    })
+}
+
+async fn load_page(port: NonZeroU16) -> Result<Target> {
+    let request_failed = |_| error("Preview CDP target list request failed");
     let mut response = client()
         .get(loopback_url(port, "/json/list"))
-        .timeout(DISCOVERY_TIMEOUT)
+        .timeout(QUERY_TIMEOUT)
         .send()
         .await
         .map_err(request_failed)?;
@@ -109,9 +133,20 @@ pub(super) async fn discover(port: NonZeroU16) -> Result<PreviewCdpTarget> {
     {
         return Err(error("Invalid preview CDP page ID"));
     }
-    // Chromium's JSON also advertises URLs. Derive our destination without
-    // using them, so the response cannot choose a host, port or path.
-    Ok(PreviewCdpTarget { port, id: page.id })
+    Ok(page)
+}
+
+fn can_publish_url(raw: &str) -> bool {
+    if raw == "about:blank" {
+        return true;
+    }
+    !raw.chars().any(char::is_control)
+        && reqwest::Url::parse(raw).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.host().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+        })
 }
 
 fn loopback_url(port: NonZeroU16, path: &str) -> String {
@@ -189,8 +224,10 @@ mod tests {
         let (port, server) = discovery_response(
             r#"[{"type":"worker","id":"OTHER"},{"type":"page","id":"CDP123","webSocketDebuggerUrl":"ws://127.0.0.1:1/unrelated"}]"#,
         ).await;
-        let target = discover(port).await.unwrap();
+        let target = discover(port, "leased-container").await.unwrap();
         assert_eq!(target.id(), "CDP123");
+        assert!(target.belongs_to(port, "leased-container"));
+        assert!(!target.belongs_to(port, "previous-container"));
         assert_eq!(
             target.websocket_url(),
             format!("ws://127.0.0.1:{port}/devtools/page/CDP123")
@@ -220,7 +257,7 @@ mod tests {
         ] {
             let (port, server) = discovery_response(body).await;
             assert!(
-                matches!(discover(port).await, Err(crate::tools::core_io::HostError::Error(detail)) if detail == expected)
+                matches!(discover(port, "leased-container").await, Err(crate::tools::core_io::HostError::Error(detail)) if detail == expected)
             );
             server.await.unwrap();
         }
@@ -232,12 +269,33 @@ mod tests {
             "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/\r\nContent-Length: 0\r\n\r\n";
         let (port, server) = serve("/json/list", response.into()).await;
         assert!(
-            matches!(discover(port).await, Err(crate::tools::core_io::HostError::Error(detail)) if detail == "Preview CDP target list unavailable")
+            matches!(discover(port, "leased-container").await, Err(crate::tools::core_io::HostError::Error(detail)) if detail == "Preview CDP target list unavailable")
         );
         server.await.unwrap();
         let (port, server) = serve("/json/version", response.into()).await;
         assert!(!PreviewBrowserProbe::cdp(port).ready(1_000).await.unwrap());
         server.await.unwrap();
+    }
+
+    #[test]
+    fn page_urls_exclude_credentials_and_browser_internal_content() {
+        for published in [
+            "about:blank",
+            "http://localhost:3000/page",
+            "https://jait.test/",
+        ] {
+            assert!(can_publish_url(published), "{published}");
+        }
+        for hidden in [
+            "https://user:secret@jait.test/",
+            "file:///private/project/index.html",
+            "data:text/html,private-content",
+            "chrome://settings/",
+            "https://jait.test/\nother",
+            "missing-scheme",
+        ] {
+            assert!(!can_publish_url(hidden), "{hidden}");
+        }
     }
 
     #[tokio::test]
@@ -252,7 +310,7 @@ mod tests {
         )
         .await;
         assert!(
-            matches!(discover(port).await, Err(crate::tools::core_io::HostError::Error(detail)) if detail == "Preview CDP target list exceeds the byte limit")
+            matches!(discover(port, "leased-container").await, Err(crate::tools::core_io::HostError::Error(detail)) if detail == "Preview CDP target list exceeds the byte limit")
         );
         server.await.unwrap();
     }

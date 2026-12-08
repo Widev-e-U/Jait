@@ -110,6 +110,32 @@ browser attachment and URL refresh still require session composition.
 [Typed discovery](../packages/gateway-rust/src/security/sandbox_manager_preview_cdp.rs) ·
 [Lease authority](../packages/gateway-rust/src/security/sandbox_manager_preview.rs).
 
+The lease can sample the discovered page address without executing page code or
+using the advertised socket URL. A sample is limited to 2.5 seconds, including
+checks of current session authority and the running container's port bindings
+around the request. It rejects a target from a different lease or a replacement
+page. Only HTTP(S) addresses without user information and `about:blank` can be
+published. File paths and inline or browser-internal content leave the last
+published address intact. The reference navigation handler already requires
+credential-free HTTP(S) for address-bar requests. The Rust sampling filter
+applies the same rule to browser-originated addresses before they can reach chat.
+[Read-only sample](../packages/gateway-rust/src/security/sandbox_manager_preview.rs) ·
+[Reference navigation](../packages/gateway/src/services/preview.ts#L528).
+
+Managed preview navigation in the reference checks the initial local or private
+host. Navigation in agent-owned previews uses the existing surface and its
+normal URL bar behavior. The reference container launcher enables network
+access and a host gateway. The Rust HTTP snapshot client disables redirects,
+but Chromium would make its own requests for redirects and subresources. Loopback
+publication limits incoming connections to the container's control ports. A new
+managed browser also needs an egress boundary that applies independently of the
+browser process before navigation, with a way to reach the authorized preview
+origin. Agent-owned previews require proof that the existing surface belongs to
+the authenticated session. URL sampling can use that surface only once ownership
+and the current preview generation are bound in the runtime.
+[Reference live-view launcher](../packages/gateway/src/services/live-view-manager.ts#L74) ·
+[Native HTTP snapshot transport](../packages/gateway-rust/src/runtime/preview_mount.rs#L404).
+
 The replacement must check current session ownership and derive the subscriber
 scope from an authenticated, bound user socket. Before applying each sample,
 verify that the browser and preview still match the generation sampled. Extend

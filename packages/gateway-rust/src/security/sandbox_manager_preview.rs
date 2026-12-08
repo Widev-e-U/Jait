@@ -67,18 +67,35 @@ impl OwnedPreviewBrowser {
         self.authority.authorize_start().await?;
         self.verify_bindings().await?;
         self.authority.authorize_start().await?;
-        let target = cdp::discover(self.ports.cdp).await?;
+        let target = cdp::discover(self.ports.cdp, self.container.id()).await?;
         self.verify_bindings().await?;
         self.authority.authorize_start().await?;
         Ok(target)
     }
 
+    /// Read the address of the same page. This only queries CDP on the leased
+    /// loopback port. A missing or sensitive address leaves the last published
+    /// address intact. The caller must also recheck its subscription and
+    /// preview generation before publishing the result.
+    pub async fn current_page_url(&self, target: &PreviewCdpTarget) -> Result<Option<String>> {
+        if !target.belongs_to(self.ports.cdp, self.container.id()) {
+            return Err(error("Preview CDP target does not belong to this lease"));
+        }
+        tokio::time::timeout(cdp::QUERY_TIMEOUT, async {
+            self.authority.authorize_start().await?;
+            self.verify_bindings().await?;
+            self.authority.authorize_start().await?;
+            let url = target.current_url().await?;
+            self.verify_bindings().await?;
+            self.authority.authorize_start().await?;
+            Ok(url)
+        })
+        .await
+        .map_err(|_| error("Preview CDP page URL query timed out"))?
+    }
+
     async fn verify_bindings(&self) -> Result<()> {
-        let id = self
-            .container
-            .id
-            .as_deref()
-            .expect("leased preview container ID");
+        let id = self.container.id();
         let inspected = self.container.docker.inspect(id).await?;
         if inspected.is_some_and(|report| {
             report.id == id && report.running && report.loopback_ports() == Some(self.ports)
@@ -185,6 +202,10 @@ struct PreviewContainer {
 }
 
 impl PreviewContainer {
+    fn id(&self) -> &str {
+        self.id.as_deref().expect("leased preview container ID")
+    }
+
     async fn stop(mut self) -> Result<()> {
         if let Some(id) = self.id.as_deref() {
             self.docker.remove(id).await?;
@@ -335,10 +356,7 @@ async fn start(
     let name = format!("jait-preview-browser-{attempt}");
     let container = create(docker.clone(), &name, &attempt).await?;
     authorize_start(authority.as_ref(), send).await?;
-    let id = container
-        .id
-        .as_deref()
-        .expect("created preview container ID");
+    let id = container.id();
     docker
         .run(["start", id].map(str::to_owned).into(), 30_000)
         .await?;

@@ -1134,3 +1134,90 @@ async fn preview_browser_discovery_checks_ownership_and_the_live_engine_binding(
     }
     lease.stop().await.unwrap();
 }
+
+#[tokio::test]
+async fn preview_browser_samples_only_its_live_page_under_current_authority() {
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+        net::TcpListener,
+    };
+
+    let host = Arc::new(HostFixture::default());
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let mut inspection = preview_inspection("$attempt", "127.0.0.1");
+    inspection["previewInspection"]["ports"]["9223/tcp"][0]["HostPort"] =
+        json!(listener.local_addr().unwrap().port().to_string());
+    host.replies.lock().unwrap().extend(
+        [json!({"output": PREVIEW_ID}), json!({})]
+            .into_iter()
+            .chain(std::iter::repeat_n(inspection, 9))
+            .chain([json!({})]),
+    );
+    let fixture_authority = host.clone();
+    let server = tokio::spawn(async move {
+        for (page_id, url, revoke) in [
+            ("PAGE", "about:blank", false),
+            ("PAGE", "http://127.0.0.1:8080/changed", false),
+            ("REPLACEMENT", "http://127.0.0.1:8080/other", false),
+            ("PAGE", "http://127.0.0.1:8080/stale", true),
+        ] {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            let mut line = String::new();
+            socket.read_line(&mut line).await.unwrap();
+            assert_eq!(line, "GET /json/list HTTP/1.1\r\n");
+            loop {
+                line.clear();
+                assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            if revoke {
+                fixture_authority.deny_launch.store(true, Ordering::SeqCst);
+            }
+            let body = json!([{"type": "page", "id": page_id, "url": url}]).to_string();
+            socket
+                .get_mut()
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len(),
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        }
+    });
+    let lease = host
+        .manager()
+        .start_preview_browser(Path::new(PREVIEW_SOCKET), host.clone())
+        .await
+        .unwrap();
+    let target = lease.discover_cdp_target().await.unwrap();
+    assert_eq!(
+        lease.current_page_url(&target).await.unwrap().as_deref(),
+        Some("http://127.0.0.1:8080/changed"),
+    );
+    assert!(matches!(
+        lease.current_page_url(&target).await,
+        Err(HostError::Error(detail)) if detail == "Preview CDP page was replaced"
+    ));
+    assert!(matches!(
+        lease.current_page_url(&target).await,
+        Err(HostError::Error(detail)) if detail == "launch denied"
+    ));
+    server.await.unwrap();
+
+    host.deny_launch.store(false, Ordering::SeqCst);
+    host.delay_call.store(11, Ordering::SeqCst);
+    tokio::time::pause();
+    assert!(matches!(
+        lease.current_page_url(&target).await,
+        Err(HostError::Error(detail)) if detail == "Preview CDP page URL query timed out"
+    ));
+    lease.stop().await.unwrap();
+}
