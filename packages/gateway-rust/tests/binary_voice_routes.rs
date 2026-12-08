@@ -259,6 +259,7 @@ async fn voice_routes_through_the_binary() {
         "{b}"
     );
     use axum::{Json, Router, body::Bytes, http::HeaderMap, response::IntoResponse, routing::post};
+    use base64::{Engine, engine::general_purpose::STANDARD};
     use std::sync::Arc;
     use tokio::sync::Notify;
 
@@ -310,21 +311,63 @@ async fn voice_routes_through_the_binary() {
                                 }))
                                 .into_response()
                             }
-                            _ => panic!("unexpected dictation payload"),
+                            [9, 9, 9] | [10, 10, 10] => {
+                                assert!(!headers.contains_key("x-jait-speaker-enroll"));
+                                if audio[0] == 9 {
+                                    assert!(!headers.contains_key("x-jait-speaker-reference"));
+                                    assert!(!headers.contains_key("x-jait-speaker-model"));
+                                } else {
+                                    assert_eq!(headers["x-jait-speaker-model"], "a".repeat(64));
+                                    let reference = STANDARD.decode(headers["x-jait-speaker-reference"].as_bytes()).unwrap();
+                                    assert_eq!(reference.len(), 16 * 4);
+                                    assert_eq!(&reference[..4], &1.0_f32.to_le_bytes());
+                                    assert!(reference[4..].iter().all(|byte| *byte == 0));
+                                }
+                                Json(json!({"segments":[
+                                    {"start":0,"text":"Recognized", "ownerMatch":true},
+                                    {"start":1,"text":"Other", "ownerMatch":false,"speaker":"untrusted label"},
+                                ]}))
+                                .into_response()
+                            }
+                            _ => panic!("unexpected speech payload"),
                         }
                     }
                 }
             }),
         )
-        .route("/silence", post(|| async { Json(json!({"segments":[]})) }));
+        .route("/silence", post(|| async { Json(json!({"segments":[]})) }))
+        .route("/speaker-candidates", post(|headers: HeaderMap, audio: Bytes| async move {
+            assert_eq!(headers["x-jait-speaker-model"], "a".repeat(64));
+            assert!(headers.contains_key("x-jait-speaker-reference"));
+            assert!(!headers.contains_key("authorization"));
+            assert_eq!(audio.as_ref(), [10, 10, 10]);
+            let embedding = |axis| {
+                let mut vector = [0;16];
+                vector[axis] = 1;
+                json!({"model":"a".repeat(64),"vector":vector})
+            };
+            let pcm = STANDARD.encode(vec![0;128_000]);
+            Json(json!([
+                {"start":1,"embeddings":[embedding(0),embedding(0)],"pcm":pcm},
+                {"start":2,"embeddings":[embedding(1)],"pcm":pcm},
+                {"start":3,"embeddings":[embedding(1),embedding(1)],"pcm":"AAAA"},
+                {"start":4,"embeddings":[embedding(1),embedding(1)],"pcm":pcm},
+                {"start":5,"embeddings":[embedding(1),embedding(1)],"pcm":pcm},
+            ]))
+        }))
+        .route("/chat/completions", post(|| async {
+            Json(json!({"choices":[{"message":{"content":"## Summary"},"finish_reason":"stop"}]}))
+        }))
+        .route("/vault/Meetings/{file}", axum::routing::put(|| async { axum::http::StatusCode::NO_CONTENT }));
     let speech = tokio::spawn(async move { axum::serve(listener, stub).await.unwrap() });
     let (st, b) = call(
         M::PUT,
         "/api/meeting-recordings/settings".into(),
         owner.clone(),
         Some(json!({
-            "parakeetUrl":format!("http://{address}"), "nemotronUrl":"", "nemotronModel":"nemotron",
-            "obsidianUrl":"", "obsidianVault":"",
+            "parakeetUrl":format!("http://{address}"), "nemotronUrl":format!("http://{address}"),
+            "nemotronModel":"nemotron", "obsidianUrl":format!("http://{address}"),
+            "obsidianVault":"Test Vault", "obsidianToken":"fixture-token",
         })),
     )
     .await;
@@ -408,6 +451,205 @@ async fn voice_routes_through_the_binary() {
     assert_eq!(current["dictationVoiceLabel"], "New enrollment");
     assert_eq!(current["voiceProfileSamples"], 0);
     assert!(current.get("voiceProfile").is_none());
+
+    let profiles = "/api/meeting-recordings/speaker-profiles";
+    let collection = |value| {
+        call(
+            M::PUT,
+            format!("{profiles}/collection"),
+            owner.clone(),
+            Some(value),
+        )
+    };
+    assert_eq!(collection(json!({"enabled":true})).await.0, 409);
+    assert_eq!(collection(json!({"enabled":true,"unknown":0})).await.0, 400);
+    assert_eq!(
+        call(M::GET, profiles.into(), owner.clone(), None).await,
+        (200, json!([]))
+    );
+
+    let preview = |audio: &str, identify_speaker: Value| {
+        call(
+            M::POST,
+            "/api/meeting-recordings/preview".into(),
+            owner.clone(),
+            Some(json!({"audio":audio,"mimeType":"audio/wav","identifySpeaker":identify_speaker})),
+        )
+    };
+    let unidentified = json!([{"start":0,"text":"Recognized"},{"start":1,"text":"Other"}]);
+    assert_eq!(
+        preview("CQkJ", json!(true)).await,
+        (200, unidentified.clone())
+    );
+    for audio in ["BgYG", "BwcH", "BgYH"] {
+        assert_eq!(dictation(&owner, json!(true), audio).await.0, 200);
+    }
+    assert_eq!(setup().await.1["voiceProfileSamples"], 3);
+    assert_eq!(preview("CQkJ", json!(false)).await, (200, unidentified));
+    assert_eq!(preview("CQkJ", Value::Null).await.0, 400);
+    assert_eq!(
+        preview("CgoK", json!(true)).await,
+        (
+            200,
+            json!([
+                {"start":0,"text":"Recognized","speaker":"New enrollment"},
+                {"start":1,"text":"Other"},
+            ])
+        ),
+    );
+    assert_eq!(
+        collection(json!({"enabled":true})).await.1["learnMeetingVoices"],
+        true
+    );
+    let jobs = "/api/meeting-recordings/jobs";
+    let id = uuid::Uuid::new_v4();
+    assert_eq!(
+        call(
+            M::POST,
+            jobs.into(),
+            owner.clone(),
+            Some(json!({
+                "id":id.to_string(), "startedAt":"2026-01-02T03:04:05.000Z",
+                "totalBytes":3,"mimeType":"audio/wav",
+            }))
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        call(
+            M::PUT,
+            format!("{jobs}/{id}/audio"),
+            owner.clone(),
+            Some(json!({
+                "offset":0,"audio":"CgoK",
+            }))
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        call(
+            M::POST,
+            format!("{jobs}/{id}/submit"),
+            owner.clone(),
+            Some(json!({
+                "complete":false,"transcript":"Corrections",
+            }))
+        )
+        .await
+        .0,
+        200
+    );
+    let review = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let (status, job) = call(M::GET, jobs.into(), owner.clone(), None).await;
+            assert_eq!(status, 200, "{job}");
+            assert_ne!(job["stage"], "failed", "{job}");
+            if job["stage"] == "reviewing" {
+                break job;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        review["transcript"],
+        "[00:00:00] New enrollment: Recognized\n[00:00:01] Other\n\nLive edits and speaker assignments\nCorrections"
+    );
+
+    assert_eq!(
+        call(M::GET, profiles.into(), owner.clone(), None).await,
+        (200, json!([]))
+    );
+    assert_eq!(
+        call(
+            M::POST,
+            format!("{jobs}/{id}/save"),
+            owner.clone(),
+            Some(json!({"transcript":"Corrections"}))
+        )
+        .await
+        .0,
+        200
+    );
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let (status, job) = call(M::GET, jobs.into(), owner.clone(), None).await;
+            assert_eq!(status, 200, "{job}");
+            assert_ne!(job["stage"], "failed", "{job}");
+            if job["stage"] == "complete" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let (status, list) = call(M::GET, profiles.into(), owner.clone(), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    let profile_id = list[0]["id"].as_str().unwrap();
+    assert_eq!(
+        list[0],
+        json!({"id":profile_id,"name":null,"recordedAt":"2026-01-02T03:04:05.000Z","start":4.0})
+    );
+    let profile_path = format!("{profiles}/{profile_id}");
+    let sample = || {
+        client
+            .get(url(&format!("{profile_path}/sample")))
+            .bearer_auth(&owner)
+            .send()
+    };
+    let wav = sample().await.unwrap();
+    assert_eq!(wav.status(), 200);
+    assert_eq!(wav.headers()["cache-control"], "no-store");
+    assert_eq!(wav.headers()["content-type"], "audio/wav");
+    let wav = wav.bytes().await.unwrap();
+    assert_eq!(&wav[..4], b"RIFF");
+    assert_eq!(&wav[36..44], b"data\x00\xf4\x01\x00");
+    assert_eq!(wav.len(), 128_044);
+    assert_eq!(
+        call(
+            M::PATCH,
+            profile_path.clone(),
+            owner.clone(),
+            Some(json!({"name":" "}))
+        )
+        .await
+        .0,
+        400
+    );
+    assert_eq!(
+        call(
+            M::PATCH,
+            profile_path.clone(),
+            owner.clone(),
+            Some(json!({"name":" Guest "}))
+        )
+        .await,
+        (200, json!({"ok":true}))
+    );
+    assert_eq!(sample().await.unwrap().status(), 404);
+    assert_eq!(
+        call(M::GET, profiles.into(), owner.clone(), None).await.1[0]["name"],
+        "Guest"
+    );
+    assert_eq!(
+        call(M::DELETE, profile_path, owner.clone(), None).await,
+        (200, json!({"ok":true}))
+    );
+    assert_eq!(
+        call(M::GET, profiles.into(), owner.clone(), None).await,
+        (200, json!([]))
+    );
+    assert_eq!(
+        collection(json!({"enabled":false})).await.1["learnMeetingVoices"],
+        false
+    );
 
     let whisper_url = format!("http://{address}");
     let (st, body) = call(

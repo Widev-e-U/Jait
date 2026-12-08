@@ -190,6 +190,7 @@ impl MeetingJobStore<'_> {
         id: &str,
         retry: bool,
         review: Option<TranscriptReview>,
+        keep_audio: bool,
     ) -> rusqlite::Result<Option<MeetingJob>> {
         let Some(row) = self.find(owner, id)? else {
             return Ok(None);
@@ -202,7 +203,7 @@ impl MeetingJobStore<'_> {
         }
         match review {
             Some(review) if review.complete && !retry => {
-                self.checkpoint_transcript(&row, &review.transcript, review.auto_save)?;
+                self.checkpoint_transcript(&row, &review.transcript, review.auto_save, keep_audio)?;
             }
             review => {
                 let stage = if row.summary.as_ref().is_some_and(|s| !s.is_empty()) {
@@ -302,6 +303,7 @@ impl MeetingJobStore<'_> {
         row: &Recording,
         transcript: &str,
         auto_save: bool,
+        keep_audio: bool,
     ) -> rusqlite::Result<()> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
         let stage = if auto_save {
@@ -314,11 +316,19 @@ impl MeetingJobStore<'_> {
             WHERE user_id = ? AND id = ?",
             params![transcript, stage, row.user_id, row.id],
         )?;
-        tx.execute(
-            "DELETE FROM meeting_recording_chunks WHERE recording_id = ?",
-            [&row.id],
-        )?;
+        if !keep_audio {
+            MeetingJobStore(&tx).clear_audio(&row.user_id, &row.id)?;
+        }
         tx.commit()
+    }
+
+    pub(super) fn clear_audio(&self, owner: &str, id: &str) -> rusqlite::Result<()> {
+        self.0.execute(
+            "DELETE FROM meeting_recording_chunks WHERE recording_id = ? AND EXISTS
+            (SELECT 1 FROM meeting_recordings WHERE id = ? AND user_id = ?)",
+            params![id, id, owner],
+        )?;
+        Ok(())
     }
 
     pub(super) fn checkpoint_summary(

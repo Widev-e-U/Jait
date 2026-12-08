@@ -1,4 +1,5 @@
 //! The encrypted meeting settings store only the owner's enrollment profile.
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -30,6 +31,39 @@ impl VoiceProfile {
             average: None,
             recent: Vec::new(),
         }
+    }
+
+    pub(super) fn guest_enrollment_ready(&self) -> bool {
+        self.samples >= 3 && self.model.is_some() && self.anchor.is_some() && self.average.is_some()
+    }
+
+    pub(super) fn allows_guest(&self, sample: &VoiceEmbedding) -> bool {
+        let Self {
+            model: Some(model),
+            anchor: Some(anchor),
+            average: Some(average),
+            ..
+        } = self
+        else {
+            return false;
+        };
+        sample.model == *model
+            && sample.vector.len() == anchor.len()
+            && sample.vector.len() == average.len()
+            && cosine(&sample.vector, anchor) < 0.45
+            && cosine(&sample.vector, average) < 0.45
+    }
+
+    pub(super) fn matching_reference(&self) -> Option<(&str, String)> {
+        if self.samples < 3 {
+            return None;
+        }
+        let vector = self.average.as_ref()?;
+        let bytes: Vec<_> = vector
+            .iter()
+            .flat_map(|value| (*value as f32).to_le_bytes())
+            .collect();
+        Some((self.model.as_deref()?, STANDARD.encode(bytes)))
     }
 
     pub(super) fn learn(&mut self, sample: VoiceEmbedding, digest: String) -> bool {
@@ -70,12 +104,17 @@ impl VoiceProfile {
     }
 }
 
+#[derive(Deserialize, Serialize)]
 pub(super) struct VoiceEmbedding {
     model: String,
     vector: Vec<f64>,
 }
 
 impl VoiceEmbedding {
+    pub(super) fn similarity(&self, other: &Self) -> Option<f64> {
+        (self.model == other.model).then(|| cosine(&self.vector, &other.vector))
+    }
+
     pub(super) fn parse(value: &Value) -> Option<Self> {
         let model = value["model"].as_str()?;
         if model.len() != 64

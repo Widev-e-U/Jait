@@ -8,7 +8,10 @@ use crate::{
     },
     text::{js_trim, js_whitespace},
 };
+mod participant_voices;
 mod voice_profile;
+
+pub(crate) use participant_voices::ParticipantVoices;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::{Client, RequestBuilder, Response};
@@ -64,6 +67,12 @@ pub struct MeetingConfiguration {
 #[serde(try_from = "String")]
 pub struct VoiceLabel(String);
 
+impl VoiceLabel {
+    pub(crate) fn into_inner(self) -> String {
+        self.0
+    }
+}
+
 impl TryFrom<String> for VoiceLabel {
     type Error = &'static str;
 
@@ -83,6 +92,7 @@ impl TryFrom<String> for VoiceLabel {
 pub enum SettingsSave {
     Saved(Box<MeetingConfiguration>),
     MissingParakeet,
+    UntrainedVoice,
 }
 
 #[derive(Serialize)]
@@ -181,6 +191,40 @@ impl SettingsUpdate {
 }
 
 impl MeetingConfiguration {
+    pub(crate) fn collects_voices(&self) -> bool {
+        self.learn_meeting_voices
+            && self
+                .voice_profile
+                .as_ref()
+                .is_some_and(VoiceProfile::guest_enrollment_ready)
+    }
+
+    pub(super) fn collection_identity(&self) -> Option<(&str, &str)> {
+        let profile = self.voice_profile.as_ref()?;
+        self.collects_voices()
+            .then_some((&self.settings.parakeet_url, &profile.enrollment_id))
+    }
+
+    pub fn set_voice_collection(
+        db: &Connection,
+        secrets: &UserSecretService,
+        owner: &str,
+        enabled: bool,
+    ) -> Result<SettingsSave, OperationError> {
+        let mut configuration = Self::load(db, secrets, owner)?;
+        if enabled
+            && !configuration
+                .voice_profile
+                .as_ref()
+                .is_some_and(VoiceProfile::guest_enrollment_ready)
+        {
+            return Ok(SettingsSave::UntrainedVoice);
+        }
+        configuration.learn_meeting_voices = enabled;
+        configuration.save(db, secrets, owner)?;
+        Ok(SettingsSave::Saved(Box::new(configuration)))
+    }
+
     pub fn patch_voice_label(
         db: &Connection,
         secrets: &UserSecretService,
@@ -253,6 +297,22 @@ impl MeetingConfiguration {
                 None => Self::default(),
             },
         )
+    }
+
+    pub(super) fn remember_participants(
+        &self,
+        voices: ParticipantVoices<'_>,
+        identity: (&str, &str),
+        recorded_at: &str,
+        candidates: &Value,
+    ) -> Result<(), OperationError> {
+        if self.collection_identity() == Some(identity)
+            && UserService::new(voices.db).is_owner(voices.owner)?
+            && let Some(profile) = &self.voice_profile
+        {
+            voices.remember(profile, recorded_at, candidates)?;
+        }
+        Ok(())
     }
 
     pub fn setup(&self) -> MeetingSetup<'_> {
@@ -364,10 +424,14 @@ async fn successful(request: RequestBuilder, timeout_secs: u64) -> Option<Respon
     response.status().is_success().then_some(response)
 }
 
-async fn bounded_json(mut response: Response) -> Option<Value> {
+async fn bounded_json(response: Response) -> Option<Value> {
+    json_with_limit(response, RESPONSE_LIMIT).await
+}
+
+async fn json_with_limit(mut response: Response, limit: usize) -> Option<Value> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.ok()? {
-        if chunk.len() > RESPONSE_LIMIT - bytes.len() {
+        if chunk.len() > limit - bytes.len() {
             return None;
         }
         bytes.extend_from_slice(&chunk);
@@ -416,14 +480,20 @@ pub async fn connection_checks(
 pub struct PreviewAudio {
     audio: String,
     mime_type: String,
+    #[serde(default)]
+    identify_speaker: bool,
 }
 
 impl PreviewAudio {
-    pub fn decode(self) -> Option<(Vec<u8>, String)> {
+    pub fn decode(self) -> Option<(Vec<u8>, String, bool)> {
         if !matches!(self.mime_type.as_str(), "audio/wav" | "audio/aac") {
             return None;
         }
-        Some((decode_chunk(&self.audio)?, self.mime_type))
+        Some((
+            decode_chunk(&self.audio)?,
+            self.mime_type,
+            self.identify_speaker,
+        ))
     }
 }
 
@@ -507,9 +577,9 @@ impl MeetingDictation {
             &config,
             audio,
             "audio/wav",
-            false,
-            30,
-            enrollment.is_some(),
+            SpeechMode::Dictation {
+                enroll: enrollment.is_some(),
+            },
         )
         .await
         .ok_or(DictationError::TranscriptionFailed)?;
@@ -554,11 +624,18 @@ pub async fn preview(
     configuration: &MeetingConfiguration,
     bytes: Vec<u8>,
     mime: String,
+    identify_speaker: bool,
 ) -> Option<Vec<Value>> {
     Some(
-        speech(client, configuration, bytes, &mime, true, 15, false)
-            .await?
-            .segments,
+        speech(
+            client,
+            configuration,
+            bytes,
+            &mime,
+            SpeechMode::Preview { identify_speaker },
+        )
+        .await?
+        .segments,
     )
 }
 
@@ -567,19 +644,40 @@ struct SpeechRecognition {
     embedding: Option<VoiceEmbedding>,
 }
 
+#[derive(Clone, Copy)]
+enum SpeechMode {
+    Preview { identify_speaker: bool },
+    Dictation { enroll: bool },
+    Recording,
+}
+
 async fn speech(
     client: &Client,
     configuration: &MeetingConfiguration,
     bytes: Vec<u8>,
     mime: &str,
-    preview: bool,
-    timeout: u64,
-    enroll: bool,
+    mode: SpeechMode,
 ) -> Option<SpeechRecognition> {
+    let (timeout, identify_speaker, enroll) = match mode {
+        SpeechMode::Preview { identify_speaker } => (15, identify_speaker, false),
+        SpeechMode::Dictation { enroll } => (30, false, enroll),
+        SpeechMode::Recording => (45 * 60, true, false),
+    };
+    let preview = matches!(mode, SpeechMode::Preview { .. });
     let url = service_url(&configuration.settings.parakeet_url, "/transcribe")?;
     let mut request = client.post(url).header("content-type", mime).body(bytes);
     if enroll {
         request = request.header("x-jait-speaker-enroll", "1");
+    }
+    let mut matched_label = None;
+    if identify_speaker
+        && let Some(profile) = &configuration.voice_profile
+        && let Some((model, reference)) = profile.matching_reference()
+    {
+        request = request
+            .header("x-jait-speaker-model", model)
+            .header("x-jait-speaker-reference", reference);
+        matched_label = Some(profile.label.as_str());
     }
     let response = successful(request, timeout).await?;
     let data = bounded_json(response).await?;
@@ -600,7 +698,13 @@ async fn speech(
             .collect::<Vec<_>>()
             .join(" ");
         if !line.is_empty() {
-            output.push(serde_json::json!({"start":segment["start"],"text":line}));
+            let mut recognized = serde_json::json!({"start":segment["start"],"text":line});
+            if segment["ownerMatch"].as_bool() == Some(true)
+                && let Some(label) = matched_label
+            {
+                recognized["speaker"] = Value::String(label.to_owned());
+            }
+            output.push(recognized);
         }
     }
     let embedding = enroll
@@ -612,6 +716,23 @@ async fn speech(
     })
 }
 
+pub(super) async fn speaker_candidates(
+    client: &Client,
+    configuration: &MeetingConfiguration,
+    audio: Vec<u8>,
+    mime: &str,
+) -> Option<Value> {
+    let url = service_url(&configuration.settings.parakeet_url, "/speaker-candidates")?;
+    let (model, reference) = configuration.voice_profile.as_ref()?.matching_reference()?;
+    let request = client
+        .post(url)
+        .header("content-type", mime)
+        .header("x-jait-speaker-model", model)
+        .header("x-jait-speaker-reference", reference)
+        .body(audio);
+    json_with_limit(successful(request, 10 * 60).await?, 4 * 1024 * 1024).await
+}
+
 pub(super) async fn transcribe(
     client: &Client,
     configuration: &MeetingConfiguration,
@@ -619,7 +740,7 @@ pub(super) async fn transcribe(
     mime: &str,
     allow_silence: bool,
 ) -> Option<String> {
-    let segments = speech(client, configuration, bytes, mime, false, 45 * 60, false)
+    let segments = speech(client, configuration, bytes, mime, SpeechMode::Recording)
         .await?
         .segments;
     if segments.is_empty() && !allow_silence {
@@ -628,8 +749,11 @@ pub(super) async fn transcribe(
     let mut transcript = Vec::with_capacity(segments.len());
     for segment in segments {
         let seconds = segment["start"].as_f64()? as u64;
+        let speaker = segment["speaker"]
+            .as_str()
+            .map_or_else(String::new, |label| format!("{label}: "));
         transcript.push(format!(
-            "[{:02}:{:02}:{:02}] {}",
+            "[{:02}:{:02}:{:02}] {speaker}{}",
             seconds / 3600,
             seconds / 60 % 60,
             seconds % 60,

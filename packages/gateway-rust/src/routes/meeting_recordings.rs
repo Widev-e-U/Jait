@@ -1,4 +1,6 @@
 //! Owner-only meeting configuration and bounded live service requests.
+mod participant_voices;
+
 use super::auth::{self, AuthState, response};
 use crate::services::{
     meeting_jobs::{self, CreateRecording, MeetingJob, MeetingJobStore, TranscriptReview},
@@ -60,6 +62,7 @@ impl MeetingRecordingRoutes {
 
     pub fn router(self) -> Router {
         Router::new()
+            .merge(participant_voices::router())
             .route(
                 "/api/meeting-recordings/settings",
                 get(settings).put(settings).patch(patch_settings),
@@ -114,7 +117,9 @@ impl MeetingRecordingRoutes {
 
     async fn job_change(
         &self,
-        operation: impl FnOnce(MeetingJobStore<'_>) -> rusqlite::Result<Option<MeetingJob>>
+        operation: impl FnOnce(
+            &rusqlite::Connection,
+        ) -> Result<Option<MeetingJob>, crate::db::worker::OperationError>
         + Send
         + 'static,
         conflict: &str,
@@ -125,7 +130,7 @@ impl MeetingRecordingRoutes {
             .auth
             .worker()
             .run(move |db| {
-                let result = operation(MeetingJobStore(db))?;
+                let result = operation(db)?;
                 // Wake after the durable change, even if the HTTP caller has disconnected.
                 if wake && result.is_some() {
                     worker.wake();
@@ -229,6 +234,10 @@ fn settings_saved(result: Result<SettingsSave, crate::db::worker::DatabaseError>
         Ok(SettingsSave::MissingParakeet) => {
             job_error(400, "Save a Parakeet URL to enable the voice profile.")
         }
+        Ok(SettingsSave::UntrainedVoice) => job_error(
+            409,
+            "Train your own voice profile before enabling meeting voice collection.",
+        ),
         Err(_) => internal_error(),
     }
 }
@@ -302,7 +311,7 @@ async fn preview(State(state): State<MeetingRecordingRoutes>, request: Request) 
     if !configuration.configured() {
         return response(409, json!({"error":"Complete meeting settings first."}));
     }
-    let Some((bytes, mime)) = serde_json::from_value::<PreviewAudio>(body)
+    let Some((bytes, mime, identify_speaker)) = serde_json::from_value::<PreviewAudio>(body)
         .ok()
         .and_then(PreviewAudio::decode)
     else {
@@ -314,7 +323,9 @@ async fn preview(State(state): State<MeetingRecordingRoutes>, request: Request) 
             json!({"error":"Parakeet is processing another preview."}),
         );
     };
-    match meeting_recordings::preview(&state.client, &configuration, bytes, mime).await {
+    match meeting_recordings::preview(&state.client, &configuration, bytes, mime, identify_speaker)
+        .await
+    {
         Some(segments) => response(200, json!(segments)),
         None => response(
             502,
@@ -394,7 +405,7 @@ async fn create(State(state): State<MeetingRecordingRoutes>, request: Request) -
     }
     state
         .job_change(
-            move |store| store.create(&owner, input),
+            move |db| Ok(MeetingJobStore(db).create(&owner, input)?),
             "A recording is already pending.",
             false,
         )
@@ -434,7 +445,7 @@ async fn append(
     };
     state
         .job_change(
-            move |store| store.append(&owner, &id, offset, &bytes),
+            move |db| Ok(MeetingJobStore(db).append(&owner, &id, offset, &bytes)?),
             "The recording cannot accept audio at this offset.",
             false,
         )
@@ -495,9 +506,18 @@ async fn submit_or_retry(
             _ => return job_error(400, "Invalid meeting transcript draft."),
         }
     };
+    let secrets = state.secrets.clone();
     state
         .job_change(
-            move |store| store.submit(&owner, &id, retry, review),
+            move |db| {
+                let keep_audio = if !retry && review.as_ref().is_some_and(|review| review.complete)
+                {
+                    MeetingConfiguration::load(db, &secrets, &owner)?.collects_voices()
+                } else {
+                    false
+                };
+                Ok(MeetingJobStore(db).submit(&owner, &id, retry, review, keep_audio)?)
+            },
             "The recording upload is incomplete or missing.",
             true,
         )
@@ -540,7 +560,7 @@ async fn save(
     };
     state
         .job_change(
-            move |store| store.save(&owner, &id, &transcript),
+            move |db| Ok(MeetingJobStore(db).save(&owner, &id, &transcript)?),
             "The recording is not ready for review.",
             true,
         )

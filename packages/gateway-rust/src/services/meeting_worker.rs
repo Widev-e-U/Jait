@@ -1,7 +1,7 @@
 //! One supervised worker resumes meeting jobs from their last durable checkpoint.
 use super::{
     meeting_jobs::{MeetingJobStore, Recording},
-    meeting_recordings::{self, MeetingConfiguration},
+    meeting_recordings::{self, MeetingConfiguration, ParticipantVoices},
     user_secrets::UserSecretService,
 };
 use crate::{
@@ -94,11 +94,12 @@ impl MeetingWorker {
             .run(move |db| {
                 let store = MeetingJobStore(db);
                 match result {
-                    Some(Checkpoint::Transcript(transcript)) => {
+                    Some(Checkpoint::Transcript(transcript, keep_audio)) => {
                         store.checkpoint_transcript(
                             &row,
                             &transcript,
                             row.live_edits.is_none() || row.auto_save,
+                            keep_audio,
                         )?;
                     }
                     Some(Checkpoint::Summary(summary)) => {
@@ -111,6 +112,65 @@ impl MeetingWorker {
             })
             .await?;
         Ok(true)
+    }
+
+    async fn finish_audio(
+        &self,
+        row: &Recording,
+        configuration: &MeetingConfiguration,
+    ) -> Result<(), DatabaseError> {
+        let collection = if let Some((endpoint, enrollment)) = configuration.collection_identity() {
+            let id = row.id.clone();
+            let owner = row.user_id.clone();
+            let audio = self
+                .db
+                .run(move |db| Ok(MeetingJobStore(db).audio(&owner, &id)?))
+                .await?;
+            if let Some(audio) = audio {
+                meeting_recordings::speaker_candidates(
+                    &self.client,
+                    configuration,
+                    audio,
+                    &row.mime_type,
+                )
+                .await
+                .map(|candidates| (endpoint.to_owned(), enrollment.to_owned(), candidates))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let owner = row.user_id.clone();
+        let id = row.id.clone();
+        let started_at = row.started_at.clone();
+        let secrets = self.secrets.clone();
+        let stop = self.stop.clone();
+        self.db
+            .run(move |db| {
+                if stop.is_cancelled() {
+                    return Ok(());
+                }
+                // Candidate collection is optional. Failed collection must not block the meeting note.
+                if let Some((endpoint, enrollment, candidates)) = collection
+                    && let Ok(current) = MeetingConfiguration::load(db, &secrets, &owner)
+                    && !stop.is_cancelled()
+                {
+                    let _ = current.remember_participants(
+                        ParticipantVoices {
+                            db,
+                            secrets: &secrets,
+                            owner: &owner,
+                        },
+                        (&endpoint, &enrollment),
+                        &started_at,
+                        &candidates,
+                    );
+                }
+                MeetingJobStore(db).clear_audio(&owner, &id)?;
+                Ok(())
+            })
+            .await
     }
 
     async fn process(
@@ -143,12 +203,16 @@ impl MeetingWorker {
                 ))
                 .to_owned();
             }
-            return Ok(Some(Checkpoint::Transcript(transcript)));
+            return Ok(Some(Checkpoint::Transcript(
+                transcript,
+                configuration.collects_voices(),
+            )));
         }
         let Some(transcript) = row.transcript.as_deref() else {
             return Ok(None);
         };
         if row.stage == "summarizing" {
+            self.finish_audio(row, configuration).await?;
             return Ok(
                 meeting_recordings::summarize(&self.client, configuration, transcript)
                     .await
@@ -182,7 +246,7 @@ impl MeetingWorker {
 }
 
 enum Checkpoint {
-    Transcript(String),
+    Transcript(String, bool),
     Summary(String),
     Note(String, String),
 }
