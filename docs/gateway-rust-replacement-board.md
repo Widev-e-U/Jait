@@ -1096,6 +1096,32 @@ the inventory and binary evidence after the in-progress meeting implementation
 settles. [Reference routes](../packages/gateway/src/routes/meeting-recordings.ts) ·
 [API client](../packages/api-client/src/meeting-recordings.ts).
 
+The Rust chat usage binary test passed for the source mapped above
+(`01a25af2-3376-78d9-bc21-e1f2b2574fa8`). It exercises authentication, owner
+isolation, month and year buckets, retained aggregate and legacy round metrics,
+configured-rate totals, and the private no-store response. The run started at
+`c7fea357` with concurrent meeting changes in the working tree.
+
+The WebSocket inventory now reads the eight inbound voice types from the Rust
+voice client dispatcher. The [relay](../packages/gateway-rust/src/voice_assistant/relay.rs)
+passes decoded client events to that dispatcher. Inventory freshness and all 75
+scanner tests passed on frozen `c7fea357` plus the scanner changes
+(`01a25af4-5187-7067-9cb4-878a1ff16653`, integrated as `fa4fb275`). The single
+row without a directional Rust source reference remains `session.closed`, with
+its declaration-only disposition. The live check still stops on the new meeting
+note routes (`01a25af6-ed73-7e6d-839c-10b666b0da01`).
+
+The meeting settings HTTP mapping also has a tool-path dependency. TypeScript
+registers `settings.get` and `settings.update` when account settings are
+available. The reference MCP tests passed all five cases, including account
+ownership, approval, and private entry of the meeting credential
+(`01a25af6-6f70-7e88-9bd7-331b1999ed3e`). The Rust meeting settings HTTP
+handlers cover only part of this behavior. The Rust registry still needs
+both settings tools wired through the authenticated account and consent paths.
+[TypeScript registration](../packages/gateway/src/tools/index.ts) ·
+[Tool implementation](../packages/gateway/src/tools/settings-tools.ts) ·
+[Reference MCP tests](../packages/gateway/src/routes/mcp-settings.test.ts).
+
 ### Pre-stream history validation
 
 The manager now validates the loaded provider history while retaining the session
