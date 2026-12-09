@@ -22,11 +22,6 @@ use axum::{
 use rusqlite::OptionalExtension;
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, future::Future, pin::Pin, sync::Arc};
-#[derive(Clone, Debug)]
-pub struct SessionNode {
-    pub id: String,
-    pub is_gateway: bool,
-}
 pub struct TitleRequest {
     pub prompt: String,
     pub model: Option<String>,
@@ -42,11 +37,8 @@ pub trait SessionRuntime: Send + Sync {
     fn device_change_lease(&self, session: &str) -> Option<Box<dyn Send>> {
         (!self.turn_active(session)).then(|| Box::new(()) as Box<dyn Send>)
     }
-    fn nodes(&self) -> Vec<SessionNode> {
-        vec![]
-    }
-    fn can_access_node(&self, _node: &str, _user: &str) -> bool {
-        false
+    fn filesystem_node_owner(&self, _db: &rusqlite::Connection, _node: &str) -> Option<String> {
+        None
     }
     fn broadcast(&self, _user: &str, _event: Value) {}
     fn hook(&self, _event: &str, _data: Value) {}
@@ -450,23 +442,19 @@ fn dispatch(
                     return Ok(response(400, json!({"error":"INVALID_NODE"})));
                 };
                 let node = crate::text::js_trim(node);
-                if node != "gateway"
-                    && !state
-                        .runtime
-                        .nodes()
-                        .iter()
-                        .any(|v| v.id == node && !v.is_gateway)
-                {
-                    return Ok(response(
-                        400,
-                        json!({"error":"NODE_UNAVAILABLE","details":"The selected node is not connected"}),
-                    ));
-                }
-                if node != "gateway" && !state.runtime.can_access_node(node, &user.id) {
-                    return Ok(response(
-                        403,
-                        json!({"error":"NODE_FORBIDDEN","details":"The selected node does not belong to this user"}),
-                    ));
+                if node != "gateway" {
+                    let Some(node_owner) = state.runtime.filesystem_node_owner(db, node) else {
+                        return Ok(response(
+                            400,
+                            json!({"error":"NODE_UNAVAILABLE","details":"The selected node is not connected"}),
+                        ));
+                    };
+                    if node_owner != user.id {
+                        return Ok(response(
+                            403,
+                            json!({"error":"NODE_FORBIDDEN","details":"The selected node does not belong to this user"}),
+                        ));
+                    }
                 }
                 sessions.update_chat_selection(
                     &id,

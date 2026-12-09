@@ -113,6 +113,18 @@ impl ComposedNodes {
             .await
     }
 
+    pub(crate) fn filesystem_node_owner(&self, db: &Connection, node: &str) -> Option<String> {
+        let credentials = NodeCredentialsService::new(Some(db));
+        let owner = credentials.owner(node).ok()??;
+        let registry = self.registry.lock().ok()?;
+        let (_, hash) = registry.filesystem_socket(node, &owner)?;
+        credentials
+            .resolve_active_hash(hash)
+            .ok()?
+            .filter(|identity| identity.node_id == node && identity.user_id == owner)
+            .map(|identity| identity.user_id)
+    }
+
     pub(crate) fn live_nodes(&self) -> Result<Vec<NodeState>, String> {
         self.registry
             .lock()

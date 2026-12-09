@@ -765,6 +765,7 @@ impl Drop for RetentionOwner {
 }
 
 struct SessionRuntimeAdapter {
+    nodes: Arc<super::node_ws::ComposedNodes>,
     chat: Option<ChatRoutes>,
     hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
 }
@@ -781,6 +782,10 @@ impl crate::routes::sessions::SessionRuntime for SessionRuntimeAdapter {
             Some(chat) => chat.device_change_lease(session),
             None => Some(Box::new(())),
         }
+    }
+
+    fn filesystem_node_owner(&self, db: &rusqlite::Connection, node: &str) -> Option<String> {
+        self.nodes.filesystem_node_owner(db, node)
     }
 
     fn drain_queued_chat(&self, owner: &str, session: &str) {
@@ -1228,6 +1233,7 @@ impl Application {
         );
         sessions.project_activity = Some(project_activity.clone());
         sessions.runtime = Arc::new(SessionRuntimeAdapter {
+            nodes: nodes.clone(),
             chat: chat.clone(),
             hub: ws_hub.clone(),
         });
@@ -2680,6 +2686,7 @@ mod ownership_tests {
             .unwrap();
             let chat = app.chat.as_ref().unwrap().0.clone();
             let runtime = SessionRuntimeAdapter {
+                nodes: app.nodes.clone(),
                 chat: Some(chat.as_ref().clone()),
                 hub: Arc::new(Mutex::new(None)),
             };
