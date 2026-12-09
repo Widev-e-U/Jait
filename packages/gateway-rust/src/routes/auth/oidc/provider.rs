@@ -4,11 +4,11 @@ use crate::security::{http_auth::current_timestamp, ssrf_guard::SsrfGuard};
 use aws_lc_rs::signature;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::{
     net::SocketAddr,
-    sync::Arc,
+    sync::{Arc, LazyLock},
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
@@ -180,12 +180,7 @@ impl Provider {
             .finish();
         let token_endpoint = self.endpoint(&discovery.token_endpoint)?;
         let tokens: TokenResponse = self.request_json(token_endpoint, Some(body)).await?;
-        if tokens.access_token.is_empty()
-            || !(tokens.token_type.eq_ignore_ascii_case("bearer")
-                || tokens.token_type.eq_ignore_ascii_case("dpop"))
-        {
-            return Err(InvalidResponse);
-        }
+        tokens.validate()?;
         let token = IdToken::parse(&tokens.id_token, &discovery)?;
         let subject = token.subject(&self.settings, nonce, current_timestamp() as f64)?;
         self.verify_signature(&token, &discovery).await?;
@@ -320,6 +315,51 @@ struct TokenResponse {
     access_token: String,
     token_type: String,
     id_token: String,
+    #[serde(flatten)]
+    additional_fields: Map<String, Value>,
+}
+
+impl TokenResponse {
+    fn validate(&self) -> Result<()> {
+        let fields = &self.additional_fields;
+        let lifetime_valid = fields.get("expires_in").is_none_or(|value| {
+            token_lifetime(value).is_some_and(|seconds| seconds.is_finite() && seconds >= 0.0)
+        });
+        let refresh_token_valid = fields
+            .get("refresh_token")
+            .is_none_or(|value| value.as_str().is_some_and(|token| !token.is_empty()));
+        let scope_valid = fields.get("scope").is_none_or(Value::is_string);
+        if self.access_token.is_empty()
+            || !(self.token_type.eq_ignore_ascii_case("bearer")
+                || self.token_type.eq_ignore_ascii_case("dpop"))
+            || !lifetime_valid
+            || !refresh_token_valid
+            || !scope_valid
+        {
+            return Err(InvalidResponse);
+        }
+        Ok(())
+    }
+}
+
+// oauth4webapi uses JavaScript parseFloat for non-numeric expires_in values.
+// A numeric prefix can be followed by text, including an array's next item.
+fn token_lifetime(value: &Value) -> Option<f64> {
+    static NUMBER_PREFIX: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+            .expect("valid numeric prefix pattern")
+    });
+    match value {
+        Value::Number(number) => number.as_f64(),
+        Value::String(value) => {
+            let value = value.trim_start_matches(|c: char| {
+                (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+            });
+            NUMBER_PREFIX.find(value)?.as_str().parse().ok()
+        }
+        Value::Array(values) => token_lifetime(values.first()?),
+        _ => None,
+    }
 }
 
 #[derive(Deserialize)]

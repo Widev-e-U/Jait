@@ -28,6 +28,7 @@ struct FixtureState {
     wrong_nonce: bool,
     wrong_key: bool,
     exchanges: usize,
+    token_fields: serde_json::Map<String, Value>,
 }
 
 fn fixture(state: Arc<Mutex<FixtureState>>) -> Provider {
@@ -72,7 +73,9 @@ fn fixture(state: Arc<Mutex<FixtureState>>) -> Provider {
                 let header = json!({"alg":"EdDSA", "kid":"provider-key"});
                 let signed = format!("{}.{}", URL_SAFE_NO_PAD.encode(header.to_string()), URL_SAFE_NO_PAD.encode(payload.to_string()));
                 let signer = if state.wrong_key { &wrong_key } else { &key };
-                json!({"access_token":"unused", "token_type":"Bearer", "id_token": format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signer.sign(signed.as_bytes())))})
+                let mut tokens = json!({"access_token":"unused", "token_type":"Bearer", "id_token": format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signer.sign(signed.as_bytes())))});
+                tokens.as_object_mut().unwrap().extend(state.token_fields.clone());
+                tokens
             }
             "https://tokens.example.test/jwks" => {
                 assert!(body.is_none());
@@ -333,5 +336,42 @@ async fn oidc_rejects_mismatched_state_nonce_and_signing_key_and_consumes_attemp
         assert_eq!(replay.headers()[header::LOCATION], "/?sign-in=failed");
         assert!(!replay.headers().contains_key(header::SET_COOKIE));
         assert_eq!(fixture.lock().unwrap().exchanges, exchanges);
+    }
+}
+
+#[tokio::test]
+async fn oidc_callback_validates_optional_provider_token_fields() {
+    let (router, fixture, _, _, _) = setup();
+    for (fields, location) in [
+        (json!({"expires_in": null}), "/?sign-in=failed"),
+        (json!({"expires_in": -1}), "/?sign-in=failed"),
+        (json!({"expires_in": "1e999"}), "/?sign-in=failed"),
+        (json!({"refresh_token": ""}), "/?sign-in=failed"),
+        (json!({"refresh_token": 12}), "/?sign-in=failed"),
+        (json!({"scope": ["openid"]}), "/?sign-in=failed"),
+        (json!({"scope": null}), "/?sign-in=failed"),
+        (json!({"expires_in": 0, "scope": ""}), "/?sign-in=unlinked"),
+        (
+            json!({"expires_in": "  +6.0e1 seconds", "refresh_token": "refresh", "scope": "openid"}),
+            "/?sign-in=unlinked",
+        ),
+        (json!({"expires_in": [60, "unused"]}), "/?sign-in=unlinked"),
+    ] {
+        fixture.lock().unwrap().token_fields = fields.as_object().unwrap().clone();
+        let attempt = Started::read(
+            call(&router, Method::POST, START, None, None, None).await,
+            &fixture,
+        )
+        .await;
+        let callback = attempt.finish(&router, None, true).await;
+        assert_eq!(callback.headers()[header::LOCATION], location, "{fields}");
+        assert_eq!(
+            callback
+                .headers()
+                .get_all(header::SET_COOKIE)
+                .iter()
+                .count(),
+            1
+        );
     }
 }
