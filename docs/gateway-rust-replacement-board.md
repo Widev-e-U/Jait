@@ -1503,12 +1503,26 @@ The standalone Matrix gateway includes member display names and avatar MXC URLs
 in selected-room messages and authenticated search results. Room summaries
 include the latest sender's profile from the same cached room member state.
 The composed fixture checks all three responses, including Matrix ID fallback
-and an incremental profile update with no new messages.
+for a sender without a cached member profile.
 
 The composed Messenger regression, formatting, strict all-target Clippy and
 Rust input hashes passed in `01a25c8a-333d-7980-9946-2d3b381ba07d`. All 52
 live TypeScript Messenger service, bridge, notification image and assistant tool
 tests passed in `01a25c8c-abfc-7ccc-8746-ab7d151e7c9c`.
+[TypeScript serialization](../packages/gateway/src/services/messenger-service.ts#L780) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger formatted bodies
+
+Selected-room messages and authenticated search return `formattedBody` for
+readable Matrix HTML messages. A same-sender edit supplies the visible text and
+HTML together. The composed fixture checks search and snapshot equality, edit
+precedence, and omission for an unrecognized format.
+
+The composed Messenger regression, formatting, and strict all-target Clippy
+passed in `01a25cb1-9c72-7e6a-ab7e-636eb7105de9`. The Rust input hashes matched
+in `01a25cbb-8968-76ee-af33-25dcb3b74832`.
 [TypeScript serialization](../packages/gateway/src/services/messenger-service.ts#L780) ·
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).

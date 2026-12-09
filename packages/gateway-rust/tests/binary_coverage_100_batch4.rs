@@ -411,7 +411,11 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                             "origin_server_ts": timestamp,
                             "content": {
                                 "msgtype": "m.text", "body": format!("* {body}"),
-                                "m.new_content": { "msgtype": "m.text", "body": body },
+                                "m.new_content": {
+                                    "msgtype": "m.text", "body": body,
+                                    "format": "org.matrix.custom.html",
+                                    "formatted_body": format!("<a href=\"https://example.test/\">{body}</a>")
+                                },
                                 "m.relates_to": { "rel_type": "m.replace", "event_id": "$bob-text" },
                             },
                         }));
@@ -434,7 +438,10 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                                 {
                                     "event_id": "$before-preview", "type": "m.room.message",
                                     "sender": "@bob:local", "origin_server_ts": 1700000002000i64,
-                                    "content": { "msgtype": "m.text", "body": "Before the attachment" }
+                                    "content": {
+                                        "msgtype": "m.text", "body": "Before the attachment",
+                                        "format": "unknown.format", "formatted_body": "<b>Ignored</b>"
+                                    }
                                 },
                                 {
                                     "event_id": "$preview-photo", "type": "m.room.message",
@@ -1074,6 +1081,10 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .find(|message| message["id"] == "$bob-text")
         .unwrap();
     assert_eq!(original["body"], "Latest replacement");
+    assert_eq!(
+        original["formattedBody"],
+        r#"<a href="https://example.test/">Latest replacement</a>"#
+    );
     assert_eq!(original["edited"], true);
     assert_eq!(original["timestamp"], 1000);
     assert!(messages.iter().all(|message| !matches!(
@@ -1132,6 +1143,11 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .await
         .unwrap();
     assert_eq!(&attachment_snapshot["snapshot"]["messages"][1], profile);
+    assert!(
+        attachment_snapshot["snapshot"]["messages"][0]
+            .get("formattedBody")
+            .is_none()
+    );
     let search: Value = client
         .get(format!(
             "{}/api/messenger/search?query=deploy%20photo",
@@ -1165,6 +1181,21 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     );
 
     let search_url = format!("{}/api/messenger/search", gateway.base);
+    let formatted_search: Value = client
+        .get(format!("{search_url}?query=Latest%20replacement"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let formatted_hits = formatted_search["results"].as_array().unwrap();
+    assert_eq!(formatted_hits.len(), 1);
+    assert_eq!(&formatted_hits[0]["message"], original);
+
     let bounded: Value = client
         .get(format!(
             "{search_url}?query=%EF%BB%BF%20caf%C3%A9%20%EF%BB%BF"

@@ -59,6 +59,8 @@ struct LoadedEvent {
     id: String,
     sender: String,
     body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    formatted_body: Option<String>,
     timestamp: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     event_type: Option<String>,
@@ -93,6 +95,14 @@ impl LoadedEvent {
         }
     }
 
+    fn visible_body<'a>(&self, content: &'a Self) -> &'a str {
+        if self.event_type.as_deref() == Some("m.room.encrypted") {
+            "Unable to decrypt this message. Restore encrypted history keys for the gateway device."
+        } else {
+            &content.body
+        }
+    }
+
     fn sender_name(&self, room: &LoadedRoom) -> String {
         let fallback = if self.sender.is_empty() {
             "Unknown"
@@ -112,12 +122,18 @@ impl LoadedEvent {
             .collect()
     }
 
-    fn message_json(&self, body: &str, edited: bool, user_id: &str, room: &LoadedRoom) -> Value {
+    fn message_json(
+        &self,
+        content: &Self,
+        edited: bool,
+        user_id: &str,
+        room: &LoadedRoom,
+    ) -> Value {
         let encrypted = self.event_type.as_deref() == Some("m.room.encrypted");
         let mut message = json!({
             "id": self.id,
             "sender": self.sender_name(room),
-            "body": body,
+            "body": self.visible_body(content),
             "timestamp": self.timestamp,
             "own": self.sender == user_id,
             "encrypted": encrypted,
@@ -135,6 +151,9 @@ impl LoadedEvent {
         }
         if let Some(avatar) = room.artwork.member_avatar(&self.sender).flatten() {
             message["senderAvatarUrl"] = json!(avatar);
+        }
+        if let Some(formatted_body) = content.formatted_body.as_deref().filter(|_| !encrypted) {
+            message["formattedBody"] = json!(formatted_body);
         }
         if let Some(attachment) = &self.attachment {
             message["attachment"] = attachment.clone();
@@ -283,7 +302,7 @@ impl LoadedRoom {
             .find(|event| event.id == event_id && event.replaces.is_none())
     }
 
-    fn messages(&self) -> impl Iterator<Item = (&LoadedEvent, &str, bool)> {
+    fn messages(&self) -> impl Iterator<Item = (&LoadedEvent, &LoadedEvent, bool)> {
         let mut edits = HashMap::<(&str, &str), &LoadedEvent>::new();
         for event in &self.events {
             if let Some(target) = event.replaces.as_deref()
@@ -304,9 +323,14 @@ impl LoadedRoom {
                 event.replaces.is_none() && !self.redacted_event_ids.contains(&event.id)
             })
             .map(move |event| {
-                let replacement = edits.get(&(event.id.as_str(), event.sender.as_str()));
-                let body = replacement.map_or(event.body.as_str(), |edit| edit.body.as_str());
-                (event, body, event.edited || replacement.is_some())
+                let replacement = edits
+                    .get(&(event.id.as_str(), event.sender.as_str()))
+                    .copied();
+                (
+                    event,
+                    replacement.unwrap_or(event),
+                    event.edited || replacement.is_some(),
+                )
             })
     }
 }
@@ -370,18 +394,13 @@ fn messenger_snapshot(session: Option<&PersistedSession>, selected_room: Option<
                 has_earlier = !history_limited;
             }
             let mut latest = None;
-            for (event, body, edited) in room
+            for (event, content, edited) in room
                 .messages()
                 .filter(|(event, _, _)| event.is_timeline_message())
             {
-                let body = if event.event_type.as_deref() == Some("m.room.encrypted") {
-                    "Unable to decrypt this message. Restore encrypted history keys for the gateway device."
-                } else {
-                    body
-                };
-                latest = Some((event, body));
+                latest = Some((event, event.visible_body(content)));
                 if is_selected {
-                    messages.push(event.message_json(body, edited, &session.user_id, room));
+                    messages.push(event.message_json(content, edited, &session.user_id, room));
                 }
             }
             let timestamp = latest.map_or(0, |(event, _)| event.timestamp);
@@ -1853,6 +1872,15 @@ fn parse_timeline_events<'a>(
                 None,
             )
         };
+        let content = if is_replacement {
+            &ev["content"]["m.new_content"]
+        } else {
+            &ev["content"]
+        };
+        let formatted_body = (ev["type"] == "m.room.message"
+            && content["format"] == "org.matrix.custom.html")
+            .then(|| content["formatted_body"].as_str().map(str::to_owned))
+            .flatten();
         let message_type = (ev["type"] == "m.room.message")
             .then(|| {
                 ev.pointer("/content/msgtype")
@@ -1875,6 +1903,7 @@ fn parse_timeline_events<'a>(
             id,
             sender,
             body: body_text.to_owned(),
+            formatted_body,
             timestamp: ts,
             event_type: ev.get("type").and_then(Value::as_str).map(str::to_owned),
             message_type,
@@ -2766,23 +2795,23 @@ async fn search_messages(
             rooms.sort_by_cached_key(|room| std::cmp::Reverse(room.latest_message_timestamp()));
             let mut hits = Vec::new();
             for room in rooms.into_iter().take(50) {
-                for (event, body, edited) in room.messages() {
+                for (event, content, edited) in room.messages() {
                     if event.is_timeline_message()
                         && event.event_type.as_deref() != Some("m.room.encrypted")
-                        && body.to_lowercase().contains(&needle)
+                        && content.body.to_lowercase().contains(&needle)
                     {
-                        hits.push((room, event, body, edited));
+                        hits.push((room, event, content, edited));
                     }
                 }
             }
             hits.sort_by_key(|(_, event, _, _)| std::cmp::Reverse(event.timestamp));
             hits.into_iter()
                 .take(50)
-                .map(|(room, event, body, edited)| {
+                .map(|(room, event, content, edited)| {
                     json!({
                         "roomId": room.id,
                         "roomName": room.name,
-                        "message": event.message_json(body, edited, &session.user_id, room),
+                        "message": event.message_json(content, edited, &session.user_id, room),
                     })
                 })
                 .collect::<Vec<_>>()
@@ -3531,6 +3560,7 @@ async fn run_command(
                             id: event_id.clone(),
                             sender: matrix_user,
                             body: text.to_owned(),
+                            formatted_body: None,
                             timestamp: chrono::Utc::now().timestamp_millis(),
                             event_type: Some("m.room.message".to_owned()),
                             message_type: Some(message_type),
