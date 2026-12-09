@@ -48,6 +48,11 @@ its provider session available for follow-up. A subsequent worker exit clears
 the session handle. Both transitions persist their activity and status in the
 same transaction, after checking the active node credential, grant, socket,
 and unique owner/thread binding. The status event reaches the thread owner.
+As in the [TypeScript remote provider](../packages/gateway/src/providers/remote-cli-provider.ts),
+a `send-turn` response carrying `completed: true` also completes the turn.
+Rust applies that fallback only while the admitted turn and its provider binding
+are still current. The composed test verifies completion without a provider event
+and verifies that a late response leaves a replacement binding in place.
 The [TypeScript thread handler](../packages/gateway/src/routes/threads.ts)
 defines the two completion transitions, and the [composed WebSocket test](../packages/gateway-rust/tests/binary_ws_remote_ops.rs)
 covers session retention, worker exit, duplicate completion, and stale events.

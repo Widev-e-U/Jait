@@ -2186,6 +2186,60 @@ impl RemoteThreadBinding {
     }
 }
 
+async fn complete_acknowledged_remote_turn(
+    state: &ChatRoutes,
+    binding: Arc<RemoteThreadBinding>,
+    started_at: String,
+    activity_id: String,
+) -> Result<(), DbError> {
+    use crate::services::{
+        node_credentials::NodeCredentialsService,
+        node_permissions::{NodeCapability, NodePermissionsService},
+        thread_provider_events::ThreadProviderEvents,
+    };
+    let lookup = binding.clone();
+    let completion = state
+        .auth
+        .with_database(move |db| {
+            let tx =
+                rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+            // A provider event can settle this turn before the response reaches the HTTP handler.
+            if !lookup.turn_is_current(&tx, &started_at, &activity_id)?
+                || NodeCredentialsService::new(Some(&tx))
+                    .owner(&lookup.node)?
+                    .as_deref()
+                    != Some(lookup.owner.as_str())
+                || !NodePermissionsService::new(Some(&tx))
+                    .is_granted(&lookup.node, NodeCapability::Agent)
+            {
+                return Ok::<_, DbError>(None);
+            }
+            let event = json!({"type":"turn.completed","sessionId":lookup.provider_session});
+            let activity = ThreadProviderEvents::default().log_provider_event(
+                &tx,
+                &lookup.thread_id,
+                &event,
+            )?;
+            let now = crate::security::protocols::now_iso8601();
+            thread_recovery::mark_completed(&tx, &lookup.thread_id, &now)?;
+            let status = thread_status_event(&tx, &lookup.thread_id, "completed", None)?;
+            tx.commit()?;
+            Ok(Some((event, activity, status)))
+        })
+        .await?;
+    if let (Some(events), Some((event, activity, status))) = (&state.user_events, completion) {
+        if let Some(activity) = activity {
+            events(
+                &binding.owner,
+                "thread.activity",
+                json!({"threadId":binding.thread_id,"event":event,"activity":activity}),
+            );
+        }
+        events(&binding.owner, "thread.status", status);
+    }
+    Ok(())
+}
+
 async fn send_bound_remote_thread(
     state: ChatRoutes,
     hub: Arc<crate::ws::WsHub>,
@@ -2298,6 +2352,18 @@ async fn send_bound_remote_thread(
         .await
     {
         Ok(result) => {
+            if result["completed"] == true
+                && complete_acknowledged_remote_turn(
+                    &state,
+                    binding.clone(),
+                    started_at,
+                    activity_id,
+                )
+                .await
+                .is_err()
+            {
+                return auth::internal_error();
+            }
             return response(
                 200,
                 json!({"ok":true,"remote":true,"nodeId":binding.node,"sessionId":binding.provider_session,"result":result}),

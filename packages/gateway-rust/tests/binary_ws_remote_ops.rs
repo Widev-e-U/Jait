@@ -870,7 +870,7 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
                 "type": "provider.op-response",
                 "payload": {
                     "requestId": payload["requestId"],
-                    "result": { "turnId": "remote-turn-1" }
+                    "result": { "turnId": "remote-turn-1", "completed": true }
                 }
             }),
         )
@@ -882,10 +882,35 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         assert_eq!(body["remote"], true);
         assert_eq!(body["sessionId"], remote_session);
         assert_eq!(body["result"]["turnId"], "remote-turn-1");
+        assert_eq!(body["result"]["completed"], true);
+        let activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
+        assert_eq!(activity["payload"]["event"]["type"], "turn.completed");
+        assert_eq!(activity["payload"]["threadId"], thread_id);
+        let status = ws_wait_type(&mut owner_ws, "thread.status").await;
+        assert_eq!(status["payload"]["status"], "completed");
+        assert_eq!(
+            status["payload"]["thread"]["providerSessionId"],
+            remote_session
+        );
+        let persisted: (String, String, i64) = conn
+            .query_row(
+                "SELECT status, provider_session_id,
+                    (SELECT count(*) FROM agent_thread_activities
+                      WHERE thread_id = ?1 AND summary = 'Turn completed — ready for input')
+                 FROM agent_threads WHERE id = ?1",
+                [thread_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            persisted,
+            ("completed".to_owned(), remote_session.to_owned(), 1)
+        );
         for (provider_error, replaced) in [
-            ("Execution blocked: review required", false),
-            ("Provider failed", true),
-            ("Provider failed", false),
+            (Some("Execution blocked: review required"), false),
+            (Some("Provider failed"), true),
+            (None, true),
+            (Some("Provider failed"), false),
         ] {
             {
                 let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
@@ -919,19 +944,27 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
                 )
                 .unwrap();
             }
+            let mut reply = json!({"requestId": request["payload"]["requestId"]});
+            if let Some(error) = provider_error {
+                reply["error"] = json!(error);
+            } else {
+                reply["result"] = json!({"completed":true});
+            }
             ws_send(
                 &mut paired_ws,
-                json!({"type":"provider.op-response","payload":{
-                    "requestId": request["payload"]["requestId"], "error":provider_error,
-                }}),
+                json!({"type":"provider.op-response","payload":reply}),
             )
             .await;
             let response = pending.await.unwrap();
-            assert_eq!(response.status().as_u16(), 502);
-            assert_eq!(
-                response.json::<Value>().await.unwrap()["error"],
-                provider_error
-            );
+            let code = response.status().as_u16();
+            let response = response.json::<Value>().await.unwrap();
+            if let Some(error) = provider_error {
+                assert_eq!(code, 502);
+                assert_eq!(response["error"], error);
+            } else {
+                assert_eq!(code, 200);
+                assert_eq!(response["result"]["completed"], true);
+            }
             if replaced {
                 let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
                 let active: (String, String) = conn
@@ -945,7 +978,7 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
                 continue;
             }
             let status = ws_wait_type(&mut owner_ws, "thread.status").await;
-            let (expected, session) = if provider_error.starts_with("Execution blocked:") {
+            let (expected, session) = if provider_error.unwrap().starts_with("Execution blocked:") {
                 ("blocked", json!(remote_session))
             } else {
                 ("error", Value::Null)
