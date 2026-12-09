@@ -323,7 +323,13 @@ The HTTP origin-listing regression passed on archived `51640ab1` with the
 exact two files committed in `0a298fc1` (`01a25a12-cabc-70e0-bc81-27497721eef3`).
 It checks that the owner sees the pending request in the origin, that another
 chat does not see it, and that another user cannot read or approve it. The
-separate socket and attention runs are pending.
+three focused owner-scope regressions passed on archived `6dccf2bc` with the
+six Rust source files subsequently committed in `caf0f9f9`
+(`01a25a2f-297c-7e96-b1d9-15866330d338`). They cover HTTP listing and decisions,
+WebSocket delivery and reconnect snapshots for the workflow owner, and attention
+links and individual approval actions in the originating chat. A hash comparison
+against the staged files confirmed that the commit contains the tested workflow
+changes (`01a25a36-57d8-7fc0-8800-03fa590f26a7`).
 
 All 14 reference plan route, restart and workflow consent tests passed with the
 API inventory freshness check in `01a259d9-d6b6-7702-93d5-1de8d79e76a3`.
