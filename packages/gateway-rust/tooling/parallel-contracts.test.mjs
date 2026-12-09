@@ -23,7 +23,10 @@ function fixture(bodies, names = []) {
   writeFileSync(cargo, '#!/usr/bin/env node\n' + `
 import fs from 'node:fs';
 fs.appendFileSync(${JSON.stringify(join(root, 'builds'))}, JSON.stringify(process.argv.slice(2)) + '\\n');
-for (const suite of ${JSON.stringify(suites)}) console.log(JSON.stringify(suite));
+const selected = process.argv.flatMap((arg, index) => arg === '--test' ? [process.argv[index + 1]] : []);
+for (const suite of ${JSON.stringify(suites)}) {
+  if (!selected.length || selected.includes(suite.target.name)) console.log(JSON.stringify(suite));
+}
 `, { mode: 0o755 });
   return { cargo, manifest, root, target: join(root, 'target'), reportRoot: join(root, '.jait/reports'), suites };
 }
@@ -37,6 +40,20 @@ function seedTimings(f, durations) {
     ])),
   };
   writeFileSync(join(f.reportRoot, 'suite-timings.json'), JSON.stringify(value));
+}
+function contractCli(f) {
+  mkdirSync(join(f.root, 'tests/contract'), { recursive: true });
+  mkdirSync(join(f.root, 'packages/gateway-rust/tooling'), { recursive: true });
+  const runner = join(f.root, 'tests/contract/run.mjs');
+  copyFileSync(fileURLToPath(new URL('../../../tests/contract/run.mjs', import.meta.url)), runner);
+  for (const script of ['parallel-contracts.mjs', 'rust-build-queue.mjs', 'run-evidence.mjs', 'rust-build-resources.mjs']) {
+    copyFileSync(fileURLToPath(new URL(script, import.meta.url)), join(f.root, 'packages/gateway-rust/tooling', script));
+  }
+  const env = { ...process.env, CARGO: f.cargo, FIXTURE: f.root, JAIT_RUST_BUILD_QUEUE_ROOT: f.root };
+  delete env.JAIT_RUST_BUILD_QUEUE_HELD;
+  return (args, extra = {}) => spawnSync(process.execPath, [runner, ...args], {
+    cwd: '/', env: { ...env, ...extra }, encoding: 'utf8', timeout: 10000,
+  });
 }
 const markerBody = (index, code = '') => `
 import fs from 'node:fs';
@@ -186,33 +203,121 @@ test('spawn failure returns a failed child result', async () => {
 
 test('the full contract CLI routes through parallel discovery from any working directory', () => {
   const f = fixture([markerBody(0), markerBody(1)]);
-  mkdirSync(join(f.root, 'tests/contract'), { recursive: true });
-  mkdirSync(join(f.root, 'packages/gateway-rust/tooling'), { recursive: true });
-  copyFileSync(fileURLToPath(new URL('../../../tests/contract/run.mjs', import.meta.url)), join(f.root, 'tests/contract/run.mjs'));
-  for (const script of ['parallel-contracts.mjs', 'rust-build-queue.mjs', 'run-evidence.mjs', 'rust-build-resources.mjs']) {
-    copyFileSync(fileURLToPath(new URL(script, import.meta.url)), join(f.root, 'packages/gateway-rust/tooling', script));
-  }
-  const env = { ...process.env, CARGO: f.cargo, FIXTURE: f.root, JAIT_RUST_BUILD_QUEUE_ROOT: f.root };
-  delete env.JAIT_RUST_BUILD_QUEUE_HELD;
-  const result = spawnSync(process.execPath, [join(f.root, 'tests/contract/run.mjs'), 'test'], {
-    cwd: '/', env, encoding: 'utf8', timeout: 10000,
-  });
+  const cli = contractCli(f);
+  const result = cli(['test']);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /2 test executables with 3 workers/);
-  const faster = spawnSync(process.execPath, [join(f.root, 'tests/contract/run.mjs'), 'test'], {
-    cwd: '/', env: { ...env, JAIT_CONTRACT_WORKERS: '6' }, encoding: 'utf8', timeout: 10000,
-  });
+  const faster = cli(['test'], { JAIT_CONTRACT_WORKERS: '6' });
   assert.equal(faster.status, 0, faster.stderr);
   assert.match(faster.stderr, /2 test executables with 6 workers/);
-  const invalid = spawnSync(process.execPath, [join(f.root, 'tests/contract/run.mjs'), 'test'], {
-    cwd: '/', env: { ...env, JAIT_CONTRACT_WORKERS: '17' }, encoding: 'utf8', timeout: 10000,
-  });
+  const invalid = cli(['test'], { JAIT_CONTRACT_WORKERS: '17' });
   assert.notEqual(invalid.status, 0);
   assert.match(invalid.stderr, /Expected 1–16 suite workers/);
   const directory = join(f.root, '.jait/artifacts/contract-parallel');
   const evidence = JSON.parse(readFileSync(join(directory, readdirSync(directory)[0], 'report.json'), 'utf8'));
   assert.equal(evidence.passed, true);
   assert.equal(evidence.completed, 2);
+});
+
+test('focused parallel CLI compiles only the selected suites and retains the worker bound', () => {
+  const f = fixture([
+    markerBody(0, "mark('zero'); await wait('one');"),
+    markerBody(1, "mark('one'); await wait('zero');"),
+    markerBody(2, "throw Error('unselected suite ran');"),
+  ]);
+  const result = contractCli(f)(['test', '--parallel', '--test', 'suite-0', '--test', 'suite-1'], {
+    JAIT_CONTRACT_WORKERS: '2',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /2 test executables with 2 workers/);
+  const commands = readFileSync(join(f.root, 'builds'), 'utf8').trim().split('\n').map(JSON.parse);
+  assert.equal(commands.length, 1);
+  assert.ok(commands[0].includes('--no-run'));
+  assert.equal(commands[0].includes('--parallel'), false);
+  assert.deepEqual(commands[0].filter((_, index) => commands[0][index - 1] === '--test'), ['suite-0', 'suite-1']);
+  const directory = join(f.root, '.jait/artifacts/contract-parallel');
+  const evidence = JSON.parse(readFileSync(join(directory, readdirSync(directory).find(name => name.startsWith('run-')), 'report.json'), 'utf8'));
+  assert.equal(evidence.discovered, 2);
+  assert.equal(evidence.completed, 2);
+  assert.deepEqual(evidence.testTargets, ['suite-0', 'suite-1']);
+});
+
+test('focused serial commands keep Cargo flags while parallel commands reject unsupported selection semantics', () => {
+  const f = fixture([markerBody(0)]);
+  const cli = contractCli(f);
+  const serial = cli(['test', '--test', 'suite-0', 'case_filter', '--', '--nocapture']);
+  assert.equal(serial.status, 0, serial.stderr);
+  const commands = readFileSync(join(f.root, 'builds'), 'utf8').trim().split('\n').map(JSON.parse);
+  assert.equal(commands[0].includes('--no-run'), false);
+  assert.deepEqual(commands[0].slice(-5), ['--test', 'suite-0', 'case_filter', '--', '--nocapture']);
+  for (const args of [
+    ['--test'],
+    ['--lib'],
+    ['--test', 'suite-0', 'case_filter'],
+    ['--test', 'suite-0', '--', '--nocapture'],
+    ['--test', 'source_review'],
+  ]) {
+    const invalid = cli(['test', '--parallel', ...args]);
+    assert.notEqual(invalid.status, 0);
+    assert.match(invalid.stderr, /Parallel tests accept only repeated --test <target> selectors/);
+  }
+  assert.equal(readFileSync(join(f.root, 'builds'), 'utf8').trim().split('\n').length, 1);
+});
+
+test('selected runs preserve timing hints for suites outside their selection', async () => {
+  const f = fixture([markerBody(0), markerBody(1), markerBody(2, "throw Error('unselected suite ran');")]);
+  seedTimings(f, [10, 20, 777]);
+  assert.equal(await parallelContracts({
+    ...f, testTargets: ['suite-0', 'suite-1'], workers: 2, env: { ...process.env, FIXTURE: f.root },
+  }), true);
+  const timings = JSON.parse(readFileSync(join(f.reportRoot, 'suite-timings.json'), 'utf8'));
+  assert.equal(timings.suites[JSON.stringify(['suite-2', ['test']])], 777);
+  assert.equal(report(f).discovered, 2);
+  assert.equal(report(f).completed, 2);
+});
+
+test('real Cargo selected suites are faster in parallel without running unselected or documentation tests', {
+  skip: !existsSync(join(homedir(), '.cargo/bin/cargo')),
+}, async () => {
+  const f = fixture([]);
+  f.cargo = join(homedir(), '.cargo/bin/cargo');
+  mkdirSync(join(f.root, 'crate/src'));
+  mkdirSync(join(f.root, 'crate/tests'));
+  writeFileSync(f.manifest, '[package]\nname = "jait-selected-fixture"\nversion = "0.1.0"\nedition = "2024"\n');
+  writeFileSync(join(f.root, 'crate/Cargo.lock'), 'version = 4\n[[package]]\nname = "jait-selected-fixture"\nversion = "0.1.0"\n');
+  writeFileSync(join(f.root, 'crate/src/lib.rs'), [
+    '/// ```',
+    '/// panic!("unselected documentation test ran");',
+    '/// ```',
+    'pub fn value() -> u8 { 2 }',
+    '#[test] fn unselected_unit() { panic!("unselected unit test ran"); }',
+  ].join('\n'));
+  for (const name of ['first', 'second']) writeFileSync(join(f.root, 'crate/tests/' + name + '.rs'),
+    '#[test] fn isolated() { std::thread::sleep(std::time::Duration::from_millis(450)); }');
+  writeFileSync(join(f.root, 'crate/tests/unselected.rs'), '#[test] fn excluded() { panic!("unselected suite ran"); }');
+  const run = async workers => {
+    const started = Date.now();
+    assert.equal(await parallelContracts({
+      ...f, testTargets: ['first', 'second'], workers, env: { ...process.env, CARGO_NET_OFFLINE: 'true' },
+    }), true);
+    return Date.now() - started;
+  };
+  await run(2);
+  const serialMs = await run(1);
+  const parallelMs = await run(2);
+  for (const name of readdirSync(f.reportRoot).filter(name => name.startsWith('run-'))) {
+    const directory = join(f.reportRoot, name);
+    const value = JSON.parse(readFileSync(join(directory, 'report.json'), 'utf8'));
+    assert.equal(value.discovered, 2);
+    assert.equal(value.completed, 2);
+    assert.deepEqual(value.testTargets, ['first', 'second']);
+    assert.equal(existsSync(join(directory, 'doctests.log')), false);
+  }
+  writeFileSync(join(f.root, 'selected-benchmark.json'), JSON.stringify({
+    scope: 'Warm real Cargo fixture, identical two selected 450ms integration suites. Serial versus two suite workers; not a full-suite or compiler-throughput benchmark.',
+    serialMs, parallelMs,
+  }, null, 2) + '\n');
+  console.log('Selected Cargo fixture: serial ' + serialMs + 'ms; parallel ' + parallelMs + 'ms; evidence: ' + join(f.root, 'selected-benchmark.json'));
 });
 
 test('real Cargo discovery includes library, integration and documentation tests', {

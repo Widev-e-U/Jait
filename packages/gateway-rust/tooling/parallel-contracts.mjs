@@ -112,13 +112,16 @@ function suiteTimings(path, manifest, target) {
   return value.suites;
 }
 
-/** No test is omitted: discovery comes from Cargo's complete --no-run artifact stream. */
+/** Discover every executable for the requested targets from Cargo's --no-run stream. */
 export async function parallelContracts({
-  cargo, manifest, target, root, env = process.env, workers = 3, testThreads = 4,
+  cargo, manifest, target, root, env = process.env, workers = 3, testThreads = 4, testTargets = [],
   signal, reportRoot = join(root, '.jait/artifacts/contract-parallel'),
 }) {
   if (!Number.isInteger(workers) || workers < 1 || workers > 16) throw new Error('Expected 1–16 suite workers');
   if (!Number.isInteger(testThreads) || testThreads < 1 || testThreads > 4) throw new Error('Expected 1–4 test threads per ordinary suite');
+  if (!Array.isArray(testTargets) || testTargets.some(name => typeof name !== 'string' || !name || name.startsWith('-'))) {
+    throw new Error('Expected test target names');
+  }
   mkdirSync(reportRoot, { recursive: true });
   const directory = mkdtempSync(join(reportRoot, 'run-'));
   const controller = new AbortController();
@@ -130,10 +133,11 @@ export async function parallelContracts({
   let passed = false;
   const started = Date.now();
   try {
-    console.error('[contracts] Compiling all test targets once; log: ' + join(directory, 'build.log'));
+    console.error('[contracts] Compiling ' + (testTargets.length ? 'selected' : 'all') + ' test targets once; log: ' + join(directory, 'build.log'));
     let discoveryError;
     const build = await execute(cargo, [
-      'test', '--locked', '--manifest-path', manifest, '--no-run', '--message-format=json',
+      'test', '--locked', '--manifest-path', manifest,
+      ...testTargets.flatMap(name => ['--test', name]), '--no-run', '--message-format=json',
     ], {
       cwd: root, env: childEnv, log: join(directory, 'build.log'),
       signal: controller.signal, onLine: line => {
@@ -179,7 +183,7 @@ export async function parallelContracts({
     if (rejected) throw rejected.reason;
     passed = !controller.signal.aborted && results.length === suites.length && results.every(result => result.code === 0);
     // Cargo's default test command also runs documentation tests when the package has a library.
-    if (passed && suites.some(suite => suite.kind.includes('lib'))) {
+    if (passed && !testTargets.length && suites.some(suite => suite.kind.includes('lib'))) {
       const docs = await execute(cargo, ['test', '--locked', '--manifest-path', manifest, '--doc'], {
         cwd: root, env: childEnv, log: join(directory, 'doctests.log'), signal: controller.signal,
       });
@@ -189,7 +193,10 @@ export async function parallelContracts({
       try {
         writeEvidence(join(reportRoot, 'suite-timings.json'), {
           format: 1, manifest, target,
-          suites: Object.fromEntries(results.map(result => [timingKey(suites[result.index]), result.durationMs])),
+          suites: {
+            ...(testTargets.length ? timings : {}),
+            ...Object.fromEntries(results.map(result => [timingKey(suites[result.index]), result.durationMs])),
+          },
         });
       } catch (error) {
         console.error('[contracts] Could not save scheduling hints: ' + error.message);
@@ -199,7 +206,7 @@ export async function parallelContracts({
   } finally {
     signal?.removeEventListener('abort', interrupted);
     writeFileSync(join(directory, 'report.json'), JSON.stringify({
-      passed, workers, testThreads, durationMs: Date.now() - started,
+      passed, workers, testThreads, testTargets, durationMs: Date.now() - started,
       discovered: suites.length, completed: results.length, results: results.sort((a, b) => a.index - b.index),
     }, null, 2) + '\n', { mode: 0o600 });
     console.error('[contracts] ' + (passed ? 'Passed' : 'Failed') + '; report: ' + join(directory, 'report.json'));

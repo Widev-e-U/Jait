@@ -73,7 +73,28 @@ durations from successful runs and starts slow ordinary suites earlier on later
 runs. Translated/source-review priorities and worker/thread bounds are unchanged.
 Every executable still comes from fresh Cargo discovery; timing hints never
 skip tests, compilation or documentation checks. Focused `--test` commands are
-unchanged.
+still serial unless parallel execution is explicitly requested.
+
+For independent focused contract suites, opt in to the same bounded worker pool:
+
+```bash
+node tests/contract/run.mjs test --parallel \
+  --test gateway_rust_node_state --test gateway_rust_messenger_presence
+```
+
+This compiles only the selected Cargo test targets once, then runs their
+executables with the existing worker/thread bounds, cancellation and build-queue
+ownership. `JAIT_CONTRACT_WORKERS` controls suite workers as it does for the
+full run. Only repeated `--test <target>` selectors are accepted in this mode;
+keep filters, other Cargo/test flags and isolated `source_review` checks on their
+existing commands. Select only suites that can run independently. A selected run
+records its targets in the report, does not add unrelated unit/doc tests, and
+preserves timing hints for unselected suites. It is not complete gate evidence.
+
+A warm real-Cargo fixture with two selected 450 ms integration suites took
+945 ms serially and 507 ms with two workers. Deliberately failing unselected
+unit, integration and documentation tests verified the selection boundary.
+This is a focused-fixture result, not a full-suite or compiler speed claim.
 
 Hints live in `.jait/artifacts/contract-parallel/suite-timings.json`, scoped to
 the manifest and target directory. The first run uses discovery order. Missing
