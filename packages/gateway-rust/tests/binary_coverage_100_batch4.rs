@@ -15,6 +15,7 @@
 use axum::{
     Router,
     extract::Path as AxumPath,
+    response::IntoResponse,
     routing::{get, post, put},
 };
 use base64::Engine as _;
@@ -177,6 +178,11 @@ async fn register_two_users(client: &reqwest::Client, base: &str) -> (String, St
 async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary() {
     let sync_calls = Arc::new(AtomicUsize::new(0));
     let presence_calls = Arc::new(AtomicUsize::new(0));
+    let avatar_requests = Arc::new(AtomicUsize::new(0));
+    let stale_avatar = Arc::new(AtomicBool::new(false));
+    let member_requests = avatar_requests.clone();
+    let profile_requests = avatar_requests.clone();
+    let stale_avatar_fixture = stale_avatar.clone();
     let logout_calls = Arc::new(AtomicUsize::new(0));
     let new_message = Arc::new(AtomicBool::new(false));
     let delay_sync = Arc::new(AtomicBool::new(false));
@@ -288,15 +294,46 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             }),
         )
         .route(
+            "/_matrix/client/v3/rooms/{room}/state/m.room.member/{sender}",
+            get(move |AxumPath((room, sender)): AxumPath<(String, String)>| {
+                let requests = member_requests.clone();
+                async move {
+                    assert_eq!(room, "!room1:local");
+                    assert_eq!(sender, "@bob:local");
+                    assert_eq!(requests.fetch_add(1, Ordering::SeqCst), 0);
+                    axum::Json(json!({"avatar_url": "mxc://local/avatar1"}))
+                }
+            }),
+        )
+        .route(
+            "/_matrix/client/v3/profile/{sender}/avatar_url",
+            get(move |AxumPath(sender): AxumPath<String>, headers: axum::http::HeaderMap| {
+                let requests = profile_requests.clone();
+                async move {
+                    assert_eq!(sender, "@bob:local");
+                    assert_eq!(headers["authorization"], "Bearer syt_mock_matrix_token");
+                    assert_eq!(requests.fetch_add(1, Ordering::SeqCst), 1);
+                    axum::Json(json!({"avatar_url": "mxc://local/fresh-avatar"}))
+                }
+            }),
+        )
+        .route(
             "/_matrix/media/v3/download/{server}/{id}",
-            get(|AxumPath((_server, id)): AxumPath<(String, String)>| async move {
-                let payload: Vec<u8> = match id.as_str() {
-                    "avatar1" => b"\xff\xd8\xff\xe0AVATAR".to_vec(),
-                    "room-avatar" => b"\xff\xd8\xff\xe0ROOM-AVATAR".to_vec(),
-                    "img1" => b"\xff\xd8\xff\xe0IMAGE-BYTES".to_vec(),
-                    _ => b"RAW".to_vec(),
-                };
-                ([(axum::http::header::CONTENT_TYPE, "image/jpeg")], payload)
+            get(move |AxumPath((_server, id)): AxumPath<(String, String)>| {
+                let stale = stale_avatar_fixture.load(Ordering::SeqCst);
+                async move {
+                    if id == "avatar1" && stale {
+                        return axum::http::StatusCode::NOT_FOUND.into_response();
+                    }
+                    let payload: Vec<u8> = match id.as_str() {
+                        "avatar1" => b"\xff\xd8\xff\xe0AVATAR".to_vec(),
+                        "fresh-avatar" => b"\xff\xd8\xff\xe0FRESH-AVATAR".to_vec(),
+                        "room-avatar" => b"\xff\xd8\xff\xe0ROOM-AVATAR".to_vec(),
+                        "img1" => b"\xff\xd8\xff\xe0IMAGE-BYTES".to_vec(),
+                        _ => b"RAW".to_vec(),
+                    };
+                    ([(axum::http::header::CONTENT_TYPE, "image/jpeg")], payload).into_response()
+                }
             }),
         );
     let hs_task = tokio::spawn(async move {
@@ -514,6 +551,28 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     );
 
     let avatar_url = format!("{}/api/messenger/notification-avatar", gateway.base);
+    let sender_avatar = |token: &str, event_id: &str| {
+        client
+            .post(&avatar_url)
+            .bearer_auth(token)
+            .json(&json!({"roomId": "!room1:local", "eventId": event_id}))
+            .send()
+    };
+    stale_avatar.store(true, Ordering::SeqCst);
+    for (token, event_id) in [(&other, "$ev1"), (&owner, "$missing")] {
+        assert_eq!(sender_avatar(token, event_id).await.unwrap().status(), 404);
+    }
+    assert_eq!(avatar_requests.load(Ordering::SeqCst), 0);
+    let refreshed = sender_avatar(&owner, "$ev1").await.unwrap();
+    assert_eq!(refreshed.status(), 200);
+    assert_eq!(refreshed.headers()["cache-control"], "no-store");
+    assert_eq!(
+        refreshed.bytes().await.unwrap().as_ref(),
+        b"\xff\xd8\xff\xe0FRESH-AVATAR"
+    );
+    assert_eq!(avatar_requests.load(Ordering::SeqCst), 2);
+    stale_avatar.store(false, Ordering::SeqCst);
+
     let room_avatar = |event_id| {
         client
             .post(&avatar_url)

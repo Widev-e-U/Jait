@@ -571,6 +571,17 @@ impl NativeMessengerService {
             };
             (session.homeserver.clone(), session.access_token.clone())
         };
+        self.fetch_mxc_with_session(&homeserver, &access_token, mxc_url, Duration::from_secs(15))
+            .await
+    }
+
+    async fn fetch_mxc_with_session(
+        &self,
+        homeserver: &str,
+        access_token: &str,
+        mxc_url: &str,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, String> {
         let rest = mxc_url
             .strip_prefix("mxc://")
             .ok_or_else(|| "Invalid mxc URL".to_owned())?;
@@ -593,7 +604,8 @@ impl NativeMessengerService {
         let resp = self
             .http
             .get(&url)
-            .bearer_auth(&access_token)
+            .bearer_auth(access_token)
+            .timeout(timeout)
             .send()
             .await
             .map_err(|_| "Failed to fetch Matrix media".to_owned())?;
@@ -610,6 +622,36 @@ impl NativeMessengerService {
             bytes.extend_from_slice(&chunk);
         }
         Ok(bytes)
+    }
+
+    async fn matrix_avatar_url(
+        &self,
+        homeserver: &str,
+        access_token: &str,
+        path: &str,
+        timeout: Duration,
+    ) -> Option<String> {
+        let response = self
+            .http
+            .get(format!("{homeserver}{path}"))
+            .bearer_auth(access_token)
+            .timeout(timeout)
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        let mut bytes = Vec::new();
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.ok()?;
+            if bytes.len().saturating_add(chunk.len()) > 64 * 1024 {
+                return None;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let profile: Value = serde_json::from_slice(&bytes).ok()?;
+        profile.get("avatar_url")?.as_str().map(str::to_owned)
     }
 
     /// Refresh the status for connected clients and after a Teams reauthentication applies.
@@ -1674,40 +1716,117 @@ async fn notification_avatar(
         Some(kind) if kind.as_str() == Some("room") => true,
         Some(_) => return no_store_json(400, json!({"error": "Invalid avatar reference."})),
     };
-    let mxc = {
-        let guard = state
+    let reference = {
+        let sessions = state
             .service
             .sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        guard.get(&user.id).and_then(|s| {
-            let room = s
+        sessions.get(&user.id).and_then(|session| {
+            let room = session
                 .rooms
                 .iter()
                 .find(|r| r.id == room_id && r.joined && !r.hidden)?;
             let event = room.events.iter().find(|event| event.id == event_id)?;
-            if room_avatar {
+            let cached = if room_avatar {
                 room.avatar_mxc.clone()
             } else {
                 event.avatar_mxc.clone()
-            }
+            };
+            Some((
+                session.homeserver.clone(),
+                session.access_token.clone(),
+                session.generation,
+                cached,
+                event.sender.clone(),
+            ))
         })
     };
-    let Some(mxc) = mxc else {
-        return no_store_json(404, json!({"error": "Avatar unavailable."}));
+    let unavailable = || no_store_json(404, json!({"error": "Avatar unavailable."}));
+    let Some((homeserver, token, generation, cached, sender)) = reference else {
+        return unavailable();
     };
-    match state.service.fetch_mxc(&user.id, &mxc).await {
-        Ok(bytes) => (
-            StatusCode::OK,
-            [
-                (header::CONTENT_TYPE, "image/jpeg"),
-                (header::CACHE_CONTROL, "no-store"),
-            ],
-            bytes,
-        )
-            .into_response(),
-        Err(_) => no_store_json(404, json!({"error": "Avatar unavailable."})),
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let mut attempted = std::collections::HashSet::new();
+    let media_timeout = || {
+        deadline
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_millis(2500))
+    };
+    let mut avatar = None;
+    if let Some(url) = cached.as_deref() {
+        attempted.insert(url.to_owned());
+        avatar = state
+            .service
+            .fetch_mxc_with_session(&homeserver, &token, url, media_timeout())
+            .await
+            .ok();
     }
+    if avatar.is_none() && !room_avatar && is_valid_matrix_user_id(&sender) {
+        let sender = encode_uri_component(&sender);
+        let room = encode_uri_component(room_id);
+        for path in [
+            format!("/_matrix/client/v3/rooms/{room}/state/m.room.member/{sender}"),
+            format!("/_matrix/client/v3/profile/{sender}/avatar_url"),
+        ] {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let Some(url) = state
+                .service
+                .matrix_avatar_url(
+                    &homeserver,
+                    &token,
+                    &path,
+                    remaining.min(Duration::from_millis(1500)),
+                )
+                .await
+            else {
+                continue;
+            };
+            if Instant::now() < deadline
+                && attempted.insert(url.clone())
+                && let Ok(bytes) = state
+                    .service
+                    .fetch_mxc_with_session(&homeserver, &token, &url, media_timeout())
+                    .await
+            {
+                avatar = Some(bytes);
+                break;
+            }
+        }
+    }
+    let Some(bytes) = avatar else {
+        return unavailable();
+    };
+    let still_visible = state
+        .service
+        .sessions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&user.id)
+        .is_some_and(|session| {
+            session.generation == generation
+                && session.rooms.iter().any(|room| {
+                    room.id == room_id
+                        && room.joined
+                        && !room.hidden
+                        && room.events.iter().any(|event| event.id == event_id)
+                })
+        });
+    if !still_visible {
+        return unavailable();
+    }
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        bytes,
+    )
+        .into_response()
 }
 
 async fn notification_image(
