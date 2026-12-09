@@ -15,10 +15,11 @@ use crate::{
     services::users::{Patch, UserService, UserSettings, UserSettingsPatch},
 };
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     body::to_bytes,
     extract::{Path, Request, State},
     http::{HeaderMap, StatusCode, header},
+    middleware::{Next, from_fn_with_state},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
@@ -179,49 +180,44 @@ impl AuthState {
             .route("/api/auth/refresh", post(handle))
             .route("/api/auth/invitations", post(handle))
             .route("/api/auth/methods", get(sign_in_methods))
-            .route("/api/auth/account-methods", get(account_methods))
             .route("/api/auth/me", get(handle))
             .route("/api/auth/settings", get(handle).patch(handle))
             .route("/api/auth/settings/archive", delete(handle))
             .route("/api/auth/settings/env-status", get(handle))
             .route("/api/auth/settings/tools", get(handle).patch(handle))
             .route("/api/auth/session/bind", post(handle));
-        let router = if self.auth_origin.is_some() {
-            router
-                .route("/api/auth/passkeys/{id}", delete(remove_passkey))
-                .route(
-                    "/api/auth/passkeys/register/options",
-                    post(passkeys::register_options),
-                )
-                .route(
-                    "/api/auth/passkeys/register/verify",
-                    post(passkeys::register_verify),
-                )
-                .route(
-                    "/api/auth/passkeys/login/options",
-                    post(passkeys::login_options),
-                )
-                .route(
-                    "/api/auth/passkeys/login/verify",
-                    post(passkeys::login_verify),
-                )
-        } else {
-            router
-        };
-        let router = if self.oidc.is_some() {
-            router.merge(
-                Router::new()
-                    .route("/api/auth/oidc/start", post(oidc::start))
-                    .route("/api/auth/oidc/callback", get(oidc::callback))
-                    .route("/api/auth/oidc/link", post(oidc::link).delete(oidc::unlink))
-                    .route_layer(axum::middleware::from_fn_with_state(
-                        self.clone(),
-                        oidc::guard,
-                    )),
+        if self.auth_origin.is_none() {
+            return router.with_state(self);
+        }
+        let sign_in = Router::new()
+            .route("/api/auth/account-methods", get(account_methods))
+            .route("/api/auth/passkeys/{id}", delete(remove_passkey))
+            .route(
+                "/api/auth/passkeys/register/options",
+                post(passkeys::register_options),
             )
+            .route(
+                "/api/auth/passkeys/register/verify",
+                post(passkeys::register_verify),
+            )
+            .route(
+                "/api/auth/passkeys/login/options",
+                post(passkeys::login_options),
+            )
+            .route(
+                "/api/auth/passkeys/login/verify",
+                post(passkeys::login_verify),
+            );
+        let sign_in = if self.oidc.is_some() {
+            sign_in
+                .route("/api/auth/oidc/start", post(oidc::start))
+                .route("/api/auth/oidc/callback", get(oidc::callback))
+                .route("/api/auth/oidc/link", post(oidc::link).delete(oidc::unlink))
         } else {
-            router
+            sign_in
         };
+        let router =
+            router.merge(sign_in.route_layer(from_fn_with_state(self.clone(), sign_in_guard)));
         router.with_state(self)
     }
 }
@@ -274,6 +270,24 @@ fn no_store(mut result: Response) -> Response {
     result
 }
 
+async fn sign_in_guard(
+    State(state): State<AuthState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    if !state.origin_allowed(request.headers()) {
+        return response(403, json!({"error":"ORIGIN_FORBIDDEN"}));
+    }
+    if !http_auth::is_public_api_path(request.uri().path()) {
+        let user = match require_user(&state, request.headers()).await {
+            Ok(user) => user,
+            Err(error) => return *error,
+        };
+        request.extensions_mut().insert(user);
+    }
+    next.run(request).await
+}
+
 async fn sign_in_methods(State(state): State<AuthState>, headers: HeaderMap) -> Response {
     if !state.origin_allowed(&headers) {
         return response(403, json!({"error":"ORIGIN_FORBIDDEN"}));
@@ -282,11 +296,10 @@ async fn sign_in_methods(State(state): State<AuthState>, headers: HeaderMap) -> 
     methods_response(json!({"passkeys":state.auth_origin.is_some(),"oidc":oidc}))
 }
 
-async fn account_methods(State(state): State<AuthState>, headers: HeaderMap) -> Response {
-    let user = match require_user(&state, &headers).await {
-        Ok(user) => user,
-        Err(result) => return no_store(*result),
-    };
+async fn account_methods(
+    State(state): State<AuthState>,
+    Extension(user): Extension<AuthUser>,
+) -> Response {
     let oidc = state.oidc.clone();
     match state
         .with_database(move |db| {
@@ -309,34 +322,15 @@ async fn account_methods(State(state): State<AuthState>, headers: HeaderMap) -> 
 
 async fn remove_passkey(
     State(state): State<AuthState>,
+    Extension(user): Extension<AuthUser>,
     Path(credential_id): Path<String>,
-    request: Request,
+    request: sign_in::SignInRequest,
 ) -> Response {
-    no_store(remove_passkey_response(&state, credential_id, request).await)
-}
-
-async fn remove_passkey_response(
-    state: &AuthState,
-    credential_id: String,
-    request: Request,
-) -> Response {
-    let (parts, body) = request.into_parts();
-    if !sign_in_origin_matches(state, &parts.headers) {
-        return response(403, json!({"detail":"Invalid sign-in origin"}));
-    }
-    let body = match parse_body_with_limit(body, &parts.headers, 64 * 1024).await {
-        Ok(body) => body,
-        Err(error) => return *error,
-    };
-    let user = match require_user(state, &parts.headers).await {
-        Ok(user) => user,
-        Err(error) => return *error,
-    };
-    let verified_hash = match reauthenticate(state, &user, &body).await {
+    let verified_hash = match reauthenticate(&state, &user, &request.body).await {
         Ok(hash) => hash,
-        Err(error) => return *error,
+        Err(error) => return no_store(*error),
     };
-    match state
+    let result = match state
         .with_database(move |db| {
             Ok(UserService::new(db).remove_passkey(&user.id, &credential_id, &verified_hash)?)
         })
@@ -345,7 +339,8 @@ async fn remove_passkey_response(
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => response(404, json!({"detail":"Passkey not found"})),
         Err(error) => database_failure(&error),
-    }
+    };
+    no_store(result)
 }
 
 fn sign_in_origin_matches(state: &AuthState, headers: &HeaderMap) -> bool {

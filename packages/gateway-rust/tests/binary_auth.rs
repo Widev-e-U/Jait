@@ -482,6 +482,11 @@ async fn sign_in_method_reads_advertise_available_methods_and_scope_passkeys() {
     let account = url("/api/auth/account-methods");
     let denied = client.get(&account).send().await.unwrap();
     assert_eq!(denied.status(), 401);
+    assert!(
+        !denied
+            .headers()
+            .contains_key(reqwest::header::CACHE_CONTROL)
+    );
     assert_eq!(
         denied.json::<Value>().await.unwrap(),
         json!({"detail":"login_required"})
@@ -541,7 +546,11 @@ async fn sign_in_method_reads_advertise_available_methods_and_scope_passkeys() {
         .await
         .unwrap();
     assert_eq!(denied.status(), 401);
-    assert_eq!(denied.headers()[reqwest::header::CACHE_CONTROL], "no-store");
+    assert!(
+        !denied
+            .headers()
+            .contains_key(reqwest::header::CACHE_CONTROL)
+    );
     assert_eq!(
         denied.json::<Value>().await.unwrap(),
         json!({"detail":"login_required"})
@@ -615,7 +624,7 @@ async fn passkey_ceremonies_persist_the_credential_and_require_fresh_verified_as
 
     let origin = "https://jait.example.test";
     let rp_id = "jait.example.test";
-    let gateway = Gateway::start_with_env(&[("JAIT_AUTH_ORIGIN", origin)]);
+    let gateway = Gateway::start_with_env(&[("JAIT_AUTH_ORIGIN", origin), ("CORS_ORIGIN", origin)]);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(45))
         .build()
@@ -646,14 +655,33 @@ async fn passkey_ceremonies_persist_the_credential_and_require_fresh_verified_as
         serde_json::to_vec(&json!({"type":kind,"challenge":challenge,"origin":origin})).unwrap()
     };
 
-    let rejected = endpoint("login/options")
-        .header(ORIGIN, "https://other.example.test")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(rejected.status(), 403);
-    assert_eq!(rejected.headers()[CACHE_CONTROL], "no-store");
-    assert!(!rejected.headers().contains_key(SET_COOKIE));
+    for path in ["login/options", "login/verify"] {
+        let rejected = endpoint(path)
+            .header(ORIGIN, "https://other.example.test")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), 403);
+        assert!(!rejected.headers().contains_key(CACHE_CONTROL));
+        assert!(!rejected.headers().contains_key(SET_COOKIE));
+        assert_eq!(
+            rejected.json::<Value>().await.unwrap(),
+            json!({"error":"ORIGIN_FORBIDDEN"})
+        );
+    }
+    for path in ["register/options", "register/verify"] {
+        let rejected = endpoint(path)
+            .header(ORIGIN, "tauri://localhost")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), 401);
+        assert!(!rejected.headers().contains_key(CACHE_CONTROL));
+        assert_eq!(
+            rejected.json::<Value>().await.unwrap(),
+            json!({"detail":"login_required"})
+        );
+    }
     let rejected = register_options()
         .json(&json!({"password":"incorrect"}))
         .send()

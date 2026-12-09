@@ -1,6 +1,6 @@
 //! WebAuthn ceremonies for the configured sign-in origin.
 use super::{
-    AuthState, database_failure, internal_error, no_store, reauthenticate, require_user, response,
+    AuthState, database_failure, internal_error, no_store, reauthenticate, response,
     sign_in::{Attempt, Kind, SignInRequest, detail, with_cookie},
     token_response, unavailable,
 };
@@ -8,7 +8,7 @@ use crate::{
     security::http_auth::AuthUser,
     services::users::{PASSKEY_LIMIT, PasskeyRecord, UserService},
 };
-use axum::{extract::State, response::Response};
+use axum::{Extension, extract::State, response::Response};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -41,12 +41,9 @@ impl SignInRequest {
 
 pub(super) async fn register_options(
     State(state): State<AuthState>,
+    Extension(user): Extension<AuthUser>,
     request: SignInRequest,
 ) -> Response {
-    let user = match require_user(&state, &request.headers).await {
-        Ok(user) => user,
-        Err(error) => return no_store(*error),
-    };
     let verified_hash = match reauthenticate(&state, &user, &request.body).await {
         Ok(hash) => hash,
         Err(error) => return no_store(*error),
@@ -105,12 +102,9 @@ pub(super) async fn register_options(
 
 pub(super) async fn register_verify(
     State(state): State<AuthState>,
+    Extension(user): Extension<AuthUser>,
     request: SignInRequest,
 ) -> Response {
-    let user = match require_user(&state, &request.headers).await {
-        Ok(user) => user,
-        Err(error) => return no_store(*error),
-    };
     let Some((attempt, cookie)) = request.cookies().consume(&state, Kind::Registration) else {
         return detail(400, "Start passkey enrollment again");
     };

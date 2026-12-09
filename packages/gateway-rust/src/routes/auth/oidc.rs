@@ -146,19 +146,15 @@ mod provider;
 pub(super) use provider::Provider;
 
 use super::{
-    AuthState, database_failure, internal_error, no_store, reauthenticate, require_user, response,
+    AuthState, database_failure, internal_error, no_store, reauthenticate,
     sign_in::{self, AttemptCookies, Kind, SignInRequest, detail, with_cookie},
     token_response,
 };
-use crate::{
-    security::http_auth::{self, AuthUser},
-    services::users::UserService,
-};
+use crate::{security::http_auth::AuthUser, services::users::UserService};
 use axum::{
     Extension,
-    extract::{Request, State},
+    extract::State,
     http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
-    middleware::Next,
     response::{IntoResponse, Redirect, Response},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -175,24 +171,6 @@ pub(super) struct Attempt {
 struct Link {
     user_id: String,
     verified_hash: String,
-}
-
-pub(super) async fn guard(
-    State(state): State<AuthState>,
-    mut request: Request,
-    next: Next,
-) -> Response {
-    if !state.origin_allowed(request.headers()) {
-        return response(403, json!({"error":"ORIGIN_FORBIDDEN"}));
-    }
-    if !http_auth::is_public_api_path(request.uri().path()) {
-        let user = match require_user(&state, request.headers()).await {
-            Ok(user) => user,
-            Err(error) => return *error,
-        };
-        request.extensions_mut().insert(user);
-    }
-    next.run(request).await
 }
 
 pub(super) async fn start(State(state): State<AuthState>, request: SignInRequest) -> Response {
