@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { finishRun, startRun } from '../../packages/gateway-rust/tooling/run-evidence.mjs'
 import { spawnRustCommand } from '../../packages/gateway-rust/tooling/rust-build-queue.mjs'
+import { incrementalOverride } from '../../packages/gateway-rust/tooling/rust-build-resources.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const artifacts = resolve(root, '.jait/artifacts/rust-contract-target')
@@ -36,6 +37,7 @@ if (['test', 'translated', 'source-review'].includes(mode)) {
 // alter its build while reference assertions and mutation controls are executing.
 const sourceReview = mode === 'source-review' || (mode === 'test' && args[0] === '--test'
   && args[1] === 'source_review' && !args.slice(2).includes('--test'))
+const buildEnv = { ...process.env, ...(sourceReview ? {} : incrementalOverride()) }
 // Cargo embeds CARGO_MANIFEST_DIR in the test binary. Distinct source copies
 // must not reuse that binary through a shared target-directory symlink.
 const buildArtifacts = sourceReview
@@ -62,7 +64,7 @@ if (parallelWorker) {
     process.exitCode = await parallelContracts({
       cargo, manifest, target: buildArtifacts, root,
       workers: process.env.JAIT_CONTRACT_WORKERS === undefined ? 3 : Number(process.env.JAIT_CONTRACT_WORKERS),
-      env: { ...process.env, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
+      env: { ...buildEnv, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
       signal: controller.signal,
     }) ? 0 : 1
   } catch (error) {
@@ -79,7 +81,7 @@ if (parallelWorker) {
   const child = spawnRustCommand(root, ...invocation, {
     cwd: root,
     stdio: run ? ['inherit', 'pipe', 'pipe'] : 'inherit',
-    env: { ...process.env, CARGO_TARGET_DIR: buildArtifacts, CARGO_BUILD_JOBS: '2', CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
+    env: { ...buildEnv, CARGO_TARGET_DIR: buildArtifacts, CARGO_BUILD_JOBS: '2', CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
   }, mode === 'clippy' ? 'compile-only' : mode !== 'fmt')
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal))
   if (run) {

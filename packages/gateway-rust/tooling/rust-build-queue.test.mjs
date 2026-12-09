@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { rustcQueueEnv, spawnRustCommand } from './rust-build-queue.mjs';
+import { cgroupLimitGiB, incrementalOverride } from './rust-build-resources.mjs';
 
 const artifacts = fileURLToPath(new URL('../../../.jait/artifacts/disposable/', import.meta.url));
 // Frozen validation points builds to the live checkout's queue. These fixtures
@@ -32,6 +33,53 @@ async function waitFor(path) {
   assert.ok(existsSync(path), `${path} was never created`);
 }
 const touch = "require('node:fs').writeFileSync(process.env.MARKER, '');";
+
+function memoryFiles(files) {
+  return path => {
+    if (Object.hasOwn(files, path)) return files[path];
+    throw Object.assign(new Error('missing fixture file'), { code: 'ENOENT' });
+  };
+}
+
+test('build limits honor the tightest leaf or ancestor throttle and hard cap', () => {
+  const gib = value => String(value * 1024 ** 3);
+  const files = {
+    '/proc/self/cgroup': '0::/parent/child\n',
+    '/sys/fs/cgroup/parent/child/memory.high': 'max',
+    '/sys/fs/cgroup/parent/child/memory.max': gib(8),
+    '/sys/fs/cgroup/parent/memory.high': gib(6),
+    '/sys/fs/cgroup/parent/memory.max': 'max',
+  };
+  assert.equal(cgroupLimitGiB(memoryFiles(files)), 6);
+  assert.equal(cgroupLimitGiB(memoryFiles({
+    ...files, '/sys/fs/cgroup/parent/child/memory.high': gib(4),
+  })), 4);
+  assert.equal(cgroupLimitGiB(memoryFiles({
+    ...files, '/sys/fs/cgroup/memory.max': gib(2),
+  })), 2);
+  assert.equal(cgroupLimitGiB(memoryFiles({ '/proc/self/cgroup': '0::/\n' })), Infinity);
+  assert.equal(cgroupLimitGiB(memoryFiles({})), Infinity);
+});
+
+test('invalid memory limits warn without producing a NaN build budget', t => {
+  const errors = t.mock.method(console, 'error', () => {});
+  const read = memoryFiles({
+    '/proc/self/cgroup': '0::/child',
+    '/sys/fs/cgroup/child/memory.high': 'broken',
+    '/sys/fs/cgroup/child/memory.max': String(8 * 1024 ** 3),
+  });
+  assert.equal(cgroupLimitGiB(read), 8);
+  assert.match(errors.mock.calls[0].arguments[0], /Ignoring invalid build memory limit/);
+});
+
+test('small-scope defaults preserve explicit incremental settings and the unlimited-host default', () => {
+  assert.deepEqual(incrementalOverride({}, 6), { CARGO_INCREMENTAL: '0' });
+  assert.deepEqual(incrementalOverride({}, 15.99), { CARGO_INCREMENTAL: '0' });
+  assert.deepEqual(incrementalOverride({}, 16), {});
+  assert.deepEqual(incrementalOverride({}, Infinity), {});
+  assert.deepEqual(incrementalOverride({ CARGO_INCREMENTAL: '1' }, 6), {});
+  assert.deepEqual(incrementalOverride({ CARGO_INCREMENTAL: '0' }, Infinity), {});
+});
 
 function compilerQueue(root) {
   const directory = join(root, 'packages/gateway-rust/tooling');
@@ -130,8 +178,9 @@ test('metadata-only commands retain full admission without the known compiler gu
 test('native check and both Clippy CLIs use compiler-only admission and preserve failures', { skip: process.platform !== 'linux', timeout: 10000 }, async t => {
   const root = fixture(t);
   const env = compilerQueue(root);
+  delete env.CARGO_INCREMENTAL;
   const tooling = join(root, 'packages/gateway-rust/tooling');
-  for (const script of ['run-evidence.mjs', 'rust-build-queue.mjs']) {
+  for (const script of ['run-evidence.mjs', 'rust-build-queue.mjs', 'rust-build-resources.mjs']) {
     copyFileSync(new URL(script, import.meta.url), join(tooling, script));
   }
   const native = join(root, 'packages/gateway-rust/run.mjs');
@@ -141,20 +190,24 @@ test('native check and both Clippy CLIs use compiler-only admission and preserve
   copyFileSync(new URL('../../../tests/contract/run.mjs', import.meta.url), contract);
   const cargo = join(root, 'cargo.cjs');
   writeFileSync(cargo, `#!/usr/bin/env node
-    require('node:fs').writeFileSync(process.env.MARKER, JSON.stringify(process.argv.slice(2)));
+    require('node:fs').writeFileSync(process.env.MARKER, JSON.stringify({
+      args: process.argv.slice(2), incremental: process.env.CARGO_INCREMENTAL ?? null
+    }));
     process.exitCode = Number(process.env.FIXTURE_EXIT);
   `, { mode: 0o755 });
   const holder = start(root, touch + 'setInterval(() => {}, 1000)', { ...env, MARKER: join(root, 'holder') });
   t.after(() => holder.child.kill('SIGKILL'));
   await waitFor(join(root, 'holder'));
-  for (const [index, [runner, args, exit]] of [
+  for (const [index, [runner, args, exit, incremental]] of [
     [native, ['check', '--lib'], 0],
     [native, ['clippy', '--all-targets', '--', '-D', 'warnings'], 17],
     [contract, ['clippy', '--test', 'selected', '--', '-D', 'warnings'], 0],
+    [native, ['check', '--lib'], 0, '1'],
+    [contract, ['clippy', '--lib'], 0, '1'],
   ].entries()) {
     const marker = join(root, `cargo-${index}`);
     const child = spawn(process.execPath, [runner, ...args], {
-      cwd: '/', env: { ...env, CARGO: cargo, MARKER: marker, FIXTURE_EXIT: String(exit) }, stdio: 'ignore',
+      cwd: '/', env: { ...env, ...(incremental === undefined ? {} : { CARGO_INCREMENTAL: incremental }), CARGO: cargo, MARKER: marker, FIXTURE_EXIT: String(exit) }, stdio: 'ignore',
     });
     t.after(() => child.kill('SIGKILL'));
     const completion = new Promise((resolve, reject) => {
@@ -163,11 +216,14 @@ test('native check and both Clippy CLIs use compiler-only admission and preserve
     });
     await waitFor(marker);
     assert.equal(await completion, exit);
-    assert.deepEqual(JSON.parse(readFileSync(marker, 'utf8')), [
-      args[0], '--locked', '--manifest-path',
-      join(root, runner === native ? 'packages/gateway-rust/Cargo.toml' : 'tests/contract/Cargo.toml'),
-      ...args.slice(1),
-    ]);
+    assert.deepEqual(JSON.parse(readFileSync(marker, 'utf8')), {
+      args: [
+        args[0], '--locked', '--manifest-path',
+        join(root, runner === native ? 'packages/gateway-rust/Cargo.toml' : 'tests/contract/Cargo.toml'),
+        ...args.slice(1),
+      ],
+      incremental: incremental ?? (cgroupLimitGiB() < 16 ? '0' : null),
+    });
   }
   holder.child.kill('SIGTERM');
   await holder.result;
@@ -253,7 +309,7 @@ test('snapshot publication pins independent executable bytes and records failed 
   const crate = join(root, 'packages/gateway-rust');
   mkdirSync(join(crate, 'src'), { recursive: true });
   mkdirSync(join(crate, 'tooling'));
-  for (const script of ['../run.mjs', 'run-evidence.mjs', 'rust-build-queue.mjs', 'snapshot-binary.mjs']) {
+  for (const script of ['../run.mjs', 'run-evidence.mjs', 'rust-build-queue.mjs', 'snapshot-binary.mjs', 'rust-build-resources.mjs']) {
     writeFileSync(join(crate, 'tooling', script), readFileSync(new URL(script, import.meta.url)));
   }
   for (const path of ['Cargo.toml', 'Cargo.lock', 'build.rs', 'src/main.rs', '../gateway/package.json']) {

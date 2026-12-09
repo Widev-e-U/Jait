@@ -5,6 +5,7 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { spawnRustCommand } from './tooling/rust-build-queue.mjs';
 import { finishRun, startRun } from './tooling/run-evidence.mjs';
+import { cgroupLimitGiB, incrementalOverride, SMALL_CGROUP_GIB } from './tooling/rust-build-resources.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const manifest = fileURLToPath(new URL('./Cargo.toml', import.meta.url));
@@ -19,24 +20,7 @@ if (mode === 'snapshot' && args.length) throw new Error('snapshot builds the def
 // 1.2 GiB per job and keep ~1 GiB for cargo, node and the shell.
 const GIB_PER_JOB = 1.2;
 const GIB_RESERVED = 1.0;
-
-function readCgroupGiB(file) {
-  try {
-    const raw = readFileSync(`/sys/fs/cgroup${cgroupPath()}/${file}`, 'utf8').trim();
-    return raw === 'max' ? Infinity : Number(raw) / 1024 ** 3;
-  } catch {
-    return Infinity;
-  }
-}
-
-function cgroupPath() {
-  try {
-    const match = /^0::(.*)$/m.exec(readFileSync('/proc/self/cgroup', 'utf8'));
-    return match ? match[1].trim() : '';
-  } catch {
-    return '';
-  }
-}
+const cgroupGiB = cgroupLimitGiB();
 
 // The usable budget is the tightest of: cgroup hard cap, cgroup throttle point,
 // and system-wide available memory. Jait runs each terminal in its own scope
@@ -49,14 +33,8 @@ function memoryBudgetGiB() {
     const match = /^MemAvailable:\s+(\d+) kB$/m.exec(readFileSync('/proc/meminfo', 'utf8'));
     if (match) free = Number(match[1]) / 1024 / 1024;
   } catch {}
-  return Math.min(free, readCgroupGiB('memory.high'), readCgroupGiB('memory.max'));
+  return Math.min(free, cgroupGiB);
 }
-
-// The tighter of the cgroup's throttle point and hard cap; Infinity when the process is not in a limited scope.
-const cgroupLimitGiB = () => Math.min(readCgroupGiB('memory.high'), readCgroupGiB('memory.max'));
-
-// Below this cgroup limit the single-crate gateway build needs the two guards below.
-const SMALL_CGROUP_GIB = 16;
 
 // A build that includes the lib unit-test target peaks near 6.4 GiB in rustc alone (the front end plus the
 // concurrent LLVM workers). Under a 6 GiB memory.high, 4 jobs overran it and stalled in
@@ -77,16 +55,7 @@ function buildJobs() {
   const cores = availableParallelism();
   const byMemory = Math.floor((memoryBudgetGiB() - GIB_RESERVED) / GIB_PER_JOB);
   const jobs = Math.max(1, Math.min(cores - 1, byMemory));
-  return String(cgroupLimitGiB() < SMALL_CGROUP_GIB && includesLibTests() ? Math.min(jobs, LIB_TEST_JOB_CAP) : jobs);
-}
-
-// Incremental compilation holds the whole query dependency graph in memory and serializes it at the end.
-// On a cold cache that overran a 6 GiB memory.high and was throttled for hours (clippy --all-targets 55 min,
-// test --lib still unfinished after 3.5 h), while CARGO_INCREMENTAL=0 built the same lib-test target in
-// 2m10s at a 6.5 GB peak. Below the small-cgroup limit, default to non-incremental; an explicit CARGO_INCREMENTAL wins.
-function incrementalOverride() {
-  if (process.env.CARGO_INCREMENTAL !== undefined) return {};
-  return cgroupLimitGiB() < SMALL_CGROUP_GIB ? { CARGO_INCREMENTAL: '0' } : {};
+  return String(cgroupGiB < SMALL_CGROUP_GIB && includesLibTests() ? Math.min(jobs, LIB_TEST_JOB_CAP) : jobs);
 }
 
 const jobs = buildJobs();
@@ -101,7 +70,7 @@ const invocation = mode === 'snapshot'
 const started = performance.now();
 const child = spawnRustCommand(root, ...invocation, {
   cwd: root, stdio: run ? ['inherit', 'pipe', 'pipe'] : 'inherit',
-  env: { ...process.env, ...incrementalOverride(), CARGO_TARGET_DIR: target, CARGO_BUILD_JOBS: jobs, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
+  env: { ...process.env, ...incrementalOverride(process.env, cgroupGiB), CARGO_TARGET_DIR: target, CARGO_BUILD_JOBS: jobs, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
 }, ['check', 'clippy'].includes(mode) ? 'compile-only' : tracked);
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
 if (run) {

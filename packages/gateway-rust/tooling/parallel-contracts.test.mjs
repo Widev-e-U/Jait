@@ -189,7 +189,7 @@ test('the full contract CLI routes through parallel discovery from any working d
   mkdirSync(join(f.root, 'tests/contract'), { recursive: true });
   mkdirSync(join(f.root, 'packages/gateway-rust/tooling'), { recursive: true });
   copyFileSync(fileURLToPath(new URL('../../../tests/contract/run.mjs', import.meta.url)), join(f.root, 'tests/contract/run.mjs'));
-  for (const script of ['parallel-contracts.mjs', 'rust-build-queue.mjs', 'run-evidence.mjs']) {
+  for (const script of ['parallel-contracts.mjs', 'rust-build-queue.mjs', 'run-evidence.mjs', 'rust-build-resources.mjs']) {
     copyFileSync(fileURLToPath(new URL(script, import.meta.url)), join(f.root, 'packages/gateway-rust/tooling', script));
   }
   const env = { ...process.env, CARGO: f.cargo, FIXTURE: f.root, JAIT_RUST_BUILD_QUEUE_ROOT: f.root };

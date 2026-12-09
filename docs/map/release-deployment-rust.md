@@ -88,6 +88,21 @@ reproduce a long tail, with identical compilation and tests in both cases.
 These results measure scheduling overhead and tail reduction, not raw compiler
 speed or a measured improvement for the entire Jait contract suite.
 
+Both Cargo runners share the small-cgroup incremental-compilation guard. The
+effective budget is the tightest `memory.high` or `memory.max` in the current
+scope or its mounted ancestors, even when the leaf reports `max`. Below 16 GiB,
+gateway-dependent builds default to `CARGO_INCREMENTAL=0` to avoid the documented
+query-graph memory/throttling problem. Native automatic job budgeting uses that
+same inherited limit; contract builds retain their two-job cap. The isolated
+source-review crate keeps its own defaults.
+
+An explicit `CARGO_INCREMENTAL=1` or `0` still wins, and unlimited/large scopes
+retain Cargo's default. Changing the setting can require one cold rebuild;
+keep it stable across a loop afterward. This is a memory-throttling safeguard,
+not a claim that non-incremental builds are always faster. Runner environments
+and tooling regressions are checked in a temporary 6 GiB high / 8 GiB max scope;
+no intentionally throttled full build is used as a speed benchmark.
+
 A `jait_gateway` compile peaks near 7 GB, so two at once exhaust the host's
 memory and both stall for hours. `packages/gateway-rust/tooling/rustc-queue.sh`
 admits one at a time per main checkout, whatever worktree, frozen copy or target
