@@ -4083,7 +4083,7 @@ async fn handle_message(
             }
         } else if current && kind == Some("provider.event") {
             if let Some(payload) = parsed.get("payload") {
-                hub.receive_remote_provider_event(client_id, payload);
+                hub.receive_remote_provider_event(client_id, payload).await;
             }
         } else {
             let _ = hub.send_to_client(

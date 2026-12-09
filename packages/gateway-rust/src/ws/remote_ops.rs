@@ -505,22 +505,60 @@ impl WsHub {
         );
     }
 
-    pub(super) fn receive_remote_provider_event(&self, client_id: &str, payload: &Value) {
+    pub(super) async fn receive_remote_provider_event(&self, client_id: &str, payload: &Value) {
         let Some(session_id) = payload["sessionId"].as_str().filter(|id| !id.is_empty()) else {
             return;
         };
         let Some(event) = payload.get("event").filter(|v| !v.is_null()) else {
             return;
         };
-        self.relay_paired_node_event_to_owner(
-            client_id,
+        let socket = {
+            let inner = self.inner.lock().expect("hub state");
+            let Some(client) = inner.clients.get(client_id) else {
+                return;
+            };
+            let Some((_, identity)) = &client.node else {
+                return;
+            };
+            PairedNodeSocket {
+                user_id: identity.user_id.clone(),
+                node_id: identity.node_id.clone(),
+                client_id: client_id.to_owned(),
+                generation: client.generation,
+            }
+        };
+        if !matches!(
+            self.capability_target(&socket.user_id, &socket.node_id, NodeCapability::Agent)
+                .await,
+            Ok(target) if target == client_id
+        ) || self.current_node(client_id).await != Some(true)
+        {
+            return;
+        }
+        {
+            let inner = self.inner.lock().expect("hub state");
+            if !self.paired_socket_current(&inner, &socket) {
+                return;
+            }
+        }
+        let frame = envelope(
             "session.event",
             Some(session_id),
-            json!({
-                "sessionId": session_id,
-                "event": event,
-            }),
+            json!({"sessionId": session_id, "event": event, "nodeId": socket.node_id}),
         );
+        self.fan_out_scoped(frame, |client| {
+            (client.node.is_none()
+                && client.user_id.as_deref() == Some(socket.user_id.as_str())
+                && client
+                    .session_id
+                    .as_deref()
+                    .is_none_or(|bound| bound == session_id))
+            .then(|| DeliveryScope::OwnerSessions {
+                user_id: socket.user_id.clone(),
+                session_ids: vec![session_id.to_owned()],
+                generation: client.generation,
+            })
+        });
     }
 
     /// Send a typed UI command to authenticated browser clients belonging to `user_id`.

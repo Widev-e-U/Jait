@@ -579,6 +579,29 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
     let prov_op = ws_wait_type(&mut paired_ws, "provider.op-request").await;
     assert_eq!(prov_op["payload"]["op"], "send-turn");
     let prov_req_id = prov_op["payload"]["requestId"].as_str().unwrap().to_owned();
+    let foreign_session: Value = http
+        .post(format!("{}/api/sessions", gw.base))
+        .bearer_auth(&foreign_token)
+        .json(&json!({"name": "Foreign Provider Session"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    ws_send(
+        &mut paired_ws,
+        json!({
+            "type": "provider.event",
+            "payload": {
+                "sessionId": foreign_session["id"].as_str().unwrap(),
+                "event": { "type": "token", "text": "foreign-session-injection" }
+            }
+        }),
+    )
+    .await;
     ws_send(
         &mut paired_ws,
         json!({
@@ -609,6 +632,51 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
     assert_eq!(prov_body["ok"], true);
     assert_eq!(prov_body["remote"], true);
     assert_eq!(prov_body["result"]["turnId"], "remote-turn-1");
+
+    ws_send(
+        &mut owner_ws,
+        json!({
+            "type": "nodes.update-permissions",
+            "payload": { "nodeId": "remote-node-1", "grants": { "agent": false } }
+        }),
+    )
+    .await;
+    ws_wait_type(&mut owner_ws, "nodes.permissions").await;
+    ws_send(
+        &mut paired_ws,
+        json!({
+            "type": "provider.event",
+            "payload": {
+                "sessionId": session_id,
+                "event": { "type": "token", "text": "revoked-agent-injection" }
+            }
+        }),
+    )
+    .await;
+    ws_send(
+        &mut paired_ws,
+        json!({
+            "type": "terminal.output",
+            "payload": { "terminalId": "provider-event-barrier", "data": "drained" }
+        }),
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let frame = ws_recv_json(&mut owner_ws).await;
+            assert_ne!(
+                frame["type"], "session.event",
+                "relayed revoked provider event: {frame}"
+            );
+            if frame["type"] == "terminal.output"
+                && frame["payload"]["terminalId"] == "provider-event-barrier"
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("paired-node event stream did not drain");
 
     // Drain any unrelated initial node events on foreign_ws and verify none of owner's private relay frames leaked.
     while let Ok(Some(Ok(Message::Text(text)))) =
