@@ -182,6 +182,30 @@ impl<'a> SessionService<'a> {
             params![id,data.user_id,data.project_id,data.name.unwrap_or_else(||"New Chat".into()),data.project_path,now,now,now,metadata])?;
         Ok(self.get(&id, None)?.expect("inserted session"))
     }
+    /// Create a session and save its requested posture as UI state in the same transaction.
+    pub fn create_with_runtime_mode(
+        &self,
+        data: CreateSession,
+        runtime_mode: Option<&str>,
+    ) -> rusqlite::Result<SessionRecord> {
+        let Some(mode @ ("supervised" | "full-access")) = runtime_mode else {
+            return self.create(data);
+        };
+        let tx = self
+            .db
+            .is_autocommit()
+            .then(|| self.db.unchecked_transaction())
+            .transpose()?;
+        let session = self.create(data)?;
+        super::json_state::SessionStateService::with_time(self.db, &session.created_at).set(
+            &session.id,
+            &Map::from_iter([("chat.providerRuntimeMode".into(), json!(mode))]),
+        )?;
+        if let Some(tx) = tx {
+            tx.commit()?;
+        }
+        Ok(session)
+    }
     /// Active chats that were touched after the user last saw them and whose loop is not running
     /// (`isSessionUnread` in packages/shared/src/session-unread.ts).
     pub fn count_unread(&self, user: &str) -> rusqlite::Result<u64> {

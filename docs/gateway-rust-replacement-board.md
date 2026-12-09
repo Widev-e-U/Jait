@@ -55,6 +55,29 @@ only pay for the staged diff check. `SKIP_COVERAGE_GATE=1 git commit ...` is the
 reviewed exception. The [contract workflow](../.github/workflows/contract.yml)
 runs the same gate on push.
 
+## Chat creation runtime posture
+
+Both gateways accept `supervised` and `full-access` on personal and project
+session creation. They save the choice under `chat.providerRuntimeMode` in the
+session creation transaction and ignore unrecognized values. The web client
+reads that state when opening a session and sends the selected posture with the
+chat request. [TypeScript personal route](../packages/gateway/src/routes/sessions.ts#L64),
+[TypeScript project route](../packages/gateway/src/routes/projects.ts#L554),
+[TypeScript session service](../packages/gateway/src/services/sessions.ts#L66),
+[Rust session service](../packages/gateway-rust/src/services/sessions.rs#L184),
+[web selection](../apps/web/src/App.tsx#L699),
+[web send](../apps/web/src/hooks/useChat.ts#L1971).
+
+The native chat send contract remains guarded. An explicit `full-access` send
+returns HTTP 400 `RUNTIME_MODE_UNSUPPORTED` before provider preparation. The web
+client can open the created session and retain the selection after reloading;
+the send response is where the client receives the native refusal. The composed
+regression exercises both creation routes, state reads, explicit send refusal,
+and rollback when the state write fails.
+[Rust send contract](../packages/gateway-rust/src/routes/chat_tests.rs#L430),
+[web creation flow](../apps/web/src/hooks/useProjects.ts#L659),
+[composed test](../packages/gateway-rust/tests/binary_project_membership.rs).
+
 ## Owner chat dictation
 
 `POST /api/voice/transcribe-audio` uses saved Parakeet settings for the owner
