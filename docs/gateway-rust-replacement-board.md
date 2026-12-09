@@ -1222,7 +1222,7 @@ covered a second gateway account and the hide, unhide, leave, and join
 transitions. The binary test and strict all-target Clippy passed in
 `01a25b76-4eef-723c-a9fe-9efe36756211`. Six focused TypeScript notification
 route and service tests passed in `01a25b78-b8c3-7085-8bf0-99cfb573891c`.
-Encrypted image handling remains pending composed verification.
+Encrypted previews are covered by the separate composed run below.
 [TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
@@ -1238,8 +1238,8 @@ fallback, duplicate media suppression, and rejection of an unknown event or
 another owner's request before the lookup. The composed test and strict
 all-target Clippy passed (`01a25b7b-0798-74e1-8a26-3fc8fc9c08f3`). Formatting
 passed and the recorded hashes matched the committed files
-(`01a25b81-bf34-768a-9cf9-91281fa9147a`). The Teams group avatar collage
-remains pending.
+(`01a25b81-bf34-768a-9cf9-91281fa9147a`). Room avatar composition is
+covered by the separate Teams run below.
 [TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
@@ -1278,6 +1278,23 @@ the same run (`01a25b97-ffd5-7751-985d-56894b587497`). The tested file hashes
 matched at commit (`01a25b9c-94f9-7e29-876c-81acdd02643b`).
 [TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger Teams room avatars
+
+Commit `f220ccf8` derives Teams room avatars from Matrix room, bridge and
+membership state. It honors explicit room artwork and authoritative `m.direct`
+updates, resolves eligible member media concurrently within the existing
+notification deadline, and suppresses duplicate images. The composed test verified
+ICU tile ordering, fallback, owner isolation, direct and group transitions,
+and room departure. The same run passed strict all-target Clippy and formatting
+(`01a25ba1-3b92-7c17-8072-291b61941d4c`). All recorded source hashes matched
+at commit (`01a25ba8-41aa-7236-b736-af5f88b5eead`). An isolated serialization
+check verified direct-room and membership state and the explicit avatar cleared
+state (`01a25ba3-043b-7671-9758-d8d54379a5dd`).
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Rust room state](../packages/gateway-rust/src/routes/messenger/room_state.rs) ·
+[Rust collage](../packages/gateway-rust/src/routes/messenger/collage.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
 ### Test fixtures surfaced by the native source inventory
