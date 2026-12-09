@@ -20,7 +20,8 @@ use crate::{
         http_auth::AuthUser,
     },
     services::{
-        projects::local_execution_allowed,
+        projects::{local_execution_allowed, normalize_root},
+        repositories::RepositoryService,
         sessions::{SessionFilter, SessionRecord, SessionService},
         team_handoff_authority, thread_recovery,
         users::UserService,
@@ -2103,6 +2104,33 @@ fn thread_message_activity(body: &Value, message: &str) -> (&'static str, String
     ("message", shown.to_owned(), payload)
 }
 
+// A repository assignment is a routing hint. A provider operation still needs a
+// current paired-node credential and the owner's agent grant at dispatch.
+fn thread_repository_device(
+    db: &rusqlite::Connection,
+    owner: &str,
+    working_directory: &str,
+) -> rusqlite::Result<Option<String>> {
+    let directory = normalize_root(working_directory);
+    let directory = std::path::Path::new(&directory);
+    Ok(RepositoryService::new(db)
+        .list(Some(owner))?
+        .into_iter()
+        .filter_map(|repo| {
+            let root = normalize_root(&repo.local_path);
+            let root = if root.is_empty() && repo.local_path.starts_with('/') {
+                "/"
+            } else {
+                &root
+            };
+            (!root.is_empty() && directory.starts_with(root))
+                .then_some((root.len(), repo.device_id))
+        })
+        .max_by_key(|(length, _)| *length)
+        .and_then(|(_, device)| device)
+        .filter(|device| !device.is_empty() && device != "gateway"))
+}
+
 /// Admits one turn on the owned thread's session through the same provider, tool and consent
 /// path as `/api/chat`. The result acknowledges admission. Progress and the outcome reach
 /// clients through the thread status, its activities and the session event stream.
@@ -2130,7 +2158,7 @@ async fn admit_thread_turn(
             let row = db
                 .query_row(
                     "SELECT session_id, status, pr_state, provider_id, model, reasoning_effort, \
-                     execution_node_id, provider_session_id \
+                     execution_node_id, provider_session_id, working_directory \
                      FROM agent_threads WHERE id = ?1 AND user_id = ?2",
                     rusqlite::params![&lookup, &owner],
                     |row| {
@@ -2148,24 +2176,36 @@ async fn admit_thread_turn(
                             },
                             row.get::<_, Option<String>>(6)?,
                             row.get::<_, Option<String>>(7)?,
+                            row.get::<_, Option<String>>(8)?,
                         ))
                     },
                 )
                 .optional()?;
-            let Some(row) = row else {
+            let Some((session, status, pr, selection, node, provider_session, directory)) = row
+            else {
                 return Ok::<_, DbError>(None);
             };
             let handoff = team_handoff_authority::for_thread(db, &owner, &lookup)?;
-            Ok(Some((row, handoff)))
+            let repository_device = match (selection.provider.as_ref(), directory.as_deref()) {
+                (Some(_), Some(directory)) => thread_repository_device(db, &owner, directory)?,
+                _ => None,
+            };
+            let binding = (session, status, pr, selection, node, provider_session);
+            Ok(Some((binding, handoff, repository_device)))
         })
         .await;
-    let ((session_id, status, pr_state, selection, execution_node, provider_session_id), handoff) =
-        match row {
-            Ok(Some(row)) => row,
-            Ok(None) => return response(404, json!({"error":"Thread not found"})),
-            Err(_) => return auth::internal_error(),
-        };
-    let remote_node = execution_node.as_deref().filter(|node| *node != "gateway");
+    let (
+        (session_id, status, pr_state, selection, execution_node, provider_session_id),
+        handoff,
+        repository_device,
+    ) = match row {
+        Ok(Some(row)) => row,
+        Ok(None) => return response(404, json!({"error":"Thread not found"})),
+        Err(_) => return auth::internal_error(),
+    };
+    let remote_node = execution_node
+        .as_deref()
+        .filter(|node| !node.is_empty() && *node != "gateway");
     if let Some(handoff) = handoff {
         let external = selection.provider.is_some() || remote_node.is_some();
         let error = match action {
@@ -2204,6 +2244,13 @@ async fn admit_thread_turn(
     }
     if let Err(error) = check_thread_halt(&state, &user.id, action).await {
         return *error;
+    }
+    let needs_remote_start =
+        remote_node.is_some() && matches!(action, ThreadAction::Start | ThreadAction::Resume);
+    if needs_remote_start || (remote_node.is_none() && repository_device.is_some()) {
+        // Startup needs a freshly authorized provider session and scoped MCP binding.
+        // An existing provider handle or a gateway chat ID cannot stand in for it.
+        return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
     }
     if let Some(node) = remote_node {
         let remote_session_id = provider_session_id.as_deref().or(session_id.as_deref());

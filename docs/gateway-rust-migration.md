@@ -2623,6 +2623,21 @@ nodes, a replaced session, and grant revocation. The send path for legacy rows c
 Remote lifecycle transitions and assistant token checkpoints require separate
 integration with the start, stop and interrupt paths.
 
+## Remote thread startup routing
+
+TypeScript's `routes/threads.ts` selects the registered project device for an
+external provider even when the working directory also exists on the gateway.
+Rust now checks the owner's repository registrations before admitting a local
+turn. It uses the most specific matching root, with path-component boundaries
+and Windows drive normalization. This avoids assigning a node based on a
+repository name appearing in an unrelated path.
+
+Rust returns `503 REMOTE_NODE_UNAVAILABLE` for starts and resumes on a stored
+remote node and for unbound external threads assigned to a remote repository.
+A real startup must establish a new provider binding and an authorized MCP
+scope. The composed `binary_ws_remote_ops` tests cover the routing guard and
+exercise sends to already bound remote threads through the paired socket.
+
 ## Stored team handoff authority on thread routes
 
 The Rust thread settings and turn routes read the persisted grants for deliveries

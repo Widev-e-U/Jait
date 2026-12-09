@@ -314,17 +314,8 @@ async fn connect_registered_node(base: &str, node_cred: &str) -> WsStream {
     paired_ws
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary() {
-    let mut gw = Gateway::start();
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .unwrap();
-    let (owner_token, owner_id, foreign_token) = register_owner_and_foreign(&http, &gw.base).await;
-
-    // Pair `remote-node-1` owned by `owner`.
-    let mut issuer = ws_connect(&gw.base, Some(&owner_token)).await;
+async fn issue_node_credential(base: &str, owner_token: &str) -> String {
+    let mut issuer = ws_connect(base, Some(owner_token)).await;
     assert_eq!(
         ws_recv_json(&mut issuer).await["payload"]["authenticated"],
         true
@@ -344,13 +335,171 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
     )
     .await;
     let paired_resp = ws_wait_type(&mut issuer, "node.credential").await;
-    let node_cred = paired_resp["payload"]["credential"]
+    paired_resp["payload"]["credential"]
         .as_str()
         .unwrap()
-        .to_owned();
-    drop(issuer);
+        .to_owned()
+}
 
-    // Connect paired node with its node credential and register it live.
+#[tokio::test]
+async fn remote_thread_start_respects_owned_repository_and_requires_provider_startup() {
+    let gw = Gateway::start();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let (owner_token, owner_id, foreign_token) = register_owner_and_foreign(&http, &gw.base).await;
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        let foreign_id: String = conn
+            .query_row("SELECT id FROM users WHERE username='foreign'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let local = std::env::current_dir()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        for (id, owner, root, device) in [
+            ("owner-repo", &owner_id, local.as_str(), "remote-node-1"),
+            ("windows-repo", &owner_id, r"C:\Work\Repo", "remote-node-1"),
+            ("foreign-repo", &foreign_id, "/foreign-repo", "foreign-node"),
+        ] {
+            conn.execute(
+                "INSERT INTO automation_repositories
+                 (id, user_id, device_id, name, local_path, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?1, ?4, 'now', 'now')",
+                rusqlite::params![id, owner, device, root],
+            )
+            .unwrap();
+        }
+        let descendant = format!("{local}/src");
+        for (id, directory, node, provider_session, status) in [
+            ("owned-remote-repo", local.as_str(), None, None, "idle"),
+            (
+                "owned-remote-child",
+                descendant.as_str(),
+                None,
+                None,
+                "idle",
+            ),
+            (
+                "owned-remote-windows",
+                "c:/work/repo/SRC",
+                None,
+                None,
+                "idle",
+            ),
+            ("sibling", "c:/work/repo-sibling", None, None, "idle"),
+            ("foreign-path", "/foreign-repo/worktree", None, None, "idle"),
+            (
+                "bound-remote",
+                "/other",
+                Some("remote-node-1"),
+                Some("old-session"),
+                "interrupted",
+            ),
+        ] {
+            conn.execute(
+                "INSERT INTO agent_threads
+                 (id, user_id, title, provider_id, provider_session_id, status,
+                  working_directory, execution_node_id, created_at, updated_at)
+                 VALUES (?1, ?2, 'Remote Startup', 'claude', ?3, ?4, ?5, ?6, 'now', 'now')",
+                rusqlite::params![id, owner_id, provider_session, status, directory, node],
+            )
+            .unwrap();
+        }
+    }
+    for (path, token, status, error) in [
+        (
+            "/api/threads/owned-remote-repo/start",
+            &owner_token,
+            503,
+            "REMOTE_NODE_UNAVAILABLE",
+        ),
+        (
+            "/api/threads/owned-remote-child/start",
+            &owner_token,
+            503,
+            "REMOTE_NODE_UNAVAILABLE",
+        ),
+        (
+            "/api/threads/owned-remote-windows/send",
+            &owner_token,
+            503,
+            "REMOTE_NODE_UNAVAILABLE",
+        ),
+        (
+            "/api/threads/bound-remote/resume",
+            &owner_token,
+            503,
+            "REMOTE_NODE_UNAVAILABLE",
+        ),
+        (
+            "/api/threads/sibling/start",
+            &owner_token,
+            409,
+            "Thread has no chat session",
+        ),
+        (
+            "/api/threads/foreign-path/start",
+            &owner_token,
+            409,
+            "Thread has no chat session",
+        ),
+        (
+            "/api/threads/owned-remote-repo/start",
+            &foreign_token,
+            404,
+            "Thread not found",
+        ),
+    ] {
+        let result = http
+            .post(format!("{}{path}", gw.base))
+            .bearer_auth(token)
+            .json(&json!({"message":"Start work"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(result.status().as_u16(), status, "{path}");
+        assert_eq!(result.json::<Value>().await.unwrap()["error"], error);
+    }
+
+    let node_cred = issue_node_credential(&gw.base, &owner_token).await;
+    let mut paired_ws = connect_registered_node(&gw.base, &node_cred).await;
+    for path in [
+        "/api/threads/bound-remote/start",
+        "/api/threads/bound-remote/resume",
+    ] {
+        let request = http
+            .post(format!("{}{path}", gw.base))
+            .bearer_auth(&owner_token)
+            .json(&json!({"message":"Start work"}));
+        let result = tokio::select! {
+            biased;
+            operation = ws_wait_type(&mut paired_ws, "provider.op-request") => {
+                panic!("{path} dispatched {} using the saved provider binding", operation["payload"]["op"]);
+            }
+            result = request.send() => result.unwrap(),
+        };
+        assert_eq!(result.status().as_u16(), 503, "{path}");
+        assert_eq!(
+            result.json::<Value>().await.unwrap()["error"],
+            "REMOTE_NODE_UNAVAILABLE"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary() {
+    let mut gw = Gateway::start();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let (owner_token, owner_id, foreign_token) = register_owner_and_foreign(&http, &gw.base).await;
+
+    let node_cred = issue_node_credential(&gw.base, &owner_token).await;
     let mut paired_ws = connect_registered_node(&gw.base, &node_cred).await;
 
     {
