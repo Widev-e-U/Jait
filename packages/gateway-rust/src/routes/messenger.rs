@@ -1,5 +1,7 @@
 //! Native HTTP routes and lifecycle services for Matrix Messenger, presence,
 //! Teams bridge status, and Teams re-authentication (`packages/gateway/src/routes/messenger.ts`).
+mod attachment;
+
 use super::auth::{self, AuthState};
 use crate::{
     execution::process_runner::ProcessCancellation,
@@ -55,8 +57,15 @@ struct LoadedEvent {
     reactions: Vec<String>,
     #[serde(default)]
     avatar_mxc: Option<String>,
-    #[serde(default)]
-    image_mxc: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    notification_image: Option<NotificationImage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct NotificationImage {
+    url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -530,11 +539,7 @@ impl NativeMessengerService {
                             .get("origin_server_ts")
                             .and_then(Value::as_i64)
                             .unwrap_or(0);
-                        let image_mxc = ev
-                            .pointer("/content/url")
-                            .and_then(Value::as_str)
-                            .filter(|u| u.starts_with("mxc://"))
-                            .map(str::to_owned);
+                        let notification_image = notification_image_reference(ev);
                         let avatar_mxc = ev
                             .pointer("/content/avatar_url")
                             .and_then(Value::as_str)
@@ -549,7 +554,7 @@ impl NativeMessengerService {
                             edited: false,
                             reactions: Vec::new(),
                             avatar_mxc,
-                            image_mxc,
+                            notification_image,
                         });
                     }
                 }
@@ -633,19 +638,23 @@ impl NativeMessengerService {
         &self,
         homeserver: &str,
         access_token: &str,
-        mxc_url: &str,
+        media: (&str, Option<Value>),
         timeout: Duration,
         side: u32,
     ) -> Option<Vec<u8>> {
         tokio::time::timeout(timeout, async {
             let slot = NOTIFICATION_ARTWORK_SLOTS.acquire().await.ok()?;
-            let bytes = self
+            let (mxc_url, file) = media;
+            let mut bytes = self
                 .fetch_mxc_with_session(homeserver, access_token, mxc_url, timeout)
                 .await
                 .ok()?;
             tokio::task::spawn_blocking(move || {
                 // Keep the slot until the decoder exits, including when a request times out.
                 let _slot = slot;
+                if let Some(file) = file {
+                    attachment::decrypt_attachment(&mut bytes, &file)?;
+                }
                 render_notification_jpeg(&bytes, side)
             })
             .await
@@ -855,7 +864,12 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>) -> boo
                 changed = true;
             }
             for ev in room.events {
-                if !cur.events.iter().any(|e| e.id == ev.id) {
+                if let Some(current) = cur.events.iter_mut().find(|e| e.id == ev.id) {
+                    if current.notification_image != ev.notification_image {
+                        current.notification_image = ev.notification_image;
+                        changed = true;
+                    }
+                } else {
                     cur.events.push(ev);
                     changed = true;
                 }
@@ -1728,6 +1742,43 @@ async fn restore_keys(
     no_store_json(200, json!({ "ok": true }))
 }
 
+fn notification_image_reference(event: &Value) -> Option<NotificationImage> {
+    if event.get("type")?.as_str()? != "m.room.message"
+        || event
+            .pointer("/unsigned/redacted_because")
+            .is_some_and(|value| !value.is_null())
+    {
+        return None;
+    }
+    let content = event.get("content")?;
+    if content
+        .pointer("/m.relates_to/rel_type")
+        .and_then(Value::as_str)
+        .is_some_and(|relation| !matches!(relation, "" | "m.thread"))
+        || content.get("msgtype")?.as_str()? != "m.image"
+        || !matches!(
+            content.pointer("/info/mimetype")?.as_str()?,
+            "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+        )
+        || content
+            .pointer("/info/size")
+            .and_then(Value::as_f64)
+            .is_some_and(|size| size > MAX_MEDIA_BYTES as f64)
+    {
+        return None;
+    }
+    let file = content.get("file").filter(|value| !value.is_null());
+    let url = file
+        .and_then(|data| data.get("url"))
+        .filter(|value| !value.is_null())
+        .or_else(|| content.get("url"))?
+        .as_str()?;
+    url.starts_with("mxc://").then(|| NotificationImage {
+        url: url.to_owned(),
+        file: file.cloned(),
+    })
+}
+
 fn render_notification_jpeg(input: &[u8], side: u32) -> Option<Vec<u8>> {
     let mut reader = ImageReader::new(Cursor::new(input))
         .with_guessed_format()
@@ -1850,7 +1901,7 @@ async fn notification_avatar(
         attempted.insert(url.to_owned());
         avatar = state
             .service
-            .fetch_notification_jpeg(&homeserver, &token, url, media_timeout(), 192)
+            .fetch_notification_jpeg(&homeserver, &token, (url, None), media_timeout(), 192)
             .await;
     }
     if avatar.is_none() && !room_avatar && is_valid_matrix_user_id(&sender) {
@@ -1880,7 +1931,13 @@ async fn notification_avatar(
                 && attempted.insert(url.clone())
                 && let Some(bytes) = state
                     .service
-                    .fetch_notification_jpeg(&homeserver, &token, &url, media_timeout(), 192)
+                    .fetch_notification_jpeg(
+                        &homeserver,
+                        &token,
+                        (&url, None),
+                        media_timeout(),
+                        192,
+                    )
                     .await
             {
                 avatar = Some(bytes);
@@ -1943,15 +2000,14 @@ async fn notification_image(
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         sessions.get(&user.id).and_then(|session| {
-            let image = session
+            let event = session
                 .rooms
                 .iter()
                 .find(|r| r.id == room_id && r.joined && !r.hidden)?
                 .events
                 .iter()
-                .find(|e| e.id == event_id)?
-                .image_mxc
-                .clone()?;
+                .find(|e| e.id == event_id)?;
+            let image = event.notification_image.clone()?;
             Some((
                 session.homeserver.clone(),
                 session.access_token.clone(),
@@ -1966,7 +2022,13 @@ async fn notification_image(
     };
     let Some(bytes) = state
         .service
-        .fetch_notification_jpeg(&homeserver, &token, &image, Duration::from_secs(30), 384)
+        .fetch_notification_jpeg(
+            &homeserver,
+            &token,
+            (&image.url, image.file),
+            Duration::from_secs(30),
+            384,
+        )
         .await
     else {
         return unavailable();
@@ -2006,12 +2068,27 @@ async fn download_media(
     else {
         return no_store_json(400, json!({"error": "Invalid Matrix attachment."}));
     };
-    match state.service.fetch_mxc(&user.id, url).await {
-        Ok(bytes) => no_store_json(
+    let file = obj.get("file");
+    if file.is_some_and(|file| !file.is_object()) {
+        return no_store_json(400, json!({"error": "Invalid Matrix attachment."}));
+    }
+    let media = match (state.service.fetch_mxc(&user.id, url).await, file.cloned()) {
+        (Ok(mut bytes), Some(file)) => tokio::task::spawn_blocking(move || {
+            attachment::decrypt_attachment(&mut bytes, &file)?;
+            Some(bytes)
+        })
+        .await
+        .ok()
+        .flatten(),
+        (Ok(bytes), None) => Some(bytes),
+        (Err(_), _) => None,
+    };
+    match media {
+        Some(bytes) => no_store_json(
             200,
             json!({ "data": base64::engine::general_purpose::STANDARD.encode(bytes) }),
         ),
-        Err(_) => no_store_json(
+        None => no_store_json(
             400,
             json!({"error": "Could not load or decrypt Matrix attachment."}),
         ),
@@ -2145,7 +2222,7 @@ async fn run_command(
                             edited: false,
                             reactions: Vec::new(),
                             avatar_mxc: room.avatar_mxc.clone(),
-                            image_mxc: None,
+                            notification_image: None,
                         });
                     }
                     state.service.session_updated(session);

@@ -183,6 +183,28 @@ fn artwork_fixture(format: image::ImageFormat, width: u32, height: u32) -> Vec<u
     buffer.into_inner()
 }
 
+fn encrypt_matrix_artwork(plain: &[u8]) -> (Vec<u8>, Value) {
+    use aws_lc_rs::cipher::{AES_256, EncryptingKey, UnboundCipherKey};
+    use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
+    use sha2::{Digest, Sha256};
+
+    let key = [0x77; 32];
+    let mut encrypted = plain.to_vec();
+    let context = EncryptingKey::ctr(UnboundCipherKey::new(&AES_256, &key).unwrap())
+        .unwrap()
+        .encrypt(&mut encrypted)
+        .unwrap();
+    let iv: &[u8] = (&context).try_into().unwrap();
+    let file = json!({
+        "url": "mxc://local/img1",
+        "v": "v2",
+        "key": { "kty": "oct", "alg": "A256CTR", "k": URL_SAFE_NO_PAD.encode(key) },
+        "iv": STANDARD_NO_PAD.encode(iv),
+        "hashes": { "sha256": STANDARD_NO_PAD.encode(Sha256::digest(&encrypted)) },
+    });
+    (encrypted, file)
+}
+
 async fn assert_notification_jpeg(response: reqwest::Response, dimensions: (u32, u32)) {
     assert_eq!(response.status(), 200);
     assert_eq!(response.headers()["content-type"], "image/jpeg");
@@ -207,9 +229,12 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let artwork = Arc::new([
         artwork_fixture(image::ImageFormat::Png, 300, 150),
         artwork_fixture(image::ImageFormat::WebP, 96, 48),
-        artwork_fixture(image::ImageFormat::Gif, 64, 32),
-        artwork_fixture(image::ImageFormat::Tiff, 900, 600),
+        artwork_fixture(image::ImageFormat::Tiff, 64, 32),
+        artwork_fixture(image::ImageFormat::Jpeg, 900, 600),
     ]);
+    let (encrypted_image, encryption_file) = encrypt_matrix_artwork(&artwork[3]);
+    let sync_encryption_file = encryption_file.clone();
+    let encrypted_fixture = Arc::new(encrypted_image);
     let artwork_fixture = artwork.clone();
     let logout_calls = Arc::new(AtomicUsize::new(0));
     let new_message = Arc::new(AtomicBool::new(false));
@@ -243,6 +268,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             "/_matrix/client/v3/sync",
             get(move || {
                 let c = sync_c.clone();
+                let encryption_file = sync_encryption_file.clone();
                 let message_fixture = message_fixture.clone();
                 let delay_fixture = delay_fixture.clone();
                 let delayed_fixture = delayed_fixture.clone();
@@ -273,13 +299,26 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                                         "events": [
                                             {
                                                 "event_id": event_id,
+                                                "type": "m.room.message",
                                                 "sender": "@bob:local",
                                                 "origin_server_ts": 1700000001000i64,
                                                 "content": {
                                                     "msgtype": "m.image",
                                                     "body": "Hello matrix deploy photo",
-                                                    "url": "mxc://local/img1",
+                                                    "file": encryption_file,
+                                                    "info": { "mimetype": "image/jpeg" },
                                                     "avatar_url": "mxc://local/avatar1"
+                                                }
+                                            },
+                                            {
+                                                "event_id": "$unsupported-image",
+                                                "type": "m.room.message",
+                                                "sender": "@bob:local",
+                                                "origin_server_ts": 1700000000000i64,
+                                                "content": {
+                                                    "msgtype": "m.image",
+                                                    "url": "mxc://local/room-avatar",
+                                                    "info": { "mimetype": "image/tiff" }
                                                 }
                                             }
                                         ]
@@ -351,12 +390,13 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                 let stale = stale_avatar_fixture.load(Ordering::SeqCst);
                 let malformed = malformed_image_fixture.load(Ordering::SeqCst);
                 let artwork = artwork_fixture.clone();
+                let encrypted = encrypted_fixture.clone();
                 async move {
                     let (content_type, payload) = match id.as_str() {
                         "avatar1" if !stale => ("image/png", artwork[0].clone()),
                         "fresh-avatar" => ("image/webp", artwork[1].clone()),
-                        "room-avatar" => ("image/gif", artwork[2].clone()),
-                        "img1" if !malformed => ("image/tiff", artwork[3].clone()),
+                        "room-avatar" => ("image/tiff", artwork[2].clone()),
+                        "img1" if !malformed => ("application/octet-stream", encrypted.as_ref().clone()),
                         _ => ("image/jpeg", b"\xff\xd8\xff\xe0malformed".to_vec()),
                     };
                     ([(axum::http::header::CONTENT_TYPE, content_type)], payload).into_response()
@@ -545,7 +585,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let media: Value = client
         .post(format!("{}/api/messenger/media", gateway.base))
         .bearer_auth(&owner)
-        .json(&json!({ "url": "mxc://local/img1" }))
+        .json(&json!({ "url": "mxc://local/img1", "file": encryption_file }))
         .send()
         .await
         .unwrap()
@@ -558,6 +598,35 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .decode(media["data"].as_str().unwrap())
         .unwrap();
     assert_eq!(decoded, artwork[3]);
+    let plain: Value = client
+        .post(format!("{}/api/messenger/media", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"url": "mxc://local/room-avatar"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        base64::engine::general_purpose::STANDARD
+            .decode(plain["data"].as_str().unwrap())
+            .unwrap(),
+        artwork[2]
+    );
+    let mut bad_digest = encryption_file.clone();
+    bad_digest["hashes"]["sha256"] = json!("A".repeat(43));
+    let invalid = client
+        .post(format!("{}/api/messenger/media", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"url": "mxc://local/img1", "file": bad_digest}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), 400);
+    assert_eq!(invalid.headers()["cache-control"], "no-store");
 
     // POST /api/messenger/notification-avatar & notification-image
     let av = client
@@ -618,6 +687,14 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert_eq!(malformed.status(), 404);
     assert_eq!(malformed.headers()["cache-control"], "no-store");
     malformed_image.store(false, Ordering::SeqCst);
+    let unsupported = client
+        .post(&notification_image_url)
+        .bearer_auth(&owner)
+        .json(&json!({"roomId": "!room1:local", "eventId": "$unsupported-image"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unsupported.status(), 404);
 
     let inaccessible = notification_image(&other).await.unwrap();
     assert_eq!(inaccessible.status(), 404);
