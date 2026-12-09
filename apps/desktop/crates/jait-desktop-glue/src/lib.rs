@@ -805,7 +805,7 @@ impl HostState {
                         handle.send_turn(&*resolver, &message)?;
                         Ok(json!({ "ok": true }))
                     }
-                    "stop" => {
+                    "stop" | "stop-session" => {
                         let session_id = params
                             .get("providerThreadId")
                             .or_else(|| params.get("sessionId"))
@@ -2901,7 +2901,7 @@ exit 2
 
         st.dispatch(
             "desktop:provider-op",
-            &[json!("stop"), json!({"providerThreadId": "sess-glue-1"})],
+            &[json!("stop-session"), json!({"sessionId": "sess-glue-1"})],
         )
         .expect("stop ok");
         let after = wait_for(
