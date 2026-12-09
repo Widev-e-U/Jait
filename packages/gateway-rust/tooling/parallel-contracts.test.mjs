@@ -23,6 +23,7 @@ function fixture(bodies, names = []) {
   writeFileSync(cargo, '#!/usr/bin/env node\n' + `
 import fs from 'node:fs';
 fs.appendFileSync(${JSON.stringify(join(root, 'builds'))}, JSON.stringify(process.argv.slice(2)) + '\\n');
+fs.appendFileSync(${JSON.stringify(join(root, 'build-envs'))}, JSON.stringify({jobs: process.env.CARGO_BUILD_JOBS}) + '\\n');
 const selected = process.argv.flatMap((arg, index) => arg === '--test' ? [process.argv[index + 1]] : []);
 for (const suite of ${JSON.stringify(suites)}) {
   if (!selected.length || selected.includes(suite.target.name)) console.log(JSON.stringify(suite));
@@ -240,6 +241,100 @@ test('focused parallel CLI compiles only the selected suites and retains the wor
   assert.equal(evidence.discovered, 2);
   assert.equal(evidence.completed, 2);
   assert.deepEqual(evidence.testTargets, ['suite-0', 'suite-1']);
+});
+
+test('direct, full and focused parallel CLIs honor compiler-job overrides without changing suite workers', () => {
+  for (const [extra, expected] of [
+    [{}, '2'],
+    [{ CARGO_BUILD_JOBS: '1' }, '1'],
+    [{ JAIT_BUILD_JOBS: '4' }, '4'],
+    [{ CARGO_BUILD_JOBS: '3', JAIT_BUILD_JOBS: '4' }, '3'],
+  ]) {
+    const f = fixture([markerBody(0)]);
+    const cli = contractCli(f);
+    for (const args of [
+      ['clippy', '--lib'],
+      ['test'],
+      ['test', '--parallel', '--test', 'suite-0'],
+    ]) {
+      const result = cli(args, { CARGO_BUILD_JOBS: undefined, JAIT_BUILD_JOBS: undefined, ...extra, JAIT_CONTRACT_WORKERS: '1' });
+      assert.equal(result.status, 0, result.stderr);
+      if (args[0] === 'test') assert.match(result.stderr, /1 test executables with 1 workers/);
+    }
+    const jobs = readFileSync(join(f.root, 'build-envs'), 'utf8').trim().split('\n').map(line => JSON.parse(line).jobs);
+    assert.deepEqual(jobs, [expected, expected, expected]);
+    const runs = join(f.root, '.jait/artifacts/gateway-rust/contract-runs');
+    for (const name of readdirSync(runs)) {
+      const value = JSON.parse(readFileSync(join(runs, name, 'run.json'), 'utf8'));
+      assert.equal(value.build_jobs, expected);
+    }
+  }
+});
+
+test('explicit Cargo compiler-job limits control real cold dependency builds', {
+  skip: !existsSync(join(homedir(), '.cargo/bin/cargo')),
+}, async () => {
+  const f = fixture([]);
+  f.cargo = join(homedir(), '.cargo/bin/cargo');
+  mkdirSync(join(f.root, 'crate/tests'));
+  const names = Array.from({ length: 4 }, (_, index) => 'jait_fixture_dep_' + index);
+  writeFileSync(f.manifest, [
+    '[package]', 'name = "jait-build-jobs-fixture"', 'version = "0.1.0"', 'edition = "2024"',
+    '[dependencies]', ...names.map((name, index) => `${name} = { path = "deps/dep${index}" }`),
+  ].join('\n'));
+  writeFileSync(join(f.root, 'crate/Cargo.lock'), [
+    'version = 4', '[[package]]', 'name = "jait-build-jobs-fixture"', 'version = "0.1.0"',
+    'dependencies = [' + names.map(JSON.stringify).join(',') + ']',
+    ...names.flatMap(name => ['[[package]]', `name = "${name}"`, 'version = "0.1.0"']),
+  ].join('\n'));
+  for (const [index, name] of names.entries()) {
+    const dependency = join(f.root, 'crate/deps/dep' + index);
+    mkdirSync(join(dependency, 'src'), { recursive: true });
+    writeFileSync(join(dependency, 'Cargo.toml'), `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2024"\n`);
+    writeFileSync(join(dependency, 'src/lib.rs'), 'pub fn value() -> u8 { 1 }');
+    writeFileSync(join(dependency, 'build.rs'), `
+      use std::{fs::OpenOptions, io::Write};
+      fn main() {
+        let mut events = OpenOptions::new().create(true).append(true)
+          .open(std::env::var("BUILD_EVENTS").unwrap()).unwrap();
+        events.write_all(b"start ${index}\\n").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        events.write_all(b"end ${index}\\n").unwrap();
+      }
+    `);
+  }
+  writeFileSync(join(f.root, 'crate/tests/selected.rs'), '#[test] fn selected() { assert_eq!(2 + 2, 4); }');
+  const measurements = [];
+  for (const jobs of [1, 2, 4]) {
+    const events = join(f.root, `build-events-${jobs}`);
+    const started = Date.now();
+    assert.equal(await parallelContracts({
+      ...f, target: join(f.root, 'target-' + jobs), reportRoot: join(f.reportRoot, 'jobs-' + jobs),
+      testTargets: ['selected'], workers: 1,
+      env: { ...process.env, CARGO_NET_OFFLINE: 'true', CARGO_BUILD_JOBS: String(jobs), BUILD_EVENTS: events },
+    }), true);
+    let active = 0, maximum = 0, total = 0;
+    for (const event of readFileSync(events, 'utf8').trim().split('\n')) {
+      active += event.startsWith('start') ? 1 : -1;
+      if (event.startsWith('start')) total++;
+      maximum = Math.max(maximum, active);
+    }
+    assert.equal(active, 0);
+    assert.equal(total, 4);
+    assert.ok(maximum <= jobs, `requested ${jobs} jobs but ran ${maximum} dependency builds`);
+    if (jobs === 1) assert.equal(maximum, 1);
+    else assert.ok(maximum > 1, 'explicit parallelism was not used');
+    measurements.push({ jobs, maximum, ms: Date.now() - started });
+  }
+  await assert.rejects(parallelContracts({
+    ...f, target: join(f.root, 'invalid-jobs-target'), reportRoot: join(f.reportRoot, 'invalid-jobs'),
+    testTargets: ['selected'], env: { ...process.env, CARGO_NET_OFFLINE: 'true', CARGO_BUILD_JOBS: 'invalid' },
+  }), /Contract compilation failed/);
+  writeFileSync(join(f.root, 'build-jobs-benchmark.json'), JSON.stringify({
+    scope: 'Controlled cold real-Cargo fixture with four independent 450ms dependency build scripts and separate cold targets. Not a Jait compile-time or production-memory benchmark.',
+    measurements,
+  }, null, 2) + '\n');
+  console.log('Cold Cargo job fixture: ' + JSON.stringify(measurements) + '; evidence: ' + join(f.root, 'build-jobs-benchmark.json'));
 });
 
 test('focused serial commands keep Cargo flags while parallel commands reject unsupported selection semantics', () => {

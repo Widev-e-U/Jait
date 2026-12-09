@@ -49,6 +49,7 @@ if (['test', 'translated', 'source-review'].includes(mode)) {
 const sourceReview = mode === 'source-review' || (mode === 'test' && args[0] === '--test'
   && args[1] === 'source_review' && !args.slice(2).includes('--test'))
 const buildEnv = { ...process.env, ...(sourceReview ? {} : incrementalOverride()) }
+const buildJobs = process.env.CARGO_BUILD_JOBS ?? process.env.JAIT_BUILD_JOBS ?? '2'
 // Cargo embeds CARGO_MANIFEST_DIR in the test binary. Distinct source copies
 // must not reuse that binary through a shared target-directory symlink.
 const buildArtifacts = sourceReview
@@ -87,12 +88,12 @@ if (parallelWorker) {
 } else {
   const parallelRun = mode === 'test' && (parallelFlag || args.length === 0)
   const invocation = parallelRun ? [process.execPath, [fileURLToPath(import.meta.url), 'parallel-worker', ...args]] : [cargo, cargoArgs]
-  const run = ['test', 'translated', 'source-review', 'clippy'].includes(mode) ? startRun(root, 'contract-runs', { mode, args, parallel: parallelRun }) : null
+  const run = ['test', 'translated', 'source-review', 'clippy'].includes(mode) ? startRun(root, 'contract-runs', { mode, args, parallel: parallelRun, build_jobs: buildJobs }) : null
   const started = performance.now()
   const child = spawnRustCommand(root, ...invocation, {
     cwd: root,
     stdio: run ? ['inherit', 'pipe', 'pipe'] : 'inherit',
-    env: { ...buildEnv, CARGO_TARGET_DIR: buildArtifacts, CARGO_BUILD_JOBS: '2', CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
+    env: { ...buildEnv, CARGO_TARGET_DIR: buildArtifacts, CARGO_BUILD_JOBS: buildJobs, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
   }, mode === 'clippy' ? 'compile-only' : mode !== 'fmt')
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal))
   if (run) {

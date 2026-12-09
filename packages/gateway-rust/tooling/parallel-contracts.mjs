@@ -128,7 +128,7 @@ export async function parallelContracts({
   const interrupted = () => controller.abort(signal?.reason ?? new Error('Contract run interrupted'));
   signal?.addEventListener('abort', interrupted, { once: true });
   if (signal?.aborted) interrupted();
-  const childEnv = { ...env, CARGO_TARGET_DIR: target, CARGO_BUILD_JOBS: '2', RUST_TEST_THREADS: String(testThreads) };
+  const childEnv = { ...env, CARGO_TARGET_DIR: target, CARGO_BUILD_JOBS: env.CARGO_BUILD_JOBS ?? env.JAIT_BUILD_JOBS ?? '2', RUST_TEST_THREADS: String(testThreads) };
   const suites = [], results = [];
   let passed = false;
   const started = Date.now();
@@ -206,7 +206,7 @@ export async function parallelContracts({
   } finally {
     signal?.removeEventListener('abort', interrupted);
     writeFileSync(join(directory, 'report.json'), JSON.stringify({
-      passed, workers, testThreads, testTargets, durationMs: Date.now() - started,
+      passed, workers, testThreads, testTargets, buildJobs: childEnv.CARGO_BUILD_JOBS, durationMs: Date.now() - started,
       discovered: suites.length, completed: results.length, results: results.sort((a, b) => a.index - b.index),
     }, null, 2) + '\n', { mode: 0o600 });
     console.error('[contracts] ' + (passed ? 'Passed' : 'Failed') + '; report: ' + join(directory, 'report.json'));

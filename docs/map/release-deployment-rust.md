@@ -114,8 +114,8 @@ effective budget is the tightest `memory.high` or `memory.max` in the current
 scope or its mounted ancestors, even when the leaf reports `max`. Below 16 GiB,
 gateway-dependent builds default to `CARGO_INCREMENTAL=0` to avoid the documented
 query-graph memory/throttling problem. Native automatic job budgeting uses that
-same inherited limit; contract builds retain their two-job cap. The isolated
-source-review crate keeps its own defaults.
+same inherited limit; contract builds default to two compiler jobs. The isolated
+source-review crate keeps its own incremental-compilation default.
 
 An explicit `CARGO_INCREMENTAL=1` or `0` still wins, and unlimited/large scopes
 retain Cargo's default. Changing the setting can require one cold rebuild;
@@ -123,6 +123,21 @@ keep it stable across a loop afterward. This is a memory-throttling safeguard,
 not a claim that non-incremental builds are always faster. Runner environments
 and tooling regressions are checked in a temporary 6 GiB high / 8 GiB max scope;
 no intentionally throttled full build is used as a speed benchmark.
+
+Compiler jobs and suite workers are separate controls. Direct and parallel
+contract commands honor `CARGO_BUILD_JOBS`, then `JAIT_BUILD_JOBS`, with two jobs
+when neither is set. Use one job to reduce overlapping compiler/linker memory;
+request more only after measuring available headroom. This does not raise
+cgroup limits, bypass the heavyweight compile queue, or change
+`JAIT_CONTRACT_WORKERS`. Invalid job values are passed to Cargo, which reports
+an error instead of silently substituting two. Run metadata and parallel reports
+record the requested compiler-job budget.
+
+In a controlled cold Cargo fixture with four independent 450 ms dependency
+build scripts, one/two/four jobs completed in 3.34/1.81/1.11 s respectively.
+Observed maximum overlapping dependency builds were exactly one/two/four.
+This verifies the override and potential dependency-build parallelism; it is
+not a measured gateway compile-time or production-memory improvement.
 
 A `jait_gateway` compile peaks near 7 GB, so two at once exhaust the host's
 memory and both stall for hours. `packages/gateway-rust/tooling/rustc-queue.sh`
