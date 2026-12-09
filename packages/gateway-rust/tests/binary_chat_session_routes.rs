@@ -392,6 +392,71 @@ async fn restart_from_deletes_the_edited_message_and_everything_after_it() {
 }
 
 #[tokio::test]
+async fn inherited_persona_cannot_start_a_plain_chat_or_save_its_runtime_mode() {
+    let gateway = Gateway::start();
+    let (client, base) = (client(), gateway.base.clone());
+    let (owner, intruder) = owner_and_intruder(&client, &base).await;
+    let session = new_session(&client, &base, &owner).await;
+    let db = gateway.db();
+    db.execute(
+        "INSERT INTO persona_agents (id,user_id,data,updated_at)
+         SELECT 'reviewer',user_id,?1,'now' FROM sessions WHERE id=?2",
+        rusqlite::params![
+            json!({"name":"Reviewer","requiresApproval":true}).to_string(),
+            session
+        ],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE sessions SET metadata=?1 WHERE id=?2",
+        rusqlite::params![
+            json!({"chatPersonaAgentId":"reviewer"}).to_string(),
+            session
+        ],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO session_state (session_id,key,value,updated_at)
+         VALUES (?1,'chat.providerRuntimeMode','\"full-access\"','now')",
+        [&session],
+    )
+    .unwrap();
+    let send = json!({"sessionId":session,"content":"review","runtimeMode":"supervised"});
+    let (status, body) = call(
+        &client,
+        &base,
+        Some(&intruder),
+        "POST",
+        "/api/chat",
+        send.clone(),
+    )
+    .await;
+    assert_eq!((status, body), (404, json!({"error":"SESSION_NOT_FOUND"})));
+    let (status, body) = call(&client, &base, Some(&owner), "POST", "/api/chat", send).await;
+    assert_eq!(
+        (status, body),
+        (
+            400,
+            json!({"error":"UNSUPPORTED_CHAT_OPTION","option":"personaAgentId"})
+        )
+    );
+    let mode: String = db.query_row(
+        "SELECT value FROM session_state WHERE session_id=?1 AND key='chat.providerRuntimeMode'",
+        [&session],
+        |row| row.get(0),
+    ).unwrap();
+    assert_eq!(mode, json!("full-access").to_string());
+    let messages: i64 = db
+        .query_row(
+            "SELECT count(*) FROM messages WHERE session_id=?1",
+            [&session],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(messages, 0);
+}
+
+#[tokio::test]
 async fn prewarm_reports_that_no_provider_session_is_warmed() {
     let gateway = Gateway::start();
     let (client, base) = (client(), gateway.base.clone());

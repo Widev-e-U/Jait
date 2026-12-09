@@ -11,6 +11,7 @@ use crate::{
         chat_sessions::{SessionTurn, SessionTurnError, SessionTurnManager},
         chat_store::SqliteTurnStore,
         chat_turn::{TurnConfig, TurnError, TurnProvider, TurnTools},
+        team_chat_mount::with_team_chat,
     },
     security::{
         consent_executor::{ExecutionOrigin, RuntimeMode, ToolExecutionContext},
@@ -721,14 +722,14 @@ pub(crate) async fn owned_session(
     owner: &str,
     session: &str,
 ) -> Result<SessionRecord, Box<Response>> {
-    owned_chat_session(state, owner, session, false).await
+    owned_chat_session(state, owner, session, None).await
 }
 
 async fn owned_chat_session(
     state: &ChatRoutes,
     owner: &str,
     session: &str,
-    save_supervised: bool,
+    chat_supervised_preference: Option<bool>,
 ) -> Result<SessionRecord, Box<Response>> {
     let owner = owner.to_owned();
     let session = session.to_owned();
@@ -738,8 +739,13 @@ async fn owned_chat_session(
             let record = SessionService::new(db)
                 .get(&session, Some(&owner))?
                 .filter(|session| session.status.as_deref() == Some("active"));
-            if save_supervised
-                && let Some(record) = &record
+            let Some(record) = record else {
+                return Ok(None);
+            };
+            let requires_persona = chat_supervised_preference.is_some()
+                && session_requires_persona(db, &owner, &session);
+            if chat_supervised_preference == Some(true)
+                && !requires_persona
                 && local_execution_allowed(db, &owner, record.project_id.as_deref())?
             {
                 SessionStateService::new(db).set(
@@ -750,11 +756,15 @@ async fn owned_chat_session(
                     )]),
                 )?;
             }
-            Ok(record)
+            Ok(Some((record, requires_persona)))
         })
         .await
     {
-        Ok(Some(session)) => Ok(session),
+        Ok(Some((_, true))) => Err(Box::new(response(
+            400,
+            json!({"error":"UNSUPPORTED_CHAT_OPTION","option":"personaAgentId"}),
+        ))),
+        Ok(Some((session, false))) => Ok(session),
         Ok(None) => Err(Box::new(response(
             404,
             json!({"error":"SESSION_NOT_FOUND"}),
@@ -762,6 +772,15 @@ async fn owned_chat_session(
         Err(_) => Err(Box::new(auth::internal_error())),
     }
 }
+// An omitted persona selection inherits the session's configured agent. Until the native
+// turn can apply the profile's prompt, skills and approval policy, it must refuse that send.
+fn session_requires_persona(db: &rusqlite::Connection, owner: &str, session: &str) -> bool {
+    with_team_chat(db, |team| {
+        team.work_for_session(owner, session, None).is_some()
+            || team.profile_for_session(owner, session).is_some()
+    })
+}
+
 // Check session ownership and project authority together on the database worker.
 // A later project change is not synchronized with an already running turn.
 async fn local_turn_session(
@@ -992,7 +1011,7 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
     }
     let save_supervised = input.explicit_supervised && input.queued_message_id.is_none();
     if let Err(error) =
-        owned_chat_session(&state, &user.id, &input.session_id, save_supervised).await
+        owned_chat_session(&state, &user.id, &input.session_id, Some(save_supervised)).await
     {
         return *error;
     }
@@ -1526,6 +1545,9 @@ impl ChatRoutes {
                 let Some(input) = queued_request(&session_db, &head) else {
                     return Ok(None);
                 };
+                if session_requires_persona(db, &owner_db, &session_db) {
+                    return Ok(None);
+                }
                 queue.remove(0);
                 if let Some(id) = chat_queue::id_of(&head) {
                     chat_queue::remember(&mut consumed, id);
@@ -1578,6 +1600,7 @@ impl ChatRoutes {
                 Ok(queue.first().is_some_and(|head| {
                     head.get("held") != Some(&Value::Bool(true))
                         && queued_request(&session_db, head).is_some()
+                        && !session_requires_persona(db, &owner_db, &session_db)
                 }))
             })
             .await

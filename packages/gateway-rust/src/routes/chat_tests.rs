@@ -1159,6 +1159,32 @@ async fn claiming_a_send_consumes_its_id_and_same_text_entries_once() {
     fixture.finish().await;
 }
 #[tokio::test]
+async fn drain_preserves_plain_entries_when_the_session_inherits_team_work() {
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    let queue = vec![json!({"id":"q-team","content":"review"})];
+    let stored = queue.clone();
+    fixture.auth.with_database(move |db| {
+        let metadata = json!({"teamWork": {
+            "roomId":"room", "agentId":"removed-agent", "deliveryId":"delivery", "messageId":"message"
+        }});
+        db.execute(
+            "UPDATE sessions SET metadata=?1 WHERE id='session'",
+            [metadata.to_string()],
+        )?;
+        Ok(chat_queue::store(db, "session", &stored, &[])?)
+    }).await.unwrap();
+    fixture.routes.drain_queued("owner", "session").await;
+    assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
+    let stored = fixture
+        .auth
+        .with_database(|db| Ok(chat_queue::read(db, "session")?))
+        .await
+        .unwrap();
+    assert_eq!(stored, (queue, vec![]));
+    fixture.finish().await;
+}
+
+#[tokio::test]
 async fn a_queued_entry_whose_choice_is_refused_stays_queued() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
     let entry = json!({"id":"q-bad","content":"needs another provider","provider":"unknown-agent"});

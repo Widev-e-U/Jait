@@ -345,6 +345,18 @@ impl SessionLookup for SqlSessions<'_> {
     }
 }
 
+pub(crate) fn with_team_chat<T>(
+    db: &Connection,
+    run: impl FnOnce(&mut TeamChatService<'_>) -> T,
+) -> T {
+    let mut store = SqlStore(db);
+    let sessions = SqlSessions(db);
+    let directory = SqlDirectory(db);
+    let mut writer = SqlDirectory(db);
+    let mut service = TeamChatService::new(&mut store, &sessions, &directory, &mut writer);
+    run(&mut service)
+}
+
 async fn serve(
     state: TeamChatRoutes,
     request: Request,
@@ -368,12 +380,9 @@ async fn serve(
     let out = state
         .auth
         .with_database(move |db| {
-            let mut store = SqlStore(db);
-            let sessions = SqlSessions(db);
-            let directory = SqlDirectory(db);
-            let mut writer = SqlDirectory(db);
-            let mut service = TeamChatService::new(&mut store, &sessions, &directory, &mut writer);
-            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(run(&mut service, &user, body))
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(with_team_chat(db, |service| {
+                run(service, &user, body)
+            }))
         })
         .await;
     match out {
