@@ -1222,8 +1222,7 @@ covered a second gateway account and the hide, unhide, leave, and join
 transitions. The binary test and strict all-target Clippy passed in
 `01a25b76-4eef-723c-a9fe-9efe36756211`. Six focused TypeScript notification
 route and service tests passed in `01a25b78-b8c3-7085-8bf0-99cfb573891c`.
-The Rust response still needs bounded JPEG rendering and encrypted image
-handling before the notification-image route can claim full parity.
+Encrypted image handling remains pending composed verification.
 [TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
@@ -1241,6 +1240,29 @@ all-target Clippy passed (`01a25b7b-0798-74e1-8a26-3fc8fc9c08f3`). Formatting
 passed and the recorded hashes matched the committed files
 (`01a25b81-bf34-768a-9cf9-91281fa9147a`). The Teams group avatar collage
 remains pending.
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger notification artwork rendering
+
+Commit `de889958` renders notification artwork as JPEG with bounding boxes of
+192 pixels for avatars and 384 pixels for previews. The renderer honors EXIF
+orientation, avoids enlargement and enforces the input pixel and output byte
+limits. The composed test verified JPEG dimensions, media authorization,
+malformed data rejection and the no-store response. The composed test,
+formatting and strict all-target Clippy passed with matched source hashes
+(`01a25b84-e0b5-7354-aa41-5bb7a5298ba5`, verified again before committing in
+`01a25b92-bd55-7922-8e2d-593e4a80cc7f`).
+
+The local comparison with the TypeScript renderer matched dimensions for
+EXIF-rotated JPEG, PNG, GIF, WebP and LZW RGB TIFF and matched rejection of
+malformed and oversized inputs. It reproduced a gap for JPEG-compressed
+YCbCr TIFF (`01a25b8a-ba1b-7a9e-a4c0-d3098a19d527`, independently reproduced in
+`01a25b89-aa31-7720-8ca7-dfba1f40d9ff`). SVG and HEIF decoding also remain
+open for avatars. Preview eligibility uses the reference event's PNG, JPEG,
+WebP or GIF MIME metadata. The MIME check and Teams avatar collage are
+tracked separately from this renderer.
 [TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
