@@ -1139,10 +1139,22 @@ paths by descending ID. The candidate changes and regression assertions are in
 `.jait/artifacts/meeting-note-http-parity.patch`. The candidate scanner changes
 are in `.jait/artifacts/meeting-note-inventory-review.patch`. The HTTP patch
 passed scoped formatting, and both patches apply to the inspected working
-inputs (`01a25b0c-7cfc-73c8-add7-def6b9f859db`). The amended HTTP fixture has
-yet to run. The live native preflight still fails on a denominator of 405
-against 430 reference paths and on stale source reviews
-(`01a25b0c-f691-7760-af3a-be8798539aa0`).
+inputs (`01a25b0c-7cfc-73c8-add7-def6b9f859db`). The amended composed fixture
+passed on an isolated copy of the pending Rust routes and meeting services
+(`01a25b5e-92fe-74ea-854f-b60dd20913cc`). All nine selected TypeScript meeting
+and Messenger route tests passed (`01a25b60-38dc-74f9-8ee0-091724e0ec33`).
+The overlay with the pending client and gateway sources recorded all three
+note routes against the passing fixture. Inventory freshness and all 57
+selected inventory tests passed there (`01a25b63-30c0-7146-b504-24a27cc50d16`).
+The mapping is saved in
+`.jait/artifacts/meeting-note-http-parity-RCSyO0/meeting-note-evidence.patch`
+for integration with the pending sources.
+
+The live native preflight still fails on a denominator of 405 against 430
+reference paths and on stale source reviews
+(`01a25b5b-8ba4-70b4-be92-3da490b817cc`). The governed coverage command also
+failed because its evidence directory contains no reports matching the current
+gateway and contract sources (`01a25b5d-fe88-7eb0-ba4f-c61a4336b3df`).
 
 The meeting settings HTTP mapping also has a tool-path dependency. TypeScript
 registers `settings.get` and `settings.update` when account settings are
