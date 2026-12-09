@@ -151,7 +151,12 @@ test('deployment runs the entire contract suite once alongside native checks', a
   const commands = validationCommands(root, targets, true);
   const contract = fileURLToPath(new URL('../tests/contract/run.mjs', import.meta.url));
   assert.deepEqual(commands.filter(([path]) => path === contract), [[contract, 'test']]);
-  assert.deepEqual(commands[0], ['--test', fileURLToPath(new URL('../packages/gateway-rust/tooling/parallel-contracts.test.mjs', import.meta.url)), fileURLToPath(new URL('../packages/gateway-rust/tooling/progress.test.mjs', import.meta.url))]);
+  assert.deepEqual(commands[0], [
+    '--test',
+    fileURLToPath(new URL('../packages/gateway-rust/tooling/parallel-contracts.test.mjs', import.meta.url)),
+    fileURLToPath(new URL('../packages/gateway-rust/tooling/progress.test.mjs', import.meta.url)),
+    fileURLToPath(new URL('../packages/gateway-rust/tooling/rust-build-queue.test.mjs', import.meta.url)),
+  ]);
   assert.deepEqual(commands.slice(1, 4).map(([, ...args]) => args), [
     ['fmt'], ['clippy', '--all-targets', '--', '-D', 'warnings'], ['test', '--lib'],
   ]);
