@@ -63,6 +63,7 @@ async fn dev_proxy_only_reaches_ports_registered_to_the_caller() {
             project_root: dir.clone(),
             jwt_secret: SECRET.into(),
             cors_origin: String::new(),
+            auth_origin: None,
             web_root: None,
             health: None,
         },

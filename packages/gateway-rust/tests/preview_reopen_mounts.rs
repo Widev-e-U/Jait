@@ -18,6 +18,7 @@ async fn reopen_is_auth_gated_validated_and_owner_scoped() {
             project_root: dir.clone(),
             jwt_secret: "reopen-secret".into(),
             cors_origin: String::new(),
+            auth_origin: None,
             web_root: None,
             health: None,
         },

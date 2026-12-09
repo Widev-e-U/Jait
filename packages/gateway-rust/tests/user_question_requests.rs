@@ -18,6 +18,7 @@ async fn pending_questions_are_answered_and_cancelled_by_their_owner_only() {
             project_root: dir.clone(),
             jwt_secret: "questions-secret".into(),
             cors_origin: String::new(),
+            auth_origin: None,
             web_root: None,
             health: None,
         },

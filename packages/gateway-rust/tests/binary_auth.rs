@@ -16,6 +16,10 @@ struct Gateway {
 
 impl Gateway {
     fn start() -> Self {
+        Self::start_with_env(&[])
+    }
+
+    fn start_with_env(env: &[(&str, &str)]) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/binary-auth-tests")
             .join(uuid::Uuid::new_v4().to_string());
@@ -29,6 +33,7 @@ impl Gateway {
             .env("JAIT_RUST_PROJECT_ROOT", &directory)
             .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
             .env("JWT_SECRET", "isolated-binary-test-secret")
+            .envs(env.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
@@ -86,6 +91,10 @@ async fn binary_authentication_and_invitation_enforce_ownership() {
         .await
         .unwrap();
     assert_eq!(response.status(), 200);
+    let cookie = response.headers()[reqwest::header::SET_COOKIE]
+        .to_str()
+        .unwrap();
+    assert!(!cookie.split("; ").any(|attribute| attribute == "Secure"));
     let registered: Value = response.json().await.unwrap();
     let token = registered["access_token"].as_str().unwrap();
     let response = client
@@ -377,4 +386,69 @@ async fn binary_authentication_and_invitation_enforce_ownership() {
             .unwrap()
             .contains("Max-Age=0")
     );
+}
+
+#[tokio::test]
+async fn configured_https_sign_in_origin_secures_all_session_cookies() {
+    let gateway = Gateway::start_with_env(&[("JAIT_AUTH_ORIGIN", "https://jait.example/")]);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(45))
+        .build()
+        .unwrap();
+    let credentials = json!({"username":"owner", "password":"owner-pass-123"});
+    let mut access_token = String::new();
+    for route in ["register", "login", "refresh"] {
+        let mut request = client.post(format!("{}/api/auth/{route}", gateway.base));
+        if route == "refresh" {
+            request = request.bearer_auth(&access_token);
+        } else {
+            request = request.json(&credentials);
+        }
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), 200, "{route}");
+        let cookie = response.headers()[reqwest::header::SET_COOKIE]
+            .to_str()
+            .unwrap();
+        assert!(cookie.starts_with("jait_token="), "{route}");
+        assert!(
+            cookie.split("; ").any(|attribute| attribute == "Secure"),
+            "{route}"
+        );
+        access_token = response.json::<Value>().await.unwrap()["access_token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    }
+}
+
+#[test]
+fn sign_in_origin_requires_https_or_localhost_and_no_url_components() {
+    use jait_gateway::runtime::application::ApplicationConfig;
+
+    let configure = |origin: &str| {
+        ApplicationConfig::from_lookup(|key| {
+            match key {
+                "JAIT_RUST_APPLICATION" => Some("1"),
+                "JAIT_RUST_DB" => Some("/state/gateway.sqlite"),
+                "JAIT_RUST_PROJECT_ROOT" => Some("/project"),
+                "JWT_SECRET" => Some("isolated-config-test-secret"),
+                "JAIT_AUTH_ORIGIN" => Some(origin),
+                _ => None,
+            }
+            .map(str::to_owned)
+        })
+    };
+    for origin in ["https://jait.example", "http://localhost:3000/"] {
+        assert!(configure(origin).is_ok(), "{origin}");
+    }
+    for origin in [
+        "http://jait.example",
+        "http://127.0.0.1:3000",
+        "https://jait.example/sign-in",
+        "https://jait.example?query=1",
+        "https://user@jait.example",
+        "https://jait.example/#sign-in",
+    ] {
+        assert!(configure(origin).is_err(), "{origin}");
+    }
 }

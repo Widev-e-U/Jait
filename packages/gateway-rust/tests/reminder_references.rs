@@ -18,6 +18,7 @@ async fn missing_project_and_session_are_rejected() {
             project_root: root.clone(),
             jwt_secret: "test-secret".into(),
             cors_origin: String::new(),
+            auth_origin: None,
             web_root: None,
             health: None,
         },

@@ -233,6 +233,7 @@ async fn live_ollama_file_edit() {
             project_root: work.clone(),
             jwt_secret: uuid::Uuid::new_v4().to_string(),
             cors_origin: String::new(),
+            auth_origin: None,
             web_root: None,
             health: None,
         },

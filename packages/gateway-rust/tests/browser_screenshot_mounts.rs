@@ -21,6 +21,7 @@ async fn screenshot_is_auth_gated_project_scoped_and_image_only() {
             project_root: dir.clone(),
             jwt_secret: "shot-secret".into(),
             cors_origin: String::new(),
+            auth_origin: None,
             web_root: None,
             health: None,
         },

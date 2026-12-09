@@ -47,6 +47,7 @@ pub struct ApplicationConfig {
     pub project_root: PathBuf,
     pub jwt_secret: String,
     pub cors_origin: String,
+    pub auth_origin: Option<String>,
     pub health: Option<HealthConfig>,
     /// Built web UI directory served on the gateway port; `None` serves no UI.
     pub web_root: Option<PathBuf>,
@@ -71,6 +72,9 @@ impl ApplicationConfig {
                 .filter(|value| !value.is_empty())
                 .ok_or("JWT_SECRET is required for the Rust application")?,
             cors_origin: lookup("CORS_ORIGIN").unwrap_or_default(),
+            auth_origin: lookup("JAIT_AUTH_ORIGIN")
+                .map(|value| crate::text::js_trim(&value).to_owned())
+                .filter(|value| !value.is_empty()),
             // Provider activation is separate; do not imply configured model execution.
             health: None,
             web_root: lookup("JAIT_WEB_DIR")
@@ -90,6 +94,17 @@ impl ApplicationConfig {
         }
         if crate::text::js_trim(&self.jwt_secret).is_empty() {
             return Err("JWT_SECRET is required for the Rust application".into());
+        }
+        if let Some(origin) = &self.auth_origin {
+            let error =
+                "JAIT_AUTH_ORIGIN must be an HTTPS origin or http://localhost for development";
+            let url = url::Url::parse(origin).map_err(|_| error)?;
+            if url.origin().ascii_serialization() != origin.strip_suffix('/').unwrap_or(origin)
+                || !(url.scheme() == "https"
+                    || (url.scheme() == "http" && url.host_str() == Some("localhost")))
+            {
+                return Err(error.into());
+            }
         }
         if self
             .web_root
@@ -963,6 +978,10 @@ impl Application {
         #[cfg(not(unix))]
         let () = managed_preview;
         auth.cors_origin = config.cors_origin;
+        auth.secure_cookie = config
+            .auth_origin
+            .as_deref()
+            .is_some_and(|origin| origin.starts_with("https://"));
         // The settings page lists the tools this gateway can really run, the same set `/api/tools` offers.
         auth.tools = Some(
             super::chat_tools::project_tool_definitions()
@@ -2652,6 +2671,7 @@ mod ownership_tests {
                 project_root: path.parent().unwrap().to_path_buf(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
                 web_root: None,
                 health: None,
             },
@@ -2712,6 +2732,7 @@ mod ownership_tests {
                 project_root: path.parent().unwrap().to_path_buf(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
                 web_root: None,
                 health: None,
             },
@@ -2762,6 +2783,7 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
                 web_root: None,
                 health: None,
             },
@@ -2823,6 +2845,7 @@ mod ownership_tests {
                     project_root: path.parent().unwrap().to_path_buf(),
                     jwt_secret: "fixture-secret".into(),
                     cors_origin: String::new(),
+                    auth_origin: None,
                     web_root: None,
                     health: None,
                 },
@@ -2893,6 +2916,7 @@ mod ownership_tests {
                 project_root: path.parent().unwrap().to_path_buf(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
                 web_root: None,
                 health: None,
             },
@@ -2957,6 +2981,7 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
                 web_root: None,
                 health: None,
             },
@@ -3049,6 +3074,7 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
                 web_root: None,
                 health: None,
             },
@@ -3235,6 +3261,7 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
                 web_root: None,
                 health: None,
             },
@@ -3292,6 +3319,7 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
                 web_root: None,
                 health: None,
             },
@@ -3355,6 +3383,7 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
                 web_root: None,
                 health: None,
             },
@@ -3512,6 +3541,7 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
                 web_root: None,
                 health: None,
             },
@@ -3707,6 +3737,7 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
                 web_root: None,
                 health: None,
             },
@@ -3830,6 +3861,7 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
                 web_root: None,
                 health: None,
             },
@@ -3887,6 +3919,7 @@ mod ownership_tests {
                 project_root: root.clone(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
                 web_root: None,
                 health: None,
             },
@@ -3936,6 +3969,7 @@ mod ownership_tests {
                 project_root: path.parent().unwrap().to_path_buf(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
                 web_root: None,
                 health: None,
             },
@@ -4001,6 +4035,7 @@ mod ownership_tests {
                 project_root: path.parent().unwrap().into(),
                 jwt_secret: "fixture-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
                 web_root: None,
                 health: None,
             },
@@ -4038,6 +4073,7 @@ mod ownership_tests {
             project_root: path.parent().unwrap().to_path_buf(),
             jwt_secret: "fixture-secret".into(),
             cors_origin: String::new(),
+            auth_origin: None,
             web_root: None,
             health: None,
         };

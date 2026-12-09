@@ -38,6 +38,7 @@ async fn mobile_decisions_resolve_pending_consent_for_the_session_owner_only() {
             project_root: dir.clone(),
             jwt_secret: "mobile-consent-secret".into(),
             cors_origin: String::new(),
+            auth_origin: None,
             web_root: None,
             health: None,
         },

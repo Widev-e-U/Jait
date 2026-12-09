@@ -75,6 +75,7 @@ pub struct AuthState {
     passwords: BlockingLane,
     secret: Arc<String>,
     pub cors_origin: String,
+    pub(crate) secure_cookie: bool,
     pub env_set: BTreeMap<String, bool>,
     pub tools: Option<Vec<ToolSettingsInfo>>,
 }
@@ -110,6 +111,7 @@ impl AuthState {
             passwords: BlockingLane::new(NonZeroU16::new(2).expect("fixed CPU capacity")),
             secret: Arc::new(secret),
             cors_origin: String::new(),
+            secure_cookie: false,
             env_set: BTreeMap::new(),
             tools: None,
         }
@@ -238,9 +240,11 @@ fn auth_user(headers: &HeaderMap, secret: &str) -> Option<AuthUser> {
         secret,
     )
 }
-fn token_response(user: AuthUser, secret: &str) -> Result<Response, Error> {
-    let token = http_auth::sign_auth_token(&user, secret)?;
-    let cookie = format!("jait_token={token}; Max-Age=604800; Path=/; HttpOnly; SameSite=Lax");
+fn token_response(user: AuthUser, state: &AuthState) -> Result<Response, Error> {
+    let token = http_auth::sign_auth_token(&user, &state.secret)?;
+    let secure = if state.secure_cookie { "; Secure" } else { "" };
+    let cookie =
+        format!("jait_token={token}; Max-Age=604800; Path=/; HttpOnly; SameSite=Lax{secure}");
     let mut result = response(200, json!({"access_token":token,"user":user}));
     result
         .headers_mut()
@@ -547,7 +551,7 @@ fn dispatch(
                     id: user.id,
                     username: user.username,
                 },
-                &state.secret,
+                state,
             );
         }
         let PasswordWork::Login {
@@ -578,7 +582,7 @@ fn dispatch(
                 id: user.id,
                 username: user.username,
             },
-            &state.secret,
+            state,
         );
     }
     let user = auth_user(headers, &state.secret);
@@ -594,7 +598,7 @@ fn dispatch(
                 id: user.id,
                 username: user.username,
             },
-            &state.secret,
+            state,
         );
     }
     let Some(user) = user else {

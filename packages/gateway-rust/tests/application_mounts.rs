@@ -55,6 +55,7 @@ async fn start_seeded(
             project_root: dir.clone(),
             jwt_secret: "mount-secret".into(),
             cors_origin: String::new(),
+            auth_origin: None,
             web_root,
             health: None,
         },
@@ -280,6 +281,7 @@ async fn scheduler_recovery_failure_rolls_back_and_releases_database_ownership()
         project_root: dir.clone(),
         jwt_secret: "mount-secret".into(),
         cors_origin: String::new(),
+        auth_origin: None,
         web_root: None,
         health: None,
     };
@@ -589,6 +591,7 @@ async fn non_loopback_bind_requires_the_explicit_flag() {
                 project_root: dir.clone(),
                 jwt_secret: "mount-secret".into(),
                 cors_origin: String::new(),
+                auth_origin: None,
                 web_root: None,
                 health: None,
             },
