@@ -133,6 +133,39 @@ describe('Notification image retrieval', () => {
 });
 
 describe('Messenger message actions and history', () => {
+  it('returns nested search hits in descending order, capped at fifty readable messages', async () => {
+    const { service, c, room, message } = setup();
+    Object.assign(room.summary, { name: 'Engineering', timestamp: 6000 });
+    const entry = (index: number) => ({
+      ...message(`$search-${index}`, '@bob:test', { msgtype: 'm.text', body: 'CAFÉ timeline' }),
+      origin_server_ts: 5000 + index,
+    });
+    room.events = Array.from({ length: 52 }, (_, index) => entry(index));
+    room.events.push(
+      { ...entry(100), type: 'm.room.encrypted' },
+      { ...entry(101), type: 'm.room.topic' },
+    );
+    c.rooms.set('!left:test', {
+      ...room,
+      summary: { id: '!left:test', name: 'Left', membership: 'leave', timestamp: 6001 },
+      events: [entry(102)],
+    });
+
+    const hits = await service.search('test', 'café');
+    expect(hits.map(hit => hit.message.id)).toEqual(
+      Array.from({ length: 50 }, (_, index) => `$search-${51 - index}`),
+    );
+    expect(hits[0]).toEqual({
+      roomId: '!room:test', roomName: 'Engineering',
+      message: {
+        id: '$search-51', sender: '@bob:test', senderId: '@bob:test',
+        body: 'CAFÉ timeline', timestamp: 5051,
+        own: false, encrypted: false, unableToDecrypt: false,
+        pending: false, failed: false, edited: false, reactions: [], readBy: [],
+      },
+    });
+  });
+
   it('shows synced presence for direct peers and group senders across providers', async () => {
     const { c, room, message } = setup();
     room.summary.service = 'Teams';
