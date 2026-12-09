@@ -52,13 +52,19 @@ pub(crate) fn id_of(entry: &Value) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
-/// A plain send matches trimmed text only when the entry has no uploads or persona.
-pub(crate) fn same_text(entry: &Value, content: &str) -> bool {
+/// Compare the stored identity as written, preserving malformed entries for explicit removal.
+pub(crate) fn matches_persona(entry: &Value, persona_id: Option<&str>) -> bool {
+    match entry.get("personaAgentId") {
+        None | Some(Value::Null) => persona_id.is_none(),
+        Some(Value::String(id)) => Some(id.as_str()) == persona_id,
+        Some(_) => false,
+    }
+}
+
+/// A send without uploads matches trimmed text and the same persona.
+pub(crate) fn matches_send(entry: &Value, content: &str, persona_id: Option<&str>) -> bool {
     !has_attachments(entry)
-        && entry
-            .get("personaAgentId")
-            .and_then(Value::as_str)
-            .is_none()
+        && matches_persona(entry, persona_id)
         && entry
             .get("content")
             .and_then(Value::as_str)
@@ -120,6 +126,7 @@ pub(crate) fn new_entry(
     );
     entry.insert("content".into(), json!(content));
     entry.insert("queuedAt".into(), json!(queued_at));
+    entry.insert("personaAgentId".into(), Value::Null);
     if let Some(provider) = &selection.provider {
         entry.insert("provider".into(), json!(provider));
     }
@@ -225,18 +232,19 @@ mod tests {
     }
 
     #[test]
-    fn a_send_matches_an_entry_by_trimmed_text_and_never_one_with_uploads() {
-        let plain = json!({"id": "a", "content": " follow up "});
-        let upload = json!({"id": "b", "content": "follow up", "attachments": [{"name": "x"}]});
-        assert!(same_text(&plain, "follow up"));
-        assert!(!same_text(&upload, "follow up"));
-        for persona in [json!("saved-agent"), json!("")] {
+    fn a_send_matches_trimmed_text_and_persona_without_uploads() {
+        let plain = json!({"id":"a","content":" follow up "});
+        let clear = json!({"content":"follow up","personaAgentId":null});
+        let named = json!({"content":"follow up","personaAgentId":"saved-agent"});
+        let upload = json!({"content":"follow up","attachments":[{"name":"x"}]});
+        assert!(matches_send(&plain, "follow up", None));
+        assert!(matches_send(&clear, "follow up", None));
+        assert!(matches_send(&named, "follow up", Some("saved-agent")));
+        assert!(!matches_send(&named, "follow up", Some("other-agent")));
+        assert!(!matches_send(&upload, "follow up", None));
+        for persona in [json!("saved-agent"), json!(""), json!(42)] {
             let entry = json!({"content":"follow up","personaAgentId":persona});
-            assert!(!same_text(&entry, "follow up"));
-        }
-        for persona in [Value::Null, json!(42)] {
-            let entry = json!({"content":"follow up","personaAgentId":persona});
-            assert!(same_text(&entry, "follow up"));
+            assert!(!matches_send(&entry, "follow up", None));
         }
     }
 

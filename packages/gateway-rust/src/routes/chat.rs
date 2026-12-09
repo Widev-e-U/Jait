@@ -831,15 +831,12 @@ fn persona_admission_error(
             )));
         }
         // Profile turns need their own prompt, skills and consent policy before they can run.
-        Ok(
-            (profile.is_some() || work.is_some() || matches!(selection, PersonaSelection::Clear))
-                .then(|| {
-                    (
-                        400,
-                        json!({"error":"UNSUPPORTED_CHAT_OPTION","option":"personaAgentId"}),
-                    )
-                }),
-        )
+        Ok((profile.is_some() || work.is_some()).then(|| {
+            (
+                400,
+                json!({"error":"UNSUPPORTED_CHAT_OPTION","option":"personaAgentId"}),
+            )
+        }))
     })
 }
 
@@ -1150,6 +1147,7 @@ enum Admission {
 enum Claim {
     /// The send's queue id already ran, so no turn starts.
     Consumed,
+    PersonaConflict,
     /// The send may run. The queue is returned when the claim changed it.
     Claimed(Option<Vec<Value>>),
 }
@@ -1157,6 +1155,7 @@ enum Claim {
 /// What a send that arrived during a turn did with the queue.
 enum Queueing {
     Consumed,
+    PersonaConflict,
     Joined {
         entry: Value,
         queue: Vec<Value>,
@@ -1263,6 +1262,7 @@ async fn start_turn(
             Ok(Claim::Consumed) => {
                 return skipped_queued_send(input.queued_message_id.as_deref().unwrap_or_default());
             }
+            Ok(Claim::PersonaConflict) => return queued_persona_conflict(),
             Err(()) => return auth::internal_error(),
         }
     }
@@ -1398,17 +1398,20 @@ impl ChatRoutes {
                     return Ok(Queueing::Consumed);
                 }
                 let mut queue = chat_queue::without_consumed(stored, &consumed);
-                let existing = queue
-                    .iter()
-                    .find(|entry| {
-                        queued_db
-                            .as_deref()
-                            .is_some_and(|id| chat_queue::id_of(entry) == Some(id))
-                    })
+                let selected = queued_db.as_deref().and_then(|id| {
+                    queue
+                        .iter()
+                        .find(|entry| chat_queue::id_of(entry) == Some(id))
+                });
+                // Admission currently allows only turns without a persona.
+                if selected.is_some_and(|entry| !chat_queue::matches_persona(entry, None)) {
+                    return Ok(Queueing::PersonaConflict);
+                }
+                let existing = selected
                     .or_else(|| {
                         queue
                             .iter()
-                            .find(|entry| chat_queue::same_text(entry, &content_db))
+                            .find(|entry| chat_queue::matches_send(entry, &content_db, None))
                     })
                     .cloned();
                 if let Some(entry) = existing {
@@ -1437,6 +1440,7 @@ impl ChatRoutes {
             Ok(Queueing::Consumed) => {
                 skipped_queued_send(input.queued_message_id.as_deref().unwrap_or_default())
             }
+            Ok(Queueing::PersonaConflict) => queued_persona_conflict(),
             Ok(Queueing::Joined {
                 entry,
                 queue,
@@ -1466,8 +1470,7 @@ impl ChatRoutes {
     }
 
     /// Claims a direct send's place in the queue. An id that already ran is not run again. Otherwise
-    /// the id and every queued entry with the same text are consumed, as Node's send does, in one
-    /// state write.
+    /// the id and entries with matching content and persona are consumed in one state write.
     async fn claim_send(
         &self,
         session: &str,
@@ -1488,9 +1491,18 @@ impl ChatRoutes {
                 {
                     return Ok(Claim::Consumed);
                 }
+                // Admission currently allows only turns without a persona.
+                if queued_db.as_deref().is_some_and(|id| {
+                    stored.iter().any(|entry| {
+                        chat_queue::id_of(entry) == Some(id)
+                            && !chat_queue::matches_persona(entry, None)
+                    })
+                }) {
+                    return Ok(Claim::PersonaConflict);
+                }
                 let mut kept = Vec::new();
                 for entry in chat_queue::without_consumed(stored.clone(), &consumed) {
-                    if chat_queue::same_text(&entry, &content_db) {
+                    if chat_queue::matches_send(&entry, &content_db, None) {
                         if let Some(id) = chat_queue::id_of(&entry) {
                             chat_queue::remember(&mut consumed, id);
                         }
@@ -1776,6 +1788,13 @@ fn queued_request(session: &str, entry: &Value) -> Option<ChatBody> {
         value[*key] = option.clone();
     }
     parse_chat_request(value).ok()
+}
+
+fn queued_persona_conflict() -> Response {
+    response(
+        409,
+        json!({"error":"PERSONA_CONFLICT","details":"Queued message belongs to a different persona"}),
+    )
 }
 
 /// The answer to a queued send whose entry already ran: accepted, with no turn and no queue change.

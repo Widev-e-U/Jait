@@ -1119,29 +1119,30 @@ async fn a_direct_send_claims_its_queue_entry_and_a_stale_snapshot_cannot_resend
 #[tokio::test]
 async fn claiming_a_send_consumes_its_id_and_same_text_entries_once() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    let named = json!({"id":"q-agent","content":"same","personaAgentId":"agent"});
+    let preserved = vec![json!({"id":"q-b","content":"other"}), named];
+    let stored = [
+        vec![json!({"id":"q-a","content":"same"})],
+        preserved.clone(),
+    ]
+    .concat();
     fixture
         .auth
-        .with_database(|db| {
-            Ok(chat_queue::store(
-                db,
-                "session",
-                &[
-                    json!({"id":"q-a","content":"same"}),
-                    json!({"id":"q-b","content":"other"}),
-                ],
-                &[],
-            )?)
-        })
+        .with_database(move |db| Ok(chat_queue::store(db, "session", &stored, &[])?))
         .await
         .unwrap();
+    let wrong_persona = fixture
+        .routes
+        .claim_send("session", Some("q-agent"), "same")
+        .await
+        .unwrap();
+    assert!(matches!(wrong_persona, Claim::PersonaConflict));
     let first = fixture
         .routes
         .claim_send("session", Some("q-x"), "same")
         .await
         .unwrap();
-    assert!(
-        matches!(first, Claim::Claimed(Some(queue)) if queue == vec![json!({"id":"q-b","content":"other"})])
-    );
+    assert!(matches!(first, Claim::Claimed(Some(queue)) if queue == preserved));
     let again = fixture
         .routes
         .claim_send("session", Some("q-x"), "anything")
@@ -1153,8 +1154,51 @@ async fn claiming_a_send_consumes_its_id_and_same_text_entries_once() {
         .with_database(|db| Ok(chat_queue::read(db, "session")?))
         .await
         .unwrap();
-    assert_eq!(queue, vec![json!({"id":"q-b","content":"other"})]);
+    assert_eq!(queue, preserved);
     assert_eq!(consumed, ["q-a".to_owned(), "q-x".to_owned()]);
+    fixture.finish().await;
+}
+#[tokio::test]
+async fn a_busy_chat_keeps_same_text_entries_for_other_personas_separate() {
+    let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
+    let mut first = fixture
+        .post("/api/chat")
+        .json(&json!({"sessionId":"session","content":"running"}))
+        .send()
+        .await
+        .unwrap();
+    first.chunk().await.unwrap().unwrap();
+    let named = json!({"id":"q-agent","content":"same","personaAgentId":"agent"});
+    let stored = named.clone();
+    fixture
+        .auth
+        .with_database(move |db| Ok(chat_queue::store(db, "session", &[stored], &[])?))
+        .await
+        .unwrap();
+    let send = |id| {
+        fixture.post("/api/chat").json(&json!({
+            "sessionId":"session","content":"same","personaAgentId":null,"queuedMessageId":id
+        }))
+    };
+    let conflict = send("q-agent").send().await.unwrap();
+    assert_eq!(conflict.status(), 409);
+    assert_eq!(
+        conflict.json::<Value>().await.unwrap()["error"],
+        "PERSONA_CONFLICT"
+    );
+    let queued = send("q-plain").send().await.unwrap();
+    assert_eq!(queued.status(), 202);
+    let (queue, consumed) = fixture
+        .auth
+        .with_database(|db| Ok(chat_queue::read(db, "session")?))
+        .await
+        .unwrap();
+    assert_eq!(queue.len(), 2);
+    assert_eq!(queue[0], named);
+    assert_eq!(queue[1]["id"], "q-plain");
+    assert_eq!(queue[1].get("personaAgentId"), Some(&Value::Null));
+    assert!(consumed.is_empty());
+    drop(first);
     fixture.finish().await;
 }
 #[tokio::test]
