@@ -1333,6 +1333,11 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
             let count = summarized.clone();
             move |Json(request): Json<Value>| async move {
                 assert_eq!(request["model"], "meeting-fixture");
+                let system = &request["messages"][0];
+                assert_eq!(system["role"], "system");
+                assert!(system["content"].as_str().unwrap().contains(
+                    "Attribute statements to named speakers only when the transcript supports the attribution."
+                ));
                 let user: Value = serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
                 assert_eq!(user["transcriptExcerpt"], "Reviewed content");
                 count.fetch_add(1, SeqCst);
