@@ -1155,6 +1155,30 @@ both settings tools wired through the authenticated account and consent paths.
 [Tool implementation](../packages/gateway/src/tools/settings-tools.ts) ·
 [Reference MCP tests](../packages/gateway/src/routes/mcp-settings.test.ts).
 
+### Voice wake review
+
+The standalone application mounts the Rust wake review handler with authenticated
+account settings and the System One adapter. The reference route distinguishes
+malformed JSON, oversized bodies, and unsupported media types. These assertions
+passed in the ten-case reference run (`01a25b17-0e26-7f2c-b030-8588f655a81c`).
+The Rust parser update and its focused checks are pending. The existing binary
+fixture covers unauthenticated and inactive wake requests.
+[Application wiring](../packages/gateway-rust/src/runtime/application.rs#L1304) ·
+[TypeScript route tests](../packages/gateway/src/routes/voice-wake.test.ts) ·
+[Binary fixture](../packages/gateway-rust/tests/binary_voice_routes.rs).
+
+The Rust Unicode lookahead keeps some additional transcripts out of model
+review. An exhaustive comparison with the TypeScript case-insensitive Unicode
+property check found 1,509 additional rejected code points and zero additional
+accepted code points on Node 22.22.1 and Rust 1.98.0
+(`01a25b17-57c8-701c-8e93-1472d6a7ac92`). The reference test confirms that
+`Hey Jay` followed by `U+093F` reaches model review. The web client activates
+only after a successful affirmative response. The extra rejection therefore
+leaves the client idle without sending the transcript to the provider.
+[TypeScript classifier test](../packages/gateway/src/voice/wake-candidate.test.ts) ·
+[Rust classifier](../packages/gateway-rust/src/voice/wake_candidate.rs) ·
+[Web client](../apps/web/src/hooks/useWakeWord.ts#L128).
+
 ### Client routes without a matching TypeScript registration
 
 The four client-only rows in the mounted API inventory have composed Rust test

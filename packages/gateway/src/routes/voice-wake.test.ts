@@ -21,6 +21,21 @@ describe("wake candidate endpoint", () => {
       payload: { transcript: "Hey Jay, check the network" },
     });
     expect((await send()).statusCode).toBe(401);
+    const sendBody = (contentType: string, payload: string) => app.inject({
+      method: "POST",
+      url: "/api/voice/wake-candidate",
+      headers: { authorization: `Bearer ${token}`, "content-type": contentType },
+      payload,
+    });
+    const malformed = await sendBody("application/json", "{");
+    expect(malformed.statusCode).toBe(400);
+    expect(malformed.json()).toMatchObject({ code: "FST_ERR_CTP_INVALID_JSON_BODY" });
+    const oversized = await sendBody("application/json", JSON.stringify({ transcript: "a".repeat(4096) }));
+    expect(oversized.statusCode).toBe(413);
+    expect(oversized.json()).toMatchObject({ code: "FST_ERR_CTP_BODY_TOO_LARGE" });
+    const unsupported = await sendBody("application/octet-stream", "{}");
+    expect(unsupported.statusCode).toBe(415);
+    expect(unsupported.json()).toMatchObject({ code: "FST_ERR_CTP_INVALID_MEDIA_TYPE" });
     expect((await send(`Bearer ${token}`)).json()).toEqual({ activate: false });
     expect(review).not.toHaveBeenCalled();
     disabledTools = [];
