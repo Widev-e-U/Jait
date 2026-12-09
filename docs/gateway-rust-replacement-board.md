@@ -1527,6 +1527,21 @@ in `01a25cbb-8968-76ee-af33-25dcb3b74832`.
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger thread roots
+
+Matrix thread replies retain `threadRootId` in the selected-room snapshot and
+in authenticated search. A same-sender edit updates message content while the
+original controls its thread root. A missing parent does not hide a reply.
+Reactions, receipts, and unrelated relations do not become timeline messages.
+
+Formatting, the composed Messenger regression, all 12 reference differential
+tests, and strict all-target Clippy passed in
+`01a25ccc-7382-7214-8116-4ee13514aaa3` with matching input hashes.
+[TypeScript serialization](../packages/gateway/src/services/messenger-service.ts#L750) ·
+[Rust projection](../packages/gateway-rust/src/services/messenger_service.rs) ·
+[Differential fixture](../tests/contract/tests/gateway_rust_messenger_presence.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Messenger search and snapshot contracts
 
 The direct-session search in `56ad98b4` uses the TypeScript `{ roomId,

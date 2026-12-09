@@ -480,6 +480,13 @@ fn upsert_reader(readers: &mut Vec<(String, FurthestRead)>, user: &str, next: Fu
     }
 }
 
+pub(crate) fn matrix_thread_root_id(relation: &Value) -> Option<&str> {
+    if relation["rel_type"] != "m.thread" {
+        return None;
+    }
+    relation["event_id"].as_str().filter(|id| !id.is_empty())
+}
+
 /// Pure projection of a room's event log into UI messages.
 ///
 /// Faithful to `Connection.messages`: redactions (both in-place and by
@@ -774,10 +781,7 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
                 .unwrap_or(false);
             let thread_root_id = event
                 .relates_to()
-                .filter(|relation| relation["rel_type"] == "m.thread")
-                .and_then(|relation| relation.get("event_id"))
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
+                .and_then(matrix_thread_root_id)
                 .map(str::to_owned);
             let falling_back = path(&event.content, &["m.relates_to", "is_falling_back"])
                 .and_then(Value::as_bool)

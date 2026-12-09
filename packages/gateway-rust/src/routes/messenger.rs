@@ -13,7 +13,8 @@ use crate::{
     contracts::lenient_base64::decode_lenient_base64,
     execution::process_runner::ProcessCancellation,
     services::messenger_service::{
-        MessageAttachment, encode_uri_component, messenger_homeserver, route_validation,
+        MessageAttachment, encode_uri_component, matrix_thread_root_id, messenger_homeserver,
+        route_validation,
     },
     text::{js_trim, js_whitespace},
     ws::WsHub,
@@ -61,6 +62,8 @@ struct LoadedEvent {
     body: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     formatted_body: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thread_root_id: Option<String>,
     timestamp: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     event_type: Option<String>,
@@ -154,6 +157,9 @@ impl LoadedEvent {
         }
         if let Some(formatted_body) = content.formatted_body.as_deref().filter(|_| !encrypted) {
             message["formattedBody"] = json!(formatted_body);
+        }
+        if let Some(thread_root_id) = &self.thread_root_id {
+            message["threadRootId"] = json!(thread_root_id);
         }
         if let Some(attachment) = &self.attachment {
             message["attachment"] = attachment.clone();
@@ -1845,9 +1851,9 @@ fn parse_timeline_events<'a>(
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned();
-        let is_replacement = ev
-            .pointer("/content/m.relates_to/rel_type")
-            .is_some_and(|relation| relation == "m.replace");
+        let relation = &ev["content"]["m.relates_to"];
+        let is_replacement = relation["rel_type"] == "m.replace";
+        let thread_root_id = matrix_thread_root_id(relation).map(str::to_owned);
         let (body_text, replaces) = if is_replacement {
             let Some(target) = ev
                 .pointer("/content/m.relates_to/event_id")
@@ -1904,6 +1910,7 @@ fn parse_timeline_events<'a>(
             sender,
             body: body_text.to_owned(),
             formatted_body,
+            thread_root_id,
             timestamp: ts,
             event_type: ev.get("type").and_then(Value::as_str).map(str::to_owned),
             message_type,
@@ -3561,6 +3568,7 @@ async fn run_command(
                             sender: matrix_user,
                             body: text.to_owned(),
                             formatted_body: None,
+                            thread_root_id: None,
                             timestamp: chrono::Utc::now().timestamp_millis(),
                             event_type: Some("m.room.message".to_owned()),
                             message_type: Some(message_type),

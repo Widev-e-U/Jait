@@ -421,6 +421,18 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                         }));
                     }
                     timeline.push(json!({
+                        "event_id": "$thread-reply", "type": "m.room.message",
+                        "sender": "@bob:local", "origin_server_ts": 900,
+                        "content": {
+                            "msgtype": "m.text", "body": "Thread-only reply",
+                            "m.relates_to": {
+                                "rel_type": "m.thread", "event_id": "$unloaded-root",
+                                "is_falling_back": true,
+                                "m.in_reply_to": { "event_id": "$bob-text" }
+                            }
+                        },
+                    }));
+                    timeline.push(json!({
                         "event_id": "$bob-text", "type": "m.room.message", "sender": "@bob:local",
                         "origin_server_ts": 1000,
                         "content": { "msgtype": "m.text", "body": "Original text" },
@@ -1087,6 +1099,12 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     );
     assert_eq!(original["edited"], true);
     assert_eq!(original["timestamp"], 1000);
+    let threaded = messages
+        .iter()
+        .find(|message| message["id"] == "$thread-reply")
+        .unwrap();
+    assert_eq!(threaded["threadRootId"], "$unloaded-root");
+    assert!(threaded.get("replyTo").is_none());
     assert!(messages.iter().all(|message| !matches!(
         message["id"].as_str(),
         Some("$latest-edit" | "$older-edit" | "$foreign-edit")
@@ -1195,6 +1213,21 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let formatted_hits = formatted_search["results"].as_array().unwrap();
     assert_eq!(formatted_hits.len(), 1);
     assert_eq!(&formatted_hits[0]["message"], original);
+
+    let thread_search: Value = client
+        .get(format!("{search_url}?query=Thread-only%20reply"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let thread_hits = thread_search["results"].as_array().unwrap();
+    assert_eq!(thread_hits.len(), 1);
+    assert_eq!(&thread_hits[0]["message"], threaded);
 
     let bounded: Value = client
         .get(format!(
