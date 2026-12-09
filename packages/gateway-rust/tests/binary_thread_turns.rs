@@ -3796,6 +3796,77 @@ async fn web_shaped_response_style_leads_the_acp_prompt() {
     assert!(text.ends_with("hello agent"), "{text}");
 }
 
+#[tokio::test]
+async fn question_fork_sends_bounded_ask_context_to_acp() {
+    let gateway =
+        Gateway::start_with(&[("JAIT_ACP_PROVIDERS", fake_acp_providers("none").to_string())]);
+    let client = client();
+    let owner = register(&client, &gateway.base).await;
+    let parent = new_chat_session(&client, &gateway.base, &owner, &gateway.directory).await;
+    let long_answer = "é".repeat(1201);
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        for (index, (role, content)) in (0..22)
+            .map(|index| ("user", format!(" old   message\n{index:02} ")))
+            .chain([
+                ("assistant", long_answer),
+                ("system", "internal notice".into()),
+                ("user", " \t\n ".into()),
+            ])
+            .enumerate()
+        {
+            db.execute(
+                "INSERT INTO messages(id,session_id,role,content,created_at)
+                 VALUES (?1,?2,?3,?4,'2025-01-01T00:00:00.000Z')",
+                rusqlite::params![format!("message-{index:02}"), parent, role, content],
+            )
+            .unwrap();
+        }
+    }
+    let (status, branch) = post_json(
+        &client,
+        &gateway.base,
+        &owner,
+        &format!("/api/sessions/{parent}/fork"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 201, "{branch}");
+    let (status, events) = acp_turn(
+        &client,
+        &gateway.base,
+        &owner,
+        branch["id"].as_str().unwrap(),
+        "Explain\nthis",
+        "user-question-acp",
+        json!({"responseStyle": "simple"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    let requests = acp_requests(&gateway.directory);
+    let prompt = requests
+        .iter()
+        .find(|request| request["method"] == "session/prompt")
+        .unwrap();
+    let text = prompt["params"]["prompt"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with("<responseStyle>\n"));
+    assert!(text.contains("<system>\nYou are in ASK mode."));
+    assert!(text.contains("do NOT make any file modifications"));
+    let (context, request) = text
+        .split_once("Recent active chat context (last 20 messages before this turn):\n")
+        .unwrap()
+        .1
+        .split_once("\n\nUser request:\n")
+        .unwrap();
+    let expected: Vec<_> = (3..22)
+        .map(|index| format!("User: old message {index:02}"))
+        .chain([format!("Assistant: {}...", "é".repeat(1197))])
+        .collect();
+    assert_eq!(context, expected.join("\n"));
+    assert_eq!(request, "Explain\nthis");
+}
+
 /// A fake ACP agent. It appends every request it receives to `acp-requests.log` in its working
 /// directory, which is the session's project directory. `$2` is `none` for an agent that offers no
 /// reasoning effort option. Any other value advertises a model option and an effort option, and the

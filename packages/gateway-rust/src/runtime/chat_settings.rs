@@ -139,6 +139,7 @@ impl SettingsChatFactory {
         config: AcpProviderConfig,
         selection: &TurnSelection,
         disabled_tools: HashSet<String>,
+        question_branch: bool,
     ) -> Result<PreparedChat, PrepareError> {
         let cwd = session
             .project_path
@@ -183,6 +184,7 @@ impl SettingsChatFactory {
                 model: selection.model.clone(),
                 reasoning_effort: selection.reasoning_effort.clone(),
                 response_style: selection.response_style.clone(),
+                question_branch,
             }),
             tools: executor,
         })
@@ -197,6 +199,7 @@ impl SettingsChatFactory {
         provider: &str,
         selection: &TurnSelection,
         disabled_tools: HashSet<String>,
+        question_branch: bool,
     ) -> Result<PreparedChat, PrepareError> {
         let not_configured = || PrepareError::refused(400, "PROVIDER_NOT_CONFIGURED");
         let definition = self
@@ -218,6 +221,7 @@ impl SettingsChatFactory {
             definition.config.clone(),
             selection,
             disabled_tools,
+            question_branch,
         )
     }
 }
@@ -313,7 +317,14 @@ impl ChatFactory for SettingsChatFactory {
             };
             if let Some(provider) = selection.provider.as_deref() {
                 return self
-                    .registered_acp_turn(&user, &session, provider, &selection, disabled_tools)
+                    .registered_acp_turn(
+                        &user,
+                        &session,
+                        provider,
+                        &selection,
+                        disabled_tools,
+                        question_branch,
+                    )
                     .await
                     .map(with_acp_summary);
             }
@@ -323,7 +334,14 @@ impl ChatFactory for SettingsChatFactory {
                     .clone()
                     .ok_or("ACP chat is not enabled by the gateway operator")?;
                 return self
-                    .acp_turn(&user, &session, config, &selection, disabled_tools)
+                    .acp_turn(
+                        &user,
+                        &session,
+                        config,
+                        &selection,
+                        disabled_tools,
+                        question_branch,
+                    )
                     .map(with_acp_summary);
             }
             let allowed_tools = if question_branch {
