@@ -171,6 +171,16 @@ impl Model {
                     "terminal_run",
                     json!({"command": TERMINAL_SLEEP_COMMAND}),
                 ),
+                "run a command until it times out" => tool_call_for(
+                    "call_term_timeout",
+                    "terminal_run",
+                    json!({"command":"sleep 20", "timeoutMs":750}),
+                ),
+                "run a command that logs a timeout" => tool_call_for(
+                    "call_term_log_timeout",
+                    "terminal_run",
+                    json!({"command":"echo timed out; (exit 1)"}),
+                ),
                 content if content.contains("run the password prompt") => tool_call_for(
                     "call_term_secret",
                     "terminal_run",
@@ -2759,6 +2769,79 @@ async fn goal_changes_during_chat_turn_suppress_completion_notifications() {
     let notification = ws.until("notification", WAIT).await.unwrap();
     assert_eq!(notification["payload"]["body"], "Answered the follow-up");
     assert_eq!(model.summary_requests.lock().unwrap().len(), 1);
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn chat_tool_timeout_offers_continue_in_live_stream_and_replay() {
+    let (model_base, model_task) = serve_model(Model::default()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    configure_model(&client, base, &owner, &model_base).await;
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let mut ws = WsClient::connect(base, &owner).await;
+
+    for (prompt, expected_timeout) in [
+        ("run a command until it times out", true),
+        ("run a command that logs a timeout", false),
+    ] {
+        let ((status, events), ()) =
+            tokio::join!(chat_send(&client, base, &owner, &session, prompt), async {
+                let required = ws.until("consent.required", WAIT).await.unwrap();
+                assert_eq!(
+                    required["payload"]["toolName"], "terminal.run",
+                    "{required}"
+                );
+                let id = required["payload"]["id"].as_str().unwrap();
+                let (status, body) = post_json(
+                    &client,
+                    base,
+                    &owner,
+                    &format!("/api/consent/{id}/approve"),
+                    json!({}),
+                )
+                .await;
+                assert_eq!(status, 200, "{body}");
+            });
+        assert_eq!(status, 200, "{events:?}");
+        let tool = events
+            .iter()
+            .find(|event| event["type"] == "tool_result")
+            .unwrap();
+        assert_eq!(tool["ok"], false, "{tool}");
+        if expected_timeout {
+            assert!(
+                tool["message"].as_str().unwrap().contains("timed out"),
+                "{tool}"
+            );
+        } else {
+            assert!(
+                tool["data"]["output"]
+                    .as_str()
+                    .unwrap()
+                    .contains("timed out"),
+                "{tool}"
+            );
+        }
+        let terminal = events.last().unwrap();
+        assert_eq!(terminal["type"], "done", "{events:?}");
+        assert_eq!(terminal["has_timed_out_tools"], expected_timeout);
+        if expected_timeout {
+            let replay = client
+                .get(format!("{base}/api/sessions/{session}/stream"))
+                .header("Last-Event-ID", "0")
+                .bearer_auth(&owner)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(replay.status(), 200);
+            let replayed = read_chat_sse_turn(replay).await.pop().unwrap();
+            assert_eq!(replayed["replay"], true);
+            assert_eq!(replayed["has_timed_out_tools"], true);
+        }
+    }
     model_task.abort();
 }
 

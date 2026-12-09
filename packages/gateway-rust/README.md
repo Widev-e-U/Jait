@@ -110,6 +110,12 @@ chat in continuous mode and produces the assistant pause text only for bounded r
 model and tool execution. The composed test `chat_round_limit_offers_continue_without_a_completion_notification`
 checks live delivery, replay, and a follow-up through the same session.
 
+Local HTTP chat also sets `has_timed_out_tools` on successful terminal frames when a
+failed tool result reports a timeout, matching the TypeScript route's check of the
+result message. The composed test `chat_tool_timeout_offers_continue_in_live_stream_and_replay`
+checks a consented terminal deadline and confirms that timeout text printed by a failed
+command does not set the flag on the following turn.
+
 ## Chat waiting state — 2026-12-03
 
 The composed binary now keeps the reference's per-chat waiting list (`runtime/session_waits_host.rs`, which runs the

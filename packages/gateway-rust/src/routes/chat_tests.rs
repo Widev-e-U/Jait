@@ -1362,9 +1362,8 @@ async fn full_consumer_channel_detaches_without_cancelling_turn() {
         store,
         Arc::new(tokio::sync::Mutex::new(())),
         StreamFlags {
-            closed: Arc::new(AtomicBool::new(false)),
             delivery_failed: delivery_failed.clone(),
-            stream_failed: Arc::new(AtomicBool::new(false)),
+            ..StreamFlags::default()
         },
         None,
     );

@@ -1142,11 +1142,7 @@ async fn start_turn(
     // cannot discard completion/error after cancellation.
     let (terminal_sender, terminal_receiver) = oneshot::channel();
     let serial = Arc::new(tokio::sync::Mutex::new(()));
-    let flags = StreamFlags {
-        closed: Arc::new(AtomicBool::new(false)),
-        delivery_failed: Arc::new(AtomicBool::new(false)),
-        stream_failed: Arc::new(AtomicBool::new(false)),
-    };
+    let flags = StreamFlags::default();
     let sink = event_sink(
         sender.clone(),
         cancellation.clone(),
@@ -1182,19 +1178,20 @@ async fn start_turn(
             .await;
         let _serial = serial.lock().await;
         flags.closed.store(true, Ordering::Release);
+        let has_timed_out_tools = flags.has_timed_out_tools.load(Ordering::Acquire);
         let event = if flags.stream_failed.load(Ordering::Acquire) {
             json!({"type":"error","message":"Chat stream could not be persisted"})
         } else {
             match &result {
                 Ok(outcome) => {
-                    json!({"type":"done","session_id":session_id,"prompt_count":null,"remaining_prompts":null,"rounds":outcome.rounds})
+                    json!({"type":"done","session_id":session_id,"prompt_count":null,"remaining_prompts":null,"rounds":outcome.rounds,"has_timed_out_tools":has_timed_out_tools})
                 }
                 Err(SessionTurnError::Turn(TurnError::Cancelled)) => {
                     json!({"type":"done","session_id":session_id,"cancelled":true,"prompt_count":null,"remaining_prompts":null})
                 }
                 Err(SessionTurnError::Turn(TurnError::RoundLimit)) => {
                     // The client uses this terminal frame to offer Continue.
-                    json!({"type":"done","session_id":session_id,"hit_max_rounds":true,"prompt_count":null,"remaining_prompts":null})
+                    json!({"type":"done","session_id":session_id,"hit_max_rounds":true,"prompt_count":null,"remaining_prompts":null,"has_timed_out_tools":has_timed_out_tools})
                 }
                 Err(error) => json!({"type":"error","message":public_error(error)}),
             }
@@ -2770,11 +2767,7 @@ async fn admit_thread_turn(
     let (sender, mut receiver) = mpsc::channel(state.limits.channel_capacity);
     tokio::spawn(async move { while receiver.recv().await.is_some() {} });
     let serial = Arc::new(tokio::sync::Mutex::new(()));
-    let flags = StreamFlags {
-        closed: Arc::new(AtomicBool::new(false)),
-        delivery_failed: Arc::new(AtomicBool::new(false)),
-        stream_failed: Arc::new(AtomicBool::new(false)),
-    };
+    let flags = StreamFlags::default();
     let sink = event_sink(
         sender.clone(),
         cancellation.clone(),
@@ -2927,6 +2920,7 @@ struct StreamFlags {
     closed: Arc<AtomicBool>,
     delivery_failed: Arc<AtomicBool>,
     stream_failed: Arc<AtomicBool>,
+    has_timed_out_tools: Arc<AtomicBool>,
 }
 
 fn event_sink(
@@ -2997,10 +2991,19 @@ fn event_sink(
                         _ => None,
                     }
                 });
+                // Match the reference's local tool-result check, ignoring tool output and prose.
+                let timed_out = event["type"] == "tool_result"
+                    && event["ok"] == false
+                    && event["message"]
+                        .as_str()
+                        .is_some_and(|message| message.contains("timed out"));
                 if store.append_stream_event(event).await.is_err() {
                     flags.stream_failed.store(true, Ordering::Release);
                     cancellation.cancel();
                     return Err("Chat stream could not be persisted".into());
+                }
+                if timed_out {
+                    flags.has_timed_out_tools.store(true, Ordering::Release);
                 }
                 if let (Some((ws_sink, owner, session)), Some((kind, payload))) =
                     (&ws_session_events, ws_mirror)
