@@ -2410,7 +2410,7 @@ async fn busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binar
     let first = client
         .post(format!("{base}/api/chat"))
         .bearer_auth(&owner)
-        .json(&json!({"sessionId": session, "content": "start the note"}))
+        .json(&json!({"sessionId": session, "content": "start the note", "clientMessageId":"user-admission-note"}))
         .send()
         .await
         .unwrap();
@@ -2443,9 +2443,32 @@ async fn busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binar
             .is_none()
     );
 
+    let (status, body) = post_json(
+        &client,
+        &base,
+        &owner,
+        "/api/chat",
+        json!({"sessionId":session,"content":"duplicate note","clientMessageId":"user-admission-note","runtimeMode":"supervised"}),
+    )
+    .await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"], "MESSAGE_ID_ALREADY_EXISTS");
+    let state = session_state(&client, &base, &owner, &session).await;
+    assert!(state.get("chat.providerRuntimeMode").is_none(), "{state}");
+
     // A send during the turn is queued: 202 with a queued event, then done.
-    let (status, events) = chat_send(&client, &base, &owner, &session, "follow up please").await;
+    let queued = client
+        .post(format!("{base}/api/chat"))
+        .bearer_auth(&owner)
+        .json(&json!({"sessionId":session,"content":"follow up please","runtimeMode":"supervised"}))
+        .send()
+        .await
+        .unwrap();
+    let status = queued.status();
+    let events = stream_events(&queued.text().await.unwrap());
     assert_eq!(status, 202, "{events:?}");
+    let state = session_state(&client, &base, &owner, &session).await;
+    assert!(state.get("chat.providerRuntimeMode").is_none(), "{state}");
     assert_eq!(events[0]["type"], "queued", "{events:?}");
     assert_eq!(
         events[0]["message"]["content"], "follow up please",
@@ -4204,7 +4227,7 @@ async fn refused_web_choices_start_no_turn_through_the_binary() {
     let session = new_chat_session(&client, &base, &owner, &gateway.directory).await;
     for (extra, status, error) in [
         (
-            json!({"provider": "not-registered"}),
+            json!({"provider": "not-registered", "runtimeMode":"supervised"}),
             400,
             "PROVIDER_NOT_CONFIGURED",
         ),
@@ -4234,6 +4257,8 @@ async fn refused_web_choices_start_no_turn_through_the_binary() {
         let body: Value = response.json().await.unwrap();
         assert_eq!(body["error"], error, "{extra}");
     }
+    let state = session_state(&client, &base, &owner, &session).await;
+    assert!(state.get("chat.providerRuntimeMode").is_none(), "{state}");
     assert!(model.requests.lock().unwrap().is_empty());
     let messages = session_messages(&client, &base, &owner, &session).await;
     assert!(!messages.contains("should not run"), "{messages}");

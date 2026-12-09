@@ -5,7 +5,11 @@ use super::chat_events::{EventBus, provider_tool_frame};
 use super::chat_turn::{TurnEvent, TurnPersistence};
 use crate::execution::process_runner::ProcessCancellation;
 use crate::providers::todo_result::extract_todo_result_items;
-use crate::routes::{auth::AuthState, repositories::RepositoryEventSink};
+use crate::routes::{
+    auth::AuthState,
+    chat::{PersonaSelection, save_supervised_mode},
+    repositories::RepositoryEventSink,
+};
 use crate::services::{
     json_state::SessionStateService, thread_activity::append_committed_activity,
     thread_provider_events::tool_activity,
@@ -231,6 +235,7 @@ pub struct SqliteTurnStore {
     database_owner: Option<Arc<std::fs::File>>,
     client_message_id: Option<String>,
     display_segments: Option<String>,
+    supervised_persona: Option<PersonaSelection>,
     thread_activity: Option<ThreadActivity>,
     project_activity: Option<crate::services::projects::ProjectActivitySink>,
 }
@@ -248,6 +253,7 @@ impl SqliteTurnStore {
             database_owner: None,
             client_message_id: None,
             display_segments: None,
+            supervised_persona: None,
             thread_activity: None,
             project_activity: None,
         })
@@ -262,6 +268,12 @@ impl SqliteTurnStore {
     /// The display segments JSON the user message shows. Callers validate the shape.
     pub(crate) fn with_display_segments(mut self, segments: Option<String>) -> Self {
         self.display_segments = segments;
+        self
+    }
+
+    /// Save a requested supervised mode alongside the admitted user's message.
+    pub(crate) fn with_supervised_mode(mut self, persona: PersonaSelection) -> Self {
+        self.supervised_persona = Some(persona);
         self
     }
 
@@ -575,6 +587,7 @@ impl SqliteTurnStore {
         } else {
             None
         };
+        let supervised_persona = self.supervised_persona.clone().filter(|_| start.is_some());
         self.with_database(move |db| {
             let tx = db.unchecked_transaction()?;
             require_owner(&tx, &owner, &session)?;
@@ -618,6 +631,9 @@ impl SqliteTurnStore {
             if let Some(segments) = &segments {
                 tx.execute_batch(super::chat_projection::USER_SEGMENTS_SCHEMA)?;
                 tx.execute("INSERT INTO rust_chat_user_segments(session_id,log_id,segments) VALUES(?,?,?)", params![session,next,segments])?;
+            }
+            if let Some(persona) = &supervised_persona {
+                save_supervised_mode(&tx, &owner, &session, persona)?;
             }
             tx.execute("UPDATE sessions SET last_active_at=? WHERE id=? AND user_id=?", params![now.to_rfc3339_opts(chrono::SecondsFormat::Millis,true),session,owner])?;
             super::chat_projection::project_log(&tx,&session)?;

@@ -732,7 +732,7 @@ async fn owned_chat_session(
     state: &ChatRoutes,
     owner: &str,
     session: &str,
-    chat_options: Option<(bool, PersonaSelection)>,
+    persona: Option<PersonaSelection>,
 ) -> Result<SessionRecord, Box<Response>> {
     let owner = owner.to_owned();
     let session = session.to_owned();
@@ -745,23 +745,10 @@ async fn owned_chat_session(
             let Some(record) = record else {
                 return Ok(None);
             };
-            if let Some((save_supervised, persona)) = chat_options {
-                if let Some((status, body)) =
-                    persona_admission_error(db, &owner, &session, &persona)?
-                {
-                    return Ok(Some(Err((status, body))));
-                }
-                if save_supervised
-                    && local_execution_allowed(db, &owner, record.project_id.as_deref())?
-                {
-                    SessionStateService::new(db).set(
-                        &session,
-                        &serde_json::Map::from_iter([(
-                            "chat.providerRuntimeMode".to_owned(),
-                            Value::String("supervised".to_owned()),
-                        )]),
-                    )?;
-                }
+            if let Some(persona) = persona
+                && let Some(error) = persona_admission_error(db, &owner, &session, &persona)?
+            {
+                return Ok(Some(Err(error)));
             }
             Ok(Some(Ok(record)))
         })
@@ -777,7 +764,7 @@ async fn owned_chat_session(
     }
 }
 #[derive(Clone, Default)]
-enum PersonaSelection {
+pub(crate) enum PersonaSelection {
     #[default]
     Inherit,
     Clear,
@@ -838,6 +825,32 @@ fn persona_admission_error(
             )
         }))
     })
+}
+
+pub(crate) fn save_supervised_mode(
+    db: &rusqlite::Connection,
+    owner: &str,
+    session: &str,
+    persona: &PersonaSelection,
+) -> rusqlite::Result<()> {
+    let Some(record) = SessionService::new(db)
+        .get(session, Some(owner))?
+        .filter(|record| record.status.as_deref() == Some("active"))
+    else {
+        return Ok(());
+    };
+    if local_execution_allowed(db, owner, record.project_id.as_deref())?
+        && persona_admission_error(db, owner, session, persona)?.is_none()
+    {
+        SessionStateService::new(db).set(
+            session,
+            &serde_json::Map::from_iter([(
+                "chat.providerRuntimeMode".to_owned(),
+                json!("supervised"),
+            )]),
+        )?;
+    }
+    Ok(())
 }
 
 // Recheck session ownership, project authority and chat persona before preparing a turn.
@@ -1088,12 +1101,11 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
     {
         return response(400, json!({"error":"INVALID_CHAT_REQUEST"}));
     }
-    let save_supervised = input.explicit_supervised && input.queued_message_id.is_none();
     if let Err(error) = owned_chat_session(
         &state,
         &user.id,
         &input.session_id,
-        Some((save_supervised, input.persona.clone())),
+        Some(input.persona.clone()),
     )
     .await
     {
@@ -1208,6 +1220,9 @@ async fn start_turn(
             _=>return response(503,json!({"error":"CHAT_CONFIGURATION_UNAVAILABLE"})),
         },
     };
+    let save_supervised = admission == Admission::Direct
+        && input.explicit_supervised
+        && input.queued_message_id.is_none();
     let display_segments = input.display_segments.clone();
     let store = match SqliteTurnStore::new(
         state.auth.clone(),
@@ -1215,13 +1230,18 @@ async fn start_turn(
         input.session_id.clone(),
     )
     .map(|store| {
-        store
+        let store = store
             .with_events(state.events.clone())
             .with_database_owner(state.active.database_owner.clone())
             .with_client_message_id(client_id)
             .with_display_segments(display_segments)
             .with_project_activity(state.project_activity.clone())
-            .with_turn()
+            .with_turn();
+        if save_supervised {
+            store.with_supervised_mode(input.persona.clone())
+        } else {
+            store
+        }
     }) {
         Ok(store) => store,
         Err(_) => return auth::internal_error(),
