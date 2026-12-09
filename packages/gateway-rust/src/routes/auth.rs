@@ -11,7 +11,7 @@ use crate::{
 use axum::{
     Json, Router,
     body::to_bytes,
-    extract::{Request, State},
+    extract::{Path, Request, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
@@ -75,7 +75,7 @@ pub struct AuthState {
     passwords: BlockingLane,
     secret: Arc<String>,
     pub cors_origin: String,
-    pub(crate) secure_cookie: bool,
+    pub(crate) auth_origin: Option<String>,
     pub env_set: BTreeMap<String, bool>,
     pub tools: Option<Vec<ToolSettingsInfo>>,
 }
@@ -111,7 +111,7 @@ impl AuthState {
             passwords: BlockingLane::new(NonZeroU16::new(2).expect("fixed CPU capacity")),
             secret: Arc::new(secret),
             cors_origin: String::new(),
-            secure_cookie: false,
+            auth_origin: None,
             env_set: BTreeMap::new(),
             tools: None,
         }
@@ -156,7 +156,7 @@ impl AuthState {
         self.db.shutdown().await
     }
     pub fn router(self) -> Router {
-        Router::new()
+        let router = Router::new()
             .route("/api/auth/register", post(handle))
             .route("/api/auth/login", post(handle))
             .route("/api/auth/logout", post(handle))
@@ -169,8 +169,13 @@ impl AuthState {
             .route("/api/auth/settings/archive", delete(handle))
             .route("/api/auth/settings/env-status", get(handle))
             .route("/api/auth/settings/tools", get(handle).patch(handle))
-            .route("/api/auth/session/bind", post(handle))
-            .with_state(self)
+            .route("/api/auth/session/bind", post(handle));
+        let router = if self.auth_origin.is_some() {
+            router.route("/api/auth/passkeys/{id}", delete(remove_passkey))
+        } else {
+            router
+        };
+        router.with_state(self)
     }
 }
 pub(crate) fn response(status: u16, body: Value) -> Response {
@@ -211,7 +216,10 @@ pub(crate) fn internal_error() -> Response {
     )
 }
 fn methods_response(body: Value) -> Response {
-    let mut result = response(200, body);
+    no_store(response(200, body))
+}
+
+fn no_store(mut result: Response) -> Response {
     result.headers_mut().insert(
         header::CACHE_CONTROL,
         "no-store".parse().expect("fixed header"),
@@ -238,6 +246,77 @@ async fn account_methods(State(state): State<AuthState>, headers: HeaderMap) -> 
         Ok(passkeys) => methods_response(json!({"passkeys":passkeys,"oidcLinked":false})),
         Err(error) => database_failure(&error),
     }
+}
+
+async fn remove_passkey(
+    State(state): State<AuthState>,
+    Path(credential_id): Path<String>,
+    request: Request,
+) -> Response {
+    no_store(remove_passkey_response(&state, credential_id, request).await)
+}
+
+async fn remove_passkey_response(
+    state: &AuthState,
+    credential_id: String,
+    request: Request,
+) -> Response {
+    let (parts, body) = request.into_parts();
+    let request_origin = parts
+        .headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok());
+    if request_origin.is_none() || request_origin != state.auth_origin.as_deref() {
+        return response(403, json!({"detail":"Invalid sign-in origin"}));
+    }
+    let body = match parse_body_with_limit(body, &parts.headers, 64 * 1024).await {
+        Ok(body) => body,
+        Err(error) => return *error,
+    };
+    let user = match require_user(state, &parts.headers).await {
+        Ok(user) => user,
+        Err(error) => return *error,
+    };
+    let verified_hash = match reauthenticate(state, &user, &body).await {
+        Ok(hash) => hash,
+        Err(error) => return *error,
+    };
+    match state
+        .with_database(move |db| {
+            Ok(UserService::new(db).remove_passkey(&user.id, &credential_id, &verified_hash)?)
+        })
+        .await
+    {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => response(404, json!({"detail":"Passkey not found"})),
+        Err(error) => database_failure(&error),
+    }
+}
+
+async fn reauthenticate(
+    state: &AuthState,
+    user: &AuthUser,
+    body: &Value,
+) -> Result<String, Box<Response>> {
+    let incorrect_password = || Box::new(response(403, json!({"detail":"Incorrect password"})));
+    let password = body["password"]
+        .as_str()
+        .ok_or_else(incorrect_password)?
+        .to_owned();
+    let owner = user.clone();
+    let hash = state
+        .with_database(move |db| {
+            Ok(UserService::new(db).passkey_password_hash(&owner.id, &owner.username)?)
+        })
+        .await
+        .map_err(|error| Box::new(database_failure(&error)))?
+        .ok_or_else(incorrect_password)?;
+    state
+        .passwords
+        .run(move || crate::services::users::verify_password_hash(&password, &hash).then_some(hash))
+        .await
+        .map_err(|_| Box::new(unavailable()))?
+        .ok_or_else(incorrect_password)
 }
 
 fn cookie_value(headers: &HeaderMap) -> Option<String> {
@@ -274,7 +353,15 @@ fn auth_user(headers: &HeaderMap, secret: &str) -> Option<AuthUser> {
 }
 fn token_response(user: AuthUser, state: &AuthState) -> Result<Response, Error> {
     let token = http_auth::sign_auth_token(&user, &state.secret)?;
-    let secure = if state.secure_cookie { "; Secure" } else { "" };
+    let secure = if state
+        .auth_origin
+        .as_deref()
+        .is_some_and(|origin| origin.starts_with("https://"))
+    {
+        "; Secure"
+    } else {
+        ""
+    };
     let cookie =
         format!("jait_token={token}; Max-Age=604800; Path=/; HttpOnly; SameSite=Lax{secure}");
     let mut result = response(200, json!({"access_token":token,"user":user}));

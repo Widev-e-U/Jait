@@ -7,13 +7,13 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 497,
-  "native-tested": 486,
-  "missing": 9,
+  "native-tested": 487,
+  "missing": 8,
   "mounted-incomplete": 2,
-  "nativeRouteReferencePct": 97.8,
-  "nativeTested": 678,
+  "nativeRouteReferencePct": 98,
+  "nativeTested": 679,
   "nativeTestedDenominator": 690,
-  "nativeTestedPct": 98.26,
+  "nativeTestedPct": 98.41,
   "wsTotal": 157,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -28,9 +28,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 36,
   "backgroundServicesMissing": 0,
   "httpRustStatus": {
-    "native-tested": 486,
+    "native-tested": 487,
     "native-untested": 0,
-    "missing": 11
+    "missing": 10
   },
   "wsRustStatus": {
     "native-tested": 156,
@@ -56,7 +56,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | DELETE | `/api/agents/:agentId/github-app` | native-tested | native-tested | `tests/binary_agent_github_apps.rs::agent_github_app_routes_and_intake_work_through_the_binary`, `tests/binary_github_app_routes.rs::github_app_connections_and_intake_are_persisted_and_owner_scoped` | routes/agent-github-apps.ts |
 | DELETE | `/api/assistants/profiles/:id` | native-tested | native-tested | `tests/binary_assistant_profiles.rs::assistant_profiles_are_persistent_and_owner_scoped`, `tests/binary_sessions_projects.rs::sessions_and_projects_are_owned_through_the_binary` | routes/assistant-profiles.ts |
 | DELETE | `/api/auth/oidc/link` | missing | missing |  | routes/auth-methods.ts |
-| DELETE | `/api/auth/passkeys/:id` | missing | missing |  | routes/auth-methods.ts |
+| DELETE | `/api/auth/passkeys/:id` | native-tested | native-tested | `tests/binary_auth.rs::sign_in_method_reads_advertise_available_methods_and_scope_passkeys` | routes/auth-methods.ts |
 | DELETE | `/api/auth/settings/archive` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | DELETE | `/api/calendar/accounts/:id` | native-tested | native-tested | `tests/binary_calendar_routes.rs::calendar_routes_through_the_binary` | routes/calendar.ts |
 | DELETE | `/api/consent/pending/:sessionId/approve-all` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/consent.ts |

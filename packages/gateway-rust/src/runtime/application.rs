@@ -978,10 +978,9 @@ impl Application {
         #[cfg(not(unix))]
         let () = managed_preview;
         auth.cors_origin = config.cors_origin;
-        auth.secure_cookie = config
+        auth.auth_origin = config
             .auth_origin
-            .as_deref()
-            .is_some_and(|origin| origin.starts_with("https://"));
+            .map(|origin| origin.trim_end_matches('/').to_owned());
         // The settings page lists the tools this gateway can really run, the same set `/api/tools` offers.
         auth.tools = Some(
             super::chat_tools::project_tool_definitions()

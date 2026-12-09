@@ -31,7 +31,7 @@ async function openFixture(provider: { issuer: string; label?: string } = { issu
     expect(response.cookies[0]).toMatchObject({ name: "jait_token", httpOnly: true, secure: true });
     return response.cookies[0]!.value;
   };
-  return { app, owner, teammate, login, close: async () => { await app.close(); sqlite.close(); } };
+  return { app, users, owner, teammate, login, close: async () => { await app.close(); sqlite.close(); } };
 }
 
 it.each([
@@ -71,6 +71,41 @@ describe("gateway sign-in methods", () => {
       authenticatorSelection: { residentKey: "required", userVerification: "required" },
     });
     expect(result.cookies[0]).toMatchObject({ httpOnly: true, secure: true, sameSite: "Lax" });
+  });
+
+  it("requires the configured origin and current password to remove an owned passkey", async () => {
+    const { app, users, owner, teammate, login } = fixture;
+    for (const [id, userId] of [["owner-key", owner.id], ["other-key", teammate.id]] as const) {
+      expect(users.addPasskey({
+        id, userId, publicKey: "fixture-key", counter: 7, label: "Security key",
+        createdAt: "2026-01-02T03:04:05.000Z",
+      })).toBe(true);
+    }
+    const session = await login(owner.username);
+    const remove = (id: string, headers: Record<string, string>, suppliedPassword = password) =>
+      app.inject({ method: "DELETE", url: `/api/auth/passkeys/${id}`, headers, payload: { password: suppliedPassword } });
+    const sessionHeaders = { origin, cookie: `jait_token=${session}` };
+    const unauthenticated = await remove("owner-key", { origin });
+    expect(unauthenticated.statusCode).toBe(401);
+    expect(unauthenticated.json()).toEqual({ detail: "login_required" });
+    for (const headers of [{ cookie: sessionHeaders.cookie }, { ...sessionHeaders, origin: issuer }]) {
+      const denied = await remove("owner-key", headers);
+      expect(denied.statusCode).toBe(403);
+      expect(denied.headers["cache-control"]).toBe("no-store");
+      expect(denied.json()).toEqual({ detail: "Invalid sign-in origin" });
+    }
+    const wrongPassword = await remove("owner-key", sessionHeaders, "wrong password");
+    expect(wrongPassword.statusCode).toBe(403);
+    expect(wrongPassword.json()).toEqual({ detail: "Incorrect password" });
+    for (const [id, status] of [["other-key", 404], ["owner-key", 204], ["owner-key", 404]] as const) {
+      const result = await remove(id, sessionHeaders);
+      expect(result.statusCode).toBe(status);
+      expect(result.headers["cache-control"]).toBe("no-store");
+      if (status === 204) expect(result.body).toBe("");
+      else expect(result.json()).toEqual({ detail: "Passkey not found" });
+    }
+    expect(users.listPasskeys(owner.id)).toEqual([]);
+    expect(users.listPasskeys(teammate.id).map(({ id }) => id)).toEqual(["other-key"]);
   });
 
   it("consumes an enrollment challenge when verification fails", async () => {

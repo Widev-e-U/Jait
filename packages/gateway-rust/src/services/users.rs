@@ -233,6 +233,34 @@ impl<'a> UserService<'a> {
             })?
             .collect()
     }
+    pub(crate) fn passkey_password_hash(
+        &self,
+        user_id: &str,
+        username: &str,
+    ) -> rusqlite::Result<Option<String>> {
+        self.db
+            .query_row(
+                "SELECT password_hash FROM users WHERE id = ? AND username = ?",
+                params![user_id, normalize_username(username)],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+    pub(crate) fn remove_passkey(
+        &self,
+        user_id: &str,
+        credential_id: &str,
+        verified_hash: &str,
+    ) -> rusqlite::Result<bool> {
+        self.db
+            .execute(
+                "DELETE FROM auth_passkeys WHERE id = ? AND user_id = ? AND EXISTS (
+                SELECT 1 FROM users WHERE id = auth_passkeys.user_id AND password_hash = ?
+            )",
+                params![credential_id, user_id, verified_hash],
+            )
+            .map(|removed| removed != 0)
+    }
     pub fn find_by_username(&self, name: &str) -> rusqlite::Result<Option<UserRecord>> {
         self.db
             .query_row(

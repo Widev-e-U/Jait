@@ -87,6 +87,16 @@ WebSocket scanner tests passed (`01a25a5c-06c8-72aa-820c-d6cfe5e9e8b9`).
 [Web settings consumer](../apps/web/src/components/settings/SignInMethods.tsx) ·
 [Rust auth router](../packages/gateway-rust/src/routes/auth.rs).
 
+Rust also mounts passkey removal when the browser origin is configured. It
+requires that exact origin and the current password, then deletes only the
+signed-in user's credential if the verified password hash is still current.
+All four composed Rust auth tests passed against the matching diff on `7022ff1d`
+(`01a25a76-09c3-74ad-95c6-f1883377f928`). All 11 TypeScript sign-in tests
+passed, including the matching removal contract
+(`01a25a76-f0e4-79fa-acb0-574dcf51308a`). The inventory maps the DELETE route
+to the composed test. Eight sign-in routes are absent and both GET routes remain
+incomplete until enrollment, login, and OIDC behavior are available.
+
 The sign-in SQL schema is already in the embedded Rust plan as migration 91.
 Regenerating against the live reference changed only the source digest. The
 freshness check passed for all 91 definitions

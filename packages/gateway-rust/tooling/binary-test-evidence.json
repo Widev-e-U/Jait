@@ -2,6 +2,16 @@
   "version": 1,
   "http": [
     {
+      "method": "DELETE",
+      "path": "/api/auth/passkeys/:id",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "sign_in_method_reads_advertise_available_methods_and_scope_passkeys"
+        }
+      ]
+    },
+    {
       "method": "GET",
       "path": "/api/chat/usage",
       "tests": [

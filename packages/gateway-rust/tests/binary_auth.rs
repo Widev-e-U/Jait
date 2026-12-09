@@ -85,6 +85,12 @@ async fn binary_authentication_and_invitation_enforce_ownership() {
     let response = client.get(url("/api/auth/me")).send().await.unwrap();
     assert_eq!(response.status(), 401);
     let response = client
+        .delete(url("/api/auth/passkeys/owner-key"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 404);
+    let response = client
         .post(url("/api/auth/register"))
         .json(&json!({"username":"owner", "password":"owner-pass-123"}))
         .send()
@@ -455,7 +461,8 @@ fn sign_in_origin_requires_https_or_localhost_and_no_url_components() {
 
 #[tokio::test]
 async fn sign_in_method_reads_advertise_available_methods_and_scope_passkeys() {
-    let gateway = Gateway::start_with_env(&[("JAIT_AUTH_ORIGIN", "https://jait.example.test")]);
+    let origin = "https://jait.example.test";
+    let gateway = Gateway::start_with_env(&[("JAIT_AUTH_ORIGIN", "https://jait.example.test/")]);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(45))
         .build()
@@ -523,4 +530,77 @@ async fn sign_in_method_reads_advertise_available_methods_and_scope_passkeys() {
             "oidcLinked":false
         })
     );
+
+    let remove = |id: &str| client.delete(url(&format!("/api/auth/passkeys/{id}")));
+    let password = json!({"password":"owner-pass-123"});
+    let denied = remove("owner-key")
+        .header(reqwest::header::ORIGIN, origin)
+        .header(reqwest::header::HOST, "jait.example.test")
+        .json(&password)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), 401);
+    assert_eq!(denied.headers()[reqwest::header::CACHE_CONTROL], "no-store");
+    assert_eq!(
+        denied.json::<Value>().await.unwrap(),
+        json!({"detail":"login_required"})
+    );
+
+    for supplied_origin in [None, Some("https://other.example.test")] {
+        let mut request = remove("owner-key").bearer_auth(token).json(&password);
+        if let Some(supplied_origin) = supplied_origin {
+            request = request.header(reqwest::header::ORIGIN, supplied_origin);
+        }
+        let denied = request.send().await.unwrap();
+        assert_eq!(denied.status(), 403);
+        assert_eq!(denied.headers()[reqwest::header::CACHE_CONTROL], "no-store");
+        assert_eq!(
+            denied.json::<Value>().await.unwrap(),
+            json!({"detail":"Invalid sign-in origin"})
+        );
+    }
+
+    let authenticated_removal = |id: &str| {
+        remove(id)
+            .header(reqwest::header::ORIGIN, origin)
+            .header(reqwest::header::HOST, "jait.example.test")
+            .header(reqwest::header::COOKIE, format!("jait_token={token}"))
+    };
+    let denied = authenticated_removal("owner-key")
+        .json(&json!({"password":"wrong-password"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), 403);
+    assert_eq!(
+        denied.json::<Value>().await.unwrap(),
+        json!({"detail":"Incorrect password"})
+    );
+
+    for (id, status) in [("other-key", 404), ("owner-key", 204), ("owner-key", 404)] {
+        let response = authenticated_removal(id)
+            .json(&password)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        assert_eq!(
+            response.headers()[reqwest::header::CACHE_CONTROL],
+            "no-store"
+        );
+        if status == 204 {
+            assert!(response.bytes().await.unwrap().is_empty());
+        } else {
+            assert_eq!(
+                response.json::<Value>().await.unwrap(),
+                json!({"detail":"Passkey not found"})
+            );
+        }
+    }
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let remaining: String = db
+        .query_row("SELECT id FROM auth_passkeys", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(remaining, "other-key");
 }

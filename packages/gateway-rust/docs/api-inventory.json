@@ -1,13 +1,13 @@
 {
   "summary": {
     "httpTotal": 497,
-    "native-tested": 486,
-    "missing": 9,
+    "native-tested": 487,
+    "missing": 8,
     "mounted-incomplete": 2,
-    "nativeRouteReferencePct": 97.8,
-    "nativeTested": 678,
+    "nativeRouteReferencePct": 98,
+    "nativeTested": 679,
     "nativeTestedDenominator": 690,
-    "nativeTestedPct": 98.26,
+    "nativeTestedPct": 98.41,
     "wsTotal": 157,
     "wsUpgrades": 6,
     "wsInbound": 46,
@@ -22,9 +22,9 @@
     "backgroundServices": 36,
     "backgroundServicesMissing": 0,
     "httpRustStatus": {
-      "native-tested": 486,
+      "native-tested": 487,
       "native-untested": 0,
-      "missing": 11
+      "missing": 10
     },
     "wsRustStatus": {
       "native-tested": 156,
@@ -165,10 +165,16 @@
       "nodeFiles": [
         "routes/auth-methods.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/auth.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "sign_in_method_reads_advertise_available_methods_and_scope_passkeys"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "DELETE",
