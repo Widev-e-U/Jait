@@ -1416,6 +1416,19 @@ hashed Rust inputs (`01a25c4e-58fa-7e61-af81-22286909805b`).
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger invitation lifecycle
+
+The standalone Matrix route reads stripped invite state and reports `invite`
+membership to the connected owner's client. An accepted invite becomes `join`
+when confirmed by Matrix sync. Decline uses the Matrix leave operation. The
+composed regression checks the pending invitation snapshot, the transition
+through sync, decline, and rejection of attachment uploads while invited.
+Formatting, strict all-target Clippy and the composed regression passed with
+matching source hashes in `01a25c6d-ec24-7eeb-8ca1-672b8e742548`.
+[TypeScript sync handling](../packages/gateway/src/services/messenger-service.ts#L1021) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Messenger attachment sending in plaintext rooms
 
 The standalone Matrix route uploads the attachment using the connected owner's

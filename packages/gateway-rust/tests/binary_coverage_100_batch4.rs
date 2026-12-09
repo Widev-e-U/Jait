@@ -420,6 +420,18 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                         "content": { "msgtype": "m.text", "body": "Original text" },
                     }));
                     if phase == 0 {
+                        response["rooms"]["invite"]["!invited:local"] = json!({
+                            "invite_state": { "events": [
+                                { "type": "m.room.name", "state_key": "", "content": { "name": "Pending invitation" } },
+                                { "type": "m.room.member", "state_key": "@alice:local", "sender": "@bob:local",
+                                    "content": { "membership": "invite" } }
+                            ] }
+                        });
+                        response["rooms"]["invite"]["!declined:local"] = json!({
+                            "invite_state": { "events": [
+                                { "type": "m.room.name", "state_key": "", "content": { "name": "Decline invitation" } }
+                            ] }
+                        });
                         response["rooms"]["join"]["!encrypted:local"] = json!({
                             "timeline": { "events": [{
                                 "event_id": "$search-encrypted", "type": "m.room.encrypted",
@@ -550,6 +562,13 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                         response["rooms"]["join"].as_object_mut().unwrap().remove("!room1:local");
                         response["rooms"]["leave"] = json!({"!room1:local": {}});
                     }
+                    if phase == 8 {
+                        response["rooms"]["join"]["!invited:local"] = json!({
+                            "state": { "events": [
+                                { "type": "m.room.name", "state_key": "", "content": { "name": "Accepted invitation" } }
+                            ] }
+                        });
+                    }
                     axum::Json(response)
                 }
             }),
@@ -563,7 +582,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                     assert_eq!(body, json!({}));
                     requests.lock().unwrap().push(("join".to_owned(), room.clone()));
                     match room.as_str() {
-                        "!room1:local" => (axum::http::StatusCode::OK, axum::Json(json!({"room_id":room}))),
+                        "!room1:local" | "!invited:local" => (axum::http::StatusCode::OK, axum::Json(json!({"room_id":room}))),
                         "!reject:local" => (axum::http::StatusCode::FORBIDDEN, axum::Json(json!({"errcode":"M_FORBIDDEN"}))),
                         _ => panic!("unexpected join for {room}"),
                     }
@@ -578,8 +597,13 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                 async move {
                     assert_eq!(headers["authorization"], "Bearer syt_mock_matrix_token");
                     assert_eq!(body, json!({}));
-                    assert_eq!(room, "!room1:local");
                     let mut requests = requests.lock().unwrap();
+                    if room == "!declined:local" {
+                        assert_eq!(action, "leave");
+                        requests.push((action, room));
+                        return (axum::http::StatusCode::OK, axum::Json(json!({})));
+                    }
+                    assert_eq!(room, "!room1:local");
                     let prior = requests.iter().filter(|(kind, _)| kind == &action).count();
                     let status = match action.as_str() {
                         "leave" if prior == 1 => axum::http::StatusCode::FORBIDDEN,
@@ -925,6 +949,12 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert_eq!(connected["selectedRoomId"], Value::Null);
     assert_eq!(connected["messages"], json!([]));
     let rooms = connected["rooms"].as_array().unwrap();
+    let invited = rooms
+        .iter()
+        .find(|room| room["id"] == "!invited:local")
+        .unwrap();
+    assert_eq!(invited["membership"], "invite");
+    assert_eq!(invited["name"], "Pending invitation");
     let engineering = rooms
         .iter()
         .find(|room| room["id"] == "!room1:local")
@@ -1972,6 +2002,12 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         "action":"attachment", "roomId":"!room1:local", "name":"review & image.png",
         "mime":"image/png", "caption":"  Caption  ", "viewOnce":true, "data":"SmFpdCBhdHRhY2htZW50",
     });
+    let mut invited_room = image.clone();
+    invited_room["roomId"] = json!("!invited:local");
+    assert_eq!(
+        read_command(&owner, invited_room).await.unwrap().status(),
+        400
+    );
     let mut encrypted_room = image.clone();
     encrypted_room["roomId"] = json!("!encrypted:local");
     for (token, command) in [(&other, image.clone()), (&owner, encrypted_room)] {
@@ -2070,6 +2106,47 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         200
     );
     assert_eq!(engineering_membership().await, None);
+    assert_eq!(
+        membership(&owner, "join", "!invited:local")
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let invited = wait_for_room("!invited:local", "Pending invitation").await;
+    assert_eq!(invited["membership"], "invite");
+    sync_phase.store(8, Ordering::SeqCst);
+    let accepted = wait_for_room("!invited:local", "Accepted invitation").await;
+    assert_eq!(accepted["membership"], "join");
+
+    let declined = wait_for_room("!declined:local", "Decline invitation").await;
+    assert_eq!(declined["membership"], "invite");
+    assert_eq!(
+        membership(&owner, "leave", "!declined:local")
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let snapshot: Value = client
+        .get(&messenger_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        snapshot["snapshot"]["rooms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|room| room["id"] != "!declined:local")
+    );
+
     let requests = membership_requests.lock().unwrap();
     assert_eq!(
         requests
@@ -2084,6 +2161,8 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             ("leave", "!room1:local"),
             ("forget", "!room1:local"),
             ("forget", "!room1:local"),
+            ("join", "!invited:local"),
+            ("leave", "!declined:local"),
         ]
     );
 

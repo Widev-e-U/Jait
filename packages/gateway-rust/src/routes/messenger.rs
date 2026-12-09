@@ -138,6 +138,8 @@ struct LoadedRoom {
     name: String,
     joined: bool,
     #[serde(default)]
+    invited: bool,
+    #[serde(default)]
     encrypted: Option<bool>,
     #[serde(default, alias = "unread")]
     marked_unread: Option<bool>,
@@ -303,6 +305,8 @@ struct PersistedSession {
     #[serde(default)]
     next_batch: Option<String>,
     #[serde(default)]
+    invite_state_synced: bool,
+    #[serde(default)]
     keys_restored: bool,
     #[serde(default)]
     presence_state: String,
@@ -362,7 +366,7 @@ fn messenger_snapshot(session: Option<&PersistedSession>, selected_room: Option<
                 "unread": room.unread_count(&session.user_id),
                 "markedUnread": room.marked_unread.unwrap_or_default(),
                 "hidden": room.hidden.unwrap_or_default(),
-                "membership": if room.joined { "join" } else { "leave" },
+                "membership": if room.joined { "join" } else if room.invited { "invite" } else { "leave" },
                 "encrypted": room.encrypted.unwrap_or_else(|| room.events.iter().any(|event| event.event_type.as_deref() == Some("m.room.encrypted"))),
                 "timestamp": timestamp,
                 "preview": latest.map_or("", |(_, body)| body),
@@ -568,11 +572,12 @@ impl NativeMessengerService {
                         s.homeserver.clone(),
                         s.access_token.clone(),
                         s.user_id.clone(),
-                        // Pre-encryption snapshots need a full state sync before sending.
+                        // Older snapshots need full state to recover invites and encryption.
                         s.next_batch.clone().filter(|_| {
-                            s.rooms
-                                .iter()
-                                .all(|room| !room.joined || room.encrypted.is_some())
+                            s.invite_state_synced
+                                && s.rooms
+                                    .iter()
+                                    .all(|room| !room.joined || room.encrypted.is_some())
                         }),
                     )
                 })
@@ -592,11 +597,14 @@ impl NativeMessengerService {
                     if let Some(next_batch) = update.next_batch {
                         session.next_batch = Some(next_batch);
                     }
+                    session.invite_state_synced = true;
                     let baselined = session.sync_ticks > 0;
                     let mut changed = merge_rooms(&mut session.rooms, update.rooms, baselined);
                     for room in &mut session.rooms {
-                        if room.joined && update.departed_rooms.contains(&room.id) {
+                        if (room.joined || room.invited) && update.departed_rooms.contains(&room.id)
+                        {
                             room.joined = false;
+                            room.invited = false;
                             changed = true;
                         }
                     }
@@ -738,47 +746,58 @@ impl NativeMessengerService {
             .get("next_batch")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        let invites = body.pointer("/rooms/invite").and_then(Value::as_object);
+        let departed = body.pointer("/rooms/leave").and_then(Value::as_object);
         let mut rooms = Vec::new();
-        if let Some(joined) = body.pointer("/rooms/join").and_then(Value::as_object) {
-            for (room_id, room_val) in joined {
+        for (joined, room_path, state_path) in [
+            (true, "/rooms/join", "/state/events"),
+            (false, "/rooms/invite", "/invite_state/events"),
+        ] {
+            let Some(room_map) = body.pointer(room_path).and_then(Value::as_object) else {
+                continue;
+            };
+            for (room_id, room_val) in room_map {
+                if departed.is_some_and(|rooms| rooms.contains_key(room_id))
+                    || (joined && invites.is_some_and(|rooms| rooms.contains_key(room_id)))
+                {
+                    continue;
+                }
                 let mut name = room_id.clone();
                 let mut room_avatar = None;
-                if let Some(state_events) =
-                    room_val.pointer("/state/events").and_then(Value::as_array)
-                {
-                    for ev in state_events {
-                        match ev.get("type").and_then(Value::as_str) {
-                            Some("m.room.name") => {
-                                if let Some(n) = ev.pointer("/content/name").and_then(Value::as_str)
-                                {
-                                    name = n.to_owned();
-                                }
+                let state_events = room_val.pointer(state_path).and_then(Value::as_array);
+                for ev in state_events.into_iter().flatten() {
+                    match ev.get("type").and_then(Value::as_str) {
+                        Some("m.room.name") => {
+                            if let Some(n) = ev.pointer("/content/name").and_then(Value::as_str) {
+                                name = n.to_owned();
                             }
-                            Some("m.room.avatar") => {
-                                if let Some(u) = ev.pointer("/content/url").and_then(Value::as_str)
-                                {
-                                    room_avatar = Some(u.to_owned());
-                                }
-                            }
-                            _ => {}
                         }
+                        Some("m.room.avatar") => {
+                            if let Some(u) = ev.pointer("/content/url").and_then(Value::as_str) {
+                                room_avatar = Some(u.to_owned());
+                            }
+                        }
+                        _ => {}
                     }
                 }
+                let joined_timeline = joined
+                    .then(|| {
+                        room_val
+                            .pointer("/timeline/events")
+                            .and_then(Value::as_array)
+                    })
+                    .flatten();
                 let (mut events, redacted_event_ids) = parse_timeline_events(
-                    room_val
-                        .pointer("/timeline/events")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten(),
+                    joined_timeline.into_iter().flatten(),
                     room_avatar.as_deref(),
                 );
                 events.retain(|event| !redacted_event_ids.contains(&event.id));
                 if events.len() > MAX_TIMELINE_EVENTS {
                     events.drain(..events.len() - MAX_TIMELINE_EVENTS);
                 }
-                let encrypted = ["/state/events", "/timeline/events"]
+                let encrypted = state_events
                     .into_iter()
-                    .filter_map(|path| room_val.pointer(path).and_then(Value::as_array))
+                    .chain(joined_timeline)
                     .flatten()
                     .any(|event| {
                         matches!(
@@ -789,8 +808,9 @@ impl NativeMessengerService {
                 rooms.push(LoadedRoom {
                     id: room_id.clone(),
                     name,
-                    joined: true,
-                    encrypted: Some(encrypted),
+                    joined,
+                    invited: !joined,
+                    encrypted: (joined || encrypted).then_some(encrypted),
                     marked_unread: room_account_data_flag(room_val, "m.marked_unread", "unread"),
                     hidden: room_account_data_flag(room_val, "net.jait.hidden", "hidden"),
                     avatar_mxc: room_avatar,
@@ -798,20 +818,27 @@ impl NativeMessengerService {
                         own_receipts: own_room_receipts(room_val, user_id),
                         ..RoomReadState::default()
                     },
-                    history: room_val
-                        .pointer("/timeline/prev_batch")
-                        .and_then(Value::as_str)
+                    history: joined
+                        .then(|| {
+                            room_val
+                                .pointer("/timeline/prev_batch")
+                                .and_then(Value::as_str)
+                        })
+                        .flatten()
                         .filter(|cursor| !cursor.is_empty())
                         .map(|cursor| HistoryCursor::Previous(cursor.to_owned())),
-                    artwork: RoomArtworkState::from_sync_room(room_val),
+                    artwork: if joined {
+                        RoomArtworkState::from_sync_room(room_val)
+                    } else {
+                        RoomArtworkState::default()
+                    },
                     events,
                     redacted_event_ids,
                 });
             }
         }
-        let departed_rooms = ["/rooms/leave", "/rooms/invite"]
+        let departed_rooms = departed
             .into_iter()
-            .filter_map(|path| body.pointer(path).and_then(Value::as_object))
             .flat_map(|rooms| rooms.keys().cloned())
             .collect();
         Ok(SyncUpdate {
@@ -901,12 +928,12 @@ impl NativeMessengerService {
                 .filter(|session| session.generation == generation)
                 .ok_or(())?;
             let needs_leave = if action == "remove" {
-                session
+                let room = session
                     .rooms
                     .iter()
                     .find(|room| room.id == room_id)
-                    .ok_or(())?
-                    .joined
+                    .ok_or(())?;
+                room.joined || room.invited
             } else {
                 action == "leave"
             };
@@ -935,6 +962,7 @@ impl NativeMessengerService {
             }
             if let Some(room) = session.rooms.iter_mut().find(|room| room.id == room_id) {
                 room.joined = false;
+                room.invited = false;
             }
             self.session_updated(session);
         }
@@ -1789,8 +1817,9 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>, baseli
                 cur.avatar_mxc = room.avatar_mxc;
                 changed = true;
             }
-            if !cur.joined {
-                cur.joined = true;
+            if cur.joined != room.joined || cur.invited != room.invited {
+                cur.joined = room.joined;
+                cur.invited = room.invited;
                 changed = true;
             }
             if room.marked_unread.is_some() && room.marked_unread != cur.marked_unread {
@@ -2163,6 +2192,7 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
         access_token: token,
         assistant_access: false,
         next_batch: update.next_batch,
+        invite_state_synced: sync_ticks > 0,
         keys_restored: false,
         presence_state: "online".into(),
         presence_keep: false,
