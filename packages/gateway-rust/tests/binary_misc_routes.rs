@@ -101,7 +101,14 @@ impl WsClient {
             head.push(stream.read_u8().await.unwrap());
         }
         assert!(String::from_utf8_lossy(&head).starts_with("HTTP/1.1 101"));
-        Self(stream)
+        let mut client = Self(stream);
+        // The protocol upgrade can finish before the hub admits the user's identity.
+        let ready = client
+            .until("session.created", Duration::from_secs(10))
+            .await
+            .expect("WebSocket receives authentication status");
+        assert_eq!(ready["payload"]["authenticated"], true);
+        client
     }
 
     /// Next text message, or None if nothing arrives within `wait`.
