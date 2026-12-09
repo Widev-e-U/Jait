@@ -1404,6 +1404,7 @@ impl crate::routes::mcp_server::McpAuthenticator for McpBearerAuth {
                     return Err(crate::routes::auth::denied());
                 }
                 context.cancellation = scope.cancellation;
+                context.acp_turn = true;
                 (scope.owner, Some(scope.session))
             } else {
                 let user = crate::routes::auth::require_user(&self.auth, headers)
@@ -1451,6 +1452,7 @@ struct ProjectMcpTools {
     descriptors: Vec<crate::routes::mcp_server::McpToolDescriptor>,
     questions: crate::services::input_requests::UserQuestionService,
     calendar: Option<std::sync::Arc<crate::tools::calendar::CalendarTools>>,
+    chat_terminals: Option<super::chat_terminal::ChatTerminals>,
 }
 
 impl ProjectMcpTools {
@@ -1477,6 +1479,7 @@ impl ProjectMcpTools {
         questions: crate::services::input_requests::UserQuestionService,
         project_root: std::path::PathBuf,
         calendar: Option<std::sync::Arc<crate::tools::calendar::CalendarTools>>,
+        chat_terminals: Option<super::chat_terminal::ChatTerminals>,
     ) -> Result<Self, String> {
         let descriptors = super::chat_tools::project_tool_definitions()?
             .iter()
@@ -1508,6 +1511,7 @@ impl ProjectMcpTools {
             descriptors,
             questions,
             calendar,
+            chat_terminals,
         })
     }
 }
@@ -1583,7 +1587,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 self.consent.clone(),
                 Some(self.questions.clone()),
                 disabled_tools,
-                None,
+                self.chat_terminals.clone().filter(|_| ctx.acp_turn),
                 self.calendar.clone(),
             )?;
             super::chat_tools::enforce_session_authority(
@@ -1625,6 +1629,7 @@ pub(super) fn mcp_routes(
     questions: crate::services::input_requests::UserQuestionService,
     project_root: std::path::PathBuf,
     calendar: Option<std::sync::Arc<crate::tools::calendar::CalendarTools>>,
+    chat_terminals: Option<super::chat_terminal::ChatTerminals>,
     acp_mcp_access: std::sync::Arc<super::chat_acp::AcpMcpAccess>,
 ) -> Result<axum::Router, String> {
     Ok(crate::routes::mcp_server::router(
@@ -1635,6 +1640,7 @@ pub(super) fn mcp_routes(
                 questions,
                 project_root.clone(),
                 calendar,
+                chat_terminals,
             )?))
             .with_auth(std::sync::Arc::new(McpBearerAuth {
                 auth: auth.clone(),

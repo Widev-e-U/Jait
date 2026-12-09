@@ -1649,6 +1649,74 @@ read keep"#;
             401
         );
 
+        #[cfg(unix)]
+        if action == "approve" {
+            let terminal_request = client
+                .post(format!("{base}/mcp"))
+                .header("Authorization", authorization)
+                .json(&serde_json::json!({"jsonrpc":"2.0", "id":2, "method":"tools/call",
+                    "params":{"name":"terminal_run", "arguments":{"command":"printf 'acp terminal %s' marker"}}}));
+            let mut terminal_call = tokio::spawn(terminal_request.send());
+            let terminal_consent = tokio::time::timeout(Duration::from_secs(8), async {
+                loop {
+                    let listed: serde_json::Value = client
+                        .get(format!("{base}/api/consent/pending"))
+                        .bearer_auth(&token)
+                        .send()
+                        .await
+                        .unwrap()
+                        .json()
+                        .await
+                        .unwrap();
+                    if let Some(request) = listed["requests"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|request| request["toolName"] == "terminal.run")
+                    {
+                        break request["id"].as_str().unwrap().to_owned();
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            });
+            let consent_id = tokio::select! {
+                result = terminal_consent => result.expect("terminal command must reach consent"),
+                result = &mut terminal_call => {
+                    let response = result.unwrap().unwrap();
+                    panic!("terminal command completed before consent: {}", response.text().await.unwrap());
+                }
+            };
+            let approved = client
+                .post(format!("{base}/api/consent/{consent_id}/approve"))
+                .bearer_auth(&token)
+                .json(&serde_json::json!({}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(approved.status(), 200);
+            let response: serde_json::Value =
+                terminal_call.await.unwrap().unwrap().json().await.unwrap();
+            assert_eq!(response["result"]["isError"], false, "{response}");
+            let result: serde_json::Value =
+                serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            assert_eq!(result["ok"], true, "{result}");
+            assert!(
+                result["data"]["output"]
+                    .as_str()
+                    .unwrap()
+                    .contains("acp terminal marker")
+            );
+            let terminal_id = result["data"]["terminalId"].as_str().unwrap();
+            let tracked = client
+                .get(format!("{base}/api/terminals/{terminal_id}"))
+                .bearer_auth(&token)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(tracked.status(), 200);
+        }
+
         let decided = client
             .post(format!(
                 "{base}/api/consent/{}/{action}",

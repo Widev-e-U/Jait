@@ -1389,7 +1389,7 @@ impl Application {
                 consent.clone(),
                 config.project_root.clone(),
                 ws_hub.clone(),
-                chat_terminals,
+                chat_terminals.clone(),
                 Some(calendar_tools.clone()),
             ))
             .merge(projects.router())
@@ -1685,6 +1685,7 @@ impl Application {
                     questions.clone(),
                     config.project_root.clone(),
                     Some(calendar_tools),
+                    chat_terminals,
                     acp_mcp_access.clone(),
                 )
                 .map_err(std::io::Error::other)?,

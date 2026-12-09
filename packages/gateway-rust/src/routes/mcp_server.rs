@@ -199,6 +199,8 @@ pub struct McpToolContext {
     pub api_keys: Option<HashMap<String, String>>,
     pub action_id: String,
     pub cancellation: crate::execution::process_runner::ProcessCancellation,
+    /// Set by the authenticator for a gateway-issued ACP turn credential.
+    pub acp_turn: bool,
     pub progress: Option<ProgressSink>,
 }
 
@@ -216,6 +218,7 @@ impl Default for McpToolContext {
             api_keys: None,
             action_id: uuid::Uuid::new_v4().to_string(),
             cancellation: Default::default(),
+            acp_turn: false,
             progress: None,
         }
     }
