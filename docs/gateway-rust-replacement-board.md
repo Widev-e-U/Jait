@@ -301,9 +301,16 @@ gates and reads up to 4 MiB for content and JSON gates. The
 [JSON schema subset](../packages/gateway/src/services/orchestration/json-schema-lite.ts)
 bounds schema depth and validation errors. The
 [review verifier](../packages/gateway/src/services/orchestration/review-verifier.ts)
-uses the consent-aware in-process worker with read-only tools. The Rust text
-worker's artifact candidate is under composed verification. Content, JSON and
-review checks, isolated workspaces, ACP and saved-agent execution remain open. The
+uses the consent-aware in-process worker with read-only tools. Rust `bcff61bc`
+checks artifact existence in the admitted attempt's owned, gateway-local
+repository. The composed regression confirms that an approved command's output
+satisfies the gate, that traversal is rejected at plan admission, and that a
+symlink outside the repository fails the check. Formatting and the regression
+passed on archived `9429159b` with the three artifact files
+(`01a25a3f-a01c-706d-a318-0c05e4d70afc`). The staged and working files matched
+that snapshot before commit (`01a25a41-e87d-7803-88d5-077ee8220117`). Content,
+JSON and review checks, isolated workspaces, ACP and saved-agent execution
+remain open. The
 [reference ACP worker](../packages/gateway/src/services/orchestration/acp-worker.ts)
 requires an owner-scoped provider in supervised mode and an isolated write
 worktree, with per-call consent.
