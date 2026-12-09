@@ -433,6 +433,14 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                         },
                     }));
                     timeline.push(json!({
+                        "event_id": "$explicit-reply", "type": "m.room.message",
+                        "sender": "@carol:local", "origin_server_ts": 910,
+                        "content": {
+                            "msgtype": "m.text", "body": "Explicit quoted reply",
+                            "m.relates_to": { "m.in_reply_to": { "event_id": "$bob-text" } }
+                        },
+                    }));
+                    timeline.push(json!({
                         "event_id": "$bob-text", "type": "m.room.message", "sender": "@bob:local",
                         "origin_server_ts": 1000,
                         "content": { "msgtype": "m.text", "body": "Original text" },
@@ -483,6 +491,30 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                                 "event_id": "$search-encrypted", "type": "m.room.encrypted",
                                 "sender": "@bob:local", "origin_server_ts": 6000,
                                 "content": { "body": "CAFÉ timeline" }
+                            }, {
+                                "event_id": "$unreadable-parent", "type": "m.room.encrypted",
+                                "sender": "@bob:local", "origin_server_ts": 6010,
+                                "content": { "algorithm": "m.megolm.v1.aes-sha2" }
+                            }, {
+                                "event_id": "$unreadable-parent-reply", "type": "m.room.message",
+                                "sender": "@alice:local", "origin_server_ts": 6020,
+                                "content": {
+                                    "msgtype": "m.text", "body": "Quote without source text",
+                                    "m.relates_to": { "m.in_reply_to": { "event_id": "$unreadable-parent" } }
+                                }
+                            }, {
+                                "event_id": "$hidden-parent", "type": "m.reaction",
+                                "sender": "@bob:local", "origin_server_ts": 6030,
+                                "content": {
+                                    "m.relates_to": { "rel_type": "m.annotation", "event_id": "$search-encrypted", "key": "+1" }
+                                }
+                            }, {
+                                "event_id": "$hidden-parent-reply", "type": "m.room.message",
+                                "sender": "@alice:local", "origin_server_ts": 6040,
+                                "content": {
+                                    "msgtype": "m.text", "body": "Quote for a hidden relation",
+                                    "m.relates_to": { "m.in_reply_to": { "event_id": "$hidden-parent" } }
+                                }
                             }] }
                         });
                         response["rooms"]["join"]["!teams:local"] = json!({
@@ -1083,9 +1115,27 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .json()
         .await
         .unwrap();
-    let encrypted = &encrypted["snapshot"]["messages"][0];
-    assert_eq!(encrypted["id"], "$search-encrypted");
-    assert_eq!(encrypted["unableToDecrypt"], true);
+    let encrypted_messages = encrypted["snapshot"]["messages"].as_array().unwrap();
+    assert_eq!(encrypted_messages[0]["id"], "$search-encrypted");
+    assert_eq!(encrypted_messages[0]["unableToDecrypt"], true);
+    assert_eq!(
+        encrypted_messages[2]["replyTo"],
+        json!({"id": "$unreadable-parent", "sender": "@bob:local", "body": ""})
+    );
+
+    assert!(
+        encrypted_messages
+            .iter()
+            .all(|message| message["id"] != "$hidden-parent")
+    );
+    let hidden_parent_reply = encrypted_messages
+        .iter()
+        .find(|message| message["id"] == "$hidden-parent-reply")
+        .unwrap();
+    assert_eq!(
+        hidden_parent_reply["replyTo"],
+        json!({"id": "$hidden-parent", "sender": "@bob:local", "body": ""})
+    );
 
     let messages = selected["messages"].as_array().unwrap();
     let original = messages
@@ -1105,6 +1155,14 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .unwrap();
     assert_eq!(threaded["threadRootId"], "$unloaded-root");
     assert!(threaded.get("replyTo").is_none());
+    let reply = messages
+        .iter()
+        .find(|message| message["id"] == "$explicit-reply")
+        .unwrap();
+    assert_eq!(
+        reply["replyTo"],
+        json!({"id": "$bob-text", "sender": original["sender"], "body": original["body"]})
+    );
     assert!(messages.iter().all(|message| !matches!(
         message["id"].as_str(),
         Some("$latest-edit" | "$older-edit" | "$foreign-edit")
@@ -1228,6 +1286,21 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let thread_hits = thread_search["results"].as_array().unwrap();
     assert_eq!(thread_hits.len(), 1);
     assert_eq!(&thread_hits[0]["message"], threaded);
+
+    let reply_search: Value = client
+        .get(format!("{search_url}?query=Explicit%20quoted%20reply"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let reply_hits = reply_search["results"].as_array().unwrap();
+    assert_eq!(reply_hits.len(), 1);
+    assert_eq!(&reply_hits[0]["message"], reply);
 
     let bounded: Value = client
         .get(format!(

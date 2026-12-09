@@ -1542,6 +1542,21 @@ tests, and strict all-target Clippy passed in
 [Differential fixture](../tests/contract/tests/gateway_rust_messenger_presence.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger reply previews
+
+Snapshot and authenticated search return `replyTo` using the active Matrix
+parent event. The composed fixture covers an edited parent, an encrypted
+parent, a hidden reaction, and a missing parent. Matrix thread fallback is
+suppressed only for literal `true` with a nonempty thread root.
+
+Formatting, the composed Messenger regression, all 12 reference differential
+tests, and strict all-target Clippy passed against matching input hashes in
+`01a25cd7-6d50-74db-bd07-96d8bd936b74`. The run used the working-tree source
+with the reply patch applied. The parent revision was `0479e453`.
+[TypeScript serialization](../packages/gateway/src/services/messenger-service.ts#L750) ·
+[Rust projection](../packages/gateway-rust/src/services/messenger_service.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Messenger search and snapshot contracts
 
 The direct-session search in `56ad98b4` uses the TypeScript `{ roomId,

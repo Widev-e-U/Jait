@@ -487,6 +487,16 @@ pub(crate) fn matrix_thread_root_id(relation: &Value) -> Option<&str> {
     relation["event_id"].as_str().filter(|id| !id.is_empty())
 }
 
+pub(crate) fn matrix_reply_target<'a>(
+    relation: &'a Value,
+    thread_root_id: Option<&str>,
+) -> Option<&'a str> {
+    if thread_root_id.is_some() && relation["is_falling_back"] == true {
+        return None;
+    }
+    relation["m.in_reply_to"]["event_id"].as_str()
+}
+
 /// Pure projection of a room's event log into UI messages.
 ///
 /// Faithful to `Connection.messages`: redactions (both in-place and by
@@ -779,22 +789,11 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
                 .and_then(|unsigned| unsigned.get("jaitEncrypted"))
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            let thread_root_id = event
-                .relates_to()
-                .and_then(matrix_thread_root_id)
-                .map(str::to_owned);
-            let falling_back = path(&event.content, &["m.relates_to", "is_falling_back"])
-                .and_then(Value::as_bool)
-                == Some(true);
-            let reply_target = if falling_back && thread_root_id.is_some() {
-                None
-            } else {
-                path(
-                    &event.content,
-                    &["m.relates_to", "m.in_reply_to", "event_id"],
-                )
-                .and_then(Value::as_str)
-            };
+            let relation = event.relates_to();
+            let thread_root_id = relation.and_then(matrix_thread_root_id);
+            let reply_target =
+                relation.and_then(|relation| matrix_reply_target(relation, thread_root_id));
+            let thread_root_id = thread_root_id.map(str::to_owned);
             let is_reply = reply_target.is_some();
             let reply_to = reply_target.and_then(|target| {
                 let original = originals.get(target)?;

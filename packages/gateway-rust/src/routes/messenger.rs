@@ -13,8 +13,8 @@ use crate::{
     contracts::lenient_base64::decode_lenient_base64,
     execution::process_runner::ProcessCancellation,
     services::messenger_service::{
-        MessageAttachment, encode_uri_component, matrix_thread_root_id, messenger_homeserver,
-        route_validation,
+        MessageAttachment, MessageReply, encode_uri_component, matrix_reply_target,
+        matrix_thread_root_id, messenger_homeserver, route_validation,
     },
     text::{js_trim, js_whitespace},
     ws::WsHub,
@@ -64,6 +64,8 @@ struct LoadedEvent {
     formatted_body: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     thread_root_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reply_target: Option<String>,
     timestamp: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     event_type: Option<String>,
@@ -131,6 +133,7 @@ impl LoadedEvent {
         edited: bool,
         user_id: &str,
         room: &LoadedRoom,
+        reply_targets: &ReplyTargets<'_>,
     ) -> Value {
         let encrypted = self.event_type.as_deref() == Some("m.room.encrypted");
         let mut message = json!({
@@ -160,6 +163,24 @@ impl LoadedEvent {
         }
         if let Some(thread_root_id) = &self.thread_root_id {
             message["threadRootId"] = json!(thread_root_id);
+        }
+        if let Some(target) = self.reply_target.as_deref()
+            && let Some((original, content)) = reply_targets.get(target)
+        {
+            let mut length = 0;
+            let body = content
+                .body
+                .chars()
+                .take_while(|character| {
+                    length += character.len_utf16();
+                    length <= 300
+                })
+                .collect();
+            message["replyTo"] = json!(MessageReply {
+                id: target.to_owned(),
+                sender: original.sender_name(room),
+                body,
+            });
         }
         if let Some(attachment) = &self.attachment {
             message["attachment"] = attachment.clone();
@@ -224,6 +245,8 @@ impl RoomReadState {
             .max(self.marker)
     }
 }
+
+type ReplyTargets<'a> = HashMap<&'a str, (&'a LoadedEvent, &'a LoadedEvent)>;
 
 impl LoadedRoom {
     fn establish_read_baseline(&mut self) {
@@ -306,6 +329,21 @@ impl LoadedRoom {
         self.events
             .iter()
             .find(|event| event.id == event_id && event.replaces.is_none())
+    }
+
+    fn reply_targets(&self) -> ReplyTargets<'_> {
+        let requested: HashSet<_> = self
+            .events
+            .iter()
+            .filter_map(|event| event.reply_target.as_deref())
+            .collect();
+        if requested.is_empty() {
+            return HashMap::new();
+        }
+        self.messages()
+            .filter(|(event, _, _)| requested.contains(event.id.as_str()))
+            .map(|(event, content, _)| (event.id.as_str(), (event, content)))
+            .collect()
     }
 
     fn messages(&self) -> impl Iterator<Item = (&LoadedEvent, &LoadedEvent, bool)> {
@@ -400,13 +438,20 @@ fn messenger_snapshot(session: Option<&PersistedSession>, selected_room: Option<
                 has_earlier = !history_limited;
             }
             let mut latest = None;
+            let reply_targets = is_selected.then(|| room.reply_targets());
             for (event, content, edited) in room
                 .messages()
                 .filter(|(event, _, _)| event.is_timeline_message())
             {
                 latest = Some((event, event.visible_body(content)));
-                if is_selected {
-                    messages.push(event.message_json(content, edited, &session.user_id, room));
+                if let Some(reply_targets) = &reply_targets {
+                    messages.push(event.message_json(
+                        content,
+                        edited,
+                        &session.user_id,
+                        room,
+                        reply_targets,
+                    ));
                 }
             }
             let timestamp = latest.map_or(0, |(event, _)| event.timestamp);
@@ -1853,7 +1898,9 @@ fn parse_timeline_events<'a>(
             .to_owned();
         let relation = &ev["content"]["m.relates_to"];
         let is_replacement = relation["rel_type"] == "m.replace";
-        let thread_root_id = matrix_thread_root_id(relation).map(str::to_owned);
+        let thread_root_id = matrix_thread_root_id(relation);
+        let reply_target = matrix_reply_target(relation, thread_root_id).map(str::to_owned);
+        let thread_root_id = thread_root_id.map(str::to_owned);
         let (body_text, replaces) = if is_replacement {
             let Some(target) = ev
                 .pointer("/content/m.relates_to/event_id")
@@ -1911,6 +1958,7 @@ fn parse_timeline_events<'a>(
             body: body_text.to_owned(),
             formatted_body,
             thread_root_id,
+            reply_target,
             timestamp: ts,
             event_type: ev.get("type").and_then(Value::as_str).map(str::to_owned),
             message_type,
@@ -2812,13 +2860,17 @@ async fn search_messages(
                 }
             }
             hits.sort_by_key(|(_, event, _, _)| std::cmp::Reverse(event.timestamp));
+            let mut room_replies = HashMap::new();
             hits.into_iter()
                 .take(50)
                 .map(|(room, event, content, edited)| {
+                    let reply_targets = room_replies
+                        .entry(room.id.as_str())
+                        .or_insert_with(|| room.reply_targets());
                     json!({
                         "roomId": room.id,
                         "roomName": room.name,
-                        "message": event.message_json(content, edited, &session.user_id, room),
+                        "message": event.message_json(content, edited, &session.user_id, room, reply_targets),
                     })
                 })
                 .collect::<Vec<_>>()
@@ -3569,6 +3621,7 @@ async fn run_command(
                             body: text.to_owned(),
                             formatted_body: None,
                             thread_root_id: None,
+                            reply_target: None,
                             timestamp: chrono::Utc::now().timestamp_millis(),
                             event_type: Some("m.room.message".to_owned()),
                             message_type: Some(message_type),
