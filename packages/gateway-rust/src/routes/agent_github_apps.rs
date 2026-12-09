@@ -844,8 +844,12 @@ mod intake_tests {
         );
 
         let raw = br#"{"installation":{"id":1},"repository":{"full_name":"a/b"},"sender":{"login":"alice"},"action":"opened"}"#;
-        let signed =
-            crypto::sign(raw, &EncodingKey::from_secret(b"secret").unwrap(), Algorithm::HS256).unwrap();
+        let signed = crypto::sign(
+            raw,
+            &EncodingKey::from_secret(b"secret").unwrap(),
+            Algorithm::HS256,
+        )
+        .unwrap();
         let bytes = URL_SAFE_NO_PAD.decode(signed).unwrap();
         let valid_signature = format!(
             "sha256={}",
@@ -956,8 +960,12 @@ mod intake_tests {
         headers.insert("x-hub-signature-256", "sha256=bad".parse().unwrap());
         assert_eq!(webhook(&state, &headers, raw).await.unwrap().status(), 401);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        let sig =
-            crypto::sign(raw, &EncodingKey::from_secret(b"secret").unwrap(), Algorithm::HS256).unwrap();
+        let sig = crypto::sign(
+            raw,
+            &EncodingKey::from_secret(b"secret").unwrap(),
+            Algorithm::HS256,
+        )
+        .unwrap();
         let bytes = URL_SAFE_NO_PAD.decode(sig).unwrap();
         let signed = format!(
             "sha256={}",

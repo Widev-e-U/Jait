@@ -612,22 +612,23 @@ mod tests {
         let (auth, store, _) = fixture();
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
-        auth.worker().run_mut(move |db| {
-            let mut started = Some(started_tx);
-            db.progress_handler(
-                1,
-                Some(move || {
-                    if let Some(started) = started.take() {
-                        let _ = started.send(());
-                        let _ = release_rx.recv();
-                    }
-                    false
-                }),
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
+        auth.worker()
+            .run_mut(move |db| {
+                let mut started = Some(started_tx);
+                db.progress_handler(
+                    1,
+                    Some(move || {
+                        if let Some(started) = started.take() {
+                            let _ = started.send(());
+                            let _ = release_rx.recv();
+                        }
+                        false
+                    }),
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
         let manager = SessionTurnManager::new(NonZeroU16::new(1).unwrap());
         let leased = LeasedStore {
             store: Arc::new(store.clone()),
@@ -656,12 +657,13 @@ mod tests {
         ));
         release_tx.send(()).unwrap();
         // A subsequent worker request establishes that the started write completed.
-        auth.worker().run_mut(|db| {
-            db.progress_handler(0, None::<fn() -> bool>)?;
-            Ok(())
-        })
-        .await
-        .unwrap();
+        auth.worker()
+            .run_mut(|db| {
+                db.progress_handler(0, None::<fn() -> bool>)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
         assert_eq!(store.load().await.unwrap().len(), 1);
         // The database reply can precede the supervisor releasing its lease.
         tokio::time::timeout(Duration::from_secs(5), manager.wait_drained())

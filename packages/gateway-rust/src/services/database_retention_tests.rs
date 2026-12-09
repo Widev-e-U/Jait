@@ -257,7 +257,9 @@ async fn elapsed_deadline_interrupts_a_running_sqlite_scan() {
             let began = Instant::now();
             let scope = RetentionSqlScope::new(db, &bounds)?;
             assert_interrupted(
-                scope.db.query_row(LONG_SCAN, [], |r| r.get::<_, i64>(0))
+                scope
+                    .db
+                    .query_row(LONG_SCAN, [], |r| r.get::<_, i64>(0))
                     .unwrap_err(),
             );
             assert!(began.elapsed() < Duration::from_secs(2));
@@ -469,7 +471,9 @@ async fn unwind_restores_busy_policy_and_hook_before_rollback() {
             let mut scope = RetentionSqlScope::new(db, &bounds)?;
             scope.begin()?;
             assert_eq!(
-                scope.db.query_row("PRAGMA busy_timeout", [], |r| r.get::<_, i64>(0))?,
+                scope
+                    .db
+                    .query_row("PRAGMA busy_timeout", [], |r| r.get::<_, i64>(0))?,
                 0
             );
             scope
@@ -593,7 +597,9 @@ fn scan_instruction_budget_is_shared_across_job_scopes() {
     {
         let scope = RetentionSqlScope::new(&mut db, &bounds).unwrap();
         assert_interrupted(
-            scope.db.query_row(LONG_SCAN, [], |r| r.get::<_, i64>(0))
+            scope
+                .db
+                .query_row(LONG_SCAN, [], |r| r.get::<_, i64>(0))
                 .unwrap_err(),
         );
     }
