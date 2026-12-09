@@ -7,7 +7,7 @@ use super::{
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) enum IntegrationRepository {
     Local(std::path::PathBuf),
@@ -133,6 +133,14 @@ pub(super) struct VerificationGate {
     pub command: String,
     #[serde(default = "default_gate_timeout")]
     pub timeout_seconds: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default = "required_gate")]
+    pub required: bool,
+}
+
+fn required_gate() -> bool {
+    true
 }
 
 fn default_gate_timeout() -> u64 {
@@ -305,9 +313,16 @@ fn parse_verification(
     let Some(items) = value.as_array() else {
         return Err(invalid("verification must be an array".into()));
     };
-    if items.len() > 16 {
+    let uses_nested_checks = items.iter().any(|item| item.get("check").is_some());
+    if uses_nested_checks && items.len() > 20 {
+        return Err(invalid(
+            "verification must be an array of at most 20 gates".into(),
+        ));
+    }
+    if !uses_nested_checks && items.len() > 16 {
         return Err(invalid("verification may contain at most 16 gates".into()));
     }
+    let mut ids = HashSet::new();
     let mut gates = Vec::with_capacity(items.len());
     for (idx, item) in items.iter().enumerate() {
         let Some(obj) = item.as_object() else {
@@ -316,6 +331,18 @@ fn parse_verification(
                 idx + 1
             )));
         };
+        if let Some(check) = obj.get("check") {
+            let gate = parse_nested_command_gate(obj, check).map_err(invalid)?;
+            if let Some(id) = &gate.id
+                && !ids.insert(id.clone())
+            {
+                return Err(invalid(format!(
+                    "gate id \"{id}\" is invalid or duplicated"
+                )));
+            }
+            gates.push(gate);
+            continue;
+        }
         let command = obj
             .get("command")
             .and_then(Value::as_str)
@@ -346,9 +373,74 @@ fn parse_verification(
             label,
             command: command.to_owned(),
             timeout_seconds,
+            id: None,
+            required: true,
         });
     }
     Ok(gates)
+}
+
+fn parse_nested_command_gate(
+    gate: &serde_json::Map<String, Value>,
+    check: &Value,
+) -> Result<VerificationGate, String> {
+    let id = gate.get("id").and_then(Value::as_str).unwrap_or_default();
+    if !valid_task_id(id) {
+        return Err(format!("gate id {id:?} is invalid or duplicated"));
+    }
+    let label = gate
+        .get("label")
+        .and_then(Value::as_str)
+        .map(crate::text::js_trim)
+        .unwrap_or_default();
+    if label.is_empty() || label.encode_utf16().count() > 200 {
+        return Err(format!("gate {id:?} needs a label of 1-200 characters"));
+    }
+    let required = match gate.get("required") {
+        None => true,
+        Some(required) => required
+            .as_bool()
+            .ok_or_else(|| format!("gate {id:?} required must be a boolean"))?,
+    };
+    let check = check
+        .as_object()
+        .ok_or_else(|| format!("gate {id:?}: check must be an object"))?;
+    if check.get("kind").and_then(Value::as_str) != Some("command") {
+        return Err(format!("gate {id:?}: only command checks are supported"));
+    }
+    let command = check
+        .get("command")
+        .and_then(Value::as_str)
+        .map(crate::text::js_trim)
+        .unwrap_or_default();
+    if command.is_empty() || command.encode_utf16().count() > 2000 || command.contains('\0') {
+        return Err(format!("gate {id:?}: command must be 1-2000 characters"));
+    }
+    let timeout_seconds = match check.get("timeoutSeconds") {
+        None => 600,
+        Some(value) => value
+            .as_f64()
+            .filter(|number| number.fract() == 0.0 && (1.0..=3600.0).contains(number))
+            .map(|number| number as u64)
+            .ok_or_else(|| {
+                format!("gate {id:?} timeoutSeconds must be an integer from 1 to 3600")
+            })?,
+    };
+    Ok(VerificationGate {
+        label: label.to_owned(),
+        command: command.to_owned(),
+        timeout_seconds,
+        id: Some(id.to_owned()),
+        required,
+    })
+}
+
+fn valid_task_id(id: &str) -> bool {
+    id.len() <= 64
+        && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
 }
 
 fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
@@ -362,12 +454,7 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
         ));
     };
     let id = task.get("id").and_then(Value::as_str).unwrap_or_default();
-    if id.len() > 64
-        || !id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-        || !id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
-    {
+    if !valid_task_id(id) {
         return Err(invalid(
             "invalid_task_id",
             None,

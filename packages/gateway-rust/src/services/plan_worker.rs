@@ -275,6 +275,7 @@ impl PlanWorker {
         api_key: &str,
     ) -> TextOutcome {
         let mut results = Vec::with_capacity(attempt.task.verification.len());
+        let mut failed_required = Vec::new();
         for gate in &attempt.task.verification {
             if cancelled.is_cancelled() {
                 return TextOutcome::Interrupted(WORKER_STOPPED);
@@ -293,27 +294,55 @@ impl PlanWorker {
             let passed = result.ok && !unfinished;
             let output = if unfinished {
                 "command did not finish before its deadline, so the gate cannot pass"
+            } else if gate.id.is_some() {
+                if result.message.trim().is_empty() {
+                    "no output"
+                } else {
+                    &result.message
+                }
             } else {
                 data["output"]
                     .as_str()
                     .filter(|output| !output.trim().is_empty())
                     .unwrap_or(&result.message)
             };
-            results.push(json!({
-                "label": gate.label,
-                "command": gate.command,
-                "passed": passed,
-                "exitCode": data["exitCode"].as_i64().unwrap_or(-1),
-                "output": clean(output, 2_000, api_key),
-            }));
-            if !passed {
-                return TextOutcome::Failed {
-                    error: format!("verification gate failed: {}", gate.label),
-                    report: Some(report),
-                    verification: Some(results),
-                    retryable: true,
-                };
+            let detail = clean(output, 2_000, api_key);
+            if let Some(id) = &gate.id {
+                results.push(json!({
+                    "gateId": id,
+                    "label": gate.label,
+                    "required": gate.required,
+                    "passed": passed,
+                    "detail": detail,
+                }));
+                if gate.required && !passed {
+                    failed_required.push(gate.label.as_str());
+                }
+            } else {
+                results.push(json!({
+                    "label": gate.label,
+                    "command": gate.command,
+                    "passed": passed,
+                    "exitCode": data["exitCode"].as_i64().unwrap_or(-1),
+                    "output": detail,
+                }));
+                if !passed {
+                    return TextOutcome::Failed {
+                        error: format!("verification gate failed: {}", gate.label),
+                        report: Some(report),
+                        verification: Some(results),
+                        retryable: true,
+                    };
+                }
             }
+        }
+        if !failed_required.is_empty() {
+            return TextOutcome::Failed {
+                error: format!("verification failed: {}", failed_required.join("; ")),
+                report: Some(report),
+                verification: Some(results),
+                retryable: true,
+            };
         }
         TextOutcome::Passed {
             report,

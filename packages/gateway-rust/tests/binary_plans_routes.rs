@@ -1918,7 +1918,11 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     let verification_command = "printf verified > gate-proof.txt";
     let finish = create_plan(json!({
         "id":"finish", "title":"Finish", "status":"approved", "description":"Summarize text", "resources":{},
-        "verification":[{"kind":"command", "label":"repo check", "command":verification_command}],
+        "verification":[
+            {"kind":"command", "label":"repo check", "command":verification_command},
+            {"id":"optional-check", "label":"Optional check", "required":false,
+                "check":{"kind":"command", "command":"printf optional > optional-proof.txt", "timeoutSeconds":5.0}},
+        ],
     }))
     .await;
     let (status, run) = call(M::POST, finish.clone(), &owner, Some(json!({}))).await;
@@ -1932,24 +1936,35 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         .unwrap();
     assert_eq!(second["taskId"], "finish");
     let workflow_session = format!("workflow:{}", run["run"]["id"].as_str().unwrap());
-    let approval_id = tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let (status, pending) = call(M::GET, "/api/consent/pending".into(), &owner, None).await;
-            assert_eq!(status, 200, "{pending}");
-            if let Some(request) = pending["requests"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|request| request["sessionId"] == workflow_session)
-            {
-                assert_eq!(request["toolName"], "terminal.run");
-                return request["id"].as_str().unwrap().to_owned();
+    let wait_for_approval = |previous: Option<String>| {
+        let session = &workflow_session;
+        let call = &call;
+        let owner = &owner;
+        tokio::time::timeout(Duration::from_secs(5), async move {
+            loop {
+                let (status, pending) =
+                    call(M::GET, "/api/consent/pending".into(), owner, None).await;
+                assert_eq!(status, 200, "{pending}");
+                if let Some(request) =
+                    pending["requests"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|request| {
+                            request["sessionId"] == *session
+                                && request["id"].as_str() != previous.as_deref()
+                        })
+                {
+                    assert_eq!(request["toolName"], "terminal.run");
+                    return request["id"].as_str().unwrap().to_owned();
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
             }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .expect("an approved plan must still request command consent");
+        })
+    };
+    let approval_id = wait_for_approval(None)
+        .await
+        .expect("an approved plan must still request command consent");
     let proof = repository_root.join("gate-proof.txt");
     assert!(!proof.exists());
     let approve = format!("/api/consent/{approval_id}/approve");
@@ -1958,6 +1973,17 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     assert!(!proof.exists());
     let (status, approved) = call(M::POST, approve, &owner, Some(json!({}))).await;
     assert_eq!(status, 200, "{approved}");
+    let optional_id = wait_for_approval(Some(approval_id))
+        .await
+        .expect("an optional gate still requests command consent");
+    let (status, rejected) = call(
+        M::POST,
+        format!("/api/consent/{optional_id}/reject"),
+        &owner,
+        Some(json!({"reason":"skip optional gate"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{rejected}");
     let completed = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let (status, value) = call(M::GET, finished_run.clone(), &owner, None).await;
@@ -1991,13 +2017,25 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     )
     .await;
     assert_eq!(history["attempts"][0]["state"], "passed");
+    let outcomes = history["attempts"][0]["verification"].as_array().unwrap();
+    assert_eq!(outcomes.len(), 2);
     assert_eq!(
-        history["attempts"][0]["verification"],
-        json!([{
+        outcomes[0],
+        json!({
             "label":"repo check", "command":verification_command, "passed":true,
             "exitCode":0, "output":"Command completed (exit code 0)",
-        }])
+        })
     );
+    assert_eq!(outcomes[1]["gateId"], "optional-check");
+    assert_eq!(outcomes[1]["label"], "Optional check");
+    assert_eq!(outcomes[1]["required"], false);
+    assert_eq!(outcomes[1]["passed"], false);
+    assert!(
+        outcomes[1]["detail"]
+            .as_str()
+            .is_some_and(|detail| !detail.is_empty())
+    );
+    assert!(!repository_root.join("optional-proof.txt").exists());
     assert_eq!(std::fs::read_to_string(proof).unwrap(), "verified");
     assert!(!gateway.directory.join("gate-proof.txt").exists());
     assert_eq!(history["attempts"][0]["id"], second["attemptId"]);
