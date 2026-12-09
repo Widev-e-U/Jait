@@ -71,7 +71,7 @@ function quota(overrides: Partial<ProviderUsageSnapshot>): ProviderUsageSnapshot
     ...overrides,
   };
 }
-async function setup(reads: ProviderUsageSnapshot[][]) {
+async function setup(reads: ProviderUsageSnapshot[][], providerType: string) {
   const config = loadConfig();
   const token = await signAuthToken({ id: "user-1", username: "test" }, config.jwtSecret);
   let readIndex = 0;
@@ -82,7 +82,7 @@ async function setup(reads: ProviderUsageSnapshot[][]) {
   const app = Fastify({ logger: false });
   registerProviderRoutes(app, config, {
     providerRegistry: new ProviderRegistry(),
-    providerAccountService: { list: () => [account], refreshUsage } as never,
+    providerAccountService: { list: () => [{ ...account, providerType }], refreshUsage } as never,
     providerUsageService: { listForUser, recordUsage: vi.fn() } as never,
     userService: { getSettings: () => ({ apiKeys: {} }) } as never,
   });
@@ -99,8 +99,8 @@ const __jait_hook_1004 = () => { vi.unstubAllGlobals(); };
 try {
 await (async()=>{
 
-    const live = quota({ status: "rejected", utilization: 1 });
-    const { app, request } = await setup([[live], []]);
+    const live = quota({ providerType: "claude-code", status: "rejected", utilization: 1 });
+    const { app, request } = await setup([[live], []], "claude-code");
     try {
       const response = await request("force");
       __jait_capture(0, (response.statusCode));
