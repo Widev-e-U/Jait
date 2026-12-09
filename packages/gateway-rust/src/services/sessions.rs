@@ -574,8 +574,12 @@ impl<'a> SessionService<'a> {
         let tx = self.db.unchecked_transaction()?;
         tx.execute("INSERT INTO sessions(id,user_id,project_id,name,project_path,created_at,last_active_at,viewed_at,status,metadata) VALUES(?,?,?,?,?,?,?,?,'active',?)",
             params![id,user,source.project_id,name,source.project_path,now,now,now,metadata.get()])?;
-        for row in rows {
-            let message_id = crate::db::identifiers::uuidv7().to_string();
+        // Preserve the source's ID tie-breaker when several rows share a timestamp.
+        let mut message_ids: Vec<_> = (0..rows.len())
+            .map(|_| crate::db::identifiers::uuidv7().to_string())
+            .collect();
+        message_ids.sort_unstable();
+        for (row, message_id) in rows.into_iter().zip(message_ids) {
             tx.execute("INSERT INTO messages(id,session_id,role,content,tool_calls,segments,context_flow,thinking,persona,created_at,author_user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 params![message_id,id,row.0,row.1,row.2,row.3,row.4,row.5,row.6,row.7,row.8])?;
             if let Some(context) = row.4.filter(|v| !v.is_empty()) {
@@ -595,6 +599,11 @@ impl<'a> SessionService<'a> {
                     params![crate::db::identifiers::uuidv7().to_string(),id,live.content,live.tool_calls,live.segments,live.thinking,live.persona,next])?;
             }
         }
+        tx.execute_batch(crate::runtime::chat_projection::FORK_MESSAGES_SCHEMA)?;
+        tx.execute(
+            "INSERT INTO rust_chat_fork_messages(session_id,message_id) SELECT session_id,id FROM messages WHERE session_id=?",
+            [&id],
+        )?;
         tx.commit()?;
         self.get(&id, Some(user))
     }

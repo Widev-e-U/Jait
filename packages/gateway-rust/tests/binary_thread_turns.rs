@@ -35,13 +35,28 @@ impl Gateway {
         let directory = directory.canonicalize().unwrap();
         // The approved write in the consent test replaces this note.
         std::fs::write(directory.join("thread-note.txt"), "original\n").unwrap();
+        let (child, base) = Self::spawn(&directory, extra);
+        Self {
+            child,
+            directory,
+            base,
+        }
+    }
+
+    fn restart(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+        (self.child, self.base) = Self::spawn(&self.directory, &[]);
+    }
+
+    fn spawn(directory: &std::path::Path, extra: &[(&str, String)]) -> (Child, String) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
             .env_clear()
-            .env("HOME", &directory)
+            .env("HOME", directory)
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("JAIT_RUST_APPLICATION", "1")
             .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", &directory)
+            .env("JAIT_RUST_PROJECT_ROOT", directory)
             .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
             .env("JWT_SECRET", "isolated-thread-turns-secret")
             .envs(extra.iter().map(|(key, value)| (*key, value.as_str())))
@@ -70,11 +85,7 @@ impl Gateway {
             }
         };
         assert!(address.starts_with("127.0.0.1:"));
-        Self {
-            child,
-            directory,
-            base: format!("http://{address}"),
-        }
+        (child, format!("http://{address}"))
     }
 }
 
@@ -2802,6 +2813,101 @@ async fn session_fork_freezes_live_chat_progress_through_the_binary() {
         "{parent}"
     );
     assert!(!parent.contains("incomplete snapshot"), "{parent}");
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn session_fork_replays_copied_history_through_the_binary_after_restart() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let mut gateway = Gateway::start();
+    let client = client();
+    let owner = register(&client, &gateway.base).await;
+    configure_model(&client, &gateway.base, &owner, &model_base).await;
+    let parent = new_chat_session(&client, &gateway.base, &owner, &gateway.directory).await;
+    let db_path = gateway.directory.join("gateway.sqlite");
+    // Rows sharing a timestamp sort by ID. The timestamp also sorts after the
+    // first send's wall clock, exercising the native projection's lower bound.
+    let timestamp = (chrono::Utc::now() + chrono::TimeDelta::minutes(1))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    {
+        let db = rusqlite::Connection::open(&db_path).unwrap();
+        db.execute(
+            "INSERT INTO messages(id,session_id,role,content,created_at,thinking,tool_calls) VALUES
+             ('a',?1,'user','original question',?2,NULL,NULL),
+             ('b',?1,'assistant','original answer',?2,'original reasoning','[{\"id\":\"display-only\"}]'),
+             ('c',?1,'system','display notice',?2,NULL,NULL)",
+            rusqlite::params![parent, timestamp],
+        ).unwrap();
+    }
+    let (status, branch) = post_json(
+        &client,
+        &gateway.base,
+        &owner,
+        &format!("/api/sessions/{parent}/fork"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 201, "{branch}");
+    let branch = branch["id"].as_str().unwrap();
+    let copied: Value =
+        serde_json::from_str(&session_messages(&client, &gateway.base, &owner, branch).await)
+            .unwrap();
+    let (status, events) =
+        chat_send(&client, &gateway.base, &owner, branch, "follow up please").await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    let displayed: Value =
+        serde_json::from_str(&session_messages(&client, &gateway.base, &owner, branch).await)
+            .unwrap();
+    let displayed = displayed["messages"].as_array().unwrap();
+    assert_eq!(&displayed[..3], copied["messages"].as_array().unwrap());
+    assert_eq!(displayed[3]["content"], "follow up please");
+    assert_eq!(displayed[4]["content"], "Follow-up answered.");
+
+    gateway.restart();
+    let (status, events) = chat_send(
+        &client,
+        &gateway.base,
+        &owner,
+        branch,
+        "follow up please again",
+    )
+    .await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    let (status, descendant) = post_json(
+        &client,
+        &gateway.base,
+        &owner,
+        &format!("/api/sessions/{branch}/fork"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 201, "{descendant}");
+    let descendant = descendant["id"].as_str().unwrap();
+    let (status, events) = chat_send(
+        &client,
+        &gateway.base,
+        &owner,
+        descendant,
+        "follow up please in descendant",
+    )
+    .await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    let expected_seed = json!([
+        {"role":"user","content":"original question"},
+        {"role":"assistant","content":"original answer","reasoning_content":"original reasoning"}
+    ]);
+    for (index, request) in requests.iter().enumerate() {
+        let messages = request["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 4 + 2 * index, "{messages:?}");
+        assert_eq!(&messages[1..3], expected_seed.as_array().unwrap());
+    }
     model_task.abort();
 }
 

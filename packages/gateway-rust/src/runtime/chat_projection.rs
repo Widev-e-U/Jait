@@ -21,6 +21,22 @@ pub(crate) const CLIENT_IDS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS rust_chat
 /// user message's `segments`, which the Node gateway stores the same way.
 pub(crate) const USER_SEGMENTS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS rust_chat_user_segments (session_id TEXT NOT NULL, log_id INTEGER NOT NULL, segments TEXT NOT NULL, PRIMARY KEY (session_id, log_id))";
 
+// Only the fork service records these IDs, in the same transaction as the copy.
+pub(crate) const FORK_MESSAGES_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS rust_chat_fork_messages (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    PRIMARY KEY (session_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS rust_chat_fork_message_id ON rust_chat_fork_messages(message_id)";
+
+pub(crate) fn has_fork_messages(db: &Connection) -> Result<bool, Error> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='rust_chat_fork_messages')",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 fn has_user_segments(db: &Connection) -> Result<bool, Error> {
     Ok(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='rust_chat_user_segments')",
@@ -40,12 +56,21 @@ fn has_client_ids(db: &Connection) -> Result<bool, Error> {
 pub(crate) fn require_native_history(db: &Connection, session: &str) -> Result<(), Error> {
     let prefix = prefix(session);
     // Client-supplied user message IDs are native once recorded for this session.
-    let sql = if has_client_ids(db)? {
-        "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=?1 AND substr(id,1,length(?2))<>?2 AND id NOT IN (SELECT client_id FROM rust_chat_client_ids WHERE session_id=?1))"
-    } else {
-        "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=?1 AND substr(id,1,length(?2))<>?2)"
-    };
-    let foreign: bool = db.query_row(sql, params![session, prefix], |row| row.get(0))?;
+    let mut sql = String::from(
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=?1 AND substr(id,1,length(?2))<>?2",
+    );
+    if has_client_ids(db)? {
+        sql.push_str(
+            " AND id NOT IN (SELECT client_id FROM rust_chat_client_ids WHERE session_id=?1)",
+        );
+    }
+    if has_fork_messages(db)? {
+        sql.push_str(
+            " AND id NOT IN (SELECT message_id FROM rust_chat_fork_messages WHERE session_id=?1)",
+        );
+    }
+    sql.push(')');
+    let foreign: bool = db.query_row(&sql, params![session, prefix], |row| row.get(0))?;
     if foreign {
         return Err("Existing non-native model history requires an explicit importer".into());
     }
@@ -645,7 +670,21 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     }
     // Synthetic assistants must sort between their user and the next turn,
     // including when original events share the same millisecond.
-    let mut last_stamp = None;
+    let mut last_stamp = if has_fork_messages(db)? {
+        let last: Option<String> = db.query_row(
+            "SELECT MAX(m.created_at) FROM rust_chat_fork_messages f
+             JOIN messages m ON m.id=f.message_id AND m.session_id=f.session_id
+             WHERE f.session_id=?",
+            [session],
+            |row| row.get(0),
+        )?;
+        last.map(|stamp| {
+            chrono::DateTime::parse_from_rfc3339(&stamp).map(|date| date.timestamp_millis())
+        })
+        .transpose()?
+    } else {
+        None
+    };
     for row in &mut projected {
         let millis = chrono::DateTime::parse_from_rfc3339(&row.created_at)?.timestamp_millis();
         row.created_at = next_stamp(millis, &mut last_stamp)?;
