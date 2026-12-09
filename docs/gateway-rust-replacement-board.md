@@ -1260,9 +1260,22 @@ EXIF-rotated JPEG, PNG, GIF, WebP and LZW RGB TIFF and matched rejection of
 malformed and oversized inputs. It reproduced a gap for JPEG-compressed
 YCbCr TIFF (`01a25b8a-ba1b-7a9e-a4c0-d3098a19d527`, independently reproduced in
 `01a25b89-aa31-7720-8ca7-dfba1f40d9ff`). SVG and HEIF decoding also remain
-open for avatars. Preview eligibility uses the reference event's PNG, JPEG,
-WebP or GIF MIME metadata. The MIME check and Teams avatar collage are
-tracked separately from this renderer.
+open for avatars. The Teams avatar collage is tracked separately from this
+renderer.
+[TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
+[Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger encrypted attachments and preview eligibility
+
+Commit `60f8f709` resolves Matrix v2 encrypted attachment references through the
+existing authenticated media download. It verifies the SHA-256 digest before
+AES-256-CTR decryption. Notification previews require an `m.image` event with
+PNG, JPEG, WebP or GIF MIME metadata. The composed test verified encrypted
+media downloads and previews, plain media, corrupted ciphertext rejection and
+an ineligible TIFF preview. Formatting and strict all-target Clippy passed in
+the same run (`01a25b97-ffd5-7751-985d-56894b587497`). The tested file hashes
+matched at commit (`01a25b9c-94f9-7e29-876c-81acdd02643b`).
 [TypeScript service](../packages/gateway/src/services/messenger-service.ts) ·
 [Rust route](../packages/gateway-rust/src/routes/messenger.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
