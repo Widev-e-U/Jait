@@ -1802,7 +1802,70 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         call(M::POST, held.clone(), &other, Some(json!({}))).await.0,
         404
     );
-    let (status, run) = call(M::POST, held.clone(), &owner, Some(json!({"maxWorkers":1}))).await;
+    for (body, message) in [
+        (None, "body must be object"),
+        (
+            Some(json!({"maxWorkers": null})),
+            "body/maxWorkers must be >= 1",
+        ),
+        (
+            Some(json!({"maxWorkers": "9"})),
+            "body/maxWorkers must be <= 8",
+        ),
+        (
+            Some(json!({"maxWorkers": [2.5]})),
+            "body/maxWorkers must be integer",
+        ),
+        (
+            Some(json!({"maxWorkers": [[2]]})),
+            "body/maxWorkers must be integer",
+        ),
+        (
+            Some(json!({"maxWorkers": ""})),
+            "body/maxWorkers must be integer",
+        ),
+    ] {
+        let (status, error) = call(M::POST, held.clone(), &owner, body).await;
+        assert_eq!(status, 400, "{error}");
+        assert_eq!(
+            error,
+            json!({
+                "statusCode": 400, "code": "FST_ERR_VALIDATION", "error": "Bad Request", "message": message,
+            })
+        );
+    }
+    let (status, error) = call(
+        M::POST,
+        held.clone(),
+        &owner,
+        Some(json!({"maxWorkers":"Infinity"})),
+    )
+    .await;
+    assert_eq!(status, 400, "{error}");
+    assert_eq!(error["issues"][0]["code"], "invalid_workers");
+    let (status, error) = call(
+        M::POST,
+        held.clone(),
+        &other,
+        Some(json!({"maxWorkers":"1"})),
+    )
+    .await;
+    assert_eq!(status, 404, "{error}");
+    let (status, error) = call(
+        M::POST,
+        held.clone(),
+        "invalid",
+        Some(json!({"maxWorkers":0})),
+    )
+    .await;
+    assert_eq!(status, 401, "{error}");
+    let (status, run) = call(
+        M::POST,
+        held.clone(),
+        &owner,
+        Some(json!({"maxWorkers":["0x1"],"extra":true})),
+    )
+    .await;
     assert_eq!(status, 201, "{run}");
     assert_eq!(run["run"]["maxWorkers"], 1);
     assert_eq!(run["run"].get("originSessionId"), Some(&Value::Null));

@@ -706,7 +706,7 @@ impl PlanRunStore<'_> {
         &self,
         owner: &str,
         plan: &str,
-        max_workers: u8,
+        max_workers: Option<u8>,
     ) -> rusqlite::Result<CreateRun> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
         let now = now();
@@ -742,6 +742,13 @@ impl PlanRunStore<'_> {
         let (order, parsed_tasks) = match parse_plan_tasks(&plan.tasks) {
             Ok(parsed) => parsed,
             Err(result) => return Ok(result),
+        };
+        let Some(max_workers) = max_workers else {
+            return Ok(CreateRun::Invalid(vec![issue(
+                "invalid_workers",
+                None,
+                "maxWorkers must be an integer from 1 to 8",
+            )]));
         };
         if text_queue_full(&tx, owner)? {
             return Ok(CreateRun::Full);

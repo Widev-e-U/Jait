@@ -228,6 +228,46 @@ corruption into storage after a valid owner upload to exercise recovery while
 preserving the public upload contract. The three composed meeting tests passed
 in `01a259bc-f754-794f-8e4a-ac9735a0fb26`.
 
+## Plan run admission and verification
+
+The [TypeScript create route](../packages/gateway/src/routes/plan-runs.ts)
+accepts a worker count from 1 through 8, including values Fastify coerces from
+scalar JSON or single-item arrays, and defaults to two workers when the field
+is absent. The focused TypeScript probe exercised the HTTP validation envelope,
+owner denial, and a persisted run in `01a259ca-ca19-745c-87ef-beac94568c76`.
+The 11 TypeScript plan route and restart tests passed in
+`01a259c8-cf74-7d8a-99a1-24b9f04eb1e5`. All 11 Rust composed plan and meeting
+cases passed in `01a259c8-af0f-7724-944a-98f994e3a49f` before the combined
+command timed out waiting for the Rust build queue for its next check.
+Formatting and strict Clippy passed for the same Rust patch in
+`01a259d7-29b2-7995-9d41-44c96912f70d`.
+
+The [TypeScript DAG validator](../packages/gateway/src/services/orchestration/dag.ts)
+requires at least one verification gate per task and reads the check from the
+nested `check` object. The [TypeScript command verifier](../packages/gateway/src/services/orchestration/command-verifier.ts)
+uses the consent-aware terminal executor in an owned gateway-local repository or
+an isolated task workspace. The [Rust plan parser](../packages/gateway-rust/src/services/plan_runs.rs)
+accepts missing gates and uses a legacy flat command shape. Its
+[worker](../packages/gateway-rust/src/services/plan_worker.rs) starts a shell
+outside the consent executor. Close the authority gap before accepting the
+reference command shape. ACP and saved-agent execution also remain open. The
+[reference ACP worker](../packages/gateway/src/services/orchestration/acp-worker.ts)
+requires an owner-scoped provider in supervised mode and an isolated write
+worktree, with per-call consent.
+
+The [TypeScript consent access check](../packages/gateway/src/security/control-access.ts)
+resolves workflow session ownership from the run for consent decisions. This
+keeps the normal session authority for chats, terminals and WebSockets.
+[Rust's HTTP consent listing](../packages/gateway-rust/src/runtime/consent_mount.rs)
+and [SQLite decision lease](../packages/gateway-rust/src/security/control_access.rs)
+need a consent-specific workflow owner check before a native verifier can expose
+and resolve approvals. The execution path also needs to recheck the admitted
+attempt and its owned repository after approval, with the attempt's cancellation
+token reaching the terminal executor. The reference checks owner-only read and
+approval in the [workflow consent route suite](../packages/gateway/src/routes/consent-workflow.test.ts).
+All 14 reference plan route, restart and workflow consent tests passed with the
+API inventory freshness check in `01a259d9-d6b6-7702-93d5-1de8d79e76a3`.
+
 ## Preview subscription replay
 
 The reference sends the current preview to a newly subscribed chat socket after
