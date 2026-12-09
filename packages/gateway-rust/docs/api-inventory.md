@@ -1122,7 +1122,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `secret.resolved` — native-tested — `tests/binary_thread_turns.rs::chat_terminal_password_prompt_asks_the_owner_for_a_secret_through_the_binary`
 - server-to-client-candidate: `session-wait.snapshot` — native-tested — `tests/binary_thread_turns.rs::session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary`
 - server-to-client-candidate: `session-wait.updated` — native-tested — `tests/binary_thread_turns.rs::session_waits_follow_consent_and_questions_and_stay_owner_scoped_through_the_binary`
-- server-to-client-candidate: `session.closed` — missing — no binary test — clientOnly
+- server-to-client-candidate: `session.closed` — missing — no binary test — clientOnly — Shared type declaration only. The reference has no sender and the clients have no handler.
 - server-to-client-candidate: `session.created` — native-tested — `tests/binary_ws_messages.rs::subscribe_and_resource_messages_are_scoped_through_the_binary`
 - server-to-client-candidate: `session.error` — native-tested — `tests/binary_thread_turns.rs::failed_thread_turn_persists_public_error_before_broadcasting_status`
 - server-to-client-candidate: `session.started` — native-tested — `tests/binary_voice_assistant_ws.rs::voice_assistant_relays_realtime_frames_with_the_owners_settings`

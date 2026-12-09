@@ -303,6 +303,7 @@ test('the inventory lists the API client event declarations without counting req
   assert.equal(closed?.rustReference, false);
   assert.deepEqual(closed?.clientFiles, ['packages/shared/src/types/message.ts']);
   assert.deepEqual(closed?.binaryTests, []);
+  assert.match(closed?.disposition, /Shared type declaration only/);
   for (const type of ['nodes.get', 'nodes.list', 'nodes.update-permissions', 'nodes.forget', 'screen-share:stop-request']) {
     assert.ok(lookup(type, 'client-to-server-candidate'), type);
     assert.equal(lookup(type, 'server-to-client-candidate'), undefined, type);

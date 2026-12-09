@@ -447,6 +447,18 @@ const wsEntries = websocketInventory(
   },
   wsClientFiles,
 );
+// The shared event union includes this literal, but the reference has no sender
+// and the client scan finds no consumer. Keep it visible as an inventory candidate.
+const sessionClosed = wsEntries.find(({ type, direction }) =>
+  type === 'session.closed' && direction === 'server-to-client-candidate');
+if (sessionClosed) {
+  const declaration = 'packages/shared/src/types/message.ts';
+  if (!sessionClosed.clientOnly || sessionClosed.rustReference
+    || sessionClosed.clientFiles.length !== 1 || sessionClosed.clientFiles[0] !== declaration) {
+    throw new Error('Review the session.closed WebSocket candidate: its source references changed');
+  }
+  sessionClosed.disposition = 'Shared type declaration only. The reference has no sender and the clients have no handler.';
+}
 // The production binary mounts the hub's default path. The HTTP focus, status and grant
 // routes for the other transports do not upgrade connections.
 const wsUpgradeMounts = new Map();
@@ -730,7 +742,7 @@ if (write || check) {
     '',
     'Client-to-server candidates come from the string arms of the Node hub switch on msg.type and of the voice-assistant socket. Server-to-client candidates come from the literal `type` values of object literals in every Node gateway source (read as an AST), literal types passed to broadcast helpers, the voice-assistant frames and the screen-share relays, which forward the type they receive. clientOnly candidates come from client handlers, serialized frames and the API client event union when the Node scan has no entry in that direction. Forwarded web events are read from their reviewed downstream switches. These are source candidates and can include events declared by the client that the server never emits. A Rust reference is only a lexical match: a client-to-server reference is a handler arm in the Rust hub, and a server-to-client reference is the quoted type name anywhere in the Rust sources, so an unrelated quoted word (for example the voice-assistant frame "status") can match. It does not establish mounting, behavior, coverage, or parity.',
     '',
-    ...wsEntries.filter((w) => w.direction !== 'upgrade').map((w) => `- ${w.direction}: \`${w.type}\` — ${w.rustStatus} — ${w.binaryTests.map((t) => `\`${t.file}::${t.name}\``).join(', ') || 'no binary test'}${w.clientOnly ? ' — clientOnly' : ''}`),
+    ...wsEntries.filter((w) => w.direction !== 'upgrade').map((w) => `- ${w.direction}: \`${w.type}\` — ${w.rustStatus} — ${w.binaryTests.map((t) => `\`${t.file}::${t.name}\``).join(', ') || 'no binary test'}${w.clientOnly ? ' — clientOnly' : ''}${w.disposition ? ` — ${w.disposition}` : ''}`),
     '',
     '### Reviewed client literals outside the WebSocket protocol',
     '',

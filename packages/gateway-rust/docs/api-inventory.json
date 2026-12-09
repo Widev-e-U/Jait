@@ -10348,6 +10348,7 @@
       "clientFiles": [
         "packages/shared/src/types/message.ts"
       ],
+      "disposition": "Shared type declaration only. The reference has no sender and the clients have no handler.",
       "status": "missing",
       "binaryTests": [],
       "rustStatus": "missing"
