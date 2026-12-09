@@ -61,7 +61,10 @@ struct Gateway {
 
 impl Gateway {
     async fn spawn(prefix: &str, extra_env: &[(&str, String)]) -> Self {
-        let directory = scratch_dir(prefix);
+        Self::spawn_in(scratch_dir(prefix), extra_env).await
+    }
+
+    async fn spawn_in(directory: PathBuf, extra_env: &[(&str, String)]) -> Self {
         let state_dir = directory.join(".jait");
         std::fs::create_dir_all(&state_dir).unwrap();
         let db_path = state_dir.join("gateway.sqlite");
@@ -248,6 +251,8 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let presence_calls = Arc::new(AtomicUsize::new(0));
     let sync_phase = Arc::new(AtomicUsize::new(0));
     let sync_phase_fixture = sync_phase.clone();
+    let release_restart_sync = Arc::new(tokio::sync::Notify::new());
+    let release_restart_fixture = release_restart_sync.clone();
     let engineering_joined = Arc::new(AtomicBool::new(true));
     let sync_engineering_joined = engineering_joined.clone();
     let leave_engineering = engineering_joined.clone();
@@ -323,6 +328,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                 let c = sync_c.clone();
                 let encryption_file = sync_encryption_file.clone();
                 let phase = sync_phase_fixture.load(Ordering::SeqCst);
+                let release_restart_fixture = release_restart_fixture.clone();
                 let joined = sync_engineering_joined.load(Ordering::SeqCst);
                 let unread_phase = unread_projection_fixture.load(Ordering::SeqCst);
                 let show_created_room = created_room_fixture.load(Ordering::SeqCst);
@@ -334,6 +340,13 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                 let release_fixture = release_fixture.clone();
                 async move {
                     let n = c.fetch_add(1, Ordering::SeqCst);
+                    if phase == 10 {
+                        return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    }
+                    if phase == 11 {
+                        release_restart_fixture.notified().await;
+                        return axum::Json(json!({"next_batch":"after-restart"})).into_response();
+                    }
                     let event_id = if delay_fixture.swap(false, Ordering::SeqCst) {
                         delayed_fixture.notify_one();
                         release_fixture.notified().await;
@@ -684,7 +697,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                             });
                         }
                     }
-                    axum::Json(response)
+                    axum::Json(response).into_response()
                 }
             }),
         )
@@ -1008,14 +1021,11 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         let _ = axum::serve(listener, app).await;
     });
 
-    let gateway = Gateway::spawn(
-        "batch4-messenger-http",
-        &[
-            ("JAIT_MESSENGER_SYNC_INTERVAL_MS", "120".into()),
-            ("JAIT_MESSENGER_PRESENCE_INTERVAL_MS", "120".into()),
-        ],
-    )
-    .await;
+    let gateway_env = [
+        ("JAIT_MESSENGER_SYNC_INTERVAL_MS", "120".into()),
+        ("JAIT_MESSENGER_PRESENCE_INTERVAL_MS", "120".into()),
+    ];
+    let mut gateway = Gateway::spawn("batch4-messenger-http", &gateway_env).await;
     let client = reqwest::Client::new();
     let (owner, other) = register_two_users(&client, &gateway.base).await;
 
@@ -2495,6 +2505,65 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             .all(|(action, room)| action == "join"
                 && matches!(room.as_str(), "!teams-first:local" | "!teams-second:local"))
     );
+
+    let wait_for_sync_status = async |url: &str, expected: &str| {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let response: Value = client
+                    .get(url)
+                    .bearer_auth(&owner)
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                if response["snapshot"]["status"] == expected {
+                    return response;
+                }
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        })
+        .await
+        .expect("Matrix snapshot should reflect sync readiness")
+    };
+    sync_phase.store(10, Ordering::SeqCst);
+    let interrupted = wait_for_sync_status(&messenger_url, "reconnecting").await;
+    assert_eq!(
+        interrupted["snapshot"]["error"],
+        "Matrix connection interrupted. The gateway is retrying."
+    );
+    sync_phase.store(9, Ordering::SeqCst);
+    let recovered = wait_for_sync_status(&messenger_url, "ready").await;
+    assert!(recovered["snapshot"]["error"].is_null());
+
+    gateway.child.kill().unwrap();
+    gateway.child.wait().unwrap();
+    sync_phase.store(11, Ordering::SeqCst);
+    let restarted = Gateway::spawn_in(gateway.directory.clone(), &gateway_env).await;
+    let restarted_url = format!("{}/api/messenger", restarted.base);
+    let awaiting = wait_for_sync_status(&restarted_url, "reconnecting").await;
+    assert_eq!(awaiting["snapshot"]["session"]["userId"], "@alice:local");
+    assert!(awaiting["snapshot"]["error"].is_null());
+    let cached = client
+        .get(format!("{restarted_url}?roomId=%21encrypted%3Alocal"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(cached.contains("$hidden-parent-reply"));
+    assert!(!cached.contains("Excluded Matrix reference"));
+    assert!(!cached.contains("\"id\":\"$plaintext-reference\""));
+    sync_phase.store(9, Ordering::SeqCst);
+    release_restart_sync.notify_one();
+    wait_for_sync_status(&restarted_url, "ready").await;
 
     hs_task.abort();
 }

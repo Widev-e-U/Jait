@@ -387,6 +387,14 @@ impl LoadedRoom {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SyncReadiness {
+    #[default]
+    AwaitingSync,
+    Ready,
+    Interrupted,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct PersistedSession {
     #[serde(skip, default = "uuid::Uuid::new_v4")]
@@ -395,6 +403,8 @@ struct PersistedSession {
     command_lock: Arc<AsyncMutex<()>>,
     #[serde(skip)]
     membership_revision: u64,
+    #[serde(skip)]
+    sync_readiness: SyncReadiness,
     #[serde(skip)]
     teams_invites: TeamsInvites,
     owner_id: String,
@@ -532,14 +542,18 @@ fn messenger_snapshot(
         }
         rooms.sort_by_key(|(timestamp, _)| std::cmp::Reverse(*timestamp));
     }
-    let status = match session {
-        None => "disconnected",
-        Some(session) if session.sync_ticks == 0 => "reconnecting",
-        Some(_) => "ready",
+    let (status, error) = match session.map(|session| session.sync_readiness) {
+        None => ("disconnected", None),
+        Some(SyncReadiness::AwaitingSync) => ("reconnecting", None),
+        Some(SyncReadiness::Ready) => ("ready", None),
+        Some(SyncReadiness::Interrupted) => (
+            "reconnecting",
+            Some("Matrix connection interrupted. The gateway is retrying."),
+        ),
     };
     let summary = json!({
         "status": status,
-        "error": null,
+        "error": error,
         "session": session.map(|session| json!({
             "homeserver": session.homeserver,
             "userId": session.user_id,
@@ -733,48 +747,56 @@ impl NativeMessengerService {
         for (owner_id, generation, membership_revision, homeserver, access_token, user_id, since) in
             snapshot
         {
-            if let Ok(update) = self
+            let update = self
                 .fetch_sync(&homeserver, &access_token, &user_id, since.as_deref())
-                .await
-            {
-                let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(session) = guard.get_mut(&owner_id).filter(|s| {
-                    s.generation == generation && s.membership_revision == membership_revision
-                }) {
-                    if let Some(next_batch) = update.next_batch {
-                        session.next_batch = Some(next_batch);
-                    }
-                    session.invite_state_synced = true;
-                    let baselined = session.sync_ticks > 0;
-                    let mut changed = merge_rooms(&mut session.rooms, update.rooms, baselined);
-                    for room in &mut session.rooms {
-                        if (room.joined || room.invited) && update.departed_rooms.contains(&room.id)
-                        {
-                            room.joined = false;
-                            room.invited = false;
-                            changed = true;
-                        }
-                    }
-                    session
-                        .teams_invites
-                        .update(update.teams_invites, |room_id| {
-                            session
-                                .rooms
-                                .iter()
-                                .any(|room| room.id == room_id && room.invited)
-                        });
-                    if let Some(direct_rooms) = update.direct_rooms
-                        && session.direct_rooms != direct_rooms
-                    {
-                        session.direct_rooms = direct_rooms;
-                        changed = true;
-                    }
-                    session.sync_ticks = session.sync_ticks.saturating_add(1);
-                    self.save_session(session);
-                    if changed {
-                        self.notify_owner(&owner_id, MESSENGER_CHANGED);
-                    }
+                .await;
+            let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(session) = guard.get_mut(&owner_id).filter(|session| {
+                session.generation == generation
+                    && session.membership_revision == membership_revision
+            }) else {
+                continue;
+            };
+            let Ok(update) = update else {
+                if session.sync_readiness != SyncReadiness::Interrupted {
+                    session.sync_readiness = SyncReadiness::Interrupted;
+                    self.notify_owner(&owner_id, MESSENGER_CHANGED);
                 }
+                continue;
+            };
+            let became_ready = session.sync_readiness != SyncReadiness::Ready;
+            session.sync_readiness = SyncReadiness::Ready;
+            if let Some(next_batch) = update.next_batch {
+                session.next_batch = Some(next_batch);
+            }
+            session.invite_state_synced = true;
+            let baselined = session.sync_ticks > 0;
+            let mut changed = merge_rooms(&mut session.rooms, update.rooms, baselined);
+            for room in &mut session.rooms {
+                if (room.joined || room.invited) && update.departed_rooms.contains(&room.id) {
+                    room.joined = false;
+                    room.invited = false;
+                    changed = true;
+                }
+            }
+            session
+                .teams_invites
+                .update(update.teams_invites, |room_id| {
+                    session
+                        .rooms
+                        .iter()
+                        .any(|room| room.id == room_id && room.invited)
+                });
+            if let Some(direct_rooms) = update.direct_rooms
+                && session.direct_rooms != direct_rooms
+            {
+                session.direct_rooms = direct_rooms;
+                changed = true;
+            }
+            session.sync_ticks = session.sync_ticks.saturating_add(1);
+            self.save_session(session);
+            if changed || became_ready {
+                self.notify_owner(&owner_id, MESSENGER_CHANGED);
             }
         }
     }
@@ -1486,7 +1508,7 @@ impl NativeMessengerService {
             let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let session = guard
                 .get(owner)
-                .filter(|session| session.sync_ticks > 0)
+                .filter(|session| session.sync_readiness == SyncReadiness::Ready)
                 .ok_or(())?;
             let room = session
                 .rooms
@@ -2423,6 +2445,11 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
         generation: uuid::Uuid::new_v4(),
         command_lock: Default::default(),
         membership_revision: 0,
+        sync_readiness: if sync_ticks > 0 {
+            SyncReadiness::Ready
+        } else {
+            SyncReadiness::Interrupted
+        },
         teams_invites: update.teams_invites,
         owner_id: user.id.clone(),
         homeserver,

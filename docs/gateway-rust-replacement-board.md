@@ -1593,6 +1593,23 @@ this execution records focused working-tree evidence.
 [TypeScript serialization](../packages/gateway/src/services/messenger-service.ts#L780) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger Matrix sync readiness
+
+A restored direct Matrix session reports loading until this gateway process
+successfully syncs. A failed sync reports disconnected while the saved room
+snapshot remains readable. A later successful sync restores readiness. The
+composed Messenger fixture covers interruption, recovery, and a gateway
+restart with a persisted Matrix session.
+
+Formatting, the composed Messenger regression, all 12 reference differential
+tests, and strict all-target Clippy passed in
+`01a25cf3-a70e-76f7-a613-04fa4ce52f2a`. Recorded hashes match the tested working
+tree based on `4abed15b`. The run included unrelated unstaged inputs, including
+Rust and TypeScript Messenger service changes, Teams host-port changes, and
+meeting changes. This execution records focused working-tree evidence.
+[TypeScript readiness](../packages/gateway/src/services/messenger-service.ts) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Messenger search and snapshot contracts
 
 The direct-session search in `56ad98b4` uses the TypeScript `{ roomId,
