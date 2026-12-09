@@ -2596,6 +2596,21 @@ is offline or reports that it no longer tracks the stale session, the route
 can clear recovery. The same composed test restarts the binary and checks the
 offline path, grant denial, and a recovery record replaced during the request.
 
+For running threads with a persisted remote provider session, the composed
+Rust gateway decodes remote message and tool frames with the remote CLI adapter's
+normalizer and stores the mapped activity. The write requires the registered
+socket, current credential, agent grant and a unique binding on the same owner,
+node and provider session. Rust sends committed activities to that owner with
+the reference envelope’s empty `sessionId`. The web automation hook indexes
+activity by `payload.threadId` and does not depend on cross-owner delivery.
+The TypeScript `provider.event` handler forwards events by provider session ID to
+`RemoteCliProvider`, and the handler in `routes/threads.ts` calls
+`logProviderEvent`. The composed Rust relay test covers a desktop notification,
+a direct tool frame, the same provider session ID under different owners and
+nodes, a replaced session, and grant revocation. The send path for legacy rows continues to use its chat session ID.
+Remote lifecycle transitions and assistant token checkpoints require separate
+integration with the start, stop and interrupt paths.
+
 ## Paired-node credential limitation
 
 The Rust composition mounts the node credential issuance and revocation HTTP

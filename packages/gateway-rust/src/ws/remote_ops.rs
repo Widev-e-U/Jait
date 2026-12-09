@@ -530,22 +530,60 @@ impl WsHub {
         );
     }
 
-    pub(super) fn receive_remote_provider_event(&self, client_id: &str, payload: &Value) {
+    pub(super) async fn receive_remote_provider_event(&self, client_id: &str, payload: &Value) {
         let Some(session_id) = payload["sessionId"].as_str().filter(|id| !id.is_empty()) else {
             return;
         };
         let Some(event) = payload.get("event").filter(|v| !v.is_null()) else {
             return;
         };
-        self.relay_paired_node_event_to_owner(
-            client_id,
-            "session.event",
-            Some(session_id),
-            json!({
-                "sessionId": session_id,
-                "event": event,
-            }),
-        );
+        let Some(nodes) = &self.config.nodes else {
+            return;
+        };
+        let Some((credential, identity)) = self
+            .inner
+            .lock()
+            .expect("hub state")
+            .clients
+            .get(client_id)
+            .and_then(|client| client.node.clone())
+        else {
+            return;
+        };
+        if !matches!(
+            self.capability_target(&identity.user_id, &identity.node_id, NodeCapability::Agent)
+                .await,
+            Ok(target) if target == client_id
+        ) || self.current_node(client_id).await != Some(true)
+        {
+            return;
+        }
+        let activities = nodes
+            .persist_remote_provider_activities(
+                client_id.to_owned(),
+                credential,
+                identity.clone(),
+                session_id.to_owned(),
+                event.clone(),
+            )
+            .await;
+        for activity in activities {
+            self.broadcast_user_event(
+                &identity.user_id,
+                envelope("thread.activity", Some(""), activity),
+            );
+        }
+        if nodes.is_registered_socket(&identity.node_id, client_id) {
+            self.relay_paired_node_event_to_owner(
+                client_id,
+                "session.event",
+                Some(session_id),
+                json!({
+                    "sessionId": session_id,
+                    "event": event,
+                }),
+            );
+        }
     }
 
     /// Send a typed UI command to authenticated browser clients belonging to `user_id`.

@@ -1172,6 +1172,16 @@ pub trait WsNodeControl: Send + Sync {
     ) -> BoxFuture<'_, Result<String, FilesystemRequestError>> {
         Box::pin(async { Err(FilesystemRequestError::Unavailable) })
     }
+    fn persist_remote_provider_activities(
+        &self,
+        _client_id: String,
+        _credential: String,
+        _identity: node_credentials::NodeIdentity,
+        _session_id: String,
+        _event: Value,
+    ) -> BoxFuture<'_, Vec<Value>> {
+        Box::pin(async { Vec::new() })
+    }
     /// Registry-only lookup that can run under the hub mutex.
     fn is_registered_socket(&self, node_id: &str, client_id: &str) -> bool;
     /// Mirrors the reference `canAccessNode`: the gateway belongs to its owner, any other node to
@@ -4222,7 +4232,7 @@ async fn handle_message(
             }
         } else if current && kind == Some("provider.event") {
             if let Some(payload) = parsed.get("payload") {
-                hub.receive_remote_provider_event(client_id, payload);
+                hub.receive_remote_provider_event(client_id, payload).await;
             }
         } else {
             let _ = hub.send_to_client(
