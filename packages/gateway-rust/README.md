@@ -101,6 +101,15 @@ Composed tests in `tests/binary_thread_turns.rs` cover delivery and read state
 (`goal_changes_during_chat_turn_suppress_completion_notifications`), and the title-only fallback
 and backend default for ACP (`acp_completion_notification_uses_the_owners_jait_backend_default`).
 
+When a local HTTP chat reaches the native model round cap, its live stream and replay
+end with `done` and `hit_max_rounds: true`. The [web chat hook](../../apps/web/src/hooks/useChat.ts)
+uses that flag to show Continue. The [TypeScript chat route](../gateway/src/routes/chat.ts)
+also suppresses completion notifications when `hitMaxRounds` is set. TypeScript runs HTTP
+chat in continuous mode and produces the assistant pause text only for bounded runs of its
+[agent loop](../gateway/src/tools/agent-loop.ts). Rust retains the four-round cap to bound
+model and tool execution. The composed test `chat_round_limit_offers_continue_without_a_completion_notification`
+checks live delivery, replay, and a follow-up through the same session.
+
 ## Chat waiting state — 2026-12-03
 
 The composed binary now keeps the reference's per-chat waiting list (`runtime/session_waits_host.rs`, which runs the

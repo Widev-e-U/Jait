@@ -1192,6 +1192,10 @@ async fn start_turn(
                 Err(SessionTurnError::Turn(TurnError::Cancelled)) => {
                     json!({"type":"done","session_id":session_id,"cancelled":true,"prompt_count":null,"remaining_prompts":null})
                 }
+                Err(SessionTurnError::Turn(TurnError::RoundLimit)) => {
+                    // The client uses this terminal frame to offer Continue.
+                    json!({"type":"done","session_id":session_id,"hit_max_rounds":true,"prompt_count":null,"remaining_prompts":null})
+                }
                 Err(error) => json!({"type":"error","message":public_error(error)}),
             }
         };

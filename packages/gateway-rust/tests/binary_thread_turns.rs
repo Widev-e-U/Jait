@@ -114,13 +114,18 @@ impl Model {
     }
 
     fn answer(&self, body: Value) -> String {
-        let last = body["messages"]
-            .as_array()
-            .and_then(|messages| messages.last())
-            .cloned()
-            .unwrap_or(Value::Null);
+        let messages = body["messages"].as_array().unwrap();
+        let last = messages.last().cloned().unwrap_or(Value::Null);
+        let exhaust_rounds = messages
+            .iter()
+            .rev()
+            .find(|message| message["role"] == "user")
+            .is_some_and(|message| message["content"] == "exhaust the tool rounds");
+        let call_id = format!("call_round_{}", messages.len());
         self.requests.lock().unwrap().push(body);
-        let event = if last["role"] == "tool" {
+        let event = if exhaust_rounds {
+            tool_call_for(&call_id, "fixture_unavailable_tool", json!({}))
+        } else if last["role"] == "tool" {
             text_event("Note written.")
         } else {
             match last["content"].as_str().unwrap_or_default() {
@@ -2754,6 +2759,57 @@ async fn goal_changes_during_chat_turn_suppress_completion_notifications() {
     let notification = ws.until("notification", WAIT).await.unwrap();
     assert_eq!(notification["payload"]["body"], "Answered the follow-up");
     assert_eq!(model.summary_requests.lock().unwrap().len(), 1);
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn chat_round_limit_offers_continue_without_a_completion_notification() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    configure_model(&client, base, &owner, &model_base).await;
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let mut ws = WsClient::connect(base, &owner).await;
+
+    let (status, events) =
+        chat_send(&client, base, &owner, &session, "exhaust the tool rounds").await;
+    assert_eq!(status, 200, "{events:?}");
+    let terminal = events.last().unwrap();
+    assert_eq!(terminal["type"], "done", "{events:?}");
+    assert_eq!(terminal["hit_max_rounds"], true);
+    assert_eq!(terminal["session_id"], session);
+    assert_eq!(model.requests.lock().unwrap().len(), 4);
+
+    let replay = client
+        .get(format!("{base}/api/sessions/{session}/stream"))
+        .header("Last-Event-ID", "0")
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), 200);
+    let mut replayed = read_chat_sse_turn(replay).await.pop().unwrap();
+    assert_eq!(
+        replayed.as_object_mut().unwrap().remove("replay"),
+        Some(json!(true))
+    );
+    assert_eq!(&replayed, terminal);
+    assert!(
+        ws.until("notification", Duration::from_millis(500))
+            .await
+            .is_none()
+    );
+    assert!(model.summary_requests.lock().unwrap().is_empty());
+
+    let (status, events) = chat_send(&client, base, &owner, &session, "follow up please").await;
+    assert_eq!(status, 200, "{events:?}");
+    let terminal = events.last().unwrap();
+    assert_eq!(terminal["type"], "done", "{events:?}");
+    assert_ne!(terminal["hit_max_rounds"], true);
+    assert!(ws.until("notification", WAIT).await.is_some());
     model_task.abort();
 }
 
