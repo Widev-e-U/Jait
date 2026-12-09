@@ -2623,6 +2623,24 @@ nodes, a replaced session, and grant revocation. The send path for legacy rows c
 Remote lifecycle transitions and assistant token checkpoints require separate
 integration with the start, stop and interrupt paths.
 
+## Stored team handoff authority on thread routes
+
+The Rust thread settings and turn routes read the persisted grants for deliveries
+owned by the authenticated user's room. They retain supervision across grants and
+treat an empty tool allowlist as a restriction. Running legacy model deliveries
+without a grant imply supervision. Completed legacy deliveries apply only when an
+explicit grant was stored. This follows the status and owner rules in
+`packages/gateway/src/services/team-handoff-authority.ts`, with an additional
+room match on the stored message.
+
+Rust rejects turns with a stored handoff grant until the local or paired provider
+path can apply the source session's consent scope and enforce the tool allowlist.
+The reference applies those permissions in `packages/gateway/src/index.ts` and
+checks provider mode or active-session compatibility in `routes/threads.ts`.
+The Rust composed thread-route test exercises the owner boundary, the legacy
+status rule, and external turn refusal for an empty allowlist. Scoped built-in
+execution and provider supervision remain open replacement requirements.
+
 ## Paired-node credential limitation
 
 The Rust composition mounts the node credential issuance and revocation HTTP

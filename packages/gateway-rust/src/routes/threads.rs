@@ -35,6 +35,7 @@ use serde_json::{Map, Value, json};
 
 use crate::routes::auth::{self, AuthState};
 use crate::security::consent_manager::ConsentManager;
+use crate::services::team_handoff_authority;
 use crate::services::thread_activity::ThreadText;
 use crate::services::thread_recovery::get_recovery;
 use crate::ws::{FilesystemRequestError, WsHub};
@@ -1722,12 +1723,23 @@ async fn patch_thread(
         }
     }
 
+    let external_provider = assignments.iter().any(|(column, value)| {
+        *column == "provider_id" && matches!(value, SqlValue::Text(provider) if provider != "jait")
+    });
+    let full_access = body.get("runtimeMode").and_then(Value::as_str) == Some("full-access");
     let lifecycle = state.lifecycle.clone();
     let updated = run(&state, move |conn| {
         let tx =
             rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
         if select_owned_thread(&tx, &id, &user_id)?.is_none() {
-            return Ok(None);
+            return Ok(Ok(None));
+        }
+        if (external_provider || full_access)
+            && let Some(handoff) = team_handoff_authority::for_thread(&tx, &user_id, &id)?
+            && ((external_provider && handoff.has_tool_limits)
+                || (full_access && handoff.requires_supervision))
+        {
+            return Ok(Err("This thread is limited by the team handoff that started it. Start new work to use broader permissions."));
         }
         let updated = update_thread(&tx, &id, &assignments)?;
         if let Some(pr_state) = pr_state_change {
@@ -1753,13 +1765,14 @@ async fn patch_thread(
                 json!({"threadId": id, "thread": thread}),
             );
         }
-        Ok(updated)
+        Ok(Ok(updated))
     })
     .await;
 
     match updated {
-        Ok(Some(thread)) => json_response(200, thread),
-        Ok(None) => error_response(404, "Thread not found"),
+        Ok(Ok(Some(thread))) => json_response(200, thread),
+        Ok(Ok(None)) => error_response(404, "Thread not found"),
+        Ok(Err(message)) => error_response(403, message),
         Err(response) => *response,
     }
 }

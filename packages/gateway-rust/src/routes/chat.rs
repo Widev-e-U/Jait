@@ -22,7 +22,7 @@ use crate::{
     services::{
         projects::local_execution_allowed,
         sessions::{SessionFilter, SessionRecord, SessionService},
-        thread_recovery,
+        team_handoff_authority, thread_recovery,
         users::UserService,
     },
 };
@@ -2127,12 +2127,12 @@ async fn admit_thread_turn(
         .auth
         .with_database(move |db| {
             use rusqlite::OptionalExtension;
-            Ok::<_, DbError>(
-                db.query_row(
+            let row = db
+                .query_row(
                     "SELECT session_id, status, pr_state, provider_id, model, reasoning_effort, \
                      execution_node_id, provider_session_id \
                      FROM agent_threads WHERE id = ?1 AND user_id = ?2",
-                    rusqlite::params![lookup, owner],
+                    rusqlite::params![&lookup, &owner],
                     |row| {
                         Ok((
                             row.get::<_, Option<String>>(0)?,
@@ -2151,15 +2151,37 @@ async fn admit_thread_turn(
                         ))
                     },
                 )
-                .optional()?,
-            )
+                .optional()?;
+            let Some(row) = row else {
+                return Ok::<_, DbError>(None);
+            };
+            let handoff = team_handoff_authority::for_thread(db, &owner, &lookup)?;
+            Ok(Some((row, handoff)))
         })
         .await;
-    let (session_id, status, pr_state, selection, execution_node, provider_session_id) = match row {
-        Ok(Some(row)) => row,
-        Ok(None) => return response(404, json!({"error":"Thread not found"})),
-        Err(_) => return auth::internal_error(),
-    };
+    let ((session_id, status, pr_state, selection, execution_node, provider_session_id), handoff) =
+        match row {
+            Ok(Some(row)) => row,
+            Ok(None) => return response(404, json!({"error":"Thread not found"})),
+            Err(_) => return auth::internal_error(),
+        };
+    let remote_node = execution_node.as_deref().filter(|node| *node != "gateway");
+    if let Some(handoff) = handoff {
+        let external = selection.provider.is_some() || remote_node.is_some();
+        let error = match action {
+            ThreadAction::Start | ThreadAction::Resume if external && handoff.has_tool_limits => {
+                "The provider cannot enforce this team handoff's tool limits."
+            }
+            ThreadAction::Start | ThreadAction::Resume
+                if external && handoff.requires_supervision =>
+            {
+                "The provider does not support the runtime mode required by this team handoff."
+            }
+            _ => "The active thread cannot enforce this team handoff's permissions.",
+        };
+        // Both provider paths still need the source handoff's isolated consent scope.
+        return response(403, json!({"error": error}));
+    }
     let status = status.unwrap_or_default();
     if action == ThreadAction::Resume {
         if !matches!(status.as_str(), "error" | "interrupted")
@@ -2183,7 +2205,7 @@ async fn admit_thread_turn(
     if let Err(error) = check_thread_halt(&state, &user.id, action).await {
         return *error;
     }
-    if let Some(node) = execution_node.as_deref().filter(|node| *node != "gateway") {
+    if let Some(node) = remote_node {
         let remote_session_id = provider_session_id.as_deref().or(session_id.as_deref());
         if let (Some(hub), Some(session_id)) = (
             state

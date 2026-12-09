@@ -27,6 +27,7 @@ pub mod thread_defaults;
 
 pub mod thread_history;
 
+pub(crate) mod team_handoff_authority;
 pub mod thread_recovery;
 
 pub mod device_registry;
