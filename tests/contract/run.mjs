@@ -22,13 +22,20 @@ const mode = parallelWorker ? 'test' : requestedMode
 const binaryModes = { internal: 'internal-contract', coverage: 'coverage', 'translated-report': 'translated-contract', 'resource-baseline': 'resource-baseline', interfaces: 'interfaces' }
 if (!['run', 'internal', 'coverage', 'test', 'translated', 'translated-report', 'resource-baseline', 'interfaces', 'source-review', 'fmt', 'clippy'].includes(mode)) throw new Error('Expected run, internal, coverage, test, translated, translated-report, resource-baseline, interfaces, source-review, fmt or clippy')
 const testTargets = []
+const testArguments = []
 if (parallelFlag || parallelWorker) {
-  if (args.length % 2 !== 0 || args.some((arg, index) => index % 2 === 0
+  const separator = args.indexOf('--')
+  const selectors = separator < 0 ? args : args.slice(0, separator)
+  const filters = separator < 0 ? [] : args.slice(separator + 1)
+  if (selectors.length % 2 !== 0 || selectors.some((arg, index) => index % 2 === 0
     ? arg !== '--test'
-    : !arg || arg.startsWith('-') || arg === 'source_review')) {
-    throw new Error('Parallel tests accept only repeated --test <target> selectors; run filters, Cargo flags and source_review through their existing serial commands')
+    : !arg || arg.startsWith('-') || arg === 'source_review')
+    || (separator >= 0 && (!selectors.length || !filters.length || filters.length > 2
+      || !filters[0] || filters[0].startsWith('-') || (filters.length === 2 && filters[1] !== '--exact')))) {
+    throw new Error('Parallel tests accept only repeated --test <target> selectors, optionally followed by -- <filter> [--exact]; use serial commands for other flags and source_review')
   }
-  for (let index = 1; index < args.length; index += 2) testTargets.push(args[index])
+  for (let index = 1; index < selectors.length; index += 2) testTargets.push(selectors[index])
+  testArguments.push(...filters)
 }
 // Differential tests depend on Bun's observable URL, SQLite and ICU behavior.
 // An older Bun earlier on PATH can otherwise produce misleading parity failures.
@@ -74,7 +81,7 @@ if (parallelWorker) {
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, interrupt)
   try {
     process.exitCode = await parallelContracts({
-      cargo, manifest, target: buildArtifacts, root, testTargets,
+      cargo, manifest, target: buildArtifacts, root, testTargets, testArguments,
       workers: process.env.JAIT_CONTRACT_WORKERS === undefined ? 3 : Number(process.env.JAIT_CONTRACT_WORKERS),
       env: { ...buildEnv, CARGO_TERM_PROGRESS_WHEN: 'never', CARGO_TERM_COLOR: 'never' },
       signal: controller.signal,

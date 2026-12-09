@@ -131,13 +131,18 @@ function suiteTimings(path, manifest, target) {
 
 /** Discover every executable for the requested targets from Cargo's --no-run stream. */
 export async function parallelContracts({
-  cargo, manifest, target, root, env = process.env, workers = 3, testThreads = 4, testTargets = [],
+  cargo, manifest, target, root, env = process.env, workers = 3, testThreads = 4, testTargets = [], testArguments = [],
   signal, reportRoot = join(root, '.jait/artifacts/contract-parallel'),
 }) {
   if (!Number.isInteger(workers) || workers < 1 || workers > 16) throw new Error('Expected 1–16 suite workers');
   if (!Number.isInteger(testThreads) || testThreads < 1 || testThreads > 4) throw new Error('Expected 1–4 test threads per ordinary suite');
   if (!Array.isArray(testTargets) || testTargets.some(name => typeof name !== 'string' || !name || name.startsWith('-'))) {
     throw new Error('Expected test target names');
+  }
+  if (!Array.isArray(testArguments) || (testArguments.length && (!testTargets.length || testArguments.length > 2
+    || typeof testArguments[0] !== 'string' || !testArguments[0] || testArguments[0].startsWith('-')
+    || (testArguments.length === 2 && testArguments[1] !== '--exact')))) {
+    throw new Error('Expected one test filter with optional --exact and named test targets');
   }
   mkdirSync(reportRoot, { recursive: true });
   const directory = mkdtempSync(join(reportRoot, 'run-'));
@@ -174,13 +179,14 @@ export async function parallelContracts({
         || a.index - b.index;
     });
     console.error('[contracts] Running ' + suites.length + ' test executables with ' + workers + ' workers, ' + testThreads + ' threads per ordinary suite; 8 for translated tests');
+    if (testArguments.length) console.error('[contracts] Filtering test cases: ' + JSON.stringify(testArguments));
     const work = async () => {
       while (queue.length && !controller.signal.aborted) {
         const suite = queue.shift();
         const log = join(directory, suite.index + '-' + suite.name.replace(/[^a-zA-Z0-9_-]/g, '_') + '.log');
         console.error('[contracts] Starting ' + suite.name + '; log: ' + log);
         const begin = Date.now();
-        const result = await execute(suite.executable, [], {
+        const result = await execute(suite.executable, testArguments, {
           cwd: dirname(manifest), env: { ...childEnv, RUST_TEST_THREADS: String(suite.name === 'tail_static' ? 8 : suite.name === 'source_review' ? 1 : testThreads), JAIT_SOURCE_REVIEW_WORKERS: childEnv.JAIT_SOURCE_REVIEW_WORKERS ?? String(testThreads) }, log, signal: controller.signal,
           onFailure: () => controller.abort(new Error('Contract suite failed: ' + suite.name)),
         });
@@ -206,7 +212,7 @@ export async function parallelContracts({
       });
       passed = docs.code === 0 && !docs.cancelled;
     }
-    if (passed) {
+    if (passed && !testArguments.length) {
       try {
         writeEvidence(join(reportRoot, 'suite-timings.json'), {
           format: 1, manifest, target,
@@ -223,7 +229,7 @@ export async function parallelContracts({
   } finally {
     signal?.removeEventListener('abort', interrupted);
     writeFileSync(join(directory, 'report.json'), JSON.stringify({
-      passed, workers, testThreads, testTargets, buildJobs: childEnv.CARGO_BUILD_JOBS, durationMs: Date.now() - started,
+      passed, workers, testThreads, testTargets, testArguments, buildJobs: childEnv.CARGO_BUILD_JOBS, durationMs: Date.now() - started,
       discovered: suites.length, completed: results.length, results: results.sort((a, b) => a.index - b.index),
     }, null, 2) + '\n', { mode: 0o600 });
     console.error('[contracts] ' + (passed ? 'Passed' : 'Failed') + '; report: ' + join(directory, 'report.json'));

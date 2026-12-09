@@ -302,6 +302,32 @@ test('focused parallel CLI compiles only the selected suites and retains the wor
   assert.deepEqual(evidence.testTargets, ['suite-0', 'suite-1']);
 });
 
+test('focused parallel CLI forwards a test filter and optional exact matching without forwarding them to Cargo discovery', () => {
+  const f = fixture([0, 1].map(index => markerBody(index,
+    `fs.writeFileSync(directory + '/args-${index}', JSON.stringify(process.argv.slice(2)));`)));
+  const cli = contractCli(f);
+  for (const testArguments of [['regression'], ['regression', '--exact']]) {
+    const result = cli(['test', '--parallel', '--test', 'suite-0', '--test', 'suite-1', '--', ...testArguments]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /Filtering test cases/);
+    for (const index of [0, 1]) {
+      assert.deepEqual(JSON.parse(readFileSync(join(f.root, `args-${index}`), 'utf8')), testArguments);
+    }
+  }
+  const commands = readFileSync(join(f.root, 'builds'), 'utf8').trim().split('\n').map(JSON.parse);
+  assert.equal(commands.length, 2);
+  for (const args of commands) {
+    assert.equal(args.includes('regression'), false);
+    assert.equal(args.includes('--exact'), false);
+  }
+  const directory = join(f.root, '.jait/artifacts/contract-parallel');
+  for (const name of readdirSync(directory).filter(name => name.startsWith('run-'))) {
+    const value = JSON.parse(readFileSync(join(directory, name, 'report.json'), 'utf8'));
+    assert.equal(value.testArguments[0], 'regression');
+    assert.equal(value.completed, 2);
+  }
+});
+
 test('direct, full and focused parallel CLIs honor compiler-job overrides without changing suite workers', () => {
   for (const [extra, expected] of [
     [{}, '2'],
@@ -410,6 +436,10 @@ test('focused serial commands keep Cargo flags while parallel commands reject un
     ['--test', 'suite-0', 'case_filter'],
     ['--test', 'suite-0', '--', '--nocapture'],
     ['--test', 'source_review'],
+    ['--', 'case_filter'],
+    ['--test', 'suite-0', '--'],
+    ['--test', 'suite-0', '--', 'case_filter', '--test-threads=8'],
+    ['--test', 'suite-0', '--', 'case_filter', '--exact', '--nocapture'],
   ]) {
     const invalid = cli(['test', '--parallel', ...args]);
     assert.notEqual(invalid.status, 0);
@@ -428,6 +458,63 @@ test('selected runs preserve timing hints for suites outside their selection', a
   assert.equal(timings.suites[JSON.stringify(['suite-2', ['test']])], 777);
   assert.equal(report(f).discovered, 2);
   assert.equal(report(f).completed, 2);
+});
+
+test('filtered runs preserve full-suite timing hints byte for byte', async () => {
+  const f = fixture([markerBody(0)]);
+  seedTimings(f, [777]);
+  const path = join(f.reportRoot, 'suite-timings.json');
+  const before = readFileSync(path, 'utf8');
+  assert.equal(await parallelContracts({
+    ...f, testTargets: ['suite-0'], testArguments: ['regression', '--exact'],
+    env: { ...process.env, FIXTURE: f.root },
+  }), true);
+  assert.equal(readFileSync(path, 'utf8'), before);
+  assert.deepEqual(report(f).testArguments, ['regression', '--exact']);
+});
+
+test('real Cargo filtered parallel suites execute only exact regression cases and preserve ordinary substring matching', {
+  skip: !existsSync(join(homedir(), '.cargo/bin/cargo')),
+}, async () => {
+  const f = fixture([]);
+  f.cargo = join(homedir(), '.cargo/bin/cargo');
+  mkdirSync(join(f.root, 'crate/tests'));
+  writeFileSync(f.manifest, '[package]\nname = "jait-filter-fixture"\nversion = "0.1.0"\nedition = "2024"\n');
+  writeFileSync(join(f.root, 'crate/Cargo.lock'), 'version = 4\n[[package]]\nname = "jait-filter-fixture"\nversion = "0.1.0"\n');
+  for (const name of ['first', 'second']) writeFileSync(join(f.root, 'crate/tests/' + name + '.rs'), `
+    #[test] fn regression_case() { std::thread::sleep(std::time::Duration::from_millis(250)); }
+    #[test] fn regression_case_extra() { panic!("non-exact case must not run"); }
+  `);
+  const run = async workers => {
+    const started = Date.now();
+    assert.equal(await parallelContracts({
+      ...f, testTargets: ['first', 'second'], testArguments: ['regression_case', '--exact'],
+      workers, env: { ...process.env, CARGO_NET_OFFLINE: 'true' },
+    }), true);
+    return Date.now() - started;
+  };
+  await run(2);
+  const serialMs = await run(1);
+  const parallelMs = await run(2);
+  assert.equal(existsSync(join(f.reportRoot, 'suite-timings.json')), false);
+  for (const name of readdirSync(f.reportRoot).filter(name => name.startsWith('run-'))) {
+    const value = JSON.parse(readFileSync(join(f.reportRoot, name, 'report.json'), 'utf8'));
+    assert.deepEqual(value.testArguments, ['regression_case', '--exact']);
+    assert.equal(value.completed, 2);
+    for (const result of value.results) {
+      assert.match(readFileSync(result.log, 'utf8'), /1 passed; 0 failed/);
+      assert.match(readFileSync(result.log, 'utf8'), /1 filtered out/);
+    }
+  }
+  assert.equal(await parallelContracts({
+    ...f, testTargets: ['first'], testArguments: ['regression_case'],
+    env: { ...process.env, CARGO_NET_OFFLINE: 'true' },
+  }), false, 'without --exact, the ordinary substring match must also select the failing suffix case');
+  writeFileSync(join(f.root, 'filtered-benchmark.json'), JSON.stringify({
+    scope: 'Warm real Cargo fixture, the same exact regression case in two targets, serial versus two workers. Unselected suffix cases fail if executed. Not a full-suite or compiler speed benchmark.',
+    serialMs, parallelMs,
+  }, null, 2) + '\n');
+  console.log('Filtered Cargo fixture: serial ' + serialMs + 'ms; parallel ' + parallelMs + 'ms; evidence: ' + join(f.root, 'filtered-benchmark.json'));
 });
 
 test('real Cargo selected suites are faster in parallel without running unselected or documentation tests', {

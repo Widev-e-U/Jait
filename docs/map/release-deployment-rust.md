@@ -61,6 +61,10 @@ building the integration binaries; name the affected `--test` targets when
 binary/HTTP coverage is needed. These focused commands are not substitutes for
 the frozen batch gate. Do not start a duplicate build just because another
 terminal is waiting; inspect its run evidence first.
+Keep native, contract and frozen-source cache isolation intact. In particular,
+do not force their intermediate `CARGO_BUILD_BUILD_DIR` paths together: some
+contract tests launch nested native Cargo builds, which can wait on their
+parent's shared cache lock, and test executables embed source-root paths.
 
 In a controlled local comparison with a warm native `check --lib` and a
 five-second job occupying test/binary admission, elapsed check time fell from
@@ -86,10 +90,26 @@ This compiles only the selected Cargo test targets once, then runs their
 executables with the existing worker/thread bounds, cancellation and build-queue
 ownership. `JAIT_CONTRACT_WORKERS` controls suite workers as it does for the
 full run. Only repeated `--test <target>` selectors are accepted in this mode;
-keep filters, other Cargo/test flags and isolated `source_review` checks on their
-existing commands. Select only suites that can run independently. A selected run
+an optional `-- <filter> [--exact]` applies one test-name filter to each selected
+executable. Use ordinary commands for other Cargo/test flags and isolated
+`source_review` checks. Select only suites that can run independently. A selected run
 records its targets in the report, does not add unrelated unit/doc tests, and
 preserves timing hints for unselected suites. It is not complete gate evidence.
+
+For example, focus on session-related regression cases across two suites:
+
+```bash
+node tests/contract/run.mjs test --parallel \
+  --test gateway_rust_application --test gateway_rust_sessions -- session
+```
+
+Matching follows the Rust harness: substring by default, or full test-name
+equality with `--exact`. Filtered runs announce and record their test arguments
+and never replace full-suite timing hints. A filter may match no cases in a
+target, just as with Cargo; check the per-suite logs, not only the process exit.
+Worker/thread overrides are not accepted after `--`. A warm real-Cargo fixture
+running the same exact case in two targets took 554 ms serially and 307 ms with
+two workers; this is not a full-suite or compiler speed claim.
 
 A warm real-Cargo fixture with two selected 450 ms integration suites took
 945 ms serially and 507 ms with two workers. Deliberately failing unselected
