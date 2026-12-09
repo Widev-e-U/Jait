@@ -480,6 +480,11 @@ fn upsert_reader(readers: &mut Vec<(String, FurthestRead)>, user: &str, next: Fu
     }
 }
 
+pub(crate) fn matrix_relation_hidden(relation: &Value) -> bool {
+    let kind = &relation["rel_type"];
+    json_truthy(kind) && kind != "m.thread"
+}
+
 pub(crate) fn matrix_thread_root_id(relation: &Value) -> Option<&str> {
     if relation["rel_type"] != "m.thread" {
         return None;
@@ -692,8 +697,7 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
                 && matches!(event.kind.as_str(), "m.room.message" | "m.room.encrypted")
                 && event
                     .relates_to()
-                    .and_then(|relation| relation.get("rel_type"))
-                    .is_none_or(|relation| !json_truthy(relation) || relation == "m.thread")
+                    .is_none_or(|relation| !matrix_relation_hidden(relation))
                 && !event.is_redacted()
         })
         .map(|event| {

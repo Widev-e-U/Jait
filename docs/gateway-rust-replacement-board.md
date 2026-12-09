@@ -1557,6 +1557,24 @@ with the reply patch applied. The parent revision was `0479e453`.
 [Rust projection](../packages/gateway-rust/src/services/messenger_service.rs) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
+### Messenger Matrix relation visibility
+
+The standalone Matrix timeline hides plaintext and encrypted events with a
+non-thread relation kind. An active encrypted event hidden from the timeline
+can still supply a reply preview. The composed fixture verifies both timeline
+exclusion and search exclusion. Cached events written by earlier Rust builds
+lack the relation kind. Their previous visibility persists until Matrix returns
+the event again, so restart parity for those caches remains open.
+
+Formatting, the composed Messenger regression, all 12 reference differential
+tests, and strict all-target Clippy passed against matching input hashes in
+`01a25cde-e510-710b-ac7b-53675526ce71`. The run used the working-tree source
+with the timeline patch applied on `6da318ba` and included unstaged Teams
+changes in the host-port service. The standalone route and composed fixture
+match the tested inputs.
+[TypeScript serialization](../packages/gateway/src/services/messenger-service.ts#L750) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
 ### Messenger search and snapshot contracts
 
 The direct-session search in `56ad98b4` uses the TypeScript `{ roomId,

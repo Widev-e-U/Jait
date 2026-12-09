@@ -13,8 +13,8 @@ use crate::{
     contracts::lenient_base64::decode_lenient_base64,
     execution::process_runner::ProcessCancellation,
     services::messenger_service::{
-        MessageAttachment, MessageReply, encode_uri_component, matrix_reply_target,
-        matrix_thread_root_id, messenger_homeserver, route_validation,
+        MessageAttachment, MessageReply, encode_uri_component, matrix_relation_hidden,
+        matrix_reply_target, matrix_thread_root_id, messenger_homeserver, route_validation,
     },
     text::{js_trim, js_whitespace},
     ws::WsHub,
@@ -76,6 +76,8 @@ struct LoadedEvent {
     #[serde(default)]
     encrypted_relation: bool,
     #[serde(default)]
+    hidden_relation: bool,
+    #[serde(default)]
     edited: bool,
     #[serde(default)]
     reactions: Vec<String>,
@@ -90,7 +92,7 @@ struct LoadedEvent {
 impl LoadedEvent {
     fn is_timeline_message(&self) -> bool {
         match self.event_type.as_deref() {
-            Some("m.room.message" | "m.room.encrypted") => true,
+            Some("m.room.message" | "m.room.encrypted") => !self.hidden_relation,
             Some(_) => false,
             None => {
                 self.message_type.is_some()
@@ -1968,6 +1970,7 @@ fn parse_timeline_events<'a>(
                     .pointer("/content/m.relates_to/rel_type")
                     .and_then(Value::as_str)
                     .is_some_and(|relation| !relation.is_empty()),
+            hidden_relation: matrix_relation_hidden(relation),
             edited: false,
             reactions: Vec::new(),
             avatar_mxc,
@@ -2080,6 +2083,10 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>, baseli
                     }
                     if current.encrypted_relation != ev.encrypted_relation {
                         current.encrypted_relation = ev.encrypted_relation;
+                        changed = true;
+                    }
+                    if current.hidden_relation != ev.hidden_relation {
+                        current.hidden_relation = ev.hidden_relation;
                         changed = true;
                     }
                     if current.message_type != ev.message_type {
@@ -3627,6 +3634,7 @@ async fn run_command(
                             message_type: Some(message_type),
                             replaces: replaces.map(str::to_owned),
                             encrypted_relation: false,
+                            hidden_relation: replaces.is_some(),
                             edited: false,
                             reactions: Vec::new(),
                             avatar_mxc: room.avatar_mxc.clone(),

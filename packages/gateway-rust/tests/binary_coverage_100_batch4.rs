@@ -503,10 +503,18 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                                     "m.relates_to": { "m.in_reply_to": { "event_id": "$unreadable-parent" } }
                                 }
                             }, {
-                                "event_id": "$hidden-parent", "type": "m.reaction",
+                                "event_id": "$hidden-parent", "type": "m.room.encrypted",
                                 "sender": "@bob:local", "origin_server_ts": 6030,
                                 "content": {
-                                    "m.relates_to": { "rel_type": "m.annotation", "event_id": "$search-encrypted", "key": "+1" }
+                                    "algorithm": "m.megolm.v1.aes-sha2",
+                                    "m.relates_to": { "rel_type": "m.reference", "event_id": "$search-encrypted" }
+                                }
+                            }, {
+                                "event_id": "$plaintext-reference", "type": "m.room.message",
+                                "sender": "@bob:local", "origin_server_ts": 6035,
+                                "content": {
+                                    "msgtype": "m.text", "body": "Excluded Matrix reference",
+                                    "m.relates_to": { "rel_type": "m.reference", "event_id": "$search-encrypted" }
                                 }
                             }, {
                                 "event_id": "$hidden-parent-reply", "type": "m.room.message",
@@ -1123,11 +1131,10 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         json!({"id": "$unreadable-parent", "sender": "@bob:local", "body": ""})
     );
 
-    assert!(
-        encrypted_messages
-            .iter()
-            .all(|message| message["id"] != "$hidden-parent")
-    );
+    assert!(encrypted_messages.iter().all(|message| !matches!(
+        message["id"].as_str(),
+        Some("$hidden-parent" | "$plaintext-reference")
+    )));
     let hidden_parent_reply = encrypted_messages
         .iter()
         .find(|message| message["id"] == "$hidden-parent-reply")
@@ -1301,6 +1308,19 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let reply_hits = reply_search["results"].as_array().unwrap();
     assert_eq!(reply_hits.len(), 1);
     assert_eq!(&reply_hits[0]["message"], reply);
+
+    let excluded: Value = client
+        .get(format!("{search_url}?query=Excluded%20Matrix%20reference"))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(excluded["results"], json!([]));
 
     let bounded: Value = client
         .get(format!(
