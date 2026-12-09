@@ -2195,6 +2195,7 @@ async fn complete_acknowledged_remote_turn(
     use crate::services::{
         node_credentials::NodeCredentialsService,
         node_permissions::{NodeCapability, NodePermissionsService},
+        paired_assistant::PairedAssistant,
         thread_provider_events::ThreadProviderEvents,
     };
     let lookup = binding.clone();
@@ -2214,6 +2215,12 @@ async fn complete_acknowledged_remote_turn(
             {
                 return Ok::<_, DbError>(None);
             }
+            let mut events = Vec::new();
+            PairedAssistant::load(&tx, &lookup.thread_id)?.finish(
+                &lookup.provider_session,
+                None,
+                &mut events,
+            )?;
             let event = json!({"type":"turn.completed","sessionId":lookup.provider_session});
             let activity = ThreadProviderEvents::default().log_provider_event(
                 &tx,
@@ -2222,20 +2229,26 @@ async fn complete_acknowledged_remote_turn(
             )?;
             let now = crate::security::protocols::now_iso8601();
             thread_recovery::mark_completed(&tx, &lookup.thread_id, &now)?;
-            let status = thread_status_event(&tx, &lookup.thread_id, "completed", None)?;
+            if let Some(activity) = activity {
+                events.push((
+                    "thread.activity",
+                    json!({
+                        "threadId": lookup.thread_id, "event": event, "activity": activity,
+                    }),
+                ));
+            }
+            events.push((
+                "thread.status",
+                thread_status_event(&tx, &lookup.thread_id, "completed", None)?,
+            ));
             tx.commit()?;
-            Ok(Some((event, activity, status)))
+            Ok(Some(events))
         })
         .await?;
-    if let (Some(events), Some((event, activity, status))) = (&state.user_events, completion) {
-        if let Some(activity) = activity {
-            events(
-                &binding.owner,
-                "thread.activity",
-                json!({"threadId":binding.thread_id,"event":event,"activity":activity}),
-            );
+    if let (Some(publish), Some(events)) = (&state.user_events, completion) {
+        for (kind, body) in events {
+            publish(&binding.owner, kind, body);
         }
-        events(&binding.owner, "thread.status", status);
     }
     Ok(())
 }
@@ -2383,6 +2396,14 @@ async fn send_bound_remote_thread(
         if !lookup.turn_is_current(&tx, &started_at, &activity_id)? {
             return Ok::<_, DbError>(None);
         }
+        let mut events = Vec::new();
+        if provider_refused
+            && NodeCredentialsService::new(Some(&tx)).owner(&lookup.node)?.as_deref() == Some(lookup.owner.as_str())
+            && NodePermissionsService::new(Some(&tx)).is_granted(&lookup.node, NodeCapability::Agent)
+        {
+            crate::services::paired_assistant::PairedAssistant::load(&tx, &lookup.thread_id)?
+                .finish(&lookup.provider_session, None, &mut events)?;
+        }
         let now = crate::security::protocols::now_iso8601();
         let status = if provider_refused {
             thread_recovery::mark_error(&tx, &lookup.thread_id, &reason, &now)?;
@@ -2393,14 +2414,16 @@ async fn send_bound_remote_thread(
                 rusqlite::params![lookup.thread_id, reason, now])?;
             "error".to_owned()
         };
-        let event = thread_status_event(&tx, &lookup.thread_id, &status, Some(&reason))?;
+        events.push(("thread.status", thread_status_event(&tx, &lookup.thread_id, &status, Some(&reason))?));
         tx.commit()?;
-        Ok(Some(event))
+        Ok(Some(events))
     }).await;
     match status {
-        Ok(Some(status)) => {
-            if let Some(events) = &state.user_events {
-                events(&binding.owner, "thread.status", status);
+        Ok(Some(events)) => {
+            if let Some(publish) = &state.user_events {
+                for (kind, body) in events {
+                    publish(&binding.owner, kind, body);
+                }
             }
         }
         Ok(None) => {}

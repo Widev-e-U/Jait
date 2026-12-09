@@ -856,14 +856,28 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
                 "type": "provider.event",
                 "payload": {
                     "sessionId": remote_session,
-                    "event": { "type": "token", "text": "remote-reply" }
+                    "event": { "type": "token", "content": "remote-reply" }
                 }
             }),
         )
         .await;
         let event = ws_wait_type(&mut owner_ws, "session.event").await;
         assert_eq!(event["payload"]["sessionId"], remote_session);
-        assert_eq!(event["payload"]["event"]["text"], "remote-reply");
+        assert_eq!(event["payload"]["event"]["content"], "remote-reply");
+        let checkpoint: (String, String) = conn
+            .query_row(
+                "SELECT id, payload FROM agent_thread_activities WHERE thread_id = ?1
+             AND json_extract(payload, '$.partial') = 1",
+                [thread_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&checkpoint.1).unwrap(),
+            json!({
+                "role":"assistant", "content":"remote-reply", "partial":true,
+            })
+        );
         ws_send(
             &mut paired_ws,
             json!({
@@ -883,6 +897,10 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         assert_eq!(body["sessionId"], remote_session);
         assert_eq!(body["result"]["turnId"], "remote-turn-1");
         assert_eq!(body["result"]["completed"], true);
+        let activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
+        assert_eq!(activity["payload"]["activity"]["id"], checkpoint.0);
+        assert_eq!(activity["payload"]["activity"]["payload"]["partial"], false);
+        assert_eq!(activity["payload"]["event"]["content"], "remote-reply");
         let activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
         assert_eq!(activity["payload"]["event"]["type"], "turn.completed");
         assert_eq!(activity["payload"]["threadId"], thread_id);
@@ -1022,6 +1040,24 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
             "event": {"type": "provider.line", "line": notification.to_string()}
         }})
     };
+    let remote_token = |content: &str| {
+        let notification = json!({
+            "method": "item/agentMessage/delta", "params": {"delta": content},
+        });
+        json!({"type":"provider.event", "payload": {
+            "sessionId":"activity-session",
+            "event":{"type":"provider.line", "line":notification.to_string()},
+        }})
+    };
+    ws_send(&mut paired_ws, remote_token("Remote")).await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    let checkpoint_id: String = rusqlite::Connection::open(&gw.db_path).unwrap().query_row(
+        "SELECT id FROM agent_thread_activities WHERE thread_id = ?1
+         AND json_extract(payload, '$.partial') = 1 AND json_extract(payload, '$.content') = 'Remote'",
+        [owner_activity_thread], |row| row.get(0),
+    ).unwrap();
+    ws_send(&mut paired_ws, remote_token(" reply")).await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
     ws_send(
         &mut paired_ws,
         remote_message("activity-session", "Remote reply"),
@@ -1030,12 +1066,15 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
     let event = ws_wait_type(&mut owner_ws, "thread.activity").await;
     assert_eq!(event["sessionId"], "");
     assert_eq!(event["payload"]["threadId"], owner_activity_thread);
+    assert_eq!(event["payload"]["activity"]["id"], checkpoint_id);
     assert_eq!(
-        event["payload"]["activity"]["payload"]["content"],
-        "Remote reply"
+        event["payload"]["activity"]["payload"],
+        json!({"role":"assistant", "content":"Remote reply", "partial":false}),
     );
     let _ = ws_wait_type(&mut owner_ws, "session.event").await;
 
+    ws_send(&mut paired_ws, remote_token("  ")).await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
     ws_send(
         &mut paired_ws,
         json!({"type": "provider.event", "payload": {

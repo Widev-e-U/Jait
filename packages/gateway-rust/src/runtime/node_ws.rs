@@ -406,7 +406,7 @@ impl WsNodeControl for ComposedNodes {
             },
             routes::threads::thread_status_event,
             services::{
-                thread_activity::append_committed_activity,
+                paired_assistant::PairedAssistant, thread_activity::append_committed_activity,
                 thread_provider_events::ThreadProviderEvents, thread_recovery,
             },
         };
@@ -424,6 +424,7 @@ impl WsNodeControl for ComposedNodes {
                                 | "session.completed"
                         )
                     )
+                    || (event["type"] == "token" && event["content"].is_string())
                     || (event["type"] == "message"
                         && event["role"] != "user"
                         && event["content"].is_string())
@@ -481,6 +482,7 @@ impl WsNodeControl for ComposedNodes {
                     };
                     let mut status = stored_status.as_str();
                     let mut mapper = ThreadProviderEvents::default();
+                    let mut assistant = PairedAssistant::load(&tx, &thread_id)?;
                     let mut thread_events = Vec::new();
                     let mut failed_worker = None;
                     for event in events {
@@ -494,9 +496,25 @@ impl WsNodeControl for ComposedNodes {
                         if status != "running" && !(terminal && status == "completed") {
                             continue;
                         }
-                        if let Some(activity) =
-                            mapper.log_provider_event(&tx, &thread_id, &event)?
-                        {
+                        if event["type"] == "token" {
+                            if let Some(content) = event["content"].as_str() {
+                                assistant.push(content)?;
+                            }
+                            continue;
+                        }
+                        let full_message = (event["type"] == "message"
+                            && event["role"] == "assistant")
+                            .then(|| event["content"].as_str())
+                            .flatten();
+                        let activity = match assistant.finish(
+                            &session_id,
+                            full_message,
+                            &mut thread_events,
+                        )? {
+                            Some(activity) => Some(activity),
+                            None => mapper.log_provider_event(&tx, &thread_id, &event)?,
+                        };
+                        if let Some(activity) = activity {
                             thread_events.push((
                                 "thread.activity",
                                 json!({

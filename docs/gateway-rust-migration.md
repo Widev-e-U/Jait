@@ -2701,8 +2701,19 @@ after the tool result when a successful result contains valid todo items. The
 composed Rust relay test covers this order, the persisted normalized list, and
 failed and malformed results. It also checks a desktop notification, the same
 provider session ID under different owners and nodes, a replaced session, and
-grant revocation. Assistant token checkpoints still require paired lifecycle
-integration.
+grant revocation.
+
+The paired Rust stream follows the checkpoint sequence in
+[the TypeScript thread event handler](../packages/gateway/src/routes/threads.ts).
+It saves a partial assistant row with the first token and updates it at most
+once per second while tokens arrive. A matching full message finalizes that row
+in place. A subsequent mapped event or completed operation acknowledgement
+flushes buffered text before publishing the next activity or status. A
+whitespace-only checkpoint is deleted. The composed relay test checks the
+first durable row, in-place finalization, acknowledgement flush, and whitespace
+cleanup. The worker's private buffer is bound to the current thread run and
+uses the existing activity payload byte budget. The durable checkpoint stays
+available after worker loss. A replacement binding cannot adopt the old buffer.
 
 ## Remote thread startup routing
 
