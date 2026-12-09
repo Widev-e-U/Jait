@@ -7,13 +7,13 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 497,
-  "native-tested": 487,
-  "missing": 8,
+  "native-tested": 491,
+  "missing": 4,
   "mounted-incomplete": 2,
-  "nativeRouteReferencePct": 98,
-  "nativeTested": 679,
+  "nativeRouteReferencePct": 98.8,
+  "nativeTested": 683,
   "nativeTestedDenominator": 690,
-  "nativeTestedPct": 98.41,
+  "nativeTestedPct": 98.99,
   "wsTotal": 157,
   "wsUpgrades": 6,
   "wsInbound": 46,
@@ -28,9 +28,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 36,
   "backgroundServicesMissing": 0,
   "httpRustStatus": {
-    "native-tested": 487,
+    "native-tested": 491,
     "native-untested": 0,
-    "missing": 10
+    "missing": 6
   },
   "wsRustStatus": {
     "native-tested": 156,
@@ -313,10 +313,10 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/auth/logout` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | POST | `/api/auth/oidc/link` | missing | missing |  | routes/auth-methods.ts |
 | POST | `/api/auth/oidc/start` | missing | missing |  | routes/auth-methods.ts |
-| POST | `/api/auth/passkeys/login/options` | missing | missing |  | routes/auth-methods.ts |
-| POST | `/api/auth/passkeys/login/verify` | missing | missing |  | routes/auth-methods.ts |
-| POST | `/api/auth/passkeys/register/options` | missing | missing |  | routes/auth-methods.ts |
-| POST | `/api/auth/passkeys/register/verify` | missing | missing |  | routes/auth-methods.ts |
+| POST | `/api/auth/passkeys/login/options` | native-tested | native-tested | `tests/binary_auth.rs::passkey_ceremonies_persist_the_credential_and_require_fresh_verified_assertions` | routes/auth-methods.ts |
+| POST | `/api/auth/passkeys/login/verify` | native-tested | native-tested | `tests/binary_auth.rs::passkey_ceremonies_persist_the_credential_and_require_fresh_verified_assertions` | routes/auth-methods.ts |
+| POST | `/api/auth/passkeys/register/options` | native-tested | native-tested | `tests/binary_auth.rs::passkey_ceremonies_persist_the_credential_and_require_fresh_verified_assertions` | routes/auth-methods.ts |
+| POST | `/api/auth/passkeys/register/verify` | native-tested | native-tested | `tests/binary_auth.rs::passkey_ceremonies_persist_the_credential_and_require_fresh_verified_assertions` | routes/auth-methods.ts |
 | POST | `/api/auth/refresh` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | POST | `/api/auth/register` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | POST | `/api/auth/session/bind` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |

@@ -1,4 +1,6 @@
 //! Account HTTP adapter. Database work and password derivation run off async workers.
+mod passkeys;
+
 use crate::{
     db::worker::{DatabaseError, DatabaseWorker},
     runtime::blocking::BlockingLane,
@@ -76,6 +78,7 @@ pub struct AuthState {
     secret: Arc<String>,
     pub cors_origin: String,
     pub(crate) auth_origin: Option<String>,
+    passkey_attempts: passkeys::Attempts,
     pub env_set: BTreeMap<String, bool>,
     pub tools: Option<Vec<ToolSettingsInfo>>,
 }
@@ -112,6 +115,7 @@ impl AuthState {
             secret: Arc::new(secret),
             cors_origin: String::new(),
             auth_origin: None,
+            passkey_attempts: passkeys::Attempts::default(),
             env_set: BTreeMap::new(),
             tools: None,
         }
@@ -171,7 +175,24 @@ impl AuthState {
             .route("/api/auth/settings/tools", get(handle).patch(handle))
             .route("/api/auth/session/bind", post(handle));
         let router = if self.auth_origin.is_some() {
-            router.route("/api/auth/passkeys/{id}", delete(remove_passkey))
+            router
+                .route("/api/auth/passkeys/{id}", delete(remove_passkey))
+                .route(
+                    "/api/auth/passkeys/register/options",
+                    post(passkeys::register_options),
+                )
+                .route(
+                    "/api/auth/passkeys/register/verify",
+                    post(passkeys::register_verify),
+                )
+                .route(
+                    "/api/auth/passkeys/login/options",
+                    post(passkeys::login_options),
+                )
+                .route(
+                    "/api/auth/passkeys/login/verify",
+                    post(passkeys::login_verify),
+                )
         } else {
             router
         };
@@ -231,7 +252,7 @@ async fn sign_in_methods(State(state): State<AuthState>, headers: HeaderMap) -> 
     if !state.origin_allowed(&headers) {
         return response(403, json!({"error":"ORIGIN_FORBIDDEN"}));
     }
-    methods_response(json!({"passkeys":false,"oidc":null}))
+    methods_response(json!({"passkeys":state.auth_origin.is_some(),"oidc":null}))
 }
 
 async fn account_methods(State(state): State<AuthState>, headers: HeaderMap) -> Response {
@@ -262,11 +283,7 @@ async fn remove_passkey_response(
     request: Request,
 ) -> Response {
     let (parts, body) = request.into_parts();
-    let request_origin = parts
-        .headers
-        .get(header::ORIGIN)
-        .and_then(|value| value.to_str().ok());
-    if request_origin.is_none() || request_origin != state.auth_origin.as_deref() {
+    if !sign_in_origin_matches(state, &parts.headers) {
         return response(403, json!({"detail":"Invalid sign-in origin"}));
     }
     let body = match parse_body_with_limit(body, &parts.headers, 64 * 1024).await {
@@ -291,6 +308,16 @@ async fn remove_passkey_response(
         Ok(false) => response(404, json!({"detail":"Passkey not found"})),
         Err(error) => database_failure(&error),
     }
+}
+
+fn sign_in_origin_matches(state: &AuthState, headers: &HeaderMap) -> bool {
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    origins
+        .next()
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|origin| {
+            state.auth_origin.as_deref() == Some(origin) && origins.next().is_none()
+        })
 }
 
 async fn reauthenticate(

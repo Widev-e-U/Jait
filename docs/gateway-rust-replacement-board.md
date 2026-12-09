@@ -97,6 +97,31 @@ passed, including the matching removal contract
 to the composed test. Eight sign-in routes are absent and both GET routes remain
 incomplete until enrollment, login, and OIDC behavior are available.
 
+The four Rust passkey registration and login routes passed the composed
+binary auth suite, including single-use challenges, required user verification,
+authenticator extensions, persistence and concurrent counter updates. The
+five auth tests passed in the test phase of
+`01a25a95-56e6-78a8-ba63-812999d94f0f` before Clippy reported a separate
+chat-trace lint. Chromium exercised enrollment, login and deletion in the
+shipped web UI. The differential also authenticated with a TypeScript-enrolled
+credential after restarting into Rust, then with a Rust-enrolled credential
+when restarting into TypeScript on the same origin and database
+(`01a25a99-d94d-785a-a167-d003955b7701`).
+
+Both gateways request attestation `none`, and the web settings client passes
+the options directly to the browser. The Rust verifier supports `none`,
+`packed` and `fido-u2f`. It rejects the additional `android-safetynet`,
+`android-key`, `tpm` and `apple` formats handled by the TypeScript dependency.
+This keeps verification closed for unsolicited attestation formats outside the
+supported browser flow. The four passkey routes are mapped to the composed
+test. Four OIDC routes and the OIDC-dependent behavior in both mounted GETs
+remain open.
+[TypeScript registration options](../packages/gateway/src/routes/auth-methods.ts#L144) ·
+[Rust registration options](../packages/gateway-rust/src/routes/auth/passkeys.rs#L253) ·
+[Web registration consumer](../apps/web/src/components/settings/SignInMethods.tsx#L82) ·
+[Chromium contract](../tests/e2e/sign-in-methods.spec.ts#L8) ·
+[Composed auth contract](../packages/gateway-rust/tests/binary_auth.rs).
+
 The sign-in SQL schema is already in the embedded Rust plan as migration 91.
 Regenerating against the live reference changed only the source digest. The
 freshness check passed for all 91 definitions

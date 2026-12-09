@@ -17,10 +17,20 @@ pub struct UserRecord {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PasskeySummary {
-    id: String,
+    pub(crate) id: String,
     label: String,
     created_at: String,
 }
+pub(crate) const PASSKEY_LIMIT: usize = 20;
+
+pub(crate) struct PasskeyRecord {
+    pub(crate) id: String,
+    pub(crate) user_id: String,
+    pub(crate) public_key: String,
+    pub(crate) counter: u32,
+    pub(crate) created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct UserSettings {
@@ -233,6 +243,68 @@ impl<'a> UserService<'a> {
             })?
             .collect()
     }
+    pub(crate) fn add_passkey(
+        &self,
+        key: &PasskeyRecord,
+        label: &str,
+        verified_hash: &str,
+    ) -> rusqlite::Result<bool> {
+        self.db
+            .execute(
+                "INSERT INTO auth_passkeys (id, user_id, public_key, counter, label, created_at)
+            SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (
+                SELECT 1 FROM users WHERE id = ?2 AND password_hash = ?7
+            ) AND (SELECT count(*) FROM auth_passkeys WHERE user_id = ?2) < ?8
+            ON CONFLICT(id) DO NOTHING",
+                params![
+                    key.id,
+                    key.user_id,
+                    key.public_key,
+                    key.counter,
+                    label,
+                    key.created_at,
+                    verified_hash,
+                    PASSKEY_LIMIT as u32
+                ],
+            )
+            .map(|inserted| inserted == 1)
+    }
+
+    pub(crate) fn find_passkey(&self, id: &str) -> rusqlite::Result<Option<PasskeyRecord>> {
+        self.db.query_row(
+            "SELECT id, user_id, public_key, counter, created_at FROM auth_passkeys WHERE id = ?",
+            [id],
+            |row| Ok(PasskeyRecord {
+                id: row.get(0)?,
+                user_id: row.get(1)?,
+                public_key: row.get(2)?,
+                counter: row.get(3)?,
+                created_at: row.get(4)?,
+            }),
+        ).optional()
+    }
+
+    pub(crate) fn update_passkey_counter(
+        &self,
+        key: &PasskeyRecord,
+        counter: u32,
+    ) -> rusqlite::Result<bool> {
+        self.db
+            .execute(
+                "UPDATE auth_passkeys SET counter = ? WHERE id = ? AND user_id = ?
+             AND public_key = ? AND created_at = ? AND counter = ?",
+                params![
+                    counter,
+                    key.id,
+                    key.user_id,
+                    key.public_key,
+                    key.created_at,
+                    key.counter
+                ],
+            )
+            .map(|updated| updated == 1)
+    }
+
     pub(crate) fn passkey_password_hash(
         &self,
         user_id: &str,

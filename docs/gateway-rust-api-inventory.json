@@ -973,8 +973,8 @@
   "summary": {
     "total": 411,
     "unreviewed": 411,
-    "rustSourceMatches": 367,
-    "withoutRustSourceMatch": 44,
+    "rustSourceMatches": 371,
+    "withoutRustSourceMatch": 40,
     "percentNativeTested": null,
     "rustOnlyRoutes": 76,
     "clientPathsWithoutNodeRoute": 10,
@@ -1356,7 +1356,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/auth.rs",
-        "line": 166
+        "line": 170
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -1375,7 +1375,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/auth.rs",
-        "line": 164
+        "line": 168
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -1448,7 +1448,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/auth.rs",
-        "line": 161
+        "line": 165
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -1469,7 +1469,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/auth.rs",
-        "line": 162
+        "line": 166
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -1488,7 +1488,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/auth.rs",
-        "line": 167
+        "line": 171
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -1510,7 +1510,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/auth.rs",
-        "line": 165
+        "line": 169
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -1569,7 +1569,10 @@
         "file": "packages/gateway/src/routes/auth-methods.ts",
         "line": 193
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/auth.rs",
+        "line": 188
+      },
       "rustDispatchCandidate": null,
       "binaryTests": [],
       "inProcessTests": [],
@@ -1583,7 +1586,10 @@
         "file": "packages/gateway/src/routes/auth-methods.ts",
         "line": 199
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/auth.rs",
+        "line": 192
+      },
       "rustDispatchCandidate": null,
       "binaryTests": [],
       "inProcessTests": [],
@@ -1597,7 +1603,10 @@
         "file": "packages/gateway/src/routes/auth-methods.ts",
         "line": 144
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/auth.rs",
+        "line": 180
+      },
       "rustDispatchCandidate": null,
       "binaryTests": [],
       "inProcessTests": [],
@@ -1611,7 +1620,10 @@
         "file": "packages/gateway/src/routes/auth-methods.ts",
         "line": 162
       },
-      "rust": null,
+      "rust": {
+        "file": "packages/gateway-rust/src/routes/auth.rs",
+        "line": 184
+      },
       "rustDispatchCandidate": null,
       "binaryTests": [],
       "inProcessTests": [],
@@ -1627,7 +1639,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/auth.rs",
-        "line": 163
+        "line": 167
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -1646,7 +1658,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/auth.rs",
-        "line": 160
+        "line": 164
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -1734,7 +1746,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/auth.rs",
-        "line": 172
+        "line": 176
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -1753,7 +1765,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/auth.rs",
-        "line": 168
+        "line": 172
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -1790,7 +1802,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/auth.rs",
-        "line": 168
+        "line": 172
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -1827,7 +1839,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/auth.rs",
-        "line": 169
+        "line": 173
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -1846,7 +1858,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/auth.rs",
-        "line": 170
+        "line": 174
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -1867,7 +1879,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/auth.rs",
-        "line": 171
+        "line": 175
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -1888,7 +1900,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/auth.rs",
-        "line": 171
+        "line": 175
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -9849,7 +9861,7 @@
       "method": "DELETE",
       "path": "/api/auth/passkeys/{}",
       "file": "packages/gateway-rust/src/routes/auth.rs",
-      "line": 174
+      "line": 179
     },
     {
       "method": "PATCH",

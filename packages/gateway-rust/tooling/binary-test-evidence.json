@@ -2,6 +2,46 @@
   "version": 1,
   "http": [
     {
+      "method": "POST",
+      "path": "/api/auth/passkeys/register/options",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "passkey_ceremonies_persist_the_credential_and_require_fresh_verified_assertions"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/passkeys/register/verify",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "passkey_ceremonies_persist_the_credential_and_require_fresh_verified_assertions"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/passkeys/login/options",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "passkey_ceremonies_persist_the_credential_and_require_fresh_verified_assertions"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/passkeys/login/verify",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "passkey_ceremonies_persist_the_credential_and_require_fresh_verified_assertions"
+        }
+      ]
+    },
+    {
       "method": "DELETE",
       "path": "/api/auth/passkeys/:id",
       "tests": [

@@ -476,7 +476,7 @@ async fn sign_in_method_reads_advertise_available_methods_and_scope_passkeys() {
     );
     assert_eq!(
         discovery.json::<Value>().await.unwrap(),
-        json!({"passkeys":false,"oidc":null})
+        json!({"passkeys":true,"oidc":null})
     );
 
     let account = url("/api/auth/account-methods");
@@ -603,4 +603,242 @@ async fn sign_in_method_reads_advertise_available_methods_and_scope_passkeys() {
         .query_row("SELECT id FROM auth_passkeys", [], |row| row.get(0))
         .unwrap();
     assert_eq!(remaining, "other-key");
+}
+
+#[tokio::test]
+async fn passkey_ceremonies_persist_the_credential_and_require_fresh_verified_assertions() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as b64};
+    use ed25519_dalek::{Signer, SigningKey};
+    use reqwest::header::{CACHE_CONTROL, COOKIE, ORIGIN, SET_COOKIE};
+    use sha2::{Digest, Sha256};
+    use webauthn_kit::ciborium::{Value as Cbor, ser::into_writer};
+
+    let origin = "https://jait.example.test";
+    let rp_id = "jait.example.test";
+    let gateway = Gateway::start_with_env(&[("JAIT_AUTH_ORIGIN", origin)]);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(45))
+        .build()
+        .unwrap();
+    let registered: Value = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = registered["access_token"].as_str().unwrap();
+    let user_handle = b64.encode(registered["user"]["id"].as_str().unwrap());
+    let endpoint = |path: &str| client.post(format!("{}/api/auth/passkeys/{path}", gateway.base));
+    let post = |path: &str| endpoint(path).header(ORIGIN, origin);
+    let register_options = || post("register/options").bearer_auth(token);
+    let cookie_pair = |response: &reqwest::Response| {
+        assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+        let cookie = response.headers()[SET_COOKIE].to_str().unwrap();
+        assert!(cookie.contains("Max-Age=300; Path=/; HttpOnly; SameSite=Lax; Secure"));
+        cookie.split(';').next().unwrap().to_string()
+    };
+    let client_data = |kind: &str, challenge: &Value| {
+        serde_json::to_vec(&json!({"type":kind,"challenge":challenge,"origin":origin})).unwrap()
+    };
+
+    let rejected = endpoint("login/options")
+        .header(ORIGIN, "https://other.example.test")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), 403);
+    assert_eq!(rejected.headers()[CACHE_CONTROL], "no-store");
+    assert!(!rejected.headers().contains_key(SET_COOKIE));
+    let rejected = register_options()
+        .json(&json!({"password":"incorrect"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), 403);
+    assert!(!rejected.headers().contains_key(SET_COOKIE));
+
+    let enrollment = register_options()
+        .json(&json!({"password":"owner-pass-123","label":"  Test key  "}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let enrollment_cookie = cookie_pair(&enrollment);
+    assert!(enrollment_cookie.starts_with("__Host-jait_auth_registration="));
+    let options: Value = enrollment.json().await.unwrap();
+    assert_eq!(options["rp"]["id"], rp_id);
+    assert_eq!(options["user"]["id"], user_handle);
+    assert_eq!(options["authenticatorSelection"]["residentKey"], "required");
+    assert_eq!(
+        options["authenticatorSelection"]["userVerification"],
+        "required"
+    );
+    assert_eq!(options["excludeCredentials"], json!([]));
+
+    // An isolated Ed25519 authenticator fixture exercises the browser wire format.
+    let signer = SigningKey::from_bytes(&[7; 32]);
+    let credential_id = [17; 32];
+    let id = b64.encode(credential_id);
+    let mut cose = Vec::new();
+    into_writer(
+        &Cbor::Map(vec![
+            (Cbor::from(1), Cbor::from(1)),
+            (Cbor::from(3), Cbor::from(-8)),
+            (Cbor::from(-1), Cbor::from(6)),
+            (
+                Cbor::from(-2),
+                Cbor::Bytes(signer.verifying_key().to_bytes().to_vec()),
+            ),
+        ]),
+        &mut cose,
+    )
+    .unwrap();
+    let rp_hash = Sha256::digest(rp_id.as_bytes());
+    let authenticator_data = |flags: u8, counter: u32| {
+        let mut data = rp_hash.to_vec();
+        data.push(flags);
+        data.extend_from_slice(&counter.to_be_bytes());
+        data
+    };
+    // CBOR map {"fixture": true} exercises signed extension data framing.
+    let extensions = b"\xa1\x67fixture\xf5";
+    let mut registered_data = authenticator_data(0xc5, 7);
+    registered_data.extend_from_slice(&[0; 16]);
+    registered_data.extend_from_slice(&(credential_id.len() as u16).to_be_bytes());
+    registered_data.extend_from_slice(&credential_id);
+    registered_data.extend_from_slice(&cose);
+    registered_data.extend_from_slice(extensions);
+    let mut attestation = Vec::new();
+    into_writer(
+        &Cbor::Map(vec![
+            (Cbor::Text("fmt".into()), Cbor::Text("none".into())),
+            (Cbor::Text("attStmt".into()), Cbor::Map(vec![])),
+            (Cbor::Text("authData".into()), Cbor::Bytes(registered_data)),
+        ]),
+        &mut attestation,
+    )
+    .unwrap();
+    let registration = json!({
+        "id":id,"rawId":id,"type":"public-key","clientExtensionResults":{},
+        "response":{
+            "clientDataJSON":b64.encode(client_data("webauthn.create", &options["challenge"])),
+            "attestationObject":b64.encode(attestation),
+        },
+    });
+    let verify_registration = || {
+        post("register/verify")
+            .bearer_auth(token)
+            .header(COOKIE, &enrollment_cookie)
+            .json(&registration)
+    };
+    let enrolled = verify_registration().send().await.unwrap();
+    assert_eq!(enrolled.status(), 201);
+    assert!(
+        enrolled.headers()[SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .starts_with("__Host-jait_auth_registration=; Max-Age=0;")
+    );
+    assert_eq!(enrolled.json::<Value>().await.unwrap(), json!({"id":id}));
+    let repeated = verify_registration().send().await.unwrap();
+    assert_eq!(repeated.status(), 400);
+    assert_eq!(
+        repeated.json::<Value>().await.unwrap(),
+        json!({"detail":"Start passkey enrollment again"})
+    );
+
+    let saved = || {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        db.query_row(
+            "SELECT public_key, counter, label FROM auth_passkeys WHERE id = ?",
+            [&id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, u32>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .unwrap()
+    };
+    assert_eq!(saved(), (b64.encode(cose), 7, "Test key".into()));
+    let login = |flags, counter, handle: String, extension_data: &[u8]| {
+        let make_request = post("login/options");
+        let verify = post("login/verify");
+        let cookie_pair = &cookie_pair;
+        let mut data = authenticator_data(flags, counter);
+        data.extend_from_slice(extension_data);
+        let id = &id;
+        let signer = &signer;
+        async move {
+            let response = make_request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            let cookie = cookie_pair(&response);
+            assert!(cookie.starts_with("__Host-jait_auth_passkey="));
+            let options: Value = response.json().await.unwrap();
+            assert_eq!(options["userVerification"], "required");
+            assert!(options.get("allowCredentials").is_none());
+            let client = client_data("webauthn.get", &options["challenge"]);
+            let mut signed = data.clone();
+            signed.extend_from_slice(&Sha256::digest(&client));
+            let assertion = json!({
+                "id":id,"rawId":id,"type":"public-key","clientExtensionResults":{},
+                "response":{
+                    "clientDataJSON":b64.encode(client),"authenticatorData":b64.encode(data),
+                    "signature":b64.encode(signer.sign(&signed).to_bytes()),"userHandle":handle,
+                },
+            });
+            verify.header(COOKIE, &cookie).json(&assertion)
+        }
+    };
+    for (flags, counter, handle, extension_data) in [
+        (0x01, 8, user_handle.clone(), &[][..]), // Missing user verification.
+        (0x05, 8, b64.encode("different user"), &[][..]),
+        (0x05, 7, user_handle.clone(), &[][..]), // Equal positive counter.
+        (0x85, 8, user_handle.clone(), &[][..]), // Missing flagged extensions.
+        (0x05, 8, user_handle.clone(), &extensions[..]), // Unflagged extensions.
+    ] {
+        let failed = login(flags, counter, handle, extension_data)
+            .await
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(failed.status(), 401);
+        assert_eq!(
+            failed.json::<Value>().await.unwrap(),
+            json!({"detail":"Passkey sign-in failed"})
+        );
+    }
+    assert_eq!(saved().1, 7);
+
+    let first = login(0x85, 8, user_handle.clone(), extensions).await;
+    let replay = first.try_clone().unwrap();
+    let second = login(0x85, 8, user_handle, extensions).await;
+    let (a, b) = tokio::join!(first.send(), second.send());
+    let (a, b) = (a.unwrap(), b.unwrap());
+    let (accepted, rejected) = if a.status().is_success() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    assert_eq!(rejected.status(), 401);
+    assert_eq!(accepted.status(), 200);
+    assert_eq!(accepted.headers().get_all(SET_COOKIE).iter().count(), 2);
+    assert_eq!(
+        accepted.json::<Value>().await.unwrap()["user"],
+        registered["user"]
+    );
+    assert_eq!(saved().1, 8);
+    assert_eq!(replay.send().await.unwrap().status(), 401);
 }
