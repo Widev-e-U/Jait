@@ -19,21 +19,26 @@ use axum::{
 };
 use base64::Engine as _;
 use futures_util::StreamExt;
+use image::{DynamicImage, ImageDecoder, ImageReader, Limits, codecs::jpeg::JpegEncoder};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
+    io::Cursor,
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock, Weak},
     time::{Duration, Instant},
 };
 use tokio::{
-    sync::{Mutex as AsyncMutex, Notify},
+    sync::{Mutex as AsyncMutex, Notify, Semaphore},
     task::JoinHandle,
 };
 
 const MAX_MEDIA_BYTES: usize = 20 * 1024 * 1024;
+const MAX_NOTIFICATION_PIXELS: u32 = 16_000_000;
+const MAX_NOTIFICATION_JPEG_BYTES: usize = 256 * 1024;
+static NOTIFICATION_ARTWORK_SLOTS: Semaphore = Semaphore::const_new(2);
 const BRIDGE_CACHE_TTL: Duration = Duration::from_secs(45);
 const MESSENGER_CHANGED: &str = "messenger.changed";
 const TEAMS_REAUTH_CHANGED: &str = "messenger.teams-reauth.changed";
@@ -622,6 +627,54 @@ impl NativeMessengerService {
             bytes.extend_from_slice(&chunk);
         }
         Ok(bytes)
+    }
+
+    async fn fetch_notification_jpeg(
+        &self,
+        homeserver: &str,
+        access_token: &str,
+        mxc_url: &str,
+        timeout: Duration,
+        side: u32,
+    ) -> Option<Vec<u8>> {
+        tokio::time::timeout(timeout, async {
+            let slot = NOTIFICATION_ARTWORK_SLOTS.acquire().await.ok()?;
+            let bytes = self
+                .fetch_mxc_with_session(homeserver, access_token, mxc_url, timeout)
+                .await
+                .ok()?;
+            tokio::task::spawn_blocking(move || {
+                // Keep the slot until the decoder exits, including when a request times out.
+                let _slot = slot;
+                render_notification_jpeg(&bytes, side)
+            })
+            .await
+            .ok()?
+        })
+        .await
+        .ok()?
+    }
+
+    fn can_serve_notification(
+        &self,
+        owner_id: &str,
+        generation: uuid::Uuid,
+        room_id: &str,
+        event_id: &str,
+    ) -> bool {
+        self.sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(owner_id)
+            .is_some_and(|session| {
+                session.generation == generation
+                    && session.rooms.iter().any(|room| {
+                        room.id == room_id
+                            && room.joined
+                            && !room.hidden
+                            && room.events.iter().any(|event| event.id == event_id)
+                    })
+            })
     }
 
     async fn matrix_avatar_url(
@@ -1675,6 +1728,45 @@ async fn restore_keys(
     no_store_json(200, json!({ "ok": true }))
 }
 
+fn render_notification_jpeg(input: &[u8], side: u32) -> Option<Vec<u8>> {
+    let mut reader = ImageReader::new(Cursor::new(input))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_NOTIFICATION_PIXELS);
+    limits.max_image_height = Some(MAX_NOTIFICATION_PIXELS);
+    limits.max_alloc = Some(128_000_000);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().ok()?;
+    let (width, height) = decoder.dimensions();
+    if u64::from(width) * u64::from(height) > u64::from(MAX_NOTIFICATION_PIXELS) {
+        return None;
+    }
+    let orientation = decoder.orientation().ok()?;
+    let mut image = DynamicImage::from_decoder(decoder).ok()?;
+    image.apply_orientation(orientation);
+    if image.width() > side || image.height() > side {
+        image = image.thumbnail(side, side);
+    }
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, 65)
+        .encode_image(&image.to_rgb8())
+        .ok()?;
+    (jpeg.len() <= MAX_NOTIFICATION_JPEG_BYTES).then_some(jpeg)
+}
+
+fn notification_jpeg(bytes: Vec<u8>) -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
 async fn notification_avatar(
     State(state): State<MessengerRoutes>,
     headers: HeaderMap,
@@ -1758,9 +1850,8 @@ async fn notification_avatar(
         attempted.insert(url.to_owned());
         avatar = state
             .service
-            .fetch_mxc_with_session(&homeserver, &token, url, media_timeout())
-            .await
-            .ok();
+            .fetch_notification_jpeg(&homeserver, &token, url, media_timeout(), 192)
+            .await;
     }
     if avatar.is_none() && !room_avatar && is_valid_matrix_user_id(&sender) {
         let sender = encode_uri_component(&sender);
@@ -1787,9 +1878,9 @@ async fn notification_avatar(
             };
             if Instant::now() < deadline
                 && attempted.insert(url.clone())
-                && let Ok(bytes) = state
+                && let Some(bytes) = state
                     .service
-                    .fetch_mxc_with_session(&homeserver, &token, &url, media_timeout())
+                    .fetch_notification_jpeg(&homeserver, &token, &url, media_timeout(), 192)
                     .await
             {
                 avatar = Some(bytes);
@@ -1800,33 +1891,13 @@ async fn notification_avatar(
     let Some(bytes) = avatar else {
         return unavailable();
     };
-    let still_visible = state
+    if !state
         .service
-        .sessions
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&user.id)
-        .is_some_and(|session| {
-            session.generation == generation
-                && session.rooms.iter().any(|room| {
-                    room.id == room_id
-                        && room.joined
-                        && !room.hidden
-                        && room.events.iter().any(|event| event.id == event_id)
-                })
-        });
-    if !still_visible {
+        .can_serve_notification(&user.id, generation, room_id, event_id)
+    {
         return unavailable();
     }
-    (
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, "image/jpeg"),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        bytes,
-    )
-        .into_response()
+    notification_jpeg(bytes)
 }
 
 async fn notification_image(
@@ -1865,37 +1936,48 @@ async fn notification_image(
     else {
         return no_store_json(400, json!({"error": "Invalid image reference."}));
     };
-    let mxc = {
-        let guard = state
+    let reference = {
+        let sessions = state
             .service
             .sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        guard.get(&user.id).and_then(|s| {
-            s.rooms
+        sessions.get(&user.id).and_then(|session| {
+            let image = session
+                .rooms
                 .iter()
                 .find(|r| r.id == room_id && r.joined && !r.hidden)?
                 .events
                 .iter()
-                .find(|e| e.id == event_id)
-                .and_then(|e| e.image_mxc.clone())
+                .find(|e| e.id == event_id)?
+                .image_mxc
+                .clone()?;
+            Some((
+                session.homeserver.clone(),
+                session.access_token.clone(),
+                session.generation,
+                image,
+            ))
         })
     };
-    let Some(mxc) = mxc else {
-        return no_store_json(404, json!({"error": "Image unavailable."}));
+    let unavailable = || no_store_json(404, json!({"error": "Image unavailable."}));
+    let Some((homeserver, token, generation, image)) = reference else {
+        return unavailable();
     };
-    match state.service.fetch_mxc(&user.id, &mxc).await {
-        Ok(bytes) => (
-            StatusCode::OK,
-            [
-                (header::CONTENT_TYPE, "image/jpeg"),
-                (header::CACHE_CONTROL, "no-store"),
-            ],
-            bytes,
-        )
-            .into_response(),
-        Err(_) => no_store_json(404, json!({"error": "Image unavailable."})),
+    let Some(bytes) = state
+        .service
+        .fetch_notification_jpeg(&homeserver, &token, &image, Duration::from_secs(30), 384)
+        .await
+    else {
+        return unavailable();
+    };
+    if !state
+        .service
+        .can_serve_notification(&user.id, generation, room_id, event_id)
+    {
+        return unavailable();
     }
+    notification_jpeg(bytes)
 }
 
 async fn download_media(

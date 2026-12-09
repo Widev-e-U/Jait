@@ -174,6 +174,25 @@ async fn register_two_users(client: &reqwest::Client, base: &str) -> (String, St
     (owner_token, other_token)
 }
 
+fn artwork_fixture(format: image::ImageFormat, width: u32, height: u32) -> Vec<u8> {
+    let image = image::RgbImage::from_pixel(width, height, image::Rgb([120, 35, 40]));
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::from(image)
+        .write_to(&mut buffer, format)
+        .unwrap();
+    buffer.into_inner()
+}
+
+async fn assert_notification_jpeg(response: reqwest::Response, dimensions: (u32, u32)) {
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "image/jpeg");
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let bytes = response.bytes().await.unwrap();
+    assert!(bytes.len() <= 256 * 1024);
+    let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).unwrap();
+    assert_eq!((image.width(), image.height()), dimensions);
+}
+
 #[tokio::test]
 async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary() {
     let sync_calls = Arc::new(AtomicUsize::new(0));
@@ -183,6 +202,15 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let member_requests = avatar_requests.clone();
     let profile_requests = avatar_requests.clone();
     let stale_avatar_fixture = stale_avatar.clone();
+    let malformed_image = Arc::new(AtomicBool::new(false));
+    let malformed_image_fixture = malformed_image.clone();
+    let artwork = Arc::new([
+        artwork_fixture(image::ImageFormat::Png, 300, 150),
+        artwork_fixture(image::ImageFormat::WebP, 96, 48),
+        artwork_fixture(image::ImageFormat::Gif, 64, 32),
+        artwork_fixture(image::ImageFormat::Tiff, 900, 600),
+    ]);
+    let artwork_fixture = artwork.clone();
     let logout_calls = Arc::new(AtomicUsize::new(0));
     let new_message = Arc::new(AtomicBool::new(false));
     let delay_sync = Arc::new(AtomicBool::new(false));
@@ -321,18 +349,17 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             "/_matrix/media/v3/download/{server}/{id}",
             get(move |AxumPath((_server, id)): AxumPath<(String, String)>| {
                 let stale = stale_avatar_fixture.load(Ordering::SeqCst);
+                let malformed = malformed_image_fixture.load(Ordering::SeqCst);
+                let artwork = artwork_fixture.clone();
                 async move {
-                    if id == "avatar1" && stale {
-                        return axum::http::StatusCode::NOT_FOUND.into_response();
-                    }
-                    let payload: Vec<u8> = match id.as_str() {
-                        "avatar1" => b"\xff\xd8\xff\xe0AVATAR".to_vec(),
-                        "fresh-avatar" => b"\xff\xd8\xff\xe0FRESH-AVATAR".to_vec(),
-                        "room-avatar" => b"\xff\xd8\xff\xe0ROOM-AVATAR".to_vec(),
-                        "img1" => b"\xff\xd8\xff\xe0IMAGE-BYTES".to_vec(),
-                        _ => b"RAW".to_vec(),
+                    let (content_type, payload) = match id.as_str() {
+                        "avatar1" if !stale => ("image/png", artwork[0].clone()),
+                        "fresh-avatar" => ("image/webp", artwork[1].clone()),
+                        "room-avatar" => ("image/gif", artwork[2].clone()),
+                        "img1" if !malformed => ("image/tiff", artwork[3].clone()),
+                        _ => ("image/jpeg", b"\xff\xd8\xff\xe0malformed".to_vec()),
                     };
-                    ([(axum::http::header::CONTENT_TYPE, "image/jpeg")], payload).into_response()
+                    ([(axum::http::header::CONTENT_TYPE, content_type)], payload).into_response()
                 }
             }),
         );
@@ -530,7 +557,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     let decoded = base64::engine::general_purpose::STANDARD
         .decode(media["data"].as_str().unwrap())
         .unwrap();
-    assert_eq!(decoded, b"\xff\xd8\xff\xe0IMAGE-BYTES");
+    assert_eq!(decoded, artwork[3]);
 
     // POST /api/messenger/notification-avatar & notification-image
     let av = client
@@ -543,12 +570,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .send()
         .await
         .unwrap();
-    assert_eq!(av.status(), 200);
-    assert_eq!(av.headers()["content-type"], "image/jpeg");
-    assert_eq!(
-        av.bytes().await.unwrap().as_ref(),
-        b"\xff\xd8\xff\xe0AVATAR"
-    );
+    assert_notification_jpeg(av, (192, 96)).await;
 
     let avatar_url = format!("{}/api/messenger/notification-avatar", gateway.base);
     let sender_avatar = |token: &str, event_id: &str| {
@@ -564,12 +586,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     }
     assert_eq!(avatar_requests.load(Ordering::SeqCst), 0);
     let refreshed = sender_avatar(&owner, "$ev1").await.unwrap();
-    assert_eq!(refreshed.status(), 200);
-    assert_eq!(refreshed.headers()["cache-control"], "no-store");
-    assert_eq!(
-        refreshed.bytes().await.unwrap().as_ref(),
-        b"\xff\xd8\xff\xe0FRESH-AVATAR"
-    );
+    assert_notification_jpeg(refreshed, (96, 48)).await;
     assert_eq!(avatar_requests.load(Ordering::SeqCst), 2);
     stale_avatar.store(false, Ordering::SeqCst);
 
@@ -581,13 +598,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             .send()
     };
     let avatar = room_avatar("$ev1").await.unwrap();
-    assert_eq!(avatar.status(), 200);
-    assert_eq!(avatar.headers()["content-type"], "image/jpeg");
-    assert_eq!(avatar.headers()["cache-control"], "no-store");
-    assert_eq!(
-        avatar.bytes().await.unwrap().as_ref(),
-        b"\xff\xd8\xff\xe0ROOM-AVATAR"
-    );
+    assert_notification_jpeg(avatar, (64, 32)).await;
     let missing = room_avatar("$missing").await.unwrap();
     assert_eq!(missing.status(), 404);
     assert_eq!(missing.headers()["cache-control"], "no-store");
@@ -601,12 +612,12 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             .send()
     };
     let img = notification_image(&owner).await.unwrap();
-    assert_eq!(img.status(), 200);
-    assert_eq!(img.headers()["content-type"], "image/jpeg");
-    assert_eq!(
-        img.bytes().await.unwrap().as_ref(),
-        b"\xff\xd8\xff\xe0IMAGE-BYTES"
-    );
+    assert_notification_jpeg(img, (384, 256)).await;
+    malformed_image.store(true, Ordering::SeqCst);
+    let malformed = notification_image(&owner).await.unwrap();
+    assert_eq!(malformed.status(), 404);
+    assert_eq!(malformed.headers()["cache-control"], "no-store");
+    malformed_image.store(false, Ordering::SeqCst);
 
     let inaccessible = notification_image(&other).await.unwrap();
     assert_eq!(inaccessible.status(), 404);

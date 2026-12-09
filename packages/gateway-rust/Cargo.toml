@@ -18,6 +18,7 @@ jiff = { version = "0.2.35", default-features = false, features = ["std"] }
 ed25519-dalek = "3"
 icu_collator = "2"
 icu_normalizer = "2"
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "tiff", "webp"] }
 libc = "0.2"
 ryu-js = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "rustls", "stream", "gzip", "brotli", "deflate", "zstd"] }
