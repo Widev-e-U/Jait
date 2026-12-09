@@ -4,6 +4,7 @@ use super::chat_turn::TurnEvent;
 use crate::{
     routes::auth::{AuthState, Error},
     security::consent_manager::ConsentManager,
+    services::sessions::LiveSnapshot,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -768,6 +769,62 @@ fn stream_tail(
         }
     }
     Ok((content, thinking, segments, calls_changed.then_some(calls)))
+}
+
+pub(crate) fn live_fork_snapshot(
+    db: &Connection,
+    session: &str,
+    owner: &str,
+    turn_id: &str,
+    consent: Option<&ConsentManager>,
+) -> Result<Option<LiveSnapshot>, Error> {
+    // The lease can start before the first write and outlive the terminal write.
+    // A matching durable start identifies both the live interval and its user event.
+    let request: Option<i64> = db.query_row(
+        "SELECT t.request_log_id FROM rust_chat_turns t JOIN sessions s ON s.id=t.session_id WHERE t.turn_id=?1 AND s.id=?2 AND t.owner_id=?3 AND s.user_id=?3 AND s.status='active' AND t.state='started'",
+        params![turn_id, session, owner], |row| row.get(0),
+    ).optional()?;
+    let Some(request) = request else {
+        return Ok(None);
+    };
+    let checkpoint_id = format!("{}{}:assistant", prefix(session), request - 1);
+    let mut snapshot = db.query_row(
+        "SELECT content,thinking,segments,tool_calls,persona FROM messages WHERE id=? AND session_id=? AND role='assistant'",
+        params![checkpoint_id, session],
+        |row| Ok(LiveSnapshot {
+            content: row.get(0)?,
+            thinking: row.get(1)?,
+            segments: row.get(2)?,
+            tool_calls: row.get(3)?,
+            persona: row.get(4)?,
+        }),
+    ).optional()?.unwrap_or_default();
+    let (content, thinking, segments, calls) = stream_tail(db, session, consent)?;
+    snapshot.content.push_str(&content);
+    if !thinking.is_empty() {
+        snapshot
+            .thinking
+            .get_or_insert_with(String::new)
+            .push_str(&thinking);
+    }
+    if !segments.is_empty() {
+        let mut existing: Vec<Value> = snapshot
+            .segments
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?
+            .unwrap_or_default();
+        for segment in segments {
+            if segment["type"] != "error" || !existing.contains(&segment) {
+                existing.push(segment);
+            }
+        }
+        snapshot.segments = Some(serde_json::to_string(&existing)?);
+    }
+    if let Some(calls) = calls {
+        snapshot.tool_calls = Some(serde_json::to_string(&calls)?);
+    }
+    Ok(Some(snapshot))
 }
 
 pub async fn project_messages(

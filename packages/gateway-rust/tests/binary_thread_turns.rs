@@ -2,6 +2,7 @@
 //! owner's OpenAI-compatible model asks for a consent-gated file write, so a turn waits for a
 //! decision before it changes anything. Chat sends that arrive during a turn are queued, and the
 //! queue starts once the turn ends or the owner writes it while the session is idle.
+use futures_util::StreamExt;
 use jait_gateway::ws::{OpCode, read_frame, write_client_frame};
 use serde_json::{Value, json};
 use std::{
@@ -254,6 +255,23 @@ async fn serve_model(model: Model) -> (String, tokio::task::JoinHandle<()>) {
                     } else {
                         axum::response::IntoResponse::into_response(axum::http::StatusCode::BAD_GATEWAY)
                     };
+                }
+                if let Some(gate) = &model.turn_gate
+                    && body["messages"].as_array().and_then(|messages| messages.last())
+                        .is_some_and(|message| message["content"] == "stream a fork snapshot")
+                {
+                    let gate = gate.clone();
+                    let first = json!({"choices":[{"delta":{"content":"Partial answer", "reasoning_content":"Draft reasoning"}}]});
+                    let chunks = futures_util::stream::once(async move { format!("data: {first}\n\n") })
+                        .chain(futures_util::stream::once(async move {
+                            gate.release.notified().await;
+                            format!("data: {}\n\ndata: [DONE]\n\n",text_event(" and final answer."))
+                        }))
+                        .map(Ok::<_, std::convert::Infallible>);
+                    return axum::response::IntoResponse::into_response((
+                        [("content-type", "text/event-stream")],
+                        axum::body::Body::from_stream(chunks),
+                    ));
                 }
                 if let Some(gate) = &model.turn_gate
                     && body["messages"].as_array().and_then(|messages| messages.last())
@@ -2702,6 +2720,88 @@ async fn thread_completion_notification_survives_reconnect_and_is_owned_by_the_r
         );
         previous_id = Some(id);
     }
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn session_fork_freezes_live_chat_progress_through_the_binary() {
+    let gate = Arc::new(ModelTurnGate::default());
+    let (model_base, model_task) = serve_model(Model {
+        turn_gate: Some(gate.clone()),
+        ..Model::default()
+    })
+    .await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    configure_model(&client, base, &owner, &model_base).await;
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let (status, events) = chat_send(&client, base, &owner, &session, "follow up please").await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done");
+
+    let fork = || async {
+        let (status, branch) = post_json(
+            &client,
+            base,
+            &owner,
+            &format!("/api/sessions/{session}/fork"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, 201, "{branch}");
+        branch["id"].as_str().unwrap().to_owned()
+    };
+    let (turn, branch) = tokio::join!(
+        chat_send(&client, base, &owner, &session, "stream a fork snapshot"),
+        async {
+            wait_for_message(&client, base, &owner, &session, "Partial answer").await;
+            let branch = fork().await;
+            gate.release.notify_one();
+            branch
+        },
+    );
+    assert_eq!(turn.0, 200, "{:?}", turn.1);
+    assert_eq!(turn.1.last().unwrap()["type"], "done", "{:?}", turn.1);
+
+    let frozen: Value =
+        serde_json::from_str(&session_messages(&client, base, &owner, &branch).await).unwrap();
+    let messages = frozen["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 5, "{messages:?}");
+    assert_eq!(messages[1]["content"], "Follow-up answered.");
+    assert_eq!(messages[2]["content"], "stream a fork snapshot");
+    assert_eq!(messages[3]["role"], "system");
+    assert!(
+        messages[3]["content"]
+            .as_str()
+            .unwrap()
+            .contains("incomplete snapshot")
+    );
+    assert_eq!(messages[4]["role"], "assistant");
+    assert_eq!(messages[4]["content"], "Partial answer");
+    assert_eq!(messages[4]["thinking"], "Draft reasoning");
+    assert!(
+        messages[4]["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|segment| segment["type"] == "text" && segment["content"] == "Partial answer")
+    );
+
+    let completed = fork().await;
+    let completed = session_messages(&client, base, &owner, &completed).await;
+    assert!(
+        completed.contains("Partial answer and final answer."),
+        "{completed}"
+    );
+    assert!(!completed.contains("incomplete snapshot"), "{completed}");
+    let parent = session_messages(&client, base, &owner, &session).await;
+    assert!(
+        parent.contains("Partial answer and final answer."),
+        "{parent}"
+    );
+    assert!(!parent.contains("incomplete snapshot"), "{parent}");
     model_task.abort();
 }
 

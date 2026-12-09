@@ -312,6 +312,10 @@ impl SqliteTurnStore {
         self.with_turn()
     }
 
+    pub(crate) fn turn_id(&self) -> Option<&str> {
+        self.turn_id.as_deref()
+    }
+
     pub(crate) fn identity(&self) -> (&str, &str) {
         (&self.owner, &self.session)
     }

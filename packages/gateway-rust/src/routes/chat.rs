@@ -145,7 +145,7 @@ impl ChatLimits {
 struct ActiveTurn {
     owner: String,
     thread: bool,
-    streaming: bool,
+    stream_turn_id: Option<String>,
     cancellation: ProcessCancellation,
     done: watch::Sender<bool>,
 }
@@ -556,7 +556,7 @@ impl ChatRoutes {
             ActiveTurn {
                 owner: owner.into(),
                 thread,
-                streaming: false,
+                stream_turn_id: None,
                 cancellation: cancellation.clone(),
                 done: done.clone(),
             },
@@ -615,10 +615,10 @@ struct TurnLease {
     done: watch::Sender<bool>,
 }
 impl TurnLease {
-    fn start_streaming(&self, admission: Admission) {
+    fn start_streaming(&self, admission: Admission, turn_id: &str) {
         let mut turns = self.routes.active.turns.lock().unwrap();
         let turn = turns.get_mut(&self.session).expect("admitted chat lease");
-        turn.streaming = true;
+        turn.stream_turn_id = Some(turn_id.to_owned());
         self.publish_streaming(&turn.owner, true);
         if admission == Admission::Drained
             && let Some(events) = &self.routes.session_events
@@ -649,7 +649,7 @@ impl Drop for TurnLease {
         let waiters = {
             let mut turns = self.routes.active.turns.lock().unwrap();
             if let Some(turn) = turns.remove(&self.session)
-                && turn.streaming
+                && turn.stream_turn_id.is_some()
             {
                 self.publish_streaming(&turn.owner, false);
                 if let Some(events) = &self.routes.session_events {
@@ -1137,7 +1137,10 @@ async fn start_turn(
     }
     // Keep the previous failure visible if preparation or capacity checks fail.
     state.events.clear_failure(&input.session_id);
-    lease.start_streaming(admission);
+    lease.start_streaming(
+        admission,
+        store.turn_id().expect("admitted durable chat turn"),
+    );
     let (sender, receiver) = mpsc::channel(state.limits.channel_capacity);
     // The terminal frame has its own bounded slot, so a full token channel
     // cannot discard completion/error after cancellation.
@@ -3522,7 +3525,7 @@ impl ChatRoutes {
         sessions.retain(|session| {
             turns
                 .get(session)
-                .is_some_and(|turn| turn.streaming && turn.owner == owner)
+                .is_some_and(|turn| turn.stream_turn_id.is_some() && turn.owner == owner)
         });
         enqueue(sessions);
     }
@@ -3674,7 +3677,7 @@ async fn session_loop_control(
         Err(_) => auth::internal_error(),
     }
 }
-/// Branch a session from its durable state. Live streaming snapshots are pending.
+/// Branch a session, freezing any response progress persisted by its live turn.
 async fn session_fork(
     State(state): State<ChatRoutes>,
     Path(session): Path<String>,
@@ -3696,6 +3699,8 @@ async fn session_fork(
     };
     let owner = user.id.clone();
     let activity = state.project_activity.clone();
+    let active = state.active.clone();
+    let consent = state.consent.clone();
     let forked = state
         .auth
         .with_database(move |db| {
@@ -3707,7 +3712,27 @@ async fn session_fork(
                     Ok(None)
                 });
             };
-            let branch = sessions.fork_with_kind(&session, &owner, manual, None)?;
+            // This database worker also writes the model checkpoints and stream frames.
+            // Capture and copy together, with no turn writes interleaving between them.
+            let turn_id = active
+                .turns
+                .lock()
+                .unwrap()
+                .get(&session)
+                .filter(|turn| turn.owner == owner)
+                .and_then(|turn| turn.stream_turn_id.clone());
+            let live = if let Some(turn_id) = turn_id {
+                crate::runtime::chat_projection::live_fork_snapshot(
+                    db,
+                    &session,
+                    &owner,
+                    &turn_id,
+                    consent.as_ref(),
+                )?
+            } else {
+                None
+            };
+            let branch = sessions.fork_with_kind(&session, &owner, manual, live.as_ref())?;
             if let Some(branch) = &branch {
                 let initialize = || -> Result<(), auth::Error> {
                     let settings = SessionStateService::new(db);

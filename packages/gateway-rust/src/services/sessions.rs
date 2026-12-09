@@ -549,7 +549,7 @@ impl<'a> SessionService<'a> {
             raw_json(&json!({"kind":kind,"parentSessionId":source.id,"forkedAt":now}).to_string()),
         )?;
         // Capture before opening the write transaction, matching the immutable reference snapshot.
-        let mut statement=self.db.prepare("SELECT role,content,tool_calls,segments,context_flow,thinking,persona,created_at FROM messages WHERE session_id=? ORDER BY created_at,id")?;
+        let mut statement=self.db.prepare("SELECT role,content,tool_calls,segments,context_flow,thinking,persona,created_at,author_user_id FROM messages WHERE session_id=? ORDER BY created_at,id")?;
         let mut rows = statement
             .query_map([source_id], |r| {
                 Ok((
@@ -561,6 +561,7 @@ impl<'a> SessionService<'a> {
                     r.get::<_, Option<String>>(5)?,
                     r.get::<_, Option<String>>(6)?,
                     r.get::<_, String>(7)?,
+                    r.get::<_, Option<String>>(8)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -575,8 +576,8 @@ impl<'a> SessionService<'a> {
             params![id,user,source.project_id,name,source.project_path,now,now,now,metadata.get()])?;
         for row in rows {
             let message_id = crate::db::identifiers::uuidv7().to_string();
-            tx.execute("INSERT INTO messages(id,session_id,role,content,tool_calls,segments,context_flow,thinking,persona,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                params![message_id,id,row.0,row.1,row.2,row.3,row.4,row.5,row.6,row.7])?;
+            tx.execute("INSERT INTO messages(id,session_id,role,content,tool_calls,segments,context_flow,thinking,persona,created_at,author_user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                params![message_id,id,row.0,row.1,row.2,row.3,row.4,row.5,row.6,row.7,row.8])?;
             if let Some(context) = row.4.filter(|v| !v.is_empty()) {
                 tx.execute("INSERT INTO message_context_metadata(message_id,has_memory_provenance) VALUES(?,?)",params![message_id,context.contains("\"injectedIds\":[") && !context.contains("\"injectedIds\":[]")])?;
             }
