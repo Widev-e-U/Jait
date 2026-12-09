@@ -64,13 +64,35 @@ service, and fixture files matching the committed change
 (`01a25a49-64e3-7ac8-8106-59fb567a365a`). Inventory freshness and all 12 route
 scanner tests passed after mapping the fixture
 (`01a25a58-f5ec-7466-884f-f9a655e36ee8`). The inventory now lists 11 missing
-HTTP routes, all for sign-in methods, and one missing WebSocket contract.
-[Composed session fixture](../packages/gateway-rust/tests/binary_session_routes.rs).
+HTTP routes, all for sign-in methods. The remaining WebSocket row is
+`session.closed`, which appears only in the shared event type declaration. The
+reference has no sender and the reviewed clients have no handler. It stays
+visible as a candidate with that disposition. Inventory freshness and all 21
+WebSocket scanner tests passed (`01a25a5c-06c8-72aa-820c-d6cfe5e9e8b9`).
+[Composed session fixture](../packages/gateway-rust/tests/binary_session_routes.rs) ·
+[Shared event declaration](../packages/shared/src/types/message.ts#L111) ·
+[Generated WebSocket inventory](../packages/gateway-rust/docs/api-inventory.md#ws-message-candidates-heuristic).
 [TypeScript route registration](../packages/gateway/src/routes/auth-methods.ts) ·
 [Reference tests](../packages/gateway/src/routes/auth-methods.test.ts) ·
 [Web login consumer](../apps/web/src/components/auth/alternate-sign-in.tsx) ·
 [Web settings consumer](../apps/web/src/components/settings/SignInMethods.tsx) ·
 [Rust auth router](../packages/gateway-rust/src/routes/auth.rs).
+
+The sign-in SQL schema is already in the embedded Rust plan as migration 91.
+Regenerating against the live reference changed only the source digest. The
+freshness check passed for all 91 definitions
+(`01a25a5c-22f8-7dd8-bd26-bcc468e62153`). Rust still needs account-method
+storage operations and both protocol flows. Passkey verification consumes its
+challenge even on failure, stores the credential public key as base64url and
+compares the previous signature counter before updating it. OIDC links use the
+issuer and subject pair, with at most one identity per issuer and Jait account.
+The reference checks state, nonce and ID token signatures, restricts discovery
+and provider endpoints to configured HTTPS hosts, and rejects redirects on
+server-side requests. Login, registration and refresh use the same session
+issuer, with a Secure cookie when `JAIT_AUTH_ORIGIN` is HTTPS.
+[Migration 91](../packages/gateway/src/db/migrations.ts#L1896) ·
+[Reference account-method storage](../packages/gateway/src/services/users.ts#L108) ·
+[Reference session issuer](../packages/gateway/src/routes/auth.ts#L59).
 
 On `452302fc`, the 20 focused TypeScript sign-in and session tests passed.
 The governed preflight in the same execution reported 61 issues
