@@ -78,6 +78,33 @@ and rollback when the state write fails.
 [web creation flow](../apps/web/src/hooks/useProjects.ts#L659),
 [composed test](../packages/gateway-rust/tests/binary_project_membership.rs).
 
+## GPT Live transcript persistence
+
+The authenticated Realtime relay stores accepted opening text and finalized,
+nonempty turns in a personal `GPT Live` chat. It uses audio-commit timestamps
+for late user transcriptions, normalizes user speech, deduplicates final frames
+by role, item and content index, and preserves the live transcript frames when
+assistant output is interrupted. The owner receives `chat.created` or
+`chat.updated` with `transcriptUpdated: true` after a successful write so the web
+client can refresh the session. The message page includes the recorded author
+for user messages, matching TypeScript's message projection.
+[TypeScript message projection](../packages/gateway/src/routes/chat.ts#L2255),
+[TypeScript relay](../packages/gateway/src/voice-assistant/service.ts#L134),
+[Rust relay](../packages/gateway-rust/src/voice_assistant/mod.rs),
+[web refresh](../apps/web/src/App.tsx#L2194),
+[composed test](../packages/gateway-rust/tests/binary_voice_assistant_ws.rs).
+
+Rust creates the chat and its first message in one transaction. If the owner
+moves the chat into a project while the socket is live, Rust skips subsequent
+transcript writes while the chat is in the project. TypeScript's append checks
+active ownership, which can still hold after a move. Project sharing can grant
+members access to session messages, so the native relay keeps automatic writes
+scoped to the personal chat. Transcript entries for task handoffs remain tied
+to the outstanding native voice tool catalog work.
+[TypeScript append](../packages/gateway/src/services/sessions.ts#L257),
+[Rust append](../packages/gateway-rust/src/services/sessions.rs#L298),
+[project sharing regression](../packages/gateway-rust/tests/binary_project_membership.rs#L527).
+
 ## Owner chat dictation
 
 `POST /api/voice/transcribe-audio` uses saved Parakeet settings for the owner

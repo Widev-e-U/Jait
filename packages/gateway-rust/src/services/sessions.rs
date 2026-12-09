@@ -293,6 +293,50 @@ impl<'a> SessionService<'a> {
             .into_iter()
             .next())
     }
+    /// Save a voice turn with its speech timestamp while keeping ownership and
+    /// status checks in the same transaction as the write.
+    pub(crate) fn append_voice_transcript(
+        &self,
+        chat_id: Option<&str>,
+        owner: &str,
+        message: crate::voice_assistant::TranscriptMessage,
+    ) -> rusqlite::Result<Option<SessionRecord>> {
+        use crate::voice_assistant::TranscriptRole;
+
+        let tx = self.db.unchecked_transaction()?;
+        let session = match chat_id {
+            Some(id) => {
+                let Some(session) = self.get(id, Some(owner))?.filter(|session| {
+                    session.status.as_deref() == Some("active")
+                        && session.project_id.is_none()
+                        && !session.shared_with_project
+                }) else {
+                    return Ok(None);
+                };
+                session
+            }
+            None => self.create(CreateSession {
+                user_id: Some(owner.to_owned()),
+                name: Some("GPT Live".into()),
+                metadata: Some(Map::from_iter([("source".into(), json!("gpt-live"))])),
+                ..Default::default()
+            })?,
+        };
+        let (role, author) = match message.role {
+            TranscriptRole::User => ("user", Some(owner)),
+            TranscriptRole::Assistant => ("assistant", None),
+        };
+        tx.execute(
+            "INSERT INTO messages(id,session_id,role,content,created_at,author_user_id) VALUES(?,?,?,?,?,?)",
+            params![crate::db::identifiers::uuidv7().to_string(), session.id, role,
+                message.content, self.iso(message.created_at_ms)?, author],
+        )?;
+        self.touch(&session.id)?;
+        let updated = self.get(&session.id, Some(owner))?;
+        tx.commit()?;
+        Ok(updated)
+    }
+
     pub fn touch(&self, id: &str) -> rusqlite::Result<()> {
         let previous = self.get(id, None)?;
         let now = self.millis(&self.now()?)?.expect("valid clock");

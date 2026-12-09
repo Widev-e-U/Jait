@@ -2171,6 +2171,7 @@ impl Application {
         self.gateway.mount_websocket(transport.clone());
         let voice = crate::runtime::voice_assistant_ws::VoiceAssistantHost::from_lookup(
             self.auth.clone(),
+            transport.hub(),
             |key| std::env::var(key).ok(),
         );
         self.gateway

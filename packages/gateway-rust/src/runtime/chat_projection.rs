@@ -923,7 +923,7 @@ pub(crate) async fn project_messages_for_reader(
         let start=end.saturating_sub(limit);
         let db_end=end.min(total-usize::from(synthetic));
         let db_start=start.min(db_end);
-        let mut sizes=tx.prepare("SELECT length(CAST(content AS BLOB))+COALESCE(length(CAST(tool_calls AS BLOB)),0)+COALESCE(length(CAST(segments AS BLOB)),0)+COALESCE(length(CAST(thinking AS BLOB)),0) FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at,id LIMIT ? OFFSET ?")?;
+        let mut sizes=tx.prepare("SELECT length(CAST(content AS BLOB))+COALESCE(length(CAST(tool_calls AS BLOB)),0)+COALESCE(length(CAST(segments AS BLOB)),0)+COALESCE(length(CAST(thinking AS BLOB)),0)+COALESCE(length(CAST(author_user_id AS BLOB)),0) FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at,id LIMIT ? OFFSET ?")?;
         let mut page_bytes=0usize;
         for size in sizes.query_map(params![session,(db_end-db_start) as i64,db_start as i64],|row|row.get::<_,i64>(0))? {
             let size=usize::try_from(size?).map_err(|_|"Invalid stored message length")?;
@@ -931,13 +931,20 @@ pub(crate) async fn project_messages_for_reader(
             if page_bytes>MAX_BYTES{return Err("Message page exceeds output limits".into());}
         }
         drop(sizes);
-        let mut statement=tx.prepare("SELECT role,content,tool_calls,segments,thinking,id FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at,id LIMIT ? OFFSET ?")?;
+        let mut statement=tx.prepare("SELECT role,content,tool_calls,segments,thinking,id,author_user_id FROM messages WHERE session_id=? AND role<>'tool' ORDER BY created_at,id LIMIT ? OFFSET ?")?;
         let messages=statement.query_map(params![session,(db_end-db_start) as i64,db_start as i64],|row|{
             let role:String=row.get(0)?;
             let mut value=json!({"role":role,"content":row.get::<_,String>(1)?});
             if role=="system"{value["systemNotice"]=json!(true);}
             let persisted_id: String = row.get(5)?;
-            if role=="user" && persisted_id.starts_with("user-"){value["clientMessageId"]=json!(persisted_id);}
+            if role == "user" {
+                if persisted_id.starts_with("user-") {
+                    value["clientMessageId"] = json!(persisted_id);
+                }
+                if let Some(author) = row.get::<_, Option<String>>(6)?.filter(|author| !author.is_empty()) {
+                    value["authorUserId"] = json!(author);
+                }
+            }
             for (index,key) in [(2,"toolCalls"),(3,"segments")] {
                 if let Some(raw)=row.get::<_,Option<String>>(index)? && let Ok(data)=serde_json::from_str::<Value>(&raw){value[key]=data;}
             }

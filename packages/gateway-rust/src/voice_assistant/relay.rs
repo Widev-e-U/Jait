@@ -1,6 +1,6 @@
 //! Bounded socket relay supervisor. Concrete sockets implement RelayIo; this
 //! module does not grant authentication or network destination authority.
-use super::{Effect, RealtimeSession};
+use super::{Effect, RealtimeSession, TranscriptMessage};
 use crate::voice::VoiceFuture;
 use serde_json::Value;
 use std::{collections::VecDeque, time::Duration};
@@ -18,6 +18,7 @@ pub trait RelayIo: Send {
     fn next(&mut self) -> VoiceFuture<'_, Input>;
     fn client(&mut self, message: Value) -> VoiceFuture<'_, ()>;
     fn provider(&mut self, message: Value) -> VoiceFuture<'_, ()>;
+    fn save_transcript(&mut self, message: TranscriptMessage) -> VoiceFuture<'_, ()>;
     fn close(&mut self, code: u16, reason: &str);
 }
 pub struct ToolCall {
@@ -73,6 +74,14 @@ pub async fn run(
                     tokio::time::timeout(Duration::from_secs(5), owner.0.client(v))
                         .await
                         .map_err(|_| "Slow voice consumer")??;
+                }
+                Effect::SaveTranscript(message) => {
+                    if owner.0.save_transcript(message).await.is_err() {
+                        let error = serde_json::json!({"type":"error","message":"Could not save a GPT Live chat message."});
+                        tokio::time::timeout(Duration::from_secs(5), owner.0.client(error))
+                            .await
+                            .map_err(|_| "Slow voice consumer")??;
+                    }
                 }
                 Effect::Close { code, reason } => {
                     owner.0.close(code, reason);
@@ -175,6 +184,9 @@ mod tests {
         closes: usize,
     }
     impl RelayIo for Io {
+        fn save_transcript(&mut self, _message: TranscriptMessage) -> VoiceFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
         fn next(&mut self) -> VoiceFuture<'_, Input> {
             Box::pin(async move { Ok(self.inputs.pop_front().unwrap_or(Input::ClientClosed)) })
         }

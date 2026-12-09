@@ -10,11 +10,25 @@ pub mod router;
 pub mod tier_catalog;
 pub mod tools;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum TranscriptRole {
+    User,
+    Assistant,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct TranscriptMessage {
+    pub role: TranscriptRole,
+    pub content: String,
+    pub created_at_ms: i64,
+}
 #[derive(Debug, PartialEq)]
 pub enum Effect {
     Provider(Value),
     Client(Value),
+    SaveTranscript(TranscriptMessage),
     Tool {
         call_id: String,
         name: String,
@@ -45,8 +59,53 @@ pub struct RealtimeSession {
     announcements: VecDeque<String>,
     audio_items: VecDeque<AudioItem>,
     calls: BTreeSet<String>,
+    last_transcript_ms: i64,
+    speech_timestamps: BTreeMap<String, i64>,
+    saved_transcripts: BTreeSet<(TranscriptRole, String, i64)>,
 }
 impl RealtimeSession {
+    fn next_transcript_timestamp(&mut self) -> i64 {
+        self.last_transcript_ms = chrono::Utc::now()
+            .timestamp_millis()
+            .max(self.last_transcript_ms + 1);
+        self.last_transcript_ms
+    }
+
+    fn save_transcript(
+        &mut self,
+        effects: &mut Vec<Effect>,
+        role: TranscriptRole,
+        text: &str,
+        event: Option<&Value>,
+    ) {
+        let content = text.trim();
+        if content.is_empty() {
+            return;
+        }
+        let mut timestamp = None;
+        if let Some(event) = event
+            && let Some(id) = event
+                .get("item_id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+        {
+            let index = event
+                .get("content_index")
+                .and_then(safe_integer)
+                .unwrap_or_default();
+            if !self.saved_transcripts.insert((role, id.to_owned(), index)) {
+                return;
+            }
+            if role == TranscriptRole::User {
+                timestamp = self.speech_timestamps.remove(id);
+            }
+        }
+        effects.push(Effect::SaveTranscript(TranscriptMessage {
+            role,
+            content: content.to_owned(),
+            created_at_ms: timestamp.unwrap_or_else(|| self.next_transcript_timestamp()),
+        }));
+    }
     /// The provider socket opened: configure the session. The browser hears
     /// `session.started` only once the provider confirms with `session.updated`.
     pub fn opened(&mut self, session_update: Value) -> Vec<Effect> {
@@ -84,6 +143,7 @@ impl RealtimeSession {
                     && text.encode_utf16().count() <= 4000
                 {
                     self.accepted_initial_text = true;
+                    self.save_transcript(&mut effects, TranscriptRole::User, text, None);
                     effects.push(Effect::Provider(json!({"type":"conversation.item.create","item":{"type":"message","role":"user","content":[{"type":"input_text","text":text}]}})));
                     self.request_response(&mut effects);
                     effects.push(status("thinking"));
@@ -206,18 +266,24 @@ impl RealtimeSession {
             "response.audio.done" | "response.output_audio.done" => {
                 effects.push(Effect::Client(json!({"type":"audio.done"})));
             }
+            "input_audio_buffer.committed" => {
+                if let Some(id) = event.get("item_id").and_then(Value::as_str)
+                    && !self.speech_timestamps.contains_key(id)
+                {
+                    let timestamp = self.next_transcript_timestamp();
+                    self.speech_timestamps.insert(id.to_owned(), timestamp);
+                }
+            }
+            "conversation.item.input_audio_transcription.failed" => {
+                if let Some(id) = event.get("item_id").and_then(Value::as_str) {
+                    self.speech_timestamps.remove(id);
+                }
+            }
             "conversation.item.input_audio_transcription.completed" => {
                 self.heard_user_speech = true;
-                effects.push(transcript(
-                    "user",
-                    &crate::voice::normalize_transcript(
-                        event
-                            .get("transcript")
-                            .and_then(Value::as_str)
-                            .unwrap_or(""),
-                    ),
-                    true,
-                ));
+                let text = crate::voice::normalize_transcript(transcript_text(event));
+                self.save_transcript(&mut effects, TranscriptRole::User, &text, Some(event));
+                effects.push(transcript("user", &text, true));
             }
             "response.audio_transcript.delta" | "response.output_audio_transcript.delta" => effects
                 .push(transcript(
@@ -225,15 +291,18 @@ impl RealtimeSession {
                     event.get("delta").and_then(Value::as_str).unwrap_or(""),
                     false,
                 )),
-            "response.audio_transcript.done" | "response.output_audio_transcript.done" => effects
-                .push(transcript(
-                    "assistant",
-                    event
-                        .get("transcript")
-                        .and_then(Value::as_str)
-                        .unwrap_or(""),
-                    true,
-                )),
+            "response.audio_transcript.done" | "response.output_audio_transcript.done" => {
+                let text = transcript_text(event);
+                if !self.suppress_audio {
+                    self.save_transcript(
+                        &mut effects,
+                        TranscriptRole::Assistant,
+                        text,
+                        Some(event),
+                    );
+                }
+                effects.push(transcript("assistant", text, true));
+            }
             "response.function_call_arguments.done" => {
                 let call_id = event
                     .get("call_id")
@@ -419,6 +488,13 @@ fn safe_integer(value: &Value) -> Option<i64> {
 fn status(status: &str) -> Effect {
     Effect::Client(json!({"type":"status","status":status}))
 }
+fn transcript_text(event: &Value) -> &str {
+    event
+        .get("transcript")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+}
+
 fn transcript(role: &str, text: &str, final_text: bool) -> Effect {
     Effect::Client(json!({"type":"transcript","role":role,"text":text,"final":final_text}))
 }
@@ -534,9 +610,11 @@ mod tests {
         let effects = session
             .client(&json!({"type":"initial_text","text":"  hello  "}))
             .unwrap();
-        assert_eq!(effects.len(), 3);
+        assert_eq!(effects.len(), 4);
+        assert!(matches!(&effects[0], Effect::SaveTranscript(message)
+            if message.role == TranscriptRole::User && message.content == "hello"));
         assert_eq!(
-            effects[1],
+            effects[2],
             Effect::Provider(json!({"type":"response.create"}))
         );
         assert!(
