@@ -232,7 +232,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                                     "state": {
                                         "events": [
                                             { "type": "m.room.name", "content": { "name": "Engineering" } },
-                                            { "type": "m.room.avatar", "content": { "url": "mxc://local/avatar1" } }
+                                            { "type": "m.room.avatar", "content": { "url": "mxc://local/room-avatar" } }
                                         ]
                                     },
                                     "timeline": {
@@ -292,6 +292,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
             get(|AxumPath((_server, id)): AxumPath<(String, String)>| async move {
                 let payload: Vec<u8> = match id.as_str() {
                     "avatar1" => b"\xff\xd8\xff\xe0AVATAR".to_vec(),
+                    "room-avatar" => b"\xff\xd8\xff\xe0ROOM-AVATAR".to_vec(),
                     "img1" => b"\xff\xd8\xff\xe0IMAGE-BYTES".to_vec(),
                     _ => b"RAW".to_vec(),
                 };
@@ -511,6 +512,26 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         av.bytes().await.unwrap().as_ref(),
         b"\xff\xd8\xff\xe0AVATAR"
     );
+
+    let avatar_url = format!("{}/api/messenger/notification-avatar", gateway.base);
+    let room_avatar = |event_id| {
+        client
+            .post(&avatar_url)
+            .bearer_auth(&owner)
+            .json(&json!({"roomId": "!room1:local", "eventId": event_id, "kind": "room"}))
+            .send()
+    };
+    let avatar = room_avatar("$ev1").await.unwrap();
+    assert_eq!(avatar.status(), 200);
+    assert_eq!(avatar.headers()["content-type"], "image/jpeg");
+    assert_eq!(avatar.headers()["cache-control"], "no-store");
+    assert_eq!(
+        avatar.bytes().await.unwrap().as_ref(),
+        b"\xff\xd8\xff\xe0ROOM-AVATAR"
+    );
+    let missing = room_avatar("$missing").await.unwrap();
+    assert_eq!(missing.status(), 404);
+    assert_eq!(missing.headers()["cache-control"], "no-store");
 
     let img = client
         .post(format!("{}/api/messenger/notification-image", gateway.base))

@@ -1669,11 +1669,11 @@ async fn notification_avatar(
     else {
         return no_store_json(400, json!({"error": "Invalid avatar reference."}));
     };
-    if let Some(kind) = obj.get("kind")
-        && kind.as_str() != Some("room")
-    {
-        return no_store_json(400, json!({"error": "Invalid avatar reference."}));
-    }
+    let room_avatar = match obj.get("kind") {
+        None => false,
+        Some(kind) if kind.as_str() == Some("room") => true,
+        Some(_) => return no_store_json(400, json!({"error": "Invalid avatar reference."})),
+    };
     let mxc = {
         let guard = state
             .service
@@ -1681,12 +1681,16 @@ async fn notification_avatar(
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         guard.get(&user.id).and_then(|s| {
-            let room = s.rooms.iter().find(|r| r.id == room_id)?;
-            room.events
+            let room = s
+                .rooms
                 .iter()
-                .find(|e| e.id == event_id)
-                .and_then(|e| e.avatar_mxc.clone())
-                .or_else(|| room.avatar_mxc.clone())
+                .find(|r| r.id == room_id && r.joined && !r.hidden)?;
+            let event = room.events.iter().find(|event| event.id == event_id)?;
+            if room_avatar {
+                room.avatar_mxc.clone()
+            } else {
+                event.avatar_mxc.clone()
+            }
         })
     };
     let Some(mxc) = mxc else {
