@@ -925,6 +925,72 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         );
     }
 
+    // A turn completion keeps the paired worker available. The worker's later
+    // exit clears the binding without touching stale or interrupted threads.
+    let terminal_event = |session: &str, kind: &str| {
+        json!({
+            "type": "provider.event", "payload": {
+                "sessionId": session, "event": {"type": kind},
+            },
+        })
+    };
+    ws_send(
+        &mut paired_ws,
+        terminal_event("activity-session", "provider.turn-completed"),
+    )
+    .await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    ws_send(
+        &mut paired_ws,
+        terminal_event("activity-replacement", "provider.turn-completed"),
+    )
+    .await;
+    let activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
+    assert_eq!(
+        activity["payload"]["activity"]["summary"],
+        "Turn completed — ready for input"
+    );
+    let completed = ws_wait_type(&mut owner_ws, "thread.status").await;
+    assert_eq!(completed["payload"]["threadId"], owner_activity_thread);
+    assert_eq!(completed["payload"]["status"], "completed");
+    assert_eq!(
+        completed["payload"]["thread"]["providerSessionId"],
+        "activity-replacement"
+    );
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+
+    ws_send(
+        &mut paired_ws,
+        terminal_event("activity-replacement", "provider.turn-completed"),
+    )
+    .await;
+    let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    ws_send(
+        &mut paired_ws,
+        terminal_event("activity-replacement", "provider.stopped"),
+    )
+    .await;
+    let activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
+    assert_eq!(
+        activity["payload"]["activity"]["summary"],
+        "Session completed"
+    );
+    let exited = ws_wait_type(&mut owner_ws, "thread.status").await;
+    assert_eq!(exited["payload"]["threadId"], owner_activity_thread);
+    assert_eq!(exited["payload"]["status"], "completed");
+    assert!(exited["payload"]["thread"]["providerSessionId"].is_null());
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        assert_eq!(conn.query_row(
+            "SELECT count(*) FROM agent_thread_activities WHERE thread_id = ?1 AND kind = 'session'",
+            [owner_activity_thread], |row| row.get::<_, i64>(0),
+        ).unwrap(), 2);
+        assert_eq!(conn.query_row(
+            "SELECT count(*) FROM agent_threads WHERE id IN ('remote-activity-other-owner', 'remote-activity-other-node') AND status = 'running'",
+            [], |row| row.get::<_, i64>(0),
+        ).unwrap(), 2);
+    }
+
     let thread_id = "remote-thread-with-provider-session";
     let stop_url = format!("{}/api/threads/{thread_id}/stop", gw.base);
     let foreign_stop = http

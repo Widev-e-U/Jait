@@ -561,8 +561,8 @@ impl WsHub {
         {
             return;
         }
-        let activities = nodes
-            .persist_remote_provider_activities(
+        let thread_events = nodes
+            .persist_remote_provider_events(
                 client_id.to_owned(),
                 credential,
                 identity.clone(),
@@ -570,11 +570,8 @@ impl WsHub {
                 event.clone(),
             )
             .await;
-        for activity in activities {
-            self.broadcast_user_event(
-                &identity.user_id,
-                envelope("thread.activity", Some(""), activity),
-            );
+        for (kind, payload) in thread_events {
+            self.broadcast_user_event(&identity.user_id, envelope(kind, Some(""), payload));
         }
         if nodes.is_registered_socket(&identity.node_id, client_id) {
             self.relay_paired_node_event_to_owner(

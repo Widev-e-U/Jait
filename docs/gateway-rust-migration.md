@@ -1,5 +1,16 @@
 # Gateway migration to Rust
 
+## Paired provider completion — 2026-12-09
+
+A paired provider's turn completion records the thread as completed and keeps
+its provider session available for follow-up. A subsequent worker exit clears
+the session handle. Both transitions persist their activity and status in the
+same transaction, after checking the active node credential, grant, socket,
+and unique owner/thread binding. The status event reaches the thread owner.
+The [TypeScript thread handler](../packages/gateway/src/routes/threads.ts)
+defines the two completion transitions, and the [composed WebSocket test](../packages/gateway-rust/tests/binary_ws_remote_ops.rs)
+covers session retention, worker exit, duplicate completion, and stale events.
+
 ## Paired thread interruption — 2026-12-09
 
 `POST /api/threads/:id/interrupt` uses the saved provider session and the owner's

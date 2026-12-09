@@ -1172,14 +1172,14 @@ pub trait WsNodeControl: Send + Sync {
     ) -> BoxFuture<'_, Result<String, FilesystemRequestError>> {
         Box::pin(async { Err(FilesystemRequestError::Unavailable) })
     }
-    fn persist_remote_provider_activities(
+    fn persist_remote_provider_events(
         &self,
         _client_id: String,
         _credential: String,
         _identity: node_credentials::NodeIdentity,
         _session_id: String,
         _event: Value,
-    ) -> BoxFuture<'_, Vec<Value>> {
+    ) -> BoxFuture<'_, Vec<(&'static str, Value)>> {
         Box::pin(async { Vec::new() })
     }
     /// Registry-only lookup that can run under the hub mutex.

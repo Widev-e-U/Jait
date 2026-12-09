@@ -389,24 +389,31 @@ impl WsNodeControl for ComposedNodes {
         })
     }
 
-    fn persist_remote_provider_activities(
+    fn persist_remote_provider_events(
         &self,
         client_id: String,
         credential: String,
         identity: NodeIdentity,
         session_id: String,
         event: Value,
-    ) -> BoxFuture<'_, Vec<Value>> {
+    ) -> BoxFuture<'_, Vec<(&'static str, Value)>> {
         use crate::{
             providers::remote_cli::for_each_remote_event,
-            services::thread_provider_events::ThreadProviderEvents,
+            routes::threads::thread_status_event,
+            services::{thread_provider_events::ThreadProviderEvents, thread_recovery},
         };
         Box::pin(async move {
             let mut events = Vec::new();
             for_each_remote_event(&session_id, event, |event, _| {
                 if matches!(
                     event["type"].as_str(),
-                    Some("tool.start" | "tool.result" | "tool.approval-required")
+                    Some(
+                        "tool.start"
+                            | "tool.result"
+                            | "tool.approval-required"
+                            | "turn.completed"
+                            | "session.completed"
+                    )
                 ) || (event["type"] == "message"
                     && event["role"] != "user"
                     && event["content"].is_string())
@@ -418,51 +425,92 @@ impl WsNodeControl for ComposedNodes {
                 return Vec::new();
             }
             let registry = self.registry.clone();
-            let result = self.worker.run(move |db| {
-                let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
-                if NodeCredentialsService::new(Some(&tx)).resolve_active(&credential)?
-                    != Some(identity.clone())
-                    || !NodePermissionsService::new(Some(&tx))
-                        .is_granted(&identity.node_id, NodeCapability::Agent)
-                {
-                    return Ok(Vec::new());
-                }
-                // Keep the registered socket stable through commit. The same SQLite
-                // transaction fences revocation and changes to the thread binding.
-                let registry = registry.lock().map_err(|_| "node registry lock poisoned")?;
-                if registry.get_client_id(&identity.node_id) != Some(client_id.as_str()) {
-                    return Ok(Vec::new());
-                }
-                let thread_id = {
-                    let mut statement = tx.prepare(
-                        "SELECT id FROM agent_threads
+            let result = self
+                .worker
+                .run(move |db| {
+                    let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+                    if NodeCredentialsService::new(Some(&tx)).resolve_active(&credential)?
+                        != Some(identity.clone())
+                        || !NodePermissionsService::new(Some(&tx))
+                            .is_granted(&identity.node_id, NodeCapability::Agent)
+                    {
+                        return Ok(Vec::new());
+                    }
+                    // Keep the registered socket stable through commit. The same SQLite
+                    // transaction fences revocation and changes to the thread binding.
+                    let registry = registry.lock().map_err(|_| "node registry lock poisoned")?;
+                    if registry.get_client_id(&identity.node_id) != Some(client_id.as_str()) {
+                        return Ok(Vec::new());
+                    }
+                    let (thread_id, stored_status) = {
+                        let mut statement = tx.prepare(
+                            "SELECT id, status FROM agent_threads
                          WHERE user_id = ?1 AND execution_node_id = ?2 AND provider_session_id = ?3
-                           AND status = 'running' LIMIT 2",
-                    )?;
-                    let mut rows = statement.query(params![identity.user_id, identity.node_id, session_id])?;
-                    let Some(thread) = rows.next()? else {
-                        return Ok(Vec::new());
+                         LIMIT 2",
+                        )?;
+                        let mut rows = statement.query(params![
+                            identity.user_id,
+                            identity.node_id,
+                            session_id
+                        ])?;
+                        let Some(thread) = rows.next()? else {
+                            return Ok(Vec::new());
+                        };
+                        let binding = (thread.get::<_, String>(0)?, thread.get::<_, String>(1)?);
+                        if rows.next()?.is_some() {
+                            return Ok(Vec::new());
+                        }
+                        binding
                     };
-                    let id = thread.get::<_, String>(0)?;
-                    if rows.next()?.is_some() {
-                        return Ok(Vec::new());
+                    let mut status = stored_status.as_str();
+                    let mut mapper = ThreadProviderEvents::default();
+                    let mut thread_events = Vec::new();
+                    for event in events {
+                        let session_completed = event["type"] == "session.completed";
+                        if status != "running" && !(session_completed && status == "completed") {
+                            continue;
+                        }
+                        if let Some(activity) =
+                            mapper.log_provider_event(&tx, &thread_id, &event)?
+                        {
+                            thread_events.push((
+                                "thread.activity",
+                                json!({
+                                    "threadId": thread_id, "event": event, "activity": activity,
+                                }),
+                            ));
+                        }
+                        if session_completed || event["type"] == "turn.completed" {
+                            let now: String = tx.query_row(
+                                "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+                                [],
+                                |row| row.get(0),
+                            )?;
+                            if session_completed {
+                                thread_recovery::mark_completed_and_clear_session(
+                                    &tx, &thread_id, &now,
+                                )?;
+                            } else {
+                                thread_recovery::mark_completed(&tx, &thread_id, &now)?;
+                            }
+                            status = "completed";
+                            thread_events.push((
+                                "thread.status",
+                                thread_status_event(&tx, &thread_id, status, None)?,
+                            ));
+                            if session_completed {
+                                break;
+                            }
+                        }
                     }
-                    id
-                };
-                let mut mapper = ThreadProviderEvents::default();
-                let mut activities = Vec::new();
-                for event in events {
-                    if let Some(activity) = mapper.log_provider_event(&tx, &thread_id, &event)? {
-                        activities.push(json!({"threadId": thread_id, "event": event, "activity": activity}));
-                    }
-                }
-                tx.commit()?;
-                Ok(activities)
-            }).await;
+                    tx.commit()?;
+                    Ok(thread_events)
+                })
+                .await;
             match result {
-                Ok(activities) => activities,
+                Ok(thread_events) => thread_events,
                 Err(error) => {
-                    eprintln!("Remote provider activities could not be persisted: {error}");
+                    eprintln!("Remote provider events could not be persisted: {error}");
                     Vec::new()
                 }
             }
