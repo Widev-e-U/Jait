@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::{
     fs::{self, File},
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Condvar, Mutex, mpsc},
     thread,
@@ -67,6 +67,38 @@ fn reader(stream: impl Read + Send + 'static) -> mpsc::Receiver<std::io::Result<
     receive
 }
 
+fn transpiler_cache(root: &Path) -> Result<PathBuf> {
+    #[cfg(unix)]
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+    let mut path = root
+        .canonicalize()
+        .context("resolve reference source root")?;
+    for component in [".jait", "artifacts", "contract-bun-cache"] {
+        path.push(component);
+        #[cfg(unix)]
+        let created = fs::DirBuilder::new().mode(0o700).create(&path);
+        #[cfg(not(unix))]
+        let created = fs::create_dir(&path);
+        if let Err(error) = created
+            && error.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            return Err(error).context("create reference transpiler cache");
+        }
+        ensure!(
+            fs::symlink_metadata(&path)
+                .context("inspect reference transpiler cache")?
+                .is_dir(),
+            "reference transpiler cache must use a physical directory: {}",
+            path.display()
+        );
+    }
+    #[cfg(unix)]
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
+        .context("restrict reference transpiler cache")?;
+    Ok(path)
+}
+
 /// Sends a programmatically built request. Object key order follows `serde_json`'s
 /// ordering, so prefer [`call_request`] whenever vector-authored key order is observable.
 pub fn call(
@@ -97,6 +129,7 @@ pub fn call_request(
     let expected_count = calls.len();
     let request = request.as_bytes();
     ensure!(request.len() <= INPUT_LIMIT, "driver input exceeds 64 KiB");
+    let cache = transpiler_cache(root)?;
     let work = directory.join(format!("driver-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(work.join("home"))?;
     #[cfg(unix)]
@@ -121,6 +154,7 @@ pub fn call_request(
         .env("TMP", work.join("tmp"))
         .env("NODE_ENV", "test")
         .env("__JAIT_CLI", "1")
+        .env("BUN_RUNTIME_TRANSPILER_CACHE_PATH", cache)
         .env("JAIT_STATE_DIR", work.join("state"))
         .stdin(Stdio::from(File::open(input_path)?))
         .stdout(Stdio::piped())
