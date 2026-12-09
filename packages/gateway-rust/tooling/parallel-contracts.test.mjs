@@ -5,7 +5,8 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
-import { parallelContracts, execute } from './parallel-contracts.mjs';
+import { performance } from 'node:perf_hooks';
+import { parallelContracts, execute, failureLogTail } from './parallel-contracts.mjs';
 
 const artifacts = fileURLToPath(new URL('../../../.jait/artifacts/parallel-contract-tests/', import.meta.url));
 mkdirSync(artifacts, { recursive: true });
@@ -72,6 +73,64 @@ fs.appendFileSync(directory + '/events', 'start ${index}\\n');
 ${code}
 fs.appendFileSync(directory + '/events', 'end ${index}\\n');
 `;
+
+test('failure tails preserve the existing UTF-16 suffix for ASCII, Unicode and malformed UTF-8 logs', () => {
+  const f = fixture([]);
+  const path = join(f.root, 'failure.log');
+  for (const body of [
+    Buffer.alloc(0),
+    Buffer.from('short log'),
+    Buffer.from('ascii'.repeat(20_000)),
+    Buffer.from('\u4e2d'.repeat(20_001)),
+    Buffer.from('\u{1f980}'.repeat(10_001)),
+    Buffer.from(('prefix-\u{1f980}-\u4e2d-\u00e9\n').repeat(10_001)),
+    Buffer.from('\u{1f980}' + 'x'.repeat(7999)),
+    Buffer.concat([Buffer.alloc(50_001, 0x61), Buffer.from([0xf0, 0x9f, 0xa6])]),
+    Buffer.concat([Buffer.alloc(50_001, 0xff), Buffer.from('\u4e2d'.repeat(10_001))]),
+  ]) {
+    writeFileSync(path, body);
+    assert.equal(failureLogTail(path), body.toString('utf8').slice(-8000));
+  }
+  assert.throws(() => failureLogTail(join(f.root, 'missing.log')), { code: 'ENOENT' });
+});
+
+test('large failure diagnostics read at most 64 KiB instead of the full log', {
+  skip: process.platform !== 'linux' || !existsSync('/proc/self/io'),
+}, () => {
+  const f = fixture([]);
+  const path = join(f.root, 'large-failure.log');
+  writeFileSync(path, Buffer.alloc(16 * 1024 * 1024, 0x61));
+  const readCharacters = () => Number(/^rchar:\s+(\d+)$/m.exec(readFileSync('/proc/self/io', 'utf8'))[1]);
+  const before = readCharacters();
+  const tail = failureLogTail(path);
+  const bytesRead = readCharacters() - before;
+  assert.equal(tail, 'a'.repeat(8000));
+  assert.ok(bytesRead <= 64 * 1024, `diagnostics read ${bytesRead} bytes for an 8000-character tail`);
+  writeFileSync(join(f.root, 'failure-read-budget.json'), JSON.stringify({ sourceBytes: 16 * 1024 * 1024, bytesRead }, null, 2) + '\n');
+});
+
+test('large-log benchmark compares identical failure text with the previous full-read implementation', () => {
+  const f = fixture([]);
+  const path = join(f.root, 'benchmark-failure.log');
+  writeFileSync(path, Buffer.alloc(16 * 1024 * 1024, 0x61));
+  const measure = run => {
+    const times = [];
+    for (let index = 0; index < 3; index++) {
+      const started = performance.now();
+      assert.equal(run(), 'a'.repeat(8000));
+      times.push(performance.now() - started);
+    }
+    return times.sort((a, b) => a - b)[1];
+  };
+  const fullReadMs = measure(() => readFileSync(path, 'utf8').slice(-8000));
+  const tailReadMs = measure(() => failureLogTail(path));
+  const result = {
+    scope: 'Warm local 16 MiB ASCII failure log; median of three reads, same final 8000 UTF-16 units. Not a compiler or full-suite benchmark.',
+    sourceBytes: 16 * 1024 * 1024, fullReadMs, tailReadMs,
+  };
+  writeFileSync(join(f.root, 'failure-tail-benchmark.json'), JSON.stringify(result, null, 2) + '\n');
+  console.log('Failure tail benchmark: ' + JSON.stringify(result) + '; evidence: ' + join(f.root, 'failure-tail-benchmark.json'));
+});
 
 test('compiles once and executes every discovered target with exactly three concurrent workers', async () => {
   const f = fixture([

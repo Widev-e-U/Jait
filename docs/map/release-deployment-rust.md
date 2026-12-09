@@ -159,3 +159,8 @@ The native gate saves `run.json`, source hashes, stage timings, and its report
 under `.jait/artifacts/gateway-rust/native-progress/runs/`. Read `run.json` and
 `validation.log` after a terminal disconnect before starting a replacement run.
 A completed gate also publishes `native-progress/report.json` for existing consumers.
+
+Failed contract suites print the same final 8,000 UTF-16 units while reading at
+most 32,000 bytes of the log, rather than loading an arbitrarily large file.
+Complete logs remain available at the reported paths. This bounds failure-report
+I/O and allocation without shortening test waits or changing failure status.

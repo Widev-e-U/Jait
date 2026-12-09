@@ -1,9 +1,26 @@
 // Compile once, then run isolated Rust test executables with a bounded worker pool.
 import { spawn } from 'node:child_process';
-import { closeSync, createWriteStream, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, createWriteStream, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { writeEvidence } from './run-evidence.mjs';
+
+export function failureLogTail(log) {
+  const fd = openSync(log, 'r');
+  try {
+    const size = fstatSync(fd).size;
+    // Four bytes per UTF-16 unit leaves enough decoded prefix to discard any
+    // partial UTF-8 code point at the read boundary before taking the exact tail.
+    const buffer = Buffer.alloc(Math.min(size, 8000 * 4));
+    let offset = 0;
+    while (offset < buffer.length) {
+      const read = readSync(fd, buffer, offset, buffer.length - offset, size - buffer.length + offset);
+      if (read === 0) break;
+      offset += read;
+    }
+    return buffer.toString('utf8', 0, offset).slice(-8000);
+  } finally { closeSync(fd); }
+}
 
 function groupSignal(child, signal) {
   try {
@@ -170,7 +187,7 @@ export async function parallelContracts({
         results.push({ name: suite.name, index: suite.index, log, ...result, durationMs: Date.now() - begin });
         console.error('[contracts] ' + suite.name + ': ' + (result.code === 0 && !result.cancelled ? 'passed' : 'failed/cancelled') + ' (' + (Date.now() - begin) + 'ms)');
         if (result.code !== 0 && !result.cancelled) {
-          console.error(readFileSync(log, 'utf8').slice(-8000));
+          console.error(failureLogTail(log));
           controller.abort(new Error('Contract suite failed: ' + suite.name));
         }
       }
