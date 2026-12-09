@@ -586,12 +586,15 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .json()
         .await
         .unwrap();
-    assert_eq!(initial["snapshot"]["connected"], false);
+    assert_eq!(initial["snapshot"]["status"], "disconnected");
+    assert_eq!(initial["snapshot"]["session"], Value::Null);
+    assert_eq!(initial["snapshot"]["messages"], json!([]));
 
     let mut owner_socket = open_messenger_socket(gateway.port, &owner).await;
     let mut other_socket = open_messenger_socket(gateway.port, &other).await;
     let event = "messenger.changed";
     let messenger_url = format!("{}/api/messenger", gateway.base);
+    let selected_room_url = format!("{messenger_url}?roomId=%21room1%3Alocal");
     let credentials = json!({"homeserver": homeserver, "username": "alice", "password": "secret"});
 
     // Connect Matrix -> 200 connected + synced room
@@ -607,12 +610,38 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .json()
         .await
         .unwrap();
-    assert_eq!(connected["snapshot"]["connected"], true);
-    assert_eq!(connected["snapshot"]["userId"], "@alice:local");
-    assert_eq!(connected["snapshot"]["rooms"][0]["id"], "!room1:local");
-    let messages = connected["snapshot"]["rooms"][0]["messages"]
-        .as_array()
+    let connected = &connected["snapshot"];
+    assert_eq!(connected["status"], "ready");
+    assert_eq!(connected["session"]["userId"], "@alice:local");
+    assert_eq!(connected["session"]["homeserver"], homeserver);
+    assert!(connected["session"]["deviceId"].is_string());
+    assert!(connected["session"]["accessToken"].is_null());
+    assert_eq!(connected["selectedRoomId"], Value::Null);
+    assert_eq!(connected["messages"], json!([]));
+    assert_eq!(connected["rooms"][0]["id"], "!room1:local");
+    assert_eq!(connected["rooms"][0]["membership"], "join");
+    assert_eq!(connected["rooms"][0]["unread"], 0);
+
+    let selected: Value = client
+        .get(&selected_room_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
         .unwrap();
+    let selected = &selected["snapshot"];
+    assert_eq!(selected["selectedRoomId"], "!room1:local");
+    let messages = selected["messages"].as_array().unwrap();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message["id"] == "$search-encrypted"
+                && message["unableToDecrypt"] == true)
+    );
     let original = messages
         .iter()
         .find(|message| message["id"] == "$bob-text")
@@ -637,7 +666,9 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .json()
         .await
         .unwrap();
-    assert_eq!(other_snap["snapshot"]["connected"], false);
+    assert_eq!(other_snap["snapshot"]["status"], "disconnected");
+    assert_eq!(other_snap["snapshot"]["session"], Value::Null);
+    assert_eq!(other_snap["snapshot"]["messages"], json!([]));
 
     // GET /api/messenger/search
     let search: Value = client
@@ -723,18 +754,6 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     // Wait briefly so messengerConnection sync loop and messengerPresence keepalive tick
     let bg_ok = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            let snap: Value = client
-                .get(format!(
-                    "{}/api/messenger?roomId=!room1:local",
-                    gateway.base
-                ))
-                .bearer_auth(&owner)
-                .send()
-                .await
-                .unwrap()
-                .json()
-                .await
-                .unwrap();
             let pres: Value = client
                 .get(format!("{}/api/messenger/presence", gateway.base))
                 .bearer_auth(&owner)
@@ -744,9 +763,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                 .json()
                 .await
                 .unwrap();
-            if snap["snapshot"]["syncTicks"].as_u64().unwrap_or(0) >= 2
-                && pres["pings"].as_u64().unwrap_or(0) >= 2
-            {
+            if sync_calls.load(Ordering::SeqCst) >= 2 && pres["pings"].as_u64().unwrap_or(0) >= 2 {
                 break true;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1034,7 +1051,9 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .json()
         .await
         .unwrap();
-    assert_eq!(disc["snapshot"]["connected"], false);
+    assert_eq!(disc["snapshot"]["status"], "disconnected");
+    assert_eq!(disc["snapshot"]["session"], Value::Null);
+    assert_eq!(disc["snapshot"]["messages"], json!([]));
     assert_messenger_event(&mut owner_socket, event).await;
     client
         .post(&messenger_url)
@@ -1056,7 +1075,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     .await
     .expect("the next sync must run after the old response arrives");
     let snapshot: Value = client
-        .get(&messenger_url)
+        .get(&selected_room_url)
         .bearer_auth(&owner)
         .send()
         .await
@@ -1067,7 +1086,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .await
         .unwrap();
     assert!(
-        snapshot["snapshot"]["rooms"][0]["messages"]
+        snapshot["snapshot"]["messages"]
             .as_array()
             .unwrap()
             .iter()
@@ -1157,7 +1176,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert_messenger_event(&mut owner_socket, event).await;
     assert_eq!(notification_image(&owner).await.unwrap().status(), 404);
     let snapshot: Value = client
-        .get(&messenger_url)
+        .get(&selected_room_url)
         .bearer_auth(&owner)
         .send()
         .await
@@ -1167,14 +1186,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .json()
         .await
         .unwrap();
-    let messages = snapshot["snapshot"]["rooms"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|room| room["id"] == "!room1:local")
-        .unwrap()["messages"]
-        .as_array()
-        .unwrap();
+    let messages = snapshot["snapshot"]["messages"].as_array().unwrap();
     assert!(
         messages
             .iter()
@@ -1201,7 +1213,7 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .unwrap();
 
     let snapshot: Value = client
-        .get(&messenger_url)
+        .get(&selected_room_url)
         .bearer_auth(&owner)
         .send()
         .await
@@ -1211,22 +1223,13 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
         .json()
         .await
         .unwrap();
-    let room = snapshot["snapshot"]["rooms"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|room| room["id"] == "!room1:local")
-        .unwrap();
+    let messages = snapshot["snapshot"]["messages"].as_array().unwrap();
     assert!(
-        room["messages"]
-            .as_array()
-            .unwrap()
+        messages
             .iter()
             .all(|message| message["id"] != "$redacted-send")
     );
-    let original = room["messages"]
-        .as_array()
-        .unwrap()
+    let original = messages
         .iter()
         .find(|message| message["id"] == "$bob-text")
         .unwrap();

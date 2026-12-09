@@ -221,64 +221,81 @@ struct SyncUpdate {
     direct_rooms: Option<HashMap<String, String>>,
 }
 
-impl PersistedSession {
-    fn snapshot(&self, selected_room: Option<&str>) -> Value {
-        let rooms: Vec<Value> = self
-            .rooms
-            .iter()
-            .filter(|r| !r.hidden)
-            .map(|r| {
-                let messages: Vec<Value> = r
-                    .messages()
-                    .map(|(e, body, edited)| {
-                        json!({
-                            "id": e.id,
-                            "sender": e.sender,
-                            "body": body,
-                            "timestamp": e.timestamp,
-                            "edited": edited,
-                            "reactions": e.reactions,
-                        })
-                    })
-                    .collect();
-                json!({
-                    "id": r.id,
-                    "name": r.name,
-                    "joined": r.joined,
-                    "unread": r.unread,
-                    "readEventId": r.read_event_id,
-                    "messages": messages,
-                })
-            })
-            .collect();
-        let active_room = selected_room.and_then(|rid| {
-            self.rooms.iter().find(|r| r.id == rid).map(|r| {
-                json!({
-                    "id": r.id,
-                    "name": r.name,
-                    "joined": r.joined,
-                    "messages": r.messages().map(|(e, body, edited)| json!({
-                        "id": e.id,
-                        "sender": e.sender,
-                        "body": body,
-                        "timestamp": e.timestamp,
-                        "edited": edited,
-                    })).collect::<Vec<_>>(),
-                })
-            })
-        });
-        json!({
-            "connected": true,
-            "homeserver": self.homeserver,
-            "userId": self.user_id,
-            "deviceId": self.device_id,
-            "assistantAccess": self.assistant_access,
-            "keysRestored": self.keys_restored,
-            "syncTicks": self.sync_ticks,
-            "rooms": rooms,
-            "activeRoom": active_room,
-        })
+fn messenger_snapshot(session: Option<&PersistedSession>, selected_room: Option<&str>) -> Value {
+    let mut rooms = Vec::new();
+    let mut messages = Vec::new();
+    if let Some(session) = session {
+        for room in &session.rooms {
+            let is_selected = Some(room.id.as_str()) == selected_room;
+            let mut latest = None;
+            for (event, body, edited) in room
+                .messages()
+                .filter(|(event, _, _)| event.is_timeline_message())
+            {
+                let body = if event.event_type.as_deref() == Some("m.room.encrypted") {
+                    "Unable to decrypt this message. Restore encrypted history keys for the gateway device."
+                } else {
+                    body
+                };
+                latest = Some((event, body));
+                if is_selected {
+                    messages.push(event.message_json(body, edited, &session.user_id));
+                }
+            }
+            let timestamp = latest.map_or(0, |(event, _)| event.timestamp);
+            let mut summary = json!({
+                "id": room.id,
+                "name": room.name,
+                "service": "Matrix",
+                "network": "",
+                "unread": u8::from(room.unread),
+                "markedUnread": room.unread,
+                "hidden": room.hidden,
+                "membership": if room.joined { "join" } else { "leave" },
+                "encrypted": room.events.iter().any(|event| event.event_type.as_deref() == Some("m.room.encrypted")),
+                "timestamp": timestamp,
+                "preview": latest.map_or("", |(_, body)| body),
+            });
+            if let Some((event, _)) = latest {
+                summary["latestEventId"] = json!(event.id);
+                if !event.sender.is_empty() {
+                    summary["latestSender"] = json!(event.sender);
+                    summary["latestSenderId"] = json!(event.sender);
+                }
+            }
+            if let Some(avatar) = room.artwork.room_avatar(
+                room.avatar_mxc.as_deref(),
+                &session.user_id,
+                session.direct_rooms.get(&room.id).map(String::as_str),
+            ) {
+                summary["avatarUrl"] = json!(avatar);
+            }
+            rooms.push((timestamp, summary));
+        }
+        rooms.sort_by_key(|(timestamp, _)| std::cmp::Reverse(*timestamp));
     }
+    let status = match session {
+        None => "disconnected",
+        Some(session) if session.sync_ticks == 0 => "reconnecting",
+        Some(_) => "ready",
+    };
+    json!({
+        "status": status,
+        "error": null,
+        "session": session.map(|session| json!({
+            "homeserver": session.homeserver,
+            "userId": session.user_id,
+            "deviceId": session.device_id,
+        })),
+        "rooms": rooms.into_iter().map(|(_, summary)| summary).collect::<Vec<_>>(),
+        "selectedRoomId": selected_room,
+        "messages": messages,
+        "hasEarlier": false,
+        "historyLimited": false,
+        "notifications": false,
+        "assistantAccess": session.is_some_and(|session| session.assistant_access),
+        "typing": [],
+    })
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1211,22 +1228,7 @@ async fn get_snapshot(
             .sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        guard
-            .get(&user.id)
-            .map(|s| s.snapshot(room_id.as_deref()))
-            .unwrap_or_else(|| {
-                json!({
-                    "connected": false,
-                    "homeserver": Value::Null,
-                    "userId": Value::Null,
-                    "deviceId": Value::Null,
-                    "assistantAccess": false,
-                    "keysRestored": false,
-                    "syncTicks": 0,
-                    "rooms": [],
-                    "activeRoom": Value::Null,
-                })
-            })
+        messenger_snapshot(guard.get(&user.id), room_id.as_deref())
     };
     no_store_json(200, json!({ "snapshot": snapshot }))
 }
@@ -1381,11 +1383,9 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
         (tok, uid, did)
     };
 
-    let update = state
-        .service
-        .fetch_sync(&homeserver, &token, None)
-        .await
-        .unwrap_or_default();
+    let update = state.service.fetch_sync(&homeserver, &token, None).await;
+    let sync_ticks = u64::from(update.is_ok());
+    let update = update.unwrap_or_default();
 
     let session = PersistedSession {
         generation: uuid::Uuid::new_v4(),
@@ -1400,11 +1400,11 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
         presence_state: "online".into(),
         presence_keep: false,
         presence_pings: 0,
-        sync_ticks: 1,
+        sync_ticks,
         rooms: update.rooms,
         direct_rooms: update.direct_rooms.unwrap_or_default(),
     };
-    let snapshot = session.snapshot(None);
+    let snapshot = messenger_snapshot(Some(&session), None);
     {
         let mut guard = state
             .service
@@ -1444,22 +1444,7 @@ async fn disconnect(State(state): State<MessengerRoutes>, headers: HeaderMap) ->
             .send()
             .await;
     }
-    no_store_json(
-        200,
-        json!({
-            "snapshot": {
-                "connected": false,
-                "homeserver": Value::Null,
-                "userId": Value::Null,
-                "deviceId": Value::Null,
-                "assistantAccess": false,
-                "keysRestored": false,
-                "syncTicks": 0,
-                "rooms": [],
-                "activeRoom": Value::Null,
-            }
-        }),
-    )
+    no_store_json(200, json!({ "snapshot": messenger_snapshot(None, None) }))
 }
 
 async fn get_bridge_status(
