@@ -1,2 +1,2 @@
-faster-whisper
-flask
+faster-whisper==1.2.1
+flask==3.1.3

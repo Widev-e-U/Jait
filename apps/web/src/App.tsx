@@ -82,6 +82,7 @@ import { MobileNavDrawer } from '@/components/mobile/mobile-nav-drawer'
 import { useChat, type ChatMode } from '@/hooks/useChat'
 import { useSkills } from '@/hooks/useSkills'
 import { useProjects, type ProjectSession } from '@/hooks/useProjects'
+import { useRecentChats } from '@/hooks/useRecentChats'
 import { UnreadChatCountContext, useUnreadChatCount } from '@/hooks/useUnreadChatCount'
 import { useDesktopOpenFolder } from '@/hooks/useDesktopOpenFolder'
 import { useUICommands } from '@/hooks/useUICommands'
@@ -117,7 +118,7 @@ import { TeamChatsPanel } from '@/components/manager/team-chats-panel'
 import { TeamRoomView } from '@/components/manager/team-room'
 import { AgentChatList } from '@/components/chat/agent-chat-list'
 import { teamChatApi } from '@/lib/team-chat-api'
-import type { TeamRoom } from '@jait/shared'
+import type { AgentChatSummary, TeamRoom } from '@jait/shared'
 import { appViewToPath, parseAppView, type AppView } from '@/lib/app-view'
 import { createDraftPrewarmTrigger } from '@/lib/chat-prewarm'
 import { getActiveVsCodeTheme, setActiveVsCodeTheme } from '@/lib/vscode-theme-store'
@@ -208,6 +209,7 @@ const AgentsPage = lazy(() => import('@/components/manager/agents-page').then(({
 const DetachedTabView = lazy(() => import('@/components/project/detached-tab-view').then(({ DetachedTabView }) => ({ default: DetachedTabView })))
 
 const API_URL = getApiUrl()
+const EMPTY_AGENT_CHAT_INDEX: ReadonlyMap<string, AgentChatSummary> = new Map()
 
 type CliProviderId = ProviderId
 
@@ -446,6 +448,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const roomDrafts = useRef(new Map<string, string>())
   const agentChatRequest = useRef(0)
   const [agentChatRevision, setAgentChatRevision] = useState(0)
+  const [agentChatActivityRevision, setAgentChatActivityRevision] = useState(0)
+  const [recentChatRevision, setRecentChatRevision] = useState(0)
   const [openedAgentChat, setOpenedAgentChat] = useState<{ token: string | null; sessionId: string; agentId: string }>()
   const [teamChatDirectory, setTeamChatDirectory] = useState<{ token: string; rooms: TeamRoom[] }>()
   const openTeamChats = () => {
@@ -546,6 +550,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     isLoading: authLoading,
     isAuthenticated,
     login,
+    loginWithPasskey,
     register,
     logout,
     bindSession,
@@ -601,6 +606,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       // Recover sidebar mutations missed while this socket was offline.
       void fetchProjectsRef.current()
       refreshUnreadChatsRef.current()
+      setAgentChatActivityRevision(revision => revision + 1)
+      setRecentChatRevision(revision => revision + 1)
       // Re-fetch providers so FsNode registration is picked up (fixes "Offline" on desktop)
       void automationRefreshRef.current()
       // Re-hydrate the open thread — activities are fetched once per selection and
@@ -834,12 +841,30 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   // Owner-wide stop switch. Server-backed: the banner reflects a broadcast, so
   // every device agrees and a reload cannot show a stale "running".
   const agentControl = useAgentControl({ token, enabled: !!token, profileRefreshKey: `${currentView}:${agentChatRevision}` })
+  const agentChatSessionIds = useMemo(() => new Set(agentControl.members.map(agent => agent.chatSessionId)), [agentControl.members])
+  const hasAgentChats = agentControl.members.some(agent => agent.chatSessionId)
+  const [agentChatIndex, setAgentChatIndex] = useState<{ token: string; sessions: ReadonlyMap<string, AgentChatSummary> }>()
+  useEffect(() => {
+    if (!token || !hasAgentChats) return
+    const controller = new AbortController()
+    void fetch(`${API_URL}/api/sessions/agent-chats`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    }).then(async response => {
+      if (!response.ok) return
+      const { sessions } = await response.json() as { sessions: AgentChatSummary[] }
+      if (!controller.signal.aborted) setAgentChatIndex({ token, sessions: new Map(sessions.map(session => [session.id, session])) })
+    }).catch(() => {})
+    return () => controller.abort()
+  }, [token, hasAgentChats, agentChatSessionIds, agentChatActivityRevision])
   const openedAgentId = openedAgentChat?.token === token && openedAgentChat?.sessionId === activeSessionId
     ? openedAgentChat.agentId : undefined
   const activeChatAgent = activeSessionId
     ? agentControl.members.find(agent => agent.chatSessionId === activeSessionId || agent.id === openedAgentId)
     : undefined
   const chatPersonaAgentId = activeChatAgent?.id
+  // Match the supervision enforced by the gateway for this agent.
+  const composerRuntimeMode: RuntimeMode = activeChatAgent?.requiresApproval ? 'supervised' : chatProviderRuntimeMode
   const sendTarget = activeChatAgent ? 'agent' : selectedSendTarget
   const waitForProjectHydration = useCallback(async () => {
     const deadline = Date.now() + 1500
@@ -2191,6 +2216,11 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       if (type.startsWith('project.') || type.startsWith('chat.')) {
         if (type !== 'project.activity') scheduleUnreadChatsRefresh()
         handleProjectEventRef.current(type, payload)
+        if (type.startsWith('chat.') || type === 'project.deleted') setRecentChatRevision(revision => revision + 1)
+        const changedSessionId = (payload.session as { id?: string } | undefined)?.id ?? payload.sessionId
+        if (typeof changedSessionId === 'string' && agentChatSessionIds.has(changedSessionId)) {
+          setAgentChatActivityRevision(revision => revision + 1)
+        }
         if (payload.transcriptUpdated === true && activeSessionId &&
           (payload.session as { id?: string } | undefined)?.id === activeSessionId) {
           refreshMessages()
@@ -2203,7 +2233,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         refreshFsNodesRef.current()
         fetchProjectsRef.current()
       }
-    }, [activeSessionId, automation, refreshMessages, scheduleUnreadChatsRefresh],),
+    }, [activeSessionId, agentChatSessionIds, automation, refreshMessages, scheduleUnreadChatsRefresh],),
     onConnectionStateChange: handleUiConnectionStateChange,
     onFsChanges: useCallback((payload: FsChangesPayload) => {
       const activeSurfaceId = activeProjectRef.current?.surfaceId ?? null
@@ -2526,6 +2556,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   }, [])
 
   const handleChatProviderRuntimeModeChange = useCallback((runtimeMode: RuntimeMode) => {
+    if (runtimeMode === 'full-access' && activeChatAgent?.requiresApproval) {
+      toast.info(`${activeChatAgent.name} requires approval for actions. You can change this in the agent’s profile.`)
+      return
+    }
     if (!activeSessionId) {
       setDraftRuntimeMode(runtimeMode)
       return
@@ -2541,7 +2575,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }).then((response) => {
       if (!response.ok) throw new Error('Could not clear previous approvals')
     }).catch(() => toast.error('Could not clear previous approvals for this chat.'))
-  }, [activeSessionId, sendUIState, setSavedProviderRuntimeMode, token])
+  }, [activeChatAgent, activeSessionId, sendUIState, setSavedProviderRuntimeMode, token])
 
   const handleChatReasoningEffortChange = useCallback((reasoningEffort: SessionReasoningEffort | null) => {
     if (developerChatProviderLoadingRef.current) return
@@ -3164,7 +3198,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }
   }
 
-  const agentChatSessionIds = useMemo(() => new Set(agentControl.members.map(agent => agent.chatSessionId)), [agentControl.members])
   const sidebarPersonalSessions = useMemo(
     () => personalSessions.filter(session => !agentChatSessionIds.has(session.id)),
     [personalSessions, agentChatSessionIds],
@@ -3174,9 +3207,20 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     personalSessions: searchResults.personalSessions.filter(session => !agentChatSessionIds.has(session.id)),
   }), [searchResults, agentChatSessionIds])
 
+  const recentSessions = useRecentChats(token, recentChatRevision, activeSessionId, projects, personalSessions)
+  const recentChats = useMemo(() => {
+    const agentsBySession = new Map(agentControl.members.map(agent => [agent.chatSessionId, agent]))
+    return recentSessions.map(session => ({ session, agent: agentsBySession.get(session.id) }))
+  }, [agentControl.members, recentSessions])
+
   const renderAgentChats = (query: string) => (
     <AgentChatList
       agents={agentControl.members}
+      sessions={agentChatIndex?.token === token ? agentChatIndex.sessions : EMPTY_AGENT_CHAT_INDEX}
+      streamingSessionIds={streamingSessionIds}
+      approvalSessionIds={approvalSessionIds}
+      questionSessionIds={questionSessionIds}
+      sessionWaits={sessionWaits}
       rooms={teamChatDirectory && teamChatDirectory.token === token ? teamChatDirectory.rooms : []}
       query={query}
       activeAgentId={chatPersonaAgentId}
@@ -4887,6 +4931,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     authSubmitting: authForm.authSubmitting,
     authError: authForm.authError,
     handleLogin: authForm.handleLogin,
+    loginWithPasskey: async () => {
+      await loginWithPasskey()
+      setShowLoginDialog(false)
+    },
     handleRegister: authForm.handleRegister,
     loginUsername: authForm.loginUsername,
     setLoginUsername: authForm.setLoginUsername,
@@ -5354,7 +5402,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       onProviderChange: handleChatProviderChange,
       responseStyle: chatResponseStyle,
       onResponseStyleChange: handleChatResponseStyleChange,
-      providerRuntimeMode: chatProviderRuntimeMode,
+      providerRuntimeMode: composerRuntimeMode,
       onProviderRuntimeModeChange: handleChatProviderRuntimeModeChange,
       cliModel,
       onCliModelChange: handleCliModelChange,
@@ -5367,7 +5415,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       projectNodeId: activeProject?.nodeId ?? activeProjectRecord?.nodeId ?? undefined,
       projectId: activeProjectId,
     }),
-    [handleVoiceInput, voiceRecording, voiceLevels, voiceTranscribing, handleVoiceStop, chatMode, setChatMode, sendTarget, setSendTarget, chatProvider, developerChatProviderLoading, handleChatProviderChange, chatResponseStyle, handleChatResponseStyleChange, chatProviderRuntimeMode, handleChatProviderRuntimeModeChange, cliModel, handleCliModelChange, chatReasoningEffort, handleChatReasoningEffortChange, availableFilesForMention, handleSearchFiles, showProject, sessionInfo, activeProject?.nodeId, activeProjectRecord?.nodeId, activeProjectId],
+    [handleVoiceInput, voiceRecording, voiceLevels, voiceTranscribing, handleVoiceStop, chatMode, setChatMode, sendTarget, setSendTarget, chatProvider, developerChatProviderLoading, handleChatProviderChange, chatResponseStyle, handleChatResponseStyleChange, composerRuntimeMode, handleChatProviderRuntimeModeChange, cliModel, handleCliModelChange, chatReasoningEffort, handleChatReasoningEffortChange, availableFilesForMention, handleSearchFiles, showProject, sessionInfo, activeProject?.nodeId, activeProjectRecord?.nodeId, activeProjectId],
   )
 
   const activityEvents: ActivityEvent[] = [
@@ -5803,6 +5851,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                     <DeveloperSidebars
                       onOpenTeamChats={openTeamChats}
                       renderAgentChats={renderAgentChats}
+                      recentChats={recentChats}
+                      onSelectRecentAgent={id => { void openAgentChat(id) }}
                       openSessionIds={openChatSessionIds}
                       changedFilesCount={gitCounts.fileCount}
                       account={sidebarAccount}
@@ -6043,7 +6093,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         chatCollapsed={primaryChatPanelCollapsed}
                         chatMode={chatMode}
                         chatProvider={chatProvider}
-                        chatProviderRuntimeMode={chatProviderRuntimeMode}
+                        chatProviderRuntimeMode={composerRuntimeMode}
                         chatResponseStyle={chatResponseStyle}
                         cliModel={cliModel}
                         reasoningEffort={chatReasoningEffort}
@@ -6231,6 +6281,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       openSessionIds={openChatSessionIds}
                       isMobile
                       renderAgentChats={renderAgentChats}
+                      recentChats={recentChats}
+                      onSelectRecentAgent={id => { void openAgentChat(id) }}
                       loading={projectsLoading}
                       hasMoreProjects={hasMoreProjects}
                       showFewerProjects={projects.length > projectListLimit}

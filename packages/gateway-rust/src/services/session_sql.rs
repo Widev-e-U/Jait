@@ -442,7 +442,7 @@ impl<'a> SessionSqlService<'a> {
             if !stmt.readonly() {
                 return Err("Query is not read-only".into());
             }
-            let names: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+            let names: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
             let mut reader = stmt.raw_query();
             let mut rows = vec![];
             let columns: Vec<_> = names

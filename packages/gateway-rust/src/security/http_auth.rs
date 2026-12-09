@@ -96,7 +96,7 @@ pub fn sign_auth_token_at(
     Ok(encode(
         &Header::new(Algorithm::HS256),
         &json!({"sub": user.id, "username": user.username, "iat": now, "exp": now + 7 * 24 * 60 * 60}),
-        &EncodingKey::from_secret(secret_bytes(secret)?),
+        &EncodingKey::from_secret(secret_bytes(secret)?)?,
     )?)
 }
 
@@ -150,7 +150,7 @@ pub(crate) fn verify_hs256_claims_at(token: &str, key: &[u8], now: u64) -> Optio
     if !crypto::verify(
         &URL_SAFE_NO_PAD.encode(decode_base64url(signature)?),
         message.as_bytes(),
-        &DecodingKey::from_secret(key),
+        &DecodingKey::from_secret(key).ok()?,
         Algorithm::HS256,
     )
     .ok()?

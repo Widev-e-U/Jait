@@ -239,8 +239,7 @@ export class GatewayMessengerStore implements MessengerStoreApi {
   private async refreshRemote(includeSelectedRoom = this.pageActive) {
     if (this.stopped) return;
     const generation = ++this.requestGeneration;
-    const selectedRoomId = this.remoteSnapshot.selectedRoomId;
-    const roomId = includeSelectedRoom ? selectedRoomId : null;
+    const roomId = includeSelectedRoom ? this.remoteSnapshot.selectedRoomId : null;
     const result = await this.request(
       roomId ? '?roomId=' + encodeURIComponent(roomId) : '',
     );
@@ -350,12 +349,21 @@ export class GatewayMessengerStore implements MessengerStoreApi {
       this.notificationRooms = new Map(snapshot.rooms.map(room => [room.id, room]));
     }
     this.notificationKey = key;
-    if (roomId) this.roomCache.set(roomId, snapshot.messages);
+    if (!sameAccount) this.roomCache.clear();
+    const current = this.remoteSnapshot;
+    const selectedRoomId = current.selectedRoomId;
+    const includesTimeline = !!roomId && roomId === selectedRoomId && !!snapshot.session;
+    const keepTimeline = !!selectedRoomId && sameAccount && !includesTimeline;
+    if (includesTimeline) this.roomCache.set(roomId, snapshot.messages);
     this.publish({
       ...snapshot,
-      messages: roomId
+      rooms: sameGatewayData(current.rooms, snapshot.rooms) ? current.rooms : snapshot.rooms,
+      messages: includesTimeline
         ? this.withOptimistic(roomId, snapshot.messages)
-        : selectedRoomId && sameAccount ? this.remoteSnapshot.messages : snapshot.messages,
+        : keepTimeline ? current.messages : [],
+      typing: includesTimeline ? snapshot.typing : keepTimeline ? current.typing : [],
+      hasEarlier: includesTimeline ? snapshot.hasEarlier : keepTimeline && current.hasEarlier,
+      historyLimited: includesTimeline ? snapshot.historyLimited : keepTimeline && current.historyLimited,
       selectedRoomId,
       notifications,
       loaded: true,
@@ -421,14 +429,19 @@ export class GatewayMessengerStore implements MessengerStoreApi {
     return result;
   }
   selectRoom(id: string | null) {
-    ++this.requestGeneration;
     if (id) this.pausedReads.delete(id);
-    this.publish({
-      selectedRoomId: id,
-      typing: [],
-      messages: id ? this.withOptimistic(id, this.roomCache.get(id) ?? []) : [],
-    });
-    void this.refreshRemote(true).catch(() => {});
+    if (id !== this.remoteSnapshot.selectedRoomId) {
+      this.publish({
+        selectedRoomId: id,
+        typing: [],
+        messages: id ? this.withOptimistic(id, this.roomCache.get(id) ?? []) : [],
+        hasEarlier: false,
+        historyLimited: false,
+      });
+    }
+    // The store already loads and refreshes the inbox through gateway events.
+    // Closing a conversation can leave any in-flight list refresh intact.
+    if (id) void this.refreshRemote(true).catch(() => {});
   }
   async send(roomId: string, text: string, replyTo?: NonNullable<MessengerMessage['replyTo']>) {
     const body = text.trim();

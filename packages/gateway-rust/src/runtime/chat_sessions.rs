@@ -612,7 +612,7 @@ mod tests {
         let (auth, store, _) = fixture();
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
-        auth.with_database(move |db| {
+        auth.worker().run_mut(move |db| {
             let mut started = Some(started_tx);
             db.progress_handler(
                 1,
@@ -656,7 +656,7 @@ mod tests {
         ));
         release_tx.send(()).unwrap();
         // A subsequent worker request establishes that the started write completed.
-        auth.with_database(|db| {
+        auth.worker().run_mut(|db| {
             db.progress_handler(0, None::<fn() -> bool>)?;
             Ok(())
         })

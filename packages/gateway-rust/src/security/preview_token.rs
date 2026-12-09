@@ -21,7 +21,7 @@ pub fn sign_preview_token_at(
     Ok(encode(
         &header,
         &json!({"purpose":"preview","resource":resource,"sub":user_id,"iat":now,"exp":now+3600}),
-        &EncodingKey::from_secret(secret.as_bytes()),
+        &EncodingKey::from_secret(secret.as_bytes())?,
     )?)
 }
 pub fn verify_preview_token(token: &str, resource: &str, secret: &str) -> Option<String> {

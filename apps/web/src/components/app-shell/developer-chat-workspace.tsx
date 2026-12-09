@@ -34,7 +34,7 @@ import { PlanReview } from '@/components/chat/plan-review'
 import { ConsentQueue, useConsentQueue } from '@/components/consent'
 import { TrajectoryPanel } from '@/components/debug/trajectory-panel'
 import { ErrorBoundary } from '@/components/error-boundary'
-import { AgentAvatar } from '@/components/manager/agent-avatar'
+import { AgentComposerLurk, type ComposerAgent } from '@/components/chat/agent-composer-lurk'
 import { Button } from '@/components/ui/button'
 import { TooltipHint } from '@/components/ui/tooltip'
 import type { ContextUsage } from '@/hooks/useChat'
@@ -56,23 +56,11 @@ const FLOATING_CHAT_INDICATORS_MIN_WIDTH = 480
 // Left inset (`left-2`) of the floating git-diff pill inside the chat panel.
 const GIT_DIFF_INDICATOR_LEFT_INSET_PX = 8
 
-type ChatAgent = { name: string; avatar: string }
-
-function ChatComposerWithAgent({ agent, running, children }: { agent?: ChatAgent; running: boolean; children: ReactNode }) {
-  if (!agent) return children
-  return (
-    <div data-testid="agent-chat-composer" className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-1 sm:gap-3">
-      <AgentAvatar avatar={agent.avatar} running={running} className="mt-1 size-9 sm:size-16" />
-      <div className="min-w-0">{children}</div>
-    </div>
-  )
-}
-
 interface DeveloperChatWorkspaceProps {
   readOnly?: boolean
   teamActivity?: ReactNode
   newChatContext?: ReactNode
-  chatAgent?: ChatAgent
+  chatAgent?: ComposerAgent
   activeProject: any
   activeProjectId: string | null
   activeProjectDisplayName: string | null
@@ -639,7 +627,7 @@ export function DeveloperChatWorkspace({
                 )}
                 {inlinePrompts}
                 {controlRowAboveComposer && developerComposerControlRow}
-                <ChatComposerWithAgent agent={chatAgent} running={isLoading}>
+                <AgentComposerLurk agent={chatAgent} running={isLoading}>
                   <ErrorBoundary name="Chat composer" variant="section" resetKeys={[activeSessionId, inputVersion, sendTarget]}>
                     <PromptInput
                       {...composerContext}
@@ -685,7 +673,7 @@ export function DeveloperChatWorkspace({
                       sessionInfo={sessionInfo}
                     />
                   </ErrorBoundary>
-                </ChatComposerWithAgent>
+                </AgentComposerLurk>
                 {!controlRowAboveComposer && developerComposerControlRow}
               </div>
             </>
@@ -993,12 +981,13 @@ export function DeveloperChatWorkspace({
               {limitReached && (
                 <p className="text-center text-sm text-destructive">Daily limit reached. Come back tomorrow.</p>
               )}
+              <AgentComposerLurk agent={chatAgent} running={isLoading}>
               <div className="rounded-2xl border bg-background dark:bg-card focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-inset focus-within:ring-primary/20 overflow-hidden">
               <div className="max-h-[40vh] overflow-y-auto divide-y divide-border [&:not(:empty)]:border-b [&:not(:empty)]:border-border">
                 {developerChatUiState.showTodoList && (
                   <TodoList items={todoList} onClear={onClearTodoList} merged />
                 )}
-                {changedFiles.length > 0 && (
+                {chatProviderRuntimeMode === 'supervised' && changedFiles.length > 0 && (
                   <FilesChanged
                     files={changedFilesForComposer}
                     onAccept={onAcceptFile}
@@ -1012,55 +1001,54 @@ export function DeveloperChatWorkspace({
                 <ConsentQueue compact merged sessionId={activeSessionId} controller={consent} reviewRequest={reviewRequest} onApproveAll={onApproveAll} />
               </div>
               {inlinePrompts && <div className="border-b border-border p-2">{inlinePrompts}</div>}
-              <ChatComposerWithAgent agent={chatAgent} running={isLoading}>
-                <ErrorBoundary name="Chat composer" variant="section" resetKeys={[activeSessionId, inputVersion, sendTarget]}>
-                  <PromptInput
-                    {...composerContext}
-                    onVoiceInput={onVoiceInput}
-                    voiceRecording={voiceRecording}
-                    voiceLevels={voiceLevels}
-                    voiceTranscribing={voiceTranscribing}
-                    onVoiceStop={onStopRecording}
-                    onVoiceSend={onVoiceSend}
-                    ref={promptInputRef}
-                    draftStateKey={getChatComposerDraftKey(activeSessionId)}
-                    value={inputValueRef.current}
-                    syncKey={inputVersion}
-                    segments={inputSegments}
-                    onChange={onHandleInputChange}
-                    onSubmit={onSubmit}
-                    onStop={onCancelRequest}
-                    defaultStreamingAction={defaultStreamingAction}
-                    onQueue={onQueue}
-                    onSteer={onSteer}
-                    isLoading={isLoading}
-                    submitLoading={developerChatSubmitLoading}
-                    providerLoading={developerChatProviderLoading}
-                    disabled={limitReached}
-                    placeholder={chatAgent ? `Message ${chatAgent.name}…` : developerPlaceholder}
-                    mode={chatMode}
-                    onModeChange={onChatModeChange}
-                    responseStyle={chatResponseStyle}
-                    onResponseStyleChange={onResponseStyleChange}
-                    sendTarget={sendTarget}
-                    onSendTargetChange={onSendTargetChange}
-                    showSendTargetSelector={false}
-                    provider={chatProvider}
-                    onProviderChange={onProviderChange}
-                    providerRuntimeMode={chatProviderRuntimeMode}
-                    onProviderRuntimeModeChange={onProviderRuntimeModeChange}
-                    cliModel={cliModel}
-                    onCliModelChange={onCliModelChange}
-                    reasoningEffort={reasoningEffort}
-                    onReasoningEffortChange={onReasoningEffortChange}
-                    repoRuntime={sendTarget === 'thread' ? threadTargetRepoRuntime : null}
-                    onMoveToGateway={sendTarget === 'thread' ? onMoveRepoToGateway : undefined}
-                    sessionInfo={sessionInfo}
-                    merged
-                  />
-                </ErrorBoundary>
-              </ChatComposerWithAgent>
+              <ErrorBoundary name="Chat composer" variant="section" resetKeys={[activeSessionId, inputVersion, sendTarget]}>
+                <PromptInput
+                  {...composerContext}
+                  onVoiceInput={onVoiceInput}
+                  voiceRecording={voiceRecording}
+                  voiceLevels={voiceLevels}
+                  voiceTranscribing={voiceTranscribing}
+                  onVoiceStop={onStopRecording}
+                  onVoiceSend={onVoiceSend}
+                  ref={promptInputRef}
+                  draftStateKey={getChatComposerDraftKey(activeSessionId)}
+                  value={inputValueRef.current}
+                  syncKey={inputVersion}
+                  segments={inputSegments}
+                  onChange={onHandleInputChange}
+                  onSubmit={onSubmit}
+                  onStop={onCancelRequest}
+                  defaultStreamingAction={defaultStreamingAction}
+                  onQueue={onQueue}
+                  onSteer={onSteer}
+                  isLoading={isLoading}
+                  submitLoading={developerChatSubmitLoading}
+                  providerLoading={developerChatProviderLoading}
+                  disabled={limitReached}
+                  placeholder={chatAgent ? `Message ${chatAgent.name}…` : developerPlaceholder}
+                  mode={chatMode}
+                  onModeChange={onChatModeChange}
+                  responseStyle={chatResponseStyle}
+                  onResponseStyleChange={onResponseStyleChange}
+                  sendTarget={sendTarget}
+                  onSendTargetChange={onSendTargetChange}
+                  showSendTargetSelector={false}
+                  provider={chatProvider}
+                  onProviderChange={onProviderChange}
+                  providerRuntimeMode={chatProviderRuntimeMode}
+                  onProviderRuntimeModeChange={onProviderRuntimeModeChange}
+                  cliModel={cliModel}
+                  onCliModelChange={onCliModelChange}
+                  reasoningEffort={reasoningEffort}
+                  onReasoningEffortChange={onReasoningEffortChange}
+                  repoRuntime={sendTarget === 'thread' ? threadTargetRepoRuntime : null}
+                  onMoveToGateway={sendTarget === 'thread' ? onMoveRepoToGateway : undefined}
+                  sessionInfo={sessionInfo}
+                  merged
+                />
+              </ErrorBoundary>
               </div>
+              </AgentComposerLurk>
               {developerComposerControlRow}
             </div>
           </div>

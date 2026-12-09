@@ -18,7 +18,7 @@ const OUTPUT_LIMIT: u64 = 262_144;
 // parallel pays interpreter startup on each thread at once; that latency is
 // load-dependent and far exceeds the sub-second cost of an isolated call.
 const DRIVER_DEADLINE: Duration = Duration::from_secs(180);
-const MAX_CONCURRENT_DRIVERS: usize = 4;
+pub const MAX_CONCURRENT_DRIVERS: usize = 4;
 static ACTIVE_DRIVERS: Mutex<usize> = Mutex::new(0);
 static DRIVER_SLOT_READY: Condvar = Condvar::new();
 

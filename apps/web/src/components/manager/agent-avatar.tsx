@@ -9,7 +9,8 @@ const bodies = [
   'M17 51 Q15 28 33 24 Q45 10 59 23 Q84 23 82 51 Q82 80 50 81 Q18 81 17 51Z',
   'M22 35 L25 15 Q37 15 40 28 Q49 24 58 28 Q62 13 74 16 L77 38 Q86 66 68 77 Q47 86 29 75 Q14 61 22 35Z',
 ]
-export function AgentAvatar({ avatar, running = false, className = 'h-16 w-16' }: { avatar: string; running?: boolean; className?: string }) {
+/** `stateBadge` draws the running badge at the lower right; hide it where that corner is covered. */
+export function AgentAvatar({ avatar, running = false, stateBadge = true, className = 'h-16 w-16' }: { avatar: string; running?: boolean; stateBadge?: boolean; className?: string }) {
   const index = PERSONA_AVATARS.indexOf(normalizePersonaAvatar(avatar))
   return <svg aria-hidden="true" viewBox="0 0 100 100" className={`agent-creature ${running ? 'agent-creature-working' : ''} ${className} shrink-0 overflow-visible`} style={{ animationDelay: `-${index * 0.37}s` }}>
     <ellipse cx="50" cy="87" rx="24" ry="4" fill={colors[index]} opacity=".14" />
@@ -27,7 +28,7 @@ export function AgentAvatar({ avatar, running = false, className = 'h-16 w-16' }
       <path d={index % 3 === 0 ? 'M43 62 Q50 69 57 62' : index % 3 === 1 ? 'M46 63 Q50 66 54 63' : 'M44 62 Q50 66 56 62'} fill="none" stroke="#243047" strokeWidth="2.5" strokeLinecap="round" />
       {index >= 5 && <path d="M44 25 Q49 17 55 25" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" opacity=".5" />}
     </g>
-    {running && <g data-agent-state="running">
+    {running && stateBadge && <g data-agent-state="running">
       <circle cx="79" cy="77" r="11" fill="#243047" stroke="#fff" strokeWidth="2" />
       <path d="M80 70 L75 78 H80 L78 84 L84 76 H79Z" fill="#fff" />
     </g>}

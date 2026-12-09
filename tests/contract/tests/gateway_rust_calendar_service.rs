@@ -86,7 +86,6 @@ fn rows(db: &Connection, sql: &str) -> rusqlite::Result<Vec<Value>> {
     let mut statement = db.prepare(sql)?;
     let names: Vec<_> = statement
         .column_names()
-        .iter()
         .map(|s| s.to_string())
         .collect();
     statement

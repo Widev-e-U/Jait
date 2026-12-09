@@ -1,0 +1,52 @@
+/*
+ * The addressed agent lurks behind the composer card and peeks over its top
+ * edge, like the cameos on jait.dev. Unlike those cameos it never ducks away.
+ * The creature box is 100 viewBox units tall: its head starts about 12 units
+ * down, the eyes end at 55 and the mouth starts at 60, so an edge at 60 shows
+ * the eyes and paws while the rest of the body stays behind the card.
+ */
+.agent-composer-lurk {
+  --agent-lurk-size: 2.5rem;
+  --agent-lurk-edge: 0.6;
+  --agent-lurk-head: 0.12;
+  position: relative;
+  z-index: 10;
+  isolation: isolate;
+  min-width: 0;
+  /* Room for the visible head, so it never covers the content above. */
+  padding-top: calc(var(--agent-lurk-size) * (var(--agent-lurk-edge) - var(--agent-lurk-head)));
+}
+
+@media (min-width: 640px) {
+  .agent-composer-lurk { --agent-lurk-size: 3rem; }
+}
+
+.agent-composer-lurker {
+  position: absolute;
+  z-index: 0;
+  top: calc(var(--agent-lurk-size) * var(--agent-lurk-head) * -1);
+  left: 1.25rem;
+  width: var(--agent-lurk-size);
+  height: var(--agent-lurk-size);
+  pointer-events: none;
+  /* One rise from behind the card with a small overshoot, then it stays. */
+  animation: agent-lurk-rise 720ms cubic-bezier(0.22, 0.65, 0.35, 1) both;
+}
+
+/* The composer paints above the creature; its opaque card hides the body. */
+.agent-composer-lurk-cover {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+}
+
+@keyframes agent-lurk-rise {
+  0% { transform: translateY(calc(var(--agent-lurk-size) * 0.56)); }
+  55% { transform: translateY(calc(var(--agent-lurk-size) * -0.12)); }
+  80% { transform: translateY(calc(var(--agent-lurk-size) * 0.03)); }
+  100% { transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-composer-lurker { animation: none; }
+}

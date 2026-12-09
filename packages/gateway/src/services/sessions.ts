@@ -3,9 +3,9 @@
  */
 import { and, eq, desc, not, sql, isNull } from "drizzle-orm";
 import { isSessionUnread } from "@jait/shared";
-import type { RuntimeMode } from "@jait/shared/types";
+import type { AgentChatSummary, RuntimeMode } from "@jait/shared/types";
 import type { JaitDB } from "../db/connection.js";
-import { messageContextMetadata, messages, sessions, sessionState } from "../db/schema.js";
+import { messageContextMetadata, messages, personaAgents, sessions, sessionState } from "../db/schema.js";
 import { uuidv7 } from "../db/uuidv7.js";
 
 export interface CreateSessionParams {
@@ -201,6 +201,30 @@ export class SessionService {
     }
     const row = this.db.select({ n: sql<number>`count(*)` }).from(sessions).get();
     return row?.n ?? 0;
+  }
+
+  /** Include direct agent chats independently of the personal/project sidebar page. */
+  listAgentChats(userId: string): AgentChatSummary[] {
+    const latestPreview = this.db.select({ content: sql<string>`substr(trim(${messages.content}), 1, 240)` })
+      .from(messages)
+      .where(and(
+        eq(messages.sessionId, sessions.id),
+        sql`${messages.role} in ('user', 'assistant')`,
+        sql`trim(${messages.content}) <> ''`,
+      ))
+      .orderBy(desc(messages.createdAt), desc(messages.id)).limit(1);
+
+    return this.db.select({
+      id: sessions.id,
+      createdAt: sessions.createdAt,
+      lastActiveAt: sessions.lastActiveAt,
+      viewedAt: sessions.viewedAt,
+      metadata: sessions.metadata,
+      preview: sql<string | null>`(${latestPreview})`,
+    }).from(personaAgents)
+      .innerJoin(sessions, eq(sessions.id, sql`json_extract(${personaAgents.data}, '$.chatSessionId')`))
+      .where(and(eq(personaAgents.userId, userId), eq(sessions.userId, userId), eq(sessions.status, "active")))
+      .all();
   }
 
   /** List sessions, newest first. Apply scope before the optional limit. */

@@ -181,7 +181,6 @@ async fn native(call: &Value, work: &Path) -> Value {
         .unwrap();
     let names: Vec<_> = query
         .column_names()
-        .into_iter()
         .map(str::to_owned)
         .collect();
     let rows: Vec<Value> = query

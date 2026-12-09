@@ -1892,4 +1892,25 @@ export const migrations: Migration[] = [
       db.exec("ALTER TABLE scheduled_jobs ADD COLUMN approval_digest TEXT");
     },
   },
+  {
+    id: 91, name: "gateway_sign_in_methods",
+    run(db) {
+      db.exec(`CREATE TABLE auth_passkeys (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        public_key TEXT NOT NULL,
+        counter INTEGER NOT NULL,
+        label TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`);
+      db.exec("CREATE INDEX idx_auth_passkeys_user ON auth_passkeys(user_id)");
+      db.exec(`CREATE TABLE auth_oidc_identities (
+        issuer TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY (issuer, subject)
+      )`);
+      db.exec("CREATE UNIQUE INDEX idx_auth_oidc_issuer_user ON auth_oidc_identities(issuer, user_id)");
+    },
+  },
 ];

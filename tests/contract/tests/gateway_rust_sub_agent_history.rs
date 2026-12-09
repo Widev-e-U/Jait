@@ -146,7 +146,7 @@ fn deep_payload_data_roundtrips_without_serde_recursion_limits() {
 fn rows(db: &rusqlite::Connection) -> Value {
     let result = (|| -> rusqlite::Result<Value> {
         let mut stmt = db.prepare("SELECT *,hex(sub_agent_id) AS sub_id_hex,hex(performative) AS performative_hex FROM sub_agent_history ORDER BY rowid")?;
-        let names: Vec<_> = stmt.column_names().into_iter().map(String::from).collect();
+        let names: Vec<_> = stmt.column_names().map(String::from).collect();
         let rows = stmt
             .query_map([], |row| {
                 let mut obj = Map::new();

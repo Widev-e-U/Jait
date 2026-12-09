@@ -182,8 +182,8 @@ struct OwnedDatabase {
     _owner: Arc<File>,
 }
 impl db::worker::ConnectionOwner for OwnedDatabase {
-    fn connection(&self) -> &rusqlite::Connection {
-        &self.connection
+    fn connection_mut(&mut self) -> &mut rusqlite::Connection {
+        &mut self.connection
     }
 }
 

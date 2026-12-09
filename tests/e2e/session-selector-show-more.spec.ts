@@ -23,6 +23,110 @@ async function loadSidebar(page: Page) {
   await page.evaluate(() => import('/src/e2e-fixtures/session-selector-show-more.tsx'))
 }
 
+test('sidebar section headers collapse independently and search reveals collapsed projects', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 900 })
+  await page.goto('/src/e2e-fixtures/index.html?status=1&preview=1&sections=1')
+  await loadSidebar(page)
+
+  const sidebar = page.getByRole('complementary', { name: 'Projects and chats' })
+  const projects = sidebar.getByRole('button', { name: 'Projects', exact: true })
+  const personal = sidebar.getByRole('button', { name: 'Personal chats', exact: true })
+  const agents = sidebar.getByRole('button', { name: 'Agents & Team Chats', exact: true })
+  const jait = projectRow(page, 'project-1')
+  const personalChat = sidebar.getByText('Personal chat 1', { exact: true })
+  const releaseAssistant = sidebar.getByText('Release assistant', { exact: true })
+  const search = sidebar.getByRole('searchbox', { name: 'Search chats and projects' })
+
+  await openProject(page, 'Jait').click()
+  await expect(jait.getByText('Local-first agent workspace')).toHaveCount(0)
+  await expect(sidebar.getByRole('separator', { name: /Resize/ })).toHaveCount(0)
+
+  await projects.focus()
+  await projects.press('Enter')
+  await expect(projects).toHaveAttribute('aria-expanded', 'false')
+  await expect(jait).toBeHidden()
+  await expect(personalChat).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: 'New project' })).toBeVisible()
+
+  await personal.click()
+  await expect(personalChat).toBeHidden()
+  await expect(releaseAssistant).toBeVisible()
+  await agents.click()
+  await expect(releaseAssistant).toBeHidden()
+  await expect(agents).toHaveAttribute('aria-expanded', 'false')
+  await page.setViewportSize({ width: 800, height: 224 })
+  await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/jait-collapsible-sidebar-closed.png') })
+  await page.setViewportSize({ width: 800, height: 900 })
+
+  await search.fill('local-first')
+  await expect(jait).toBeVisible()
+  await search.clear()
+  await expect(jait).toBeHidden()
+  await expect(personalChat).toBeHidden()
+
+  await projects.click()
+  await expect(openProject(page, 'Jait')).toHaveAttribute('aria-expanded', 'true')
+  await personal.click()
+  await agents.click()
+  await expect(releaseAssistant).toBeVisible()
+  await page.mouse.move(0, 0)
+  for (const header of [projects, personal, agents]) {
+    const title = header.locator('span')
+    const arrow = header.locator('svg')
+    await expect(arrow).toHaveCSS('opacity', '0')
+    await title.hover()
+    await expect(arrow).toHaveCSS('opacity', '1')
+    const titleBox = (await title.boundingBox())!
+    expect((await arrow.boundingBox())!.x).toBeGreaterThan(titleBox.x + titleBox.width)
+    await page.mouse.move(0, 0)
+    await expect(arrow).toHaveCSS('opacity', '0')
+  }
+  await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/jait-collapsible-sidebar-open.png') })
+  await projects.getByText('Projects', { exact: true }).hover()
+  await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/jait-sidebar-section-arrow-hover.png') })
+
+  await personal.click()
+  await expect(personalChat).toBeHidden()
+  await sidebar.getByRole('region', { name: 'Chats', exact: true }).getByRole('button', { name: 'New personal chat' }).click()
+  await expect(page.getByRole('status')).toHaveText('Personal chat draft')
+})
+
+test.describe('sidebar metadata layout', () => {
+  test.use({ locale: 'de-DE', timezoneId: 'UTC' })
+
+  test('aligns provider icons across relative, localized, and absent dates', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 720 })
+    await page.clock.setFixedTime(new Date('2026-07-04T12:00:00Z'))
+    await page.goto('/src/e2e-fixtures/index.html?preview=1&sections=1&sidebarMetadata=1')
+    await loadSidebar(page)
+
+    const sidebar = page.getByRole('complementary', { name: 'Projects and chats' })
+    await openProject(page).click()
+    const recent = sidebar.locator('[data-dnd-key="session:Personal chat-2"]')
+    const older = sidebar.locator('[data-dnd-key="session:Personal chat-1"]')
+    const projectChat = sidebar.locator('[data-dnd-key="session:Project chat-2"]')
+    const agent = sidebar.getByRole('button', { name: 'Release assistant' })
+    await expect(recent.locator('time')).toHaveText('3m ago')
+    await expect(older.locator('time')).toHaveText('3.7.2026')
+    await expect(agent.locator('time')).toHaveCount(0)
+
+    const icons = [
+      recent.getByRole('img', { name: /Codex/i }),
+      older.getByRole('img', { name: /Claude/i }),
+      projectChat.getByRole('img', { name: 'Jait' }),
+      agent.getByRole('img', { name: /Codex/i }),
+    ]
+    const positions = await Promise.all(icons.map(async icon => {
+      await expect(icon).toBeVisible()
+      return (await icon.boundingBox())!.x
+    }))
+    expect(new Set(positions).size).toBe(1)
+
+    await sidebar.getByRole('button', { name: 'Projects', exact: true }).getByText('Projects').hover()
+    await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/jait-sidebar-aligned-metadata.png') })
+  })
+})
+
 test('archive confirmation has rounded corners and fits a mobile viewport', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/src/e2e-fixtures/index.html?archive=1')
@@ -231,7 +335,7 @@ test('expands one project inline and keeps the project list and personal chats a
   await expect(openProject(page, 'Jait')).toHaveAttribute('aria-expanded', 'true')
   await expect(counts.getByRole('button')).toHaveCount(3)
   await expect(sidebar.getByText('/home/jakob/jait', { exact: true })).toBeVisible()
-  await expect(sidebar.getByText('Local-first agent workspace')).toBeVisible()
+  await expect(sidebar.getByText('Local-first agent workspace')).toHaveCount(0)
   await expect(sidebar.getByRole('button', { name: 'New chat in Jait' })).toBeVisible()
   await expect(projectRow(page, 'project-2')).toBeVisible()
   await expect(sidebar.getByText('Personal chat 1', { exact: true })).toBeVisible()
@@ -654,4 +758,35 @@ test('the mobile sidebar applies live events and catches up after being hidden',
   await page.getByRole('complementary', { name: 'Projects and chats' }).screenshot({
     path: path.resolve(__dirname, '../../.jait/shots/sidebar-live-sync.png'),
   })
+})
+
+test('shows the five latest chats and agent conversations above Projects', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 900 })
+  await page.goto('/src/e2e-fixtures/index.html?recent=1')
+  await loadSidebar(page)
+
+  const sidebar = page.getByRole('complementary', { name: 'Projects and chats' })
+  const recent = sidebar.getByRole('region', { name: 'Recent chats' })
+  const projects = sidebar.getByRole('region', { name: 'Projects', exact: true })
+  const releaseAssistant = recent.getByRole('button', { name: 'Release assistant', exact: true })
+  await expect(recent.getByRole('button')).toHaveCount(6)
+  await expect(recent.getByText('Outside visible projects 2')).toBeVisible()
+  await expect(releaseAssistant).toBeVisible()
+  await expect(projectRow(page, 'project-12')).toHaveCount(0)
+  expect((await recent.boundingBox())!.y).toBeLessThan((await projects.boundingBox())!.y)
+
+  await releaseAssistant.focus()
+  await releaseAssistant.press('Enter')
+  await expect(recent.getByRole('button').nth(1)).toContainText('Release assistant')
+  await expect(recent.getByRole('button', { name: 'Release assistant' })).toHaveAttribute('aria-current', 'page')
+
+  await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/recent-chats-sidebar.png') })
+  await recent.getByRole('button', { name: 'Recent', exact: true }).click()
+  await expect(releaseAssistant).toBeHidden()
+  await expect(projects).toBeVisible()
+
+  await page.setViewportSize({ width: 320, height: 844 })
+  await recent.getByRole('button', { name: 'Recent', exact: true }).click()
+  await expect(releaseAssistant).toBeVisible()
+  expect(await sidebar.evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(320)
 })

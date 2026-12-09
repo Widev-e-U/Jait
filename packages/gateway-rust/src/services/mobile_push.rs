@@ -267,7 +267,7 @@ impl MobilePushService {
         let assertion=self.signing_lane.run(move || {
             use rsa::{pkcs1::EncodeRsaPrivateKey, pkcs8::DecodePrivateKey};
             if account.private_key.len() > MAX_RESPONSE { return Err("Firebase signing key exceeds byte limit".to_string()); }
-            let parsed = rsa::RsaPrivateKey::from_pkcs8_pem(&account.private_key).map_err(|_|"Invalid Firebase signing key".to_string())?;
+            let parsed = rsa::PrivateKey::from_pkcs8_pem(&account.private_key).map_err(|_|"Invalid Firebase signing key".to_string())?;
             let der = parsed.to_pkcs1_der().map_err(|_|"Invalid Firebase signing key".to_string())?;
             let key=jsonwebtoken::EncodingKey::from_rsa_der(der.as_bytes());
             jsonwebtoken::encode(&jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256),

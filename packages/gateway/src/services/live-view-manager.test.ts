@@ -6,10 +6,10 @@ const reserveLocalPort = vi.fn();
 const spawn = vi.fn();
 
 vi.mock("../security/sandbox-manager.js", () => ({
-  SandboxManager: vi.fn().mockImplementation(() => ({
-    startBrowserSandbox,
-    stopContainer,
-  })),
+  SandboxManager: vi.fn(class {
+    startBrowserSandbox = startBrowserSandbox;
+    stopContainer = stopContainer;
+  }),
   reserveLocalPort,
 }));
 

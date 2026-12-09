@@ -23,7 +23,7 @@ use base64::{
 use futures_util::future::BoxFuture;
 use jsonwebtoken::{Algorithm, EncodingKey, crypto};
 use rsa::{
-    RsaPrivateKey,
+    PrivateKey,
     pkcs1::{DecodeRsaPrivateKey, EncodeRsaPrivateKey},
     pkcs8::DecodePrivateKey,
 };
@@ -297,9 +297,9 @@ pub fn build_app_jwt(app: &str, private_key: &str, now_ms: i64) -> Result<String
     let input = format!("{header}.{payload}");
     let normalized = pem(private_key);
     let key = if normalized.starts_with("-----BEGIN RSA PRIVATE KEY-----") {
-        RsaPrivateKey::from_pkcs1_pem(&normalized)?
+        PrivateKey::from_pkcs1_pem(&normalized)?
     } else {
-        RsaPrivateKey::from_pkcs8_pem(&normalized)?
+        PrivateKey::from_pkcs8_pem(&normalized)?
     };
     let der = key.to_pkcs1_der()?;
     let signature = crypto::sign(
@@ -1979,7 +1979,7 @@ impl AgentGithubAppService {
         )?);
         let signature = crypto::sign(
             body.as_bytes(),
-            &EncodingKey::from_secret(self.state_secret.as_bytes()),
+            &EncodingKey::from_secret(self.state_secret.as_bytes())?,
             Algorithm::HS256,
         )?;
         Ok(format!("{body}.{signature}"))
@@ -1994,11 +1994,10 @@ impl AgentGithubAppService {
         if body.is_empty() || signature.is_empty() {
             return Value::Null;
         }
-        let Ok(expected) = crypto::sign(
-            body.as_bytes(),
-            &EncodingKey::from_secret(self.state_secret.as_bytes()),
-            Algorithm::HS256,
-        ) else {
+        let Ok(key) = EncodingKey::from_secret(self.state_secret.as_bytes()) else {
+            return Value::Null;
+        };
+        let Ok(expected) = crypto::sign(body.as_bytes(), &key, Algorithm::HS256) else {
             return Value::Null;
         };
         if !bool::from(signature.as_bytes().ct_eq(expected.as_bytes())) {

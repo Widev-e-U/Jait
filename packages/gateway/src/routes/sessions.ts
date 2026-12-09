@@ -149,6 +149,12 @@ export function registerSessionRoutes(
     return { count: sessionService.countUnread(authUser.id) };
   });
 
+  app.get("/api/sessions/agent-chats", async (request, reply) => {
+    const authUser = await requireAuth(request, reply, config.jwtSecret);
+    if (!authUser) return;
+    return { sessions: sessionService.listAgentChats(authUser.id) };
+  });
+
   // Get session by ID
   app.get("/api/sessions/:id", async (request, reply) => {
     const authUser = await requireAuth(request, reply, config.jwtSecret);

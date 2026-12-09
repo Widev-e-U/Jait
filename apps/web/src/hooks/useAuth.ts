@@ -1,5 +1,7 @@
 import { createContext, createElement, useMemo, useState, useEffect, useCallback, useContext, type ReactNode } from 'react'
 import { clearAuthToken, getAuthToken, setAuthToken, initAuthToken, clearAuthCookie } from '@/lib/auth-token'
+import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser'
+import { signInRequest } from '@/lib/sign-in-methods'
 import { getApiUrl } from '@/lib/gateway-url'
 import type { JaitBackend, RuntimeMode } from '@jait/shared'
 
@@ -161,6 +163,14 @@ function useAuthState() {
     return data
   }, [persistAuth])
 
+  const loginWithPasskey = useCallback(async () => {
+    const optionsJSON = await signInRequest<PublicKeyCredentialRequestOptionsJSON>('passkeys/login/options', 'POST')
+    const credential = await startAuthentication({ optionsJSON })
+    const data = await signInRequest<AuthResponse>('passkeys/login/verify', 'POST', credential)
+    await persistAuth(data)
+    return data
+  }, [persistAuth])
+
   const register = useCallback(async (username: string, password: string, invitation?: string) => {
     const response = await fetch(`${API_URL}/api/auth/register`, {
       method: 'POST',
@@ -272,6 +282,7 @@ function useAuthState() {
     isLoading: state.isLoading,
     isAuthenticated: !!state.user,
     login,
+    loginWithPasskey,
     register,
     logout,
     bindSession,
@@ -284,6 +295,7 @@ function useAuthState() {
     state.settings,
     state.isLoading,
     login,
+    loginWithPasskey,
     register,
     logout,
     bindSession,

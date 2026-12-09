@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { SchedulerService } from "../scheduler/service.js";
+import { migrateDatabase, openDatabase } from "../db/index.js";
+import { SchedulerService } from "../scheduler/service.js";
 import { createCronAddTool, createCronListTool, createCronRemoveTool, createCronUpdateTool } from "./cron-tools.js";
 
 const context = { sessionId: "cron-tests", actionId: "cron-action", projectRoot: "/project", requestedBy: "test", userId: "owner-1" };
@@ -21,6 +22,21 @@ describe("cron.add", () => {
       userId: "owner-1", name: "Inventory", cron: "0 8 * * *", toolName: "file.list",
       input: {}, sessionId: "default", projectRoot: "/project",
     });
+  });
+  it("tells the agent that an effectful schedule waits for the owner's review", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const scheduler = new SchedulerService({ db, executeTool: vi.fn() });
+    const created = await createCronAddTool(scheduler).execute({ name: "Briefing", cron: "30 8 * * *", toolName: "thread.control", input: { action: "create" } }, context);
+    expect(created.message).toContain("will not run until the user reviews and approves its action in Jobs");
+    expect(JSON.stringify(created.data)).toContain("Review scheduled job");
+    const id = (created.data as { id: string }).id;
+    expect((await createCronUpdateTool(scheduler).execute({ id, cron: "0 9 * * *" }, context)).message).toContain("will not run until");
+    scheduler.approve(id, "owner-1", scheduler.getReview(scheduler.get(id)!)!.revision);
+    expect((await createCronUpdateTool(scheduler).execute({ id, enabled: true }, context)).message).toBe("Cron job updated");
+    const readOnly = await createCronAddTool(scheduler).execute({ name: "Status", cron: "0 8 * * *", toolName: "gateway.status" }, context);
+    expect(readOnly.message).toBe("Cron job created");
+    sqlite.close();
   });
   it("surfaces rejected schedules without reporting success", async () => {
     const f = fixture();

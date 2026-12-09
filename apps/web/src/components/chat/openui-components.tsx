@@ -10,15 +10,15 @@ import {
   useSetFieldValue,
   useTriggerAction,
 } from '@openuidev/react-lang'
-import { AlertCircle, AlertTriangle, ArrowRight, Check, CheckCircle2, FileText, Info } from 'lucide-react'
+import { AlertCircle, AlertTriangle, ArrowRight, Check, CheckCircle2, ChevronRight, FileText, Info, Pencil } from 'lucide-react'
 import { z } from 'zod/v4'
 import { cn } from '@/lib/utils'
 import { parseInlinePathCandidate, parseProjectLinkTarget } from '@/lib/project-links'
 import type { OnOpenPath } from './assistant-markdown'
 import { Badge as UIBadge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
 import { Input as UIInput } from '@/components/ui/input'
+import { Tabs as UITabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { TooltipHint } from '@/components/ui/tooltip'
 
@@ -40,6 +40,51 @@ export function useOpenUIAction() {
 
 // Track human-readable labels per form so form submissions produce clear chat replies.
 const FormFieldLabelsContext = createContext<Map<string, string> | null>(null)
+const PrimaryActionPathContext = createContext<number[] | undefined>(undefined)
+
+type OpenUINode = { typeName: string; props: { children?: unknown[]; tabs?: unknown[]; variant?: string } }
+type PrimaryAction = { path: number[]; priority: number }
+type RenderNode = (value: unknown) => ReactNode
+
+// Prefer form submission over suggested replies. Reserve a slot for tabs across
+// switches so actions outside the tabs keep the same emphasis.
+function findPrimaryAction(children: unknown[]): PrimaryAction | undefined {
+  let primary: PrimaryAction | undefined
+  for (const [index, child] of children.entries()) {
+    const node = child as OpenUINode | undefined
+    if (!node?.props) continue
+    let candidate: PrimaryAction | undefined
+    if (node.typeName === 'Form') {
+      candidate = { path: [index], priority: 2 }
+    } else if (node.typeName === 'Tabs' && node.props.tabs?.some((tab) => findPrimaryAction([tab]))) {
+      candidate = { path: [index], priority: 2 }
+    } else if (node.typeName === 'ActionButton' && node.props.variant === 'default') {
+      candidate = { path: [index], priority: 1 }
+    } else if (Array.isArray(node.props.children)) {
+      const nested = findPrimaryAction(node.props.children)
+      if (nested) candidate = { path: [index, ...nested.path], priority: nested.priority }
+    }
+    if (candidate && (!primary || candidate.priority > primary.priority)) primary = candidate
+  }
+  return primary
+}
+
+function OpenUIChildren({ children, renderNode, scope }: {
+  children: unknown[]
+  renderNode: RenderNode
+  scope?: 'panel' | 'tab'
+}) {
+  const inheritedPath = useContext(PrimaryActionPathContext)
+  const primaryPath = scope === 'panel' || (scope === 'tab' && inheritedPath)
+    ? findPrimaryAction(Array.isArray(children) ? children : [])?.path
+    : inheritedPath
+  const [primaryIndex, ...rest] = primaryPath ?? []
+  return Array.isArray(children) ? children.map((child, index) => (
+    <PrimaryActionPathContext.Provider key={index} value={index === primaryIndex ? rest : undefined}>
+      {renderNode(child)}
+    </PrimaryActionPathContext.Provider>
+  )) : null
+}
 
 function registerFormFieldLabel(map: Map<string, string> | null, name: string | undefined, label: string | undefined) {
   if (map && name) {
@@ -55,24 +100,30 @@ const VARIANT_BADGE_STYLES: Record<string, string> = {
   error: 'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300',
 }
 
-const CALLOUT_STYLES: Record<string, { box: string; icon: typeof Info; iconClass: string }> = {
+// OpenUI sits in the message flow: components use rules and accents instead of
+// bordered boxes. Only Panel(..., "card") draws a frame, around the whole block.
+const CALLOUT_STYLES: Record<string, { label: string; box: string; icon: typeof Info; iconClass: string }> = {
   info: {
-    box: 'border-sky-500/30 bg-sky-500/8 text-foreground',
+    label: 'Information',
+    box: 'border-sky-500/70 bg-sky-500/5',
     icon: Info,
     iconClass: 'text-sky-600 dark:text-sky-400',
   },
   success: {
-    box: 'border-emerald-500/30 bg-emerald-500/8 text-foreground',
+    label: 'Success',
+    box: 'border-emerald-500/70 bg-emerald-500/5',
     icon: CheckCircle2,
     iconClass: 'text-emerald-600 dark:text-emerald-400',
   },
   warning: {
-    box: 'border-amber-500/35 bg-amber-500/10 text-foreground',
+    label: 'Warning',
+    box: 'border-amber-500/70 bg-amber-500/5',
     icon: AlertTriangle,
     iconClass: 'text-amber-600 dark:text-amber-400',
   },
   error: {
-    box: 'border-red-500/35 bg-red-500/10 text-foreground',
+    label: 'Error',
+    box: 'border-red-500/70 bg-red-500/5',
     icon: AlertCircle,
     iconClass: 'text-red-600 dark:text-red-400',
   },
@@ -80,7 +131,7 @@ const CALLOUT_STYLES: Record<string, { box: string; icon: typeof Info; iconClass
 
 const ACTION_BUTTON_VARIANTS = ['default', 'secondary', 'outline', 'destructive'] as const
 
-const ACTION_BUTTON_CLASS = 'h-auto min-h-9 max-w-full gap-1.5 whitespace-normal px-3 py-1.5 text-left text-xs [&_svg]:size-3.5'
+const ACTION_BUTTON_CLASS = 'h-auto min-h-11 min-w-11 max-w-full gap-1.5 whitespace-normal px-3 py-1.5 text-left text-sm sm:h-auto sm:[@media(pointer:fine)]:min-h-9'
 
 function formatNumber(n: number, unit?: string): string {
   const formatted = Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, '')
@@ -106,7 +157,7 @@ function OpenUIFileValue({ value }: { value: string }) {
         type="button"
         variant="outline"
         size="sm"
-        className="h-auto max-w-full gap-1.5 px-2 py-1 text-xs [&_svg]:size-3.5"
+        className="h-auto min-h-8 max-w-full gap-1.5 px-2 py-1 sm:h-auto [&_svg]:size-icon-sm"
         onClick={() => void onOpenPath(target.path, target.line, target.column)}
       >
         <FileText aria-hidden="true" />
@@ -136,13 +187,13 @@ const Metric = defineComponent({
     detail: z.string().optional(),
   }),
   component: ({ props }) => (
-    <Card className="min-w-0 rounded-lg bg-background p-3">
-      <div className="truncate text-xs font-medium text-muted-foreground">{props.label}</div>
-      <div className="mt-0.5 truncate text-xl font-semibold tracking-tight text-foreground"><OpenUIFileValue value={props.value} /></div>
+    <div className="min-w-0 border-l-2 border-border pl-3">
+      <div className="text-xs font-medium text-muted-foreground">{props.label}</div>
+      <div className="mt-0.5 text-xl font-semibold tracking-tight text-foreground"><OpenUIFileValue value={props.value} /></div>
       {props.detail ? (
-        <div className="mt-0.5 truncate text-xs text-muted-foreground"><OpenUIFileValue value={props.detail} /></div>
+        <div className="mt-0.5 text-xs text-muted-foreground"><OpenUIFileValue value={props.detail} /></div>
       ) : null}
-    </Card>
+    </div>
   ),
 })
 
@@ -173,9 +224,10 @@ const Callout = defineComponent({
     const cfg = CALLOUT_STYLES[props.variant] ?? CALLOUT_STYLES.info
     const Icon = cfg.icon
     return (
-      <div className={cn('flex items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-sm', cfg.box)}>
-        <Icon className={cn('size-4 shrink-0', cfg.iconClass)} aria-hidden="true" />
+      <div className={cn('flex items-start gap-2.5 rounded-r-md border-l-2 px-3 py-2 text-sm text-foreground', cfg.box)}>
+        <Icon className={cn('mt-0.5 size-icon-md shrink-0', cfg.iconClass)} aria-hidden="true" />
         <div className="min-w-0 flex-1 space-y-0.5">
+          <span className="sr-only">{cfg.label}: </span>
           {props.title ? <div className="font-medium leading-snug">{props.title}</div> : null}
           {props.text ? <p className="whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">{props.text}</p> : null}
         </div>
@@ -231,9 +283,9 @@ const KV = defineComponent({
     value: z.string(),
   }),
   component: ({ props }) => (
-    <div className="flex items-baseline justify-between gap-4 border-b border-border/60 py-1.5 text-sm last:border-b-0">
-      <dt className="shrink-0 text-xs font-medium text-muted-foreground">{props.label}</dt>
-      <dd className="min-w-0 truncate text-right font-mono text-xs text-foreground"><OpenUIFileValue value={props.value} /></dd>
+    <div className="grid grid-cols-2 items-baseline gap-4 border-b border-border/60 py-1.5 last:border-b-0">
+      <dt className="min-w-0 text-xs font-medium text-muted-foreground">{props.label}</dt>
+      <dd className="min-w-0 text-right text-xs text-foreground"><OpenUIFileValue value={props.value} /></dd>
     </div>
   ),
 })
@@ -245,7 +297,7 @@ const KeyValue = defineComponent({
     items: z.array(KV.ref),
   }),
   component: ({ props, renderNode }) => (
-    <dl className="rounded-lg border border-border bg-background/80 px-3 py-1">
+    <dl className="min-w-0">
       {renderNode(props.items)}
     </dl>
   ),
@@ -263,18 +315,18 @@ const Table = defineComponent({
     const columns = Array.isArray(props.columns) ? props.columns : []
     const rows = Array.isArray(props.rows) ? props.rows : []
     return (
-      <div className="overflow-x-auto rounded-lg border border-border bg-background/80">
+      <div className="min-w-0 overflow-x-auto">
         <table className="w-full border-collapse text-left text-xs">
           {props.caption ? (
-            <caption className="border-b border-border bg-muted/30 px-3 py-1.5 text-left text-xs font-medium text-muted-foreground">
+            <caption className="pb-1.5 text-left text-xs font-medium text-muted-foreground">
               {props.caption}
             </caption>
           ) : null}
           {columns.length > 0 ? (
             <thead>
-              <tr className="border-b border-border bg-muted/40">
+              <tr className="border-b border-border">
                 {columns.map((col, idx) => (
-                  <th key={idx} className="whitespace-nowrap px-3 py-2 font-semibold text-foreground">
+                  <th key={idx} className="whitespace-nowrap px-3 py-2 font-semibold text-foreground first:pl-0 last:pr-0">
                     {col}
                   </th>
                 ))}
@@ -283,9 +335,9 @@ const Table = defineComponent({
           ) : null}
           <tbody className="divide-y divide-border/60">
             {rows.map((row, rIdx) => (
-              <tr key={rIdx} className="transition-colors hover:bg-muted/25">
+              <tr key={rIdx}>
                 {(Array.isArray(row) ? row : []).map((cell, cIdx) => (
-                  <td key={cIdx} className="px-3 py-2 text-foreground/90">
+                  <td key={cIdx} className="px-3 py-2 text-foreground/90 first:pl-0 last:pr-0">
                     <OpenUIFileValue value={cell} />
                   </td>
                 ))}
@@ -314,7 +366,7 @@ const BarChart = defineComponent({
     const numericValues = values.slice(0, count).map((v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0))
     const maxVal = Math.max(...numericValues.map((v) => Math.abs(v)), 1)
     return (
-      <figure className="rounded-lg border border-border bg-background/90 p-3">
+      <figure className="min-w-0">
         {props.title ? <figcaption className="mb-2.5 text-xs font-semibold text-foreground">{props.title}</figcaption> : null}
         <div className="space-y-2">
           {Array.from({ length: count }).map((_, idx) => {
@@ -323,8 +375,8 @@ const BarChart = defineComponent({
             return (
               <div key={idx} className="space-y-1">
                 <div className="flex items-baseline justify-between gap-2 text-xs">
-                  <span className="truncate text-foreground/90">{labels[idx]}</span>
-                  <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                  <span className="min-w-0 text-foreground/90">{labels[idx]}</span>
+                  <span className="min-w-0 text-right tabular-nums text-muted-foreground">
                     {formatNumber(val, props.unit)}
                   </span>
                 </div>
@@ -353,102 +405,62 @@ function LineChartView({
   const values = Array.isArray(props.values) ? props.values : []
   const count = Math.min(labels.length, values.length)
   const nums = values.slice(0, count).map((v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0))
-  const width = 440
-  const height = 160
-  const padL = 44
-  const padR = 14
-  const padT = 14
-  const padB = 26
-  const plotW = width - padL - padR
-  const plotH = height - padT - padB
+  if (count === 0) return null
 
-  const minVal = nums.length ? Math.min(...nums) : 0
-  const maxVal = nums.length ? Math.max(...nums) : 1
-  const range = maxVal - minVal || 1
-
-  const points = nums.map((v, i) => {
-    const x = padL + (count > 1 ? (i / (count - 1)) * plotW : plotW / 2)
-    const y = padT + plotH - ((v - minVal) / range) * plotH
-    return { x, y, v, label: labels[i] ?? '' }
-  })
-
-  const polyline = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
-  const areaPath = points.length > 0
-    ? `M ${points[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} ` +
-      points.map((p) => `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ') +
-      ` L ${points[points.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
-    : ''
-
-  // Choose at most 6 evenly spaced X-axis labels to avoid overlap
-  const labelStep = count > 6 ? Math.ceil(count / 6) : 1
+  const minVal = Math.min(...nums)
+  const maxVal = Math.max(...nums)
+  const range = maxVal - minVal
+  const points = nums.map((value, index) => ({
+    x: count > 1 ? 2 + (index / (count - 1)) * 96 : 50,
+    y: range > 0 ? 98 - ((value - minVal) / range) * 96 : 50,
+  }))
+  const polyline = points.map(({ x, y }) => `${x},${y}`).join(' ')
+  const areaPath = `M ${points[0].x},98 L ${polyline} L ${points[count - 1].x},98 Z`
+  const ticks = range > 0 ? [maxVal, minVal + range / 2, minVal] : [minVal]
 
   return (
-    <figure className="rounded-lg border border-border bg-background/90 p-3">
-      {props.title ? <figcaption className="mb-2 text-xs font-semibold text-foreground">{props.title}</figcaption> : null}
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        role="img"
-        aria-label={props.title || 'Line chart'}
-        className="h-auto w-full max-w-full overflow-visible"
-      >
-        <defs>
-          <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="hsl(var(--primary))" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="hsl(var(--primary))" stopOpacity="0.02" />
-          </linearGradient>
-        </defs>
-        {[0, 0.5, 1].map((t, i) => {
-          const y = padT + t * plotH
-          const val = maxVal - t * range
-          return (
-            <g key={i}>
-              <line
-                x1={padL}
-                y1={y}
-                x2={width - padR}
-                y2={y}
-                stroke="hsl(var(--border))"
-                strokeDasharray={i === 2 ? undefined : '3 3'}
-                strokeWidth="1"
-              />
-              <text
-                x={padL - 6}
-                y={y + 3}
-                textAnchor="end"
-                className="fill-muted-foreground text-[10px] font-mono"
-              >
-                {formatNumber(val, props.unit)}
-              </text>
-            </g>
-          )
-        })}
-        {areaPath ? <path d={areaPath} fill={`url(#${gradientId})`} /> : null}
-        {points.length > 1 ? (
-          <polyline
-            fill="none"
-            stroke="hsl(var(--primary))"
-            strokeWidth="2"
-            strokeLinejoin="round"
-            strokeLinecap="round"
-            points={polyline}
-          />
-        ) : null}
-        {points.map((p, i) => (
-          <g key={i}>
-            <circle cx={p.x} cy={p.y} r="3" fill="hsl(var(--primary))" />
-            {i % labelStep === 0 || i === count - 1 ? (
-              <text
-                x={p.x}
-                y={height - 6}
-                textAnchor={i === 0 ? 'start' : i === count - 1 ? 'end' : 'middle'}
-                className="fill-muted-foreground text-[10px]"
-              >
-                {p.label.length > 10 ? `${p.label.slice(0, 9)}…` : p.label}
-              </text>
-            ) : null}
-          </g>
-        ))}
-      </svg>
+    <figure className="min-w-0 space-y-2">
+      {props.title ? <figcaption className="text-xs font-semibold text-foreground">{props.title}</figcaption> : null}
+      <div aria-hidden="true" className="grid grid-cols-[fit-content(35%)_minmax(0,1fr)] items-stretch gap-x-2 text-xs text-muted-foreground">
+        <div className={cn('flex flex-col text-right tabular-nums', ticks.length === 1 ? 'justify-center' : 'justify-between')}>
+          {ticks.map((value) => <span key={value}>{formatNumber(value, props.unit)}</span>)}
+        </div>
+        <div className="relative min-h-24 border-y border-border">
+          <div className="absolute inset-x-0 top-1/2 border-t border-dashed border-border" />
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible">
+            <defs>
+              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="hsl(var(--primary))" stopOpacity="0.22" />
+                <stop offset="100%" stopColor="hsl(var(--primary))" stopOpacity="0.02" />
+              </linearGradient>
+            </defs>
+            {count > 1 ? <>
+              <path d={areaPath} fill={`url(#${gradientId})`} />
+              <polyline points={polyline} fill="none" stroke="hsl(var(--primary))" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+            </> : (
+              <circle cx="50" cy="50" r="1" fill="hsl(var(--primary))" stroke="hsl(var(--primary))" strokeWidth="3" vectorEffect="non-scaling-stroke" />
+            )}
+          </svg>
+        </div>
+        <div className="col-start-2 mt-1 flex justify-between gap-2">
+          <span className={cn('min-w-0', count === 1 && 'w-full text-center')}>{labels[0]}</span>
+          {count > 1 ? <span className="min-w-0 text-right">{labels[count - 1]}</span> : null}
+        </div>
+      </div>
+      <details className="group text-xs text-muted-foreground">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 sm:[@media(pointer:fine)]:min-h-8 [&::-webkit-details-marker]:hidden">
+          <ChevronRight className="size-icon-xs shrink-0 group-open:rotate-90" aria-hidden="true" />
+          Chart data
+        </summary>
+        <dl className="divide-y divide-border/60">
+          {nums.map((value, index) => (
+            <div key={index} className="grid grid-cols-2 gap-2 py-1.5">
+              <dt>{labels[index]}</dt>
+              <dd className="text-right tabular-nums">{formatNumber(value, props.unit)}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
     </figure>
   )
 }
@@ -470,9 +482,9 @@ const Checklist = defineComponent({
   description: 'A local interactive checklist; selections are local to the UI',
   props: z.object({ title: z.string(), items: z.array(z.string()) }),
   component: ({ props }) => (
-    <fieldset className="space-y-2 rounded-lg border border-border bg-background/80 p-3">
-      <legend className="px-1 text-xs font-semibold text-foreground">{props.title}</legend>
-      <p className="text-2xs text-muted-foreground">Selections are temporary.</p>
+    <fieldset className="min-w-0 space-y-2">
+      <legend className="mb-1 text-xs font-semibold text-foreground">{props.title}</legend>
+      <p className="text-xs text-muted-foreground">Selections are temporary.</p>
       {(props.items ?? []).map((item, i) => (
         <label key={i} className="flex cursor-pointer items-start gap-2 text-sm">
           <input type="checkbox" className="mt-1 rounded border-border accent-primary" />
@@ -488,9 +500,12 @@ const Details = defineComponent({
   description: 'An expandable section of text',
   props: z.object({ title: z.string(), text: z.string() }),
   component: ({ props }) => (
-    <details className="rounded-lg border border-border bg-background/80 p-3 text-sm">
-      <summary className="cursor-pointer font-medium text-foreground">{props.title}</summary>
-      <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">{props.text}</p>
+    <details className="group text-sm">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 font-medium text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring sm:[@media(pointer:fine)]:min-h-8 [&::-webkit-details-marker]:hidden">
+        <ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
+        {props.title}
+      </summary>
+      <p className="ml-1.5 mt-1.5 whitespace-pre-wrap border-l-2 border-border pl-3 text-xs leading-relaxed text-muted-foreground">{props.text}</p>
     </details>
   ),
 })
@@ -513,12 +528,16 @@ function ActionButtonView({
   const triggerAction = useTriggerAction()
   const { onSendReply, onDraftReply, disabled } = useOpenUIAction()
   const [sent, setSent] = useState(false)
+  const primary = useContext(PrimaryActionPathContext) !== undefined
+  const descriptionId = useId()
 
   const label = props.label.trim()
   const message = props.prompt?.trim() || label
   const needsReview = message !== label
   const canAct = Boolean(needsReview ? onDraftReply : onSendReply) && !disabled && !isStreaming && !sent && message.length > 0
-  const variant = ACTION_BUTTON_VARIANTS.find((variant) => variant === props.variant) ?? 'outline'
+  const requestedVariant = ACTION_BUTTON_VARIANTS.find((variant) => variant === props.variant) ?? 'outline'
+  const variant = requestedVariant === 'default' && !primary ? 'secondary' : requestedVariant
+  const ActionIcon = needsReview ? Pencil : ArrowRight
 
   const tooltipContent = needsReview
     ? onDraftReply ? 'Review reply in the composer before sending' : 'Composer unavailable'
@@ -530,6 +549,8 @@ function ActionButtonView({
       size="sm"
       variant={variant}
       className={ACTION_BUTTON_CLASS}
+      aria-label={sent ? `${props.label} (Sent)` : props.label}
+      aria-describedby={descriptionId}
       disabled={!canAct}
       onClick={() => {
         if (!canAct) return
@@ -541,8 +562,13 @@ function ActionButtonView({
         void triggerAction(message)
       }}
     >
-      {sent ? <Check aria-hidden="true" /> : <ArrowRight aria-hidden="true" />}
-      <span className="min-w-0 [overflow-wrap:anywhere]">{sent ? `${props.label} (Sent)` : props.label}</span>
+      {sent ? <Check aria-hidden="true" /> : <ActionIcon aria-hidden="true" />}
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        <span className="block">{props.label}</span>
+        <span id={descriptionId} className="block text-xs font-normal">
+          {sent ? 'Sent to chat' : needsReview ? 'Edit before sending' : 'Send to chat'}
+        </span>
+      </span>
     </Button>
   )
 
@@ -699,7 +725,7 @@ function SelectView({
         disabled={isStreaming}
         value={value}
         onChange={(e) => setFieldValue(formName, 'Select', props.name, e.target.value, false)}
-        className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+        className="min-h-11 w-full rounded-lg border border-muted-foreground/75 bg-background/90 px-3 py-2 text-base shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 sm:[@media(pointer:fine)]:min-h-10 sm:[@media(pointer:fine)]:text-sm"
       >
         {options.map((opt, idx) => (
           <option key={idx} value={opt}>
@@ -809,6 +835,7 @@ function FormView({
   const triggerAction = useTriggerAction()
   const { onSendReply, disabled } = useOpenUIAction()
   const [submitted, setSubmitted] = useState(false)
+  const primary = useContext(PrimaryActionPathContext) !== undefined
   // The renderer can retain a form name's values across tabs. Collect only this form's fields.
   const fieldLabels = new Map<string, string>()
 
@@ -818,7 +845,7 @@ function FormView({
     <FormNameContext.Provider value={props.name}>
       <FormFieldLabelsContext.Provider value={fieldLabels}>
         <form
-          className="space-y-3 rounded-lg border border-border bg-background/90 p-3.5"
+          className="min-w-0 space-y-3"
           onSubmit={(event) => {
             event.preventDefault()
             if (!canSubmit) return
@@ -835,15 +862,15 @@ function FormView({
         >
           {props.title ? <div className="text-sm font-semibold text-foreground">{props.title}</div> : null}
           <div className="space-y-2.5">{renderNode(props.fields)}</div>
-          <div className="flex items-center justify-between gap-2 pt-1">
-            <span className="text-2xs text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-xs text-muted-foreground">
               {!onSendReply
                 ? 'Read-only preview'
                 : submitted
                   ? 'Sent as a chat reply'
                   : 'Submitting sends your answers as a chat message.'}
             </span>
-            <Button type="submit" size="sm" disabled={!canSubmit} className={ACTION_BUTTON_CLASS}>
+            <Button type="submit" size="sm" variant={primary ? 'default' : 'secondary'} disabled={!canSubmit} className={ACTION_BUTTON_CLASS}>
               {submitted ? <Check aria-hidden="true" /> : <ArrowRight aria-hidden="true" />}
               <span className="min-w-0 [overflow-wrap:anywhere]">{submitted ? 'Submitted' : (props.submitLabel || 'Send reply')}</span>
             </Button>
@@ -873,16 +900,9 @@ const Row = defineComponent({
     children: z.array(leafNodeSchema),
   }),
   component: ({ props, renderNode }) => (
-    <div className="flex flex-wrap items-center gap-2">{renderNode(props.children)}</div>
+    <div className="flex flex-wrap items-center gap-2"><OpenUIChildren renderNode={renderNode}>{props.children}</OpenUIChildren></div>
   ),
 })
-
-const GRID_COLS_CLASS: Record<number, string> = {
-  1: 'grid-cols-1',
-  2: 'grid-cols-1 sm:grid-cols-2',
-  3: 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3',
-  4: 'grid-cols-1 sm:grid-cols-2 md:grid-cols-4',
-}
 
 const Grid = defineComponent({
   name: 'Grid',
@@ -893,7 +913,11 @@ const Grid = defineComponent({
   }),
   component: ({ props, renderNode }) => {
     const cols = Math.max(1, Math.min(4, Math.round(props.columns || 2)))
-    return <div className={cn('grid gap-3', GRID_COLS_CLASS[cols] ?? GRID_COLS_CLASS[2])}>{renderNode(props.children)}</div>
+    return (
+      <div className="grid gap-4" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, max(9rem, (100% + 1rem) / ${cols} - 1rem)), 1fr))` }}>
+        <OpenUIChildren renderNode={renderNode}>{props.children}</OpenUIChildren>
+      </div>
+    )
   },
 })
 
@@ -905,9 +929,9 @@ const Section = defineComponent({
     children: z.array(z.union([leafNodeSchema, Row.ref, Grid.ref, Form.ref])),
   }),
   component: ({ props, renderNode }) => (
-    <div className="space-y-2.5 rounded-lg border border-border/70 bg-background/50 p-3">
-      {props.title ? <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{props.title}</h4> : null}
-      <div className="space-y-2.5">{renderNode(props.children)}</div>
+    <div className="min-w-0 space-y-2.5">
+      {props.title ? <h4 className="text-sm font-semibold text-foreground">{props.title}</h4> : null}
+      <div className="space-y-2.5"><OpenUIChildren renderNode={renderNode}>{props.children}</OpenUIChildren></div>
     </div>
   ),
 })
@@ -921,7 +945,7 @@ const Tab = defineComponent({
     label: z.string(),
     children: z.array(z.union([leafNodeSchema, Row.ref, Grid.ref, Section.ref, Form.ref])),
   }),
-  component: ({ props, renderNode }) => <div className="space-y-3">{renderNode(props.children)}</div>,
+  component: ({ props, renderNode }) => <div className="space-y-3"><OpenUIChildren scope="tab" renderNode={renderNode}>{props.children}</OpenUIChildren></div>,
 })
 
 function TabsView({
@@ -932,42 +956,30 @@ function TabsView({
   renderNode: (value: unknown) => ReactNode
 }) {
   const tabs = Array.isArray(props.tabs) ? props.tabs : []
-  const [activeIndex, setActiveIndex] = useState(0)
-  const safeIndex = activeIndex < tabs.length ? activeIndex : 0
-  const activeTab = tabs[safeIndex]
-
+  const [activeIndex, setActiveIndex] = useState('0')
+  const active = Number(activeIndex) < tabs.length ? activeIndex : '0'
   if (tabs.length === 0) return null
 
   return (
-    <div className="space-y-3">
-      <div role="tablist" className="flex flex-wrap gap-1 border-b border-border pb-1.5">
-        {tabs.map((tab, idx) => {
-          const label =
-            tab && typeof tab === 'object' && 'props' in tab && tab.props && typeof (tab.props as { label?: unknown }).label === 'string'
-              ? (tab.props as { label: string }).label
-              : `Tab ${idx + 1}`
-          const isSelected = idx === safeIndex
+    <UITabs value={active} onValueChange={setActiveIndex}>
+      <TabsList aria-label="Views" className="h-auto max-w-full flex-wrap justify-start gap-1">
+        {tabs.map((tab, index) => {
+          const label = (tab as { props?: { label?: unknown } } | undefined)?.props?.label
           return (
-            <button
-              key={idx}
-              type="button"
-              role="tab"
-              aria-selected={isSelected}
-              onClick={() => setActiveIndex(idx)}
-              className={cn(
-                'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                isSelected
-                  ? 'bg-primary text-primary-foreground shadow-2xs'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-              )}
+            <TabsTrigger
+              key={index}
+              value={String(index)}
+              className="min-h-11 min-w-11 max-w-full whitespace-normal text-left sm:[@media(pointer:fine)]:min-h-8"
             >
-              {label}
-            </button>
+              {typeof label === 'string' ? label : `Tab ${index + 1}`}
+            </TabsTrigger>
           )
         })}
-      </div>
-      <div role="tabpanel">{activeTab ? renderNode(activeTab) : null}</div>
-    </div>
+      </TabsList>
+      {tabs.map((tab, index) => (
+        <TabsContent key={index} value={String(index)}>{renderNode(tab)}</TabsContent>
+      ))}
+    </UITabs>
   )
 }
 
@@ -982,17 +994,27 @@ const Tabs = defineComponent({
 
 const Panel = defineComponent({
   name: 'Panel',
-  description: 'A titled root container for OpenUI content',
+  description: 'A titled root container. It renders inline with the message; variant "card" frames a self-contained dashboard',
   props: z.object({
     title: z.string(),
     children: z.array(z.union([leafNodeSchema, Row.ref, Grid.ref, Section.ref, Tabs.ref, Form.ref])),
+    variant: z.string().optional(),
   }),
-  component: ({ props, renderNode }) => (
-    <section className="not-prose my-2 space-y-3 rounded-xl border border-border bg-card p-3 text-card-foreground sm:p-4">
-      {props.title ? <h3 className="text-base font-semibold tracking-tight">{props.title}</h3> : null}
-      <div className="space-y-3">{renderNode(props.children)}</div>
-    </section>
-  ),
+  component: ({ props, renderNode }) => {
+    const card = props.variant === 'card'
+    return (
+      <section
+        data-openui-variant={card ? 'card' : 'flow'}
+        className={cn(
+          'not-prose my-2 min-w-0 space-y-3 [overflow-wrap:anywhere]',
+          card && 'rounded-xl border border-border bg-card p-3 text-card-foreground sm:p-4',
+        )}
+      >
+        {props.title ? <h3 className="text-base font-semibold tracking-tight text-foreground">{props.title}</h3> : null}
+        <div className="space-y-4"><OpenUIChildren scope="panel" renderNode={renderNode}>{props.children}</OpenUIChildren></div>
+      </section>
+    )
+  },
 })
 
 export const openuiLibrary = createLibrary({

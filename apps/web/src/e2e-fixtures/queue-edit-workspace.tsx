@@ -5,6 +5,8 @@ import { AuthProvider } from '@/hooks/useAuth'
 import { DeveloperChatWorkspace } from '@/components/app-shell/developer-chat-workspace'
 import type { PromptInputHandle } from '@/components/chat/prompt-input'
 import type { QueuedMessage } from '@/components/chat/message-queue'
+import type { ChangedFile } from '@/components/chat/files-changed'
+import type { RuntimeMode } from '@/lib/agents-api'
 import type { ToolCallInfo } from '@/components/chat/tool-call-card'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ConfirmDialogProvider } from '@/components/ui/confirm-dialog'
@@ -19,6 +21,11 @@ function Harness() {
   const messageRailMode = new URLSearchParams(window.location.search).has('message-rail')
   const longConversation = new URLSearchParams(window.location.search).has('long')
   const approvalMode = new URLSearchParams(window.location.search).has('approval')
+  const fileReview = new URLSearchParams(window.location.search).has('file-review')
+  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>('supervised')
+  const changedFiles: ChangedFile[] = fileReview ? [
+    { path: 'src/queue-example.ts', name: 'queue-example.ts', state: 'undecided', insertions: 5, deletions: 2 },
+  ] : []
   useUICommands({ listeners: {}, token: approvalMode ? 'fixture-token' : null, sessionId: 'sample-chat' })
   const [approvalCall, setApprovalCall] = useState<ToolCallInfo>(() => ({
     callId: 'provider-tool-pwd',
@@ -59,6 +66,9 @@ function Harness() {
         { type: 'toolGroup', callIds: [approvalCall.callId] },
       ],
     },
+  ] : fileReview ? [
+    { id: 'file-request', role: 'user', content: 'Update the queue example.' },
+    { id: 'file-reply', role: 'assistant', content: 'I updated `src/queue-example.ts`.' },
   ] : pagedHistory ? [
     { id: 'sample-chat-120', role: 'user', content: 'Summarize the deployment' },
     { id: 'sample-chat-121', role: 'assistant', content: 'The deployment completed successfully.' },
@@ -82,25 +92,25 @@ function Harness() {
     { id: 'latest-error', role: 'assistant', content: '', segments: retryMode === 'footer' ? [] : [{ type: 'error', content: providerError }] },
     ...(retryCompleted ? [{ id: 'success', role: 'assistant', content: 'Continued successfully' }] : []),
   ] : [{ id: 'assistant-1', role: 'assistant', content: longConversation ? Array.from({ length: 50 }, (_, i) => `Conversation paragraph ${i}`).join('\n\n') : 'Queue editing conversation' }]
-  const inputValueRef = useRef(approvalMode ? '' : 'Keep my unsent draft')
+  const inputValueRef = useRef(approvalMode || fileReview ? '' : 'Keep my unsent draft')
   const promptRef = useRef<PromptInputHandle>(null)
   const [items, setItems] = useState<QueuedMessage[]>([{ id: 'queued-1', content: 'Edit this queued message', queuedAt: 1, held: true }])
   const props: ComponentProps<typeof DeveloperChatWorkspace> = {
     activeProject: null,
-    activeProjectId: null,
+    activeProjectId: fileReview ? 'fixture-project' : null,
     activeProjectDisplayName: null,
     activeProjectRoot: null,
     activeSessionId: approvalMode || pagedHistory ? 'sample-chat' : 'queue-edit-fixture',
     sessionMetadata: goalMode && showGoal ? JSON.stringify({ loop: { id: 'layout-goal', goal: goalMode !== 'long' ? 'Improve the milestone layout in chat' : 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur.', criteria: goalMode === 'long' ? Array.from({ length: 20 }, (_, i) => `Criterion ${i + 1}: Verify the migration preserves authorization boundaries and records deterministic evidence.`) : ['Chat stays in place'], ...(goalMode === 'long' ? {} : { milestones: ['Reproduce the layout issue', 'Arrange milestones', 'Check screen sizes', 'Verify chat interactions'], completedMilestones: 1 }), status: 'running', iteration: 1, revision: 1, checkedIteration: 0, summary: '', nextMessage: '', evidence: [], updatedAt: new Date().toISOString() } }) : null,
     availableFilesForMention: [{ path: 'src/queue-example.ts', name: 'queue-example.ts' }],
     availableSkills: [],
-    changedFiles: [],
-    changedFilesForComposer: [],
+    changedFiles,
+    changedFilesForComposer: changedFiles,
     chatCollapsed: false,
     chatPanelWidth: window.innerWidth,
     chatMode: 'build',
-    chatProvider: approvalMode ? 'codex' : 'jait',
-    chatProviderRuntimeMode: 'supervised',
+    chatProvider: approvalMode || fileReview ? 'codex' : 'jait',
+    chatProviderRuntimeMode: runtimeMode,
     chatResponseStyle: 'normal',
     showDebugPanel: false,
     onCloseDebugPanel: noop,
@@ -111,8 +121,8 @@ function Harness() {
     developerChatPanelStyle: { height: '100dvh', width: '100%' },
     developerChatSubmitLoading: false,
     developerChatUiState: { showTodoList: false },
-    developerComposerControlRow: approvalMode ? null : <span data-testid="normal-composer-controls">Normal composer</span>,
-    developerPlaceholder: approvalMode ? 'Ask anything…' : 'Normal composer draft',
+    developerComposerControlRow: approvalMode || fileReview ? null : <span data-testid="normal-composer-controls">Normal composer</span>,
+    developerPlaceholder: approvalMode || fileReview ? 'Ask anything…' : 'Normal composer draft',
     editComposerBag: {},
     error: retryMode && !retryCompleted ? providerError : null,
     hasMessages: true,
@@ -128,7 +138,7 @@ function Harness() {
     limitReached: false,
     managerThreads: [],
     messageContents: fixtureMessages.map(message => message.content),
-    messageQueue: approvalMode || retryMode || goalMode || messageRailMode || pagedHistory ? [] : items,
+    messageQueue: approvalMode || fileReview || retryMode || goalMode || messageRailMode || pagedHistory ? [] : items,
     messages: fixtureMessages,
     pendingPlan: null,
     previewOpen: false,
@@ -180,7 +190,7 @@ function Harness() {
     onApprovalResponse: noop,
     onAskQueuedMessageInParallel: noop,
     onProviderChange: noop,
-    onProviderRuntimeModeChange: noop,
+    onProviderRuntimeModeChange: setRuntimeMode,
     onQueue: noop,
     onSteer: noop,
     onRejectAllFiles: noop,

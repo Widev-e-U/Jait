@@ -202,12 +202,15 @@ async fn scan_budget_interrupts_and_rolls_back_without_poisoning_successor() {
     bounds.remaining.store(5000, Ordering::Relaxed);
     let sql_bounds = bounds.clone();
     let result = db
-        .run(move |db| -> Result<(), crate::db::worker::OperationError> {
+        .run_mut(move |db| -> Result<(), crate::db::worker::OperationError> {
             db.busy_timeout(Duration::from_millis(137))?;
-            let tx = db.unchecked_transaction()?;
-            let _scope = RetentionSqlScope::new(&tx, &sql_bounds)?;
-            tx.execute("UPDATE messages SET content='must roll back'", [])?;
-            let error = tx
+            let mut scope = RetentionSqlScope::new(db, &sql_bounds)?;
+            scope.begin()?;
+            scope
+                .db
+                .execute("UPDATE messages SET content='must roll back'", [])?;
+            let error = scope
+                .db
                 .query_row(LONG_SCAN, [], |r| r.get::<_, i64>(0))
                 .unwrap_err();
             assert_interrupted(error);
@@ -245,16 +248,16 @@ async fn scan_budget_interrupts_and_rolls_back_without_poisoning_successor() {
 async fn elapsed_deadline_interrupts_a_running_sqlite_scan() {
     let db = fixture();
     let reason = db
-        .run(move |db| {
+        .run_mut(move |db| {
             let mut bounds = test_bounds();
             bounds.remaining.store(u64::MAX, Ordering::Relaxed);
             // Set the deadline on the DB thread so admission delay cannot turn this
             // into a test of pre-start expiry instead of scan interruption.
             bounds.deadline = Instant::now() + Duration::from_millis(20);
             let began = Instant::now();
-            let _scope = RetentionSqlScope::new(db, &bounds)?;
+            let scope = RetentionSqlScope::new(db, &bounds)?;
             assert_interrupted(
-                db.query_row(LONG_SCAN, [], |r| r.get::<_, i64>(0))
+                scope.db.query_row(LONG_SCAN, [], |r| r.get::<_, i64>(0))
                     .unwrap_err(),
             );
             assert!(began.elapsed() < Duration::from_secs(2));
@@ -276,11 +279,13 @@ async fn cancellation_interrupts_started_scan_and_restores_connection() {
     let sql_bounds = bounds.clone();
     let job = tokio::spawn(async move {
         run_bounded(&worker, &sql_bounds.clone(), move |db| {
-            let tx = db.unchecked_transaction()?;
-            let _scope = RetentionSqlScope::new(&tx, &sql_bounds)?;
-            tx.execute("UPDATE messages SET content='must roll back'", [])?;
+            let mut scope = RetentionSqlScope::new(db, &sql_bounds)?;
+            scope.begin()?;
+            scope
+                .db
+                .execute("UPDATE messages SET content='must roll back'", [])?;
             let _ = entered.send(());
-            tx.query_row(LONG_SCAN, [], |r| r.get::<_, i64>(0))?;
+            scope.db.query_row(LONG_SCAN, [], |r| r.get::<_, i64>(0))?;
             Ok(())
         })
         .await
@@ -327,11 +332,13 @@ async fn caller_drop_interrupts_owned_work_and_releases_lease_after_cleanup() {
         let _cancel_on_drop = CancelOnDrop(bounds.abandoned.clone());
         let sql_bounds = bounds.clone();
         run_bounded(&worker, &bounds, move |db| {
-            let tx = db.unchecked_transaction()?;
-            let _scope = RetentionSqlScope::new(&tx, &sql_bounds)?;
-            tx.execute("UPDATE messages SET content='must roll back'", [])?;
+            let mut scope = RetentionSqlScope::new(db, &sql_bounds)?;
+            scope.begin()?;
+            scope
+                .db
+                .execute("UPDATE messages SET content='must roll back'", [])?;
             let _ = entered.send(());
-            tx.query_row(LONG_SCAN, [], |r| r.get::<_, i64>(0))?;
+            scope.db.query_row(LONG_SCAN, [], |r| r.get::<_, i64>(0))?;
             Ok(())
         })
         .await
@@ -457,15 +464,17 @@ async fn unwind_restores_busy_policy_and_hook_before_rollback() {
     let db = fixture();
     let bounds = test_bounds();
     let job = db
-        .run(move |db| -> Result<(), crate::db::worker::OperationError> {
+        .run_mut(move |db| -> Result<(), crate::db::worker::OperationError> {
             db.busy_timeout(Duration::from_millis(219))?;
-            let tx = db.unchecked_transaction()?;
-            let _scope = RetentionSqlScope::new(&tx, &bounds)?;
+            let mut scope = RetentionSqlScope::new(db, &bounds)?;
+            scope.begin()?;
             assert_eq!(
-                tx.query_row("PRAGMA busy_timeout", [], |r| r.get::<_, i64>(0))?,
+                scope.db.query_row("PRAGMA busy_timeout", [], |r| r.get::<_, i64>(0))?,
                 0
             );
-            tx.execute("UPDATE messages SET content='must roll back'", [])?;
+            scope
+                .db
+                .execute("UPDATE messages SET content='must roll back'", [])?;
             bounds.cancel.cancel();
             panic!("deliberate retention unwind");
         })
@@ -572,19 +581,19 @@ async fn mutation_trigger_scan_is_interrupted_without_reporting_a_committed_batc
 
 #[test]
 fn scan_instruction_budget_is_shared_across_job_scopes() {
-    let db = Connection::open_in_memory().unwrap();
+    let mut db = Connection::open_in_memory().unwrap();
     let bounds = test_bounds();
     bounds.remaining.store(50000, Ordering::Relaxed);
     let first_remaining = {
-        let _scope = RetentionSqlScope::new(&db, &bounds).unwrap();
-        db.query_row("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<100) SELECT sum(x) FROM n", [], |r| r.get::<_, i64>(0)).unwrap();
+        let scope = RetentionSqlScope::new(&mut db, &bounds).unwrap();
+        scope.db.query_row("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<100) SELECT sum(x) FROM n", [], |r| r.get::<_, i64>(0)).unwrap();
         bounds.remaining.load(Ordering::Relaxed)
     };
     assert!(first_remaining < 50000);
     {
-        let _scope = RetentionSqlScope::new(&db, &bounds).unwrap();
+        let scope = RetentionSqlScope::new(&mut db, &bounds).unwrap();
         assert_interrupted(
-            db.query_row(LONG_SCAN, [], |r| r.get::<_, i64>(0))
+            scope.db.query_row(LONG_SCAN, [], |r| r.get::<_, i64>(0))
                 .unwrap_err(),
         );
     }

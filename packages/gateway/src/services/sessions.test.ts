@@ -1,15 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDatabase, migrateDatabase } from "../db/index.js";
+import { messages, personaAgents } from "../db/schema.js";
 import { SessionService } from "./sessions.js";
 import { UserService } from "./users.js";
 
 describe("SessionService", () => {
+  let db: Awaited<ReturnType<typeof openDatabase>>["db"];
   let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
   let sessions: SessionService;
   let userId: string;
 
   beforeEach(async () => {
     const opened = await openDatabase(":memory:");
+    db = opened.db;
     sqlite = opened.sqlite;
     migrateDatabase(sqlite);
     sessions = new SessionService(opened.db);
@@ -18,6 +21,32 @@ describe("SessionService", () => {
 
   afterEach(() => {
     sqlite.close();
+  });
+
+  it("lists only owned direct agent chats with the latest visible message preview", () => {
+    const direct = sessions.create({ userId, projectId: "outside-sidebar-page" });
+    const personal = sessions.create({ userId });
+    const foreign = sessions.create({ userId: "someone-else" });
+    const profiles = [
+      { id: "direct", userId, sessionId: direct.id },
+      { id: "foreign-profile", userId: "someone-else", sessionId: personal.id },
+      { id: "foreign-chat", userId, sessionId: foreign.id },
+    ];
+    db.insert(personaAgents).values(profiles.map(profile => ({
+      id: profile.id, userId: profile.userId, updatedAt: direct.createdAt,
+      data: JSON.stringify({ chatSessionId: profile.sessionId }),
+    }))).run();
+    db.insert(messages).values([
+      { id: "01-question", role: "user", content: "Question" },
+      { id: "02-reply", role: "assistant", content: "Reply ".repeat(60) },
+      { id: "03-tool", role: "tool", content: "Tool output" },
+      { id: "04-empty", role: "assistant", content: " " },
+    ].map(message => ({ ...message, sessionId: direct.id, createdAt: direct.createdAt }))).run();
+
+    expect(sessions.listAgentChats(userId)).toEqual([{
+      id: direct.id, createdAt: direct.createdAt, lastActiveAt: direct.lastActiveAt,
+      viewedAt: direct.viewedAt, metadata: direct.metadata, preview: "Reply ".repeat(40),
+    }]);
   });
 
   it("starts new chats read and acknowledges only observed activity", () => {

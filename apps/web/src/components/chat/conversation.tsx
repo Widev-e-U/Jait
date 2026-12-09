@@ -545,6 +545,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
       ),
     [messageEstimateInputs],
   )
+  const startsWithUserMessage = variant === 'assistant' && !hasMore && messageRoles[0] === 'user'
   // Mirrored so the scroll callbacks that consult roles stay identity-stable.
   const messageRolesRef = useRef(messageRoles)
   messageRolesRef.current = messageRoles
@@ -1675,7 +1676,7 @@ export function Conversation({ variant = 'assistant', sessionId, authToken, chil
               )}
               <div
                 ref={sizerRef}
-                className="mt-auto shrink-0"
+                className={cn('shrink-0', !startsWithUserMessage && 'mt-auto')}
                 style={{
                   height: committedSize + newTurnTailPadding,
                   width: '100%',

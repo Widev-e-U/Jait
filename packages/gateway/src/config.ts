@@ -32,6 +32,8 @@ export interface AppConfig {
   corsOrigin: string;
   nodeEnv: string;
   jwtSecret: string;
+  authOrigin?: string;
+  authOidc?: { issuer: string; clientId: string; clientSecret: string; label?: string; endpointHosts: string[] };
   // LLM provider selection
   llmProvider: LlmProvider;
   // Ollama
@@ -179,6 +181,15 @@ export function loadConfig(): AppConfig {
     ? ["1", "true", "yes", "on"].includes(nodeOnlyRaw)
     : Boolean(primaryGateway);
 
+  const issuer = process.env["JAIT_OIDC_ISSUER"]?.trim();
+  const clientId = process.env["JAIT_OIDC_CLIENT_ID"]?.trim();
+  const clientSecret = process.env["JAIT_OIDC_CLIENT_SECRET"]?.trim();
+  const authOidc = issuer && clientId && clientSecret ? {
+    issuer, clientId, clientSecret,
+    label: process.env["JAIT_OIDC_LABEL"]?.trim() || undefined,
+    endpointHosts: (process.env["JAIT_OIDC_ENDPOINT_HOSTS"] ?? "").split(",").map(host => host.trim()).filter(Boolean),
+  } : undefined;
+
   return {
     port: parseInt(process.env["PORT"] ?? "8000", 10),
     wsPort: parseInt(process.env["WS_PORT"] ?? "18789", 10),
@@ -187,6 +198,8 @@ export function loadConfig(): AppConfig {
     corsOrigin: process.env["CORS_ORIGIN"] ?? "http://localhost:3000",
     nodeEnv: process.env["NODE_ENV"] ?? "development",
     jwtSecret,
+    authOrigin: process.env["JAIT_AUTH_ORIGIN"]?.trim(),
+    authOidc,
     llmProvider: explicitProvider ?? (hasOpenAiKey ? "openai" : "ollama"),
     ollamaUrl: process.env["OLLAMA_URL"] ?? "http://localhost:11434",
     ollamaModel:

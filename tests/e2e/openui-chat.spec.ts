@@ -23,10 +23,16 @@ test('renders streamed OpenUI, then supports local and interactive reply actions
 
   const composer = page.getByRole('textbox', { name: 'Message' })
   const replies = page.getByLabel('Sent replies')
-  await page.getByRole('button', { name: 'Inspect diff' }).click()
+  const direct = page.getByRole('button', { name: 'Inspect diff' })
+  const draft = page.getByRole('button', { name: 'Run healthcheck' })
+  await expect(direct).toHaveAccessibleDescription('Send to chat')
+  await expect(draft).toHaveAccessibleDescription('Edit before sending')
+  await expect(draft).toHaveClass(/bg-secondary/)
+  await expect(page.getByRole('button', { name: 'Send reply' })).toHaveClass(/bg-primary/)
+  await direct.click()
   await expect(replies).toContainText('Inspect diff')
   await composer.fill('My draft')
-  await page.getByRole('button', { name: 'Run healthcheck' }).click()
+  await draft.click()
   await expect(composer).toBeFocused()
   await expect(composer).toHaveText('My draft\n\nRun bun run healthcheck')
   await expect(replies).not.toContainText('Run bun run healthcheck')
@@ -37,7 +43,10 @@ test('renders streamed OpenUI, then supports local and interactive reply actions
 
   // A second tab with the same form name submits only its own displayed fields.
   await page.getByLabel('Build note').fill('Review notes later')
-  await page.getByRole('tab', { name: 'Configure' }).click()
+  await page.getByRole('tab', { name: 'Overview' }).focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(page.getByRole('tab', { name: 'Configure', selected: true })).toBeFocused()
+  await expect(page.getByRole('tabpanel', { name: 'Configure' })).toBeVisible()
   await expect(page.getByText('Quick Release Form', { exact: true })).toBeVisible()
   await page.getByLabel('Target branch').fill('release/openui')
   await page.getByLabel('Version bump').selectOption('minor')
@@ -73,7 +82,7 @@ for (const layout of ['segmented', 'plain']) {
     await expect(response.getByRole('cell', { name: 'Lageplan', exact: true })).toBeVisible()
 
     const iconBox = (await action.locator('svg').boundingBox())!
-    const labelBox = (await action.locator('span').boundingBox())!
+    const labelBox = (await action.locator(':scope > span').boundingBox())!
     expect(labelBox.height).toBeGreaterThan(20)
     expect(Math.abs(iconBox.y + iconBox.height / 2 - (labelBox.y + labelBox.height / 2))).toBeLessThan(1)
     await expect(response.getByText('OpenUI source')).toHaveCount(0)
@@ -92,5 +101,50 @@ for (const layout of ['segmented', 'plain']) {
     await expect(page.getByText('Zeig mir bitte auch den E-Mail-Entwurf.', { exact: true })).toBeVisible()
     await menu.click()
     await expect(page.getByRole('menuitem', { name: 'Copy message' })).toBeVisible()
+  })
+}
+
+
+test('fits long labels in a narrow desktop pane and with enlarged text', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/openui-chat.html?layout=inline')
+  await page.addStyleTag({ content: 'main { max-width: 240px !important; }' })
+  const action = page.getByRole('button', { name: /Partnerliste aktualisieren/ })
+  const contents = action.locator(':scope > span')
+
+  await expect(action).toBeVisible()
+  for (const fontSize of ['100%', '200%']) {
+    await page.evaluate((size) => { document.documentElement.style.fontSize = size }, fontSize)
+    const buttonBox = (await action.boundingBox())!
+    const textBox = (await contents.boundingBox())!
+    expect(textBox.y).toBeGreaterThan(buttonBox.y)
+    expect(textBox.y + textBox.height).toBeLessThan(buttonBox.y + buttonBox.height)
+    expect(textBox.x + textBox.width).toBeLessThan(buttonBox.x + buttonBox.width)
+  }
+})
+
+for (const width of [320, 390]) {
+  test.describe(`OpenUI at ${width}px on touch`, () => {
+    test.use({ viewport: { width, height: 900 }, hasTouch: true, isMobile: true })
+
+    test('keeps controls usable and chart data readable', async ({ page }) => {
+      await page.goto('/openui-chat.html')
+      await page.getByRole('button', { name: 'Finish stream' }).tap()
+      const panel = page.locator('[data-openui-variant="flow"]')
+      const configure = page.getByRole('tab', { name: 'Configure' })
+      const action = page.getByRole('button', { name: 'Run healthcheck' })
+      const notes = page.getByText('Notes', { exact: true })
+      for (const control of [configure, action, notes]) {
+        expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      }
+      await expect(action).toHaveCSS('font-size', '14px')
+      await expect(page.getByText('Selections are temporary.')).toHaveCSS('font-size', '12px')
+      await page.getByText('Chart data', { exact: true }).tap()
+      await expect(page.getByText('10:05 UTC after the first rollout', { exact: true })).toBeVisible()
+      await configure.tap()
+      await expect(page.getByLabel('Version bump')).toHaveCSS('font-size', '16px')
+      await expect(page.getByLabel('Version bump')).toHaveValue('patch')
+      expect(await panel.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(await panel.evaluate((element) => element.clientWidth))
+    })
   })
 }

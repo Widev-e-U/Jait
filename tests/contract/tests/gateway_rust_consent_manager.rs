@@ -65,7 +65,7 @@ fn query(db: &Arc<Mutex<rusqlite::Connection>>, sql: &str) -> Value {
     let db = db.lock().unwrap();
     let result = (|| -> rusqlite::Result<Value> {
         let mut stmt = db.prepare(sql)?;
-        let names: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+        let names: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
         let rows = stmt
             .query_map([], |row| {
                 let mut output = Map::new();

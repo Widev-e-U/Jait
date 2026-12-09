@@ -228,6 +228,23 @@ describe("persistent team coordination", () => {
     expect(dispatcher.mock.calls[1]?.[2]).toContain("Inspect the existing thread before reassigning");
   });
 
+  it("does not create a team room when a direct agent chat reads its context", () => {
+    const roomCount = () => service.list(owner).length;
+    const before = roomCount();
+    // A solo agent's direct chat is not a team chat: no room and no team instructions.
+    const solo = service.context(owner, "", profile("Research"))!;
+    expect(solo).toContain("You are Research.");
+    expect(solo).not.toContain("team.chat");
+    expect(service.findRoom(owner, "Research")).toBeUndefined();
+    // A hierarchy without a room still learns its members; team.chat creates the room on first send.
+    profiles.savePersonaAgent(owner, profile("Analyst", "Research"));
+    const lead = service.context(owner, "", profile("Research"))!;
+    expect(lead).toContain("Team room: not created yet");
+    expect(lead).toContain('"id":"Analyst"');
+    expect(roomCount()).toBe(before);
+    expect(service.context(owner, "", profile("Developer", "Scrum"))).toContain("Team room: " + room.id);
+  });
+
   it("requires root coordinators and intermediate managers to verify completion", () => {
     profiles.savePersonaAgent(owner, profile("Junior", "Developer"));
     const rootContext = service.context(owner, "", profile("Scrum"))!;

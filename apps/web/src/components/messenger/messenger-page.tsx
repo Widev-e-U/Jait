@@ -1,7 +1,7 @@
 import { toast } from 'sonner'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { automaticReadAllowed } from '@/lib/messenger/notification-actions'
-import { forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { ChevronDown, Loader2, LockKeyhole, MessageCircle, MoreHorizontal, Reply, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -330,10 +330,6 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
   const imageGroups = threads ? imageMessageGroups(timeline) : imageMessageGroups(snapshot.messages, matchesSearch)
   // Message hits are independent of the conversation-name filter: only the service filter narrows them.
   const searchResults = store.searchLoadedMessages(search).filter(item => excluded.includes(item.roomId) === hiddenOpen && (service === 'All' || snapshot.rooms.some(room => room.id === item.roomId && room.service === service)))
-  const isUnread = (room: MessengerRoom) => room.kind !== 'team' && (room.unread > 0 || !!room.markedUnread)
-  const matchesChatFilter = (room: MessengerRoom) => chatFilter === 'all' || chatFilter === 'hidden' || (chatFilter === 'unread' ? isUnread(room) : chatFilter === 'direct' ? !!room.peer : (room.kind ?? 'chat') === 'chat' && !room.peer)
-  const visibleRooms = snapshot.rooms.filter(room => excluded.includes(room.id) === hiddenOpen && (service === 'All' || room.service === service) && (room.name + ' ' + room.network + ' ' + (room.team ?? '')).toLowerCase().includes(search.toLowerCase()))
-  const rooms = visibleRooms.filter(matchesChatFilter)
   // Teams (Matrix spaces or bridge workspaces) group their channels instead of listing them flat.
   const [collapsedTeams, setCollapsedTeams] = useState<Set<string>>(() => new Set())
   const toggleTeam = (name: string) => setCollapsedTeams(current => {
@@ -342,21 +338,30 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
     else next.add(name)
     return next
   })
-  const teams = new Map<string, { hub: MessengerRoom | null; channels: MessengerRoom[] }>()
-  for (const room of chatFilter === 'unread' ? visibleRooms : rooms) if (room.kind === 'team') teams.set(room.name, { hub: room, channels: [] })
-  for (const room of rooms) {
-    if (room.kind !== 'channel') continue
-    const name = room.team ?? room.network ?? 'Channels'
-    const entry = teams.get(name) ?? { hub: null, channels: [] }
-    entry.channels.push(room)
-    teams.set(name, entry)
-  }
-  if (chatFilter === 'unread') {
-    for (const [name, entry] of teams) {
-      if (entry.channels.length === 0) teams.delete(name)
+  const { rooms, teams, chatRooms } = useMemo(() => {
+    const isUnread = (room: MessengerRoom) => room.kind !== 'team' && (room.unread > 0 || !!room.markedUnread)
+    const matchesChatFilter = (room: MessengerRoom) => chatFilter === 'all' || chatFilter === 'hidden' || (chatFilter === 'unread' ? isUnread(room) : chatFilter === 'direct' ? !!room.peer : (room.kind ?? 'chat') === 'chat' && !room.peer)
+    const hiddenRooms = new Set(excluded)
+    const query = search.toLowerCase()
+    const visibleRooms = snapshot.rooms.filter(room => hiddenRooms.has(room.id) === hiddenOpen && (service === 'All' || room.service === service) && (room.name + ' ' + room.network + ' ' + (room.team ?? '')).toLowerCase().includes(query))
+    const rooms = visibleRooms.filter(matchesChatFilter)
+    const teams = new Map<string, { hub: MessengerRoom | null; channels: MessengerRoom[] }>()
+    for (const room of chatFilter === 'unread' ? visibleRooms : rooms) if (room.kind === 'team') teams.set(room.name, { hub: room, channels: [] })
+    for (const room of rooms) {
+      if (room.kind !== 'channel') continue
+      const name = room.team ?? room.network ?? 'Channels'
+      const entry = teams.get(name) ?? { hub: null, channels: [] }
+      entry.channels.push(room)
+      teams.set(name, entry)
     }
-  }
-  const chatRooms = rooms.filter(room => room.kind !== 'channel' && room.kind !== 'team')
+    if (chatFilter === 'unread') {
+      for (const [name, entry] of teams) {
+        if (entry.channels.length === 0) teams.delete(name)
+      }
+    }
+    const chatRooms = rooms.filter(room => room.kind !== 'channel' && room.kind !== 'team')
+    return { rooms, teams, chatRooms }
+  }, [snapshot.rooms, excluded, hiddenOpen, service, search, chatFilter])
   const roomRow = (item: MessengerRoom, channel = false) => (
     <div key={item.id} role="group" aria-label={'Conversation ' + item.name} data-room-kind={item.kind ?? 'chat'} className={'group/room flex min-w-0 items-center border-b border-border/50 ' + (item.id === roomId ? 'bg-secondary' : 'hover:bg-muted/60 [&:has([data-state=open])]:bg-muted/60')}>
       <button onClick={() => { selectRoom(item.id); if (item.membership === 'invite' && item.service.toLowerCase() === 'teams') void act(() => store.join(item.id)) }} aria-pressed={item.id === roomId} className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5 text-left">

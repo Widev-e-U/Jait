@@ -243,6 +243,8 @@ fn connect(input: &Value) -> Value {
 
 /// A bridge request receives the original cancellation host, owner, and validated
 /// command. It is never retried here. Executor consent remains mandatory.
+/// A bridge request receives the original cancellation host, owner, and validated
+/// command. It is never retried here. Executor consent remains mandatory.
 pub struct MessengerTools<C> {
     pub request: JaitPort<C>,
 }

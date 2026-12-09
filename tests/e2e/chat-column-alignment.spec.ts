@@ -25,6 +25,25 @@ async function openAlignmentFixture(page: Page) {
   return editor
 }
 
+for (const viewport of viewports.filter(({ name }) => name === 'wide' || name === 'mobile')) {
+  test(`a short chat starts with its opening prompt at the top on ${viewport.name}`, async ({ page }) => {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height })
+    await page.goto('/src/e2e-fixtures/index.html?firstPrompt')
+    await page.evaluate(() => import('/src/e2e-fixtures/chat-column-alignment.tsx'))
+    const scroll = page.locator('[data-conversation-scroll]')
+    await expect(scroll.locator(USER_BUBBLE_SELECTOR)).toBeVisible()
+    await expect(scroll.locator(MESSAGE_SELECTOR).first()).toBeVisible()
+    const offset = await scroll.locator('[data-index="0"]').evaluate(row => {
+      const viewport = row.closest('[data-conversation-scroll]')!
+      return row.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+    })
+    expect(offset).toBe(viewport.name === 'mobile' ? 48 : 24)
+    if (viewport.name === 'wide') {
+      await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-opening-prompt.png') })
+    }
+  })
+}
+
 for (const viewport of viewports) {
   test(`message edges align with the composer at ${viewport.name}`, async ({ page }) => {
     await page.setViewportSize({ width: viewport.width, height: viewport.height })
@@ -102,10 +121,10 @@ test('message rail previews user prompts and jumps across virtualized history', 
     lines.map(line => getComputedStyle(line).width),
   )
   const messageFontSize = await page.locator('[data-conversation-scroll]').getByText('A right aligned user message').evaluate(element => getComputedStyle(element).fontSize)
-  const restingWidth = '24px'
-  const outerWidth = '31px'
-  const innerWidth = '40px'
-  const activeWidth = '50px'
+  const restingWidth = '36px'
+  const outerWidth = '46px'
+  const innerWidth = '62px'
+  const activeWidth = '82px'
   const restingWidths = Array(8).fill(restingWidth)
   await expect.poll(tickWidths).toEqual(restingWidths)
 

@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { AgentChatList } from '@/components/chat/agent-chat-list'
 import { SessionSelector } from '@/components/chat/session-selector'
 import { ConfirmDialogProvider, useConfirmDialog } from '@/components/ui/confirm-dialog'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useProjects, type ProjectRecord, type ProjectSession } from '@/hooks/useProjects'
+import { useRecentChats } from '@/hooks/useRecentChats'
 import { useUICommands } from '@/hooks/useUICommands'
 import '@/index.css'
 
@@ -59,6 +61,14 @@ const project = (name: number | string, lastActiveAt: string): ProjectRecord => 
 // Project 1 is the most recently active, project 12 the least.
 const gatewayProjects = Array.from({ length: 12 }, (_, index) => project(index + 1, new Date(Date.UTC(2026, 5, 30 - index)).toISOString()))
 
+const recentAgent = { id: 'release-agent', name: 'Release assistant', avatar: '', chatSessionId: 'release-chat', providerId: 'codex' }
+if (fixtureOptions.has('recent')) {
+  const [outside] = sessions('Outside visible projects', 'project-12')
+  gatewayProjects[11].sessions = [{ ...outside, lastActiveAt: '2026-07-07T00:00:00.000Z' }]
+  const [agentChat] = sessions('Chat with Release assistant', null)
+  personalSessions.push({ ...agentChat, id: recentAgent.chatSessionId, lastActiveAt: '2026-07-06T00:00:00.000Z' })
+}
+
 export function touchGatewayProject(projectId: string, lastActiveAt: string) {
   const project = gatewayProjects.find((entry) => entry.id === projectId)!
   project.lastActiveAt = lastActiveAt
@@ -103,6 +113,14 @@ if (fixtureOptions.has('status')) {
     createdAt: new Date(Date.UTC(2026, 5, 27 - index)).toISOString(),
     lastActiveAt: new Date(Date.UTC(2026, 5, 28 - index)).toISOString(),
   })))
+}
+
+if (fixtureOptions.has('sidebarMetadata')) {
+  const [recent, older] = personalSessions
+  recent.lastActiveAt = new Date(Date.now() - 3 * 60_000).toISOString()
+  recent.metadata = JSON.stringify({ chat: { provider: 'codex' } })
+  older.metadata = JSON.stringify({ chat: { provider: 'claude-code' } })
+  gatewayProjects[0].sessions[0].metadata = JSON.stringify({ chat: { provider: 'jait' } })
 }
 
 if (fixtureOptions.has('runningFirst')) {
@@ -172,7 +190,9 @@ window.fetch = async (input, init) => {
       return new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } })
     }
   } else if (url.pathname.endsWith('/api/sessions')) {
-    data = { sessions: personalSessions }
+    const limit = Number(url.searchParams.get('limit'))
+    const chats = [...personalSessions, ...gatewayProjects.flatMap(project => project.sessions)]
+    data = { sessions: limit ? chats.sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt)).slice(0, limit) : personalSessions }
   } else if (url.pathname.endsWith('/viewed') && init?.method === 'POST') {
     const sessionId = decodeURIComponent(url.pathname.split('/').at(-2)!)
     const session = personalSessions.find((chat) => chat.id === sessionId)
@@ -194,11 +214,14 @@ function Harness() {
   const confirm = useConfirmDialog()
   const [olderRunFinished, setOlderRunFinished] = useState(false)
   const [waitingCount, setWaitingCount] = useState(0)
+  const [personalDraft, setPersonalDraft] = useState(false)
   const streamingSessionIds = fixtureOptions.has('runningFirst')
     ? new Set(['Personal chat-2', 'Project chat-2', ...(!olderRunFinished ? ['Personal chat-3', 'Project chat-3'] : [])])
     : fixtureOptions.has('status') ? new Set(['Project chat-2']) : undefined
   const liveToken = fixtureOptions.has('live') ? `fixture.${btoa(JSON.stringify({ sub: 'sidebar-fixture' }))}.fixture` : null
   const state = useProjects(liveToken ?? 'fixture')
+  const recent = fixtureOptions.has('recent')
+  const recentSessions = useRecentChats(recent ? 'fixture' : null, 0, state.activeSessionId, state.projects, state.personalSessions)
   useUICommands({
     token: liveToken,
     listeners: {},
@@ -210,7 +233,9 @@ function Harness() {
       <aside aria-label="Projects and chats" className="h-full w-72 shrink-0 overflow-hidden rounded-md border">
         <SessionSelector
           projects={state.projects}
-          personalSessions={state.personalSessions}
+          personalSessions={recent ? state.personalSessions.filter(session => session.id !== recentAgent.chatSessionId) : state.personalSessions}
+          recentChats={recentSessions.map(session => ({ session, agent: session.id === recentAgent.chatSessionId ? recentAgent : undefined }))}
+          onSelectRecentAgent={() => state.switchSession(null, recentAgent.chatSessionId)}
           activeProjectId={state.activeProjectId}
           activeSessionId={state.activeSessionId}
           loading={state.loading}
@@ -220,6 +245,18 @@ function Harness() {
           streamingSessionIds={streamingSessionIds}
           approvalSessionIds={new Set(['earlier-0', 'earlier-1'].slice(0, waitingCount))}
           onNewChatInProject={fixtureOptions.has('status') ? () => {} : undefined}
+          onNewPersonalSession={fixtureOptions.has('preview') ? () => setPersonalDraft(true) : undefined}
+          renderAgentChats={fixtureOptions.has('sections') ? (query) => (
+            <AgentChatList
+              agents={[{ id: 'release-agent', name: 'Release assistant', avatar: '', chatSessionId: 'release-chat', providerId: fixtureOptions.has('sidebarMetadata') ? 'codex' : undefined }]}
+              sessions={new Map()}
+              rooms={[]}
+              query={query}
+              activeRoomId={null}
+              onSelectAgent={() => {}}
+              onSelectRoom={() => {}}
+            />
+          ) : undefined}
           onSelectProjectSession={state.switchSession}
           onSelectPersonalSession={(sessionId) => state.switchSession(null, sessionId)}
           onArchiveSession={fixtureOptions.has('archive') ? (sessionId) => {
@@ -238,7 +275,8 @@ function Harness() {
           onShowFewer={state.showFewerProjects}
         />
       </aside>
-      {fixtureOptions.has('status') && <button
+      {personalDraft && <p role="status" className="sr-only">Personal chat draft</p>}
+      {fixtureOptions.has('status') && !fixtureOptions.has('preview') && <button
         className="h-8 shrink-0 self-start rounded-md border px-3 text-sm"
         onClick={() => setWaitingCount(count => (count + 1) % 3)}
       >Change waiting count</button>}
@@ -265,7 +303,7 @@ function Harness() {
           if (chat) void state.markSessionViewed(chat.id, chat.lastActiveAt)
         }}>View latest reply</button>
       </div>}
-      {!fixtureOptions.has('live') && <button
+      {!fixtureOptions.has('live') && !fixtureOptions.has('preview') && <button
         className="h-8 shrink-0 self-start rounded-md border px-3 text-sm"
         onClick={() => {
           // A project created after the user arranged the list is the newest one.

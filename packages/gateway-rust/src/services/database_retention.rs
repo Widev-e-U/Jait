@@ -255,22 +255,35 @@ impl Drop for CancelOnDrop {
 /// The canonical connection currently has no custom progress/busy handler. The
 /// host must preserve that ownership rule; rusqlite cannot retrieve an old hook.
 struct RetentionSqlScope<'a> {
-    db: &'a Connection,
+    db: &'a mut Connection,
     busy_ms: u64,
+    owns_transaction: bool,
 }
 impl<'a> RetentionSqlScope<'a> {
     fn new(
-        db: &'a Connection,
+        db: &'a mut Connection,
         bounds: &RetentionBounds,
     ) -> Result<Self, crate::db::worker::OperationError> {
         bounds.check()?;
         let busy_ms =
             u64::try_from(db.query_row("PRAGMA busy_timeout", [], |row| row.get::<_, i64>(0))?)?;
         db.busy_timeout(Duration::ZERO)?;
-        let scope = Self { db, busy_ms };
+        let scope = Self {
+            db,
+            busy_ms,
+            owns_transaction: false,
+        };
         let bounds = bounds.clone();
-        db.progress_handler(PROGRESS_INTERVAL, Some(move || bounds.progress()))?;
+        scope
+            .db
+            .progress_handler(PROGRESS_INTERVAL, Some(move || bounds.progress()))?;
         Ok(scope)
+    }
+
+    fn begin(&mut self) -> rusqlite::Result<()> {
+        self.db.execute_batch("BEGIN DEFERRED")?;
+        self.owns_transaction = true;
+        Ok(())
     }
 }
 impl Drop for RetentionSqlScope<'_> {
@@ -278,6 +291,9 @@ impl Drop for RetentionSqlScope<'_> {
         // Must run before transaction rollback, including errors and unwinding.
         let _ = self.db.progress_handler(0, None::<fn() -> bool>);
         let _ = self.db.busy_timeout(Duration::from_millis(self.busy_ms));
+        if self.owns_transaction && !self.db.is_autocommit() {
+            let _ = self.db.execute_batch("ROLLBACK");
+        }
     }
 }
 
@@ -286,13 +302,15 @@ impl Drop for RetentionSqlScope<'_> {
 async fn run_bounded<T: Send + 'static>(
     db: &DatabaseWorker,
     bounds: &RetentionBounds,
-    operation: impl FnOnce(&Connection) -> Result<T, crate::db::worker::OperationError> + Send + 'static,
+    operation: impl FnOnce(&mut Connection) -> Result<T, crate::db::worker::OperationError>
+    + Send
+    + 'static,
 ) -> Result<T, DatabaseError> {
     bounds.check().map_err(DatabaseError::Operation)?;
     let started = Arc::new(AtomicBool::new(false));
     let job_started = started.clone();
     let job_bounds = bounds.clone();
-    let job = db.run(move |db| {
+    let job = db.run_mut(move |db| {
         job_started.store(true, Ordering::Release);
         job_bounds.check()?;
         operation(db)
@@ -569,9 +587,9 @@ impl DatabaseRetentionService {
             let name = step.candidate.clone();
             let sql_bounds = bounds.clone();
             let result = run_bounded(&db, &bounds, move |db| {
-                let _scope = RetentionSqlScope::new(db, &sql_bounds)?;
+                let scope = RetentionSqlScope::new(db, &sql_bounds)?;
                 let sql = format!("SELECT COUNT(*),COALESCE(SUM(n),0) FROM (SELECT {} AS n FROM {} WHERE {} ORDER BY {} LIMIT 100001)", step.byte_expression, step.table, step.predicate, step.order);
-                let (rows, bytes) = db.query_row(&sql, params_from_iter(&step.parameters), |r| Ok((r.get::<_,i64>(0)? as u64, r.get::<_,i64>(1)? as u64)))?;
+                let (rows, bytes) = scope.db.query_row(&sql, params_from_iter(&step.parameters), |r| Ok((r.get::<_,i64>(0)? as u64, r.get::<_,i64>(1)? as u64)))?;
                 sql_bounds.check()?;
                 Ok(RetentionCandidate { rows, bytes, bounded: rows == 100001 })
             }).await;
@@ -684,19 +702,12 @@ impl DatabaseRetentionService {
                 let result = run_bounded(&db, &bounds, move |db| {
                     let _lease = auth.authorize(&s).map_err(std::io::Error::other)?;
                     sql_bounds.check()?;
-                    // BEGIN DEFERRED takes no lock. Declare the transaction first
-                    // so the SQL scope always drops before rollback on any exit.
-                    let tx = db.unchecked_transaction()?;
-                    let changed = {
-                        let _scope = RetentionSqlScope::new(&tx, &sql_bounds)?;
-                        let changed = execute_batch(&tx, &s, &sql_bounds)?;
-                        sql_bounds.check()?;
-                        // Keep COMMIT interruptible while retaining the outer
-                        // transaction for rollback after the hook is removed.
-                        tx.execute_batch("COMMIT")?;
-                        changed
-                    };
-                    tx.finish()?;
+                    let mut scope = RetentionSqlScope::new(db, &sql_bounds)?;
+                    scope.begin()?;
+                    let changed = execute_batch(scope.db, &s, &sql_bounds)?;
+                    sql_bounds.check()?;
+                    // Keep COMMIT interruptible. The scope removes the hook before rollback.
+                    scope.db.execute_batch("COMMIT")?;
                     Ok(changed)
                 })
                 .await;

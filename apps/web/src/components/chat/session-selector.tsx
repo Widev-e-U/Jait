@@ -1,6 +1,6 @@
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
-import { CircleQuestionMark, ShieldQuestion, Folder, FolderOpen, FolderInput, FolderX, Monitor, Plus, Smartphone, Globe, Archive, WifiOff, Loader2, GitBranch, Search, MoreVertical, ChevronRight, ChevronDown, ChevronsDownUp, ChevronsUpDown, FolderPlus, Settings2, CornerUpLeft, Code, GripVertical, ListFilter, CircleDot, Play, BellRing } from 'lucide-react'
+import { CircleQuestionMark, ShieldQuestion, Folder, FolderOpen, FolderInput, FolderX, Monitor, Smartphone, Globe, Archive, WifiOff, Loader2, GitBranch, Search, SquarePen, MoreVertical, ChevronRight, ChevronDown, ChevronsDownUp, ChevronsUpDown, FolderPlus, Settings2, CornerUpLeft, Code, GripVertical, ListFilter, CircleDot, Play, BellRing } from 'lucide-react'
 import { buildProjectTree, flattenProjectTree, readChatLoop, resolveProjectColor, validateProjectMove } from '@jait/shared'
 import { ProjectColorDot } from '@/components/project/project-color-picker'
 import { getSessionContextMenuHeight, SessionContextMenu } from '@/components/chat/session-context-menu'
@@ -30,26 +30,28 @@ import { primarySessionWaits, type SessionWaitMap } from '@/lib/session-waits'
 import { isReadOnlyChatSession } from '@/lib/project-sessions'
 import { parseSessionChatError } from '@/lib/session-chat-selection'
 import { getProjectRepository } from '@/lib/project-repositories'
+import { AgentAvatar } from '@/components/manager/agent-avatar'
 import { SessionRow, isSessionUnread } from '@/components/chat/session-row'
+import { SidebarSectionToggle, useSidebarSection } from '@/components/chat/sidebar-section'
 import { formatAgo } from '@/lib/relative-time'
 import { sessionSidebarBranches } from '@/lib/session-sidebar-branches'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useTouchSidebarDrag } from '@/hooks/useTouchSidebarDrag'
-import {
-  DEFAULT_SESSION_SIDEBAR_SPLIT,
-  clampSessionSidebarSplit,
-  readSessionSidebarSplit,
-  sessionSidebarSplitFromPointer,
-  writeSessionSidebarSplit,
-} from '@/lib/session-sidebar-split'
 
 export type SessionSelectorView = 'combined' | 'projects' | 'chats'
+
+export interface RecentChat {
+  session: ProjectSession
+  agent?: { id: string; name: string; avatar: string; providerId?: string; model?: string | null }
+}
 
 interface SessionSelectorProps {
   view?: SessionSelectorView
   projects: ProjectRecord[]
   personalSessions?: ProjectSession[]
   renderAgentChats?: (query: string) => ReactNode
+  recentChats?: readonly RecentChat[]
+  onSelectRecentAgent?: (agentId: string) => void
   activeProjectId: string | null
   openSessionIds?: ReadonlySet<string>
   activeSessionId?: string | null
@@ -186,7 +188,6 @@ function readSidebarOrder(): SidebarOrder {
 const PROJECT_SESSIONS_PAGE_SIZE = 10
 /** Chats shown before "Show older" — long enough to scroll, short enough to scan. */
 const PERSONAL_SESSIONS_LIMIT = 20
-const SIDEBAR_HEADER_HEIGHT = 'h-[35px]'
 const SIDEBAR_HEADER_ACTION = 'rounded p-1.5 text-muted-foreground hover:bg-muted disabled:opacity-50 disabled:hover:bg-transparent'
 
 const COLLAPSED_FOLDERS_STORAGE_KEY = 'jait.sidebar.collapsedFolders'
@@ -277,6 +278,8 @@ export function SessionSelector({
   projects,
   personalSessions = [],
   renderAgentChats,
+  recentChats,
+  onSelectRecentAgent,
   activeProjectId,
   activeSessionId,
   openSessionIds,
@@ -325,7 +328,7 @@ export function SessionSelector({
   const [expandedProjectId, setExpandedProjectId] = useState<string | null>(activeProjectId)
   const [projectChatFilter, setProjectChatFilter] = useState<{ projectId: string; status: ProjectChatStatus } | null>(null)
   const followedProjectId = useRef(activeProjectId)
-  const projectListRef = useRef<HTMLDivElement>(null)
+  const sidebarScrollRef = useRef<HTMLDivElement>(null)
   const projectChatsRef = useRef<HTMLDivElement>(null)
   const projectReveal = useRef<{ projectId: string; top: number; sessionId?: string | null } | null>(null)
   const projectChatsId = useId()
@@ -399,26 +402,6 @@ export function SessionSelector({
   })
   const [visibleSessionsByProject, setVisibleSessionsByProject] = useState<Record<string, number>>({})
   const [visiblePersonalSessions, setVisiblePersonalSessions] = useState(PERSONAL_SESSIONS_LIMIT)
-  // Projects / Chats split. Resizable and persisted locally,
-  // mirroring the developer sidebar's draggable width.
-  const paneContainerRef = useRef<HTMLDivElement | null>(null)
-  const [splitRatio, setSplitRatio] = useState(() => readSessionSidebarSplit())
-  const [isDraggingSplit, setIsDraggingSplit] = useState(false)
-  const applySplitFromPointer = useCallback((clientY: number, persist: boolean) => {
-    const container = paneContainerRef.current
-    if (!container) return
-    const rect = container.getBoundingClientRect()
-    const next = sessionSidebarSplitFromPointer(clientY, rect.top, rect.height)
-    setSplitRatio(next)
-    if (persist) writeSessionSidebarSplit(next)
-  }, [])
-  const nudgeSplit = useCallback((delta: number) => {
-    setSplitRatio((current) => {
-      const next = clampSessionSidebarSplit(current + delta)
-      writeSessionSidebarSplit(next)
-      return next
-    })
-  }, [])
   const [sessionContextMenu, setSessionContextMenu] = useState<{
     sessionId: string
     projectId: string | null
@@ -437,6 +420,9 @@ export function SessionSelector({
     sourceProjectId: string | null } | null
   >(null)
   const normalizedSearchQuery = searchQuery.trim().toLowerCase()
+  const recentSection = useSidebarSection(false)
+  const projectsSection = useSidebarSection(Boolean(normalizedSearchQuery))
+  const personalSection = useSidebarSection(Boolean(normalizedSearchQuery))
   const orderedProjects = useMemo(
     () => orderSidebarProjects(sortSessionsByActivity(projects), manualOrder.projects),
     [projects, manualOrder.projects],
@@ -457,30 +443,6 @@ export function SessionSelector({
     const timer = window.setTimeout(() => onSearch(searchQuery.trim()), 250)
     return () => window.clearTimeout(timer)
   }, [searchQuery, normalizedSearchQuery, onSearch])
-
-  // Drag lives on window so the pointer can leave the thin divider while dragging.
-  useEffect(() => {
-    if (!isDraggingSplit) return
-    const handleMove = (event: PointerEvent) => applySplitFromPointer(event.clientY, false)
-    const handleUp = (event: PointerEvent) => {
-      applySplitFromPointer(event.clientY, true)
-      setIsDraggingSplit(false)
-    }
-    window.addEventListener('pointermove', handleMove)
-    window.addEventListener('pointerup', handleUp)
-    window.addEventListener('pointercancel', handleUp)
-    const previousCursor = document.body.style.cursor
-    const previousSelect = document.body.style.userSelect
-    document.body.style.cursor = 'row-resize'
-    document.body.style.userSelect = 'none'
-    return () => {
-      window.removeEventListener('pointermove', handleMove)
-      window.removeEventListener('pointerup', handleUp)
-      window.removeEventListener('pointercancel', handleUp)
-      document.body.style.cursor = previousCursor
-      document.body.style.userSelect = previousSelect
-    }
-  }, [applySplitFromPointer, isDraggingSplit])
 
   const filteredProjects = useMemo(() => {
     const matchingIds = new Set(displayedProjects.filter((project) => project.sessions.some(matchesStatus)).map((project) => project.id))
@@ -874,11 +836,11 @@ export function SessionSelector({
     chatPriorityTime,
   )
   const getProjectRow = useCallback((projectId: string) => (
-    projectListRef.current?.querySelector(`[data-dnd-key="${CSS.escape(`project:${projectId}`)}"]`)
+    sidebarScrollRef.current?.querySelector(`[data-dnd-key="${CSS.escape(`project:${projectId}`)}"]`)
   ), [])
 
   const prepareProjectReveal = useCallback((projectId: string, sessionId?: string | null) => {
-    const list = projectListRef.current
+    const list = sidebarScrollRef.current
     const row = getProjectRow(projectId)?.getBoundingClientRect()
     const top = list && row ? row.top - list.getBoundingClientRect().top : 0
     const rowInView = list && row && top >= 0 && top + row.height <= list.clientHeight
@@ -902,11 +864,11 @@ export function SessionSelector({
     }
 
     const reveal = projectReveal.current
-    const list = projectListRef.current
+    const list = sidebarScrollRef.current
     const chats = projectChatsRef.current
     if (!reveal || reveal.projectId !== expandedProject?.id || !list || !chats) return
     const row = getProjectRow(reveal.projectId)?.getBoundingClientRect()
-    if (!row || list.clientHeight === 0) return
+    if (!row?.height || list.clientHeight === 0) return
     projectReveal.current = null
 
     const selected = reveal.sessionId && chats.querySelector(`[data-dnd-key="${CSS.escape(`session:${reveal.sessionId}`)}"]`)
@@ -916,7 +878,7 @@ export function SessionSelector({
     const requiredHeight = target.getBoundingClientRect().bottom - row.top
     const top = Math.min(reveal.top, list.clientHeight - requiredHeight)
     list.scrollTop += row.top - list.getBoundingClientRect().top - top
-  }, [activeProjectId, activeSessionId, expandedProject?.id, expandedProjectId, getProjectRow, loading, prepareProjectReveal])
+  }, [activeProjectId, activeSessionId, expandedProject?.id, expandedProjectId, getProjectRow, loading, prepareProjectReveal, projectsSection.contentProps.hidden])
 
   function showOlderProjectSessions() {
     if (!expandedProject || !hasOlderProjectSessions) return
@@ -939,37 +901,41 @@ export function SessionSelector({
           {touchDrag.active.source.label}
         </div>
       )}
-      <div className={`flex ${isMobile ? 'h-11' : SIDEBAR_HEADER_HEIGHT} shrink-0 items-center gap-1.5 border-b bg-muted/60 px-2`}>
-        {searchLoading && normalizedSearchQuery
-          ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
-          : <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
-        <input
-          type="search"
-          value={searchQuery}
-          onChange={(event) => {
-            setProjectChatFilter(null)
-            setSearchQuery(event.target.value)
-          }}
-          placeholder="Search"
-          aria-label={searchLabel}
-          className="h-full min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-xs leading-normal outline-none placeholder:text-muted-foreground"
-        />
-        <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="Filter chats by status">
-          {([
-            ['all', 'All chats', ListFilter],
-            ['unread', 'Unread', CircleDot],
-            ['running', 'Running', Play],
-            ['attention', 'Needs attention', BellRing],
-          ] as const).map(([value, label, Icon]) => (
-            <Tooltip key={value}>
-              <TooltipTrigger asChild>
-                <button type="button" aria-label={label} aria-pressed={statusFilter === value} onClick={() => { setProjectChatFilter(null); setStatusFilter(value) }} className={`grid shrink-0 place-items-center rounded-md ${isMobile ? 'size-10' : 'size-7'} ${statusFilter === value ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-muted'}`}>
-                  <Icon className="h-3.5 w-3.5" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>{label}</TooltipContent>
-            </Tooltip>
-          ))}
+      <div className="shrink-0 border-b px-2 py-2">
+        <div className="flex items-center gap-1.5">
+          <label className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-input bg-background px-2 focus-within:ring-2 focus-within:ring-ring ${isMobile ? 'h-11' : 'h-8'}`}>
+            {searchLoading && normalizedSearchQuery
+              ? <Loader2 aria-hidden="true" className="size-icon-md shrink-0 animate-spin text-muted-foreground" />
+              : <Search aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />}
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(event) => {
+                setProjectChatFilter(null)
+                setSearchQuery(event.target.value)
+              }}
+              placeholder="Search"
+              aria-label={searchLabel}
+              className="h-full min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-xs leading-normal outline-none placeholder:text-muted-foreground"
+            />
+          </label>
+          <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="Filter chats by status">
+            {([
+              ['all', 'All chats', ListFilter],
+              ['unread', 'Unread', CircleDot],
+              ['running', 'Running', Play],
+              ['attention', 'Needs attention', BellRing],
+            ] as const).map(([value, label, Icon]) => (
+              <Tooltip key={value}>
+                <TooltipTrigger asChild>
+                  <button type="button" aria-label={label} aria-pressed={statusFilter === value} onClick={() => { setProjectChatFilter(null); setStatusFilter(value) }} className={`grid shrink-0 place-items-center rounded-md ${isMobile ? 'size-11' : 'size-8'} ${statusFilter === value ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-muted'}`}>
+                    <Icon aria-hidden="true" className="size-icon-md" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>{label}</TooltipContent>
+              </Tooltip>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -980,10 +946,41 @@ export function SessionSelector({
       ) : (
         <>
           {/* Projects and root-level personal chats share one hierarchy. */}
-          <div className="flex min-h-0 flex-1 flex-col">
+          <ScrollArea ref={sidebarScrollRef} className="min-h-0 flex-1">
+            {showProjects && !normalizedSearchQuery && !!recentChats?.length && (
+              <section aria-label="Recent chats">
+                <div className="flex min-h-[35px] items-center pl-1 pr-2 transition-colors hover:bg-muted/30">
+                  <SidebarSectionToggle {...recentSection.toggleProps}>Recent</SidebarSectionToggle>
+                </div>
+                <div {...recentSection.contentProps} className="space-y-0.5 px-1.5 pb-1.5">
+                  {recentChats.map(({ session, agent }) => (
+                    <SessionRow
+                      key={session.id}
+                      asButton
+                      session={agent ? { ...session, name: agent.name } : session}
+                      avatar={agent && <AgentAvatar avatar={agent.avatar} className="size-6 shrink-0" />}
+                      fallbackLabel={session.projectId ? 'Project chat' : 'Personal chat'}
+                      fallbackProvider={agent?.providerId ? { provider: agent.providerId, model: agent.model ?? null, reasoningEffort: null } : undefined}
+                      isActive={activeSessionId === session.id}
+                      isStreaming={streamingSessionIds?.has(session.id)}
+                      isWaitingForApproval={approvalSessionIds?.has(session.id)}
+                      isAwaitingAnswer={questionSessionIds?.has(session.id)}
+                      wait={waitBySessionId?.get(session.id)}
+                      onRowClick={() => {
+                        onDismiss?.()
+                        if (agent) onSelectRecentAgent?.(agent.id)
+                        else if (session.projectId) onSelectProjectSession?.(session.projectId, session.id)
+                        else onSelectPersonalSession?.(session.id)
+                      }}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
             {showProjects && (
+              <section aria-label="Projects">
               <div
-                className={`flex ${SIDEBAR_HEADER_HEIGHT} shrink-0 items-center justify-between pl-3 pr-2 text-left transition-colors hover:bg-muted/30 ${
+                className={`flex min-h-[35px] items-center justify-between pl-1 pr-2 text-left transition-colors hover:bg-muted/30 ${
                   dropTargetId === '__root__' ? 'bg-primary/10 ring-2 ring-inset ring-primary' : ''
                 }`}
                 // Dropping on the section header is the desktop equivalent of
@@ -1023,16 +1020,14 @@ export function SessionSelector({
                   onMoveProject(draggedId, null)
                 }}
               >
-                <span className="text-2xs font-medium text-muted-foreground">
-                  Projects
-                </span>
+                <SidebarSectionToggle {...projectsSection.toggleProps}>Projects</SidebarSectionToggle>
                 <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="Project actions">
                   {([
                     ...(hasProjectFolders ? [
                       ['Collapse all', ChevronsDownUp, () => setSidebarCollapsed(true), !!normalizedSearchQuery || revealUnreadProjects],
                       ['Expand all', ChevronsUpDown, () => setSidebarCollapsed(false), !!normalizedSearchQuery || revealUnreadProjects || collapsedFolders.size === 0],
                     ] as const : []),
-                    ['New project', Plus, onCreateProject, false],
+                    ['New project', FolderPlus, onCreateProject, false],
                   ] as const).map(([label, Icon, onClick, disabled]) => (
                     <Tooltip key={label}>
                       <TooltipTrigger asChild>
@@ -1045,15 +1040,7 @@ export function SessionSelector({
                   ))}
                 </div>
               </div>
-            )}
-            <div ref={paneContainerRef} className="flex min-h-0 flex-1 flex-col">
-              {showProjects && (
-                <div
-                  className="flex min-h-0 flex-col"
-                  style={showPersonalChats ? { flex: `0 1 ${splitRatio * 100}%` } : { flex: '1 1 auto' }}
-                >
-                  <ScrollArea ref={projectListRef} className="min-h-0 flex-1">
-                    <div className="space-y-0.5 px-1.5 pb-1.5">
+              <div {...projectsSection.contentProps} className="space-y-0.5 px-1.5 pb-1.5">
                   {!normalizedSearchQuery && projects.length === 0 && (!showPersonalChats || personalSessions.length === 0) && (
                     <p className="text-xs text-muted-foreground text-center py-4">
                       {view === 'projects' ? 'No projects yet.' : 'No projects or chats yet.'}
@@ -1061,14 +1048,6 @@ export function SessionSelector({
                       <button onClick={onCreateProject} className="underline underline-offset-2 hover:text-foreground mt-1 inline-block">
                         Create a project
                       </button>
-                      {view === 'combined' && onNewPersonalSession && (
-                        <>
-                          {' or '}
-                          <button aria-label="New personal chat" onClick={onNewPersonalSession} className="underline underline-offset-2 hover:text-foreground">
-                            start a chat
-                          </button>
-                        </>
-                      )}
                     </p>
                   )}
                   {normalizedSearchQuery && !searchLoading && filteredProjects.length === 0 && (!showPersonalChats || filteredPersonalSessions.length === 0) && (
@@ -1128,7 +1107,7 @@ export function SessionSelector({
                     <div
                       data-dnd-key={`project:${project.id}`}
                       style={orderTarget?.kind === 'project' && orderTarget.id === project.id ? { boxShadow: `inset 0 ${orderTarget.after ? '-2px' : '2px'} 0 hsl(var(--primary))` } : undefined}
-                      className={`group grid w-full grid-cols-[auto,minmax(0,1fr),auto] items-center gap-1.5 px-1.5 py-0.5 text-sm transition-colors select-none [-webkit-touch-callout:none] cursor-pointer rounded-md hover:bg-muted/40 ${isDropTarget ? 'ring-2 ring-primary ring-inset bg-primary/10' : isActiveProject && !isExpanded ? 'bg-secondary/70' : ''}`}
+                      className={`group grid w-full grid-cols-[auto,minmax(0,1fr),auto] items-center gap-1.5 px-1.5 py-0.5 text-sm transition-colors select-none [-webkit-touch-callout:none] cursor-pointer rounded-md ${isDropTarget ? 'ring-2 ring-primary ring-inset bg-primary/10' : isActiveProject && !isExpanded ? 'bg-secondary/70 hover:bg-secondary' : 'bg-muted/45 hover:bg-muted/70'}`}
                       // Workspaces stay draggable as a project *reference* (the
                       // existing prompt-attachment gesture). Every row is also
                       // draggable as a move within the sidebar.
@@ -1245,9 +1224,9 @@ export function SessionSelector({
                         aria-label={`Chats in ${projectTitle}`}
                         aria-expanded={isExpanded}
                         aria-controls={isExpanded ? projectChatsId : undefined}
-                        className="min-w-0 space-y-0.5 overflow-hidden rounded-sm py-1 text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-primary"
+                        className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-sm py-1 text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-primary"
                       >
-                        <div className="flex min-w-0 items-center gap-1.5">
+                        <div className="flex min-w-0 shrink-[0.25] items-center gap-1.5">
                           {project.sessions.some(session => approvalSessionIds?.has(session.id)) && (
                             <TooltipHint content="Chat waiting for approval">
                               <ShieldQuestion className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-label="Chat waiting for approval" />
@@ -1275,7 +1254,7 @@ export function SessionSelector({
                             </TooltipHint>
                           )}
                         </div>
-                        <div className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-2xs text-muted-foreground">
+                        <div className="flex min-w-0 items-center gap-1.5 overflow-hidden text-2xs text-muted-foreground">
                           <span title={project.rootPath ?? undefined} className="min-w-0 truncate">
                             {isFolder ? project.description?.trim() || 'Chat folder' : project.rootPath || 'No folder linked'}
                           </span>
@@ -1316,9 +1295,6 @@ export function SessionSelector({
                             </div>
                           )}
                         </div>
-                        {isExpanded && !isFolder && project.description?.trim() && (
-                          <div className="truncate text-2xs text-muted-foreground" title={project.description}>{project.description}</div>
-                        )}
                       </button>
                       <div className="flex shrink-0 items-center gap-0.5">
                         {visibleStatuses.length > 0 && (
@@ -1359,7 +1335,7 @@ export function SessionSelector({
                               disabled={offline} className={`shrink-0 text-muted-foreground hover:text-foreground ${isMobile ? 'h-10 w-8 !min-w-0' : 'h-6 w-6'}`}
                               onClick={(event) => { event.stopPropagation(); onDismiss?.(); onNewChatInProject(project.id) }}
                               onContextMenu={(event) => event.stopPropagation()}>
-                              <Plus className="h-3.5 w-3.5" />
+                              <SquarePen aria-hidden="true" className="size-icon-md" />
                             </Button>
                           </TooltipHint>
                         )}
@@ -1421,7 +1397,7 @@ export function SessionSelector({
                             {onNewChatInProject && (
                               <DropdownMenuItem className="gap-2" disabled={offline}
                                 onSelect={() => { onDismiss?.(); onNewChatInProject(project.id) }}>
-                                <Plus className="h-3.5 w-3.5" />
+                                <SquarePen aria-hidden="true" className="size-icon-md" />
                                 <span>New chat</span>
                               </DropdownMenuItem>
                             )}
@@ -1626,59 +1602,15 @@ export function SessionSelector({
                     Show fewer projects
                   </button>
                 )}
-                    </div>
-                  </ScrollArea>
-                </div>
-              )}
-              {showProjects && showPersonalChats && (
-                <div
-                  role="separator"
-                  aria-orientation="horizontal"
-                  aria-label="Resize personal chats"
-                  aria-valuenow={Math.round(splitRatio * 100)}
-                  aria-valuemin={15}
-                  aria-valuemax={85}
-                  tabIndex={0}
-                  data-testid="session-sidebar-divider"
-                  className={`group relative mx-1 h-2 shrink-0 cursor-row-resize touch-none outline-none focus-visible:bg-primary/20 ${
-                    isDraggingSplit ? 'bg-primary/40' : ''
-                  }`}
-                  onPointerDown={(event) => {
-                    event.preventDefault()
-                    setIsDraggingSplit(true)
-                  }}
-                  onDoubleClick={() => {
-                    setSplitRatio(DEFAULT_SESSION_SIDEBAR_SPLIT)
-                    writeSessionSidebarSplit(DEFAULT_SESSION_SIDEBAR_SPLIT)
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'ArrowUp') {
-                      event.preventDefault()
-                      nudgeSplit(-0.05)
-                    }
-                    if (event.key === 'ArrowDown') {
-                      event.preventDefault()
-                      nudgeSplit(0.05)
-                    }
-                  }}
-                >
-                  <div
-                    className={`absolute inset-x-0 top-1/2 h-px -translate-y-1/2 transition-colors ${
-                      isDraggingSplit ? 'bg-primary' : 'bg-border group-hover:bg-primary/60'
-                    }`}
-                  />
-                </div>
-              )}
-              {showPersonalChats && (
-                <section
-                  aria-label="Chats"
-                  className="flex min-h-0 flex-col"
-                  style={showProjects ? { flex: `1 1 ${(1 - splitRatio) * 100}%` } : { flex: '1 1 auto' }}
-                >
+              </div>
+              </section>
+            )}
+            {showPersonalChats && (
+                <section aria-label="Chats">
                   {/* Dropping a chat here moves it back to the personal chats
                       (top level), mirroring the "Projects" header. */}
                   <div
-                    className={`flex h-8 shrink-0 items-center justify-between px-3 text-left transition-colors hover:bg-muted/30 ${
+                    className={`flex min-h-8 items-center pl-1 pr-2 text-left transition-colors hover:bg-muted/30 ${
                       dropTargetId === '__personal__' ? 'bg-primary/10 ring-2 ring-inset ring-primary' : ''
                     }`}
                 data-dnd-key="zone:personal"
@@ -1702,37 +1634,27 @@ export function SessionSelector({
                   onMoveSession(sessionId, null)
                 }}
                   >
-                    <span className="text-compact-label font-medium text-muted-foreground">Chats</span>
+                    <SidebarSectionToggle {...personalSection.toggleProps}>Personal chats</SidebarSectionToggle>
                     {onNewPersonalSession && (
                       <Tooltip>
                         <TooltipTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="ml-1 h-6 w-6 shrink-0 rounded-md p-1"
+                          <button
+                            type="button"
                             aria-label="New personal chat"
                             onClick={onNewPersonalSession}
+                            className={`${SIDEBAR_HEADER_ACTION} grid shrink-0 place-items-center [@media(pointer:coarse)]:size-11`}
                           >
-                            <Plus className="h-3 w-3" />
-                          </Button>
+                            <SquarePen aria-hidden="true" className="h-3.5 w-3.5" />
+                          </button>
                         </TooltipTrigger>
-                        <TooltipContent side="right">New personal chat</TooltipContent>
+                        <TooltipContent>New personal chat</TooltipContent>
                       </Tooltip>
                     )}
                   </div>
-                  <ScrollArea className="min-h-0 flex-1">
-                    <div className="space-y-0.5 px-1.5 pb-1.5">
+                  <div {...personalSection.contentProps} className="space-y-0.5 px-1.5 pb-1.5">
                     {view === 'chats' && !normalizedSearchQuery && personalSessions.length === 0 && (
                       <p className="py-4 text-center text-xs text-muted-foreground">
                         No personal chats yet.
-                        {onNewPersonalSession && (
-                          <>
-                            <br />
-                            <button aria-label="New personal chat" onClick={onNewPersonalSession} className="mt-1 inline-block underline underline-offset-2 hover:text-foreground">
-                              Start a chat
-                            </button>
-                          </>
-                        )}
                       </p>
                     )}
                     {view === 'chats' && normalizedSearchQuery && !searchLoading && filteredPersonalSessions.length === 0 && (
@@ -1799,13 +1721,11 @@ export function SessionSelector({
                     Show older
                   </button>
                 )}
-                    </div>
-                  </ScrollArea>
+                  </div>
                 </section>
-              )}
-            </div>
+            )}
             {showPersonalChats && renderAgentChats?.(normalizedSearchQuery)}
-          </div>
+          </ScrollArea>
 
           {sessionContextMenu && (
             <SessionContextMenu

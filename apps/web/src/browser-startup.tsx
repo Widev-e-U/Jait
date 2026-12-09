@@ -13,7 +13,7 @@ export function StartupLoading() {
 }
 
 function BrowserSignIn() {
-  const { login, register } = useAuth()
+  const { login, loginWithPasskey, register } = useAuth()
   const authForm = useAuthForm({ login, register, onSuccess: () => {} })
   const gateway = useGatewayConnection({ isStandaloneApp: false })
   const { gatewayReachable, serverHasUsers, retry } = useGatewayReachable()
@@ -31,6 +31,7 @@ function BrowserSignIn() {
       {...gateway}
       {...authForm}
       apiUrl={getApiUrl()}
+      loginWithPasskey={loginWithPasskey}
       isStandaloneApp={false}
       serverHasUsers={serverHasUsers}
     />

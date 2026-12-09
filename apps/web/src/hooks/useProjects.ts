@@ -12,6 +12,29 @@ import {
 const API_URL = getApiUrl()
 const PROJECT_LIST_LIMIT = 5
 
+type TabChatSelection = { projectId: string | null; sessionId: string }
+
+function readTabChatSelection(scope: string): TabChatSelection | null {
+  try {
+    const selection = JSON.parse(window.sessionStorage.getItem(`jait:chat-selection:${scope}`) ?? 'null') as TabChatSelection | null
+    if (!selection || typeof selection.sessionId !== 'string' || !selection.sessionId) return null
+    return selection.projectId === null || typeof selection.projectId === 'string' ? selection : null
+  } catch {
+    return null
+  }
+}
+
+function writeTabChatSelection(scope: string | null, projectId: string | null, sessionId?: string | null) {
+  if (!scope) return
+  try {
+    const key = `jait:chat-selection:${scope}`
+    if (sessionId) window.sessionStorage.setItem(key, JSON.stringify({ projectId, sessionId }))
+    else window.sessionStorage.removeItem(key)
+  } catch {
+    // The project cache and server can still restore the selection.
+  }
+}
+
 export interface ProjectSession {
   id: string
   projectId: string | null
@@ -251,39 +274,36 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
       return Boolean(cached)
     }
 
-    if (!cached) {
-      setProjects([])
-      setPersonalSessions([])
-      setActiveProjectId(null)
-      setActiveSessionId(null)
-      return false
-    }
-
+    // Use this tab's explicit selection before the shared index's last pick.
+    const tabSelection = routeSelection ? null : readTabChatSelection(cacheScope)
+    const cachedProjectId = tabSelection ? tabSelection.projectId : cached?.activeProjectId ?? null
     const routedPersonalSession = routeSelection?.projectId == null
-      ? cached.personalSessions.find((session) => session.id === routeSelection?.sessionId)
+      ? cached?.personalSessions.find((session) => session.id === routeSelection?.sessionId)
       : null
     const routedProject = routeSelection?.projectId
-      ? cached.projects.find((project) => project.id === routeSelection.projectId)
-      : cached.projects.find((project) => project.sessions.some((session) => session.id === routeSelection?.sessionId))
+      ? cached?.projects.find((project) => project.id === routeSelection.projectId)
+      : cached?.projects.find((project) => project.sessions.some((session) => session.id === routeSelection?.sessionId))
     const routedProjectSession = routedProject?.sessions.find((session) => session.id === routeSelection?.sessionId) ?? null
 
-    setProjects(cached.projects)
-    setPersonalSessions(cached.personalSessions)
+    setProjects(cached?.projects ?? [])
+    setPersonalSessions(cached?.personalSessions ?? [])
     setActiveProjectId(
       routedPersonalSession
         ? null
         : routedProjectSession
           ? routedProject?.id ?? null
-          : cached.activeProjectId,
+          : cachedProjectId,
     )
     setActiveSessionId(
       routedPersonalSession?.id
         ?? routedProjectSession?.id
-        ?? cached.activeSessionId,
+        ?? tabSelection?.sessionId
+        ?? cached?.activeSessionId
+        ?? null,
     )
-    setHasMoreProjects(cached.hasMoreProjects)
-    setLoading(false)
-    return true
+    setHasMoreProjects(cached?.hasMoreProjects ?? false)
+    if (cached) setLoading(false)
+    return Boolean(cached)
   }, [cacheScope])
 
   const fetchProjects = useCallback(async (): Promise<void> => {
@@ -340,11 +360,15 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
         // routed selection, recover committed state or the freshly hydrated
         // cache, whose React state update may not have flushed yet.
         const routeSelection = initialRouteSelectionRef.current
+        const tabSelection = cacheScope && !routeSelection ? readTabChatSelection(cacheScope) : null
+        const cachedProjectId = cacheScope && !tabSelection
+          ? readCachedProjectIndex<ProjectRecord, ProjectSession>(cacheScope)?.activeProjectId ?? null
+          : null
         const missingSelectedProjectId = getMissingSelectedProjectId(
           nextProjects,
           routeSelection?.projectId ?? null,
           activeProjectIdRef.current,
-          cacheScope ? readCachedProjectIndex<ProjectRecord, ProjectSession>(cacheScope)?.activeProjectId ?? null : null,
+          tabSelection ? tabSelection.projectId : cachedProjectId,
         )
         if (missingSelectedProjectId) {
           try {
@@ -597,6 +621,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
         return [nextProject, ...withoutExisting].slice(0, visibleLimit)
       })
       initialRouteSelectionRef.current = null
+      writeTabChatSelection(cacheScope, nextProject.id)
       setActiveProjectId(nextProject.id)
       setActiveSessionId(null)
       return nextProject
@@ -604,9 +629,10 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
       console.error('Failed to create project:', err)
       return null
     }
-  }, [onLoginRequired, token, visibleLimit])
+  }, [cacheScope, onLoginRequired, token, visibleLimit])
 
   const persistSelection = useCallback((projectId: string | null, sessionId?: string | null) => {
+    writeTabChatSelection(cacheScope, projectId, sessionId)
     const url = new URL(window.location.href)
     // Reload gives a routed selection priority over the cache and server.
     // Keep an existing chat or draft link in sync with the new selection.
@@ -628,7 +654,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
       // keepalive lets the browser finish sending this best-effort write.
       keepalive: true,
     }).catch(() => { /* best-effort */ })
-  }, [token])
+  }, [cacheScope, token])
 
   const createSession = useCallback(async (
     projectIdOverride?: string | null,
@@ -755,9 +781,10 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
     selectionVersionRef.current++
     initialRouteSelectionRef.current = null
     projectDraftRef.current = projectId
+    writeTabChatSelection(cacheScope, projectId)
     setActiveProjectId(projectId)
     setActiveSessionId(null)
-  }, [])
+  }, [cacheScope])
 
   // Keep acknowledgments across stale list responses and out-of-order WS events.
   const readReceiptsRef = useRef(new Map<string, string>())

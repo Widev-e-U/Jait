@@ -12,15 +12,15 @@ use std::{
 use tokio::sync::{mpsc, oneshot, watch};
 
 pub type OperationError = Box<dyn Error + Send + Sync>;
-type Job = Box<dyn FnOnce(&Connection) + Send>;
+type Job = Box<dyn FnOnce(&mut Connection) + Send>;
 
 /// Keeps any authority needed by a connection alive until the worker drains.
 pub(crate) trait ConnectionOwner: Send + 'static {
-    fn connection(&self) -> &Connection;
+    fn connection_mut(&mut self) -> &mut Connection;
 }
 
 impl ConnectionOwner for Connection {
-    fn connection(&self) -> &Connection {
+    fn connection_mut(&mut self) -> &mut Connection {
         self
     }
 }
@@ -76,14 +76,17 @@ impl DatabaseWorker {
     }
 
     /// Own the connection and its backing authority through all admitted work.
-    pub(crate) fn new_owned(owner: impl ConnectionOwner, capacity: NonZeroU16) -> io::Result<Self> {
+    pub(crate) fn new_owned(
+        mut owner: impl ConnectionOwner,
+        capacity: NonZeroU16,
+    ) -> io::Result<Self> {
         let (sender, mut receiver) = mpsc::channel::<Job>(usize::from(capacity.get()));
         let (finished, completion) = watch::channel(None);
         let thread = thread::Builder::new()
             .name("jait-sqlite".into())
             .spawn(move || {
                 while let Some(job) = receiver.blocking_recv() {
-                    job(owner.connection());
+                    job(owner.connection_mut());
                 }
                 drop(owner);
             })?;
@@ -111,6 +114,13 @@ impl DatabaseWorker {
     pub async fn run<T: Send + 'static>(
         &self,
         operation: impl FnOnce(&Connection) -> Result<T, OperationError> + Send + 'static,
+    ) -> Result<T, DatabaseError> {
+        self.run_mut(move |connection| operation(connection)).await
+    }
+
+    pub(crate) async fn run_mut<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut Connection) -> Result<T, OperationError> + Send + 'static,
     ) -> Result<T, DatabaseError> {
         let (response, receive) = oneshot::channel();
         let guard = self.job_guard.clone();
@@ -334,8 +344,8 @@ mod tests {
     }
 
     impl ConnectionOwner for BlockingDropOwner {
-        fn connection(&self) -> &Connection {
-            &self.connection
+        fn connection_mut(&mut self) -> &mut Connection {
+            &mut self.connection
         }
     }
 

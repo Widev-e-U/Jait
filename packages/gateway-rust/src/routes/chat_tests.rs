@@ -1380,7 +1380,8 @@ async fn abandoned_sink_keeps_serial_guard_until_started_write_finishes() {
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     fixture
         .auth
-        .with_database(move |db| {
+        .worker()
+        .run_mut(move |db| {
             let mut started = Some(started_tx);
             db.progress_handler(
                 1,
@@ -1422,7 +1423,7 @@ async fn abandoned_sink_keeps_serial_guard_until_started_write_finishes() {
         .await
         .unwrap();
     drop(guard);
-    fixture.auth.with_database(|db| {
+    fixture.auth.worker().run_mut(|db| {
         db.progress_handler(0, None::<fn() -> bool>)?;
         let count: i64 = db.query_row(
             "SELECT count(*) FROM session_events WHERE session_id='session' AND type='rust.chat.stream' AND payload LIKE '%partial%'",

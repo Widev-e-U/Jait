@@ -10,16 +10,85 @@ mod internal_driver;
 #[path = "../security_internal_contracts.rs"]
 mod security_internal_contracts;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{
     fs,
-    path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    thread,
     time::Instant,
 };
 static CANCELLED: AtomicBool = AtomicBool::new(false);
+const DEFAULT_WORKERS: usize = internal_driver::MAX_CONCURRENT_DRIVERS;
+const WORKERS_ENV: &str = "JAIT_CONTRACT_INTERNAL_WORKERS";
+
+fn worker_count() -> Result<usize> {
+    let Some(value) = std::env::var_os(WORKERS_ENV) else {
+        return Ok(DEFAULT_WORKERS);
+    };
+    let max = internal_driver::MAX_CONCURRENT_DRIVERS;
+    value
+        .to_str()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|value| (1..=max).contains(value))
+        .with_context(|| format!("{WORKERS_ENV} must be an integer from 1 to {max}"))
+}
+
+fn cancelled() -> bool {
+    CANCELLED.load(Ordering::SeqCst)
+}
+
+fn case_report(id: &str, check: impl FnOnce() -> Result<()>) -> Value {
+    let start = Instant::now();
+    let (status, error) = match check() {
+        Ok(()) => ("passed", Value::Null),
+        Err(error) => ("failed", json!(format!("{error:#}"))),
+    };
+    let duration_ms = start.elapsed().as_millis();
+    println!("{status}: {id}");
+    if error != Value::Null {
+        eprintln!("{error}");
+    }
+    json!({"id":id,"status":status,"error":error,"duration_ms":duration_ms})
+}
+
+fn run_vectors(
+    root: &Path,
+    directory: &Path,
+    cases: &[fixture_internal_contracts::Case],
+    workers: usize,
+) -> Vec<Value> {
+    let next = AtomicUsize::new(0);
+    let mut reports = thread::scope(|scope| {
+        let workers: Vec<_> = (0..workers.min(cases.len()))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut reports = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(case) = cases.get(index) else { break };
+                        let report = case_report(case.id(), || {
+                            fixture_internal_contracts::check(root, directory, &cancelled, case)
+                        });
+                        reports.push((index, report));
+                    }
+                    reports
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("internal contract worker panicked"))
+            .collect::<Vec<_>>()
+    });
+    // Keep evidence in registration order regardless of when workers finish.
+    reports.sort_unstable_by_key(|(index, _)| *index);
+    reports.into_iter().map(|(_, report)| report).collect()
+}
+
 fn run() -> Result<bool> {
+    let workers = worker_count()?;
     ctrlc::set_handler(|| CANCELLED.store(true, Ordering::SeqCst))?;
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -28,6 +97,8 @@ fn run() -> Result<bool> {
         .join(".jait/artifacts/contracts")
         .join(uuid::Uuid::new_v4().to_string());
     fs::create_dir_all(&directory)?;
+    // Some vector drivers create fixtures beneath this parent with mkdtemp.
+    fs::create_dir_all(root.join(".jait/artifacts/source-review"))?;
     println!("Artifacts: {}", directory.display());
     let source_fingerprints = evidence::snapshot(&root)?;
     let started = Instant::now();
@@ -48,45 +119,21 @@ fn run() -> Result<bool> {
         );
     }
     for (id, check) in static_cases {
-        let before = Instant::now();
-        let result = check(&root, &directory, &|| CANCELLED.load(Ordering::SeqCst));
-        let (status, error) = match result {
-            Ok(()) => ("passed", Value::Null),
-            Err(error) => ("failed", json!(format!("{error:#}"))),
-        };
-        println!("{status}: {id}");
-        if error != Value::Null {
-            eprintln!("{error}");
-        }
-        cases.push(json!({"id":id,"status":status,"error":error,"duration_ms":before.elapsed().as_millis()}));
+        cases.push(case_report(id, || check(&root, &directory, &cancelled)));
     }
-    for case in &vector_cases {
-        let before = Instant::now();
-        let result = fixture_internal_contracts::check(
-            &root,
-            &directory,
-            &|| CANCELLED.load(Ordering::SeqCst),
-            case,
-        );
-        let (status, error) = match result {
-            Ok(()) => ("passed", Value::Null),
-            Err(error) => ("failed", json!(format!("{error:#}"))),
-        };
-        let id = case.id();
-        println!("{status}: {id}");
-        if error != Value::Null {
-            eprintln!("{error}");
-        }
-        cases.push(json!({"id":id,"status":status,"error":error,"duration_ms":before.elapsed().as_millis()}));
+    println!("Running vector scenarios with {workers} workers");
+    let reports = run_vectors(&root, &directory, &vector_cases, workers);
+    for (case, report) in vector_cases.iter().zip(reports) {
         // A gated original test still runs its reviewed Rust oracle through the reuse
         // scenario. Record that registration under its own id so the audit reads the
         // execution that happened instead of an unlabelled gap.
-        if status == "passed"
-            && let Some(declaration) = case.reused_declaration()
-            && ids.insert(declaration.clone())
-        {
-            cases.push(json!({"id":declaration,"status":"passed","error":Value::Null,"duration_ms":before.elapsed().as_millis()}));
-        }
+        let alias = (report["status"] == "passed")
+            .then(|| case.reused_declaration())
+            .flatten()
+            .filter(|declaration| ids.insert(declaration.clone()))
+            .map(|id| json!({"id":id,"status":"passed","error":Value::Null,"duration_ms":report["duration_ms"]}));
+        cases.push(report);
+        cases.extend(alias);
     }
     let passed = cases
         .iter()
