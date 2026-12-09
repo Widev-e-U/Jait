@@ -6687,21 +6687,11 @@
     },
     {
       "direction": "server-to-client-candidate",
-      "type": "session.closed",
-      "tests": [
-        {
-          "file": "tests/binary_boot_services.rs",
-          "name": "ws_session_closed_message_delta_and_tool_call_stream_through_the_binary"
-        }
-      ]
-    },
-    {
-      "direction": "server-to-client-candidate",
       "type": "message.delta",
       "tests": [
         {
           "file": "tests/binary_boot_services.rs",
-          "name": "ws_session_closed_message_delta_and_tool_call_stream_through_the_binary"
+          "name": "ws_chat_deleted_message_delta_and_tool_call_stream_through_the_binary"
         }
       ]
     },
@@ -6711,7 +6701,7 @@
       "tests": [
         {
           "file": "tests/binary_boot_services.rs",
-          "name": "ws_session_closed_message_delta_and_tool_call_stream_through_the_binary"
+          "name": "ws_chat_deleted_message_delta_and_tool_call_stream_through_the_binary"
         }
       ]
     },

@@ -78,6 +78,18 @@ and rollback when the state write fails.
 [web creation flow](../apps/web/src/hooks/useProjects.ts#L659),
 [composed test](../packages/gateway-rust/tests/binary_project_membership.rs).
 
+## Session deletion events
+
+`DELETE /api/sessions/:id` emits the owner-scoped `chat.deleted` event consumed
+by the web sidebar. The shared `WsEventType` union also declares `session.closed`.
+The live TypeScript gateway does not emit that event, and the client scan finds
+only its declaration. The inventory retains it as a declaration-only candidate
+outside the supported gateway behavior. Rust follows the live deletion contract.
+[TypeScript route](../packages/gateway/src/routes/sessions.ts#L344),
+[web consumer](../apps/web/src/hooks/useProjects.ts#L1487),
+[shared declaration](../packages/shared/src/types/message.ts#L111),
+[session HTTP differential](../tests/contract/tests/gateway_rust_session_http.rs).
+
 ## GPT Live transcript persistence
 
 The authenticated Realtime relay stores accepted opening text and finalized,

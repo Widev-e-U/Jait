@@ -293,11 +293,16 @@ test('client scan traces terminal builders, forwarded web handlers and the API c
 test('the inventory lists the API client event declarations without counting request arms as outbound', () => {
   const { ws } = JSON.parse(readFileSync(join(here, '..', 'docs', 'api-inventory.json'), 'utf8'));
   const lookup = (type, direction) => ws.find((entry) => entry.type === type && entry.direction === direction);
-  for (const type of ['browser.intervention', 'browser.session', 'message.delta', 'session.closed', 'tool.call']) {
+  for (const type of ['browser.intervention', 'browser.session', 'message.delta', 'tool.call']) {
     const entry = lookup(type, 'server-to-client-candidate');
     assert.equal(entry?.status, 'native-tested', type);
     assert.deepEqual(entry?.clientFiles, ['packages/shared/src/types/message.ts']);
   }
+  const closed = lookup('session.closed', 'server-to-client-candidate');
+  assert.equal(closed?.clientOnly, true);
+  assert.equal(closed?.rustReference, false);
+  assert.deepEqual(closed?.clientFiles, ['packages/shared/src/types/message.ts']);
+  assert.deepEqual(closed?.binaryTests, []);
   for (const type of ['nodes.get', 'nodes.list', 'nodes.update-permissions', 'nodes.forget', 'screen-share:stop-request']) {
     assert.ok(lookup(type, 'client-to-server-candidate'), type);
     assert.equal(lookup(type, 'server-to-client-candidate'), undefined, type);

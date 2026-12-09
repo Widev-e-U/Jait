@@ -3,14 +3,14 @@
     "httpTotal": 485,
     "native-tested": 485,
     "nativeRouteReferencePct": 100,
-    "nativeTested": 678,
+    "nativeTested": 677,
     "nativeTestedDenominator": 678,
-    "nativeTestedPct": 100,
+    "nativeTestedPct": 99.85,
     "wsTotal": 157,
     "wsUpgrades": 6,
     "wsInbound": 46,
     "wsOutboundCandidates": 105,
-    "wsWithoutDirectionalRustReference": 8,
+    "wsWithoutDirectionalRustReference": 9,
     "clientPathCandidates": 278,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 24,
@@ -25,9 +25,9 @@
       "missing": 0
     },
     "wsRustStatus": {
-      "native-tested": 157,
+      "native-tested": 156,
       "native-untested": 0,
-      "missing": 0
+      "missing": 1
     },
     "serviceRustStatus": {
       "native-tested": 36,
@@ -9609,7 +9609,7 @@
       "binaryTests": [
         {
           "file": "tests/binary_boot_services.rs",
-          "name": "ws_session_closed_message_delta_and_tool_call_stream_through_the_binary"
+          "name": "ws_chat_deleted_message_delta_and_tool_call_stream_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
@@ -10204,19 +10204,14 @@
     {
       "type": "session.closed",
       "direction": "server-to-client-candidate",
-      "rustReference": true,
+      "rustReference": false,
       "clientOnly": true,
       "clientFiles": [
         "packages/shared/src/types/message.ts"
       ],
-      "status": "native-tested",
-      "binaryTests": [
-        {
-          "file": "tests/binary_boot_services.rs",
-          "name": "ws_session_closed_message_delta_and_tool_call_stream_through_the_binary"
-        }
-      ],
-      "rustStatus": "native-tested"
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
     },
     {
       "type": "session.created",
@@ -10498,7 +10493,7 @@
       "binaryTests": [
         {
           "file": "tests/binary_boot_services.rs",
-          "name": "ws_session_closed_message_delta_and_tool_call_stream_through_the_binary"
+          "name": "ws_chat_deleted_message_delta_and_tool_call_stream_through_the_binary"
         }
       ],
       "rustStatus": "native-tested"
