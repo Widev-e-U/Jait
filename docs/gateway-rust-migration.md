@@ -2696,11 +2696,13 @@ the reference envelope’s empty `sessionId`. The web automation hook indexes
 activity by `payload.threadId` and does not depend on cross-owner delivery.
 The TypeScript `provider.event` handler forwards events by provider session ID to
 `RemoteCliProvider`, and the handler in `routes/threads.ts` calls
-`logProviderEvent`. The composed Rust relay test covers a desktop notification,
-a direct tool frame, the same provider session ID under different owners and
-nodes, a replaced session, and grant revocation. The send path for legacy rows continues to use its chat session ID.
-Remote lifecycle transitions and assistant token checkpoints require separate
-integration with the start, stop and interrupt paths.
+`logProviderEvent`. Both handlers save and broadcast a dedicated todo activity
+after the tool result when a successful result contains valid todo items. The
+composed Rust relay test covers this order, the persisted normalized list, and
+failed and malformed results. It also checks a desktop notification, the same
+provider session ID under different owners and nodes, a replaced session, and
+grant revocation. Assistant token checkpoints still require paired lifecycle
+integration.
 
 ## Remote thread startup routing
 

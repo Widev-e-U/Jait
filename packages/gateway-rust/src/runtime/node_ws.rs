@@ -401,9 +401,14 @@ impl WsNodeControl for ComposedNodes {
         event: Value,
     ) -> BoxFuture<'_, RemoteProviderEventResult> {
         use crate::{
-            providers::remote_cli::for_each_remote_event,
+            providers::{
+                remote_cli::for_each_remote_event, todo_result::extract_todo_result_items,
+            },
             routes::threads::thread_status_event,
-            services::{thread_provider_events::ThreadProviderEvents, thread_recovery},
+            services::{
+                thread_activity::append_committed_activity,
+                thread_provider_events::ThreadProviderEvents, thread_recovery,
+            },
         };
         Box::pin(async move {
             let mut events = Vec::new();
@@ -497,6 +502,26 @@ impl WsNodeControl for ComposedNodes {
                                 json!({
                                     "threadId": thread_id, "event": event, "activity": activity,
                                 }),
+                            ));
+                        }
+                        if event["type"] == "tool.result"
+                            && event["ok"] == true
+                            && let Some(items) = extract_todo_result_items(
+                                event["tool"].as_str(),
+                                &event["data"],
+                                &Value::Null,
+                            )?
+                        {
+                            let activity = append_committed_activity(
+                                &tx,
+                                &thread_id,
+                                "todo",
+                                "Todo list updated",
+                                &json!({"items":items}),
+                            )?;
+                            thread_events.push((
+                                "thread.activity",
+                                json!({"threadId": thread_id, "activity": activity}),
                             ));
                         }
                         if terminal || event["type"] == "turn.completed" {

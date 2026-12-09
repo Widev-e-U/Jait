@@ -1049,8 +1049,54 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
     assert_eq!(event["payload"]["activity"]["kind"], "tool.result");
     let _ = ws_wait_type(&mut owner_ws, "session.event").await;
 
+    let todo_items = json!([{"id":1,"title":"Confirm paired activity","status":"completed"}]);
+    let mut extended_items = todo_items.clone();
+    extended_items[0]["extra"] = json!("internal detail");
+    for (ok, items, expect_todo) in [
+        (true, extended_items, true),
+        (false, todo_items.clone(), false),
+        (
+            true,
+            json!([{"id":1,"title":"Invalid","status":"unknown"}]),
+            false,
+        ),
+    ] {
+        ws_send(
+            &mut paired_ws,
+            json!({"type":"provider.event","payload":{
+                "sessionId":"activity-session",
+                "event":{"type":"tool.result","tool":"mcp-tool","ok":ok,"message":"Todo response","data":{"items":items}},
+            }}),
+        )
+        .await;
+        let event = ws_wait_type(&mut owner_ws, "thread.activity").await;
+        let kind = if ok { "tool.result" } else { "tool.error" };
+        assert_eq!(event["payload"]["activity"]["kind"], kind);
+        if expect_todo {
+            let event = ws_wait_type(&mut owner_ws, "thread.activity").await;
+            assert_eq!(event["sessionId"], "");
+            assert_eq!(event["payload"]["threadId"], owner_activity_thread);
+            assert_eq!(event["payload"]["activity"]["kind"], "todo");
+            assert_eq!(
+                event["payload"]["activity"]["payload"],
+                json!({"items":todo_items})
+            );
+            assert!(event["payload"].get("event").is_none());
+        }
+        let _ = ws_wait_type(&mut owner_ws, "session.event").await;
+    }
+
     {
         let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        let persisted_todos = conn.query_row(
+            "SELECT payload FROM agent_thread_activities WHERE thread_id = ?1 AND kind = 'todo'",
+            [owner_activity_thread],
+            |row| row.get::<_, String>(0),
+        ).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&persisted_todos).unwrap(),
+            json!({"items":todo_items})
+        );
         conn.execute(
             "UPDATE agent_threads SET provider_session_id = 'activity-replacement' WHERE id = ?1",
             [owner_activity_thread],
@@ -1115,6 +1161,26 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
                     owner_activity_thread.into(),
                     "tool.result".into(),
                     "read: Read done".into()
+                ),
+                (
+                    owner_activity_thread.into(),
+                    "tool.result".into(),
+                    "mcp-tool: Todo response".into()
+                ),
+                (
+                    owner_activity_thread.into(),
+                    "todo".into(),
+                    "Todo list updated".into()
+                ),
+                (
+                    owner_activity_thread.into(),
+                    "tool.error".into(),
+                    "mcp-tool: Todo response".into()
+                ),
+                (
+                    owner_activity_thread.into(),
+                    "tool.result".into(),
+                    "mcp-tool: Todo response".into()
                 ),
             ]
         );
