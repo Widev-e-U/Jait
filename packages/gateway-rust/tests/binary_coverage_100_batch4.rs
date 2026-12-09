@@ -434,6 +434,14 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                         }));
                     }
                     timeline.push(json!({
+                        "event_id": "$replacement-reply", "type": "m.room.message",
+                        "sender": "@alice:local", "origin_server_ts": 4610,
+                        "content": {
+                            "msgtype": "m.text", "body": "Reply to the edit event",
+                            "m.relates_to": { "m.in_reply_to": { "event_id": "$latest-edit" } }
+                        },
+                    }));
+                    timeline.push(json!({
                         "event_id": "$thread-reply", "type": "m.room.message",
                         "sender": "@bob:local", "origin_server_ts": 900,
                         "content": {
@@ -1193,6 +1201,14 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert_eq!(
         reply["replyTo"],
         json!({"id": "$bob-text", "sender": original["sender"], "body": original["body"]})
+    );
+    let replacement_reply = messages
+        .iter()
+        .find(|message| message["id"] == "$replacement-reply")
+        .unwrap();
+    assert_eq!(
+        replacement_reply["replyTo"],
+        json!({"id": "$latest-edit", "sender": original["sender"], "body": "* Latest replacement"})
     );
     assert!(messages.iter().all(|message| !matches!(
         message["id"].as_str(),

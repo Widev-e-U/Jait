@@ -1595,11 +1595,11 @@ this execution records focused working-tree evidence.
 
 ### Messenger Matrix sync readiness
 
-A restored direct Matrix session reports loading until this gateway process
-successfully syncs. A failed sync reports disconnected while the saved room
+A restored direct Matrix session reports reconnecting until this gateway process
+successfully syncs. A failed sync adds an interruption error while the saved room
 snapshot remains readable. A later successful sync restores readiness. The
-composed Messenger fixture covers interruption, recovery, and a gateway
-restart with a persisted Matrix session.
+composed Messenger fixture covers interruption, recovery, and restart with a
+persisted Matrix session.
 
 Formatting, the composed Messenger regression, all 12 reference differential
 tests, and strict all-target Clippy passed in
@@ -1608,6 +1608,23 @@ tree based on `4abed15b`. The run included unrelated unstaged inputs, including
 Rust and TypeScript Messenger service changes, Teams host-port changes, and
 meeting changes. This execution records focused working-tree evidence.
 [TypeScript readiness](../packages/gateway/src/services/messenger-service.ts) ·
+[Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
+
+### Messenger replies to Matrix edit events
+
+A reply targeting an edit event uses that event's ID, sender, and original
+fallback body. The edit stays hidden in the timeline and search. Older cached
+edits can supply the replacement body until sync returns the original fallback.
+The composed Messenger regression asserts both the preview and edit exclusion.
+
+The composed regression, all 12 reference differential tests, and strict
+all-target Clippy passed in `01a25cfb-45ae-727a-8e35-d9e053883f83`. The combined
+run exited 1 after the checks, and HEAD advanced from `a54b5d22` to `910aae2c`
+during verification. The ancestry and all 57 recorded input hashes checked
+out at the new HEAD in `01a25d15-b6b3-7124-91b7-aa3c5617e219`. The run used
+working-tree inputs that included unrelated unstaged service changes. This
+records focused working-tree evidence.
+[TypeScript serialization](../packages/gateway/src/services/messenger-service.ts#L780) ·
 [Composed fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs).
 
 ### Messenger search and snapshot contracts

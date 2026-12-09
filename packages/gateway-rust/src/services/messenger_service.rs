@@ -3316,7 +3316,7 @@ impl<C> Connection<C> {
 }
 
 // String conversion for JSON values used by Matrix summary fields.
-fn js_string(value: &Value) -> String {
+pub(crate) fn js_string(value: &Value) -> String {
     match value {
         Value::Null => "null".into(),
         Value::Bool(value) => value.to_string(),

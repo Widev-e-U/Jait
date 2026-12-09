@@ -73,6 +73,8 @@ struct LoadedEvent {
     message_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     replaces: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replacement_fallback_body: Option<String>,
     #[serde(default)]
     encrypted_relation: bool,
     #[serde(default)]
@@ -171,7 +173,7 @@ impl LoadedEvent {
             Some(ReplyPreview {
                 id: target.to_owned(),
                 sender: original.sender_name(room),
-                body: Utf16Text(content.body.encode_utf16().take(300).collect()),
+                body: Utf16Text(content.encode_utf16().take(300).collect()),
             })
         });
         if let Some(attachment) = &self.attachment {
@@ -254,7 +256,7 @@ impl RoomReadState {
     }
 }
 
-type ReplyTargets<'a> = HashMap<&'a str, (&'a LoadedEvent, &'a LoadedEvent)>;
+type ReplyTargets<'a> = HashMap<&'a str, (&'a LoadedEvent, &'a str)>;
 
 impl LoadedRoom {
     fn establish_read_baseline(&mut self) {
@@ -348,13 +350,33 @@ impl LoadedRoom {
         if requested.is_empty() {
             return HashMap::new();
         }
-        self.messages()
-            .filter(|(event, _, _)| requested.contains(event.id.as_str()))
-            .map(|(event, content, _)| (event.id.as_str(), (event, content)))
+        self.active_events_with_edits()
+            .filter(|(event, _)| requested.contains(event.id.as_str()))
+            .map(|(event, edit)| {
+                let body = if let Some(edit) = edit {
+                    &edit.body
+                } else if event.replaces.is_some() {
+                    event
+                        .replacement_fallback_body
+                        .as_deref()
+                        .unwrap_or_default()
+                } else {
+                    &event.body
+                };
+                (event.id.as_str(), (event, body))
+            })
             .collect()
     }
 
     fn messages(&self) -> impl Iterator<Item = (&LoadedEvent, &LoadedEvent, bool)> {
+        self.active_events_with_edits()
+            .filter(|(event, _)| event.replaces.is_none())
+            .map(|(event, edit)| (event, edit.unwrap_or(event), event.edited || edit.is_some()))
+    }
+
+    fn active_events_with_edits(
+        &self,
+    ) -> impl Iterator<Item = (&LoadedEvent, Option<&LoadedEvent>)> {
         let mut edits = HashMap::<(&str, &str), &LoadedEvent>::new();
         for event in &self.events {
             if let Some(target) = event.replaces.as_deref()
@@ -371,18 +393,12 @@ impl LoadedRoom {
         }
         self.events
             .iter()
-            .filter(|event| {
-                event.replaces.is_none() && !self.redacted_event_ids.contains(&event.id)
-            })
+            .filter(|event| !self.redacted_event_ids.contains(&event.id))
             .map(move |event| {
                 let replacement = edits
                     .get(&(event.id.as_str(), event.sender.as_str()))
                     .copied();
-                (
-                    event,
-                    replacement.unwrap_or(event),
-                    event.edited || replacement.is_some(),
-                )
+                (event, replacement)
             })
     }
 }
@@ -2007,6 +2023,11 @@ fn parse_timeline_events<'a>(
             timestamp: ts,
             event_type: ev.get("type").and_then(Value::as_str).map(str::to_owned),
             message_type,
+            replacement_fallback_body: replaces.as_ref().and_then(|_| {
+                ev.pointer("/content/body")
+                    .filter(|body| !body.is_null())
+                    .map(crate::services::messenger_service::js_string)
+            }),
             replaces,
             encrypted_relation: ev["type"] == "m.room.encrypted"
                 && ev
@@ -3708,6 +3729,7 @@ async fn run_command(
                             event_type: Some("m.room.message".to_owned()),
                             message_type: Some(message_type),
                             replaces: replaces.map(str::to_owned),
+                            replacement_fallback_body: replaces.map(|_| format!("* {text}")),
                             encrypted_relation: false,
                             hidden_relation: replaces.is_some(),
                             edited: false,
